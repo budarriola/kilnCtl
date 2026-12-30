@@ -47,6 +47,10 @@ DEFAULT_TEARDOWN_TIMEOUT_S = 60.0
 RUNNER_LOG_NAME = "runner.log"
 
 
+#: the state name of an autotune in flight (the all-zones run reports it for its whole length)
+AUTOTUNE_ACTIVE_STATES = frozenset({"allzones"})
+
+
 class _StepTimeout(Exception):
     """A bounded step did not finish inside its deadline."""
 
@@ -277,7 +281,7 @@ class BenchTestRunner:
         board_before["autotune_get_status"] = (
             f"state={at_status.state_name}" if ok else f"error: {at_status}"
         )
-        if ok and at_status.state_name in ("settling", "stepping", "relay_approach", "relay_cycling"):
+        if ok and at_status.state_name in AUTOTUNE_ACTIVE_STATES:
             reasons.append("autotune_get_status is active")
 
         self._mark("preflight: safety_get_status")
@@ -402,7 +406,7 @@ class BenchTestRunner:
                         board_after.setdefault("teardown_hook_errors", []).append(str(herr))
                         ctx["_tainted"] = True
             ok, at_status = _safe_call(srv._autotune.get_status)
-            if ok and at_status.state_name in ("settling", "stepping", "relay_approach", "relay_cycling")                     and not stalled.is_set():
+            if ok and at_status.state_name in AUTOTUNE_ACTIVE_STATES and not stalled.is_set():
                 _safe_call(srv.autotune_abort)
             ok, heap = _safe_call(srv.get_heap_status, ctx.get("host"))
             board_after["get_heap_status"] = heap if ok else f"error: {heap}"

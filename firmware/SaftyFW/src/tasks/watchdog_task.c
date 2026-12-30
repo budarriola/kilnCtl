@@ -136,7 +136,7 @@ static void watchdog_task_feed_hw(void)
 
 bool watchdog_task_feed_if_all_within_deadline(void)
 {
-    TickType_t now = xTaskGetTickCount();
+    TickType_t now;
 
     // Snapshot last-check-in ticks under a short critical section:
     // checkin bits set by other tasks concurrently with this read land
@@ -149,6 +149,9 @@ bool watchdog_task_feed_if_all_within_deadline(void)
     for (unsigned i = 0; i < WATCHDOG_CHECKIN_COUNT; i++) {
         last_checkin[i] = s_last_checkin_tick[i];
     }
+    // Stamps first, clock second: a check-in that lands after a clock read taken before the snapshot would be newer
+    // than "now", the unsigned age would wrap and the task would count as overdue (no feed for this pass).
+    now = xTaskGetTickCount();
     taskEXIT_CRITICAL();
 
     watchdog_gate_entry_t entries[WATCHDOG_CHECKIN_COUNT];

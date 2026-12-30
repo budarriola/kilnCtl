@@ -2,7 +2,7 @@
 // recovery-mode decision behind the owner's watchdog-recovery request
 // (ROADMAP.md). #includes boot_guard.c directly (same convention as
 // test_kiln_cfg_store.c/test_wifi_prov.c) to reach its static
-// crc32_compute()/record_crc()/record_is_valid()/next_boot_count() helpers
+// record_crc()/record_is_valid()/next_boot_count() helpers
 // and its s_bg file-scope state directly -- there is no other seam into a
 // module whose entire job is managing that state.
 //
@@ -51,11 +51,24 @@ static void simulate_power_cycle(void)
 static void test_crc32_reference_vector(void)
 {
     // Standard CRC32 (IEEE 802.3/zlib) test vector: crc32("123456789") == 0xCBF43926.
-    // Pins that the local reimplementation (chosen over pulling in
-    // esp_rom_crc.h -- see boot_guard.c's comment on crc32_compute()) is the
+    // Pins that kiln_crc32_le() (the shared CommonFW routine boot_guard.c uses) is the
     // same algorithm esp_rom_crc32_le() implements on-target.
-    uint32_t crc = crc32_compute("123456789", 9);
-    TEST_CHECK(crc == 0xCBF43926u, "crc32_compute reference vector");
+    uint32_t crc = kiln_crc32_le(0, (const uint8_t *)"123456789", 9);
+    TEST_CHECK(crc == 0xCBF43926u, "CRC-32 reference vector");
+}
+
+static void test_record_crc_old_stored_value_still_verifies(void)
+{
+    // A record written by an earlier build (CRC from boot_guard.c's former
+    // local bitwise CRC-32) must still load: 0x345FE74E is zlib's CRC-32 of
+    // the 8 bytes 01 00 00 00 07 00 00 00.
+    boot_guard_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.version = BOOT_GUARD_RECORD_VERSION;
+    rec.boot_count = 7;
+    rec.crc32 = 0x345FE74Eu;
+    TEST_CHECK(record_is_valid(&rec), "stored boot_guard record from an old build verifies");
+    TEST_CHECK(record_crc(&rec) == 0x345FE74Eu, "record_crc keeps the old stored value");
 }
 
 static void test_record_crc_detects_corruption(void)
@@ -1074,6 +1087,7 @@ void run_test_boot_guard(void)
 {
     test_recovery_route_decision();
     test_crc32_reference_vector();
+    test_record_crc_old_stored_value_still_verifies();
     test_record_crc_detects_corruption();
     test_next_boot_count_threshold();
     test_counter_increments_and_enters_recovery();

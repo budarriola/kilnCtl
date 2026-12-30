@@ -1,0 +1,49 @@
+state,flags,end_h,dwell_min,reason,kind0,K0,tau0,L0,Kp0,Ti0,kind1,K1,tau1,L1,Kp1,Ti1,kind2,K2,tau2,L2,Kp2,Ti2,at_trips,ktrue,cand,bracket,seed,level,atd2_used,early
+DONE,5010E,14.54,110.0,relay measured: four settled cycles (cap suppressed 0),2,1214,13347,607,0.0182,4004,2,4062,49011,615,0.0066,14703,2,1115,12909,578,0.0198,3873,0,,C0,nom,0,default,0,0
+DONE,10144,13.64,100.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,1222,14044,607,0.0183,4213,2,3895,51497,615,0.0069,15449,2,1093,11315,578,0.0196,3395,0,,C0,nom,0,cone6,0,0
+DONE,1010E,15.55,220.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,1174,12621,709,0.0177,3786,2,4196,49017,686,0.0064,14705,2,1083,12012,635,0.0196,3604,0,,C0,nom,1,default,0,0
+DONE,10346,15.81,240.0,dwell ended at the 4 h maximum without settling: flagged not soaked,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,nom,1,cone6,0,0
+DONE,5010E,13.93,100.0,relay measured: four settled cycles (cap suppressed 0),2,1210,12969,681,0.0175,3891,2,4123,47967,669,0.0065,14390,2,1112,12273,639,0.0191,3682,0,,C0,nom,2,default,0,0
+DONE,50144,12.71,100.0,relay measured: four settled cycles (cap suppressed 0),2,1207,14109,681,0.0180,4233,2,4130,50047,669,0.0065,15014,2,1109,11601,639,0.0189,3480,0,,C0,nom,2,cone6,0,0
+DONE,5010E,14.07,110.0,relay measured: four settled cycles (cap suppressed 0),2,1198,12855,691,0.0176,3856,2,4084,47428,675,0.0065,14228,2,1099,12270,632,0.0194,3681,0,,C0,nom,3,default,0,0
+DONE,10344,15.66,240.0,dwell ended at the 4 h maximum without settling: flagged not soaked,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,nom,3,cone6,0,0
+DONE,41030E,15.4,240.0,dwell ended at the 4 h maximum without settling: flagged not soaked,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,nom,4,default,0,0
+DONE,10144,14.94,200.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,1233,14359,665,0.0178,4308,2,4350,50931,636,0.0062,15279,2,1109,11818,623,0.0191,3545,0,,C0,nom,4,cone6,0,0
+DONE,41010E,15.29,230.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",3,1219,12936,683,0.0174,3881,3,4474,50852,671,0.0060,15256,3,1124,12350,635,0.0190,3705,0,,C0,nom,5,default,0,0
+DONE,50144,14.76,240.0,relay measured: four settled cycles (cap suppressed 0),2,1216,13975,683,0.0178,4192,2,4496,51804,671,0.0060,15541,2,1125,11759,635,0.0187,3528,0,,C0,nom,5,cone6,0,0
+DONE,41030E,15.27,240.0,dwell ended at the 4 h maximum without settling: flagged not soaked,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,low,0,default,0,0
+DONE,10344,16.0,216.66666666666666,whole-run limit of 16 h reached in the dwell: flagged dwell result,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,low,0,cone6,0,0
+DONE,41030E,15.58,240.0,dwell ended at the 4 h maximum without settling: flagged not soaked,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,low,1,default,0,0
+DONE,410146,15.57,200.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",3,1234,14354,709,0.0175,4306,3,4179,53430,686,0.0064,16029,3,1169,13454,635,0.0187,4036,0,,C0,low,1,cone6,0,0
+DONE,41030E,15.23,240.0,dwell ended at the 4 h maximum without settling: flagged not soaked,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,low,2,default,0,0
+DONE,50144,14.86,160.0,relay measured: four settled cycles (cap suppressed 0),2,1266,14568,681,0.0173,4370,2,4080,49287,669,0.0066,14786,2,1185,13682,639,0.0185,4105,0,,C0,low,2,cone6,0,0
+DONE,41010E,15.32,240.0,"dwell ended at the 4 h maximum, stationary but u_inf not converged: mi",3,1226,13308,691,0.0174,3993,3,4450,51503,675,0.0060,15451,3,1197,13441,632,0.0183,4032,0,,C0,low,3,default,0,0
+DONE,50144,14.42,140.0,relay measured: four settled cycles (cap suppressed 0),2,1264,14491,691,0.0172,4347,2,4014,46811,675,0.0066,14043,2,1181,13878,632,0.0187,4164,0,,C0,low,3,cone6,0,0
+DONE,5010E,14.31,160.0,relay measured: four settled cycles (cap suppressed 0),2,1260,13304,665,0.0171,3991,2,4380,49155,636,0.0061,14747,2,1220,13514,623,0.0180,4054,0,,C0,low,4,default,0,0
+DONE,10344,16.0,223.83333333333334,whole-run limit of 16 h reached in the dwell: flagged dwell result,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,low,4,cone6,0,0
+DONE,5010E,15.18,180.0,relay measured: four settled cycles (cap suppressed 0),2,1256,13209,683,0.0170,3963,2,4369,49222,671,0.0061,14767,2,1225,13565,635,0.0179,4069,0,,C0,low,5,default,0,0
+DONE,10144,16.0,222.83333333333334,whole-run limit of 16 h reached in the dwell: flagged dwell result,3,1295,15006,683,0.0170,4502,3,4310,51396,671,0.0062,15419,3,1198,13903,635,0.0184,4171,0,,C0,low,5,cone6,0,0
+DONE,1010E,15.2,170.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,1157,12448,607,0.0187,3735,2,4241,48341,615,0.0063,14502,2,988,10816,578,0.0214,3245,0,,C0,high,0,default,0,0
+DONE,10346,14.6,240.0,dwell ended at the 4 h maximum without settling: flagged not soaked,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,high,0,cone6,0,0
+DONE,0080E,12.89,0.0,the zones did not settle within 4 h of the hold at T_test: no dwell re,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,high,1,default,0,0
+DONE,10346,15.05,240.0,dwell ended at the 4 h maximum without settling: flagged not soaked,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,high,1,cone6,0,0
+DONE,1010E,16.0,198.33333333333334,whole-run limit of 16 h reached in the dwell: flagged dwell result,3,1155,12728,681,0.0183,3818,3,4346,52395,669,0.0062,15718,3,987,11069,639,0.0209,3321,0,,C0,high,2,default,0,0
+DONE,10146,12.73,120.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,1155,13270,681,0.0185,3981,2,4152,60283,669,0.0065,18085,2,1005,8467,639,0.0188,2540,0,,C0,high,2,cone6,0,0
+DONE,1010E,15.67,180.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,1150,12503,691,0.0182,3751,2,4226,50878,675,0.0063,15263,2,986,11090,632,0.0210,3327,0,,C0,high,3,default,0,0
+DONE,10144,13.61,170.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,1144,12876,691,0.0184,3863,2,4269,62219,675,0.0064,18666,2,1004,8525,632,0.0190,2558,0,,C0,high,3,cone6,0,0
+DONE,1030E,16.0,221.5,whole-run limit of 16 h reached in the dwell: flagged dwell result,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,high,4,default,0,0
+DONE,10146,12.01,90.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,1186,14036,665,0.0184,4211,2,4149,54500,636,0.0065,16350,2,1030,9148,623,0.0190,2744,0,,C0,high,4,cone6,0,0
+DONE,1030E,16.0,227.16666666666666,whole-run limit of 16 h reached in the dwell: flagged dwell result,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,high,5,default,0,0
+DONE,10144,13.83,180.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,1176,13756,683,0.0183,4127,2,4376,57534,671,0.0062,17260,2,1022,8966,635,0.0189,2690,0,,C0,high,5,cone6,0,0
+DONE,10146,14.24,240.0,"dwell ended at the 4 h maximum, stationary but u_inf not converged: mi",2,974,10390,607,0.0211,3117,2,4775,56561,615,0.0057,16968,2,840,8483,578,0.0233,2545,0,,C0,asrun,0,default,0,0
+DONE,04000,9.98,0.0,"zone 3: element weak or dead, or too slow for the 16 h limit: early st",4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,asrun,0,cone6,0,0
+DONE,10346,14.34,240.0,dwell ended at the 4 h maximum without settling: flagged not soaked,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,asrun,1,default,0,0
+DONE,04000,9.78,0.0,"zone 3: element weak or dead, or too slow for the 16 h limit: early st",4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,asrun,1,cone6,0,0
+DONE,10146,12.81,160.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,970,10157,681,0.0203,3047,2,4711,55934,669,0.0057,16780,2,838,8419,639,0.0225,2526,0,,C0,asrun,2,default,0,0
+DONE,04000,9.93,0.0,"zone 3: element weak or dead, or too slow for the 16 h limit: early st",4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,asrun,2,cone6,0,0
+DONE,10146,13.18,180.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,968,10200,691,0.0203,3060,2,4821,57601,675,0.0056,17280,2,837,8440,632,0.0227,2532,0,,C0,asrun,3,default,0,0
+DONE,04000,9.87,0.0,"zone 3: element weak or dead, or too slow for the 16 h limit: early st",4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,asrun,3,cone6,0,0
+DONE,10146,13.64,240.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,986,9943,665,0.0200,2983,2,4851,56540,636,0.0056,16962,2,854,8532,623,0.0224,2560,0,,C0,asrun,4,default,0,0
+DONE,04000,9.71,0.0,"zone 3: element weak or dead, or at its reachable maximum (full comman",4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,asrun,4,cone6,0,0
+DONE,10146,13.95,240.0,"dwell measured at T_test (stationary, u_inf converged): K_i and w_i",2,990,10394,683,0.0200,3118,2,4844,55435,671,0.0056,16630,2,845,8375,635,0.0223,2513,0,,C0,asrun,5,default,0,0
+DONE,04000,9.78,0.0,"zone 3: element weak or dead, or at its reachable maximum (full comman",4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,4,nan,nan,nan,nan,nan,0,,C0,asrun,5,cone6,0,0

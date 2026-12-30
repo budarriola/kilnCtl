@@ -106,6 +106,8 @@ loss during a metadata write always leaves one valid copy:
 | `magic`, `format_version` | Refuse anything unrecognised rather than guessing |
 | `active_slot` | A or B |
 | `slot[2].state` | `EMPTY` / `STAGED` / `VALID` / `PENDING_VERIFY` / `BAD` |
+
+Order rule (PICOUPD): the update task writes the target slot's STAGED record before the first erase. `decide_boot` and `decide_rollback` treat STAGED as not bootable, so an interrupted update never makes a rollback pick a damaged slot. Same state values as before; older bootloaders read it unchanged.
 | `slot[2].length`, `slot[2].crc32` | Verified before every boot, not just after an update |
 | `slot[2].version[16]`, `build_commit[20]`, `build_epoch` | Reported over the link |
 | `slot[2].signature[64]` | **Reserved, unused.** Space for an Ed25519 (or similar) signature over `[0, length)` of the slot, so turning on signing later (§6) is a format-version bump inside the *same* record layout, not a new field that has to be squeezed in around existing data. All-zero means "no signature present" and is what every image ships with until signing is turned on. |
@@ -305,9 +307,9 @@ apply and they are not optional here:
   which both cores are effectively stopped. The watchdog must be fed around it,
   and the guards are not running. This is a second, independent reason the
   relay must already be open before an update starts.
-- [ ] Decide whether to erase the whole staging slot up front or block-by-block
-      as data arrives. Up front is simpler and keeps the stalls out of the
-      streaming path; it also means a longer window before the first byte lands.
+- [x] Whole-slot vs per-block erase: decided. The bootloader erases the whole
+      slot with GPIO6 held low (the relay forced off) for the whole life of the
+      update, so the full erase costs time only, never a heat window.
 
 ---
 

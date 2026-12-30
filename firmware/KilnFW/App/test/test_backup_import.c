@@ -69,6 +69,11 @@ void test_stub_zones_set_model(uint8_t zone_index, float k_dc, float tau_s, floa
 // Defined in test_kiln_cfg_store.c -- see its own doc comment; flips one
 // byte of the shared zones_config_export_blob() stub content.
 void test_stub_kiln_cfg_export_content_toggle_byte0(void);
+void test_stub_kiln_cfg_export_content_ensure_zone(void);
+void test_stub_kiln_cfg_export_content_clear_zones(void);
+void test_stub_kiln_cfg_export_content_set_zone_mask(uint8_t z, uint8_t mask);
+void test_stub_kiln_cfg_export_content_set_tuning_seq(uint8_t z, uint32_t seq);
+void test_stub_kiln_cfg_export_content_reset(void);
 
 // Defined in test_safety_cfg_store.c -- flags the live safety_cfg_store cache as
 // fetched without touching its contents. kiln_cfg_store only captures the Pico
@@ -87,6 +92,8 @@ static bool s_test_autotune_running_for_mode_gate = false;
 // the flag is actually SET there (store-then-read pairing), not merely clear
 // before and after.
 bool backup_import_restore_in_flight(void);
+/* backup_import.c dismisses the stored all-zones autotune result after a committed restore (engine not linked here) */
+bool autotune_engine_az_dismiss(void) { return false; }
 static bool s_test_restore_flag_seen_set_at_heat_read = false;
 // relay_authority.h's factory reset in flight mark (HTTP audit L37 follow-up, MED-2): the guarded
 // persistence setters linked into this executable (aux_outputs_cfg_set(), ramp_assist_cfg, display_power,
@@ -96,6 +103,17 @@ bool g_test_reset_in_flight = false;
 bool relay_authority_reset_in_flight(void) { return g_test_reset_in_flight; }
 bool g_test_reset_refuses_writer = false;
 bool relay_authority_reset_refuses_writer(void) { return g_test_reset_refuses_writer; }
+/* CFGOWN: the zones batch owner as a depth counter; the real one is exercised in test_backup_real_stores.c. */
+int g_test_batch_depth = 0, g_test_batch_begins = 0;
+bool g_test_batch_begin_ok = true;
+bool zones_config_batch_begin(void)
+{
+    if (!g_test_batch_begin_ok) return false;
+    g_test_batch_begins++;
+    g_test_batch_depth++;
+    return true;
+}
+void zones_config_batch_end(void) { g_test_batch_depth--; }
 void relay_authority_heat_run_active(bool *profile_running_out, bool *autotune_running_out)
 {
     if (backup_import_restore_in_flight()) s_test_restore_flag_seen_set_at_heat_read = true;
@@ -135,6 +153,16 @@ size_t g_test_builtin_count = 28;
 // tests that specifically exercise kiln_configs[]/mode/dry_run/ack-delete
 // call backup_import_apply() directly instead.
 static kiln_cfg_plan_t s_test_backup_plan;
+static bool plan_has_line(const kiln_cfg_plan_t *plan, const char *needle)
+{
+    for (size_t i = 0; i < plan->count; i++) {
+        if (strstr(plan->lines[i], needle) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool test_backup_import_apply(const char *body, char *err_msg, size_t err_cap)
 {
     memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
@@ -255,6 +283,7 @@ profile_decode_result_t profile_decode_blob(const void *blob, size_t len, profil
 // executable; these keep the same validation contract as the real setters.
 #include "unit_pref.h"
 #include "ramp_assist_cfg.h"
+#include "energy_rates_cfg.h"
 #include "display_power_cfg.h"
 #include "time_sync.h"
 /* g_builtin_profile_count: see g_test_builtin_count above (real width 28; hidden mask is 32 bits) */
@@ -319,6 +348,7 @@ static void pf_reset(void)
     g_pf_ids_valid = true;
     fake_kv_reset_all();
     (void)unit_pref_start(); (void)ramp_assist_cfg_start(); (void)display_power_cfg_start();
+    cooling_cfg_reset_for_test(); (void)cooling_cfg_start();
     strcpy(g_pf_tz, "UTC0"); memset(g_pf_hidden, 0, sizeof(g_pf_hidden));
     memset(g_pf_rname, 0, sizeof(g_pf_rname)); memset(g_pf_rtype, 0, sizeof(g_pf_rtype));
 }
@@ -393,7 +423,7 @@ esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *field, const char *valu
    Same local-stub convention as httpd_resp_set_hdr() just above. */
 void web_set_asset_cache_headers(httpd_req_t *r);
 void web_set_asset_cache_headers(httpd_req_t *r) { (void)r; }
-static char s_send_last_body[320] = "";
+static char s_send_last_body[4608] = "";
 static int s_send_last_err_code = 0;
 static char s_send_last_err_msg[96] = "";
 esp_err_t httpd_resp_send(httpd_req_t *r, const char *buf, long long buf_len)
@@ -659,6 +689,11 @@ typedef struct {
     float cal_offset_c;
     bool set_sheath_called;
     float tc_sheath_tau_s;
+    bool set_model_source_called;
+    uint8_t model_source; /* C1 (zones v28) */
+    bool set_loss_called;  /* C3 (zones v29) */
+    uint8_t loss_source;
+    float loss_alpha, loss_beta, loss_t_amb_c, loss_t_lo_c, loss_t_hi_c;
     bool set_ramp_called;
     float max_ramp_c_per_hr;
     bool set_sanity_called;
@@ -797,6 +832,11 @@ extern int g_stub_safety_cfg_write_n_pairs;
 extern bool g_stub_safety_cfg_write_commit_arg;
 extern safety_cfg_post_pair_t g_stub_safety_cfg_write_pairs[8];
 extern int g_settings_source_save_calls;
+extern bool g_normalize_j7_result;
+extern int g_call_seq, g_normalize_j7_seq, g_save_seq;
+extern int g_normalize_j7_calls;
+extern int g_tc_apply_calls;
+extern bool g_force_save_fail;
 extern bool s_relay_type_pushed[STUB_ZONE_COUNT];
 extern int g_relay_type_push_calls;
 /* safety_ceiling_sync_apply_lower() fake (review of 34a2da1b): counts calls
@@ -811,6 +851,7 @@ static safety_cfg_writer_t g_stub_pairs_owner = SAFETY_CFG_WRITER_NONE;
 static float g_apply_lower_last_max[STUB_ZONE_COUNT];
 static int g_total_write_calls;
 static int g_profile_save_calls;
+static int g_profile_restore_saves;
 static int g_profile_save_refusals; /* live validator refused inside the profiles_http_save stub */
 static uint8_t g_last_saved_profile_id;
 static profile_t g_last_saved_profile;
@@ -840,7 +881,8 @@ static void bi_mount_fresh_cfg(void)
     /* aux_out.dat too: it lives on the same scratch mount, and a file left by an
      * earlier test would otherwise leak aux state into the next one. */
     static const char *const files[] = { KILN_CFG_STORE_FILE_PATH, UPDATE_SETTINGS_FILE_PATH,
-                                         AUX_OUTPUTS_FILE_PATH };
+                                         AUX_OUTPUTS_FILE_PATH, WITNESS_OFFSETS_FILE_PATH,
+                                         ENERGY_RATES_FILE_PATH, COOLING_CFG_FILE_PATH };
     char path[600];
     cfg_fs_deinit();
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
@@ -860,22 +902,16 @@ static void bi_mount_fresh_cfg(void)
     }
 }
 
+extern uint32_t g_bi_live_meaning[3]; /* defined with its stub, zones_config_witness_meaning(), below */
 static void reset_stub_state(void)
 {
     bi_mount_fresh_cfg();
+    witness_offsets_reset_for_test();
+    memset(g_bi_live_meaning, 0, sizeof(g_bi_live_meaning));
     test_safety_cfg_store_mark_fetched_for_kiln_cfg_store_test();
     memset(s_writes, 0, sizeof(s_writes));
-    /* Real decoded zones configs never leave a zone's settings_source at raw
-     * 0 unintentionally -- zones_http.c's convert_zone_v9() etc. explicitly
-     * seed ZONE_SETTINGS_SOURCE_CUSTOM for anything not actually configured
-     * ("NEVER 0", see that function's own comment); 0 is a REAL, DIFFERENT
-     * value ("copy zone 0's settings"), not a "not set" sentinel. The plain
-     * memset(0) above would otherwise leave every stub zone looking like it
-     * explicitly links to zone 0 -- indistinguishable, for zone 0 itself,
-     * from a self-reference -- which is not a state real firmware ever
-     * produces and would make zones_config_settings_source_import_has_cycle()
-     * below manufacture a false cycle out of zones no test ever actually
-     * linked. */
+    /* Stub slots are seeded CUSTOM so tests start from a link-free config. (A live factory board can hold raw 0
+     * in unopened slots; the real probe maps those to Custom itself, covered in test_zones_http.c.) */
     for (uint8_t i = 0; i < STUB_ZONE_COUNT; i++) {
         for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
             s_writes[i].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
@@ -909,8 +945,13 @@ static void reset_stub_state(void)
     test_stub_zones_set_thermo_count(3);
     for (uint8_t i = 0; i < STUB_ZONE_COUNT; i++) {
         test_stub_zones_set_max_ramp(i, true, 1000.0f);
+        s_writes[i].thermo_mask = (uint8_t)(1u << i); /* OT-01: one thermocouple per active zone */
     }
     g_settings_source_save_calls = 0;
+    g_tc_apply_calls = 0;
+    g_force_save_fail = false;
+    g_normalize_j7_result = false;
+    g_call_seq = g_normalize_j7_seq = g_save_seq = 0;
     /* s_test_snapshot itself is not reset here -- zones_config_get_full_copy()
      * always overwrites it in full before any test's import can reach a
      * restore, same as the real zones_cfg_t snapshot it stands in for, so
@@ -923,9 +964,10 @@ static void reset_stub_state(void)
 
 // ---- zones_http.h getters this TU needs (not already supplied elsewhere) --
 
+/* Mirrors the production getter (owner 2026-11-29): always the hardware relay count, whatever was stored. */
 uint8_t zones_config_get_relay_count(void)
 {
-    return s_relay_count;
+    return KILN_IO_RELAY_COUNT;
 }
 
 static int g_topology_set_calls = 0;
@@ -936,6 +978,12 @@ bool zones_config_set_topology_no_save(uint8_t thermo_count, uint8_t relay_count
         return false;
     }
     g_topology_set_calls++;
+    /* Mirrors the real accessor: a 0->N transition opens every slot/group Custom (never factory raw 0). */
+    for (uint8_t z = 0; z < thermo_count; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            s_writes[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        }
+    }
     g_topology_set_thermo = thermo_count;
     g_topology_set_relay = relay_count;
     test_stub_zones_set_thermo_count(thermo_count);
@@ -992,9 +1040,14 @@ bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
     return true;
 }
 
+/* MED-1/INFO-9: the import asks whether the safety peer can serve a J7 zone; the test peer always can. */
+static bool s_j7_peer_ok = true;
+bool zones_config_json_j7_peer_ok_for_mask(uint8_t thermo_mask) { (void)thermo_mask; return s_j7_peer_ok; }
+
+static int s_thermo_mask_unreadable_zone = -1; /* >= 0: the getter fails for that zone (unreadable live mask) */
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 {
-    if (!out_mask || zone_index >= STUB_ZONE_COUNT) {
+    if (!out_mask || zone_index >= STUB_ZONE_COUNT || (int)zone_index == s_thermo_mask_unreadable_zone) {
         return false;
     }
     *out_mask = s_writes[zone_index].thermo_mask;
@@ -1008,6 +1061,23 @@ bool zones_config_get_ct_mask(uint8_t zone_index, uint8_t *out_mask)
     }
     *out_mask = s_writes[zone_index].ct_mask;
     return true;
+}
+
+/* WITNESS_CONE WP8: the live meaning stamp of a zone (the real one hashes the zones config in RAM). The stub
+ * returns what a test put in g_bi_live_meaning; 0 = unknown. */
+uint32_t g_bi_live_meaning[3];
+bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning)
+{
+    if (out_meaning == NULL || zone >= 3) {
+        return false;
+    }
+    *out_meaning = g_bi_live_meaning[zone];
+    return true;
+}
+
+bool zones_config_witness_offsets_meaning(uint8_t zone, uint32_t *out_meaning)
+{
+    return zones_config_witness_meaning(zone, out_meaning); /* the stub carries no tau: the unsalted stamp */
 }
 
 bool zones_config_get_cal_offset(uint8_t zone_index, float *out_cal_offset_c)
@@ -1064,6 +1134,24 @@ bool zones_config_get_temp_limits(uint8_t zone_index, float *out_max_temp_c, flo
  * backup's zone tuning always succeeds once validated. */
 SafetyLinkClass *s_hw_safety = NULL;
 
+/* Owner 2026-12-26: the real check lives in safety_ceiling_sync.c (host-tested in test_zones_http.c and
+ * test_safety_ceiling_policy.c). Here a test sets g_stub_ceiling_lowered_refuse to model "the value would lower the
+ * ceiling below the live reading": the import (dry run included) must then refuse with the stub's sentence. */
+bool g_stub_ceiling_lowered_refuse = false;
+int g_stub_ceiling_check_calls = 0;
+bool safety_ceiling_sync_check_lowered_vs_live(SafetyLinkClass *link, const float *new_max_temp_c, size_t n,
+                                                char *reason_out, size_t reason_cap)
+{
+    (void)link;
+    (void)new_max_temp_c;
+    (void)n;
+    g_stub_ceiling_check_calls++;
+    if (reason_out && reason_cap > 0) {
+        snprintf(reason_out, reason_cap, "%s", g_stub_ceiling_lowered_refuse ? "The kiln is at 883 F now. Set the maximum temperature above that, or save it after the kiln cools." : "");
+    }
+    return !g_stub_ceiling_lowered_refuse;
+}
+
 bool safety_ceiling_sync_guard_raise(SafetyLinkClass *link, const float *new_max_temp_c, size_t n,
                                       safety_ceiling_sync_result_t *out_result, char *reason_out,
                                       size_t reason_cap, safety_ceiling_refusal_class_t *out_refusal_class)
@@ -1100,6 +1188,16 @@ void safety_ceiling_sync_apply_lower(SafetyLinkClass *link, const float *new_max
         reason_out[0] = '\0';
     }
 }
+
+/* L14 / L13: backup_import.c brackets the apply with the save-in-progress mark and tells the zones
+ * module a batch committed. Both real bodies live in modules not linked here; the fakes count calls so
+ * the import's pairing and its commit note are pinned. */
+static int g_save_begin_calls;
+static int g_save_end_calls;
+static int g_batch_committed_calls;
+void safety_ceiling_sync_save_begin(void) { g_save_begin_calls++; }
+void safety_ceiling_sync_save_end(void) { g_save_end_calls++; }
+void zones_config_note_batch_committed(void) { g_batch_committed_calls++; }
 
 /* 2026-09-16 config-backup round-trip gap closure: backup_import.c
  * (#included above) now calls safety_cfg_write_apply_pairs() to push the
@@ -1174,6 +1272,20 @@ bool zones_config_get_executor_thresholds(uint8_t zone_index, float *o1, float *
     return g_stub_exec_thresholds_present;
 }
 
+/* BACKUP-GAPS F2: board-wide settings the backup now carries. */
+static uint8_t g_stub_max_simultaneous_relays;
+static bool g_stub_continue_on_zone_trip;
+uint8_t zones_config_get_max_simultaneous_relays(void) { return g_stub_max_simultaneous_relays; }
+bool zones_config_get_continue_on_zone_trip(void) { return g_stub_continue_on_zone_trip; }
+bool zones_config_set_load_policy_no_save(uint8_t max_simultaneous_relays, bool continue_on_zone_trip, float pc_link_abort_silence_ms)
+{
+    if (max_simultaneous_relays > KILN_IO_RELAY_COUNT || pc_link_abort_silence_ms < 0.0f || pc_link_abort_silence_ms > ZONE_PC_LINK_SILENCE_MS_MAX) return false;
+    g_stub_max_simultaneous_relays = max_simultaneous_relays;
+    g_stub_continue_on_zone_trip = continue_on_zone_trip;
+    g_stub_pc_link_silence_ms = pc_link_abort_silence_ms;
+    return true;
+}
+
 bool zones_config_get_pc_link_abort_silence_ms(float *out_ms)
 {
     if (out_ms) *out_ms = g_stub_pc_link_silence_ms;
@@ -1189,6 +1301,8 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
     *out_window_ms = s_writes[zone_index].heater_window_ms;
     *out_min_on_ms = s_writes[zone_index].heater_min_on_ms;
     *out_min_off_ms = s_writes[zone_index].heater_min_off_ms;
+    /* The real getter clamps at use (HWINDOW-G3); this stub runs the same inline helper. */
+    zone_heater_cfg_clamp_for_use(out_window_ms, out_min_on_ms, out_min_off_ms);
     return true;
 }
 
@@ -1423,6 +1537,14 @@ bool zones_config_get_model_fit_context(uint8_t zone_index, float *out_fit_temp_
     *out_fit_ambient_c = s_writes[zone_index].model_fit_ambient_c;
     return true;
 }
+static uint16_t s_stub_kiln_volume_dl;
+uint16_t zones_config_get_kiln_volume_dl(void) { return s_stub_kiln_volume_dl; }
+bool zones_config_set_kiln_volume_dl_no_save(uint16_t dl)
+{
+    if (dl != 0u && (dl < KILN_VOLUME_DL_MIN || dl > KILN_VOLUME_DL_MAX)) return false;
+    s_stub_kiln_volume_dl = dl;
+    return true;
+}
 bool zones_config_get_coil_power_w(uint8_t zone_index, float *out_power_w)
 {
     if (!out_power_w || zone_index >= STUB_ZONE_COUNT) return false;
@@ -1605,6 +1727,10 @@ bool zones_config_set_model_no_save(uint8_t zone_index, float k_dc, float tau_s,
     g_total_write_calls++;
     return true;
 }
+zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s)
+{
+    return zones_config_set_model_no_save(zone_index, k_dc, tau_s, dead_time_s) ? ZONES_SET_OK : ZONES_SET_REJECTED;
+}
 bool zones_config_set_tc_type(uint8_t zone_index, uint8_t tc_type)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
@@ -1653,21 +1779,45 @@ bool zones_config_set_relay_mask_no_save(uint8_t zone_index, uint8_t relay_mask)
     g_total_write_calls++;
     return true;
 }
+static bool stub_j7_held_by_other(uint8_t zone_index, uint8_t thermo_mask)
+{
+    if (!zones_thermo_mask_is_safety_tc(thermo_mask)) return false;
+    for (uint8_t z = 0; z < STUB_ZONE_COUNT; z++) {
+        if (z != zone_index && zones_thermo_mask_is_safety_tc(s_writes[z].thermo_mask)) return true;
+    }
+    return false;
+}
+/* The real strict setters refuse anything but exactly one thermocouple; the restore setter keeps the loose rule. */
 bool zones_config_set_thermo_mask(uint8_t zone_index, uint8_t thermo_mask)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
+    if (!zones_thermo_mask_valid_single(thermo_mask)) return false;
+    if (stub_j7_held_by_other(zone_index, thermo_mask)) return false; /* real setter: at most one J7 zone */
     s_writes[zone_index].set_thermo_mask_called = true;
     s_writes[zone_index].thermo_mask = thermo_mask;
+    if (zones_thermo_mask_is_safety_tc(thermo_mask)) s_writes[zone_index].cal_offset_c = 0.0f; /* real setter zeroes cal on J7 (A3) */
+    g_total_write_calls++;
+    return true;
+}
+static bool stub_set_thermo_mask_body(uint8_t zone_index, uint8_t thermo_mask)
+{
+    if (zone_index >= STUB_ZONE_COUNT) return false;
+    if (stub_j7_held_by_other(zone_index, thermo_mask)) return false; /* real setter: at most one J7 zone */
+    s_writes[zone_index].set_thermo_mask_called = true;
+    s_writes[zone_index].thermo_mask = thermo_mask;
+    if (zones_thermo_mask_is_safety_tc(thermo_mask)) s_writes[zone_index].cal_offset_c = 0.0f; /* real setter zeroes cal on J7 (A3) */
     g_total_write_calls++;
     return true;
 }
 bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)
 {
-    if (zone_index >= STUB_ZONE_COUNT) return false;
-    s_writes[zone_index].set_thermo_mask_called = true;
-    s_writes[zone_index].thermo_mask = thermo_mask;
-    g_total_write_calls++;
-    return true;
+    if (!zones_thermo_mask_valid_single(thermo_mask)) return false;
+    return stub_set_thermo_mask_body(zone_index, thermo_mask);
+}
+bool zones_config_restore_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)
+{
+    if (!zones_thermo_mask_valid(thermo_mask, STUB_ZONE_COUNT)) return false; /* loose pre-OT-01 rule */
+    return stub_set_thermo_mask_body(zone_index, thermo_mask);
 }
 bool zones_config_set_ct_mask(uint8_t zone_index, uint8_t ct_mask)
 {
@@ -1688,6 +1838,7 @@ bool zones_config_set_ct_mask_no_save(uint8_t zone_index, uint8_t ct_mask)
 bool zones_config_set_cal_offset(uint8_t zone_index, float cal_offset_c)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
+    if (cal_offset_c != 0.0f && zones_thermo_mask_is_safety_tc(s_writes[zone_index].thermo_mask)) return false; /* real setter: J7 has no cal */
     s_writes[zone_index].set_cal_called = true;
     s_writes[zone_index].cal_offset_c = cal_offset_c;
     g_total_write_calls++;
@@ -1696,8 +1847,53 @@ bool zones_config_set_cal_offset(uint8_t zone_index, float cal_offset_c)
 bool zones_config_set_cal_offset_no_save(uint8_t zone_index, float cal_offset_c)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
+    if (cal_offset_c != 0.0f && zones_thermo_mask_is_safety_tc(s_writes[zone_index].thermo_mask)) return false; /* real setter: J7 has no cal */
     s_writes[zone_index].set_cal_called = true;
     s_writes[zone_index].cal_offset_c = cal_offset_c;
+    g_total_write_calls++;
+    return true;
+}
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
+{
+    if (zone_index >= STUB_ZONE_COUNT) return false;
+    *out_source = s_writes[zone_index].loss_source;
+    *out_alpha = s_writes[zone_index].loss_alpha;
+    *out_beta = s_writes[zone_index].loss_beta;
+    *out_t_amb_c = s_writes[zone_index].loss_t_amb_c;
+    *out_t_lo_c = s_writes[zone_index].loss_t_lo_c;
+    *out_t_hi_c = s_writes[zone_index].loss_t_hi_c;
+    return true;
+}
+bool zones_config_set_loss_model_no_save(uint8_t zone_index, uint8_t source, float alpha, float beta, float t_amb_c,
+                                         float t_lo_c, float t_hi_c)
+{
+    if (zone_index >= STUB_ZONE_COUNT || !zone_loss_params_valid(source, alpha, beta, t_amb_c, t_lo_c, t_hi_c)) return false;
+    s_writes[zone_index].set_loss_called = true;
+    s_writes[zone_index].loss_source = source;
+    s_writes[zone_index].loss_alpha = alpha;
+    s_writes[zone_index].loss_beta = beta;
+    s_writes[zone_index].loss_t_amb_c = t_amb_c;
+    s_writes[zone_index].loss_t_lo_c = t_lo_c;
+    s_writes[zone_index].loss_t_hi_c = t_hi_c;
+    g_total_write_calls++;
+    return true;
+}
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
+{
+    if (!out_source || zone_index >= STUB_ZONE_COUNT) return false;
+    *out_source = s_writes[zone_index].model_source;
+    return true;
+}
+void test_stub_zones_set_model_source(uint8_t zone_index, uint8_t source)
+{
+    if (zone_index < STUB_ZONE_COUNT) s_writes[zone_index].model_source = source;
+}
+bool zones_config_set_model_source_no_save(uint8_t zone_index, uint8_t source)
+{
+    if (zone_index >= STUB_ZONE_COUNT || source > ZONE_MODEL_SOURCE_EFFECTIVE) return false;
+    s_writes[zone_index].set_model_source_called = true;
+    s_writes[zone_index].model_source = source;
     g_total_write_calls++;
     return true;
 }
@@ -1984,6 +2180,9 @@ bool zones_config_set_zone_type_no_save(uint8_t zone_index, zone_type_t type)
 bool zones_config_set_model_fit_context(uint8_t zone_index, float fit_temp_c, float fit_ambient_c)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
+    /* mirrors the real setter: a stored loss model needs its anchor inside its own range */
+    if (!zone_loss_fit_temp_ok(s_writes[zone_index].loss_source, s_writes[zone_index].loss_t_amb_c,
+                               s_writes[zone_index].loss_t_hi_c, fit_temp_c)) return false;
     s_writes[zone_index].set_model_fit_context_called = true;
     s_writes[zone_index].model_fit_temp_c = fit_temp_c;
     s_writes[zone_index].model_fit_ambient_c = fit_ambient_c;
@@ -1993,6 +2192,9 @@ bool zones_config_set_model_fit_context(uint8_t zone_index, float fit_temp_c, fl
 bool zones_config_set_model_fit_context_no_save(uint8_t zone_index, float fit_temp_c, float fit_ambient_c)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
+    /* mirrors the real setter: a stored loss model needs its anchor inside its own range */
+    if (!zone_loss_fit_temp_ok(s_writes[zone_index].loss_source, s_writes[zone_index].loss_t_amb_c,
+                               s_writes[zone_index].loss_t_hi_c, fit_temp_c)) return false;
     s_writes[zone_index].set_model_fit_context_called = true;
     s_writes[zone_index].model_fit_temp_c = fit_temp_c;
     s_writes[zone_index].model_fit_ambient_c = fit_ambient_c;
@@ -2224,6 +2426,24 @@ bool zones_config_set_timing_profile_raw_no_save(uint8_t profile_index, const ch
  * firmware, but modeled here in the same s_writes[] table since this
  * stub file's only job is observing what backup_import_apply() commits,
  * not replicating the real store split. */
+/* BACKUP-GAPS F7: a kiln configuration switch forgets the measured heater currents. */
+static int s_normals_invalidate_calls;
+bool zone_normals_invalidate_mask(uint8_t zone_mask)
+{
+    s_normals_invalidate_calls++;
+    for (uint8_t zi = 0; zi < STUB_ZONE_COUNT; zi++) {
+        if (zone_mask & (1u << zi)) {
+            s_writes[zi].normal_current_measured = false;
+            s_writes[zi].normal_current_a = 0.0f;
+        }
+    }
+    return true;
+}
+int zone_normals_invalidate_calls_for_test(void) { return s_normals_invalidate_calls; }
+/* AGEFW-1R3 M1: a different kiln deletes the element measurement (the real one deletes the file and posts the clear). */
+static int s_ew_clear_calls;
+esp_err_t element_watch_store_erase_for_reset(void) { s_ew_clear_calls++; return ESP_OK; }
+int element_watch_clear_calls_for_test(void) { return s_ew_clear_calls; }
 bool zone_normals_set(uint8_t zone_index, float amps)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
@@ -2346,11 +2566,27 @@ bool zones_config_set_settings_source_unchecked_no_save(uint8_t zone_index, uint
 
 int g_settings_source_save_calls;
 
+int g_tc_apply_calls;
+bool g_force_save_fail; /* test hook: zones_config_save_now() fails */
+void zones_config_apply_channel_tc_types(void) { g_tc_apply_calls++; }
+/* OT-01: the live-zone J7 normaliser the restore runs over the full merged view before its save. */
+int g_normalize_j7_calls;
+bool g_normalize_j7_result; /* what the stubbed normaliser reports (live zone changed) */
+int g_call_seq;             /* monotonic order stamp shared by the normaliser and save stubs */
+int g_normalize_j7_seq;
+int g_save_seq;
+bool zones_config_normalize_tc_j7_no_save(void)
+{
+    g_normalize_j7_calls++;
+    g_normalize_j7_seq = ++g_call_seq;
+    return g_normalize_j7_result;
+}
 bool zones_config_save_now(void)
 {
+    g_save_seq = ++g_call_seq;
     g_settings_source_save_calls++;
     g_total_write_calls++;
-    return true;
+    return !g_force_save_fail;
 }
 
 /* Batched-save follow-up (2026-09-28): backup_import.c now snapshots the
@@ -2400,6 +2636,11 @@ void zones_config_restore_snapshot_no_save(const zones_cfg_t *snapshot)
  * post-batch zone relay masks against the enabled aux mask. zones_config_json.c is not linked into
  * this executable, so this settable stand-in plays the provider-backed accessor. */
 static uint8_t g_fake_aux_enabled_mask = 0;
+void zones_config_json_relay_label(uint8_t relay_1based, char *out, size_t cap)
+{
+    static const char *const k[] = {"K3/J8", "K5/J11", "K2/J4", "K1/J3"};
+    snprintf(out, cap, "%s", (relay_1based >= 1 && relay_1based <= 4) ? k[relay_1based - 1] : "relay ?");
+}
 uint8_t zones_config_json_aux_enabled_mask(void)
 {
     return g_fake_aux_enabled_mask;
@@ -2470,16 +2711,16 @@ void zones_config_push_relay_type(uint8_t zone_index)
 bool zones_config_settings_source_import_has_cycle(uint8_t group,
                                                     const bool has_override[MAX31856_CHANNEL_COUNT],
                                                     const uint8_t override_source[MAX31856_CHANNEL_COUNT],
-                                                    uint8_t *out_cycle_zone)
+                                                    uint8_t thermo_count, uint8_t *out_cycle_zone)
 {
     if (group >= SRC_GROUP_COUNT) return true;
     uint8_t chain[STUB_ZONE_COUNT];
     for (uint8_t i = 0; i < STUB_ZONE_COUNT; i++) {
         chain[i] = s_writes[i].settings_source[group];
     }
-    uint8_t thermo_count = zones_config_get_thermo_count();
+
     return zone_settings_source_chain_import_has_cycle(chain, has_override, override_source, thermo_count,
-                                                        out_cycle_zone);
+                                                        zones_config_get_thermo_count(), out_cycle_zone);
 }
 
 bool zones_config_set_safety_tc_type(uint8_t tc_type)
@@ -2541,6 +2782,59 @@ bool profiles_http_save(uint8_t requested_id, const profile_t *candidate, uint8_
         g_profile_save_refusals++;
         return false;
     }
+    g_profile_save_calls++;
+    g_total_write_calls++;
+    uint8_t id = (requested_id < PROFILES_MAX_COUNT) ? requested_id : 0;
+    g_last_saved_profile_id = id;
+    g_last_saved_profile = *candidate;
+    if (out_id) *out_id = id;
+    if (out_warning_count) *out_warning_count = 0;
+    return true;
+}
+
+/* BACKUP-GAPS F6: favourite profiles. */
+static profiles_slot_bitmap_t s_fav_user_stub;
+static uint32_t s_fav_builtin_stub;
+static int s_fav_set_masks_calls;
+static bool s_fav_set_masks_fail;
+bool profiles_slot_used(uint8_t id) { return id < PROFILES_MAX_COUNT && s_profile_present[id]; }
+bool profiles_favorites_is(uint8_t id)
+{
+    if (id < PROFILES_MAX_COUNT) {
+        return profiles_slot_bitmap_test(&s_fav_user_stub, id);
+    }
+    return id >= PROFILE_BUILTIN_ID_BASE && id < PROFILE_BUILTIN_ID_BASE + 32 && (s_fav_builtin_stub & (1u << (id - PROFILE_BUILTIN_ID_BASE))) != 0;
+}
+esp_err_t profiles_favorites_set_masks(const profiles_slot_bitmap_t *user, uint32_t builtin)
+{
+    s_fav_user_stub = *user;
+    s_fav_builtin_stub = builtin;
+    s_fav_set_masks_calls++;
+    return s_fav_set_masks_fail ? ESP_FAIL : ESP_OK;
+}
+
+/* The restore save: same recording as profiles_http_save() above, but only the checks that do not depend on today's settings. */
+bool profiles_http_save_restore(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id, uint8_t *out_warning_count,
+                                char *err_msg, size_t err_cap)
+{
+    static const profile_validate_state_t k_lenient = { .lenient = true };
+    char local_err[160];
+    if (err_msg == NULL || err_cap == 0) {
+        err_msg = local_err;
+        err_cap = sizeof(local_err);
+    }
+    for (uint8_t si = 0; si < candidate->segment_count; si++) {
+        if (candidate->segments[si].seg_kind == PROFILE_SEG_KIND_RELAY_IO &&
+            !validate_io_segment_in_state(&candidate->segments[si], (uint8_t)(si + 1u), &k_lenient, err_msg, err_cap)) {
+            g_profile_save_refusals++;
+            return false;
+        }
+    }
+    if (!validate_on_off_rules_in_state(candidate, &k_lenient, err_msg, err_cap)) {
+        g_profile_save_refusals++;
+        return false;
+    }
+    g_profile_restore_saves++;
     g_profile_save_calls++;
     g_total_write_calls++;
     uint8_t id = (requested_id < PROFILES_MAX_COUNT) ? requested_id : 0;
@@ -2687,9 +2981,17 @@ static void test_group_a_pass1_range_checks(void)
              "\"tuning_step_ambient_c\":20,\"tuning_raw_rise_c\":5,\"tuning_rise_inf_c\":1e39", tv);
     TEST_CHECK(backup_zone_refused(tail, "tuning_*"), "tuning_rise_inf_c beyond float range refused");
     TEST_CHECK(backup_zone_refused("\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"model_fit_temp_c\":1e300,"
-                                   "\"model_fit_ambient_c\":20", "model_fit"), "model_fit_temp_c 1e300 refused");
+                                   "\"model_fit_ambient_c\":20", "model fit"), "model_fit_temp_c 1e300 refused");
     TEST_CHECK(backup_zone_refused("\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"model_fit_temp_c\":500,"
-                                   "\"model_fit_ambient_c\":5000", "model_fit"), "model_fit_ambient_c 5000 refused");
+                                   "\"model_fit_ambient_c\":5000", "model fit"), "model_fit_ambient_c 5000 refused");
+    /* C3: a loss model needs a fit temperature inside [ambient + 5, loss_t_hi_c], refused in pass 1 (the commit cannot fail). */
+    const char *loss = "\"loss_source\":1,\"loss_alpha\":0.0002,\"loss_beta\":1e-13,\"loss_t_amb_c\":20,"
+                       "\"loss_t_lo_c\":300,\"loss_t_hi_c\":1100";
+    char lt[700];
+    snprintf(lt, sizeof(lt), "\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,%s", loss);
+    TEST_CHECK(backup_zone_refused(lt, "model_fit_temp_c"), "a loss model with no model fit context is refused");
+    snprintf(lt, sizeof(lt), "\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"model_fit_temp_c\":1200,\"model_fit_ambient_c\":20,%s", loss);
+    TEST_CHECK(backup_zone_refused(lt, "model_fit_temp_c"), "a loss model whose fit temperature is above loss_t_hi_c is refused");
 }
 
 static void test_group_a_prefs_bool_exact(void)
@@ -2700,6 +3002,16 @@ static void test_group_a_prefs_bool_exact(void)
     TEST_CHECK(!backup_prefs_bool("falsey", &b), "falsey refused");
     TEST_CHECK(backup_prefs_bool("true}", &b) && b, "true accepted");
     TEST_CHECK(backup_prefs_bool("false,", &b) && !b, "false accepted");
+}
+
+static void test_kiln_cfg_json_field_bool_exact(void)
+{
+    TEST_SECTION("kiln_cfg_json_field_bool -- exact true/false only (is_active, enabled)");
+    bool b = false;
+    TEST_CHECK(!kiln_cfg_json_field_bool("{\"is_active\": trueXYZ}", "is_active", &b), "trueXYZ is not true");
+    TEST_CHECK(!kiln_cfg_json_field_bool("{\"enabled\":falsey}", "enabled", &b), "falsey is not false");
+    TEST_CHECK(kiln_cfg_json_field_bool("{\"is_active\": true}", "is_active", &b) && b, "true accepted");
+    TEST_CHECK(kiln_cfg_json_field_bool("{\"enabled\":false,\"x\":1}", "enabled", &b) && !b, "false accepted");
 }
 
 static const char *s_hdr_dry = NULL, *s_hdr_mode = NULL, *s_hdr_ack = NULL;
@@ -2858,7 +3170,7 @@ static const char *k_job_body =
     "{\"kind\":\"kilnctl_backup\",\"version\":4,\"profiles\":[],"
     "\"zones\":[{\"index\":0,\"pid_kp\":2,\"pid_ki\":0,\"pid_kd\":0}]}";
 
-static void run_backup_import_job_with_body(const char *body)
+static void run_backup_import_job_with_body_mode(const char *body, kiln_cfg_restore_mode_t mode)
 {
     httpd_req_t req;
     memset(&req, 0, sizeof(req));
@@ -2868,7 +3180,7 @@ static void run_backup_import_job_with_body(const char *body)
         return;
     }
     memset(ctx, 0, sizeof(*ctx));
-    ctx->mode = KILN_CFG_RESTORE_MERGE;
+    ctx->mode = mode;
     ctx->ack_delete_count = -1;
     ctx->content_len = strlen(body);
     s_recv_feed = body;
@@ -2876,6 +3188,11 @@ static void run_backup_import_job_with_body(const char *body)
     backup_import_job(&req, ctx); /* frees ctx */
     s_recv_feed = NULL;
     s_recv_feed_off = 0;
+}
+
+static void run_backup_import_job_with_body(const char *body)
+{
+    run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
 }
 
 static void test_backup_import_job_rechecks_mode_gate_before_writing(void)
@@ -3028,6 +3345,7 @@ static void test_unknown_version_refused(void)
     bool ok = test_backup_import_apply(body, err, sizeof(err));
 
     TEST_CHECK(!ok, "version 8 is newer than this firmware's BACKUP_FORMAT_VERSION (7) -- must be refused");
+    TEST_CHECK(strstr(err, "unsupported backup version") != NULL, "refused by the version check, not a topology error");
     TEST_CHECK(g_total_write_calls == 0, "nothing written for an unsupported version");
 }
 
@@ -3039,16 +3357,18 @@ static void test_fractional_and_huge_version_refused(void)
         "{\"kind\":\"kilnctl_backup\",\"version\":1.5,\"profiles\":[],\"zones\":[]}",
         "{\"kind\":\"kilnctl_backup\",\"version\":1e300,\"profiles\":[],\"zones\":[]}",
         "{\"kind\":\"kilnctl_backup\",\"version\":-1e300,\"profiles\":[],\"zones\":[]}",
+        "{\"kind\":\"kilnctl_backup\",\"version\":0,\"profiles\":[],\"zones\":[]}",
     };
     for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
         reset_stub_state();
         char err[160];
         TEST_CHECK(!test_backup_import_apply(bodies[i], err, sizeof(err)), "non-integer/huge version refused");
+        TEST_CHECK(strstr(err, "unsupported backup version") != NULL, "refused by the version check itself");
         TEST_CHECK(g_total_write_calls == 0, "nothing written");
     }
     reset_stub_state();
     char err[160];
-    TEST_CHECK(test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":7,\"profiles\":[],\"zones\":[]}",
+    TEST_CHECK(test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[]}",
                                         err, sizeof(err)),
                "integer version 7 still accepted");
 }
@@ -3145,6 +3465,1190 @@ static void test_overlong_zone_name_rejected(void)
 // build: a v2 body that never had the sentinel (what this build now
 // exports), and a v2 body that DOES still carry it (what firmware already
 // live on the bench exported before this fix, and may still be handed to
+
+/* A1/A3: a zone thermo_mask of exactly bit 3 (J7 safety thermocouple) imports; J7 mixed with a
+ * channel, J7 with a nonzero cal, and two J7 zones are all refused with nothing written. */
+static void test_j7_thermo_mask_import(void)
+{
+    TEST_SECTION("backup_import_apply -- J7 zone thermo_mask (bit 3): accepted alone, refused mixed/with cal/twice");
+    static const char head[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[";
+    static const char zfmt[] =
+        "{\"index\":%d,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,"
+        "\"name\":\"Z\",\"relay_mask\":%d,\"thermo_mask\":%d,"
+        "\"cal_offset_c\":%s,\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+        "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":1000,"
+        "\"heater_min_on_ms\":0,\"heater_min_off_ms\":0,"
+        "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+        "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+        "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+        "\"cross_zone_max_delta_c\":0}";
+    struct { int m0; const char *c0; int m1; bool want_ok; const char *what; bool peer_ok; } cases[] = {
+        {8, "0", -1, true, "J7 alone with zero cal imports", true},
+        {9, "0", -1, false, "J7 mixed with channel 0 refused", true},
+        {8, "2.5", -1, false, "J7 with nonzero cal refused", true},
+        {8, "0", 8, false, "two J7 zones refused", true},
+        {8, "0", 2, true, "J7 on zone 0 and an ESP channel on zone 1 imports", true},
+        {4, "0", 1, true, "A6: zone 0 = channel 2, zone 1 = channel 0 (out of order) imports", true},
+        {4, "0", 8, true, "A6: zone 0 = channel 2, zone 1 = J7 imports", true},
+        {4, "0", 4, false, "A6: two zones on channel 2 refused", true},
+        {3, "0", 4, true, "OT-01 M1: a legacy multi-channel mask restores (warned)", true},
+        {0, "0", 2, true, "OT-01 M1: legacy mask 0 restores (warned)", true},
+        {6, "0", 1, true, "OT-01 M1: legacy channels 1+2 restore (warned)", true},
+        {16, "0", 2, false, "OT-01 M1: a stray bit above 3 stays refused", true},
+        {3, "0", 2, false, "OT-01 M1: a legacy mask sharing a channel with another zone stays refused", true},
+        {2, "0", -2, false, "MED-1: zone 0 takes channel 1, which the untouched live zone 1 owns, refused", true},
+        {8, "0", -1, false, "INFO-9: J7 zone refused while the safety peer is unknown or pre-19", false},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        reset_stub_state();
+        s_j7_peer_ok = cases[i].peer_ok;
+        s_writes[2].thermo_mask = 0; /* zone 2 is not part of these cases; do not let it own channel 2 */
+        char body[3200];
+        char z0[1500], z1[1500];
+        snprintf(z0, sizeof(z0), zfmt, 0, 1, cases[i].m0, cases[i].c0);
+        size_t n = (size_t)snprintf(body, sizeof(body), "%s%s", head, z0);
+        if (cases[i].m1 == -2) {
+            s_writes[1].thermo_mask = 2; /* live zone 1 (not in the backup) owns channel 1 */
+        }
+        if (cases[i].m1 >= 0) {
+            snprintf(z1, sizeof(z1), zfmt, 1, 2, cases[i].m1, "0");
+            n += (size_t)snprintf(body + n, sizeof(body) - n, ",%s", z1);
+        }
+        snprintf(body + n, sizeof(body) - n, "]}");
+        char err[160] = "";
+        bool ok = test_backup_import_apply(body, err, sizeof(err));
+        TEST_CHECK(ok == cases[i].want_ok, cases[i].what);
+        if (!cases[i].want_ok) {
+            TEST_CHECK(g_total_write_calls == 0, "a refused J7 entry writes nothing");
+        } else {
+            TEST_CHECK(s_writes[0].set_thermo_mask_called && s_writes[0].thermo_mask == cases[i].m0,
+                       "mask committed on zone 0");
+        }
+    }
+    s_j7_peer_ok = true;
+}
+
+/* HWINDOW-G3: a backup made before the 60 s use limit may hold a longer window (up to the 600 s load limit);
+ * the restore must accept it (it is clamped at use by zones_config_get_heater_cfg), never fail or reset. */
+static void test_hwindow_longer_window_restores(void)
+{
+    TEST_SECTION("backup_import_apply -- HWINDOW-G3: a 180 s window restores, 600001 ms is refused");
+    static const char zfmt[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1.5,"
+        "\"pid_ki\":0.2,\"pid_kd\":0.05,\"name\":\"Z\",\"relay_mask\":1,\"thermo_mask\":1,\"cal_offset_c\":0,"
+        "\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+        "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":%d,"
+        "\"heater_min_on_ms\":30000,\"heater_min_off_ms\":2000,"
+        "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+        "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+        "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+        "\"cross_zone_max_delta_c\":0}]}";
+    char body[1500];
+    char err[200] = "";
+    reset_stub_state();
+    snprintf(body, sizeof(body), zfmt, 180000);
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "a backup with heater_window_ms 180000 restores");
+    TEST_CHECK(s_writes[0].set_heater_called && s_writes[0].heater_window_ms == 180000.0f,
+               "the stored window is committed unchanged (clamped at use, not at restore)");
+    reset_stub_state();
+    snprintf(body, sizeof(body), zfmt, 600001);
+    TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "a window above the 600 s load limit is refused");
+    TEST_CHECK(g_total_write_calls == 0, "and nothing is written");
+}
+
+/* OT-01 L1: thermo_count 0 with no zone entries restores (zone section skipped); with zone entries it is refused. */
+static void test_ot01_backup_thermo_count_zero_refused(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 L1: thermo_count 0 without zone entries restores, with entries refused");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    char err[200] = "";
+    bool ok = test_backup_import_apply(
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":0,\"relay_count\":0,\"profiles\":[],\"zones\":[]}",
+        err, sizeof(err));
+    TEST_CHECK(ok, "thermo_count 0 and no zone entries restores");
+    TEST_CHECK(g_total_write_calls == 0, "no zone written");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    err[0] = 0;
+    ok = test_backup_import_apply(
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":0,\"relay_count\":0,\"profiles\":[],"
+        "\"zones\":[{\"index\":0,\"relay_mask\":1,\"thermo_mask\":1}]}",
+        err, sizeof(err));
+    TEST_CHECK(!ok, "thermo_count 0 plus zone entries refused");
+    TEST_CHECK(strstr(err, "at least one zone is required") != NULL, "refusal text");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+    test_stub_zones_set_thermo_count(3);
+}
+
+/* A backup carrying only ONE of thermo_count/relay_count is refused ("must both be present"), at live thermo 0 and 3. */
+static void test_backup_only_one_count_key_refused(void)
+{
+    TEST_SECTION("backup_import_apply -- thermo_count-only / relay_count-only bodies are refused, nothing written");
+    static const char *const bodies[] = {
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"profiles\":[],\"zones\":[]}",
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"relay_count\":4,\"profiles\":[],\"zones\":[]}",
+    };
+    static const uint8_t live[] = {0, 3};
+    for (unsigned b = 0; b < 2; b++) {
+        for (unsigned l = 0; l < 2; l++) {
+            reset_stub_state();
+            test_stub_zones_set_thermo_count(live[l]);
+            char err[240] = "";
+            bool ok = test_backup_import_apply(bodies[b], err, sizeof(err));
+            char lbl[120];
+            snprintf(lbl, sizeof(lbl), "body %u live thermo_count %u: single count key refused", b, (unsigned)live[l]);
+            TEST_CHECK(!ok, lbl);
+            snprintf(lbl, sizeof(lbl), "body %u live thermo_count %u: refusal says both must be present", b, (unsigned)live[l]);
+            TEST_CHECK(strstr(err, "must both be present") != NULL, lbl);
+            snprintf(lbl, sizeof(lbl), "body %u live thermo_count %u: nothing written", b, (unsigned)live[l]);
+            TEST_CHECK(g_total_write_calls == 0, lbl);
+            snprintf(lbl, sizeof(lbl), "body %u live thermo_count %u: live thermo_count unchanged", b, (unsigned)live[l]);
+            TEST_CHECK(zones_config_get_thermo_count() == live[l], lbl);
+        }
+    }
+    test_stub_zones_set_thermo_count(3);
+}
+
+/* OT-01 M1: a legacy-mask backup restores and the plan carries a per-zone warning. */
+static void test_ot01_backup_legacy_mask_warns(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 M1: legacy zone masks restore with a per-zone warning in the plan");
+    static const char zfmt[] =
+        "{\"index\":%d,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,"
+        "\"name\":\"Z\",\"relay_mask\":%d,\"thermo_mask\":%d,"
+        "\"cal_offset_c\":0,\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+        "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":1000,"
+        "\"heater_min_on_ms\":0,\"heater_min_off_ms\":0,"
+        "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+        "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+        "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+        "\"cross_zone_max_delta_c\":0}";
+    reset_stub_state();
+    s_writes[2].thermo_mask = 0;
+    char z0[1500], z1[1500], body[3400];
+    snprintf(z0, sizeof(z0), zfmt, 0, 1, 3);
+    snprintf(z1, sizeof(z1), zfmt, 1, 2, 4);
+    snprintf(body, sizeof(body), "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[%s,%s]}", z0, z1);
+    char err[160] = "";
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "legacy multi-channel mask restores");
+    char *out = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+    if (out != NULL) {
+        kiln_cfg_plan_render(&s_test_backup_plan, out, KILN_CFG_PLAN_RENDER_CAP);
+        TEST_CHECK(strstr(out, "zone 1 must use exactly one thermocouple -- fix it on the zones page before firing") != NULL,
+                   "the plan warns about zone 1");
+        TEST_CHECK(strstr(out, "zone 2 must use exactly one thermocouple") == NULL, "a valid single-channel zone is not warned");
+        free(out);
+    }
+    TEST_CHECK(s_writes[0].thermo_mask == 3, "the legacy mask was committed unchanged");
+    /* The commit response carries the same warning in its "warnings" array. */
+    s_send_last_body[0] = '\0';
+    run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+    TEST_CHECK(strstr(s_send_last_body, "\"ok\":true") != NULL, "job commit succeeded");
+    TEST_CHECK(strstr(s_send_last_body,
+                      "\"warnings\":[\"zone 1 must use exactly one thermocouple -- fix it on the zones page before firing\"") != NULL,
+               "the commit response lists exactly the zone 1 warning");
+}
+
+/* OT-01 M1: a kiln slot package with thermo_count 0 is skipped with a warning; the rest of the restore proceeds. */
+static void test_ot01_backup_zero_zone_slot_skipped(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 M1: a kiln_configs slot with thermo_count 0 is skipped with a warning");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    int32_t id_a = -1;
+    char reason[160] = {0};
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    TEST_CHECK(kiln_cfg_store_save_current("Zero Src", -1, &id_a, reason, sizeof(reason)), "setup: source slot saved");
+    test_stub_kiln_cfg_export_content_clear_zones();
+    int32_t id_b = -1;
+    TEST_CHECK(kiln_cfg_store_save_current("Zero Pkg", -1, &id_b, reason, sizeof(reason)), "setup: zero-zone slot saved");
+    char *pkg = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t plen = 0;
+    TEST_CHECK(pkg != NULL && kiln_cfg_store_export_package_json(id_b, pkg, KILN_CFG_EXPORT_JSON_MAX_LEN, &plen, reason,
+                                                                 sizeof(reason)),
+               "setup: zero-zone package exports");
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    int32_t id_c = -1; /* saved last, so it (not the zero-zone slot) is the active one */
+    TEST_CHECK(kiln_cfg_store_save_current("Zero Act", -1, &id_c, reason, sizeof(reason)), "setup: active slot saved");
+    kiln_cfg_summary_t before[KILN_CFG_MAX_COUNT];
+    uint8_t n_before = kiln_cfg_store_list(before, KILN_CFG_MAX_COUNT);
+    if (pkg != NULL) {
+        char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
+        snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
+                 "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
+                 "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
+        char err[160] = "";
+        TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the restore proceeds despite the zero-zone slot");
+        char *out = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+        if (out != NULL) {
+            kiln_cfg_plan_render(&s_test_backup_plan, out, KILN_CFG_PLAN_RENDER_CAP);
+            TEST_CHECK(strstr(out, "WARNING: 1 saved kiln config(s)") != NULL && strstr(out, "thermo_count 0") != NULL,
+                       "the skipped slot is reported as a warning");
+            free(out);
+        }
+        kiln_cfg_summary_t after[KILN_CFG_MAX_COUNT];
+        uint8_t n_after = kiln_cfg_store_list(after, KILN_CFG_MAX_COUNT);
+        TEST_CHECK(n_after == n_before, "no slot was created for the skipped package");
+        /* MIRROR: the board's own matching zero-zone slot is not queued for deletion. */
+        kiln_cfg_plan_t *mp = (kiln_cfg_plan_t *)calloc(1, sizeof(*mp));
+        bool partial = false;
+        err[0] = '\0';
+        if (mp != NULL) {
+            bool mok = backup_import_apply(body, KILN_CFG_RESTORE_MIRROR, true, -1, true, mp, &partial, err, sizeof(err));
+            TEST_CHECK(mok, "MIRROR dry run proceeds");
+            char *mo = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+            if (mo != NULL) {
+                kiln_cfg_plan_render(mp, mo, KILN_CFG_PLAN_RENDER_CAP);
+                TEST_CHECK(strstr(mo, "delete \"Zero Pkg\"") == NULL, "MIRROR does not delete the matching skipped slot");
+                TEST_CHECK(strstr(mo, "keep \"Zero Pkg\"") != NULL, "MIRROR names the kept slot");
+                TEST_CHECK(strstr(mo, "delete \"Zero Src\"") != NULL, "an unrelated unmatched slot is still queued (non-vacuous)");
+                free(mo);
+            }
+            free(mp);
+        }
+        free(body);
+    }
+    free(pkg);
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    for (int32_t del = 0; del < 3; del++) { /* clean up this test's slots */
+        int32_t id = del == 0 ? id_a : (del == 1 ? id_b : id_c);
+        if (id >= 0) {
+            (void)kiln_cfg_store_delete(id, true, reason, sizeof(reason));
+        }
+    }
+}
+
+/* OT-01 review: a slot package carrying a legacy zone mask restores, with a per-slot warning in the plan and in
+ * the commit response. */
+static void test_ot01_backup_legacy_slot_warns(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01: a kiln slot package with a legacy zone mask carries a per-slot warning");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_set_zone_mask(0, 3); /* zone 1: two channels */
+    test_stub_kiln_cfg_export_content_set_zone_mask(1, 1); /* zone 2 valid (single channel) */
+    test_stub_kiln_cfg_export_content_set_zone_mask(2, 3); /* zone 3 too: collapsed into one line */
+    int32_t id = -1;
+    char reason[160] = {0};
+    const int32_t active0 = kiln_cfg_store_get_active_id();
+    TEST_CHECK(kiln_cfg_store_save_current("Legacy Slot", -1, &id, reason, sizeof(reason)), "setup: slot saved");
+    char *pkg = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t plen = 0;
+    TEST_CHECK(pkg != NULL && kiln_cfg_store_export_package_json(id, pkg, KILN_CFG_EXPORT_JSON_MAX_LEN, &plen, reason,
+                                                                 sizeof(reason)),
+               "setup: package exports");
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    TEST_CHECK(kiln_cfg_store_delete(id, true, reason, sizeof(reason)), "setup: source slot removed");
+    (void)kiln_cfg_store_set_active_id_raw(active0, reason, sizeof(reason));
+    if (pkg != NULL) {
+        char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
+        snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
+                 "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
+                 "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
+        char err[160] = "";
+        TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the restore proceeds");
+        char *out = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+        if (out != NULL) {
+            kiln_cfg_plan_render(&s_test_backup_plan, out, KILN_CFG_PLAN_RENDER_CAP);
+            TEST_CHECK(strstr(out, "WARNING: kiln slot Legacy Slot: zones 1, 3 must use exactly one thermocouple -- fix it "
+                                   "before applying the slot") != NULL,
+                       "the plan carries the per-slot warning");
+            free(out);
+        }
+        s_send_last_body[0] = '\0';
+        run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+        TEST_CHECK(strstr(s_send_last_body, "\"kiln slot Legacy Slot: zones 1, 3 must use exactly one "
+                                            "thermocouple -- fix it before applying the slot\"") != NULL,
+                   "the commit response carries the per-slot warning");
+        free(body);
+    }
+    free(pkg);
+    {
+        kiln_cfg_summary_t rows[KILN_CFG_MAX_COUNT];
+        uint8_t n = kiln_cfg_store_list(rows, KILN_CFG_MAX_COUNT);
+        for (uint8_t i = 0; i < n; i++) {
+            if (strcmp(rows[i].name, "Legacy Slot") == 0 && !rows[i].is_active) {
+                (void)kiln_cfg_store_delete(rows[i].id, true, reason, sizeof(reason));
+            }
+        }
+    }
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+}
+
+/* Owner 2026-11-29: relay_count is informational, so a relay-only topology difference is never refused
+ * (older exports carry relay_count 1..3); a zone-count difference still is. The stub getter returns the fixed 4 like production. */
+static void test_backup_relay_only_topology_mismatch_accepted(void)
+{
+    TEST_SECTION("backup_import_apply -- a relay-only topology mismatch is accepted; a thermo mismatch is still refused");
+    static const char relay_only[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":1,\"profiles\":[],\"zones\":[]}";
+    static const char thermo_diff[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[]}";
+    char err[200] = "";
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    TEST_CHECK(zones_config_get_relay_count() == 4, "stub getter reports the fixed hardware count");
+    TEST_CHECK(test_backup_import_apply(relay_only, err, sizeof(err)), "backup relay_count 1 vs board 4 is accepted");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    err[0] = '\0';
+    TEST_CHECK(!test_backup_import_apply(thermo_diff, err, sizeof(err)) && strstr(err, "differs") != NULL,
+               "a zone-count difference is still refused");
+    test_stub_zones_set_thermo_count(3);
+}
+
+/* OT-01 review M1: a configured board REFUSES a backup with thermo_count 0 and no zone entries (topology differs);
+ * a never-configured board accepts it; thermo_count 0 plus zone entries is refused separately (see
+ * test_ot01_backup_thermo_count_zero_refused). */
+static void test_ot01_backup_zero_topology_on_configured_board(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01: thermo_count 0 backup without zone entries is refused on a configured board");
+    static const char body[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":0,\"relay_count\":0,\"profiles\":[],\"zones\":[]}";
+    char err[200] = "";
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3); /* configured */
+    TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "configured board refuses it (M1)");
+    TEST_CHECK(strstr(err, "differs") != NULL, "refusal is the topology-differs text");
+    TEST_CHECK(g_total_write_calls == 0, "no zone written on the configured board");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0); /* never configured */
+    err[0] = '\0';
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "never-configured board accepts it");
+    test_stub_zones_set_thermo_count(3);
+}
+
+/* Backup-package LOW: a file that only sets the board's topology (a never-configured board, thermo_count 3, no zones) has no zones: it must not mark the zones configuration valid. */
+static void test_topology_only_restore_does_not_mark_zones_valid(void)
+{
+    TEST_SECTION("backup_import_apply -- a topology-only file (no zone entries) does not note a zones commit");
+    static const char body[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[]}";
+    char err[200] = "";
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0); /* never configured: the restore sets the topology */
+    g_batch_committed_calls = 0;
+    const int t0 = g_topology_set_calls;
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the topology-only file restores onto a never-configured board");
+    TEST_CHECK(g_topology_set_calls > t0, "the topology was applied");
+    TEST_CHECK(g_batch_committed_calls == 0, "but with no zones in the file the zones configuration is not marked valid");
+    test_stub_zones_set_thermo_count(3);
+}
+
+/* OT-01 review MED-1: a keyless backup (any version, e.g. a cfg_convert.py upgrade) keeps the live counts when it has
+ * zones, is refused on a configured board without zones, and a wrong-typed count is refused as such. */
+static void test_ot01_keyless_backup_rules(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 MED-1: keyless v7 with zones accepted, without zones refused, wrong type refused");
+    char err[200] = "";
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(2); /* not the default 3, so "kept" can fail */
+    TEST_CHECK(test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":7,\"profiles\":[],"
+                                        "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}",
+                                        err, sizeof(err)),
+               "keyless v7 with zones accepted");
+    TEST_CHECK(zones_config_get_thermo_count() == 2, "live thermo_count kept");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    err[0] = '\0';
+    TEST_CHECK(!test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":7,\"profiles\":[],\"zones\":[]}", err,
+                                         sizeof(err)),
+               "keyless v7 without zones refused on a configured board");
+    TEST_CHECK(strstr(err, "differs") != NULL, "refusal is the topology-differs text");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    err[0] = '\0';
+    TEST_CHECK(!test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":\"3\","
+                                         "\"relay_count\":4,\"profiles\":[],\"zones\":[]}",
+                                         err, sizeof(err)),
+               "string thermo_count refused");
+    TEST_CHECK(strstr(err, "thermo_count must be a number") != NULL, "refusal names the wrong-typed key");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+}
+
+/* OT-01 review LOW-B: each wrong-typed count names ITS key. */
+static void test_ot01_wrong_typed_count_names_key(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 LOW-B: wrong-typed count refusal names the right key");
+    static const struct {
+        const char *body;
+        const char *key;
+    } k[] = {
+        {"{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":\"4\",\"profiles\":[],\"zones\":[]}",
+         "relay_count must be a number"},
+        {"{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":null,\"profiles\":[],\"zones\":[]}",
+         "relay_count must be a number"},
+        {"{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":{},\"relay_count\":4,\"profiles\":[],\"zones\":[]}",
+         "thermo_count must be a number"},
+    };
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        char err[200] = "";
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(3);
+        TEST_CHECK(!test_backup_import_apply(k[i].body, err, sizeof(err)), "wrong-typed count refused");
+        TEST_CHECK(strstr(err, k[i].key) != NULL, "refusal names the wrong-typed key");
+        TEST_CHECK(g_total_write_calls == 0, "nothing written");
+    }
+}
+
+/* OT-01 review LOW-C: factory board (thermo_count 0) + keyless backup with a zone 0: refused, nothing written. */
+static void test_ot01_factory_board_keyless_with_zones_refused(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 LOW-C: factory board + keyless backup with zones refused");
+    char err[260] = "";
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    TEST_CHECK(!test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":7,\"profiles\":[],"
+                                         "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}",
+                                         err, sizeof(err)),
+               "refused");
+    TEST_CHECK(strstr(err, "not a configured zone") != NULL, "refusal is the not-a-configured-zone text");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+    TEST_CHECK(zones_config_get_thermo_count() == 0, "live thermo_count still 0");
+    test_stub_zones_set_thermo_count(3);
+}
+
+/* OT-01 review INFO: every refusal leaves an empty plan, even one that fires before the topology. */
+static void test_ot01_refusal_leaves_empty_plan(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 INFO: stale plan + version refusal leaves an empty plan");
+    char err[200] = "";
+    kiln_cfg_plan_t *p = (kiln_cfg_plan_t *)calloc(1, sizeof(*p));
+    if (p == NULL) {
+        return;
+    }
+    reset_stub_state();
+    kiln_cfg_plan_add(p, "stale line");
+    kiln_cfg_plan_add(p, "stale line 2");
+    p->dropped = 5;
+    bool partial = false;
+    TEST_CHECK(!backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":99,\"profiles\":[],\"zones\":[]}",
+                                    KILN_CFG_RESTORE_MERGE, true, -1, true, p, &partial, err, sizeof(err)),
+               "version refused");
+    TEST_CHECK(p->count == 0 && p->dropped == 0, "plan is empty after the refusal");
+    free(p);
+}
+
+/* OT-01 review LOW-A: pass 0 (name) must run before pass 1 (active identity). Active X(H), non-active B(H), one
+ * skipped entry named "Empty B" with identity H: B is kept by name, active kept anyway, nothing deleted. */
+static void test_ot01_mirror_skipped_name_pass_before_active_pass(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 LOW-A: MIRROR name match claims before the active-identity pass");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    char reason[160] = {0};
+    int32_t id_a = -1, id_b = -1;
+    test_stub_kiln_cfg_export_content_clear_zones();
+    TEST_CHECK(kiln_cfg_store_save_current("Empty B", -1, &id_a, reason, sizeof(reason)), "setup: X slot");
+    char *pkg = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t plen = 0;
+    TEST_CHECK(pkg != NULL && kiln_cfg_store_export_package_json(id_a, pkg, KILN_CFG_EXPORT_JSON_MAX_LEN, &plen, reason,
+                                                                 sizeof(reason)),
+               "setup: X exports under the name Empty B");
+    TEST_CHECK(kiln_cfg_store_rename_ex(id_a, "Empty Act", reason, sizeof(reason)), "setup: rename the active slot");
+    TEST_CHECK(kiln_cfg_store_save_current("Empty B", -1, &id_b, reason, sizeof(reason)), "setup: B (same identity)");
+    TEST_CHECK(kiln_cfg_store_set_active_id_raw(id_a, reason, sizeof(reason)), "setup: Empty Act is active");
+    if (pkg != NULL) {
+        char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
+        snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
+                 "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
+                 "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
+        kiln_cfg_plan_t *mp = (kiln_cfg_plan_t *)calloc(1, sizeof(*mp));
+        bool partial = false;
+        char err[160] = "";
+        if (mp != NULL) {
+            TEST_CHECK(backup_import_apply(body, KILN_CFG_RESTORE_MIRROR, true, -1, true, mp, &partial, err, sizeof(err)),
+                       "MIRROR dry run proceeds");
+            char *mo = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+            if (mo != NULL) {
+                kiln_cfg_plan_render(mp, mo, KILN_CFG_PLAN_RENDER_CAP);
+                TEST_CHECK(strstr(mo, "keep active \"Empty Act\"") != NULL, "the active slot is kept");
+                TEST_CHECK(strstr(mo, "keep \"Empty B\" (its backup copy was skipped") != NULL, "B is kept by name");
+                TEST_CHECK(strstr(mo, "delete \"Empty") == NULL, "neither of this test's slots is deleted");
+                free(mo);
+            }
+            free(mp);
+        }
+        free(body);
+    }
+    free(pkg);
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    int32_t ids[2] = {id_a, id_b};
+    for (int i = 0; i < 2; i++) {
+        if (ids[i] >= 0) {
+            (void)kiln_cfg_store_delete(ids[i], true, reason, sizeof(reason));
+        }
+    }
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+}
+
+/* OT-01: a pre-fix backup carrying a tc-group link to/from a J7 zone restores it as CUSTOM (so RAM equals what the
+ * decoder yields) and a cycle running through J7 is not refused. */
+/* JSON fragments at file scope: unbalanced braces inside a string literal inside a test body defeat check_test_has_assertions brace counting. */
+static const char ot01j7_tail[] =
+    "\"name\":\"Z\",\"relay_mask\":%u,%s\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+    "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":1000,"
+    "\"heater_min_on_ms\":0,\"heater_min_off_ms\":0,"
+    "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+    "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+    "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+    "\"cross_zone_max_delta_c\":0}";
+static const char ot01j7_head[] = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[";
+
+static void test_ot01_backup_restore_normalises_j7_tc_links(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 J7 tc-group links are normalised before the cycle check and commit");
+    char body[3600], ent[1600], t[1500], x[160];
+    char err[160];
+    size_t n;
+    reset_stub_state();
+    g_normalize_j7_calls = 0;
+    s_writes[1].thermo_mask = 2;
+    snprintf(x, sizeof(x), "\"thermo_mask\":8,\"settings_source_g%u\":1,", (unsigned)SRC_GROUP_TC);
+    snprintf(t, sizeof(t), ot01j7_tail, 1u, x);
+    snprintf(ent, sizeof(ent), "{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s", t);
+    n = (size_t)snprintf(body, sizeof(body), "%s%s", ot01j7_head, ent);
+    snprintf(x, sizeof(x), "\"thermo_mask\":2,\"settings_source_g%u\":0,", (unsigned)SRC_GROUP_TC);
+    snprintf(t, sizeof(t), ot01j7_tail, 2u, x);
+    snprintf(ent, sizeof(ent), ",{\"index\":1,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", t);
+    snprintf(body + n, sizeof(body) - n, "%s", ent);
+    err[0] = 0;
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "cycle through a J7 zone is not refused");
+    TEST_CHECK(s_writes[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "J7 zone's own tc source committed as CUSTOM");
+    TEST_CHECK(s_writes[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "link naming the J7 zone committed as CUSTOM");
+    TEST_CHECK(g_normalize_j7_calls == 1, "full merged view normalised once before the save (live zones not in the backup)");
+    TEST_CHECK(g_save_seq != 0 && g_normalize_j7_seq != 0 && g_normalize_j7_seq < g_save_seq,
+               "the normaliser ran BEFORE the save (call order)");
+}
+
+/* OT-01 LOW-3: a restore that changes nothing else but whose normaliser rewrote a live zone must still save. */
+static void test_ot01_backup_normaliser_change_alone_is_saved(void)
+{
+    TEST_SECTION("backup restore -- OT-01 LOW-3: normaliser-only change reaches the save");
+    char body[160];
+    char e[256] = "";
+    reset_stub_state();
+    snprintf(body, sizeof(body), "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":3,\"relay_count\":4}",
+             BACKUP_FORMAT_VERSION);
+    g_normalize_j7_result = true;
+    bool ok = test_backup_import_apply(body, e, sizeof(e));
+    TEST_CHECK(ok && g_settings_source_save_calls == 1, "normaliser changed a live zone: exactly one save");
+    TEST_CHECK(g_normalize_j7_seq != 0 && g_normalize_j7_seq < g_save_seq, "normaliser ran before that save");
+    reset_stub_state();
+    g_normalize_j7_result = false;
+    ok = test_backup_import_apply(body, e, sizeof(e));
+    TEST_CHECK(ok && g_settings_source_save_calls == 0, "normaliser unchanged and nothing else: no save");
+    reset_stub_state();
+}
+
+/* OT-01 plan: a LIVE zone the backup does not name whose tc link the J7 normalise rewrites is listed in the dry-run
+ * plan and the commit warnings alike; no line when nothing would be rewritten. */
+static bool j7_plan_has_line(const kiln_cfg_plan_t *p, const char *needle)
+{
+    for (size_t i = 0; i < p->count; i++) {
+        if (strstr(p->lines[i], needle) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_ot01_backup_j7_rewrite_of_unnamed_zone_is_warned(void)
+{
+    TEST_SECTION("backup restore -- live unnamed zone linked to a zone the backup makes J7 is listed in the plan");
+    static const char line[] = "WARNING: zone 3: TC type settings were linked to the safety thermocouple (J7) zone; changed to Custom";
+    char body[512], e[200];
+    snprintf(body, sizeof(body),
+             "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
+             "\"zones\":[{\"index\":0,\"thermo_mask\":%s,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}", "8");
+    for (int commit = 0; commit < 2; commit++) {
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(3);
+        s_writes[2].settings_source[SRC_GROUP_TC] = 0; /* live zone 3 links its tc group to zone 1 */
+        s_writes[1].settings_source[SRC_GROUP_TC] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
+        bool partial = false;
+        e[0] = '\0';
+        bool ok = backup_import_apply(body, KILN_CFG_RESTORE_MERGE, commit == 0, -1, true, &s_test_backup_plan, &partial,
+                                      e, sizeof(e));
+        TEST_CHECK(ok, "restore accepted");
+        TEST_CHECK(j7_plan_has_line(&s_test_backup_plan, line), commit ? "commit warnings carry the J7 rewrite line"
+                                                                          : "dry-run plan carries the J7 rewrite line");
+        TEST_CHECK(!j7_plan_has_line(&s_test_backup_plan, "zone 2: TC type") &&
+                       !j7_plan_has_line(&s_test_backup_plan, "zone 1: TC type"),
+                   "only the unnamed linked zone is listed");
+    }
+    /* no J7 anywhere: no line */
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    s_writes[2].settings_source[SRC_GROUP_TC] = 0;
+    snprintf(body, sizeof(body),
+             "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
+             "\"zones\":[{\"index\":0,\"thermo_mask\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}");
+    memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
+    bool partial = false;
+    e[0] = '\0';
+    TEST_CHECK(backup_import_apply(body, KILN_CFG_RESTORE_MERGE, true, -1, true, &s_test_backup_plan, &partial, e, sizeof(e)),
+               "no-J7 restore accepted");
+    TEST_CHECK(!j7_plan_has_line(&s_test_backup_plan, "(J7) zone; changed to Custom"), "no line when nothing changes");
+    memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
+    e[0] = '\0';
+    TEST_CHECK(backup_import_apply(body, KILN_CFG_RESTORE_MERGE, true, -1, true, &s_test_backup_plan, &partial, e, sizeof(e)),
+               "no-J7 dry-run accepted");
+    TEST_CHECK(!j7_plan_has_line(&s_test_backup_plan, "(J7) zone; changed to Custom"), "dry-run: no line when nothing changes");
+}
+
+/* OT-01 named zone: a backup that names a zone and makes it J7 (or links it to a J7 zone) rewrites that zone's own
+ * tc link to Custom; the plan carries the same WARNING line (dry-run and commit). */
+static void test_ot01_backup_j7_rewrite_of_named_zone_is_warned(void)
+{
+    TEST_SECTION("backup restore -- a NAMED zone whose tc link is changed to Custom by J7 is listed in the plan");
+    static const char line[] = "WARNING: zone 3: TC type settings were linked to the safety thermocouple (J7) zone; changed to Custom";
+    char body[600], e[200];
+    snprintf(body, sizeof(body),
+             "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
+             "\"zones\":[{\"index\":0,\"thermo_mask\":8,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0},"
+             "{\"index\":2,\"thermo_mask\":4,\"settings_source_g%u\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}",
+             (unsigned)SRC_GROUP_TC);
+    for (int commit = 0; commit < 2; commit++) {
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(3);
+        memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
+        bool partial = false;
+        e[0] = '\0';
+        bool ok = backup_import_apply(body, KILN_CFG_RESTORE_MERGE, commit == 0, -1, true, &s_test_backup_plan, &partial,
+                                      e, sizeof(e));
+        TEST_CHECK(ok, "restore accepted");
+        TEST_CHECK(j7_plan_has_line(&s_test_backup_plan, line), commit ? "commit warnings carry the named-zone J7 line"
+                                                                          : "dry-run plan carries the named-zone J7 line");
+    }
+}
+
+/* OT-01 LOW-1: a backup with neither thermo_count nor relay_count. a keyless backup of any version with
+ * zone entries keeps the live counts (accepted, covered by test_ot01_backup_legacy_mask_warns); with no
+ * zone entries on a configured board has nothing to judge the topology by (refused like a mismatch). */
+static void test_ot01_backup_keyless_counts(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 LOW-1: backup without thermo_count/relay_count");
+    char err[200] = "";
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    TEST_CHECK(!test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":7,\"profiles\":[],\"zones\":[]}", err,
+                                         sizeof(err)),
+               "v7 without the count keys and without zones refused on a configured board");
+    TEST_CHECK(strstr(err, "differs") != NULL, "v7 refusal is the topology-differs text");
+    TEST_CHECK(g_total_write_calls == 0, "v7 keyless: nothing written");
+    err[0] = 0;
+    TEST_CHECK(!test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":6,\"profiles\":[],\"zones\":[]}", err,
+                                         sizeof(err)),
+               "pre-v7 keyless, no zones, configured board refused");
+    TEST_CHECK(strstr(err, "differs") != NULL, "topology-differs text");
+    TEST_CHECK(g_total_write_calls == 0, "pre-v7 keyless: nothing written");
+    test_stub_zones_set_thermo_count(0);
+    err[0] = 0;
+    TEST_CHECK(test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":6,\"profiles\":[],\"zones\":[]}", err,
+                                        sizeof(err)),
+               "pre-v7 keyless, no zones, never-configured board accepted");
+    test_stub_zones_set_thermo_count(3);
+}
+
+/* OT-01 LOW-2: warnings are partitioned stably behind the ordinary plan lines (live first, per-slot last). */
+static void test_ot01_plan_warning_order(void)
+{
+    TEST_SECTION("backup_import_plan_add_warnings -- OT-01 LOW-2: stable partition, dry-run text order");
+    kiln_cfg_plan_t *p = (kiln_cfg_plan_t *)calloc(1, sizeof(*p));
+    char *o = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+    if (p == NULL || o == NULL) {
+        free(p);
+        free(o);
+        return;
+    }
+    s_restore_warn_zone_mask = (uint8_t)(1u << 1);
+    s_restore_warn_slots_skipped = 0;
+    kiln_cfg_plan_add(p, "create \"K1\"");
+    kiln_cfg_plan_add(p, "WARNING: kiln slot K1: zones 1 must use exactly one thermocouple");
+    kiln_cfg_plan_add(p, "create \"K2\"");
+    kiln_cfg_plan_add(p, "WARNING: kiln slot K2: zones 3 must use exactly one thermocouple");
+    kiln_cfg_plan_add(p, "delete \"K3\"");
+    backup_import_plan_add_warnings(p);
+    kiln_cfg_plan_render(p, o, KILN_CFG_PLAN_RENDER_CAP);
+    const char *c1 = strstr(o, "create \"K1\"");
+    const char *c2 = strstr(o, "create \"K2\"");
+    const char *d3 = strstr(o, "delete \"K3\"");
+    const char *zw = strstr(o, "WARNING: zone 2 must");
+    const char *s1 = strstr(o, "WARNING: kiln slot K1");
+    const char *s2 = strstr(o, "WARNING: kiln slot K2");
+    TEST_CHECK(c1 && c2 && d3 && zw && s1 && s2, "all lines present");
+    TEST_CHECK(c1 && c2 && d3 && zw && s1 && s2 && c1 < c2 && c2 < d3 && d3 < zw && zw < s1 && s1 < s2,
+               "ordinary lines in original order, then live warning, then slot warnings in original order");
+    s_restore_warn_zone_mask = 0;
+    free(p);
+    free(o);
+}
+
+/* OT-01 review L3: a dry run on a never-configured board shows the "board topology" line. */
+static void test_ot01_dry_run_shows_topology_line(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 L3: dry run lists the board topology line");
+    static const char body[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[]}";
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    kiln_cfg_plan_t *mp = (kiln_cfg_plan_t *)calloc(1, sizeof(*mp));
+    bool partial = false;
+    char err[200] = "";
+    if (mp != NULL) {
+        /* Plausible stale plan: apply must reset it, so the rendered plan starts with the topology line. */
+        mp->count = 2;
+        snprintf(mp->lines[0], sizeof(mp->lines[0]), "JUNK stale line zero");
+        snprintf(mp->lines[1], sizeof(mp->lines[1]), "JUNK stale line one");
+        mp->dropped = 3;
+        bool ok = backup_import_apply(body, KILN_CFG_RESTORE_MERGE, true, -1, true, mp, &partial, err, sizeof(err));
+        TEST_CHECK(ok, "dry run accepted");
+        char *o = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+        if (o != NULL) {
+            kiln_cfg_plan_render(mp, o, KILN_CFG_PLAN_RENDER_CAP);
+            TEST_CHECK(strstr(o, "board topology: set thermo_count 3, relay_count 4 first") != NULL, "topology line present");
+            TEST_CHECK(strncmp(o, "board topology:", 15) == 0, "plan begins with the topology line");
+            TEST_CHECK(strstr(o, "JUNK") == NULL, "no stale line survives");
+            TEST_CHECK(strstr(o, "more lines not shown") == NULL, "stale dropped count reset");
+            free(o);
+        }
+        free(mp);
+    }
+    test_stub_zones_set_thermo_count(3);
+}
+
+/* OT-01 review L2/L4: comma-collapsed slot warning, live-first order, truncation marker, JSON escaping. */
+static void test_ot01_commit_warning_json(void)
+{
+    TEST_SECTION("backup_import_send_commit_ok -- OT-01 L2/L4: order, escaping, truncation marker");
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    kiln_cfg_plan_t *p = (kiln_cfg_plan_t *)calloc(1, sizeof(*p));
+    if (p == NULL) {
+        return;
+    }
+    s_rc_kept_mask = 0;
+    kiln_cfg_plan_add(p, "WARNING: kiln slot A\"q\\b: zones 1, 3 must use exactly one thermocouple");
+    kiln_cfg_plan_add(p, "WARNING: zone 2 live");
+    backup_import_plan_add_warnings(p);
+    s_send_last_body[0] = '\0';
+    backup_import_send_commit_ok(&req, p);
+    const char *zl = strstr(s_send_last_body, "zone 2 live");
+    const char *sl = strstr(s_send_last_body, "kiln slot A");
+    TEST_CHECK(zl != NULL && sl != NULL && zl < sl, "live zone warning precedes the slot warning");
+    TEST_CHECK(strstr(s_send_last_body, "A\\\"q\\\\b: zones 1, 3") != NULL, "quote and backslash are escaped");
+    /* truncation */
+    p = (kiln_cfg_plan_t *)calloc(1, sizeof(*p));
+    if (p == NULL) {
+        return;
+    }
+    for (int i = 0; i < 40; i++) {
+        kiln_cfg_plan_add(p, "WARNING: line %02d %0120d", i, i);
+    }
+    s_send_last_body[0] = '\0';
+    backup_import_send_commit_ok(&req, p);
+    size_t bl = strlen(s_send_last_body);
+    TEST_CHECK(bl < 4096 && strstr(s_send_last_body, " more warning(s)\"]}") != NULL, "truncated list ends with a N more marker");
+    TEST_CHECK(bl >= 2 && s_send_last_body[bl - 1] == '}' && s_send_last_body[bl - 2] == ']', "JSON closed");
+    TEST_CHECK(strstr(s_send_last_body, "line 00") != NULL, "first warning kept");
+}
+
+/* OT-01 review L1: two identical board slots, one skipped backup copy: keep the named one, delete the other. */
+static void test_ot01_mirror_skipped_keeps_exactly_one(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 L1: MIRROR keeps one board slot per skipped entry");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    char reason[160] = {0};
+    int32_t id_a = -1, id_b = -1, id_c = -1;
+    test_stub_kiln_cfg_export_content_clear_zones();
+    TEST_CHECK(kiln_cfg_store_save_current("Empty A", -1, &id_a, reason, sizeof(reason)), "setup: A");
+    TEST_CHECK(kiln_cfg_store_save_current("Empty B", -1, &id_b, reason, sizeof(reason)), "setup: B");
+    char *pkg = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t plen = 0;
+    TEST_CHECK(pkg != NULL && kiln_cfg_store_export_package_json(id_a, pkg, KILN_CFG_EXPORT_JSON_MAX_LEN, &plen, reason,
+                                                                 sizeof(reason)),
+               "setup: A exports");
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    TEST_CHECK(kiln_cfg_store_save_current("Empty Act", -1, &id_c, reason, sizeof(reason)), "setup: active slot");
+    if (pkg != NULL) {
+        char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
+        snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
+                 "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
+                 "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
+        kiln_cfg_plan_t *mp = (kiln_cfg_plan_t *)calloc(1, sizeof(*mp));
+        bool partial = false;
+        char err[160] = "";
+        if (mp != NULL) {
+            TEST_CHECK(backup_import_apply(body, KILN_CFG_RESTORE_MIRROR, true, -1, true, mp, &partial, err, sizeof(err)),
+                       "MIRROR dry run proceeds");
+            char *mo = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+            if (mo != NULL) {
+                kiln_cfg_plan_render(mp, mo, KILN_CFG_PLAN_RENDER_CAP);
+                TEST_CHECK(strstr(mo, "keep \"Empty A\"") != NULL, "A is kept (name match)");
+                TEST_CHECK(strstr(mo, "delete \"Empty B\"") != NULL, "B is queued for deletion");
+                free(mo);
+            }
+            free(mp);
+        }
+        free(body);
+    }
+    free(pkg);
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    int32_t ids[3] = {id_a, id_b, id_c};
+    for (int i = 0; i < 3; i++) {
+        if (ids[i] >= 0) {
+            (void)kiln_cfg_store_delete(ids[i], true, reason, sizeof(reason));
+        }
+    }
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+}
+
+/* WEBUNIT review: the refusal text of a kiln package is sent as text/plain, past every JSON escaper: the restore page
+ * must get the temperatures in the user's unit and never the marker byte. */
+static void test_webunit_restore_refusal_uses_the_users_unit(void)
+{
+    TEST_SECTION("backup_import_job -- a refused kiln package names its temperatures in the user's unit, no marker byte");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    int32_t id = -1;
+    char reason[200] = {0};
+    const int32_t active0 = kiln_cfg_store_get_active_id();
+    TEST_CHECK(kiln_cfg_store_save_current("Hot Ceiling", -1, &id, reason, sizeof(reason)), "setup: slot saved");
+    static uint8_t blob[ZONES_CONFIG_BLOB_MAX_SIZE];
+    static kiln_pkg_safety_t pico;
+    uint16_t blen = 0, schema = 0;
+    TEST_CHECK(kiln_cfg_store_get_full_package(id, blob, sizeof(blob), &blen, &pico, NULL, 0) &&
+                   kiln_cfg_store_get_package_identity(id, NULL, &schema, NULL), "setup: slot read back");
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    TEST_CHECK(kiln_cfg_store_delete(id, true, reason, sizeof(reason)), "setup: slot removed again");
+    (void)kiln_cfg_store_set_active_id_raw(active0, reason, sizeof(reason));
+
+    /* the package asks for a 3000 C safety ceiling (the firmware allows 2500) */
+    uint8_t at = 0;
+    while (at < pico.count && pico.entries[at].param_id != 0x0104u) at++;
+    if (at == pico.count) pico.count++;
+    union { float f; uint32_t u; } v = {.f = 3000.0f};
+    pico.entries[at].param_id = 0x0104u;
+    pico.entries[at].type = KILNLINK_PARAM_TYPE_F32;
+    pico.entries[at].flags = KILN_PKG_PARAM_FLAG_SET;
+    pico.entries[at].value_bits = v.u;
+    uint32_t hash = 0;
+    char *pkg = (char *)malloc(KILN_PKG_JSON_MAX_LEN);
+    char *body = (char *)malloc(KILN_PKG_JSON_MAX_LEN + 256);
+    size_t plen = 0;
+    TEST_CHECK(pkg && body && kiln_package_compute_hash(schema, blob, blen, &pico, &hash) &&
+                   kiln_package_export_json("Hot Ceiling", schema, blob, blen, &pico, hash, 0x11223344u, pkg, KILN_PKG_JSON_MAX_LEN, &plen),
+               "setup: package built");
+    if (pkg && body) {
+        snprintf(body, KILN_PKG_JSON_MAX_LEN + 256,
+                 "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
+                 "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
+        const unit_pref_t unit0 = unit_pref_get();
+        (void)unit_pref_set(UNIT_PREF_FAHRENHEIT);
+        s_send_last_body[0] = '\0';
+        run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+        TEST_CHECK(strstr(s_send_last_body, "(5432.0F)") != NULL && strstr(s_send_last_body, "4532.0F") != NULL,
+                   "Fahrenheit chosen: 3000 C and 2500 C read 5432 F and 4532 F");
+        TEST_CHECK(strchr(s_send_last_body, '\x01') == NULL, "no marker byte in the answer");
+        (void)unit_pref_set(UNIT_PREF_CELSIUS);
+        s_send_last_body[0] = '\0';
+        run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+        TEST_CHECK(strstr(s_send_last_body, "(3000.0C)") != NULL && strstr(s_send_last_body, "2500.0C") != NULL &&
+                       strchr(s_send_last_body, '\x01') == NULL, "Celsius chosen: plain Celsius, no marker byte");
+        (void)unit_pref_set(unit0);
+    }
+    free(body);
+    free(pkg);
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+}
+
+/* BACKUP-GAPS F8: restoring onto the board that made the backup. */
+static size_t f8_slot_count(void)
+{
+    kiln_cfg_summary_t rows[KILN_CFG_MAX_COUNT];
+    return kiln_cfg_store_list(rows, KILN_CFG_MAX_COUNT);
+}
+
+static bool f8_restore_package(const char *pkg, char *err, size_t err_cap)
+{
+    char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
+    if (body == NULL) {
+        return false;
+    }
+    snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
+             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
+             "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
+    s_send_last_body[0] = '\0';
+    run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+    bool ok = strstr(s_send_last_body, "\"ok\":true") != NULL;
+    if (!ok) snprintf(err, err_cap, "%s", s_send_last_body);
+    free(body);
+    return ok;
+}
+
+static void test_f8_same_name_same_content_is_not_copied(void)
+{
+    TEST_SECTION("backup_import_apply -- BACKUP-GAPS F8: same name and same content (only the tuning counter differs) is not copied again; different content keeps the (2) copy");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    char reason[160] = {0};
+    char err[200] = "";
+    int32_t id_file = -1, id_board = -1;
+    test_stub_kiln_cfg_export_content_clear_zones();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    test_stub_kiln_cfg_export_content_set_tuning_seq(0, 5);
+    TEST_CHECK(kiln_cfg_store_save_current("Kiln B", -1, &id_file, reason, sizeof(reason)), "setup: the configuration as the file has it (counter 5)");
+    char *pkg = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t plen = 0;
+    TEST_CHECK(pkg != NULL && kiln_cfg_store_export_package_json(id_file, pkg, KILN_CFG_EXPORT_JSON_MAX_LEN, &plen, reason, sizeof(reason)),
+               "setup: export the package under the name Kiln B");
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    TEST_CHECK(kiln_cfg_store_delete(id_file, true, reason, sizeof(reason)), "setup: the file's copy is gone from the board (the file still holds it), so only the content comparison can match the board's own Kiln B");
+    test_stub_kiln_cfg_export_content_set_tuning_seq(0, 9);
+    TEST_CHECK(kiln_cfg_store_save_current("Kiln B", -1, &id_board, reason, sizeof(reason)), "setup: the board's own Kiln B, autosaved since (counter 9)");
+    const size_t before = f8_slot_count();
+    if (pkg != NULL) {
+        TEST_CHECK(f8_restore_package(pkg, err, sizeof(err)), "restore succeeds");
+        TEST_CHECK(f8_slot_count() == before, "same name, same content: no copy was made");
+    }
+    /* Different content under the same name: the copy stays. */
+    test_stub_kiln_cfg_export_content_set_zone_mask(0, 2);
+    int32_t id_diff = -1;
+    TEST_CHECK(kiln_cfg_store_save_current("Kiln D", -1, &id_diff, reason, sizeof(reason)), "setup: a different configuration");
+    char *pkg2 = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    TEST_CHECK(pkg2 != NULL && kiln_cfg_store_export_package_json(id_diff, pkg2, KILN_CFG_EXPORT_JSON_MAX_LEN, &plen, reason, sizeof(reason)),
+               "setup: export it under the name Kiln D");
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    TEST_CHECK(kiln_cfg_store_delete(id_diff, true, reason, sizeof(reason)), "setup: remove that slot, the file keeps the package");
+    id_diff = -1;
+    test_stub_kiln_cfg_export_content_set_zone_mask(0, 1);
+    int32_t id_d2 = -1;
+    TEST_CHECK(kiln_cfg_store_save_current("Kiln D", -1, &id_d2, reason, sizeof(reason)), "setup: the board's Kiln D with other content");
+    const size_t before2 = f8_slot_count();
+    if (pkg2 != NULL) {
+        TEST_CHECK(f8_restore_package(pkg2, err, sizeof(err)), "second restore succeeds");
+        printf("    F8 before %u after %u err [%s]\n", (unsigned)before2, (unsigned)f8_slot_count(), err);
+        TEST_CHECK(f8_slot_count() == before2 + 1u, "same name, different content: the copy is made");
+        char nm[KILN_CFG_NAME_MAX_LEN + 1];
+        bool found_copy = false;
+        kiln_cfg_summary_t rows[KILN_CFG_MAX_COUNT];
+        size_t n = kiln_cfg_store_list(rows, KILN_CFG_MAX_COUNT);
+        for (size_t i = 0; i < n; i++) {
+            snprintf(nm, sizeof(nm), "%s", rows[i].name);
+            if (strcmp(nm, "Kiln D (2)") == 0) found_copy = true;
+        }
+        TEST_CHECK(found_copy, "and it is named with (2)");
+    }
+    free(pkg);
+    free(pkg2);
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    int32_t ids[4] = {id_file, id_board, id_diff, id_d2};
+    for (int i = 0; i < 4; i++) {
+        if (ids[i] >= 0) (void)kiln_cfg_store_delete(ids[i], true, reason, sizeof(reason));
+    }
+    kiln_cfg_summary_t rows2[KILN_CFG_MAX_COUNT];
+    size_t n2 = kiln_cfg_store_list(rows2, KILN_CFG_MAX_COUNT);
+    for (size_t i = 0; i < n2; i++) (void)kiln_cfg_store_delete(rows2[i].id, true, reason, sizeof(reason));
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+}
+
+/* OT-01 review LOW-1: active Act(X), non-active B(X), one skipped X entry named "Other": exactly one X slot is kept,
+ * and it is the active one (kept anyway), so B is queued for deletion. */
+static void test_ot01_mirror_skipped_claims_active_first(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 LOW-1: MIRROR skipped entry claims the active identity slot first");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    char reason[160] = {0};
+    int32_t id_a = -1, id_b = -1;
+    test_stub_kiln_cfg_export_content_clear_zones();
+    TEST_CHECK(kiln_cfg_store_save_current("Other", -1, &id_a, reason, sizeof(reason)), "setup: X slot");
+    char *pkg = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t plen = 0;
+    TEST_CHECK(pkg != NULL && kiln_cfg_store_export_package_json(id_a, pkg, KILN_CFG_EXPORT_JSON_MAX_LEN, &plen, reason,
+                                                                 sizeof(reason)),
+               "setup: X exports under the name Other");
+    TEST_CHECK(kiln_cfg_store_rename_ex(id_a, "Empty Act", reason, sizeof(reason)), "setup: rename so no name matches");
+    TEST_CHECK(kiln_cfg_store_save_current("Empty B", -1, &id_b, reason, sizeof(reason)), "setup: B (same identity)");
+    TEST_CHECK(kiln_cfg_store_set_active_id_raw(id_a, reason, sizeof(reason)), "setup: Empty Act is active");
+    {
+        bool pa = false, pb = false;
+        uint16_t sa = 0, sb = 1;
+        uint32_t ha = 0, hb = 1;
+        TEST_CHECK(kiln_cfg_store_get_package_identity(id_a, &pa, &sa, &ha) && pa &&
+                       kiln_cfg_store_get_package_identity(id_b, &pb, &sb, &hb) && pb && sa == sb && ha == hb,
+                   "setup: both slots carry the same populated package identity");
+    }
+    if (pkg != NULL) {
+        char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
+        snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
+                 "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
+                 "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
+        kiln_cfg_plan_t *mp = (kiln_cfg_plan_t *)calloc(1, sizeof(*mp));
+        bool partial = false;
+        char err[160] = "";
+        if (mp != NULL) {
+            TEST_CHECK(backup_import_apply(body, KILN_CFG_RESTORE_MIRROR, true, -1, true, mp, &partial, err, sizeof(err)),
+                       "MIRROR dry run proceeds");
+            char *mo = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+            if (mo != NULL) {
+                kiln_cfg_plan_render(mp, mo, KILN_CFG_PLAN_RENDER_CAP);
+                TEST_CHECK(strstr(mo, "keep active \"Empty Act\"") != NULL, "the active slot is the one kept");
+                TEST_CHECK(strstr(mo, "delete \"Empty B\"") != NULL, "B is queued for deletion");
+                TEST_CHECK(strstr(mo, "its backup copy was skipped") == NULL, "no other slot is kept: exactly one board slot per skipped entry");
+                free(mo);
+            }
+            free(mp);
+        }
+        free(body);
+    }
+    free(pkg);
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    int32_t ids[2] = {id_a, id_b};
+    for (int i = 0; i < 2; i++) {
+        if (ids[i] >= 0) {
+            (void)kiln_cfg_store_delete(ids[i], true, reason, sizeof(reason));
+        }
+    }
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+}
+
+/* F2/F4: merged-mask J7 cal refusal (both directions) and 1-based, J7-named sharing text. */
+/* JSON fragments at file scope: unbalanced braces inside a string literal inside a test body defeat check_test_has_assertions brace counting. */
+static const char j7mc_tail[] =
+    "\"name\":\"Z\",\"relay_mask\":1,%s\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+    "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":1000,"
+    "\"heater_min_on_ms\":0,\"heater_min_off_ms\":0,"
+    "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+    "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+    "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+    "\"cross_zone_max_delta_c\":0}";
+static const char j7mc_head[] = "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[";
+
+static void test_j7_merged_cal_and_share_text(void)
+{
+    TEST_SECTION("backup_import_apply -- F2 merged J7 cal refusal, F4 sharing message text");
+    char body[3200], ent[1500], t[1400], t2[1400];
+    char err[160];
+    size_t n;
+    /* Forward: no thermo_mask key, cal 2.0, live zone 0 is J7. */
+    reset_stub_state();
+    s_writes[0].thermo_mask = 8;
+    snprintf(t, sizeof(t), j7mc_tail, "\"cal_offset_c\":2.0,");
+    snprintf(body, sizeof(body), "%s{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", j7mc_head, t);
+    err[0] = 0;
+    TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "F2: cal on live J7 zone, no mask key, refused");
+    TEST_CHECK(g_total_write_calls == 0, "F2: refused before any commit");
+    TEST_CHECK(strstr(err, "J7") != NULL, "F2: refusal names J7");
+    /* Reverse: mask 8, no cal key, live cal nonzero -> imports, cal zeroed. */
+    reset_stub_state();
+    s_writes[0].cal_offset_c = 3.0f;
+    snprintf(t, sizeof(t), j7mc_tail, "\"thermo_mask\":8,");
+    snprintf(body, sizeof(body), "%s{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", j7mc_head, t);
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "F2: J7 mask without cal key imports");
+    TEST_CHECK(s_writes[0].thermo_mask == 8 && s_writes[0].cal_offset_c == 0.0f, "F2: live cal zeroed by J7 mask");
+    /* F4: zone entries 1 and 2 (0-based) both claim channel 1 -> 1-based zones 1 and 2. */
+    reset_stub_state();
+    snprintf(t, sizeof(t), j7mc_tail, "\"thermo_mask\":2,");
+    snprintf(ent, sizeof(ent), "{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s", t);
+    n = (size_t)snprintf(body, sizeof(body), "%s%s", j7mc_head, ent);
+    snprintf(ent, sizeof(ent), ",{\"index\":1,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", t);
+    snprintf(body + n, sizeof(body) - n, "%s", ent);
+    err[0] = 0;
+    TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "F4: shared channel refused");
+    TEST_CHECK(strstr(err, "TC1 is assigned to zone 1 and zone 2") != NULL, "F4: 1-based zone numbers");
+    /* Merged: backup puts J7 on zone 0, live zone 1 already owns J7. */
+    reset_stub_state();
+    s_writes[1].thermo_mask = 8;
+    snprintf(t, sizeof(t), j7mc_tail, "\"thermo_mask\":8,");
+    snprintf(body, sizeof(body), "%s{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", j7mc_head, t);
+    err[0] = 0;
+    TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "F4: merged J7 overlap refused");
+    TEST_CHECK(strstr(err, "the safety thermocouple (J7) would be assigned to zone 1 and zone 2") != NULL, "F4: J7 named, 1-based");
+    /* LOW-5: live J7 zone 0 moves to channel 1 AND the entry sets cal 2.0 -> imports, cal ends at 2.0. */
+    reset_stub_state();
+    s_writes[0].thermo_mask = 8;
+    s_writes[1].thermo_mask = 0; /* free channel 1 for the move */
+    snprintf(t2, sizeof(t2), j7mc_tail, "\"thermo_mask\":2,\"cal_offset_c\":2.0,");
+    snprintf(body, sizeof(body), "%s{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", j7mc_head, t2);
+    err[0] = 0;
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "LOW-5: live J7 -> channel with cal imports");
+    TEST_CHECK(s_writes[0].thermo_mask == 2 && s_writes[0].cal_offset_c == 2.0f, "LOW-5: cal ends at the new value");
+    /* LOW-5: mask 8 plus nonzero cal in the same entry -> refused before any write. */
+    reset_stub_state();
+    snprintf(t2, sizeof(t2), j7mc_tail, "\"thermo_mask\":8,\"cal_offset_c\":2.0,");
+    snprintf(body, sizeof(body), "%s{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", j7mc_head, t2);
+    err[0] = 0;
+    TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "LOW-5: mask 8 + cal in one entry refused");
+    TEST_CHECK(g_total_write_calls == 0, "LOW-5: refused before any write");
+}
+
+/* ZONES_CFG v28 (C1): model_source is optional on import (an older backup has none, so the
+ * set_model default stands), committed after the model when present, refused outside 0..2 with
+ * nothing written. */
+static void test_model_source_optional_and_bounded(void)
+{
+    TEST_SECTION("backup_import_apply -- model_source optional, committed after the model, 0..2");
+    static const char fmt[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],"
+        "\"zones\":[{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,"
+        "\"model_k_dc\":31.5,\"model_tau_s\":120,\"model_dead_time_s\":10,%s"
+        "\"name\":\"Top\",\"relay_mask\":1,\"thermo_mask\":1,"
+        "\"cal_offset_c\":0,\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+        "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":1000,"
+        "\"heater_min_on_ms\":0,\"heater_min_off_ms\":0,"
+        "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+        "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+        "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+        "\"cross_zone_max_delta_c\":0}]}";
+    const char *cases[] = {"", "\"model_source\":2,", "\"model_source\":1,", "\"model_source\":3,",
+                           "\"model_source\":-1,",
+                           "\"model_source\":0,", "\"model_source\":2,"};
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        reset_stub_state();
+        char body[1600];
+        snprintf(body, sizeof(body), fmt, cases[i]);
+        if (i == 6) {
+            char *kp = strstr(body, "\"model_k_dc\":31.5");
+            if (kp) memcpy(kp, "\"model_k_dc\":0.00", 17); /* a source on a zone whose model k is 0 */
+        }
+        char err[160] = "";
+        bool ok = test_backup_import_apply(body, err, sizeof(err));
+        if (i == 6) {
+            TEST_CHECK(ok && !s_writes[0].set_model_source_called,
+                       "model_source 2 on a zone with k == 0 is coerced away in pass 1 (the setter would refuse it at commit)");
+        } else if (i == 0) {
+            TEST_CHECK(ok && !s_writes[0].set_model_source_called,
+                       "absent model_source imports and leaves the set_model default alone");
+        } else if (i == 1 || i == 2) {
+            TEST_CHECK(ok && s_writes[0].set_model_source_called && s_writes[0].model_source == (i == 1 ? 2 : 1),
+                       "in-range model_source is committed exactly");
+        } else if (i == 5) {
+            /* review fix: NONE on a model (k>0) is incoherent -> coerced, i.e. not applied over set_model's
+             * ISOLATED default (the real setter refuses NONE with k>0) */
+            TEST_CHECK(ok && !s_writes[0].set_model_source_called,
+                       "model_source 0 on a model is coerced: the NONE override is never applied");
+        } else {
+            TEST_CHECK(!ok && g_total_write_calls == 0, "out-of-range model_source refused with nothing written");
+        }
+    }
+}
 
 /* ZONES_CFG v27: tc_sheath_tau_s is optional on import (older backups have
  * none and leave the live value alone), committed when present, and refused
@@ -3249,16 +4753,16 @@ static void test_overlong_profile_name_rejected(void)
 
     // PROFILE_NAME_MAX_LEN is 15; this name is well past it.
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,"
         "\"profiles\":[{\"id\":0,\"name\":\"ThisNameIsWayTooLongForOneProfile\",\"zone_mask\":1,"
         "\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}],"
         "\"zones\":[]}";
     char err[160];
     bool ok = test_backup_import_apply(body, err, sizeof(err));
 
-    TEST_CHECK(!ok, "a profile name over PROFILE_NAME_MAX_LEN must be rejected in validation");
-    TEST_CHECK(strstr(err, "name too long") != NULL, "error message should say what's wrong");
-    TEST_CHECK(g_profile_save_calls == 0, "nothing written -- not even a profile whose other fields were in range");
+    TEST_CHECK(ok, "BACKUP-GAPS F1: an unreadable profile no longer refuses the whole file");
+    TEST_CHECK(plan_has_line(&s_test_backup_plan, "name too long"), "the skipped profile is named with the reason");
+    TEST_CHECK(g_profile_save_calls == 0, "the profile with the overlong name is never stored");
 }
 
 // Positive control, sibling to the rejection test above: a name whose length
@@ -3272,7 +4776,7 @@ static void test_profile_name_at_limit_accepted(void)
 
     // PROFILE_NAME_MAX_LEN is 15 -- this name is exactly 15 characters.
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,"
         "\"profiles\":[{\"id\":0,\"name\":\"ExactlyFifteenC\",\"zone_mask\":1,"
         "\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}],"
         "\"zones\":[]}";
@@ -3308,7 +4812,7 @@ static char *build_many_profiles_body(unsigned count)
     TEST_CHECK(body != NULL, "test setup: malloc for many-profiles body must succeed");
     size_t off = 0;
     off += (size_t)snprintf(body + off, cap - off,
-                            "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[");
+                            "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[");
     for (unsigned i = 0; i < count; i++) {
         off += (size_t)snprintf(body + off, cap - off,
                                 "%s{\"id\":%u,\"name\":\"p%u\",\"zone_mask\":1,"
@@ -3364,7 +4868,7 @@ static void test_import_live_edit_slot_id_rejected(void)
 
     char body[256];
     snprintf(body, sizeof(body),
-            "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+            "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,"
             "\"profiles\":[{\"id\":%u,\"name\":\"live\",\"zone_mask\":1,"
             "\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}],"
             "\"zones\":[]}",
@@ -3372,8 +4876,8 @@ static void test_import_live_edit_slot_id_rejected(void)
     char err[160];
     bool ok = test_backup_import_apply(body, err, sizeof(err));
 
-    TEST_CHECK(!ok, "id == LIVE_EDIT_WORKING_SLOT_ID (== PROFILES_MAX_COUNT) must be rejected");
-    TEST_CHECK(strstr(err, "id out of range") != NULL, "rejected by the id-range check, naming the problem");
+    TEST_CHECK(ok, "id == LIVE_EDIT_WORKING_SLOT_ID (== PROFILES_MAX_COUNT): the entry is skipped, the restore goes on");
+    TEST_CHECK(plan_has_line(&s_test_backup_plan, "id out of range"), "skipped by the id-range check, naming the problem");
     TEST_CHECK(g_profile_save_calls == 0, "the live-edit slot is never written by a backup import");
 }
 
@@ -3384,7 +4888,7 @@ static void test_import_id_past_max_count_rejected(void)
 
     char body[256];
     snprintf(body, sizeof(body),
-            "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+            "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,"
             "\"profiles\":[{\"id\":%u,\"name\":\"far\",\"zone_mask\":1,"
             "\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}],"
             "\"zones\":[]}",
@@ -3392,8 +4896,8 @@ static void test_import_id_past_max_count_rejected(void)
     char err[160];
     bool ok = test_backup_import_apply(body, err, sizeof(err));
 
-    TEST_CHECK(!ok, "an id well past PROFILES_MAX_COUNT must be rejected");
-    TEST_CHECK(strstr(err, "id out of range") != NULL, "rejected by the id-range check, naming the problem");
+    TEST_CHECK(ok, "an id well past PROFILES_MAX_COUNT: the entry is skipped, the restore goes on");
+    TEST_CHECK(plan_has_line(&s_test_backup_plan, "id out of range"), "skipped by the id-range check, naming the problem");
     TEST_CHECK(g_profile_save_calls == 0, "nothing written for an out-of-range id");
 }
 
@@ -3412,7 +4916,7 @@ static void test_import_intra_batch_duplicate_name_refused_nothing_written(void)
     reset_stub_state();
 
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,"
         "\"profiles\":["
         "{\"name\":\"Bisque\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]},"
         "{\"name\":\"bisque\",\"zone_mask\":1,\"segments\":[{\"target_c\":200,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}"
@@ -3443,7 +4947,7 @@ static void test_import_name_collides_with_existing_non_overwritten_slot_refused
     test_stub_profiles_set(3, &existing);
 
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,"
         "\"profiles\":["
         "{\"name\":\"Bisque\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}"
         "],\"zones\":[]}";
@@ -3469,7 +4973,7 @@ static void test_import_name_overwriting_the_slot_holding_that_name_allowed(void
     test_stub_profiles_set(3, &existing);
 
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,"
         "\"profiles\":["
         "{\"id\":3,\"name\":\"Bisque\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}"
         "],\"zones\":[]}";
@@ -3514,7 +5018,7 @@ static void test_import_write_ids_sim_matches_pass2_commit_order(void)
     test_stub_profiles_set(3, &slot3); // "slot 3 holds \"A\""
 
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,"
         "\"profiles\":["
         "{\"name\":\"A\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]},"
         "{\"id\":1,\"name\":\"Q\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}"
@@ -3536,7 +5040,7 @@ static void test_import_rev_unknown_target_refused_nothing_written(void)
     memset(s_profile_rev_unknown, 0, sizeof(s_profile_rev_unknown));
     s_profile_rev_unknown[2] = true;
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,"
         "\"profiles\":["
         "{\"id\":2,\"name\":\"Q\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}"
         "],\"zones\":[]}";
@@ -3552,7 +5056,7 @@ static void test_import_rev_unknown_target_refused_nothing_written(void)
     memset(s_profile_rev_unknown, 0, sizeof(s_profile_rev_unknown));
     s_profile_rev_unknown[0] = true;
     const char *body2 =
-        "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,"
         "\"profiles\":[{\"name\":\"Q\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}],"
         "\"zones\":[]}";
     ok = test_backup_import_apply(body2, err, sizeof(err));
@@ -3581,15 +5085,17 @@ static void test_import_allows_profile_named_like_a_builtin(void)
     g_fake_builtin_on = true; // g_fake_builtin_entry's code is "C6DHSC" -- see the stub above
 
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"thermo_count\":3,\"relay_count\":4,"
         "\"profiles\":["
         "{\"name\":\"c6dhsc\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}"
         "],\"zones\":[]}";
     char err[160];
+    const uint32_t epoch_before = live_profile_change_epoch();
     bool ok = test_backup_import_apply(body, err, sizeof(err));
 
     TEST_CHECK(ok, "a candidate whose name matches a builtin's code must import, not be refused");
     TEST_CHECK(g_profile_save_calls == 1, "the one candidate must actually be written");
+    TEST_CHECK(live_profile_change_epoch() != epoch_before, "WP10 follow-up: a restore that wrote profiles moves the profile change epoch (cached cone offer must not survive it)");
 
     g_fake_builtin_on = false;
 }
@@ -3617,7 +5123,7 @@ static void test_import_allows_profile_named_like_a_builtin(void)
 // the existing release-gate list does not cover -- every proper prefix of a valid body, wrong JSON types,
 // huge arrays, very deep nesting, duplicate keys, out-of-range topology indices. All must be refused
 // with nothing written.
-static void bi_fuzz_expect_refused(const char *label, const char *body)
+static void bi_fuzz_expect_refused_with(const char *label, const char *body, const char *reason)
 {
     char err[256] = "";
     reset_stub_state();
@@ -3625,8 +5131,17 @@ static void bi_fuzz_expect_refused(const char *label, const char *body)
     char msg[300];
     snprintf(msg, sizeof(msg), "fuzz: %s: refused", label);
     TEST_CHECK(!ok, msg);
+    if (reason != NULL) {
+        snprintf(msg, sizeof(msg), "fuzz: %s: refusal reason contains \"%s\"", label, reason);
+        TEST_CHECK(strstr(err, reason) != NULL, msg);
+    }
     snprintf(msg, sizeof(msg), "fuzz: %s: nothing written", label);
     TEST_CHECK(g_total_write_calls == 0 && g_profile_save_calls == 0, msg);
+}
+
+static void bi_fuzz_expect_refused(const char *label, const char *body)
+{
+    bi_fuzz_expect_refused_with(label, body, NULL);
 }
 
 static void test_fuzz_hostile_backup_shapes(void)
@@ -3664,8 +5179,9 @@ static void test_fuzz_hostile_backup_shapes(void)
         "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":\"9\",\"pid_ki\":0,\"pid_kd\":0}]}");
     bi_fuzz_expect_refused("pid_kp is null",
         "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":null,\"pid_ki\":0,\"pid_kd\":0}]}");
-    bi_fuzz_expect_refused("version is a string",
-        "{\"kind\":\"kilnctl_backup\",\"version\":\"2\",\"profiles\":[],\"zones\":[]}");
+    bi_fuzz_expect_refused_with("version is a string",
+        "{\"kind\":\"kilnctl_backup\",\"version\":\"2\",\"profiles\":[],\"zones\":[]}",
+        "unsupported backup version");
     bi_fuzz_expect_refused("kind is a number", "{\"kind\":5,\"version\":2,\"profiles\":[],\"zones\":[]}");
     bi_fuzz_expect_refused("top level is an array", "[{\"kind\":\"kilnctl_backup\"}]");
     bi_fuzz_expect_refused("zone index 99999999999",
@@ -3761,17 +5277,19 @@ static void test_no_hostile_backup_input_produces_a_bootable_heat_commanding_sta
         "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],"
         "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,"
         "\"name\":\"ThisNameIsWayTooLongForOneZone\"}]}",
-        // an overlong profile name, otherwise well-formed
-        "{\"kind\":\"kilnctl_backup\",\"version\":2,"
-        "\"profiles\":[{\"id\":0,\"name\":\"ThisNameIsWayTooLongForOneProfile\",\"zone_mask\":1,"
-        "\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}],"
-        "\"zones\":[]}",
         // a self-referencing settings_source -- structurally valid JSON,
         // individually in-range values, only wrong as a whole
         "{\"kind\":\"kilnctl_backup\",\"version\":3,\"profiles\":[],"
         "\"zones\":[{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,"
         "\"settings_source\":1}]}",
     };
+    /* Expected refusal reason per body (NULL = any refusal): the version bodies must hit the version check, the
+     * profile-name body the name check (not a topology refusal that would shadow it). */
+    static const char *const kHostileReasons[] = {
+        NULL, "not a kilnCtl backup", "unsupported backup version", "unsupported backup version",
+        "exceeds this firmware", "name too long", "settings_source",
+    };
+    _Static_assert(sizeof(kHostileReasons) / sizeof(kHostileReasons[0]) == 7, "one reason per hostile body");
 
     for (size_t i = 0; i < sizeof(kHostileBodies) / sizeof(kHostileBodies[0]); i++) {
         reset_stub_state();
@@ -3787,6 +5305,11 @@ static void test_no_hostile_backup_input_produces_a_bootable_heat_commanding_sta
                  "the refusal is exactly the shape that could leave a bootable-and-heat-"
                  "commanding config behind", i);
         TEST_CHECK(g_total_write_calls == 0, msg);
+
+        if (kHostileReasons[i] != NULL) {
+            snprintf(msg, sizeof(msg), "hostile body #%zu: refused for the expected reason", i);
+            TEST_CHECK(strstr(err, kHostileReasons[i]) != NULL, msg);
+        }
 
         snprintf(msg, sizeof(msg), "hostile body #%zu: no profile may have been saved", i);
         TEST_CHECK(g_profile_save_calls == 0, msg);
@@ -4140,6 +5663,213 @@ static void test_settings_source_cross_entry_legal_chain_still_imports(void)
               "zone 1's link committed as Custom");
 }
 
+// MED-1: the import cycle walk is bounded by the EFFECTIVE thermo_count (the backup's topology when it is applied),
+// not the live count, which is 0 on an unconfigured board and would skip the walk entirely.
+// OT-AN: a link into a closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) collapses to Custom with a warning
+// (one-file restore must work); a link >= MAX31856_CHANNEL_COUNT is still refused.
+static esp_err_t run_export(void); /* defined with the export tests below */
+static bool otan_plan_has(const char *needle)
+{
+    bool found = false;
+    char *out = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+    if (out != NULL) {
+        kiln_cfg_plan_render(&s_test_backup_plan, out, KILN_CFG_PLAN_RENDER_CAP);
+        found = strstr(out, needle) != NULL;
+        free(out);
+    }
+    return found;
+}
+
+static void test_settings_source_link_to_unopened_slot_collapses(void)
+{
+    TEST_SECTION("backup_import_apply -- a settings_source link to a closed slot collapses to Custom with a warning; "
+                 "open-slot link and Custom accepted; link >= MAX still refused");
+    char err[200];
+    bool ok;
+#define OTAN_BODY(z0src) "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0," z0src "},{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}"
+    const char *bad = OTAN_BODY("\"settings_source\":2");
+    const char *open_link = OTAN_BODY("\"settings_source\":1");
+    const char *custom = OTAN_BODY("\"settings_source\":255");
+    const char *bad_group = OTAN_BODY("\"settings_source_g0\":255,\"settings_source_g1\":2");
+    const char *two_group = OTAN_BODY("\"settings_source_g0\":2,\"settings_source_g2\":2");
+    const char *three_group = OTAN_BODY("\"settings_source_g0\":2,\"settings_source_g1\":2,\"settings_source_g3\":2");
+    const char *over_max = OTAN_BODY("\"settings_source\":3");
+    const char *over_max_group = OTAN_BODY("\"settings_source_g1\":3");
+#undef OTAN_BODY
+    static const char warn_all[] = "WARNING: zone 1: all tuning settings were linked to a zone this board does not open; changed to Custom";
+    static const char warn_g1[] = "WARNING: zone 1: Relay timing settings were linked to a zone this board does not open; changed to Custom";
+    char w[160];
+
+    for (int configured = 0; configured < 2; configured++) {
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
+        ok = test_backup_import_apply(bad, err, sizeof(err));
+        TEST_CHECK(ok, "legacy scalar link to closed slot 2 restores");
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            TEST_CHECK(s_writes[0].settings_source[g] == ZONE_SETTINGS_SOURCE_CUSTOM, "legacy: every group stored as 255");
+        }
+        snprintf(w, sizeof(w), "%s", warn_all);
+        TEST_CHECK(otan_plan_has(w), "legacy: plan carries the closed-link warning");
+
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
+        ok = test_backup_import_apply(bad_group, err, sizeof(err));
+        TEST_CHECK(ok, "per-group link to closed slot 2 restores");
+        TEST_CHECK(s_writes[0].settings_source[1] == ZONE_SETTINGS_SOURCE_CUSTOM, "per-group: g1 stored as 255");
+        snprintf(w, sizeof(w), "%s", warn_g1);
+        TEST_CHECK(otan_plan_has(w), "per-group: plan names group g1");
+
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
+        ok = test_backup_import_apply(two_group, err, sizeof(err));
+        TEST_CHECK(ok, "two-group closed link restores");
+        TEST_CHECK(otan_plan_has("WARNING: zone 1: Limits and Control settings were linked to a zone this board does not open; changed to Custom"), "two groups join with 'and'");
+
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
+        ok = test_backup_import_apply(three_group, err, sizeof(err));
+        TEST_CHECK(ok, "three-group closed link restores");
+        TEST_CHECK(otan_plan_has("WARNING: zone 1: Limits, Relay timing and Guards settings were linked to a zone this board does not open; changed to Custom"), "three groups join with comma and 'and'");
+
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
+        ok = test_backup_import_apply(over_max, err, sizeof(err));
+        TEST_CHECK(!ok && strstr(err, "doesn't exist") != NULL, "scalar link >= MAX refused");
+        TEST_CHECK(g_total_write_calls == 0, "scalar >= MAX: 0 writes");
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
+        ok = test_backup_import_apply(over_max_group, err, sizeof(err));
+        TEST_CHECK(!ok && strstr(err, "settings_source_g1") != NULL, "per-group link >= MAX refused");
+        TEST_CHECK(g_total_write_calls == 0, "per-group >= MAX: 0 writes");
+    }
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    s_relay_count = 0;
+    err[0] = '\0';
+    ok = test_backup_import_apply(open_link, err, sizeof(err));
+    TEST_CHECK(ok, "a link to an open slot is still accepted");
+    TEST_CHECK(s_writes[0].settings_source[SRC_GROUP_LIMITS] == 1, "the open-slot link committed");
+    TEST_CHECK(!otan_plan_has("does not open"), "no warning for an open link");
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    s_relay_count = 0;
+    err[0] = '\0';
+    ok = test_backup_import_apply(custom, err, sizeof(err));
+    TEST_CHECK(ok, "255 (Custom) is accepted");
+    test_stub_zones_set_thermo_count(3);
+}
+
+static void test_settings_source_chain_header_guards_direct(void)
+{
+    TEST_SECTION("zone_settings_source_chain_has_cycle -- direct: start>=MAX and terminal src>=MAX guards");
+    uint8_t b[4] = {3, 255, 255, 0};
+    TEST_CHECK(!zone_settings_source_chain_has_cycle(b, 0, 4), "link >= MAX terminates (not a cycle)");
+    b[3] = 255;
+    TEST_CHECK(zone_settings_source_chain_has_cycle(b, 3, 4), "start >= MAX fails closed");
+}
+
+static void test_export_ct_map_informational_uses_relay_key(void)
+{
+    TEST_SECTION("backup export -- ct_map_informational_only labels the value a relay (B2), not a zone");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(2);
+    TEST_CHECK(zones_config_set_pid(0, 5.0f, 0.6f, 0.02f), "seed zone 0 pid");
+    TEST_CHECK(zones_config_set_pid(1, 5.0f, 0.6f, 0.02f), "seed zone 1 pid");
+    s_ct_map_derived_mask = 0x03;
+    s_ct_map_zone[0] = 3;
+    s_ct_map_zone[1] = 1;
+    TEST_CHECK(run_export() == ESP_OK, "export ok");
+    TEST_CHECK(s_export_body != NULL && strstr(s_export_body, "{\"ct_channel\":0,\"relay\":3}") != NULL &&
+                   strstr(s_export_body, "{\"ct_channel\":1,\"relay\":1}") != NULL,
+               "CT map entries carry \"relay\":N");
+    TEST_CHECK(s_export_body != NULL && strstr(s_export_body, "{\"ct_channel\":0,\"zone\"") == NULL,
+               "CT map entries no longer say \"zone\"");
+}
+
+static void test_export_closed_link_exports_custom_and_reimports(void)
+{
+    TEST_SECTION("backup export -- a stale link to a closed slot exports 255 and the backup re-imports cleanly");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(2);
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        s_writes[0].settings_source[g] = 2; /* stale: slot 2 closed */
+    }
+    TEST_CHECK(zones_config_set_pid(0, 5.0f, 0.6f, 0.02f), "seed zone 0 pid (export skips unconfigured zones)");
+    TEST_CHECK(zones_config_set_pid(1, 5.0f, 0.6f, 0.02f), "seed zone 1 pid");
+    TEST_CHECK(run_export() == ESP_OK, "export ok");
+    TEST_CHECK(s_export_body != NULL && strstr(s_export_body, "\"settings_source_g0\":2,") == NULL &&
+                   strstr(s_export_body, "\"settings_source\":2,") == NULL,
+               "no raw link 2 in the export");
+    TEST_CHECK(s_export_body != NULL && strstr(s_export_body, "\"settings_source_g0\":255") != NULL, "exports 255");
+    char err[200] = "";
+    char *copy = s_export_body ? strdup(s_export_body) : NULL;
+    TEST_CHECK(copy != NULL, "copy export");
+    if (copy) {
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(2);
+        TEST_CHECK(test_backup_import_apply(copy, err, sizeof(err)), "own export re-imports cleanly");
+        free(copy);
+    }
+    test_stub_zones_set_thermo_count(3);
+}
+
+static void test_settings_source_cycle_bounded_by_effective_thermo_count(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 MED-1: settings_source cycle checked against the backup's thermo_count "
+                 "on an unconfigured board");
+    char err[200];
+    bool ok;
+    const char *cyc =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":["
+        "{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":1},"
+        "{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":0}]}";
+    const char *chain =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":["
+        "{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":1},"
+        "{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}";
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    s_relay_count = 0;
+    err[0] = '\0';
+    ok = test_backup_import_apply(cyc, err, sizeof(err));
+    TEST_CHECK(!ok, "cycle restored onto a thermo_count-0 board is refused");
+    TEST_CHECK(strstr(err, "cycle") != NULL, "the refusal names the cycle");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+    TEST_CHECK(s_writes[0].settings_source[SRC_GROUP_LIMITS] != 1 && s_writes[1].settings_source[SRC_GROUP_LIMITS] != 0,
+               "no link reached the live config");
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(2);
+    err[0] = '\0';
+    ok = test_backup_import_apply(cyc, err, sizeof(err));
+    TEST_CHECK(!ok && strstr(err, "cycle") != NULL, "the same cycle on a configured board is still refused");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    s_relay_count = 0;
+    err[0] = '\0';
+    ok = test_backup_import_apply(chain, err, sizeof(err));
+    TEST_CHECK(ok, "a valid chain on a factory board is accepted");
+    TEST_CHECK(s_writes[0].settings_source[SRC_GROUP_LIMITS] == 1, "zone 0's link committed");
+    test_stub_zones_set_thermo_count(3);
+}
+
 // The BLOCKING defect from the 2026-08-31 opus review of commit b69b74a:
 // pass 1 (the cross-entry check exercised above) only ever validated the
 // FINAL assembled state, but pass 2 used to commit settings_source one zone
@@ -4255,6 +5985,22 @@ static void test_backup_import_batched_save_fires_exactly_once(void)
     TEST_CHECK(ok, "multi-zone import with no forced failure succeeds");
     TEST_CHECK(g_settings_source_save_calls == 1,
               "zones_config_save_now() fires exactly once for the whole batch, not per zone");
+    TEST_CHECK(g_tc_apply_calls == 1, "the restore applies channel tc_types exactly once after the commit");
+}
+
+static void test_backup_import_save_failure_still_applies_tc_types(void)
+{
+    TEST_SECTION("backup_import_apply -- a failed flash save still applies channel tc_types (RAM and hardware match)");
+    reset_stub_state();
+    g_force_save_fail = true;
+    const char *body =
+        "{\"kind\":\"kilnctl_backup\",\"version\":3,\"profiles\":[],"
+        "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"max_temp_c\":1000,\"min_temp_c\":0}]}";
+    char err[160];
+    bool ok = test_backup_import_apply(body, err, sizeof(err));
+    TEST_CHECK(!ok, "the import reports the failed save");
+    TEST_CHECK(g_tc_apply_calls == 1, "channel tc_types applied despite the save failure");
+    g_force_save_fail = false;
 }
 
 static void test_backup_import_success_tracks_pico_ceiling_down_to_new_max(void)
@@ -4279,6 +6025,39 @@ static void test_backup_import_success_tracks_pico_ceiling_down_to_new_max(void)
     TEST_CHECK(g_apply_lower_calls == 1, "apply_lower() ran exactly once");
     TEST_CHECK(g_apply_lower_last_max[0] == 1000.0f,
               "apply_lower() was handed the NEW live zone 0 max (1000), not the old 1200");
+}
+
+static void test_backup_import_refuses_max_temp_below_live_reading(void)
+{
+    TEST_SECTION("backup_import_apply -- a ceiling below the live reading is refused, dry run included, nothing written (HOTSAVE)");
+    reset_stub_state();
+    TEST_CHECK(zones_config_set_temp_limits(0, 1200.0f, 0.0f), "seed zone 0 max 1200 C");
+    const char *body =
+        "{\"kind\":\"kilnctl_backup\",\"version\":3,\"profiles\":[],"
+        "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"max_temp_c\":1000,\"min_temp_c\":0}]}";
+    char err[160];
+    float cur_max = 0.0f, cur_min = 0.0f;
+
+    g_stub_ceiling_lowered_refuse = true;
+    g_stub_ceiling_check_calls = 0;
+    bool ok = test_backup_import_apply(body, err, sizeof(err));
+    TEST_CHECK(!ok, "the real import is refused");
+    TEST_CHECK(strstr(err, "The kiln is at 883 F now.") != NULL, "the refusal carries the plain sentence");
+    TEST_CHECK(g_settings_source_save_calls == 0, "nothing was saved");
+    zones_config_get_temp_limits(0, &cur_max, &cur_min);
+    TEST_CHECK(cur_max == 1200.0f, "zone 0 max is unchanged");
+    TEST_CHECK(g_apply_lower_calls == 0, "the Pico ceiling was not lowered");
+
+    memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
+    bool partial = false;
+    err[0] = '\0';
+    ok = backup_import_apply(body, KILN_CFG_RESTORE_MERGE, true, -1, true, &s_test_backup_plan, &partial, err, sizeof(err));
+    TEST_CHECK(!ok && strstr(err, "The kiln is at 883 F now.") != NULL, "the DRY RUN refuses the same value");
+
+    g_stub_ceiling_lowered_refuse = false;
+    ok = test_backup_import_apply(body, err, sizeof(err));
+    TEST_CHECK(ok, "control: with the check passing, the same import saves");
+    g_stub_ceiling_lowered_refuse = false;
 }
 
 static void test_backup_import_rollback_tracks_pico_ceiling_back_to_restored_max(void)
@@ -4407,6 +6186,23 @@ static esp_err_t run_export(void)
     httpd_req_t req;
     memset(&req, 0, sizeof(req));
     return backup_export_get_handler(&req);
+}
+
+/* HWINDOW-G3 L1: the export reads the clamped getter, so a stored 180 s / 30 s / 45 s heater config is exported
+ * as the values the kiln uses (60000 / 20000 / 20000). Ruled intentional: the backup carries the values in use. */
+static void test_export_heater_cfg_is_the_clamped_value(void)
+{
+    TEST_SECTION("backup_export_get_handler -- HWINDOW-G3: a stored 180000/30000/45000 heater config exports clamped");
+    reset_stub_state();
+    TEST_CHECK(zones_config_set_pid(1, 5.0f, 0.6f, 0.02f), "seed zone 1 pid");
+    TEST_CHECK(zones_config_set_name(1, "Mid"), "seed zone 1 name");
+    TEST_CHECK(zones_config_set_relay_mask(1, 0x02), "seed zone 1 relay_mask");
+    TEST_CHECK(zones_config_set_thermo_mask(1, 0x02), "seed zone 1 thermo_mask");
+    TEST_CHECK(zones_config_set_heater_cfg_no_save(1, 180000.0f, 30000.0f, 45000.0f), "seed stored 180000/30000/45000");
+    TEST_CHECK(run_export() == ESP_OK, "export ok");
+    TEST_CHECK(s_export_body != NULL &&
+                   strstr(s_export_body, "\"heater_window_ms\":60000,\"heater_min_on_ms\":20000,\"heater_min_off_ms\":20000") != NULL,
+               "export carries the clamped 60000/20000/20000, not the stored values");
 }
 
 static void test_export_emits_expected_keys_and_values_for_a_known_config(void)
@@ -4572,7 +6368,7 @@ static void test_kiln_configs_absent_key_is_a_no_op(void)
     TEST_CHECK(kiln_cfg_store_save_current("Untouched Marker Slot", -1, &id1, reason, sizeof(reason)),
               "setup: one kiln config slot already exists on the board");
 
-    const char *body = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[]}";
+    const char *body = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[]}";
     char err[160] = {0};
     bool ok = test_backup_import_apply(body, err, sizeof(err));
     TEST_CHECK(ok, "a body with no \"kiln_configs\" key at all must still import cleanly");
@@ -4590,6 +6386,91 @@ static void test_kiln_configs_absent_key_is_a_no_op(void)
         }
     }
     TEST_CHECK(found, "this test's own slot is exactly as it was named -- untouched, not renamed");
+}
+
+// C1 review fix: restoring a backup taken by a pre-v28 firmware (kiln package hashed WITHOUT model_source,
+// stale padding in the blob) after the update must match the board's slot by identity -- no CREATE.
+extern void test_stub_kiln_cfg_export_content_make_v27_padded(void);
+extern void test_stub_kiln_cfg_export_content_restore(void);
+static void test_kiln_configs_pre_v28_package_restore_matches_identity(void)
+{
+    TEST_SECTION("backup_import_apply -- a v27 kiln package (legacy pkg_hash, stray model_source padding) "
+                 "matches the board's slot by identity: nothing is CREATEd or renamed");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(1);
+    test_stub_kiln_cfg_export_content_make_v27_padded();
+    int32_t id1 = -1;
+    char reason[160] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("V27Restore", -1, &id1, reason, sizeof(reason)), "setup: v27 slot");
+    kiln_cfg_summary_t tmp[KILN_CFG_MAX_COUNT];
+    uint8_t n_before = kiln_cfg_store_list(tmp, KILN_CFG_MAX_COUNT);
+
+    uint8_t blob[ZONES_CONFIG_BLOB_MAX_SIZE];
+    uint16_t blen = 0;
+    kiln_pkg_safety_t pico;
+    uint16_t schema = 0;
+    TEST_CHECK(kiln_cfg_store_get_full_package(id1, blob, sizeof(blob), &blen, &pico, NULL, 0) &&
+                   kiln_cfg_store_get_package_identity(id1, NULL, &schema, NULL),
+               "setup: read slot");
+    uint8_t legacy[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t llen = 0;
+    uint32_t legacy_hash = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v28(blob, legacy, sizeof(legacy), &llen) &&
+                   kiln_package_compute_hash(schema, legacy, (uint16_t)llen, &pico, &legacy_hash),
+               "setup: old-firmware hash");
+
+    /* Minimal backup holding only this slot's package: the cross-test stub canonicaliser depends on the
+     * global stub blob size, so other tests' (16-byte) slots cannot be validated while it is 896. */
+    char *pkg = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
+    TEST_CHECK(pkg && body, "scratch alloc");
+    if (!pkg || !body) {
+        free(pkg);
+        free(body);
+        return;
+    }
+    size_t pkg_len = 0;
+    TEST_CHECK(kiln_cfg_store_export_package_json(id1, pkg, KILN_CFG_EXPORT_JSON_MAX_LEN, &pkg_len, reason,
+                                                  sizeof(reason)),
+               "export the slot's package");
+    char *hp = strstr(pkg, "\"pkg_hash\":\"0x");
+    TEST_CHECK(hp != NULL, "found the package's pkg_hash");
+    if (hp) {
+        char hex[9];
+        snprintf(hex, sizeof(hex), "%08x", (unsigned)legacy_hash);
+        memcpy(hp + strlen("\"pkg_hash\":\"0x"), hex, 8);
+    }
+    snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
+             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":1,\"relay_count\":4,\"profiles\":[],"
+             "\"zones\":[],\"kiln_configs\":[{\"id\":%d,\"name\":\"V27Restore\",\"is_active\":false,\"package\":%s}]}",
+             (int)id1, pkg);
+    free(pkg);
+    char import_err[256] = {0};
+    bool ok = test_backup_import_apply(body, import_err, sizeof(import_err));
+    if (!ok) printf("    import error: %s\n", import_err);
+    TEST_CHECK(ok, "the v27 backup restores");
+    kiln_cfg_summary_t after[KILN_CFG_MAX_COUNT];
+    uint8_t n_after = kiln_cfg_store_list(after, KILN_CFG_MAX_COUNT);
+    TEST_CHECK(n_after == n_before, "identity matched: no kiln config CREATEd (slot count unchanged)");
+    int renamed = 0;
+    for (uint8_t i = 0; i < n_after; i++) {
+        if (strstr(after[i].name, "V27Restore") != NULL && strcmp(after[i].name, "V27Restore") != 0) renamed++;
+    }
+    TEST_CHECK(renamed == 0, "no renamed duplicate of the slot appeared");
+    free(body);
+    {
+        char areason[96];
+        (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, areason, sizeof(areason));
+    }
+    /* Remove this test's v27-shaped slot(s): later tests run with the 16-byte stub blob and could not
+     * re-validate them. */
+    for (uint8_t i = 0; i < n_after; i++) {
+        if (strcmp(after[i].name, "V27Restore") == 0) {
+            char dreason[96];
+            (void)kiln_cfg_store_delete(after[i].id, true, dreason, sizeof(dreason));
+        }
+    }
+    test_stub_kiln_cfg_export_content_restore();
 }
 
 static void test_kiln_configs_present_empty_merge_is_a_no_op(void)
@@ -4610,7 +6491,7 @@ static void test_kiln_configs_present_empty_merge_is_a_no_op(void)
               "setup: one kiln config slot already exists on the board");
 
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],\"kiln_configs\":[]}";
+        "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],\"kiln_configs\":[]}";
     char err[160] = {0};
     bool ok = test_backup_import_apply(body, err, sizeof(err));
     TEST_CHECK(ok, "an explicit empty kiln_configs array must still import cleanly under MERGE");
@@ -4653,7 +6534,7 @@ static void test_kiln_configs_malformed_entry_refuses_whole_restore(void)
     // just reached this time through the restore's kiln_configs[] array
     // rather than a direct call.
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":5,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,"
         "\"profiles\":[{\"id\":0,\"name\":\"Should Not Land\",\"segment_count\":0}],\"zones\":[],"
         "\"kiln_configs\":[{\"name\":\"Bad Entry\",\"package\":{}}]}";
     char err[160] = {0};
@@ -4717,6 +6598,7 @@ static void test_kiln_configs_restore_create_leaves_autosave_targeting_the_prior
     // either of those setters) -- toggle that buffer's own content directly
     // via its exported test hook instead.
     test_stub_kiln_cfg_export_content_toggle_byte0();
+    test_stub_kiln_cfg_export_content_ensure_zone();
 
     // Capture that new state as a temporary slot B purely to get a real,
     // validly-hashed package JSON for it (kiln_cfg_store_export_package_json
@@ -4752,7 +6634,7 @@ static void test_kiln_configs_restore_create_leaves_autosave_targeting_the_prior
     char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
     TEST_CHECK(body != NULL, "test scratch alloc");
     snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
-             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],"
+             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
              "\"kiln_configs\":[{\"is_active\":true,\"package\":%s}]}",
              pkg_json);
 
@@ -4811,6 +6693,92 @@ static void test_kiln_configs_restore_create_leaves_autosave_targeting_the_prior
               "slot A's identity now matches the live state actually captured by the autosave, proving the "
               "autosave really ran (not a silent no-op) against the RIGHT slot");
 
+    free(pkg_json);
+    free(body);
+}
+
+// L13: after a factory reset the board has NO active kiln config. A backup whose zones land and whose
+// kiln config is marked active then makes that slot active again, and the zones module is told a batch
+// committed (so the "storage was reset" notice clears without a restart). With the board already holding
+// an active slot (the test above) or with no zones in the backup, nothing is marked.
+static void test_kiln_configs_restore_marks_active_only_on_a_reset_board_with_zones(void)
+{
+    TEST_SECTION("L13: a restore into a board with no active kiln config, zones landing, marks the "
+                 "backup's active slot active and notes the zones commit; no zones, no mark");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    test_stub_kiln_cfg_export_content_toggle_byte0();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    int32_t id_b = -1;
+    char reason[160] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Temp For Export", -1, &id_b, reason, sizeof(reason)),
+               "setup: source slot saved");
+    char *pkg_json = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 400);
+    TEST_CHECK(pkg_json != NULL && body != NULL, "test scratch alloc");
+    if (!pkg_json || !body) {
+        free(pkg_json);
+        free(body);
+        return;
+    }
+    size_t pkg_len = 0;
+    TEST_CHECK(kiln_cfg_store_export_package_json(id_b, pkg_json, KILN_CFG_EXPORT_JSON_MAX_LEN, &pkg_len, reason,
+                                                  sizeof(reason)),
+               "setup: the source slot exports a real package");
+    /* A reset board: no active slot, and the source slot gone so the restore CREATEs. */
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    TEST_CHECK(kiln_cfg_store_delete(id_b, true, reason, sizeof(reason)), "setup: source slot removed");
+    char *name_field = strstr(pkg_json, "\"name\":\"Temp For Export\"");
+    TEST_CHECK(name_field != NULL, "found the name field to rename");
+    if (name_field) {
+        memcpy(name_field, "\"name\":\"Restored Slot  \"", strlen("\"name\":\"Restored Slot  \""));
+    }
+
+    /* Backup WITHOUT zones: the active mark is not applied. */
+    snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 400,
+             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
+             "\"kiln_configs\":[{\"is_active\":true,\"package\":%s}]}",
+             pkg_json);
+    char err[160] = {0};
+    g_batch_committed_calls = 0;
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the restore without zones succeeds");
+    TEST_CHECK(kiln_cfg_store_get_active_id() == KILN_CFG_NO_ACTIVE_ID,
+               "no zones landed: the restored slot is NOT made active");
+    TEST_CHECK(g_batch_committed_calls == 0, "no zones landed: no zones commit is noted");
+
+    /* Same backup WITH zones: the restored slot is active and the commit is noted. The slot now
+     * matches by identity (Case 1), which is the path a second restore of the same backup takes. */
+    snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 400,
+             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
+             "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}],"
+             "\"kiln_configs\":[{\"is_active\":true,\"package\":%s}]}",
+             pkg_json);
+    err[0] = '\0';
+    int begins = g_save_begin_calls, ends = g_save_end_calls;
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the restore with zones succeeds");
+    TEST_CHECK(kiln_cfg_store_get_active_id() != KILN_CFG_NO_ACTIVE_ID,
+               "zones landed on a board with no active slot: the backup's active slot is active again");
+    TEST_CHECK(g_batch_committed_calls >= 1, "the zones commit is noted (clears the storage-reset notice)");
+    TEST_CHECK(g_save_begin_calls == begins + 1 && g_save_end_calls == ends + 1,
+               "the import brackets itself with exactly one save begin and one end");
+    /* A board that already has an active choice: the restore marks the backup's configuration active at the end, and the owner's own configuration stays as it was. */
+    int32_t id_other = -1;
+    TEST_CHECK(kiln_cfg_store_save_current("Other Active", -1, &id_other, reason, sizeof(reason)), "setup: the owner's own slot is saved");
+    TEST_CHECK(kiln_cfg_store_set_active_id_raw(id_other, reason, sizeof(reason)), "setup: and made the active one");
+    int32_t id_restored = -1;
+    for (int32_t k = 0; k < 64; k++) {
+        char nm[KILN_CFG_NAME_MAX_LEN + 1];
+        if (k != id_other && kiln_cfg_store_get_name(k, nm, sizeof(nm)) && strncmp(nm, "Restored Slot", 13) == 0) { id_restored = k; break; }
+    }
+    TEST_CHECK(id_restored >= 0, "setup: found the slot the first restore created");
+    if (id_restored >= 0) TEST_CHECK(kiln_cfg_store_delete(id_restored, true, reason, sizeof(reason)), "setup: restored slot removed so the next restore creates it again");
+    err[0] = '\0';
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the restore onto a board with an active slot succeeds");
+    {
+        char nm[KILN_CFG_NAME_MAX_LEN + 1] = "";
+        (void)kiln_cfg_store_get_name(kiln_cfg_store_get_active_id(), nm, sizeof(nm));
+        TEST_CHECK(strncmp(nm, "Restored Slot", 13) == 0, "the backup's active configuration is active at the end, also over another active one");
+    }
     free(pkg_json);
     free(body);
 }
@@ -4883,6 +6851,8 @@ static void test_export_round_trips_through_import_to_identical_config(void)
     zones_config_set_ct_mask(1, 0x02);
     zones_config_set_cal_offset(1, 0.75f);
     s_writes[1].tc_sheath_tau_s = 180.0f; /* protection tube, ZONES_CFG v27 */
+    test_stub_zones_set_model(1, 40.0f, 200.0f, 8.0f);
+    s_writes[1].model_source = ZONE_MODEL_SOURCE_EFFECTIVE; /* C1: provenance must survive the round trip */
     test_stub_zones_set_max_ramp(1, true, 150.0f);
     zones_config_set_sanity_rate(1, 2.5f);
     zones_config_set_control_mode(1, 3);
@@ -4928,6 +6898,8 @@ static void test_export_round_trips_through_import_to_identical_config(void)
     TEST_CHECK(s_writes[1].relay_mask == 0x02 && s_writes[1].thermo_mask == 0x02 && s_writes[1].ct_mask == 0x02,
               "masks round-trip");
     TEST_CHECK_NEAR(s_writes[1].cal_offset_c, 0.75, 1e-6, "cal_offset_c round-trips");
+    TEST_CHECK(s_writes[1].set_model_source_called && s_writes[1].model_source == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "model_source round-trips through export->import (C1)");
     TEST_CHECK(s_writes[1].set_sheath_called, "tc_sheath_tau_s is committed on import");
     TEST_CHECK_NEAR(s_writes[1].tc_sheath_tau_s, 180.0, 1e-6, "tc_sheath_tau_s round-trips");
     TEST_CHECK_NEAR(s_writes[1].sanity_rate_c_per_min, 2.5, 1e-6, "sanity_rate_c_per_min round-trips");
@@ -5052,7 +7024,7 @@ static void test_import_tau_only_cell_preserves_coeff_touching_on_off_zone(void)
     g_total_write_calls = 0;
 
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":4,\"profiles\":[],"
+        "{\"kind\":\"kilnctl_backup\",\"version\":4,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
         "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"coupling_tau_c2\":200.0}]}";
     char err[160];
     bool ok = test_backup_import_apply(body, err, sizeof(err));
@@ -5076,7 +7048,7 @@ static void test_timing_profiles_bundle_round_trips_nonempty(void)
     reset_stub_state();
 
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":4,\"profiles\":[],"
+        "{\"kind\":\"kilnctl_backup\",\"version\":4,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
         "\"timing_profiles\":["
         "{\"name\":\"Slow\",\"progress_duty_min\":0.1,\"progress_window_s\":60,"
         "\"drift_hysteresis_c\":1.5,\"frozen_eps_c\":0.2,\"cross_zone_period_s\":30,"
@@ -5103,7 +7075,7 @@ static void test_timing_profiles_bundle_round_trips_nonempty(void)
     // import, not silently clamp or skip.
     reset_stub_state();
     const char *bad_body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":4,\"profiles\":[],"
+        "{\"kind\":\"kilnctl_backup\",\"version\":4,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
         "\"timing_profiles\":["
         "{\"name\":\"Slow\",\"progress_duty_min\":0.1,\"progress_window_s\":60,"
         "\"drift_hysteresis_c\":1.5,\"frozen_eps_c\":0.2,\"cross_zone_period_s\":30,"
@@ -5115,6 +7087,35 @@ static void test_timing_profiles_bundle_round_trips_nonempty(void)
     bool ok2 = test_backup_import_apply(bad_body, err2, sizeof(err2));
     TEST_CHECK(!ok2, "a timing_profile index (1) that overflows a NON-empty 1-entry bundle must be refused");
     TEST_CHECK(!s_writes[0].set_timing_profile_index_called, "the refused import must not have written anything");
+
+    // EA-12: ramp_lock_band_c above drift - 5 is CLAMPED on import (old backups restore), drift 0 means 25.
+    static const char *const k_tpl =
+        "{\"kind\":\"kilnctl_backup\",\"version\":4,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
+        "\"timing_profiles\":[{\"name\":\"Slow\",\"progress_duty_min\":0.1,\"progress_window_s\":60,"
+        "\"drift_hysteresis_c\":%s,\"frozen_eps_c\":0.2,\"cross_zone_period_s\":30,"
+        "\"bangbang_hysteresis_c\":2.0,\"cooling_limited_margin_c\":5.0,"
+        "\"cooling_limited_hold_s\":120,\"ramp_lock_band_c\":%s}],\"zones\":[]}";
+    static const struct {
+        const char *drift, *lock;
+        float want, want_drift;
+    } k_cases[] = {{"10", "25", 5.0f, 10.0f}, {"25", "21", 20.0f, 25.0f}, {"25", "20", 20.0f, 25.0f},
+                   {"0", "25", 20.0f, 0.0f}, {"0", "20", 20.0f, 0.0f}, {"40", "25", 25.0f, 40.0f},
+                   // EA-12 review: lock 0 means the default 25 C, so it clamps like an explicit 25.
+                   {"10", "0", 5.0f, 10.0f}, {"0", "0", 20.0f, 0.0f},
+                   // effective drift < 6: lock 1, drift raised to 6.
+                   {"1.5", "25", 1.0f, 6.0f}, {"1.5", "0", 1.0f, 6.0f}, {"5", "3", 1.0f, 6.0f}};
+    for (size_t ci = 0; ci < sizeof(k_cases) / sizeof(k_cases[0]); ci++) {
+        char tb[1024];
+        char eb[256];
+        reset_stub_state();
+        snprintf(tb, sizeof(tb), k_tpl, k_cases[ci].drift, k_cases[ci].lock);
+        bool okc = test_backup_import_apply(tb, eb, sizeof(eb));
+        TEST_CHECK(okc, "EA-12: backup import restores instead of refusing");
+        TEST_CHECK_NEAR(s_timing_profiles[0].ramp_lock_band_c, k_cases[ci].want, 1e-6,
+                        "EA-12: lock band clamped to drift - 5 (0 = 25 C default), valid values unchanged");
+        TEST_CHECK_NEAR(s_timing_profiles[0].drift_hysteresis_c, k_cases[ci].want_drift, 1e-6,
+                        "EA-12: drift stays, or is raised to 6 when the effective drift is below 6");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -5135,7 +7136,7 @@ static void test_v4_coupling_tau_dead_time_round_trip_asymmetric_per_pair(void)
     reset_stub_state();
 
     const char *body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":4,\"profiles\":[],"
+        "{\"kind\":\"kilnctl_backup\",\"version\":4,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
         "\"zones\":["
         "{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,"
         "\"coupling_c1\":5.0,\"coupling_tau_c1\":120.5,\"coupling_dead_time_c1\":30.5},"
@@ -5156,6 +7157,40 @@ static void test_v4_coupling_tau_dead_time_round_trip_asymmetric_per_pair(void)
                     "orientation isn't swapped");
     TEST_CHECK_NEAR(s_writes[1].coupling_dead_time_s[0], 95.0, 1e-6,
                     "pair (1,0) dead_time_s round-trips as 95.0, NOT pair (0,1)'s 30.5");
+}
+
+// C3 fix round (L-3): restore commits the fit context against the BACKUP's own loss model, not the board's current
+// one. A backup whose fit temperature lies outside the board's present loss-model range used to be refused at commit.
+static void test_restore_fit_context_checked_against_the_backups_own_loss_model(void)
+{
+    TEST_SECTION("L-3: restore of a self-consistent backup whose fit temperature is outside the board's CURRENT loss "
+                 "model range is accepted; the backup's own loss model lands");
+    reset_stub_state();
+    const float fit_t = 900.0f, fit_a = 20.0f;
+    TEST_CHECK(zones_config_set_pid(1, 5.0f, 0.6f, 0.02f), "seed zone 1 pid");
+    TEST_CHECK(zones_config_set_loss_model_no_save(1, 1, 0.0002f, 1e-13f, 20.0f, 300.0f, 1100.0f),
+               "seed the backup's own loss model (range up to 1100)");
+    TEST_CHECK(zones_config_set_model_fit_context(1, fit_t, fit_a), "seed a fit temperature inside it");
+    test_stub_zones_set_model(1, 0.123456789f, 987.654321f, 33.333333f);
+    TEST_CHECK(run_export() == ESP_OK && s_export_body != NULL, "export succeeds");
+    char *first = s_export_body ? strdup(s_export_body) : NULL;
+    TEST_CHECK(first != NULL, "copy export");
+    if (!first) {
+        return;
+    }
+    /* The board now holds a different, narrower loss model (range up to 600): the backup's fit temperature (900) is
+     * outside it, but inside the backup's own model. */
+    reset_stub_state();
+    test_stub_zones_set_model(1, 1.0f, 2.0f, 3.0f);
+    TEST_CHECK(zones_config_set_model_fit_context(1, 300.0f, 20.0f), "board fit temperature");
+    TEST_CHECK(zones_config_set_loss_model_no_save(1, 1, 0.0002f, 1e-13f, 20.0f, 100.0f, 600.0f),
+               "board loss model, narrower");
+    char err[256];
+    TEST_CHECK(test_backup_import_apply(first, err, sizeof(err)), "the self-consistent backup restores");
+    TEST_CHECK(s_writes[1].model_fit_temp_c == fit_t, "fit temperature restored");
+    TEST_CHECK(s_writes[1].loss_source == 1 && s_writes[1].loss_t_hi_c == 1100.0f && s_writes[1].loss_t_lo_c == 300.0f,
+               "the backup's loss model is the one that lands");
+    free(first);
 }
 
 // 2026-10-05 bench finding: backup_export, backup_import, backup_export again
@@ -5583,6 +7618,47 @@ static void test_backup_topology_only_restore_is_saved(void)
     reset_stub_state();
 }
 
+static void test_backup_factory_omitted_zone_commits_custom(void)
+{
+    TEST_SECTION("backup MED-1 -- factory board (raw 0 slots), count 2 with one zone omitted: the omitted slot "
+                 "commits Custom, no self-loop / fake cycle");
+    char body[400];
+    char e[256] = "";
+    for (int variant = 0; variant < 2; variant++) {
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(0);
+        s_relay_count = 0;
+        for (uint8_t i = 0; i < STUB_ZONE_COUNT; i++) {
+            for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+                s_writes[i].settings_source[g] = 0; /* factory zeroed */
+            }
+        }
+        if (variant == 0) { /* (a) zone 0 omitted, zone 1 -> 0 */
+            snprintf(body, sizeof(body),
+                     "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":2,\"relay_count\":4,"
+                     "\"zones\":[{\"index\":1,\"pid_kp\":7,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":0}]}",
+                     BACKUP_FORMAT_VERSION);
+        } else { /* (b) zone 0 -> 1, zone 1 omitted */
+            snprintf(body, sizeof(body),
+                     "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":2,\"relay_count\":4,"
+                     "\"zones\":[{\"index\":0,\"pid_kp\":7,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":1}]}",
+                     BACKUP_FORMAT_VERSION);
+        }
+        bool ok = test_backup_import_apply(body, e, sizeof(e));
+        TEST_CHECK(ok, variant == 0 ? "(a) accepted" : "(b) accepted");
+        uint8_t omitted = variant == 0 ? 0 : 1;
+        uint8_t present = variant == 0 ? 1 : 0;
+        bool omitted_custom = true;
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            if (s_writes[omitted].settings_source[g] != ZONE_SETTINGS_SOURCE_CUSTOM) omitted_custom = false;
+        }
+        TEST_CHECK(omitted_custom, variant == 0 ? "(a) omitted zone 0 committed Custom (no self-loop)"
+                                                : "(b) omitted zone 1 committed Custom (no 0->1->0)");
+        TEST_CHECK(s_writes[present].settings_source[0] == omitted, "the file's own link landed");
+    }
+    reset_stub_state();
+}
+
 static void test_backup_ramp_precheck_uses_post_import_ceiling(void)
 {
     TEST_SECTION("backup MED-1 -- the profile ramp pre-check judges the backup's own zone max_ramp, then the "
@@ -5599,7 +7675,7 @@ static void test_backup_ramp_precheck_uses_post_import_ceiling(void)
     test_stub_zones_set_max_ramp(0, true, 100.0f);
     snprintf(pj, sizeof(pj), prof, 150);
     snprintf(body, sizeof(body),
-             "{\"kind\":\"kilnctl_backup\",\"version\":%d,%s,\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,"
+             "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":3,\"relay_count\":4,%s,\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,"
              "\"pid_kd\":0,\"max_ramp_c_per_hr\":200}]}",
              BACKUP_FORMAT_VERSION, pj);
     ok = test_backup_import_apply(body, e, sizeof(e));
@@ -5610,13 +7686,18 @@ static void test_backup_ramp_precheck_uses_post_import_ceiling(void)
     test_stub_zones_set_max_ramp(0, true, 1000.0f);
     snprintf(pj, sizeof(pj), prof, 50);
     snprintf(body, sizeof(body),
-             "{\"kind\":\"kilnctl_backup\",\"version\":%d,%s,\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,"
+             "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":3,\"relay_count\":4,%s,\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,"
              "\"pid_kd\":0,\"max_ramp_c_per_hr\":40}]}",
              BACKUP_FORMAT_VERSION, pj);
     g_total_write_calls = 0;
+    g_profile_save_calls = 0;
     ok = test_backup_import_apply(body, e, sizeof(e));
-    TEST_CHECK(!ok && strstr(e, "ceiling") != NULL, "backup lowering max_ramp below its own profile is refused in pass 1");
-    TEST_CHECK(g_total_write_calls == 0, "nothing was written");
+    TEST_CHECK(ok, "BACKUP-GAPS F1: a restore never refuses the whole file for one profile that is too fast for the ramp limit");
+    TEST_CHECK(g_profile_save_calls == 1 && g_last_saved_profile.segments[0].ramp_c_per_hr == 50.0f,
+               "the profile was kept as it is");
+    TEST_CHECK(plan_has_line(&s_test_backup_plan,
+                             "Profile 'P1' is saved, but it is faster than this kiln's maximum ramp. It cannot be started until you change the profile's ramp or the kiln's maximum ramp."),
+               "and the answer names it in plain words");
 
     /* 3: unconfigured board (live getter answers false), topology + zone ceiling + ramped profile -> accepted. */
     reset_stub_state();
@@ -5648,15 +7729,17 @@ static void test_backup_ramp_precheck_uses_post_import_ceiling(void)
     test_stub_zones_set_max_ramp(0, false, 0.0f);
     s_slot_max_ramp[0] = 30.0f;
     ok = test_backup_import_apply(body, e, sizeof(e));
-    TEST_CHECK(!ok, "slot ceiling 30 refuses a 50 C/hr profile");
+    TEST_CHECK(ok && plan_has_line(&s_test_backup_plan, "Profile 'P1' is saved, but it is faster"),
+               "slot ceiling 30: a 50 C/hr profile is kept with a warning");
     s_slot_max_ramp[0] = 0.0f;
 
     /* 5: configured board, backup silent: live ceiling decides (unchanged behavior). */
     reset_stub_state();
     test_stub_zones_set_max_ramp(0, true, 40.0f);
-    snprintf(body, sizeof(body), "{\"kind\":\"kilnctl_backup\",\"version\":%d,%s}", BACKUP_FORMAT_VERSION, pj);
+    snprintf(body, sizeof(body), "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":3,\"relay_count\":4,%s}", BACKUP_FORMAT_VERSION, pj);
     ok = test_backup_import_apply(body, e, sizeof(e));
-    TEST_CHECK(!ok, "live ceiling 40 refuses a 50 C/hr profile when the backup is silent");
+    TEST_CHECK(ok && plan_has_line(&s_test_backup_plan, "Profile 'P1' is saved, but it is faster"),
+               "live ceiling 40: a 50 C/hr profile is kept with a warning when the backup is silent");
     reset_stub_state();
 }
 
@@ -6251,7 +8334,7 @@ static void test_restore_never_deletes_board_only_firing_profile(void)
         memset(&extra, 0, sizeof(extra));
         strncpy(extra.name, "SOAK_P", sizeof(extra.name) - 1);
         test_stub_profiles_set(5, &extra);
-        const char *body = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[]}";
+        const char *body = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[]}";
         kiln_cfg_plan_t plan;
         memset(&plan, 0, sizeof(plan));
         bool partial_write = false;
@@ -6276,7 +8359,7 @@ static void test_mirror_delete_absent_ack_refuses_and_writes_nothing(void)
     kiln_cfg_summary_t before[KILN_CFG_MAX_COUNT];
     uint8_t n_before = kiln_cfg_store_list(before, KILN_CFG_MAX_COUNT);
 
-    const char *body = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],\"kiln_configs\":[]}";
+    const char *body = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],\"kiln_configs\":[]}";
     kiln_cfg_plan_t plan;
     memset(&plan, 0, sizeof(plan));
     bool partial_write = false;
@@ -6305,7 +8388,7 @@ static void test_mirror_delete_wrong_count_refuses_and_writes_nothing(void)
     kiln_cfg_summary_t before[KILN_CFG_MAX_COUNT];
     uint8_t n_before = kiln_cfg_store_list(before, KILN_CFG_MAX_COUNT);
 
-    const char *body = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],\"kiln_configs\":[]}";
+    const char *body = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],\"kiln_configs\":[]}";
     kiln_cfg_plan_t plan;
     memset(&plan, 0, sizeof(plan));
     bool partial_write = false;
@@ -6346,7 +8429,7 @@ static void test_mirror_delete_correct_count_proceeds_and_keeps_active_slot(void
         }
     }
 
-    const char *body = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],\"kiln_configs\":[]}";
+    const char *body = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],\"kiln_configs\":[]}";
     kiln_cfg_plan_t plan;
     memset(&plan, 0, sizeof(plan));
     bool partial_write = false;
@@ -6415,6 +8498,7 @@ static void test_kiln_configs_partial_write_set_on_mid_pass_create_failure(void)
     // name differs, which the create path already disambiguates via
     // kiln_cfg_unique_name()), so only ONE distinct identity is needed.
     test_stub_kiln_cfg_export_content_toggle_byte0();
+    test_stub_kiln_cfg_export_content_ensure_zone();
     int32_t id_src = -1;
     char reason[160] = {0};
     int32_t active_before_src = kiln_cfg_store_get_active_id();
@@ -6444,6 +8528,7 @@ static void test_kiln_configs_partial_write_set_on_mid_pass_create_failure(void)
     // setup (found by inspecting a DEBUG dump showing both creates as
     // spurious no-op successes despite the store genuinely being full).
     test_stub_kiln_cfg_export_content_toggle_byte0();
+    test_stub_kiln_cfg_export_content_ensure_zone();
 
     // Fill the board to exactly ONE free slot left.
     kiln_cfg_summary_t rows[KILN_CFG_MAX_COUNT];
@@ -6465,7 +8550,7 @@ static void test_kiln_configs_partial_write_set_on_mid_pass_create_failure(void)
     char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN * 2 + 256);
     TEST_CHECK(body != NULL, "test scratch alloc");
     snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN * 2 + 256,
-             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],"
+             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
              "\"kiln_configs\":[{\"package\":%s},{\"package\":%s}]}",
              pkg_json, pkg_json);
 
@@ -6923,7 +9008,7 @@ static void test_update_repo_pass1_refusal_skips_kiln_configs_commit(void)
     char err[160] = "";
     char body[512];
     snprintf(body, sizeof(body),
-             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],\"kiln_configs\":[],"
+             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],\"kiln_configs\":[],"
              "\"update_repo\":\"not a repo\"}");
     memset(&plan, 0, sizeof(plan));
     bool ok = backup_import_apply(body, KILN_CFG_RESTORE_MIRROR, false, nonactive_count, true, &plan, &partial, err,
@@ -6935,7 +9020,7 @@ static void test_update_repo_pass1_refusal_skips_kiln_configs_commit(void)
 
     // Control: the same body with a valid update_repo does delete, proving the setup is sensitive.
     snprintf(body, sizeof(body),
-             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],\"kiln_configs\":[],"
+             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],\"kiln_configs\":[],"
              "\"update_repo\":\"fine/repo\"}");
     memset(&plan, 0, sizeof(plan));
     ok = backup_import_apply(body, KILN_CFG_RESTORE_MIRROR, false, nonactive_count, true, &plan, &partial, err,
@@ -7214,7 +9299,7 @@ static void test_export_import_roundtrips_relay_io_segments_and_onoff_rules(void
 
     /* Older backup: no seg_kind, io_ or on_off_rules keys -> plain ramp, zero rules. */
     const char *old_body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[{\"id\":0,\"name\":\"Old\",\"zone_mask\":1,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[{\"id\":0,\"name\":\"Old\",\"zone_mask\":1,"
         "\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5}]}],\"zones\":[]}";
     g_profile_save_calls = 0;
     ok = test_backup_import_apply(old_body, err, sizeof(err));
@@ -7225,13 +9310,105 @@ static void test_export_import_roundtrips_relay_io_segments_and_onoff_rules(void
                "old backup: ZONE_RAMP, zero rules");
 }
 
+// Profile v5 per-zone trims (WP5c): the backup profiles section carries them both ways; an old (v4) backup
+// imports with zero trims and no trim segment; an out-of-range trim is refused in pass 1 (nothing written).
+static void test_export_import_roundtrips_profile_trims(void)
+{
+    TEST_SECTION("backup export->import: profile v5 trims round-trip; v4 backup imports with zero trims");
+    reset_stub_state();
+    TEST_CHECK(zones_config_set_pid(0, 5.0f, 0.6f, 0.02f), "seed zone 0");
+
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    strncpy(p.name, "Trims", PROFILE_NAME_MAX_LEN);
+    p.zone_mask = 0x07;
+    p.segment_count = 1;
+    p.segments[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+    p.segments[0].target_c = 1200.0f;
+    p.segments[0].ramp_c_per_hr = 100.0f;
+    p.segments[0].dwell_min = 5;
+    p.zone_trim_c[0] = 0.0f;
+    p.zone_trim_c[1] = 6.5f;
+    p.zone_trim_c[2] = -3.0f;
+    p.trim_seg = 0;
+    test_stub_profiles_set(0, &p);
+
+    TEST_CHECK(run_export() == ESP_OK, "export ok");
+    char *first = strdup(s_export_body);
+    TEST_CHECK(first != NULL, "copy export");
+    TEST_CHECK(strstr(first, "\"zone_trim_c\":[0,6.5,-3]") != NULL && strstr(first, "\"trim_seg\":0") != NULL, "trims emitted");
+
+    g_profile_save_calls = 0;
+    memset(&g_last_saved_profile, 0, sizeof(g_last_saved_profile));
+    char err[256];
+    bool ok = test_backup_import_apply(first, err, sizeof(err));
+    if (!ok) printf("    refusal: %s\n", err);
+    TEST_CHECK(ok && g_profile_save_calls == 1, "import accepts it and commits the profile");
+    TEST_CHECK(g_last_saved_profile.zone_trim_c[0] == 0.0f && g_last_saved_profile.zone_trim_c[1] == 6.5f &&
+                   g_last_saved_profile.zone_trim_c[2] == -3.0f && g_last_saved_profile.trim_seg == 0,
+               "trims and trim_seg restored");
+    test_stub_profiles_set(0, &g_last_saved_profile);
+    TEST_CHECK(run_export() == ESP_OK && strcmp(first, s_export_body) == 0, "re-export is byte-identical");
+    free(first);
+
+    const char *old_body =
+        "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[{\"id\":0,\"name\":\"Old\",\"zone_mask\":1,"
+        "\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5}]}],\"zones\":[]}";
+    g_profile_save_calls = 0;
+    memset(&g_last_saved_profile, 0x5A, sizeof(g_last_saved_profile)); /* poison: must be overwritten, not kept */
+    ok = test_backup_import_apply(old_body, err, sizeof(err));
+    TEST_CHECK(ok && g_profile_save_calls == 1, "v4 backup (no trim keys) imports");
+    TEST_CHECK(g_last_saved_profile.zone_trim_c[0] == 0.0f && g_last_saved_profile.zone_trim_c[1] == 0.0f &&
+                   g_last_saved_profile.zone_trim_c[2] == 0.0f && g_last_saved_profile.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "v4 backup: zero trims, trim_seg none");
+
+    /* pass-1 and precheck refusals: nothing written, message carries the entry prefix */
+    static const char *const bad_keys[] = {
+        "\"zone_trim_c\":[0,99,0],\"trim_seg\":0",      /* past 25 C */
+        "\"zone_trim_c\":[0,6.3,0],\"trim_seg\":0",     /* not a 0.5 C step */
+        "\"zone_trim_c\":[0,5,0],\"trim_seg\":3",       /* off the peak segment */
+        "\"zone_trim_c\":[0,\"6\",0],\"trim_seg\":0",   /* string value */
+        "\"zone_trim_c\":[0,NaN,0],\"trim_seg\":0",     /* NaN token */
+        "\"trim_seg\":256",                              /* not a uint8 */
+        "\"trim_seg\":0.5",                              /* not an integer */
+    };
+    for (unsigned k = 0; k < sizeof(bad_keys) / sizeof(bad_keys[0]); k++) {
+        static char bad_body[600];
+        snprintf(bad_body, sizeof(bad_body),
+                 "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[{\"id\":0,\"name\":\"Bad\",\"zone_mask\":1,"
+                 "%s,\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5}]}],\"zones\":[]}",
+                 bad_keys[k]);
+        g_profile_save_calls = 0;
+        g_total_write_calls = 0;
+        ok = test_backup_import_apply(bad_body, err, sizeof(err));
+        TEST_CHECK(g_profile_save_calls == 0 &&
+                       ((ok && plan_has_line(&s_test_backup_plan, "could not be read and was not restored")) ||
+                        (!ok && strstr(err, "malformed") != NULL)), /* NaN: whole-document gate */
+                   "invalid trim: the profile is skipped and named, nothing of it stored");
+        if (ok) printf("    bad trim case %u: ok=%d err=%s writes=%d saves=%d\n", k, (int)ok, err, g_total_write_calls, g_profile_save_calls);
+    }
+    /* The precheck (runs BEFORE the candidate collector) is the one that refuses a bad trim in entry 1 while entry 0
+     * carries a collector-only refusal (name too long): the reported entry proves which pass spoke. */
+    {
+        static const char two[] =
+            "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":["
+            "{\"id\":0,\"name\":\"ThisNameIsWayTooLongForASlot\",\"zone_mask\":1,\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5}]},"
+            "{\"id\":1,\"name\":\"Bad\",\"zone_mask\":1,\"zone_trim_c\":[0,6.3,0],\"trim_seg\":0,"
+            "\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5}]}],\"zones\":[]}";
+        ok = test_backup_import_apply(two, err, sizeof(err));
+        TEST_CHECK(ok && g_profile_save_calls == 0 && plan_has_line(&s_test_backup_plan, "Profile entry 1 in the file could not be read") &&
+                       plan_has_line(&s_test_backup_plan, "Profile 'Bad' in the file could not be read") && plan_has_line(&s_test_backup_plan, "trim"),
+                   "both unreadable profiles are skipped and named (the overlong name by position, the bad trim by name)");
+    }
+}
+
 static char s_bi_body[3072];
 
 /* A one-profile backup: segment 0 a ZONE_RAMP, segment 1 `seg1`; `rules` is the on_off_rules array body. */
 static const char *bi_profile_backup(const char *seg1, const char *rules, const char *zones, const char *aux)
 {
     snprintf(s_bi_body, sizeof(s_bi_body),
-             "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"profiles\":[{\"id\":0,\"name\":\"P\",\"zone_mask\":1,"
+             "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[{\"id\":0,\"name\":\"P\",\"zone_mask\":1,"
              "\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5},%s],\"on_off_rules\":[%s]}],"
              "\"zones\":[%s]%s%s}",
              BACKUP_FORMAT_VERSION, seg1, rules, zones, aux[0] ? ",\"aux_outputs\":[" : "", aux);
@@ -7246,20 +9423,112 @@ static const char *bi_profile_backup(const char *seg1, const char *rules, const 
 #define BI_IO_SEG(target) "{\"seg_kind\":1,\"io_target\":" #target ",\"io_state\":1,\"io_blocking\":0,\"dwell_min\":3}"
 #define BI_RULE(zone) "{\"zone\":" #zone ",\"segment\":1,\"enable\":1,\"phase_mask\":3,\"direction_mask\":1,\"time_stop_s\":600}"
 
-static void bi_expect_pass1_refusal(const char *label, const char *body, const char *needle)
+/* BACKUP-GAPS F1: a profile that no longer fits today's zone/aux/relay settings is KEPT and named; the restore goes on. */
+static void bi_expect_profile_kept(const char *label, const char *body)
 {
     char err[256] = "";
     g_total_write_calls = 0;
     g_profile_save_calls = 0;
     g_profile_save_refusals = 0;
     bool ok = test_backup_import_apply(body, err, sizeof(err));
-    TEST_CHECK(!ok, label);
-    TEST_CHECK(strstr(err, needle) != NULL, "refusal names the reason");
-    if (strstr(err, needle) == NULL) printf("    got: %s\n", err);
-    TEST_CHECK(g_total_write_calls == 0, "pass 1 refusal: NOTHING was written (no zone, profile or kiln write)");
-    TEST_CHECK(g_profile_save_calls == 0 && g_profile_save_refusals == 0,
-               "pass 1 refusal: the profile commit was never reached (not a half-restore)");
-    TEST_CHECK(aux_outputs_cfg_enabled_mask() == 0, "pass 1 refusal: the aux store is untouched");
+    TEST_CHECK(ok, label);
+    if (!ok) printf("    got: %s\n", err);
+    TEST_CHECK(g_profile_save_calls == 1 && g_profile_save_refusals == 0, "the profile is stored as it is (not refused, not changed)");
+    TEST_CHECK(plan_has_line(&s_test_backup_plan, "Profile 'P' is saved, but an on/off rule or relay step does not match the current zone and relay settings. It cannot be started until you change the rule or step, or the zone and relay settings."),
+               "and named in plain words");
+}
+
+/* An unreadable (structurally wrong) entry is skipped and named; the file still restores. */
+static void bi_expect_profile_skipped(const char *label, const char *body, const char *needle)
+{
+    char err[256] = "";
+    g_total_write_calls = 0;
+    g_profile_save_calls = 0;
+    g_profile_save_refusals = 0;
+    bool ok = test_backup_import_apply(body, err, sizeof(err));
+    TEST_CHECK(ok, label);
+    if (!ok) printf("    got: %s\n", err);
+    TEST_CHECK(g_profile_save_calls == 0 && g_profile_save_refusals == 0, "the unreadable profile is not stored");
+    TEST_CHECK(plan_has_line(&s_test_backup_plan, "Profile 'P' in the file could not be read and was not restored (") &&
+                   plan_has_line(&s_test_backup_plan, needle),
+               "and named, with the reason");
+}
+
+/* TC-less ON/OFF zones (thermo_mask 0) in a backup: a temperature rule or aux tc_zone aimed at one is refused in
+ * pass 1; a zone whose mask the backup omits keeps the live (readable, non-zero) mask and is accepted. */
+#define BI_TEMP_RULE(zone)     "{\"zone\":" #zone ",\"segment\":1,\"enable\":1,\"phase_mask\":3,\"direction_mask\":1,\"temp_source\":1,"     "\"temp_cmp\":1,\"temp_c\":100,\"time_stop_s\":600}"
+
+static void test_backup_import_tc_less_zone_refusals(void)
+{
+    TEST_SECTION("backup_import_apply -- TC-less zone: aux tc_zone and profile temperature rule refused, absent "
+                 "thermo_mask accepted");
+    char err[256] = "";
+    const char *zone0 = "{\"index\":0,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}";
+    const char *zone1_tcless =
+        "{\"index\":1,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,\"zone_type\":1,\"thermo_mask\":0,"
+        "\"settings_source\":255}";
+    const char *zone1_nomask =
+        "{\"index\":1,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,\"zone_type\":1,\"settings_source\":255}";
+
+    /* aux validate: enabled aux relay following a zone the backup makes TC-less. */
+    reset_stub_state();
+    aux_bk_fresh();
+    g_total_write_calls = 0;
+    {
+        char body[1024];
+        snprintf(body, sizeof(body),
+                 "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
+                 "\"zones\":[%s,%s],\"aux_outputs\":[{\"relay\":3,\"enabled\":true,\"tc_zone\":1}]}",
+                 BACKUP_FORMAT_VERSION, zone0, zone1_tcless);
+        err[0] = '\0';
+        TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "aux following a TC-less zone is refused");
+        TEST_CHECK(strstr(err, "no thermocouple") != NULL, "refusal names the missing thermocouple");
+        if (strstr(err, "no thermocouple") == NULL) printf("    got: %s\n", err);
+        TEST_CHECK(g_total_write_calls == 0, "nothing written");
+    }
+
+    /* profiles precheck: a temperature rule on a TC-less ON/OFF zone. */
+    reset_stub_state();
+    aux_bk_fresh();
+    {
+        char zones[512];
+        snprintf(zones, sizeof(zones), "%s,%s", zone0, zone1_tcless);
+        bi_expect_profile_kept("temperature rule on a TC-less zone: profile kept with a warning, restore goes on",
+                               bi_profile_backup(BI_IO_SEG(2), BI_TEMP_RULE(1), zones, ""));
+    }
+
+    /* absent thermo_mask: the live (default one-TC-per-zone) mask stands, so the same rule is accepted. */
+    reset_stub_state();
+    aux_bk_fresh();
+    g_profile_save_calls = 0;
+    g_profile_save_refusals = 0;
+    {
+        char zones[512];
+        snprintf(zones, sizeof(zones), "%s,%s", zone0, zone1_nomask);
+        err[0] = '\0';
+        bool ok = test_backup_import_apply(bi_profile_backup(BI_IO_SEG(2), BI_TEMP_RULE(1), zones, ""), err,
+                                           sizeof(err));
+        if (!ok) printf("    refusal: %s\n", err);
+        TEST_CHECK(ok, "zone with no thermo_mask in the backup keeps the live mask: rule accepted");
+        TEST_CHECK(g_profile_save_calls == 1, "profile committed");
+    }
+
+    /* unreadable live mask + absent in the backup: unknown counts as "has a TC", never a false refusal. */
+    reset_stub_state();
+    aux_bk_fresh();
+    g_profile_save_calls = 0;
+    g_profile_save_refusals = 0;
+    s_thermo_mask_unreadable_zone = 1;
+    {
+        char zones[512];
+        snprintf(zones, sizeof(zones), "%s,%s", zone0, zone1_nomask);
+        err[0] = '\0';
+        bool ok = test_backup_import_apply(bi_profile_backup(BI_IO_SEG(2), BI_TEMP_RULE(1), zones, ""), err,
+                                           sizeof(err));
+        if (!ok) printf("    refusal: %s\n", err);
+        TEST_CHECK(ok, "unreadable live mask and no thermo_mask in the backup: rule accepted (unknown = has TC)");
+    }
+    s_thermo_mask_unreadable_zone = -1;
 }
 
 static void test_profile_validators_run_in_pass_1_against_the_post_import_state(void)
@@ -7272,39 +9541,39 @@ static void test_profile_validators_run_in_pass_1_against_the_post_import_state(
     /* 1. A rule aimed at aux relay 1 (target 8) while the same backup does NOT enable it. */
     reset_stub_state();
     aux_bk_fresh();
-    bi_expect_pass1_refusal("rule on a disabled aux relay is refused",
-                            bi_profile_backup(BI_IO_SEG(2), BI_RULE(8), zone0, ""), "aux relay");
+    bi_expect_profile_kept("rule on a disabled aux relay: profile kept with a warning",
+                           bi_profile_backup(BI_IO_SEG(2), BI_RULE(8), zone0, ""));
 
     /* 2. io_target 9 is in the dead gap between the relay and IO ranges. */
     reset_stub_state();
     aux_bk_fresh();
-    bi_expect_pass1_refusal("io_target 9 is refused", bi_profile_backup(BI_IO_SEG(9), "", zone0, ""), "io_target 9");
+    bi_expect_profile_skipped("io_target 9: the unreadable profile is skipped and the restore goes on",
+                              bi_profile_backup(BI_IO_SEG(9), "", zone0, ""), "io_target 9");
 
     /* 3. A rule aimed at a HEATER zone (the dangerous direction). */
     reset_stub_state();
     aux_bk_fresh();
-    bi_expect_pass1_refusal("rule aimed at a heater zone is refused",
-                            bi_profile_backup(BI_IO_SEG(2), BI_RULE(1), zone0, ""), "on/off device");
+    bi_expect_profile_kept("rule aimed at a heater zone: profile kept with a warning (the start of a firing refuses it)",
+                           bi_profile_backup(BI_IO_SEG(2), BI_RULE(1), zone0, ""));
 
     /* 4. A RELAY_IO segment on a relay the same backup still gives to a zone. */
     reset_stub_state();
     aux_bk_fresh();
-    bi_expect_pass1_refusal("RELAY_IO segment on a zone-owned relay (per the backup) is refused",
-                            bi_profile_backup(BI_IO_SEG(3), "",
-                                              "{\"index\":0,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,"
-                                              "\"relay_mask\":4,\"settings_source\":255}",
-                                              ""),
-                            "assigned to zone");
+    bi_expect_profile_kept("RELAY_IO segment on a zone-owned relay (per the backup): profile kept with a warning",
+                           bi_profile_backup(BI_IO_SEG(3), "",
+                                             "{\"index\":0,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,"
+                                             "\"relay_mask\":4,\"settings_source\":255}",
+                                             ""));
 
     /* 5. Duplicate rule (same segment and target). */
     reset_stub_state();
     aux_bk_fresh();
-    bi_expect_pass1_refusal("duplicate (segment, target) rule is refused",
-                            bi_profile_backup(BI_IO_SEG(2), BI_RULE(1) "," BI_RULE(1),
-                                              "{\"index\":1,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,\"zone_type\":1,"
-                                              "\"settings_source\":255}",
-                                              ""),
-                            "duplicates rule");
+    bi_expect_profile_skipped("duplicate (segment, target) rule: the unreadable profile is skipped",
+                              bi_profile_backup(BI_IO_SEG(2), BI_RULE(1) "," BI_RULE(1),
+                                                "{\"index\":1,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,\"zone_type\":1,"
+                                                "\"settings_source\":255}",
+                                                ""),
+                              "duplicates rule");
 
     /* 6. Aux rule with a reserved temp_source. */
     reset_stub_state();
@@ -7315,11 +9584,11 @@ static void test_profile_validators_run_in_pass_1_against_the_post_import_state(
         char label_err[256] = "";
         g_total_write_calls = 0;
         g_profile_save_calls = 0;
-        TEST_CHECK(!test_backup_import_apply(bi_profile_backup(BI_IO_SEG(2), rule, zone0, ""), label_err,
-                                             sizeof(label_err)),
-                   "aux rule with temp_source 2 is refused");
-        TEST_CHECK(strstr(label_err, "temp_source") != NULL, "refusal names temp_source");
-        TEST_CHECK(g_total_write_calls == 0 && g_profile_save_calls == 0, "nothing written");
+        TEST_CHECK(test_backup_import_apply(bi_profile_backup(BI_IO_SEG(2), rule, zone0, ""), label_err,
+                                            sizeof(label_err)),
+                   "aux rule with temp_source 2: the restore goes on");
+        TEST_CHECK(plan_has_line(&s_test_backup_plan, "temp_source"), "the skipped profile is named with temp_source as the reason");
+        TEST_CHECK(g_profile_save_calls == 0, "and the unreadable profile is not stored");
     }
 
     /* 7. The accepted cases: the dependency arrives in the SAME backup and is live by the profile commit. */
@@ -7372,9 +9641,10 @@ static void test_profile_validators_run_in_pass_1_against_the_post_import_state(
     memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
     bool partial = false;
     g_total_write_calls = 0;
-    TEST_CHECK(!backup_import_apply(bi_profile_backup(BI_IO_SEG(9), "", zone0, ""), KILN_CFG_RESTORE_MERGE, true, -1,
-                                    true, &s_test_backup_plan, &partial, err, sizeof(err)),
-               "dry run refuses an invalid io_target too");
+    TEST_CHECK(backup_import_apply(bi_profile_backup(BI_IO_SEG(9), "", zone0, ""), KILN_CFG_RESTORE_MERGE, true, -1,
+                                   true, &s_test_backup_plan, &partial, err, sizeof(err)) &&
+                   plan_has_line(&s_test_backup_plan, "could not be read and was not restored"),
+               "a dry run names the unreadable profile too");
     TEST_CHECK(g_total_write_calls == 0 && !partial, "dry run wrote nothing");
 }
 
@@ -7386,10 +9656,19 @@ static void test_backup_format_version_is_6_and_5_still_imports(void)
     TEST_CHECK(run_export() == ESP_OK, "export ok");
     TEST_CHECK(strstr(s_export_body, "\"version\":7") != NULL, "export stamps version 7");
     char err[200] = "";
-    const char *v5 = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[]}";
+    const char *v5 = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[]}";
     TEST_CHECK(test_backup_import_apply(v5, err, sizeof(err)), "a version-5 backup is still accepted");
+    /* A real keyless v5 body with a zone entry: accepted, the live counts stay in force. */
+    reset_stub_state();
+    const char *v5k = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],"
+                      "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}";
+    err[0] = '\0';
+    TEST_CHECK(test_backup_import_apply(v5k, err, sizeof(err)), "a keyless version-5 backup with zones is accepted");
+    TEST_CHECK(zones_config_get_thermo_count() == 3, "keyless v5: live thermo_count kept");
+    reset_stub_state();
     const char *v7 = "{\"kind\":\"kilnctl_backup\",\"version\":8,\"profiles\":[],\"zones\":[]}";
     TEST_CHECK(!test_backup_import_apply(v7, err, sizeof(err)), "a version newer than 7 is refused");
+    TEST_CHECK(strstr(err, "unsupported backup version") != NULL, "version 8 reports the version, not a count");
 }
 
 static void test_aux_outputs_dry_run_and_partial_write(void)
@@ -7605,9 +9884,231 @@ static void test_relay_cycles_bad_input_refuses_whole_restore(void)
     }
 }
 
+// ---- witness_offsets (WITNESS_CONE WP8): learned cone offsets, export + import ----
+/* Live stamps (what the restored zones mean) + the zones hook report. */
+static esp_err_t bi_stamps(const uint32_t m[3])
+{
+    memcpy(g_bi_live_meaning, m, sizeof(g_bi_live_meaning));
+    return witness_offsets_zones_changed(m, 3);
+}
+
+static void test_witness_offsets_round_trip_and_absent_preserves(void)
+{
+    TEST_SECTION("backup witness_offsets -- exported, restored after a reset, absent key preserves");
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    const uint32_t stamps[3] = { 11u, 22u, 33u };
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "setup: stamps");
+    TEST_CHECK(witness_offsets_set(0, 4.5f, 2) == ESP_OK && witness_offsets_set(2, -12.25f, 7) == ESP_OK,
+               "setup: zones 0 and 2 learned");
+    TEST_CHECK(run_export() == ESP_OK, "export succeeds");
+    TEST_CHECK(strstr(s_export_body, "\"witness_offsets\":[{\"l\":4.5,\"n\":2,\"m\":11},{\"l\":0,\"n\":0,\"m\":0},"
+                                     "{\"l\":-12.25,\"n\":7,\"m\":33}]") != NULL,
+               "every zone's l, n and meaning stamp are exported, zone order, n 0 = nothing learned");
+    char *saved = strdup(s_export_body);
+    TEST_CHECK(saved != NULL, "copy the exported document");
+    if (saved != NULL) {
+        witness_offsets_reset_for_test();
+        (void)cfg_fs_delete(WITNESS_OFFSETS_FILE_PATH); // factory reset
+        TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps again after the reset (same zone meaning)");
+        char err[160] = "";
+        TEST_CHECK(test_backup_import_apply(saved, err, sizeof(err)), "the exported document imports back");
+        float l = 0;
+        int n = 0;
+        TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 4.5f && n == 2, "zone 0 restored exactly");
+        TEST_CHECK(!witness_offsets_get(1, &l, &n), "zone 1 stays unlearned");
+        TEST_CHECK(witness_offsets_get(2, &l, &n) && l == -12.25f && n == 7, "zone 2 restored exactly");
+        witness_offsets_reset_for_test(); // read the file back: the restore was persisted
+        (void)witness_offsets_store_start();
+        TEST_CHECK(witness_offsets_get(2, &l, &n) && l == -12.25f && n == 7, "the restore reached the file");
+
+        // The restored zone 0 means something else (different calibration / TC): its offset is cleared, the
+        // others are kept, and the restore still succeeds.
+        reset_stub_state();
+        wp9_fresh_repo_setting();
+        const uint32_t other[3] = { 99u, 22u, 33u };
+        TEST_CHECK(bi_stamps(other) == ESP_OK, "restored zones: zone 0 means something else now");
+        TEST_CHECK(test_backup_import_apply(saved, err, sizeof(err)), "a stamp mismatch is not an error");
+        TEST_CHECK(!witness_offsets_get(0, &l, &n), "zone 0 offset cleared (meaning differs)");
+        TEST_CHECK(witness_offsets_get(2, &l, &n) && l == -12.25f && n == 7, "zone 2 kept (meaning matches)");
+        free(saved);
+    }
+    // An old backup (no "m"): every offset is cleared.
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps known");
+    char err[160] = "";
+    TEST_CHECK(wp9_import_with(",\"witness_offsets\":[{\"l\":4.5,\"n\":2},{\"l\":1,\"n\":1}]", err, sizeof(err)),
+               "an old backup without stamps imports");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(!witness_offsets_get(0, &l, &n) && !witness_offsets_get(1, &l, &n), "no stamp => offsets cleared");
+    // Absent key (older backup): live offsets untouched.
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK && witness_offsets_set(1, 3.0f, 1) == ESP_OK, "setup: live offset");
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)), "a body without witness_offsets imports");
+    TEST_CHECK(witness_offsets_get(1, &l, &n) && l == 3.0f && n == 1, "absent key preserves the live offset");
+}
+
+static void test_witness_offsets_bad_input_refuses_whole_restore(void)
+{
+    TEST_SECTION("backup witness_offsets -- an out-of-range or malformed array refuses the whole restore");
+    static const char *tails[] = {
+        ",\"witness_offsets\":{\"l\":1,\"n\":1}",
+        ",\"witness_offsets\":[{\"l\":50.5,\"n\":1}]",
+        ",\"witness_offsets\":[{\"l\":-51,\"n\":1}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":-1}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1.5}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":10001}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1e300}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":-1e300}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":-1}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":4294967296}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":1e300}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":1.5}]",
+        ",\"witness_offsets\":[{\"l\":2,\"n\":0}]",
+        ",\"witness_offsets\":[{\"l\":1}]",
+        ",\"witness_offsets\":[{\"n\":1}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1},{\"l\":1,\"n\":1},{\"l\":1,\"n\":1},{\"l\":1,\"n\":1}]",
+        ",\"witness_offsets\":[1]",
+    };
+    const uint32_t stamps[3] = { 11u, 22u, 33u };
+    for (size_t i = 0; i < sizeof(tails) / sizeof(tails[0]); i++) {
+        reset_stub_state();
+        wp9_fresh_repo_setting();
+        TEST_CHECK(bi_stamps(stamps) == ESP_OK && witness_offsets_set(0, 9.0f, 1) == ESP_OK, "setup: a live offset");
+        char err[160] = "";
+        TEST_CHECK(!wp9_import_with(tails[i], err, sizeof(err)), "a bad witness_offsets is refused");
+        TEST_CHECK(strstr(err, "witness offset") != NULL, "the error names the witness offsets in words");
+        float l = 0;
+        int n = 0;
+        TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 9.0f && n == 1, "the live offset was not touched");
+    }
+    // The hard limit itself is accepted.
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps known");
+    char err[160] = "";
+    TEST_CHECK(wp9_import_with(",\"witness_offsets\":[{\"l\":-50,\"n\":1},{\"l\":50,\"n\":10000}]", err, sizeof(err)),
+               "+-50 C and n 10000 are accepted");
+}
+
+/* WEBUNIT-2: the restore refusals a person reads on the restore page: words, and the user's unit, through the whole restore job. */
+static const char *restore_page_text(const char *body, bool fahrenheit)
+{
+    const unit_pref_t unit0 = unit_pref_get();
+    (void)unit_pref_set(fahrenheit ? UNIT_PREF_FAHRENHEIT : UNIT_PREF_CELSIUS);
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    s_send_last_body[0] = '\0';
+    run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+    (void)unit_pref_set(unit0);
+    return s_send_last_body;
+}
+
+static void test_restore_texts_in_words_and_the_users_unit(void)
+{
+    TEST_SECTION("backup restore page -- WEBUNIT-2: refusal texts in words, temperatures in F and C, no marker byte");
+    char body[900];
+    const char *t;
+    snprintf(body, sizeof(body), "%s,\"witness_offsets\":[{\"l\":51,\"n\":1}]}", WP9_BODY_HEAD);
+    t = restore_page_text(body, true);
+    TEST_CHECK(strstr(t, "witness offset of zone 1: the offset must be within 90F either way") != NULL && strchr(t, '\x02') == NULL && strstr(t, "witness_offsets") == NULL,
+               "F: the witness offset limit 50 C reads 90F (a difference), words, no marker");
+    t = restore_page_text(body, false);
+    TEST_CHECK(strstr(t, "the offset must be within 50C either way") != NULL && strchr(t, '\x02') == NULL, "C: 50C");
+    snprintf(body, sizeof(body), "%s,\"cooling_safe_open_dc\":5000}", WP9_BODY_HEAD);
+    t = restore_page_text(body, true);
+    TEST_CHECK(strstr(t, "the safe opening temperature must be between 100.0F and 300.0F") != NULL && strchr(t, '\x01') == NULL && strstr(t, "cooling_safe_open_dc") == NULL,
+               "F: the safe opening range 37.8..148.9 C reads 100.0F and 300.0F");
+    t = restore_page_text(body, false);
+    TEST_CHECK(strstr(t, "the safe opening temperature must be between 37.8C and 148.9C") != NULL && strchr(t, '\x01') == NULL, "C: 37.8C and 148.9C");
+    static const struct { const char *tail; const char *want; } k_cases[] = {
+        { "\"profiles\":[{\"id\":0,\"name\":\"P\",\"zone_mask\":1,\"segments\":[{\"target_c\":99999,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}],\"zones\":[]",
+          "segment 1: target temperature is missing or out of range" },
+        { "\"profiles\":[{\"id\":0,\"name\":\"P\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":99999,\"dwell_min\":30}]}],\"zones\":[]",
+          "segment 1: ramp rate is missing or out of range" },
+        { "\"profiles\":[{\"id\":0,\"name\":\"P\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":99999}]}],\"zones\":[]",
+          "segment 1: hold time is missing or out of range" },
+        { "\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"max_temp_c\":3000,\"min_temp_c\":-20}]",
+          "Max temp or Min temp is out of range" },
+        { "\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"max_temp_c\":1300}]",
+          "Max temp and Min temp must both be given" },
+        { "\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"model_fit_temp_c\":500,\"model_fit_ambient_c\":5000}]",
+          "the model fit temperature or ambient temperature is out of range" },
+        { "\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"model_fit_temp_c\":500}]",
+          "the model fit temperature and ambient temperature must both be given" },
+    };
+    for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
+        snprintf(body, sizeof(body), "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,%s}", k_cases[i].tail);
+        for (int f = 1; f >= 0; f--) {
+            t = restore_page_text(body, f != 0);
+            TEST_CHECK(strstr(t, k_cases[i].want) != NULL && strchr(t, '\x01') == NULL && strchr(t, '\x02') == NULL &&
+                           strstr(t, "_c") == NULL,
+                       f ? "F: restore text in words, no field name, no marker" : "C: restore text in words, no field name, no marker");
+        }
+    }
+}
+
+static void test_witness_offsets_unwritable_store_refuses_whole_restore(void)
+{
+    // WP8b M2: the name is historical. A bad/unreadable witness_off.bin is treated as empty and overwritten by the import;
+    // it must never refuse the restore.
+    TEST_SECTION("backup witness_offsets -- an unusable witness_off.bin does NOT block the restore and is overwritten");
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    const uint32_t stamps[3] = { 11u, 22u, 33u };
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps known");
+    const uint8_t junk[10] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+    TEST_CHECK(cfg_fs_write_atomic(WITNESS_OFFSETS_FILE_PATH, junk, sizeof(junk)) == ESP_OK, "setup: unusable file");
+    witness_offsets_reset_for_test(); // forget RAM: the junk file is read as bad on first use
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps known again");
+    memset(g_fake_rc_counts, 0, sizeof(g_fake_rc_counts));
+    g_fake_rc_restore_calls = 0;
+    char err[160] = "";
+    TEST_CHECK(wp9_import_with(",\"relay_cycles\":{\"hw_relays\":4,\"c0\":7,\"c1\":1,\"c2\":1,\"c3\":1,\"c4\":1}"
+                               ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":11}]",
+                               err, sizeof(err)),
+               "the restore succeeds");
+    TEST_CHECK(g_fake_rc_restore_calls == 1, "relay_cycles (and everything else) was restored");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 1.0f && n == 1, "the offset was restored over the bad file");
+    witness_offsets_reset_for_test();
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK && witness_offsets_store_start() == ESP_OK && witness_offsets_get(0, &l, &n),
+               "the bad file was overwritten with a good one");
+}
+
+static void test_witness_offsets_unreadable_store_skips_without_refusing(void)
+{
+    // WP8b M2: a store that cannot persist right now (a read error on the file, below the retry count) never refuses the
+    // restore: the offsets are skipped with a warning, everything else is restored.
+    TEST_SECTION("backup witness_offsets -- a store that cannot persist right now is skipped, the restore still succeeds");
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    const uint32_t stamps[3] = { 11u, 22u, 33u };
+    char path[600];
+    snprintf(path, sizeof(path), "%s/%s", BI_SCRATCH_BASE, WITNESS_OFFSETS_FILE_PATH);
+    (void)cfg_fs_delete(WITNESS_OFFSETS_FILE_PATH);
+    BI_MKDIR(path); // opening a directory as the file fails with something other than NOT_FOUND
+    witness_offsets_reset_for_test();
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps known");
+    memset(g_fake_rc_counts, 0, sizeof(g_fake_rc_counts));
+    g_fake_rc_restore_calls = 0;
+    char err[160] = "";
+    TEST_CHECK(wp9_import_with(",\"relay_cycles\":{\"hw_relays\":4,\"c0\":7,\"c1\":1,\"c2\":1,\"c3\":1,\"c4\":1}"
+                               ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":11}]",
+                               err, sizeof(err)),
+               "the restore succeeds although witness_offsets could not be saved");
+    TEST_CHECK(g_fake_rc_restore_calls == 1, "everything else was restored");
+    BI_RMDIR(path);
+    witness_offsets_reset_for_test();
+}
+
 // ---- operator preferences (backup gaps 1+2): unit, ramp_assist, display_power, hidden profiles, tz, relay_names ----
 static const char *PF_FULL =
-    ",\"unit\":1,\"ramp_assist\":false,\"display_power\":{\"brightness_percent\":40,\"timeout_setting\":2,"
+    ",\"unit\":1,\"ramp_assist\":false,\"ramp_assist_stretch_max_pct\":200,\"display_power\":{\"brightness_percent\":40,\"timeout_setting\":2,"
     "\"keep_on_while_firing\":true,\"display_on_error\":true},\"hidden_builtin_profiles\":[128,130],"
     "\"tz\":\"EST5EDT,M3.2.0,M11.1.0\",\"relay_names\":[{\"relay\":1,\"name\":\"Vent \\\"fan\\\"\",\"type\":4},"
     "{\"relay\":3,\"name\":\"Lamp\",\"type\":5}]";
@@ -7621,6 +10122,7 @@ static void test_prefs_import_applies_each_key(void)
     TEST_CHECK(wp9_import_with(PF_FULL, err, sizeof(err)), "a document with all six preference keys imports");
     TEST_CHECK(unit_pref_get() == UNIT_PREF_FAHRENHEIT, "unit applied");
     TEST_CHECK(!ramp_assist_cfg_enabled(), "ramp_assist applied");
+    TEST_CHECK(ramp_assist_cfg_stretch_max_pct() == 200, "ramp_assist_stretch_max_pct applied");
     TEST_CHECK(display_power_cfg_brightness_percent() == 40 && display_power_cfg_timeout_setting() == DISPLAY_TIMEOUT_10_MIN &&
                    display_power_cfg_keep_on_while_firing() && display_power_cfg_display_on_error(),
                "display_power applied");
@@ -7629,6 +10131,30 @@ static void test_prefs_import_applies_each_key(void)
     TEST_CHECK(strcmp(g_pf_rname[0], "Vent \"fan\"") == 0 && g_pf_rtype[0] == 4, "relay 1 name (escaped quotes) and type");
     TEST_CHECK(strcmp(g_pf_rname[2], "Lamp") == 0 && g_pf_rtype[2] == 5 && g_pf_rname[1][0] == '\0',
                "relay 3 applied, unnamed relay 2 untouched");
+}
+
+/* COOLING (owner 2026-12-26): the safe opening temperature travels in the backup as "cooling_safe_open_dc" (tenths of a degree C). */
+static void test_prefs_cooling_safe_open_round_trip(void)
+{
+    TEST_SECTION("backup -- cooling_safe_open_dc: export carries it, import applies it, absent keeps it, out of range refuses");
+    reset_stub_state();
+    pf_reset();
+    char err[200] = "";
+    TEST_CHECK(cooling_cfg_safe_open_dc() == 933, "default 200 F");
+    TEST_CHECK(run_export() == ESP_OK && s_export_body != NULL && strstr(s_export_body, "\"cooling_safe_open_dc\":933") != NULL,
+               "export carries the default as tenths of a degree C");
+    TEST_CHECK(wp9_import_with(",\"cooling_safe_open_dc\":1000", err, sizeof(err)), "a valid value imports");
+    TEST_CHECK(cooling_cfg_safe_open_dc() == 1000, "imported value is live");
+    TEST_CHECK(run_export() == ESP_OK && strstr(s_export_body, "\"cooling_safe_open_dc\":1000") != NULL, "export now carries the changed value");
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)) && cooling_cfg_safe_open_dc() == 1000, "absent key keeps the live value");
+    TEST_CHECK(wp9_import_with(",\"cooling_safe_open_dc\":378", err, sizeof(err)) && cooling_cfg_safe_open_dc() == 378, "100 F edge imports");
+    TEST_CHECK(wp9_import_with(",\"cooling_safe_open_dc\":1489", err, sizeof(err)) && cooling_cfg_safe_open_dc() == 1489, "300 F edge imports");
+    static const char *bad[] = { ",\"cooling_safe_open_dc\":377", ",\"cooling_safe_open_dc\":1490", ",\"cooling_safe_open_dc\":0",
+                                 ",\"cooling_safe_open_dc\":\"933\"", ",\"cooling_safe_open_dc\":93.3x" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        TEST_CHECK(!wp9_import_with(bad[i], err, sizeof(err)) && err[0] != '\0', "an out of range or malformed value refuses the restore");
+        TEST_CHECK(cooling_cfg_safe_open_dc() == 1489, "a refused restore changed nothing");
+    }
 }
 
 static void test_prefs_hidden_past_eighth_builtin(void)
@@ -7648,12 +10174,12 @@ static void test_prefs_absent_keys_preserve(void)
     reset_stub_state();
     pf_reset();
     char err[200] = "";
-    (void)unit_pref_set(UNIT_PREF_FAHRENHEIT); (void)ramp_assist_cfg_set_enabled(false);
+    (void)unit_pref_set(UNIT_PREF_FAHRENHEIT); (void)ramp_assist_cfg_set_all(false, 175);
     (void)display_power_cfg_set(55, DISPLAY_TIMEOUT_NEVER, false, false); g_pf_hidden[1] = true;
     strcpy(g_pf_tz, "JST-9"); strcpy(g_pf_rname[1], "Keep"); g_pf_rtype[1] = RELAY_DEVICE_TYPE_OUTLET;
     TEST_CHECK(wp9_import_with("", err, sizeof(err)), "a document with none of the keys imports");
     TEST_CHECK(unit_pref_get() == UNIT_PREF_FAHRENHEIT && !ramp_assist_cfg_enabled() &&
-                   display_power_cfg_brightness_percent() == 55 && g_pf_hidden[1] &&
+                   ramp_assist_cfg_stretch_max_pct() == 175 && display_power_cfg_brightness_percent() == 55 && g_pf_hidden[1] &&
                    strcmp(g_pf_tz, "JST-9") == 0 && strcmp(g_pf_rname[1], "Keep") == 0 &&
                    g_pf_rtype[1] == RELAY_DEVICE_TYPE_OUTLET,
                "all six values unchanged");
@@ -7666,6 +10192,9 @@ static void test_prefs_invalid_refuses_whole_restore(void)
         ",\"unit\":2",
         ",\"unit\":\"C\"",
         ",\"ramp_assist\":1",
+        ",\"ramp_assist_stretch_max_pct\":301",
+        ",\"ramp_assist_stretch_max_pct\":-1",
+        ",\"ramp_assist_stretch_max_pct\":\"100\"",
         ",\"display_power\":{\"brightness_percent\":101,\"timeout_setting\":0,\"keep_on_while_firing\":true,\"display_on_error\":true}",
         ",\"display_power\":{\"brightness_percent\":50,\"timeout_setting\":99,\"keep_on_while_firing\":true,\"display_on_error\":true}",
         ",\"display_power\":{\"brightness_percent\":50}",
@@ -7686,13 +10215,227 @@ static void test_prefs_invalid_refuses_whole_restore(void)
         pf_reset();
         char err[200] = "";
         bool ramp0 = ramp_assist_cfg_enabled();
+        uint16_t pct0 = ramp_assist_cfg_stretch_max_pct();
         unit_pref_t unit0 = unit_pref_get();
         bool ok = wp9_import_with(bad[i], err, sizeof(err));
         TEST_CHECK(!ok && err[0] != '\0', "invalid preference refused with a message");
         TEST_CHECK(unit_pref_get() == unit0 && g_pf_rname[0][0] == '\0' && !g_pf_hidden[0] &&
-                       ramp_assist_cfg_enabled() == ramp0,
+                       ramp_assist_cfg_enabled() == ramp0 && ramp_assist_cfg_stretch_max_pct() == pct0,
                    "nothing was written");
     }
+}
+
+static void test_kiln_size_backup(void)
+{
+    TEST_SECTION("backup_import_apply / export -- kiln_volume_l: set, absent preserves, invalid refuses the whole restore, exact round trip");
+    char err[200] = "";
+    reset_stub_state();
+    pf_reset();
+    energy_rates_cfg_reset_for_test();
+    (void)energy_rates_cfg_start(); /* set() refuses before start */
+    s_stub_kiln_volume_dl = 0;
+    TEST_CHECK(wp9_import_with(",\"kiln_volume_l\":197.5", err, sizeof(err)) && s_stub_kiln_volume_dl == 1975,
+               "kiln_volume_l 197.5 stores 1975 tenths of a liter");
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)) && s_stub_kiln_volume_dl == 1975,
+               "a backup without the key (any older backup) leaves the size as it was; on a fresh board that is unknown");
+    TEST_CHECK(wp9_import_with(",\"kiln_volume_l\":0", err, sizeof(err)) && s_stub_kiln_volume_dl == 0, "0 clears the size");
+    static const char *bad[] = { ",\"kiln_volume_l\":5000.5", ",\"kiln_volume_l\":-1", ",\"kiln_volume_l\":0.5", ",\"kiln_volume_l\":0.97",
+                                 ",\"kiln_volume_l\":\"197\"" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        reset_stub_state();
+        pf_reset();
+        s_stub_kiln_volume_dl = 1234;
+        err[0] = '\0';
+        TEST_CHECK(!wp9_import_with(bad[i], err, sizeof(err)) && err[0] != '\0', "an invalid kiln_volume_l refuses the restore with a message");
+        TEST_CHECK(s_stub_kiln_volume_dl == 1234, "and nothing was written");
+    }
+    reset_stub_state();
+    pf_reset();
+    s_stub_kiln_volume_dl = 1970;
+    TEST_CHECK(run_export() == ESP_OK && strstr(s_export_body, ",\"kiln_volume_l\":197.0") != NULL, "export carries the size");
+    s_stub_kiln_volume_dl = 12345;
+    TEST_CHECK(run_export() == ESP_OK && strstr(s_export_body, ",\"kiln_volume_l\":1234.5") != NULL, "export keeps the tenth exactly");
+    char *saved = strdup(s_export_body);
+    TEST_CHECK(saved != NULL, "copy the document");
+    if (saved != NULL) {
+        s_stub_kiln_volume_dl = 0;
+        TEST_CHECK(test_backup_import_apply(saved, err, sizeof(err)) && s_stub_kiln_volume_dl == 12345, "the exported document restores the same size");
+        TEST_CHECK(run_export() == ESP_OK && strstr(s_export_body, ",\"kiln_volume_l\":1234.5") != NULL, "and re-exports byte-identical for this field");
+        free(saved);
+    }
+}
+
+static void test_board_wide_settings_backup(void)
+{
+    TEST_SECTION("backup_import_apply / export -- max_simultaneous_relays, continue_on_zone_trip, pc_link_abort_silence_ms (BACKUP-GAPS F2)");
+    char err[200] = "";
+    reset_stub_state();
+    pf_reset();
+    energy_rates_cfg_reset_for_test();
+    (void)energy_rates_cfg_start();
+    g_stub_max_simultaneous_relays = 2;
+    g_stub_continue_on_zone_trip = true;
+    g_stub_pc_link_silence_ms = 12345.5f;
+    TEST_CHECK(run_export() == ESP_OK && strstr(s_export_body, "\"max_simultaneous_relays\":2") != NULL &&
+                   strstr(s_export_body, "\"continue_on_zone_trip\":1") != NULL &&
+                   strstr(s_export_body, "\"pc_link_abort_silence_ms\":12345.5") != NULL,
+               "export carries all three");
+    g_stub_max_simultaneous_relays = 0;
+    g_stub_continue_on_zone_trip = false;
+    g_stub_pc_link_silence_ms = 0.0f;
+    TEST_CHECK(wp9_import_with(",\"max_simultaneous_relays\":3,\"continue_on_zone_trip\":1,\"pc_link_abort_silence_ms\":20000", err, sizeof(err)) &&
+                   g_stub_max_simultaneous_relays == 3 && g_stub_continue_on_zone_trip && g_stub_pc_link_silence_ms == 20000.0f,
+               "a file with the keys sets them");
+    /* An older file: the present values stay, and the answer names what the file lacked. */
+    kiln_cfg_plan_t plan;
+    bool partial = false;
+    TEST_CHECK(wp9_apply_full("", KILN_CFG_RESTORE_MERGE, false, -1, &plan, &partial, err, sizeof(err)) &&
+                   g_stub_max_simultaneous_relays == 3 && g_stub_continue_on_zone_trip && g_stub_pc_link_silence_ms == 20000.0f,
+               "an older file leaves all three as they were (never 0)");
+    TEST_CHECK(wp9_plan_has(&plan, "does not contain max simultaneous relays, continue on zone trip, PC link silence time"),
+               "and the answer names the three settings the file did not contain");
+    TEST_CHECK(wp9_apply_full(",\"max_simultaneous_relays\":1", KILN_CFG_RESTORE_MERGE, false, -1, &plan, &partial, err, sizeof(err)) &&
+                   g_stub_max_simultaneous_relays == 1 && g_stub_continue_on_zone_trip && g_stub_pc_link_silence_ms == 20000.0f &&
+                   wp9_plan_has(&plan, "does not contain continue on zone trip, PC link silence time") &&
+                   !wp9_plan_has(&plan, "does not contain max"),
+               "a partial file sets only what it has and names only what it lacks");
+    static const char *bad[] = {",\"max_simultaneous_relays\":9", ",\"max_simultaneous_relays\":1.5", ",\"continue_on_zone_trip\":2",
+                                ",\"pc_link_abort_silence_ms\":-1", ",\"pc_link_abort_silence_ms\":\"5\""};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        err[0] = '\0';
+        TEST_CHECK(!wp9_import_with(bad[i], err, sizeof(err)) && err[0] != '\0', "an invalid value refuses the restore with a message");
+        TEST_CHECK(g_stub_max_simultaneous_relays == 1 && g_stub_pc_link_silence_ms == 20000.0f, "and nothing was written");
+    }
+}
+
+static void test_favorites_backup(void)
+{
+    TEST_SECTION("backup_import_apply / export -- favorite_profiles (BACKUP-GAPS F6)");
+    char err[200] = "";
+    reset_stub_state();
+    pf_reset();
+    energy_rates_cfg_reset_for_test();
+    (void)energy_rates_cfg_start();
+    memset(&s_fav_user_stub, 0, sizeof(s_fav_user_stub));
+    s_fav_builtin_stub = 0;
+    profiles_slot_bitmap_set(&s_fav_user_stub, 2);
+    profiles_slot_bitmap_set(&s_fav_user_stub, 40);
+    s_fav_builtin_stub = 0x5u;
+    TEST_CHECK(run_export() == ESP_OK && strstr(s_export_body, "\"favorite_profiles\":[2,40,128,130]") != NULL, "export lists user slots then built-ins");
+    /* An older file: the board's favourites stay. */
+    s_fav_set_masks_calls = 0;
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)) && s_fav_set_masks_calls == 0 && profiles_favorites_is(2) && profiles_favorites_is(130),
+               "a file without the key leaves the favourites alone");
+    /* The file's set wins, for slots that exist after the restore. */
+    memset(&s_profile_present, 0, sizeof(s_profile_present));
+    s_profile_present[7] = true;
+    TEST_CHECK(wp9_import_with(",\"favorite_profiles\":[7,9,129]", err, sizeof(err)) && s_fav_set_masks_calls == 1 &&
+                   profiles_favorites_is(7) && !profiles_favorites_is(9) && !profiles_favorites_is(2) && profiles_favorites_is(129) &&
+                   !profiles_favorites_is(128) && !profiles_favorites_is(130),
+               "the file's favourites replace the board's, and a slot with no profile is not a favourite");
+    static const char *bad[] = {",\"favorite_profiles\":5", ",\"favorite_profiles\":[\"x\"]", ",\"favorite_profiles\":[1.5]"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        s_fav_set_masks_calls = 0;
+        err[0] = '\0';
+        TEST_CHECK(!wp9_import_with(bad[i], err, sizeof(err)) && err[0] != '\0' && s_fav_set_masks_calls == 0, "a malformed list refuses the restore, nothing written");
+    }
+    /* A favourite this firmware does not know (a built-in of another version, id 200) is left out and named; the rest is restored. */
+    char body[800];
+    snprintf(body, sizeof(body), "%s,\"favorite_profiles\":[7,200,129]}", WP9_BODY_HEAD);
+    s_send_last_body[0] = '\0';
+    s_fav_set_masks_calls = 0;
+    run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+    TEST_CHECK(strstr(s_send_last_body, "\"ok\":true") != NULL && s_fav_set_masks_calls == 1 && profiles_favorites_is(7) && profiles_favorites_is(129),
+               "an unknown favourite id does not refuse the file; the others are restored");
+    TEST_CHECK(strstr(s_send_last_body, "this firmware has no profile with id 200") != NULL, "the left-out favourite is named in the answer");
+    /* A failed write of the marks is a warning; the steps before it landed and the answer says so. */
+    snprintf(body, sizeof(body), "%s%s,\"favorite_profiles\":[7]}", WP9_BODY_HEAD, RC_OK);
+    s_send_last_body[0] = '\0';
+    s_fav_set_masks_fail = true;
+    run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+    s_fav_set_masks_fail = false;
+    TEST_CHECK(strstr(s_send_last_body, "\"ok\":true") != NULL && strstr(s_send_last_body, "favourite marks could not be saved") != NULL,
+               "a failed favourites write is a warning, not a refusal or a partial write");
+    memset(&s_fav_user_stub, 0, sizeof(s_fav_user_stub));
+    s_fav_builtin_stub = 0;
+}
+
+static void test_f3_full_board_export_fits_the_import_limit(void)
+{
+    TEST_SECTION("backup export of a full board (100 profiles of 12 segments and 8 on/off rules, 10 kiln configurations) fits BACKUP_BODY_MAX and imports (BACKUP-GAPS F3)");
+    reset_stub_state();
+    pf_reset();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    for (unsigned id = 0; id < PROFILES_MAX_COUNT; id++) {
+        profile_t *p = &s_profile_slots[id];
+        memset(p, 0, sizeof(*p));
+        snprintf(p->name, sizeof(p->name), "Full pr %03u", id);
+        p->zone_mask = 7;
+        p->segment_count = PROFILE_MAX_SEGMENTS;
+        for (unsigned i = 0; i < PROFILE_MAX_SEGMENTS; i++) {
+            p->segments[i].target_c = 1299.123f;
+            p->segments[i].ramp_c_per_hr = 99.123f;
+            p->segments[i].dwell_min = 599;
+        }
+        p->on_off_rule_count = PROFILE_MAX_ON_OFF_RULES;
+        for (unsigned r = 0; r < PROFILE_MAX_ON_OFF_RULES; r++) {
+            p->on_off_rules[r].zone_index = 0;
+            p->on_off_rules[r].segment_index = (uint8_t)r;
+            p->on_off_rules[r].enable = 1;
+            p->on_off_rules[r].phase_mask = 3;
+            p->on_off_rules[r].direction_mask = 7;
+            p->on_off_rules[r].temp_source = 1;
+            p->on_off_rules[r].temp_cmp = 2;
+            p->on_off_rules[r].temp_threshold_c = 1299.123f;
+            p->on_off_rules[r].time_start_s = 100;
+            p->on_off_rules[r].time_stop_s = 65535;
+            p->on_off_rules[r].invert = 1;
+        }
+        s_profile_present[id] = true;
+    }
+    char reason[160] = {0};
+    char err[300] = "";
+    int32_t ids[KILN_CFG_MAX_COUNT];
+    test_stub_kiln_cfg_export_content_clear_zones();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    for (unsigned c = 0; c < KILN_CFG_MAX_COUNT; c++) {
+        char nm[KILN_CFG_NAME_MAX_LEN + 1];
+        snprintf(nm, sizeof(nm), "Full board kiln %02u", c);
+        test_stub_kiln_cfg_export_content_set_tuning_seq(0, 100u + c);
+        ids[c] = -1;
+        TEST_CHECK(kiln_cfg_store_save_current(nm, -1, &ids[c], reason, sizeof(reason)), "setup: kiln configuration saved");
+    }
+    TEST_CHECK(run_export() == ESP_OK && s_export_body != NULL, "export of the full board succeeds");
+    printf("F3: full-board export is %u bytes (BACKUP_BODY_MAX %u)\n", (unsigned)s_export_len, (unsigned)BACKUP_BODY_MAX);
+    TEST_CHECK(s_export_len > 131072u, "the full board is larger than the old limit (131072), so the old limit really refused it");
+    TEST_CHECK(s_export_len <= BACKUP_BODY_MAX, "the full board export fits the import limit");
+    char *saved = s_export_body != NULL ? strdup(s_export_body) : NULL;
+    if (saved != NULL) {
+        const unsigned yields_before = g_stub_vtaskdelay_calls;
+        bool f3_ok = test_backup_import_apply(saved, err, sizeof(err));
+        if (!f3_ok) printf("    F3 refusal: %s\n", err);
+        TEST_CHECK(f3_ok, "the board's own export imports");
+        TEST_CHECK(g_stub_vtaskdelay_calls - yields_before >= 3u * PROFILES_MAX_COUNT, "the restore yields once for each of the 100 profiles in the precheck, in the validation and in the commit (5 s task watchdog)");
+        /* A file with thousands of top-level keys is refused at once (the duplicate-key test is quadratic in them). */
+        char *many = (char *)malloc(64 * 1024);
+        if (many != NULL) {
+            size_t n = 0;
+            n += (size_t)snprintf(many + n, 64 * 1024 - n, "{\"kind\":\"kilnctl_backup\",\"version\":5");
+            for (unsigned k = 0; k < 500; k++) n += (size_t)snprintf(many + n, 64 * 1024 - n, ",\"x%u\":1", k);
+            snprintf(many + n, 64 * 1024 - n, "}");
+            err[0] = '\0';
+            TEST_CHECK(!test_backup_import_apply(many, err, sizeof(err)) && strstr(err, "too many top-level entries") != NULL,
+                       "a file with 500 top-level keys is refused before anything is read");
+            free(many);
+        }
+        free(saved);
+    }
+    for (unsigned c = 0; c < KILN_CFG_MAX_COUNT; c++) {
+        if (ids[c] >= 0) (void)kiln_cfg_store_delete(ids[c], true, reason, sizeof(reason));
+    }
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    reset_stub_state();
 }
 
 static void test_prefs_export_round_trip(void)
@@ -7700,10 +10443,12 @@ static void test_prefs_export_round_trip(void)
     TEST_SECTION("backup_export_get_handler -- the six preference keys round-trip export, import, export");
     reset_stub_state();
     pf_reset();
+    energy_rates_cfg_reset_for_test();
+    (void)energy_rates_cfg_start(); /* set() refuses before start */
     char err[200] = "";
     TEST_CHECK(wp9_import_with(PF_FULL, err, sizeof(err)), "seed all preferences");
     TEST_CHECK(run_export() == ESP_OK, "export succeeds");
-    const char *u = strstr(s_export_body, "\"unit\":1,\"ramp_assist\":false,\"display_power\":{");
+    const char *u = strstr(s_export_body, "\"unit\":1,\"ramp_assist\":false,\"ramp_assist_stretch_max_pct\":200,\"display_power\":{");
     TEST_CHECK(u != NULL && strstr(u, "\"hidden_builtin_profiles\":[128,130]") != NULL &&
                    strstr(u, "\"tz\":\"EST5EDT,M3.2.0,M11.1.0\"") != NULL &&
                    strstr(u, "\"relay_names\":[{\"relay\":1,\"name\":\"Vent \\\"fan\\\"\",\"type\":4}") != NULL,
@@ -7768,7 +10513,7 @@ static void test_prefs_commit_failure_is_partial_write_profiles_untouched(void)
         *cases[i].flag = false;
         TEST_CHECK(!ok, cases[i].what);
         TEST_CHECK(partial, "reported as a partial write (the handler turns this into the 500)");
-        TEST_CHECK(strstr(err, "a preference could not be persisted") != NULL, "error text names the preference failure");
+        TEST_CHECK(strstr(err, "a preference could not be saved") != NULL, "error text names the preference failure");
         TEST_CHECK(g_profile_save_calls == 0, "profiles are committed last: none written");
     }
 }
@@ -7792,33 +10537,18 @@ static void test_gap7_candidate_oom_truncation_thermo_count(void)
         TEST_CHECK(g_profile_save_calls == 0, "no profile written");
     }
 
-    TEST_SECTION("backup_import_apply -- pass-1 profile error prefix truncates safely into a small err buffer");
+    TEST_SECTION("backup_import_apply -- an unreadable profile is skipped and named; the reason always fits the plan line (BACKUP-GAPS F1)");
     {
         const char *body = bi_profile_backup(BI_IO_SEG(9), "", "{\"index\":0,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,"
                                                                 "\"settings_source\":255}", "");
         char full[256] = "";
         reset_stub_state();
         aux_bk_fresh();
-        TEST_CHECK(!test_backup_import_apply(body, full, sizeof(full)), "baseline: io_target 9 refused");
-        TEST_CHECK(strncmp(full, "profile entry 0: ", 17) == 0, "full-size buffer carries the entry prefix");
-        /* Every capacity from below the prefix length to past the full message, so the case where the
-         * unprefixed message fits but the prefixed one does not (needs the explicit NUL) is covered. */
-        size_t caps_n = strlen(full) + 12u;
-        for (size_t cap = 10; cap < caps_n; cap++) {
-            char small[320];
-            memset(small, 'X', sizeof(small));
-            reset_stub_state();
-            aux_bk_fresh();
-            bool ok = test_backup_import_apply(body, small, cap);
-            TEST_CHECK(!ok, "refused with a small error buffer");
-            size_t len = strnlen(small, sizeof(small));
-            TEST_CHECK(len < cap, "message is NUL-terminated inside the caller's capacity");
-            TEST_CHECK(small[cap] == 'X' || cap >= sizeof(small), "nothing written past the capacity");
-            if (cap > 17) {
-                TEST_CHECK(strncmp(small, "profile entry 0: ", 17) == 0, "prefix kept, message truncated after it");
-                TEST_CHECK(strncmp(small + 17, full + 17, len - 17) == 0, "truncated tail is a prefix of the full message");
-            }
-        }
+        TEST_CHECK(test_backup_import_apply(body, full, sizeof(full)), "the restore goes on");
+        TEST_CHECK(plan_has_line(&s_test_backup_plan, "Profile 'P' in the file could not be read and was not restored (") &&
+                       plan_has_line(&s_test_backup_plan, ")."),
+                   "the skipped profile is named and the line is complete");
+        TEST_CHECK(full[0] == '\0', "no stale error text is left behind");
     }
 
     TEST_SECTION("backup_import_apply -- thermo_count is the live count: zone entries past it are refused");
@@ -7841,16 +10571,215 @@ static void test_gap7_candidate_oom_truncation_thermo_count(void)
     }
 }
 
+// ---- electricity rate schedule (ROADMAP COST r1): top-level "energy_rates" export, import, round trip ----
+static void er_bk_fresh(void)
+{
+    reset_stub_state();
+    pf_reset();
+    energy_rates_cfg_reset_for_test();
+    (void)energy_rates_cfg_start();
+}
+
+static void er_bk_table(energy_rates_t *r, unsigned n)
+{
+    energy_rates_init_empty(r);
+    snprintf(r->note, sizeof(r->note), "SDG&E \"TOU\" \\ \xE2\x82\xAC");
+    strcpy(r->currency, "\xE2\x82\xAC");
+    r->default_price = 4372;
+    r->count = (uint8_t)n;
+    for (unsigned i = 0; i < n; i++) {
+        r->entries[i].months = (uint16_t)(1u + i);
+        r->entries[i].days = (uint8_t)(1u + i);
+        r->entries[i].start_min = (uint16_t)(i * 20u);
+        r->entries[i].end_min = (uint16_t)(i * 20u + 10u);
+        r->entries[i].price = (uint16_t)(1000u + i);
+    }
+}
+
+static bool er_bk_same(const energy_rates_t *a, const energy_rates_t *b)
+{
+    return a->count == b->count && a->default_price == b->default_price && strcmp(a->currency, b->currency) == 0 &&
+           strcmp(a->note, b->note) == 0 && memcmp(a->entries, b->entries, a->count * sizeof(a->entries[0])) == 0;
+}
+
+static void test_energy_rates_backup_round_trip(void)
+{
+    TEST_SECTION("backup -- the rate schedule exports under energy_rates and round-trips (24 entries, escapes)");
+    er_bk_fresh();
+    energy_rates_t seeded, g;
+    er_bk_table(&seeded, ENERGY_RATES_MAX_ENTRIES);
+    TEST_CHECK(energy_rates_cfg_set(&seeded) == ESP_OK, "seed a full 24-entry schedule");
+    TEST_CHECK(run_export() == ESP_OK, "export succeeds");
+    const char *k;
+    k = strstr(s_export_body, ",\"energy_rates\":{\"v\":1,\"currency\":\"\\u20ac\",\"note\":\"SDG\\u0026E \\\"TOU\\\" \\\\ \\u20ac\",\"default_price\":4372,\"entries\":[{\"months\":1,\"days\":1,");
+    TEST_CHECK(k != NULL, "the key carries version, escaped currency and note, price and the first entry");
+    TEST_CHECK(k != NULL && strstr(k, "\"max_entries\":24,\"price_unit\":0.0001}") != NULL, "and the documented tail");
+    char *saved = strdup(s_export_body);
+    TEST_CHECK(saved != NULL, "copy the document");
+    if (saved != NULL) {
+        char first[2600] = "", second[2600] = "";
+        const char *a = strstr(saved, ",\"energy_rates\":");
+        snprintf(first, sizeof(first), "%.*s", (int)sizeof(first) - 1, a ? a : "");
+        char err[200] = "";
+        er_bk_fresh();
+        energy_rates_cfg_get(&g);
+        TEST_CHECK(g.count == 0, "the board is back to the empty schedule");
+        TEST_CHECK(test_backup_import_apply(saved, err, sizeof(err)), "the exported document imports back");
+        energy_rates_cfg_get(&g);
+        TEST_CHECK(er_bk_same(&g, &seeded), "the restored schedule equals the seeded one");
+        energy_rates_cfg_reset_for_test();
+        (void)energy_rates_cfg_start();
+        energy_rates_cfg_get(&g);
+        TEST_CHECK(er_bk_same(&g, &seeded), "and it is persisted (still there after a reboot)");
+        TEST_CHECK(run_export() == ESP_OK, "re-export succeeds");
+        a = strstr(s_export_body, ",\"energy_rates\":");
+        snprintf(second, sizeof(second), "%.*s", (int)sizeof(second) - 1, a ? a : "");
+        TEST_CHECK(first[0] != '\0' && strcmp(first, second) == 0, "the key is byte-identical after the round trip");
+        free(saved);
+    }
+    er_bk_fresh();
+}
+
+static void test_energy_rates_backup_absent_keeps(void)
+{
+    TEST_SECTION("backup -- a backup without energy_rates keeps the stored schedule (same as the other optional keys)");
+    er_bk_fresh();
+    energy_rates_t seeded, g;
+    er_bk_table(&seeded, 3);
+    TEST_CHECK(energy_rates_cfg_set(&seeded) == ESP_OK, "seed");
+    char err[200] = "";
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)), "a document without the key imports");
+    energy_rates_cfg_get(&g);
+    TEST_CHECK(er_bk_same(&g, &seeded), "the stored schedule is kept");
+    TEST_CHECK(wp9_import_with(",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[]}", err, sizeof(err)),
+               "an explicit empty schedule imports");
+    energy_rates_cfg_get(&g);
+    TEST_CHECK(g.count == 0 && g.default_price == 0 && strcmp(g.currency, "$") == 0, "and replaces the stored one (present key = restore)");
+}
+
+static void test_energy_rates_backup_invalid_refuses_whole_restore(void)
+{
+    TEST_SECTION("backup -- an invalid energy_rates refuses the whole restore in pass 1, nothing written");
+    static const char *bad[] = {
+        ",\"energy_rates\":5",
+        ",\"energy_rates\":{\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":2,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$$$$\",\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"\",\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"\\u0001\",\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":5,\"note\":\"\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"default_price\":0,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":60001,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":-1,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":1.5,\"entries\":[]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":{}}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[5]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":0,\"days\":1,\"start_min\":0,\"end_min\":10,\"price\":5}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":0,\"start_min\":0,\"end_min\":10,\"price\":5}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":1,\"start_min\":10,\"end_min\":10,\"price\":5}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":1,\"start_min\":0,\"end_min\":1441,\"price\":5}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":1,\"start_min\":0,\"end_min\":10,\"price\":0}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":1,\"start_min\":0,\"end_min\":10,\"price\":60001}]}",
+        ",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[{\"months\":1,\"days\":1,\"start_min\":0,\"end_min\":10}]}",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        er_bk_fresh();
+        (void)unit_pref_set(UNIT_PREF_CELSIUS);
+        energy_rates_t seeded, g;
+        er_bk_table(&seeded, 2);
+        (void)energy_rates_cfg_set(&seeded);
+        char err[200] = "";
+        char tail[1000];
+        snprintf(tail, sizeof(tail), ",\"unit\":1%s", bad[i]);
+        bool ok = wp9_import_with(tail, err, sizeof(err));
+        TEST_CHECK(!ok && strstr(err, "energy_rates") != NULL, bad[i]);
+        energy_rates_cfg_get(&g);
+        TEST_CHECK(er_bk_same(&g, &seeded), "nothing was written: the stored schedule is untouched");
+        TEST_CHECK(unit_pref_get() == UNIT_PREF_CELSIUS, "nothing was written: the unit key of the same document is untouched");
+    }
+    /* 25 entries */
+    er_bk_fresh();
+    {
+        energy_rates_t g;
+        char big[2400];
+        size_t o = (size_t)snprintf(big, sizeof(big), "%s,"
+                                                      "\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":0,\"entries\":[", WP9_BODY_HEAD);
+        for (int i = 0; i < 25; i++) {
+            o += (size_t)snprintf(big + o, sizeof(big) - o, "%s{\"months\":1,\"days\":1,\"start_min\":0,\"end_min\":10,\"price\":5}", i ? "," : "");
+        }
+        snprintf(big + o, sizeof(big) - o, "]}}");
+        char err[200] = "";
+        bool ok25 = test_backup_import_apply(big, err, sizeof(err));
+        TEST_CHECK(!ok25 && strstr(err, "at most 24") != NULL, "25 entries refused, named");
+        energy_rates_cfg_get(&g);
+        TEST_CHECK(g.count == 0, "nothing stored");
+    }
+}
+
+static void test_energy_rates_backup_rejected_store_refuses_whole_restore(void)
+{
+    TEST_SECTION("backup -- a rejected rate store refuses the whole restore in pass 1 (nothing written); no key still restores");
+    er_bk_fresh();
+    (void)unit_pref_set(UNIT_PREF_CELSIUS);
+    pref_cfg_fs_mark_rev_unknown(ENERGY_RATES_FILE_PATH);
+    char err[300] = "";
+    bool ok = wp9_import_with(",\"unit\":1,\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":5,\"entries\":[]}",
+                              err, sizeof(err));
+    TEST_CHECK(!ok && strstr(err, "energy_rates.dat") != NULL && strstr(err, "discard_rejected?store=energy_rates.dat") != NULL && strlen(err) < 160,
+               "refused, names the store and the recovery");
+    TEST_CHECK(unit_pref_get() == UNIT_PREF_CELSIUS, "nothing was written: the unit key of the same document is untouched");
+    err[0] = 0;
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)), "a backup without energy_rates still restores");
+    pref_cfg_fs_clear_rev_unknown_for_test();
+}
+
+static void test_energy_rates_backup_commit_failure_is_partial_write(void)
+{
+    TEST_SECTION("backup -- the schedule failing to persist at commit time is a partial write with an accurate message");
+    er_bk_fresh();
+    kiln_cfg_plan_t plan;
+    bool partial = false;
+    char err[200] = "";
+    pref_cfg_fs_set_write_fn(bi_failing_cfg_write);
+    bool ok = wp9_apply_full(",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":4372,\"entries\":[]}",
+                             KILN_CFG_RESTORE_MERGE, false, -1, &plan, &partial, err, sizeof(err));
+    pref_cfg_fs_reset_write_fn_for_test();
+    TEST_CHECK(!ok && partial && strstr(err, "rate schedule could not be saved") != NULL,
+               "refused as a partial write naming the schedule");
+    energy_rates_t g;
+    energy_rates_cfg_get(&g);
+    TEST_CHECK(g.default_price == 0, "the live schedule did not change");
+    TEST_CHECK(g_profile_save_calls == 0, "profiles are committed last: none written");
+    /* the dry run lists it and writes nothing */
+    er_bk_fresh();
+    ok = wp9_apply_full(",\"energy_rates\":{\"v\":1,\"currency\":\"$\",\"note\":\"\",\"default_price\":4372,\"entries\":[]}",
+                        KILN_CFG_RESTORE_MERGE, true, -1, &plan, &partial, err, sizeof(err));
+    energy_rates_cfg_get(&g);
+    TEST_CHECK(ok && g.default_price == 0, "a dry run restores nothing");
+}
+
 void run_test_backup_import(void)
 {
     test_gap7_candidate_oom_truncation_thermo_count();
     test_prefs_commit_failure_is_partial_write_profiles_untouched();
     test_prefs_hidden_catalogue_overflow_refused_before_writes();
     test_prefs_import_applies_each_key();
+    test_prefs_cooling_safe_open_round_trip();
     test_prefs_hidden_past_eighth_builtin();
     test_prefs_absent_keys_preserve();
+    test_kiln_size_backup();
+    test_board_wide_settings_backup();
+    test_f3_full_board_export_fits_the_import_limit();
+    test_f8_same_name_same_content_is_not_copied();
+    test_favorites_backup();
     test_prefs_invalid_refuses_whole_restore();
     test_prefs_export_round_trip();
+    test_energy_rates_backup_round_trip();
+    test_energy_rates_backup_absent_keeps();
+    test_energy_rates_backup_invalid_refuses_whole_restore();
+    test_energy_rates_backup_rejected_store_refuses_whole_restore();
+    test_energy_rates_backup_commit_failure_is_partial_write();
     g_pf_ids_valid = false;
     test_update_settings_http_post();
     test_update_repo_backslash_refused();
@@ -7866,6 +10795,11 @@ void run_test_backup_import(void)
     test_relay_cycles_never_lowers_live_count();
     test_relay_cycles_commit_failure_message_is_accurate();
     test_relay_cycles_bad_input_refuses_whole_restore();
+    test_witness_offsets_round_trip_and_absent_preserves();
+    test_witness_offsets_bad_input_refuses_whole_restore();
+    test_restore_texts_in_words_and_the_users_unit();
+    test_witness_offsets_unwritable_store_refuses_whole_restore();
+    test_witness_offsets_unreadable_store_skips_without_refusing();
     test_aux_outputs_import_applies_and_persists();
     test_aux_outputs_absent_is_noop();
     test_aux_outputs_malformed_refuses_whole_restore();
@@ -7873,6 +10807,7 @@ void run_test_backup_import(void)
     test_aux_outputs_conflict_with_zone_relay_refused_in_pass_1();
     test_aux_outputs_zone_and_aux_swap_applies_in_either_direction();
     test_profile_validators_run_in_pass_1_against_the_post_import_state();
+    test_backup_import_tc_less_zone_refusals();
     test_backup_format_version_is_6_and_5_still_imports();
     test_aux_outputs_dry_run_and_partial_write();
     test_aux_outputs_export_round_trip();
@@ -7890,6 +10825,7 @@ void run_test_backup_import(void)
     test_malformed_body_writes_nothing();
     test_group_a_pass1_range_checks();
     test_group_a_prefs_bool_exact();
+    test_kiln_cfg_json_field_bool_exact();
     test_group_a_header_fail_closed();
     test_backup_import_post_refusals_drain_unread_body();
     test_wrong_kind_refused();
@@ -7901,6 +10837,34 @@ void run_test_backup_import(void)
     test_overlong_zone_name_rejected();
     test_v2_body_without_sentinel_imports();
     test_sheath_tau_optional_and_bounded();
+    test_model_source_optional_and_bounded();
+    test_j7_thermo_mask_import();
+    test_hwindow_longer_window_restores();
+    test_ot01_backup_thermo_count_zero_refused();
+    test_backup_only_one_count_key_refused();
+    test_ot01_backup_legacy_mask_warns();
+    test_ot01_backup_zero_zone_slot_skipped();
+    test_ot01_backup_legacy_slot_warns();
+    test_webunit_restore_refusal_uses_the_users_unit();
+    test_ot01_dry_run_shows_topology_line();
+    test_ot01_backup_keyless_counts();
+    test_ot01_plan_warning_order();
+    test_ot01_commit_warning_json();
+    test_ot01_mirror_skipped_keeps_exactly_one();
+    test_ot01_mirror_skipped_claims_active_first();
+    test_ot01_keyless_backup_rules();
+    test_ot01_wrong_typed_count_names_key();
+    test_ot01_factory_board_keyless_with_zones_refused();
+    test_ot01_refusal_leaves_empty_plan();
+    test_ot01_mirror_skipped_name_pass_before_active_pass();
+    test_ot01_backup_zero_topology_on_configured_board();
+    test_topology_only_restore_does_not_mark_zones_valid();
+    test_backup_relay_only_topology_mismatch_accepted();
+    test_ot01_backup_restore_normalises_j7_tc_links();
+    test_ot01_backup_normaliser_change_alone_is_saved();
+    test_ot01_backup_j7_rewrite_of_unnamed_zone_is_warned();
+    test_ot01_backup_j7_rewrite_of_named_zone_is_warned();
+    test_j7_merged_cal_and_share_text();
     test_v2_body_with_stale_sentinel_still_imports();
     test_overlong_profile_name_rejected();
     test_profile_name_at_limit_accepted();
@@ -7930,23 +10894,34 @@ void run_test_backup_import(void)
     test_v4_key_wins_over_legacy_pair_for_the_same_cell();
     test_v4_coupling_diagonal_rejected();
     test_v3_settings_source_self_reference_rejected();
+    test_settings_source_link_to_unopened_slot_collapses();
+    test_settings_source_chain_header_guards_direct();
+    test_export_closed_link_exports_custom_and_reimports();
+    test_export_ct_map_informational_uses_relay_key();
     test_settings_source_cross_entry_cycle_rejected_before_any_commit();
     test_settings_source_cross_entry_legal_chain_still_imports();
+    test_settings_source_cycle_bounded_by_effective_thermo_count();
     test_settings_source_restore_onto_differently_configured_board_succeeds();
     test_settings_source_commit_failure_restores_pre_import_values();
     test_backup_import_batched_save_fires_exactly_once();
     test_backup_import_failure_restores_whole_batch_not_just_settings_source();
     test_backup_import_refuses_zone_relay_claimed_by_aux();
+    test_backup_import_save_failure_still_applies_tc_types();
     test_backup_import_success_tracks_pico_ceiling_down_to_new_max();
+    test_backup_import_refuses_max_temp_below_live_reading();
     test_backup_import_rollback_tracks_pico_ceiling_back_to_restored_max();
 
+    test_export_heater_cfg_is_the_clamped_value();
     test_export_emits_expected_keys_and_values_for_a_known_config();
     test_export_import_roundtrips_relay_io_segments_and_onoff_rules();
+    test_export_import_roundtrips_profile_trims();
     test_backup_export_kiln_config_package_present();
     test_kiln_configs_absent_key_is_a_no_op();
     test_kiln_configs_present_empty_merge_is_a_no_op();
+    test_kiln_configs_pre_v28_package_restore_matches_identity();
     test_kiln_configs_malformed_entry_refuses_whole_restore();
     test_kiln_configs_restore_create_leaves_autosave_targeting_the_prior_active_slot();
+    test_kiln_configs_restore_marks_active_only_on_a_reset_board_with_zones();
     test_export_emits_live_pico_tc_type_not_stale_esp_cache();
     test_export_round_trips_through_import_to_identical_config();
     test_ct_normals_and_new_fields_round_trip_through_export_import();
@@ -7955,6 +10930,7 @@ void run_test_backup_import(void)
     test_import_onto_empty_zones_config_refused_before_any_write();
     test_backup_topology_round_trip();
     test_backup_ramp_precheck_uses_post_import_ceiling();
+    test_backup_factory_omitted_zone_commits_custom();
     test_backup_topology_only_restore_is_saved();
     test_import_identity_roundtrip_keeps_tuning_seq_and_validity();
     test_import_gains_differ_invalidates_then_reinstates_matching_record();
@@ -7964,6 +10940,7 @@ void run_test_backup_import(void)
 
     test_v4_coupling_tau_dead_time_round_trip_asymmetric_per_pair();
     test_export_import_export_is_byte_identical_for_non_round_floats();
+    test_restore_fit_context_checked_against_the_backups_own_loss_model();
     test_v4_coupling_tau_dead_time_omitted_entirely_preserves_measured_values();
     test_v4_coupling_tau_dead_time_partial_per_cell_presence();
 
@@ -7981,4 +10958,6 @@ void run_test_backup_import(void)
     test_mirror_delete_correct_count_proceeds_and_keeps_active_slot();
     test_restore_never_deletes_board_only_firing_profile();
     test_kiln_configs_partial_write_set_on_mid_pass_create_failure();
+    TEST_CHECK(g_test_batch_begins > 0, "CFGOWN: the restore jobs of this file took the zones batch owner");
+    TEST_CHECK(g_test_batch_depth == 0, "CFGOWN: and ended it on every path (good, refused, failed, partial)");
 }

@@ -77,6 +77,15 @@ esp_err_t esp_partition_read(const esp_partition_t *partition, size_t src_offset
     return ESP_OK;
 }
 
+// pico_image_source.c (linked for pico_image_source_staged_caps(), the S7_PERSIST scan) calls this from
+// pico_image_source_describe(); the relay never calls describe.
+bool pico_image_manifest_load(uint32_t *length, uint32_t *crc)
+{
+    (void)length;
+    (void)crc;
+    return false;
+}
+
 // Never called by this module, but esp_partition.h declares them --
 // definitions needed to link.
 esp_err_t esp_partition_write(const esp_partition_t *partition, size_t dst_offset, const void *src, size_t size)
@@ -135,6 +144,148 @@ esp_err_t safety_link_set_update_in_progress(SafetyLinkClass *link, bool in_prog
     g_set_update_in_progress_calls++;
     g_set_update_in_progress_last = in_progress;
     return ESP_OK;
+}
+
+// --- Post-COMPLETE reboot fakes (relay_reboot_into_new_slot) ----------------
+#include "relay_authority.h"
+
+static bool g_fake_profile_running = false;
+static bool g_fake_autotune_running = false;
+void relay_authority_heat_run_active(bool *profile, bool *autotune)
+{
+    if (profile) {
+        *profile = g_fake_profile_running;
+    }
+    if (autotune) {
+        *autotune = g_fake_autotune_running;
+    }
+}
+
+static int g_fake_arm_calls = 0;
+static int g_fake_disarm_calls = 0;
+static bool g_fake_armed = false;
+static uint32_t g_fake_ticks_at_disarm = 0;
+static bool g_fake_armed_during_reboot = false;
+void safety_link_arm_update_trip_clear(SafetyLinkClass *link)
+{
+    (void)link;
+    g_fake_arm_calls++;
+    g_fake_armed = true;
+}
+void safety_link_disarm_update_trip_clear(void)
+{
+    g_fake_disarm_calls++;
+    g_fake_ticks_at_disarm = g_ota_pico_relay_fake_ticks;
+    g_fake_armed = false;
+}
+bool safety_link_update_trip_clear_armed(void) { return g_fake_armed; }
+
+static int g_fake_reboot_calls = 0;
+static esp_err_t g_fake_reboot_err = ESP_OK;
+static safety_link_reboot_outcome_t g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED;
+static bool g_fake_rebooted = false;
+static uint8_t g_fake_reboot_refusal = 0;
+// NO_REPLY outcome where the Pico nevertheless really rebooted (reply lost).
+static bool g_fake_noreply_really_rebooted = false;
+// First N post-reboot status reads report an S6a trip (0x0020), then the clean status_after.
+static int g_fake_s6a_polls = 0;
+static uint32_t g_fake_ticks_at_reboot = 0;
+// Status before the reboot request, and what the link reports once the Pico "came back".
+static safety_link_status_t g_fake_status_before;
+static safety_link_status_t g_fake_status_after;
+static bool g_fake_comes_back = true;
+// Polls (after the reboot) that report the new boot's reboot_seq but NOT yet its slot (a DIAG landed before the
+// new boot's Frame A): the cached slot byte is unknown. The stale cached "before" slot must never be compared.
+static int g_fake_after_unknown_slot_polls = 0;
+// After the reboot the link reports this trip (set via g_fake_status_after.diag_*), used by the S6a-latched test.
+static int g_fake_register_calls = 0;
+bool stack_margin_register(const char *name, void *task_handle_slot, uint32_t configured_stack_bytes)
+{
+    (void)name; (void)task_handle_slot; (void)configured_stack_bytes;
+    g_fake_register_calls++;
+    return true;
+}
+// Progress sampler: the relay's reported percent must never go down within one run.
+static int g_progress_regressions = 0;
+static int g_progress_last = 0;
+static void progress_sample(void);
+
+esp_err_t safety_link_send_reboot(SafetyLinkClass *link, safety_link_reboot_outcome_t *outcome, uint8_t *refusal,
+                                  uint8_t *a, uint8_t *b)
+{
+    (void)link;
+    (void)a;
+    (void)b;
+    g_fake_reboot_calls++;
+    g_fake_armed_during_reboot = g_fake_armed;
+    g_fake_ticks_at_reboot = g_ota_pico_relay_fake_ticks;
+    if (outcome) {
+        *outcome = g_fake_reboot_outcome;
+    }
+    if (refusal) {
+        *refusal = g_fake_reboot_refusal;
+    }
+    if (g_fake_reboot_err == ESP_OK && (g_fake_reboot_outcome == SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED ||
+                                        g_fake_reboot_outcome == SAFETY_LINK_REBOOT_OUTCOME_CONFIRMED_BY_BOOT_ID)) {
+        g_fake_rebooted = true;
+    }
+    if (g_fake_reboot_err == ESP_OK && g_fake_reboot_outcome == SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY &&
+        g_fake_noreply_really_rebooted) {
+        g_fake_rebooted = true;
+    }
+    return g_fake_reboot_err;
+}
+
+esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *out)
+{
+    (void)link;
+    progress_sample();
+    if (g_fake_rebooted && g_fake_comes_back && g_fake_after_unknown_slot_polls > 0) {
+        g_fake_after_unknown_slot_polls--;
+        *out = g_fake_status_after;
+        out->pico_active_slot_known = false;
+        out->pico_active_slot_is_b = g_fake_status_before.pico_active_slot_is_b; // stale value if wrongly used
+    } else if (g_fake_rebooted && g_fake_comes_back && g_fake_s6a_polls > 0) {
+        g_fake_s6a_polls--;
+        *out = g_fake_status_after;
+        out->diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+        out->diag_trip_reason = 6;
+        out->diag_trip_mask = 0x0020;
+    } else if (g_fake_rebooted) {
+        *out = g_fake_comes_back ? g_fake_status_after : g_fake_status_before;
+    } else {
+        *out = g_fake_status_before;
+    }
+    return ESP_OK;
+}
+
+static void fake_reboot_reset(void)
+{
+    g_fake_profile_running = false;
+    g_fake_autotune_running = false;
+    g_fake_arm_calls = 0;
+    g_fake_disarm_calls = 0;
+    g_fake_armed = false;
+    g_fake_armed_during_reboot = false;
+    g_fake_reboot_calls = 0;
+    g_fake_reboot_err = ESP_OK;
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED;
+    g_fake_reboot_refusal = 0;
+    g_fake_rebooted = false;
+    g_fake_noreply_really_rebooted = false;
+    g_fake_s6a_polls = 0;
+    g_fake_comes_back = true;
+    g_fake_after_unknown_slot_polls = 0;
+    memset(&g_fake_status_before, 0, sizeof(g_fake_status_before));
+    g_fake_status_before.link_up = true;
+    g_fake_status_before.diag_since_reboot = true;
+    g_fake_status_before.pico_reboot_seq = 5;
+    g_fake_status_before.pico_active_slot_known = true;
+    g_fake_status_before.pico_active_slot_is_b = true;
+    g_fake_status_after = g_fake_status_before;
+    g_fake_status_after.pico_reboot_seq = 6;
+    g_fake_status_after.pico_active_slot_is_b = false; // flipped by the update
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_ARMED;
 }
 
 // Every frame ever sent, recorded so tests can assert on command bytes
@@ -295,6 +446,16 @@ esp_err_t ota_record_load(ota_record_t *out)
 // --- The module under test -------------------------------------------------
 #include "../drivers/net/ota_pico_relay.c"
 
+static void progress_sample(void)
+{
+    ota_pico_relay_status_t ps;
+    ota_pico_relay_get_status(&ps);
+    if ((int)ps.percent < g_progress_last) {
+        g_progress_regressions++;
+    }
+    g_progress_last = (int)ps.percent;
+}
+
 // --- Test scaffolding --------------------------------------------------
 
 static int g_failures = 0;
@@ -332,6 +493,7 @@ static void test_reset_relay_state(void)
     g_ota_record_append_calls = 0;
     memset(&g_last_ota_record, 0, sizeof(g_last_ota_record));
     fake_status_reset();
+    fake_reboot_reset();
 
     g_fake_partition_present = true;
     g_fake_partition_read_fail = false;
@@ -364,7 +526,7 @@ static void test_happy_path_with_erase(void)
     ota_pico_relay_get_status(&st);
     CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
     CHECK(st.percent == 100);
-    CHECK(strcmp(st.last_error, "ok") == 0);
+    CHECK(strncmp(st.last_error, "ok", 2) == 0);
     CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_BEGIN) == 1);
     CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_DATA) >= 1);
     CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_END) == 1);
@@ -375,6 +537,529 @@ static void test_happy_path_with_erase(void)
     CHECK(g_set_update_in_progress_calls == 2); // true then false
     CHECK(g_set_update_in_progress_last == false);
     CHECK(s_relay_running == false);
+}
+
+// --- Post-COMPLETE reboot into the new slot ----------------------------------
+static void run_happy_relay(void)
+{
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_COMPLETE, 0, 0, NULL);
+    run_relay(500);
+}
+
+static void test_reboot_after_complete_ready(void)
+{
+    test_reset_relay_state();
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(g_fake_reboot_calls == 1);
+    CHECK(g_fake_arm_calls == 1 && g_fake_disarm_calls == 1);
+    CHECK(g_fake_armed_during_reboot); // the trip-clear window is open BEFORE the reboot is sent
+    CHECK(!g_fake_armed);              // and closed again on return
+    CHECK(strstr(st.last_error, "rebooted into the new slot and is ready") != NULL);
+    // finding 5: the window stays open for an untripped run of >= 1 s after the Pico is first seen back
+    CHECK((uint32_t)(g_fake_ticks_at_disarm - g_fake_ticks_at_reboot) >= 1250u);
+    CHECK(g_ota_http_update_end_calls == 1);
+}
+
+static void test_reboot_skipped_while_firing(void)
+{
+    test_reset_relay_state();
+    g_fake_profile_running = true;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED); // finding 3: never "ok" when the Pico was not rebooted
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(g_fake_arm_calls == 0);
+    CHECK(strstr(st.last_error, "NOT rebooted") != NULL);
+
+    test_reset_relay_state();
+    g_fake_autotune_running = true;
+    run_happy_relay();
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(g_fake_arm_calls == 0);
+}
+
+static void test_reboot_refused_not_failure_and_disarms(void)
+{
+    // A real refusal (ARMED) stays a failure, not a deferral, and closes the trip-clear window.
+    test_reset_relay_state();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;
+    g_fake_reboot_refusal = KILNLINK_REBOOT_RESULT_REASON_ARMED;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(!st.deferred);
+    CHECK(strstr(st.last_error, "NOT rebooted") != NULL);
+    CHECK(g_fake_arm_calls == 1 && g_fake_disarm_calls == 1);
+    CHECK(!g_fake_armed);
+
+    // The Pico's own S7 gate (ESTOP_RELEASED, a race with the live level) is a deferral.
+    test_reset_relay_state();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;
+    g_fake_reboot_refusal = KILNLINK_REBOOT_RESULT_REASON_ESTOP_RELEASED;
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(st.deferred);
+    CHECK(strstr(st.last_error, "E-stop") != NULL);
+    CHECK(!g_fake_armed);
+
+    // UNKNOWN while S7 is latched (older Pico) is a deferral too; UNKNOWN without S7 is not.
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0080;
+    g_fake_status_before.flags = SAFETY_FLAG_ESTOP; // pressed per telemetry, so the REBOOT is sent
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;
+    g_fake_reboot_refusal = KILNLINK_REBOOT_RESULT_REASON_UNKNOWN;
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 1);
+    CHECK(st.deferred);
+
+    test_reset_relay_state();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;
+    g_fake_reboot_refusal = KILNLINK_REBOOT_RESULT_REASON_UNKNOWN;
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(!st.deferred);
+}
+
+// MED-A: S7 latched + E-stop released => deferred up front, no REBOOT sent, instruction leads the text;
+// E-stop pressed => the REBOOT is sent. A repeated deferral does not rewrite the last update record.
+static void test_s7_released_defers_reboot(void)
+{
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0080;
+    g_fake_status_before.flags = 0; // E-stop released
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(g_fake_arm_calls == 0);
+    CHECK(st.deferred);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "E-stop") != NULL);
+    CHECK(strstr(st.last_error, "E-stop") - st.last_error < 50 - 6); // instruction inside the 50-char readiness cut
+    CHECK(g_ota_record_append_calls == 1);                           // BEGIN was accepted: a real state change
+
+    // Second pass (image already staged, BEGIN not accepted): still deferred, record NOT rewritten.
+    int appended = g_ota_record_append_calls;
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL); // already staged
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.deferred);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(g_ota_record_append_calls == appended);
+
+    // E-stop pressed: the REBOOT is sent.
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0080;
+    g_fake_status_before.flags = SAFETY_FLAG_ESTOP;
+    run_happy_relay();
+    CHECK(g_fake_reboot_calls == 1);
+}
+
+// S7 capability: the staged image's identity record (v3) carries S7_PERSIST => the pre-send deferral is skipped
+// and the REBOOT goes out with S7 latched and the E-stop released; a v2-only record or a v3 record without the
+// bit keeps the deferral; a Pico that still refuses ESTOP_RELEASED (old firmware gate) stays a deferral.
+static void put_identity(size_t off, bool v3, uint32_t caps)
+{
+    if (v3) {
+        saftyfw_image_identity_v3_t r;
+        memset(&r, 0, sizeof(r));
+        r.magic0 = SAFTYFW_IMAGE_IDENTITY_MAGIC0;
+        r.magic1 = SAFTYFW_IMAGE_IDENTITY_MAGIC1;
+        r.record_version = SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION_V3;
+        r.commit_len = 7;
+        memcpy(r.commit, "abc1234", 7);
+        r.capability_flags = caps;
+        r.magic_end = SAFTYFW_IMAGE_IDENTITY_MAGIC_END;
+        memcpy(g_fake_flash + off, &r, sizeof(r));
+    } else {
+        saftyfw_image_identity_t r;
+        memset(&r, 0, sizeof(r));
+        r.magic0 = SAFTYFW_IMAGE_IDENTITY_MAGIC0;
+        r.magic1 = SAFTYFW_IMAGE_IDENTITY_MAGIC1;
+        r.record_version = SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION;
+        r.commit_len = 7;
+        memcpy(r.commit, "abc1234", 7);
+        r.magic_end = SAFTYFW_IMAGE_IDENTITY_MAGIC_END;
+        memcpy(g_fake_flash + off, &r, sizeof(r));
+    }
+}
+
+static void s7_released_status(void)
+{
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0080;
+    g_fake_status_before.flags = 0; // E-stop released
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 8;
+    g_fake_status_after.diag_trip_mask = 0x0080; // the new image restored the latch
+}
+
+static void test_s7_persist_image_sends_reboot_with_estop_released(void)
+{
+    ota_pico_relay_status_t st;
+
+    test_reset_relay_state(); // v2 + v3 records with S7_PERSIST, E-stop released, S7 latched
+    put_identity(100, false, 0u);
+    put_identity(200, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 1);
+    CHECK(!st.deferred);
+
+    test_reset_relay_state(); // v3 record straddling a 1 KB scan-chunk boundary is still found
+    put_identity(100, false, 0u);
+    put_identity(1024 - 32, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    s7_released_status();
+    ota_pico_relay_status_t st2;
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_COMPLETE, 0, 0, NULL);
+    run_relay(3000);
+    ota_pico_relay_get_status(&st2);
+    CHECK(g_fake_reboot_calls == 1);
+
+    test_reset_relay_state(); // v2-only record: deferral as before
+    put_identity(200, false, 0u);
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(st.deferred);
+
+    test_reset_relay_state(); // v3 without the bit: deferral
+    put_identity(100, false, 0u);
+    put_identity(200, true, 0u);
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(st.deferred);
+
+    test_reset_relay_state(); // an unrelated capability bit alone is not S7_PERSIST: deferral
+    put_identity(100, false, 0u);
+    put_identity(200, true, 0x2u);
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(st.deferred);
+
+    test_reset_relay_state(); // review L1: a v3 record whose commit differs from the v2 record grants nothing
+    put_identity(100, false, 0u);
+    put_identity(200, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    g_fake_flash[200 + offsetof(saftyfw_image_identity_v3_t, commit)] = 'x';
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(st.deferred);
+
+    test_reset_relay_state(); // review L1: a v3 record with no v2 record in the image grants nothing
+    put_identity(200, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    s7_released_status();
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(st.deferred);
+
+    test_reset_relay_state(); // old Pico firmware still refuses ESTOP_RELEASED: stays a deferral
+    put_identity(100, false, 0u);
+    put_identity(200, true, SAFTYFW_IMAGE_CAP_S7_PERSIST);
+    s7_released_status();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;
+    g_fake_reboot_refusal = KILNLINK_REBOOT_RESULT_REASON_ESTOP_RELEASED;
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 1);
+    CHECK(st.deferred);
+    CHECK(strstr(st.last_error, "E-stop") != NULL);
+    CHECK(!g_fake_armed);
+}
+
+// LOW-D: the attempt is recorded synchronously on the relay task when BEGIN is accepted, before any UPDATE_DATA;
+// a failed record stops the run; a deferral (BEGIN not accepted) never calls the hook.
+static int g_hook_calls = 0;
+static int g_hook_data_frames_seen = -1;
+static bool g_hook_result = true;
+static bool test_begin_hook(void)
+{
+    g_hook_calls++;
+    g_hook_data_frames_seen = fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_DATA);
+    return g_hook_result;
+}
+
+static void test_begin_hook_runs_before_data_and_failure_stops_run(void)
+{
+    test_reset_relay_state();
+    g_hook_calls = 0;
+    g_hook_result = true;
+    ota_pico_relay_set_begin_hook(test_begin_hook);
+    run_happy_relay();
+    CHECK(g_hook_calls == 1);
+    CHECK(g_hook_data_frames_seen == 0); // recorded before the first UPDATE_DATA
+    CHECK(s_begin_hook == NULL);         // one-shot: cleared when the run ends
+
+    // Record write fails: no data is streamed, ABORT is sent, the run fails.
+    test_reset_relay_state();
+    g_hook_calls = 0;
+    g_hook_result = false;
+    ota_pico_relay_set_begin_hook(test_begin_hook);
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(g_hook_calls == 1);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "could not be recorded") != NULL);
+    CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_DATA) == 0);
+    CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_ABORT) == 1);
+    CHECK(g_fake_reboot_calls == 0);
+
+    // A deferral (running slot unconfirmed) never reaches the hook.
+    test_reset_relay_state();
+    g_hook_calls = 0;
+    g_hook_result = true;
+    ota_pico_relay_set_begin_hook(test_begin_hook);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_CONFIRM_PENDING, 0, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.deferred);
+    CHECK(g_hook_calls == 0);
+}
+
+static void test_reboot_never_comes_back_fails(void)
+{
+    test_reset_relay_state();
+    g_fake_comes_back = false;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "did not report back") != NULL);
+    CHECK(!g_fake_armed);
+    CHECK(g_ota_http_update_end_calls == 1);
+}
+
+static void test_reboot_back_on_old_slot_fails(void)
+{
+    test_reset_relay_state();
+    g_fake_status_after.pico_active_slot_is_b = g_fake_status_before.pico_active_slot_is_b;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "still on its previous slot") != NULL);
+    CHECK(!g_fake_armed);
+}
+
+static void test_reboot_seq_before_slot_not_false_failure(void)
+{
+    test_reset_relay_state();
+    g_fake_after_unknown_slot_polls = 3; // reboot_seq changed, slot not yet reported for the new boot
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(strstr(st.last_error, "still on its previous slot") == NULL);
+    CHECK(strstr(st.last_error, "and is ready") != NULL);
+}
+
+static void test_reboot_s6a_still_latched_not_ok(void)
+{
+    test_reset_relay_state();
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 6;
+    g_fake_status_after.diag_trip_mask = 0x0020;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "NOT ready") != NULL);
+    CHECK(!g_fake_armed);
+}
+
+static void test_progress_is_monotonic_and_task_registered(void)
+{
+    test_reset_relay_state();
+    g_fake_register_calls = 0;
+    g_progress_regressions = 0;
+    g_progress_last = 0;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.percent == 100);
+    CHECK(g_progress_regressions == 0);
+    CHECK(g_fake_register_calls == 1);
+}
+
+static void test_reboot_reports_still_latched_trip(void)
+{
+    test_reset_relay_state();
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 1;
+    g_fake_status_after.diag_trip_mask = 0x0001;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED); // finding 6: a real trip is never "ok"
+    CHECK(strstr(st.last_error, "latched") != NULL);
+    CHECK(!g_fake_armed);
+}
+
+// Finding 2: a latched real trip before the reboot refuses it (a Pico reboot would erase the latch).
+static void test_reboot_refused_over_latched_trip(void)
+{
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 1;
+    g_fake_status_before.diag_trip_mask = 0x0001;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(g_fake_arm_calls == 0);
+    CHECK(strstr(st.last_error, "0x0001") != NULL);
+
+    // S6a plus another guard is still a real trip.
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 6;
+    g_fake_status_before.diag_trip_mask = 0x0021;
+    run_happy_relay();
+    CHECK(g_fake_reboot_calls == 0);
+
+    // Exactly S6a (the update's own leftover) does not block the reboot.
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 6;
+    g_fake_status_before.diag_trip_mask = 0x0020;
+    run_happy_relay();
+    CHECK(g_fake_reboot_calls == 1);
+}
+
+// Owner 2026-11-29: an update must complete with the E-stop pressed (S7, mask 0x0080, latched).
+static void test_estop_pressed_update_succeeds(void)
+{
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0080;
+    g_fake_status_before.flags = SAFETY_FLAG_ESTOP; // pressed
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 8;
+    g_fake_status_after.diag_trip_mask = 0x0080;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 1);                 // S7 before does not refuse the reboot
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);    // S7-only after the flip is success
+    CHECK(strstr(st.last_error, "S7 E-stop latch still set") != NULL);
+    CHECK(strstr(st.last_error, "clear it)") != NULL);              // full instruction present
+    CHECK(strlen(st.last_error) <= 79);                              // "Pico update ok: %.79s" fits the 96-byte decision
+    CHECK(!g_fake_armed);
+
+    // S7 combined with another real trip bit before the reboot is still refused.
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0081;
+    run_happy_relay();
+    CHECK(g_fake_reboot_calls == 0);
+
+    // After the reboot a trip that is not exactly S7 (here S7|S1) is a failure, never success.
+    test_reset_relay_state();
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 1;
+    g_fake_status_after.diag_trip_mask = 0x0081;
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "NOT ready") != NULL);
+}
+
+static void test_trip_mask_allows_begin(void)
+{
+    CHECK(ota_pico_relay_trip_mask_allows_begin(0x0000));
+    CHECK(ota_pico_relay_trip_mask_allows_begin(0x0080));
+    CHECK(ota_pico_relay_trip_mask_allows_begin(0x00A0)); /* defensive only: the Pico never sends a multi-bit mask */
+    CHECK(!ota_pico_relay_trip_mask_allows_begin(0x0020)); // Pico BEGIN refuses S6a alone: stand down, no budget
+    CHECK(!ota_pico_relay_trip_mask_allows_begin(0x0001));
+    CHECK(!ota_pico_relay_trip_mask_allows_begin(0x0081));
+    CHECK(!ota_pico_relay_trip_mask_allows_begin(0x0880));
+}
+
+// Finding 3: NO_REPLY keeps the window armed and watches reboot_seq; the Pico often rebooted anyway.
+static void test_reboot_no_reply_but_rebooted_is_ready(void)
+{
+    test_reset_relay_state();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY;
+    g_fake_noreply_really_rebooted = true;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(g_fake_armed_during_reboot);
+    CHECK(strstr(st.last_error, "and is ready") != NULL);
+    CHECK(!g_fake_armed);
+}
+
+static void test_reboot_no_reply_not_rebooted_fails(void)
+{
+    test_reset_relay_state();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY;
+    g_fake_noreply_really_rebooted = false;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "no reply") != NULL);
+    CHECK((uint32_t)(g_ota_pico_relay_fake_ticks - g_fake_ticks_at_reboot) >= 60000u); // watched the whole return window
+    CHECK(!g_fake_armed);
+}
+
+// Finding 5: the S6a that latches just after the Pico is first seen back is waited out, then a short
+// untripped run is required before the window closes.
+static void test_reboot_late_s6a_then_clean_is_ready(void)
+{
+    test_reset_relay_state();
+    g_fake_s6a_polls = 6; // S6a visible for the first several samples after the reboot
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(strstr(st.last_error, "and is ready") != NULL);
+    CHECK(!g_fake_armed);
+}
+
+// Finding 6: a non-S6a trip stops the settle wait immediately instead of waiting out 35 s.
+static void test_reboot_real_trip_does_not_wait_full_settle(void)
+{
+    test_reset_relay_state();
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 1;
+    g_fake_status_after.diag_trip_mask = 0x0001;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK((uint32_t)(g_ota_pico_relay_fake_ticks - g_fake_ticks_at_reboot) < 20000u);
+    CHECK(!g_fake_armed);
 }
 
 // Happy path without an erase step (Pico already erased -- BEGIN reply is
@@ -447,15 +1132,154 @@ static void test_begin_aborted(void)
     CHECK(g_ota_http_update_end_calls == 1);
 }
 
+static void run_staged_relay(void)
+{
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL);
+    run_relay(500);
+}
+
+static void test_begin_staged_reboot_covers_stale_slot_and_s6a(void)
+{
+    // Second relay_reboot_into_new_slot() call site (UPDATE_BEGIN reply "already staged"): same fixes apply.
+    test_reset_relay_state();
+    g_fake_after_unknown_slot_polls = 3;
+    run_staged_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(strstr(st.last_error, "and is ready") != NULL);
+
+    test_reset_relay_state();
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 6;
+    g_fake_status_after.diag_trip_mask = 0x0020;
+    run_staged_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "NOT ready") != NULL);
+}
+
+static void test_begin_staged_pending_reboots_without_push(void)
+{
+    test_reset_relay_state();
+    run_staged_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(g_fake_reboot_calls == 1);
+    CHECK(g_fake_armed_during_reboot && !g_fake_armed);
+    CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_DATA) == 0);
+    CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_ABORT) == 0);
+    CHECK(strstr(st.last_error, "flat image") == NULL);
+    CHECK(strstr(st.last_error, "rebooted into the new slot and is ready") != NULL);
+}
+
+static void test_begin_staged_pending_gated_while_firing(void)
+{
+    test_reset_relay_state();
+    g_fake_profile_running = true;
+    run_staged_relay();
+    CHECK(g_fake_reboot_calls == 0 && g_fake_arm_calls == 0);
+    test_reset_relay_state();
+    g_fake_autotune_running = true;
+    run_staged_relay();
+    CHECK(g_fake_reboot_calls == 0 && g_fake_arm_calls == 0);
+}
+
+static void test_begin_staged_pending_back_on_old_slot_fails(void)
+{
+    test_reset_relay_state();
+    g_fake_status_after.pico_active_slot_is_b = g_fake_status_before.pico_active_slot_is_b;
+    run_staged_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+}
+
+static void test_begin_deferrals_are_flagged(void)
+{
+    ota_pico_relay_status_t st;
+    // OTA review L5: the Pico's running slot is unconfirmed -> a deferral (no attempt budget), not a failure.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_CONFIRM_PENDING, 0, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(st.deferred && !st.begin_accepted); // MED-3: a deferral never counts as an accepted BEGIN
+    CHECK(strstr(st.last_error, "not confirmed yet") != NULL);
+    CHECK(g_ota_http_update_end_calls == 1);
+
+    // Relay closed / trip pending alone: the kiln is not idle -> deferral.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED, SAFETY_LINK_UPDATE_ERR_RELAY_CLOSED, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && st.deferred && !st.begin_accepted);
+    // MED-3: a legacy old-gate Pico refuses on temperature (TOO_HOT): that is a deferral too, never a spent attempt.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED, SAFETY_LINK_UPDATE_ERR_TOO_HOT, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && st.deferred && !st.begin_accepted);
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED, SAFETY_LINK_UPDATE_ERR_TRIP_PENDING, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && st.deferred);
+
+    // A real refusal (header rejected) is a failure that spends budget.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED, SAFETY_LINK_UPDATE_ERR_HEADER_INVALID, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && !st.deferred && !st.begin_accepted);
+    // Relay closed together with a real error is not purely a deferral.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED,
+                     SAFETY_LINK_UPDATE_ERR_RELAY_CLOSED | SAFETY_LINK_UPDATE_ERR_HEADER_INVALID, 0, NULL);
+    run_relay(500);
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && !st.deferred);
+}
+
+static void test_post_install_reboot_gated_while_firing_is_deferral(void)
+{
+    // The install finished but a firing started: only the reboot waits for idle -> a deferral (re-evaluated, no budget).
+    test_reset_relay_state();
+    g_fake_profile_running = true;
+    run_staged_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED && st.deferred);
+}
+
+static void test_erase_progress_moves_the_bar(void)
+{
+    // OTA review L2: the Pico reports sectors done/total while erasing; the bar must not sit at 0 %.
+    test_reset_relay_state();
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_ERASING, 0, 0, NULL); // BEGIN reply
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_ERASING, 0, 0, NULL);
+    g_status_queue[g_status_queue_len - 1].total_chunks = 32;
+    g_status_queue[g_status_queue_len - 1].received_chunks = 16;
+    // queue then exhausted: the RECEIVING wait times out, leaving the last progress value behind
+    run_relay(500);
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(st.percent == 5); // 16/32 of the 10 % erase span
+    CHECK(st.begin_accepted); // MED-3: ERASING seen => the attempt is recordable
+}
+
 static void test_begin_overlap(void)
 {
     test_reset_relay_state();
-    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, SAFETY_LINK_UPDATE_ERR_INTERNAL, 0, NULL);
     run_relay(500);
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
     CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
     CHECK(strstr(st.last_error, "overwrite its running flat image") != NULL);
+    CHECK(!st.begin_accepted); // refused: nothing to record
     CHECK(g_ota_http_update_end_calls == 1);
 }
 
@@ -478,7 +1302,7 @@ static void test_erase_then_overlap(void)
 {
     test_reset_relay_state();
     fake_status_push(SAFETY_LINK_UPDATE_STATE_ERASING, 0, 0, NULL);
-    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, SAFETY_LINK_UPDATE_ERR_INTERNAL, 0, NULL);
     run_relay(500);
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
@@ -596,7 +1420,7 @@ static void test_retransmit_overlap(void)
 {
     test_reset_relay_state();
     fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
-    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, SAFETY_LINK_UPDATE_ERR_INTERNAL, 0, NULL);
     run_relay(500);
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
@@ -699,7 +1523,7 @@ static void test_end_overlap(void)
     test_reset_relay_state();
     fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
     fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
-    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, SAFETY_LINK_UPDATE_ERR_INTERNAL, 0, NULL);
     run_relay(500);
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
@@ -765,6 +1589,7 @@ static void test_idempotent_reentry_after_done(void)
     // Second attempt, fresh queue, should run cleanly from scratch.
     fake_status_reset();
     g_sent_frames_count = 0;
+    fake_reboot_reset();
     fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
     fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
     fake_status_push(SAFETY_LINK_UPDATE_STATE_COMPLETE, 0, 0, NULL);
@@ -842,11 +1667,37 @@ int main(void)
 {
     test_happy_path_with_erase();
     test_happy_path_no_erase();
+    test_reboot_after_complete_ready();
+    test_reboot_skipped_while_firing();
+    test_reboot_refused_not_failure_and_disarms();
+    test_s7_released_defers_reboot();
+    test_s7_persist_image_sends_reboot_with_estop_released();
+    test_begin_hook_runs_before_data_and_failure_stops_run();
+    test_reboot_never_comes_back_fails();
+    test_reboot_back_on_old_slot_fails();
+    test_reboot_seq_before_slot_not_false_failure();
+    test_reboot_s6a_still_latched_not_ok();
+    test_progress_is_monotonic_and_task_registered();
+    test_reboot_reports_still_latched_trip();
+    test_reboot_refused_over_latched_trip();
+    test_estop_pressed_update_succeeds();
+    test_trip_mask_allows_begin();
+    test_reboot_no_reply_but_rebooted_is_ready();
+    test_reboot_no_reply_not_rebooted_fails();
+    test_reboot_late_s6a_then_clean_is_ready();
+    test_reboot_real_trip_does_not_wait_full_settle();
     test_begin_timeout();
     test_begin_refused_crc_mismatch();
     test_begin_failed();
     test_begin_aborted();
     test_begin_overlap();
+    test_begin_deferrals_are_flagged();
+    test_post_install_reboot_gated_while_firing_is_deferral();
+    test_erase_progress_moves_the_bar();
+    test_begin_staged_pending_reboots_without_push();
+    test_begin_staged_reboot_covers_stale_slot_and_s6a();
+    test_begin_staged_pending_gated_while_firing();
+    test_begin_staged_pending_back_on_old_slot_fails();
     test_erase_timeout();
     test_erase_then_overlap();
     test_erase_then_wrong_state();

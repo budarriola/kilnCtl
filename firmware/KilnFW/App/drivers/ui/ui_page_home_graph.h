@@ -23,6 +23,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #include "profile_feasibility.h"
 
@@ -354,6 +355,89 @@ bool ui_page_home_lag_notice_active(bool have_rich_zone_data, bool any_zone_sust
  * main page (main_page.html pauseReasonText) mirrors the same wording. */
 size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_cap);
 
+/* G4CLIMB fix round: the home page notice strip's line for a DONE run with the status finish_short flag (cleared at the next run start, so the line goes with it). Two meanings:
+ *  - early_end true (the run ended early: the release reason is a drift end, a J7 end or a plateau end): "Finished short, heat off. Check elements + thermocouples".
+ *    all_zones true (NOCTHOT M3: a plateau end of a kiln without current sensors, the release mask names more than one zone): "Finished short, heat off. Check all elements+thermocouples" (no zone is singled out; 58 chars, the strip width).
+ *  - early_end false (the whole program ran but a zone missed its target by more than its band, arrival gate shortfall): "Target not reached, see web page".
+ * Writes into out and returns the length; 0 (out empty) when state_done or finish_short is false. At most ~58 chars, no scrolling. Same words as the web notices. */
+size_t ui_page_home_target_miss_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap); /* a missed target that only some zones had: names them, at most 58 chars */
+size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, bool all_zones, char *out, size_t out_cap);
+
+/* FSNOTICE-REBOOT: the same line for the last run after a reboot (the executor is IDLE, the run-state record says the last run finished short): the stored release reason and zone mask pick
+ * the words ("Last firing ..."; a heat-work end says the cone was reached; a plateau end with several bits in the mask says all elements; the over-fire and slow ends say what happened; reason 0 / a weak-zone
+ * release = "target not reached, see web page"). Never says that heat is off. Never empty. */
+size_t ui_page_home_finish_short_boot_text(uint8_t reason, uint8_t mask, char *out, size_t out_cap);
+
+/* ATLOWLVL-START (docs/sim/ATLOW_STUDY.md section 14; simulated firings only: a gap of 477 C worked, 507 C failed): the Start dialog warns, never refuses, when the firing's peak is more than this many C
+ * above the temperature a zone's stored heating settings were measured at. False for an unknown fit temperature (-273.15, anything below -200). */
+#define UI_PAGE_HOME_LOWLEVEL_GAP_C 490.0f
+bool ui_page_home_lowlevel_gap(float fit_c, float peak_c);
+/* The Start dialog's advice line (display-unit whole numbers, suffix "C" or "F"). At most ~125 chars. Returns the length. */
+size_t ui_page_home_lowlevel_text(int fit_disp, int peak_disp, const char *unit_suffix, char *out, size_t out_cap);
+
+/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7, WZR_OVERFIRE_END 8, WZR_SLOW_END 9, WZR_TCLOST_END 10, WZR_GLAZE_END 11. */
+bool ui_page_home_release_reason_is_early_end(uint8_t reason);
+/* STALLEND: the finished-short line for release reason 7 (WZR_HEATWORK_END: the ramp stalled but the cone's heat work was reached; "check elements" would be untrue). At most 55 chars, no scrolling. Returns the length. */
+size_t ui_page_home_heatwork_end_text(char *out, size_t out_cap);
+/* LEADBACK M2: the finished-short line for release reason 8 (WZR_OVERFIRE_END: one zone already had enough heat work) 9 (WZR_SLOW_END: the kiln climbs too slowly to finish within a day) and 11 (WZR_GLAZE_END: the hold after the peak was cut short). At most 55 chars. 0 (out empty) for any other reason. */
+size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap);
+
+/* ONEZONE-G1 M5: the line for a one-zone kiln that stopped getting hotter at full power (release reason J7 end, or plateau end on one zone). One short sentence: the kiln stopped getting hotter and the elements, the relay and the thermocouple are to be checked
+ * (the thermocouple can be the cause, so the end may hide a stuck reading). boot false: live line, 55 chars; boot true: after a reboot, 59 chars. Returns the length, 0 and nothing written without a buffer. No scrolling. */
+size_t ui_page_home_stall_end_text(bool boot, char *out, size_t out_cap);
+/* TCTWO-ALONE (release reason 10, WZR_TCLOST_END): the kiln finished short because the thermocouples of the zones in lost_mask stopped working and the one that works could not reach the peak. Names the lost zones (8 letters each, "Zone n" when
+ * names is NULL or the name empty): "Finished short, Middle, Top thermocouples lost" (53 characters at most); boot true (after a reboot): "Last firing short: Middle, Top thermocouples lost" (56 at most, no "heat off"). No scrolling. Returns the length, 0 and nothing written without a buffer. */
+size_t ui_page_home_tclost_end_text(bool boot, uint8_t lost_mask, const char *const *names, size_t name_count, char *out, size_t out_cap);
+
+/* ATWIN L2: the notice after an all-zones autotune ended on its own (a thermocouple that stayed away, a guard, a limit): "Autotune ended: <reason>". The strip cuts a long
+ * reason with dots (no scrolling). Returns the length, 0 and an empty string for no reason or no buffer. */
+size_t ui_page_home_autotune_end_text(const char *reason, char *out, size_t out_cap);
+
+/* ATWIN L2 review 1: the notice must not come back after a later firing. The latch is set when a firing (not an autotune) runs while the notice is not showing, and cleared when an all-zones
+ * autotune is active (its own end shows again). exec_idle: the executor is IDLE; firing_running: it runs, pauses or ends a profile that is not the autotune's; az_active: an all-zones autotune is running;
+ * reason: the engine's ended reason or NULL. Returns the length of the line written into out (0 = show nothing). */
+typedef struct { bool hidden; } ui_page_home_end_latch_t;
+size_t ui_page_home_autotune_end_line(ui_page_home_end_latch_t *latch, bool exec_idle, bool firing_running, bool az_active, const char *reason, char *out, size_t out_cap);
+
+/* The progress block's line while the executor is FAULTED and the cooling banner does not show (the banner's lead says it otherwise): one line that
+ * fits the block, the banner's fault words plus "See web page.", e.g. "Fault: not heating. See web page."; "Stopped by a fault. See web page." for no or an unknown guard. */
+size_t ui_page_home_fault_text(unsigned guard, char *out, size_t out_cap);
+/* STALLEND: the lag line when the "relay is on but no current flows" notice names a zone: at most 8 chars of the name, then the words (at most 55 chars with a 6-letter name, the strip's safe length). Returns the length. */
+size_t ui_page_home_no_current_text(const char *zone_name, char *out, size_t out_cap);
+
+/* Which message the home notice strip shows this tick (one message, no scrolling). A live trip strip hides it; then the config mismatch, the pause reason, the finished-short line; else the lag notice logic. */
+typedef enum { UI_HOME_NOTICE_LAG = 0, UI_HOME_NOTICE_HIDDEN_BY_TRIP, UI_HOME_NOTICE_DIVERGED, UI_HOME_NOTICE_PAUSE, UI_HOME_NOTICE_FINISH_SHORT,
+               UI_HOME_NOTICE_SAFETY_SILENT, UI_HOME_NOTICE_SETUP } ui_home_notice_t;
+/* LCDFIX 5: a silent safety processor ranks first after the trip strip (nothing independent watches the kiln); the first-setup line ranks last, before the lag logic (idle only, so nothing else competes). */
+ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool safety_silent, bool standing_diverged, bool pause_text, bool finish_short_text, bool setup_text);
+/* LCDFIX 5: the two new lines, at most 55 characters (the silent line says "Cooling, 262 C" after it while the kiln cools: both facts in the one line) (the strip's safe length), no scrolling. Silent: the safety processor has sent nothing fresh (idle or running; a runtime notice, not a setup item).
+ * Setup: first setup is not finished AND a Start would be refused for it; it points to the web page, where the setup is. Both return the length, 0 and nothing written without a buffer. */
+size_t ui_page_home_safety_silent_text(bool cooling, int hot_disp, const char *unit_suffix, char *out, size_t out_cap);
+size_t ui_page_home_setup_text(char *out, size_t out_cap);
+/* LCDFIX 5: debounce for the silent line: a link that is silent for this many refresh ticks in a row (the first seconds after boot are not "silent"). */
+#define UI_PAGE_HOME_SAFETY_SILENT_TICKS 3u
+bool ui_page_home_safety_silent_visible(bool unknown_now, uint8_t *tick_count);
+
+/* LCDFIX 6: the body of the notice shown when a Pause or Resume tap was refused. `inout` holds the executor's reason when it gave one (a tripped safety processor, an autotune run that cannot pause)
+ * and is left as it is; when empty it gets "The run changed. Nothing was paused/resumed." (the state moved on between the tap and the action). Returns the length; 0 without a buffer. */
+size_t ui_page_home_pause_resume_refusal_text(bool resume, char *inout, size_t cap);
+
+/* LCDFIX 4: which corner the chart legend takes. prefer_top is the caller's preference (a closed run: top right); hit_bottom / hit_top say that a plotted point lies in that corner's box.
+ * The preferred corner is kept unless it is hit and the other one is free. Both hit: the preferred one (nothing better exists). */
+bool ui_page_home_legend_use_top(bool prefer_top, bool hit_bottom, bool hit_top);
+
+/* TCNOISE: one short line for the home page notice strip when a zone's thermocouple reading jumps at the switching edges of its own heater (profile_exec_status_t::tc_fall_mask bits 4 to 6,
+ * passed here already shifted down: bit n = zone n). names[n] is the zone's configured name or NULL (then "Zone n+1"); at most 3 zones. Writes at most ~50 characters for one zone, names
+ * only for several, returns the length, 0 (out empty) for an empty mask. Advice only: the web dashboard shows the longer text with the remedy. */
+/* TCNOISE: the notice is latched for the whole firing, so it is SHOWN in turns with the progress block, never instead of it: true for 6 of every 20 refresh ticks. */
+bool ui_page_home_tc_noise_show(uint16_t tick);
+/* The line's visibility: steadily shown while the progress block is hidden (bar_running false), in turns otherwise. */
+bool ui_page_home_tc_noise_visible(bool bar_running, uint16_t tick);
+size_t ui_page_home_tc_noise_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap);
+/* SENSOR-SILENT: the strip line for zones whose configured current sensor gave no usable reading this firing (profile_exec_status_t::ct_silent_mask, bit n = zone n). It takes turns with the progress block
+ * and with the TCNOISE line like the TCNOISE text. One zone: "<Zone>: no current sensor reading, see web page"; several: "No current sensor reading: <names>". The web page shows the longer text. */
+size_t ui_page_home_ct_silent_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap);
+
 /* Extracts the set bits of a ramp_lock_lagging_mask (profile_exec_status_t's
  * uint8_t bitmask, one bit per zone index) into out_indices, lowest zone
  * index first, capped at max_zones bits and out_cap slots (whichever is
@@ -376,9 +460,83 @@ size_t ui_page_home_lagging_zone_indices(uint8_t mask, uint8_t max_zones, uint8_
  * clamped to [1, UI_PAGE_HOME_GRAPH_MAX_HORIZON_S]. NaN reads as 1. */
 float ui_page_home_active_horizon_s(float plan_horizon_s, float elapsed_s);
 
-/* Tolerance (s) for matching a chart bucket to a history sample by elapsed_s:
- * half a bucket, never under one sample period. */
-float ui_page_home_history_tolerance_s(float horizon_s, size_t point_count, float sample_period_s);
+/* FNV-1a signature over the chart's two point arrays. ui_home_refresh_cb()
+ * skips lv_chart_refresh() when it equals the previous one (no series point
+ * changed); each refresh invalidates the whole chart. */
+uint32_t ui_page_home_chart_signature(const int32_t *actual, const int32_t *planned, size_t n);
+
+
+/* ---- 2026-12-25 run graph rework: two curves only, the kiln average and the plan ---- */
+
+/* H:MM axis label, minutes rounded to nearest ("4:01"); hours unbounded. */
+void ui_page_home_format_hmm(uint32_t seconds, char *out, size_t out_cap);
+
+/* "3 h 43 min" / "8 h 08 min" / "5 min": hours and minutes, never minutes-only above an hour. Rounded to nearest minute. */
+void ui_page_home_format_hm_words(uint32_t seconds, char *out, size_t out_cap);
+/* L9: how long a zone has lagged, for the Home notice: "45 s" under a minute, else the h / min words ("2 h 00 min"), never "7200s". */
+void ui_page_home_format_lag_span(float seconds, char *out, size_t out_cap);
+
+/* L10: the finish time for the progress line: "10:43 AM" on the same day, "Tue 10:43 AM" on another day (12-hour clock), "Sun 3 Jan" more than 5 days
+ * ahead (cooling_text_clock: the same words as the cooling banner). now/fin: the local broken-down times of now and of now + remaining_s. "" when
+ * remaining_s < 0 or either time is NULL. Returns the length written. */
+size_t ui_page_home_finish_clock_text(const struct tm *now, const struct tm *fin, int64_t remaining_s, char *out, size_t out_cap);
+
+/* L9: a plan length for a small label: "45:00" under an hour, "7 h 32 min" from an hour (never "452:00"). Rounded to the minute from an hour. */
+void ui_page_home_format_plan_time(uint32_t seconds, char *out, size_t out_cap);
+
+/* Progress line: "3 h 43 min elapsed, 8 h 08 min left" plus ", done about <finish_clock>" when finish_clock is a non-empty string (see ui_page_home_finish_clock_text).
+ * remaining_s < 0 = unknown (line ends after "elapsed"). Returns the length written.
+ * ATCANDLE-L5: may_end_sooner true while the autotune's candle warm-up hold may still end early: "3 h 43 min elapsed, 1 h 05 min left, 1:36 AM, maybe sooner". Not a bound: the
+ * later phases are counted at their expected length. */
+size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, const char *finish_clock, bool may_end_sooner, char *out, size_t out_cap);
+size_t ui_page_home_progress_text_about(uint32_t elapsed_s, int64_t remaining_s, const char *finish_clock, bool may_end_sooner, bool about, char *out, size_t out_cap); /* G4SAG-R2: "about" while the finish time is a measured guess */
+
+/* Kiln average of the zones in mask with a finite reading (drop-outs are skipped, never counted as 0); NAN when none. */
+float ui_page_home_kiln_mean(const float *vals, uint8_t mask, size_t nz);
+
+/* Value of the average curve at bucket i: nothing after the now bucket; the now bucket takes the live average when it
+ * has one (so the curve reaches now), else the recorded one; earlier buckets the recorded one. */
+float ui_page_home_actual_bucket(size_t i, size_t now_idx, float recorded_avg_c, float live_avg_c);
+
+/* The plan still to come from the present state lives in control/profile_plan_remaining.h (profile_plan_remaining), shared with the dashboard. */
+
+/* The plan is drawn dashed by leaving points out: true for one bucket in five (a missing point also drops the two line pieces next to
+ * it, about 8 px drawn and 6 px open at 120 points). LVGL's own dash_width/dash_gap work on level and upright lines only, a climbing
+ * plan came out solid. Never the now bucket (the dot may sit on it), nor the first or the last one. */
+bool ui_page_home_plan_dash_gap(size_t i, size_t now_idx);
+
+/* Plan curve value at bucket i: before the now bucket the setpoint that was commanded (past_c; fallback_c when the ring no
+ * longer holds it), AT the now bucket the present setpoint, after it the remaining plan at (t_i - now_s). NAN beyond the plan. */
+float ui_page_home_plan_joined(size_t i, size_t now_idx, float t_i, float now_s, float past_c, float fallback_c,
+                               float now_setpoint_c, const profile_plan_point_t *rest, size_t rest_n);
+
+/* ---- LCDIDLE (owner 2026-12-26): idle view = the always-on kiln temperature log, and the run view from the log ---- */
+
+/* Which graph the home page draws (owner 2026-12-26: always the WHOLE firing). RUN: the executor is RUNNING or PAUSED: kiln curve, commanded
+ * setpoint so far, plan still to come, dot at now, from 0:00. RELAY: executor IDLE but an all-zones autotune is heating: the same whole-firing log
+ * view without a plan, never the quiet idle view. AFTER: nothing running (DONE, FAULTED, IDLE): the whole last firing from 0:00 stays, the kiln
+ * curve following the cooling, until the next start; with no firing since the restart, the live kiln average since the restart. */
+typedef enum { UI_HOME_GRAPH_AFTER = 0, UI_HOME_GRAPH_RELAY = 1, UI_HOME_GRAPH_RUN = 2 } ui_home_graph_mode_t;
+ui_home_graph_mode_t ui_page_home_graph_mode(bool run_live, bool relay_phase_active);
+
+/* The log view's minimum vertical span in display units: 100 F or 55 C (owner 2026-12-26: 10 F of ripple must not fill the screen). */
+#define UI_PAGE_HOME_IDLE_MIN_SPAN_F 100.0f
+#define UI_PAGE_HOME_IDLE_MIN_SPAN_C 55.0f
+
+/* Axis of the whole-firing graph, run view and after view alike (displayed unit): five equal steps of a round size (1, 2, 5, 10, 15, 20, 25, 40, 50,
+ * 75, 100, 150, 200, 250, 300, 400, 500, 1000), so all six tick numbers are whole and readable, covering [lo, hi] and at least min_span. The data is
+ * centred; when the data itself is above the freezing floor_disp and the axis would reach below it, the axis starts at 0 instead (never 32 F) with
+ * the smallest step that still holds the data. */
+void ui_page_home_idle_y_axis_range(float lo, float hi, float floor_disp, float min_span_disp, int32_t *out_axis_lo, int32_t *out_axis_hi);
+
+/* The same axis, widened by the one already shown for this firing (have_held), so it only grows during a firing and does not jump when the run
+ * ends and the view changes from the run view to the after view. The caller drops the hold when a new log epoch starts. */
+void ui_page_home_whole_y_axis_range(float lo, float hi, float floor_disp, float min_span_disp, bool have_held, int32_t held_lo, int32_t held_hi,
+                                     int32_t *out_axis_lo, int32_t *out_axis_hi);
+
+/* The time axis end of the whole-firing graph: the span rounded UP to a whole 30 s, so it moves once per 30 s and not every second (each change
+ * redraws the whole chart). */
+float ui_page_home_horizon_round_s(float span_s);
 
 #ifdef __cplusplus
 }

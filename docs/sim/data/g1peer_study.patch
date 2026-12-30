@@ -1,0 +1,55 @@
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 908aa7c9d..d858880a1 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -5,6 +5,7 @@
+ #include <math.h>
+ #include <stdarg.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ /* Fallback defaults, substituted by effective_f()/effective_ticks() below
+@@ -423,6 +424,28 @@ static G1CT_NOINLINE bool g1ct_not_falling(const thermal_guard_state_t *s)
+     if (!(den > 1.0e-6f)) return false;
+     return (s->g1s_n * s->g1s_ty - s->g1s_t * s->g1s_y) / den >= THERMAL_GUARD_G1CT_MIN_SLOPE_C_PER_MIN;
+ }
++static G1CT_NOINLINE int g1peer_mode(void)
++{
++    static int m = -1;
++    if (m < 0) { const char *e = getenv("G1PEER"); m = e ? atoi(e) : 0; }
++    return m;
++}
++/* STUDY candidate A: the reading lies between two valid, non-exempt peers and the nearer is within 50 C. */
++static G1CT_NOINLINE bool g1ct_between(const thermal_guard_input_t *in)
++{
++    float lo = 1.0e9f, hi = -1.0e9f, near = 1.0e9f;
++    uint8_t n = 0;
++    for (uint8_t i = 0; i < in->peer_count; i++) {
++        if (i == in->peer_index_self || !in->peer_ok[i] || !isfinite(in->peer_c[i])) continue;
++        if (in->peer_is_on_off && in->peer_is_on_off[i]) continue;
++        n++;
++        if (in->peer_c[i] < lo) lo = in->peer_c[i];
++        if (in->peer_c[i] > hi) hi = in->peer_c[i];
++        const float d = fabsf(in->peer_c[i] - in->measurement_c);
++        if (d < near) near = d;
++    }
++    return n >= 2 && in->measurement_c >= lo && in->measurement_c <= hi && near <= 50.0f;
++}
+ static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const thermal_guard_input_t *in)
+ {
+     /* L1: progress_window_ct_s counts wall seconds, progress_window_duty_s is rail-normalised: a zone whose duty rail is below 2 x THERMAL_GUARD_G1CT_ON_FRAC never reaches half and gets no relief (fails safe). */
+@@ -434,11 +457,11 @@ static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const
+     for (uint8_t i = 0; i < in->peer_count; i++) {
+         if (i == in->peer_index_self || !in->peer_ok[i] || !isfinite(in->peer_c[i])) continue;
+         if (in->peer_is_on_off && in->peer_is_on_off[i]) continue;
+-        if (fabsf(in->peer_c[i] - in->measurement_c) <= THERMAL_GUARD_G1CT_PEER_C) corroborated = true;
++        if (fabsf(in->peer_c[i] - in->measurement_c) <= (g1peer_mode() == 2 ? 50.0f : THERMAL_GUARD_G1CT_PEER_C)) corroborated = true;
+         /* G-P: a peer over its OWN effective setpoint (lead back-off and weak release included) is over-fired: this zone's low reading is not a weak kiln */
+         if (in->peer_setpoint_c && isfinite(in->peer_setpoint_c[i]) && in->peer_setpoint_c[i] > 0.0f && in->peer_c[i] >= in->peer_setpoint_c[i] + THERMAL_GUARD_G1CT_PEER_OVER_C) return false;
+     }
+-    return corroborated;
++    return corroborated || (g1peer_mode() == 1 && g1ct_between(in));
+ }
+ 
+ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,

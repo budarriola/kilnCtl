@@ -1,0 +1,83 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## rehearsal: variant fast, KILN_TUBE_CTOT=33000, CT path on
+  E3p truth: Ku 0.11213 (run 0.10030) Tu 157 s (run 148) L_own 42 38 39 s (run 39 31 33)
+  u_cp = 0.173 0.184 0.205 at 24172 s
+  T_test 910.0 (T* 1105.0, true hold max 0.342) dwell 6600 s K_i err 0.012 w_i err 0.007 k' 0.0000 0.0987 0.0738
+  owner: ticks=47092 (13.1 h) state=5 flags=0x4010E cp_tick=24171 peak=921 tau_climb=76646 s est_cp=20674 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/20579/24172/29298/39099/45401/47092 reason="relay measured: four settled cycles (cap suppressed 0)"
+  [autotune variant 1 top ratio 0.00: state 5, 13.08 h, flags 0x4010E, Kp 0.0263 / 0.0263 / 0.0309, Ti 326 / 326 / 326 s]
+RXPLANT variant 1 ctot 33000 ct 1 maxramp 300
+RXZ 0 kp 0.0263038035 ki 8.07751931e-05 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 3021.45752 tau 59946.4688 dead 99.1331635 fzon 1 fit_t 910 fit_a 19 lsrc 2 alpha 0.000160869648 beta 7.76303053e-14 tamb 19 tlo 687.25 thi 910
+RXZ 1 kp 0.0263238847 ki 8.08368641e-05 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 3019.15234 tau 30752.2734 dead 90.8286591 fzon 1 fit_t 910 fit_a 19 lsrc 2 alpha 0.000198429014 beta 6.06039131e-14 tamb 19 tlo 687.25 thi 910
+RXZ 2 kp 0.0308609661 ki 9.4769588e-05 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2575.28613 tau 35096.2344 dead 92.8605423 fzon 1 fit_t 910 fit_a 19 lsrc 2 alpha 0.000197046815 beta 8.72889204e-14 tamb 19 tlo 687.25 thi 910
+A-detail zone 0: w 0.945 ku 0.1003 kp 0.0263 tl_kp 0.0431 flags 0x88000
+A-detail zone 1: w 0.946 ku 0.1003 kp 0.0263 tl_kp 0.0431 flags 0x88000
+A-detail zone 2: w 1.109 ku 0.1003 kp 0.0309 tl_kp 0.0506 flags 0x88000
+start warning for the engine estimate 10.11 h: (none)
+
+### B: firings with this run's gains (shipped weak-zone rule, production 1 s dwell at a hold-0 peak, guards counted not acted on)
+| profile | - | outcome | hours run / plan | cone S at end of hold, vs plan, bot/mid/top (local cones of the plan's firing cone) | peak true S bot/mid/top (peak minus plan peak, worst zone) | trips | weak-zone executor state | reading dropouts |
+|---|---|---|---|---|---|---|---|---|
+RXPROF 0 cone 19 xc 19 lpc 1.82530647 planf 0.357518759 n 2 | 60 90 3600 150 1062.80005 0 | plain cone 04 (60 C/h to 90, 1 h, 150 C/h, hold 0)
+ROWSTART plain cone 04 (60 C/h to 90, 1 h, 150 C/h, hold 0)
+| plain cone 04 (60 C/h to 90, 1 h, 150 C/h, hold 0) | B | finished | 9.09 / 8.65 | -0.17 / +0.17 / +0.10 | 1051 / 1064 / 1061 (+1) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.95 h dwell-lock 0.03 h stretch 0.95 h gate 0.22 h fix 9.09 h, spread 35 C | rt 0 held 0/0 s |
+RXPROF 1 cone 29 xc 29 lpc 0.604096545 planf 1.03168692 n 2 | 150 1122.19995 0 60 1222.19995 0 | plain cone 6 (150 C/h, hold 0)
+ROWSTART plain cone 6 (150 C/h, hold 0)
+| plain cone 6 (150 C/h, hold 0) | B | finished | 9.30 / 9.01 | -0.06 / -0.03 / -0.03 | 1221 / 1224 / 1223 (+2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 1.52 h dwell-lock 0.00 h stretch 1.52 h gate 0.00 h fix 9.30 h, spread 38 C | rt 0 held 0/0 s |
+RXPROF 2 cone 33 xc 33 lpc 0.516750028 planf 1.0170986 n 3 | 80 120 3600 100 1185 0 60 1285 0 | plain cone 10 (80 to 120, 1 h, 100 C/h, hold 0)
+ROWSTART plain cone 10 (80 to 120, 1 h, 100 C/h, hold 0)
+| plain cone 10 (80 to 120, 1 h, 100 C/h, hold 0) | B | finished | 14.63 / 14.57 | +0.02 / +0.03 / +0.02 | 1284 / 1287 / 1286 (+2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.00 h dwell-lock 0.00 h stretch 0.00 h gate 0.05 h fix -0.00 h, spread 19 C | rt 0 held 0/0 s |
+RXPROF 3 cone 19 xc 19 lpc 1.82530647 planf 0.842875677 n 5 | 66 121 0 166 537 0 83 593 0 100 923 0 60 1062 0 | BTFB04
+ROWSTART BTFB04
+| BTFB04 | B | finished | 10.35 / 10.33 | +0.00 / +0.01 / +0.01 | 1061 / 1064 / 1064 (+2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.00 h dwell-lock 0.00 h stretch 0.00 h gate 0.00 h fix -0.00 h, spread 24 C | rt 0 held 0/0 s |
+RXPROF 4 cone 19 xc 19 lpc 1.82530647 planf 0.544326942 n 5 | 44 121 0 111 537 0 55 593 0 100 913 0 44 1052 0 | BTSB04
+ROWSTART BTSB04
+| BTSB04 | B | finished | 13.44 / 13.42 | +0.01 / +0.02 / +0.01 | 1052 / 1055 / 1055 (+3) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.00 h dwell-lock 0.00 h stretch 0.00 h gate 0.00 h fix -0.00 h, spread 22 C | rt 0 held 0/0 s |
+RXPROF 5 cone 29 xc 29 lpc 0.604096545 planf 0.557490945 n 2 | 316 1083 0 111 1222 0 | BRTF6
+ROWSTART BRTF6
+| BRTF6 | B | finished | 7.30 / 4.62 | -6.11 / +0.16 / +0.07 | 1133 / 1222 / 1221 (+0) | trips 0 (pre-end 0) first: - | wzr mask 1 reason 3, lock 5.64 h dwell-lock 0.00 h stretch 5.62 h gate 0.03 h fix 7.30 h, spread 107 C | rt 0 held 0/0 s |
+RXPROF 6 cone 29 xc 29 lpc 0.604096545 planf 0.937592004 n 3 | 83 121 0 222 1083 0 66 1222 0 | BRTS6
+ROWSTART BRTS6
+| BRTS6 | B | finished | 9.53 / 7.66 | -0.04 / -0.03 / -0.03 | 1221 / 1224 / 1223 (+2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 5.55 h dwell-lock 0.00 h stretch 5.55 h gate 0.00 h fix 9.53 h, spread 42 C | rt 0 held 0/0 s |
+RXPROF 7 cone 29 xc 29 lpc 0.604096545 planf 0.676256793 n 3 | 55 121 3600 194 1148 0 60 1204 600 | C6PLST
+ROWSTART C6PLST
+| C6PLST | B | finished | 10.82 / 9.23 | -0.12 / +0.03 / +0.01 | 1206 / 1209 / 1208 (+5) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 5.18 h dwell-lock 0.00 h stretch 5.17 h gate 0.13 h fix 10.82 h, spread 42 C | rt 0 held 0/0 s |
+RXPROF 8 cone 33 xc 34 lpc 0.633652725 planf 0.526416782 n 3 | 100 600 0 60 1285 0 80 1000 0 | C10COOL
+ROWSTART C10COOL
+| C10COOL | B | finished | 17.23 / 20.78 | +0.04 / +0.05 / +0.04 | 1284 / 1287 / 1286 (+2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.00 h dwell-lock 0.00 h stretch 0.00 h gate 0.00 h fix -0.00 h, spread 16 C | rt 0 held 0/0 s |
+RXPROF 9 cone 33 xc 33 lpc 0.516750028 planf 1.02168467 n 3 | 100 600 0 60 1285 0 300 1000 0 | C10COOL300
+ROWSTART C10COOL300
+| C10COOL300 | B | finished | 17.23 / 18.17 | +0.04 / +0.04 / +0.04 | 1284 / 1287 / 1286 (+2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.00 h dwell-lock 0.00 h stretch 0.00 h gate 0.00 h fix -0.00 h, spread 63 C | rt 0 held 0/0 s |
+RXPROF 10 cone 33 xc 35 lpc 1.29290196 planf 0.708362757 n 3 | 100 600 0 60 1285 1800 80 1000 0 | C10COOLIO
+ROWSTART C10COOLIO
+| C10COOLIO | B | finished | 17.73 / 21.28 | +0.00 / +0.01 / -0.00 | 1287 / 1290 / 1290 (+5) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.00 h dwell-lock 0.00 h stretch 0.00 h gate 0.18 h fix -0.00 h, spread 16 C | rt 0 held 0/0 s |
+RXPROF 11 cone 33 xc 34 lpc 0.633652725 planf 0.526416782 n 3 | 100 600 0 60 1285 0 60 1000 0 | C10COOL60
+ROWSTART C10COOL60
+| C10COOL60 | B | finished | 17.23 / 21.97 | +0.04 / +0.05 / +0.04 | 1284 / 1287 / 1286 (+2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.00 h dwell-lock 0.00 h stretch 0.00 h gate 0.00 h fix -0.00 h, spread 16 C | rt 0 held 0/0 s |
+RXPROF 12 cone 33 xc 34 lpc 0.633652725 planf 0.526416782 n 3 | 100 600 0 60 1285 0 150 1000 0 | C10COOL150
+ROWSTART C10COOL150
+| C10COOL150 | B | finished | 17.23 / 19.12 | +0.04 / +0.05 / +0.04 | 1284 / 1287 / 1286 (+2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.01 h dwell-lock 0.00 h stretch 0.00 h gate 0.00 h fix -0.00 h, spread 72 C | rt 0 held 0/0 s |
+RXPROF 13 cone 33 xc 35 lpc 1.29290196 planf 1.1214345 n 6 | 10 120 0 50 550 0 100 980 0 50 1300 0 500 1280 1800 150 30 0 | C10RPL
+ROWSTART C10RPL
+| C10RPL | B | finished | 29.94 / 38.17 | +0.02 / +0.02 / +0.00 | 1299 / 1302 / 1302 (+2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.00 h dwell-lock 0.00 h stretch 0.00 h gate 0.00 h fix -0.00 h, spread 67 C | rt 0 held 0/0 s |
+RXPROF 14 cone 19 xc 19 lpc 1.82530647 planf 0.999968349 n 3 | 60 90 3600 150 956.798828 0 60 1056.79883 600 | h10 cone 04
+ROWSTART h10 cone 04
+| h10 cone 04 | B | finished | 9.86 / 9.78 | -0.03 / +0.00 / -0.01 | 1058 / 1061 / 1061 (+4) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.10 h dwell-lock 0.00 h stretch 0.10 h gate 0.14 h fix 9.86 h, spread 35 C | rt 0 held 0/0 s |
+RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 0.997895115 n 2 | 150 1112.79333 0 60 1212.79333 600 | h10 cone 6
+ROWSTART h10 cone 6
+| h10 cone 6 | B | finished | 9.39 / 9.12 | -0.05 / -0.01 / -0.02 | 1213 / 1217 / 1217 (+5) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 1.44 h dwell-lock 0.00 h stretch 1.43 h gate 0.09 h fix 9.39 h, spread 38 C | rt 0 held 0/0 s |
+RXPROF 16 cone 33 xc 33 lpc 0.516750028 planf 0.999995235 n 3 | 80 120 3600 100 1176.18384 0 60 1276.18384 600 | h10 cone 10
+ROWSTART h10 cone 10
+| h10 cone 10 | B | finished | 14.72 / 14.65 | -0.01 / +0.02 / -0.00 | 1277 / 1280 / 1280 (+4) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 0.00 h dwell-lock 0.00 h stretch 0.00 h gate 0.15 h fix -0.00 h, spread 19 C | rt 0 held 0/0 s |
+RXPROF 17 cone 29 xc 27 lpc 1.5520968 planf 1.96141679 n 2 | 500 120 3600 150 1222 0 | DRY6 (cone 6, 120 C drying hold 1 h at full rate (500 C/h) first, then 150 C/h to 1222 C)
+ROWSTART DRY6 (cone 6, 120 C drying hold 1 h at full rate (500 C/h) first, then 150 C/h to 1222 C)
+| DRY6 (cone 6, 120 C drying hold 1 h at full rate (500 C/h) first, then 150 C/h to 1222 C) | B | finished | 9.77 / 8.55 | -0.16 / +0.10 / +0.08 | 1207 / 1220 / 1214 (-2) | trips 0 (pre-end 0) first: - | wzr mask 0 reason 0, lock 2.75 h dwell-lock 0.04 h stretch 2.74 h gate 0.40 h fix 9.77 h, spread 42 C | rt 0 held 0/0 s |
+
+done (2 harness checks, 0 failed)

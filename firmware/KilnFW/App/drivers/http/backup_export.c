@@ -30,6 +30,7 @@
 #include "esp_log.h"
 
 #include "MAX31856.h"
+#include "profile_trims_json.h"
 #include "profiles_http.h"
 #include "web_encoding.h"
 #include "update_settings.h" /* WP9: the persisted update repo, top-level "update_repo" */
@@ -43,11 +44,16 @@
                                    * -- CT normals, the owner's own named example */
 #include "cfg_fs.h"
 #include "relay_cycles.h" /* top-level "relay_cycles" wear counters */
+#include "tc_suspect_store.h" /* top-level "tc_suspect" suspect-thermocouple latch (decision 70) */
+#include "witness_offsets_store.h" /* top-level "witness_offsets" learned cone offsets */
 #include "aux_outputs_cfg.h" /* top-level "aux_outputs" array (spare-relay on/off outputs) */
+#include "cooling_cfg.h" /* top-level "cooling_safe_open_dc" (COOLING) */
 #include "display_power_cfg.h" /* top-level "display_power" object */
 #include "profiles_builtin.h" /* top-level "hidden_builtin_profiles" array */
+#include "profiles_favorites.h" /* top-level "favorite_profiles" */
 #include "ramp_assist_cfg.h" /* top-level "ramp_assist" bool */
 #include "time_sync.h" /* top-level "tz" string */
+#include "energy_rates_cfg.h" /* top-level "energy_rates" rate schedule (ROADMAP COST r1) */
 #include "unit_pref.h" /* top-level "unit" number */
 #include "kiln_cfg_store.h" /* KILN_PROFILES_PLAN.md item 17 follow-up: "kiln_configs"
                               * array below -- every saved kiln config slot, not just
@@ -165,7 +171,7 @@ static void backup_stream_printf(backup_stream_t *s, const char *fmt, ...)
  * profile name came from a POST body at some point, so it's untrusted-ish. */
 static void json_escape(const char *src, char *out, size_t out_cap)
 {
-    kiln_json_escape_ctl(src, out, out_cap);
+    kiln_json_escape_ctl_plain(src, out, out_cap); /* WEBUNIT: an export is stored data: plain Celsius */
 }
 
 /* httpd-stack-budget fix (2026-09-09, check_httpd_task_stack_budget RED at
@@ -271,6 +277,61 @@ static BACKUP_EXPORT_NOINLINE void backup_export_relay_cycles(backup_stream_t *s
     backup_stream_printf(s, "}");
 }
 
+/* Top-level "witness_offsets": the learned witness-cone offset of each zone, in zone order, {"l":degC,"n":firings}
+ * (n 0 = nothing learned), "m" the zone-meaning stamp the offset was learned under (import keeps the offset only
+ * when it equals the restored zone's meaning). docs/WITNESS_CONE.md sec 7.1/9.5. Optional on import (absent = preserve), so no
+ * BACKUP_FORMAT_VERSION bump. */
+static BACKUP_EXPORT_NOINLINE void backup_export_witness_offsets(backup_stream_t *s)
+{
+    float l[WITNESS_OFFSETS_MAX_ZONES];
+    int n[WITNESS_OFFSETS_MAX_ZONES];
+    uint32_t m[WITNESS_OFFSETS_MAX_ZONES];
+    size_t count = witness_offsets_snapshot(l, n, m);
+    backup_stream_printf(s, ",\"witness_offsets\":[");
+    for (size_t z = 0; z < count; z++) {
+        backup_stream_printf(s, "%s{\"l\":%.9g,\"n\":%d,\"m\":%u}", z == 0 ? "" : ",", (double)l[z], n[z],
+                             (unsigned)m[z]);
+    }
+    backup_stream_printf(s, "]");
+}
+
+/* Top-level "tc_suspect" (decision 70): per zone {"s":0 none / 1 warn / 2 blocks the next start,"m":zone-meaning stamp}. Backed up like the
+ * zones config it is tied to; import keeps a latch only where m equals the restored zone's meaning stamp (a different thermocouple
+ * assignment, type or calibration is a changed thermocouple: cleared). Optional on import (absent = preserve), no format bump. */
+static BACKUP_EXPORT_NOINLINE void backup_export_tc_suspect(backup_stream_t *s)
+{
+    uint8_t st[TC_SUSPECT_MAX_ZONES];
+    uint32_t m[TC_SUSPECT_MAX_ZONES];
+    size_t count = tc_suspect_snapshot(st, m);
+    backup_stream_printf(s, ",\"tc_suspect\":[");
+    for (size_t z = 0; z < count; z++) {
+        backup_stream_printf(s, "%s{\"s\":%u,\"m\":%u}", z == 0 ? "" : ",", (unsigned)st[z], (unsigned)m[z]);
+    }
+    backup_stream_printf(s, "]");
+}
+
+/* BACKUP-GAPS F6: favourite profiles, one flat array of ids like hidden_builtin_profiles (user slots 0..99, built-ins 128 up).
+ * Absent on an older backup; import then leaves the board's favourites alone. */
+static BACKUP_EXPORT_NOINLINE void backup_export_favorites(backup_stream_t *s)
+{
+    backup_stream_printf(s, ",\"favorite_profiles\":[");
+    bool first = true;
+    for (unsigned id = 0; id < PROFILES_MAX_COUNT; id++) {
+        if (profiles_favorites_is((uint8_t)id)) {
+            backup_stream_printf(s, "%s%u", first ? "" : ",", id);
+            first = false;
+        }
+    }
+    for (size_t i = 0; i < g_builtin_profile_count; i++) {
+        uint8_t id = (uint8_t)(PROFILE_BUILTIN_ID_BASE + i);
+        if (profiles_favorites_is(id)) {
+            backup_stream_printf(s, "%s%u", first ? "" : ",", (unsigned)id);
+            first = false;
+        }
+    }
+    backup_stream_printf(s, "]");
+}
+
 /* Operator preferences that factory reset erases (docs/audits/BACKUP_CFGFS_COVERAGE_AUDIT_2026-10-09.md
  * gaps 1+2): "unit" (0 C / 1 F), "hidden_builtin_profiles" (ids), "ramp_assist" (bool),
  * "display_power" (object), "tz" (POSIX string) and "relay_names" (4 x {relay,name,type}). All
@@ -279,12 +340,15 @@ static BACKUP_EXPORT_NOINLINE void backup_export_prefs(backup_stream_t *s)
 {
     backup_stream_printf(s, ",\"unit\":%u", (unsigned)unit_pref_get());
     backup_stream_printf(s, ",\"ramp_assist\":%s", ramp_assist_cfg_enabled() ? "true" : "false");
+    backup_stream_printf(s, ",\"ramp_assist_stretch_max_pct\":%u", (unsigned)ramp_assist_cfg_stretch_max_pct());
     backup_stream_printf(s, ",\"display_power\":{\"brightness_percent\":%u,\"timeout_setting\":%u,"
                          "\"keep_on_while_firing\":%s,\"display_on_error\":%s}",
                          (unsigned)display_power_cfg_brightness_percent(),
                          (unsigned)display_power_cfg_timeout_setting(),
                          display_power_cfg_keep_on_while_firing() ? "true" : "false",
                          display_power_cfg_display_on_error() ? "true" : "false");
+    /* COOLING: the safe opening temperature, tenths of a degree C (the unit-free stored value). */
+    backup_stream_printf(s, ",\"cooling_safe_open_dc\":%d", (int)cooling_cfg_safe_open_dc());
     backup_stream_printf(s, ",\"hidden_builtin_profiles\":[");
     bool first = true;
     for (size_t i = 0; i < g_builtin_profile_count; i++) {
@@ -314,6 +378,39 @@ static BACKUP_EXPORT_NOINLINE void backup_export_prefs(backup_stream_t *s)
                              name_escaped, (unsigned)ty);
     }
     backup_stream_printf(s, "]");
+}
+
+/* Top-level "energy_rates" (ROADMAP COST r1): the electricity rate schedule, the same object GET /api/rates serves
+ * ({"v":1,"currency":..,"note":..,"default_price":..,"entries":[..],"max_entries":24,"price_unit":0.0001}); the
+ * import reads v, currency, note, default_price and entries and ignores the rest. Optional on import (absent =
+ * keep the stored schedule), so no BACKUP_FORMAT_VERSION bump. Built in PSRAM scratch (the JSON is ~2 KB); an
+ * allocation or formatting failure fails the export loudly rather than leaving the key out. */
+typedef struct {
+    energy_rates_t rates;
+    char json[ENERGY_RATES_JSON_MAX];
+} backup_export_rates_scratch_t;
+
+static BACKUP_EXPORT_NOINLINE void backup_export_energy_rates(backup_stream_t *s)
+{
+    backup_export_rates_scratch_t *sc = heap_caps_malloc(sizeof(*sc), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (sc == NULL) {
+        if (s->err == ESP_OK) {
+            s->err = ESP_ERR_NO_MEM;
+        }
+        return;
+    }
+    energy_rates_cfg_get(&sc->rates);
+    size_t n = energy_rates_to_json(&sc->rates, sc->json, sizeof(sc->json));
+    if (n == 0) {
+        if (s->err == ESP_OK) {
+            s->err = ESP_ERR_INVALID_SIZE;
+        }
+        free(sc);
+        return;
+    }
+    backup_stream_printf(s, ",\"energy_rates\":");
+    backup_stream_raw(s, sc->json, n);
+    free(sc);
 }
 
 esp_err_t backup_export_get_handler(httpd_req_t *req)
@@ -351,8 +448,9 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
      * the default. */
     httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"kilnctl_backup.json\"");
 
+    const uint8_t export_thermo_count = zones_config_get_thermo_count();
     backup_stream_printf(&s, "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":%u,\"relay_count\":%u,\"profiles\":[",
-                         BACKUP_FORMAT_VERSION, (unsigned)zones_config_get_thermo_count(),
+                         BACKUP_FORMAT_VERSION, (unsigned)export_thermo_count,
                          (unsigned)zones_config_get_relay_count());
 
     bool first_profile = true;
@@ -369,8 +467,8 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
         }
         char *name_escaped = ps->name_escaped;
         json_escape(p->name, name_escaped, PROFILE_NAME_MAX_LEN * 2 + 1);
-        backup_stream_printf(&s, "%s{\"id\":%u,\"name\":\"%s\",\"zone_mask\":%u,\"segments\":[",
-                            first_profile ? "" : ",", id, name_escaped, p->zone_mask);
+        backup_stream_printf(&s, "%s{\"id\":%u,\"name\":\"%s\",\"zone_mask\":%u," PROFILE_TRIMS_JSON_FMT ",\"segments\":[",
+                            first_profile ? "" : ",", id, name_escaped, p->zone_mask, PROFILE_TRIMS_JSON_ARGS(p));
         first_profile = false;
         for (uint8_t i = 0; i < p->segment_count && i < PROFILE_MAX_SEGMENTS; i++) {
             const profile_segment_t *seg = &p->segments[i];
@@ -513,6 +611,12 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
             for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
                 settings_source_group[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
                 zones_config_get_settings_source(zi, g, &settings_source_group[g]);
+                /* A link into a closed slot (stale after a topology shrink) exports as Custom so the board's own backup
+                 * restores (import collapses it the same way). */
+                if (settings_source_group[g] != ZONE_SETTINGS_SOURCE_CUSTOM &&
+                    settings_source_group[g] >= export_thermo_count) {
+                    settings_source_group[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+                }
             }
             uint8_t settings_source = settings_source_group[SRC_GROUP_LIMITS];
 
@@ -618,6 +722,22 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
                                 (double)progress_band_c, (unsigned)zone_type);
             backup_stream_printf(&s, "\"model_fit_temp_c\":%.9g,\"model_fit_ambient_c\":%.9g,",
                                 (double)model_fit_temp_c, (double)model_fit_ambient_c);
+            /* ZONES_CFG_VERSION 27->28 (C1): model provenance. An older backup omits the key and the
+             * import leaves the default zones_config_set_model() gave (ISOLATED when a model exists). */
+            uint8_t model_source = 0;
+            zones_config_get_model_source(zi, &model_source);
+            backup_stream_printf(&s, "\"model_source\":%u,", (unsigned)model_source);
+            /* ZONES_CFG_VERSION 28->29 (C3): the two-term loss model. A backup without the keys leaves the
+             * zone's loss model as the model write left it. */
+            {
+                uint8_t ls = 0;
+                float la = 0.0f, lb = 0.0f, lta = 0.0f, ltl = 0.0f, lth = 0.0f;
+                zones_config_get_loss_model(zi, &ls, &la, &lb, &lta, &ltl, &lth);
+                backup_stream_printf(&s,
+                                     "\"loss_source\":%u,\"loss_alpha\":%.9g,\"loss_beta\":%.9g,"
+                                     "\"loss_t_amb_c\":%.9g,\"loss_t_lo_c\":%.9g,\"loss_t_hi_c\":%.9g,",
+                                     (unsigned)ls, (double)la, (double)lb, (double)lta, (double)ltl, (double)lth);
+            }
             /* 2026-09-16 backup-round-trip-gap closure, group 1/2/3: these
              * four also have public getter+setter pairs added this pass
              * (zones_config_accessors.h) but previously round-tripped
@@ -809,7 +929,7 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
             if (!(ct_map_mask & (1u << ch))) {
                 continue;
             }
-            backup_stream_printf(&s, "%s{\"ct_channel\":%u,\"zone\":%u}", first_ct ? "" : ",", ch,
+            backup_stream_printf(&s, "%s{\"ct_channel\":%u,\"relay\":%u}", first_ct ? "" : ",", ch,
                                 ct_map_zone[ch]);
             first_ct = false;
         }
@@ -844,6 +964,16 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
         safety_tc_type = 0;
     }
     backup_stream_printf(&s, ",\"safety_tc_type\":%u", safety_tc_type);
+    /* ZONES_CFG_VERSION 29->30: the kiln's inside volume, liters with one decimal, 0 = not entered. */
+    backup_stream_printf(&s, ",\"kiln_volume_l\":%.1f", (double)zones_config_get_kiln_volume_dl() / 10.0);
+    /* BACKUP-GAPS F2: the three board-wide zone-page settings. An older backup lacks them; import then leaves the live values. */
+    {
+        float silence_ms = 0.0f;
+        (void)zones_config_get_pc_link_abort_silence_ms(&silence_ms);
+        backup_stream_printf(&s, ",\"max_simultaneous_relays\":%u,\"continue_on_zone_trip\":%u,\"pc_link_abort_silence_ms\":%.9g",
+                             (unsigned)zones_config_get_max_simultaneous_relays(),
+                             zones_config_get_continue_on_zone_trip() ? 1u : 0u, (double)silence_ms);
+    }
 
     /* docs/KILN_PROFILES_PLAN.md item 17 follow-up: every SAVED kiln config
      * slot (not just the live/active one, which is already fully covered by
@@ -906,10 +1036,14 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
         }
         backup_stream_printf(&s, ",\"update_repo\":\"%s\"", repo_escaped);
     }
+    backup_export_favorites(&s);
     backup_export_aux_outputs(&s);
     backup_export_relay_cycles(&s);
+    backup_export_witness_offsets(&s);
+    backup_export_tc_suspect(&s);
     backup_export_degraded_stores(&s);
     backup_export_prefs(&s);
+    backup_export_energy_rates(&s);
     backup_stream_printf(&s, "}");
 
     backup_stream_flush(&s);

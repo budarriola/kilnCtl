@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "ui_theme.h"
+#include "ui_unit_entry.h"
 
 #define UI_NUM_PAD_WIDTH_PX 440
 
@@ -48,6 +49,15 @@ static void done_cb(lv_event_t *e)
 
     char text[64];
     float value = 0.0f;
+    if (s_mode == UI_NUM_PAD_MODE_NUMBER && raw[0] == '\0') {
+        /* AUDIT5 L5: Done on an empty pad keeps the old value, exactly as Cancel does (atof("") = 0 used to be
+         * clamped up to the minimum and stored silently). */
+        close_modal();
+        if (cb) {
+            cb(false, "", 0.0f, ud);
+        }
+        return;
+    }
     if (s_mode == UI_NUM_PAD_MODE_NUMBER) {
         value = (float)atof(raw);
         if (s_min < s_max) {
@@ -158,11 +168,17 @@ void ui_num_pad_show(const ui_num_pad_params_t *params)
         lv_textarea_set_password_mode(s_ta, false);
         lv_textarea_set_max_length(s_ta, 32);
         char buf[32];
-        snprintf(buf, sizeof(buf), "%.*f", params->decimals, (double)params->initial_value);
+        if (ui_unit_entry_initial_in_range(params->initial_value, params->min, params->max)) {
+            snprintf(buf, sizeof(buf), "%.*f", params->decimals, (double)params->initial_value);
+        } else {
+            buf[0] = '\0'; /* AUDIT5 LOW-5: out-of-range start (unset target) -> blank, not a number to erase */
+        }
         lv_textarea_set_text(s_ta, buf);
         if (params->min < params->max) {
-            lv_label_set_text_fmt(s_range_label, "Range: %.*f to %.*f", params->decimals, (double)params->min,
-                                  params->decimals, (double)params->max);
+            /* LVGL's own sprintf has no float support here (LV_USE_FLOAT unset): lv_label_set_text_fmt("%f") printed a bare "f". Format with the C library, hand LVGL the text. */
+            char range_buf[64];
+            snprintf(range_buf, sizeof(range_buf), "Range: %.*f to %.*f", params->decimals, (double)params->min, params->decimals, (double)params->max);
+            lv_label_set_text(s_range_label, range_buf);
         } else {
             lv_label_set_text(s_range_label, "");
         }

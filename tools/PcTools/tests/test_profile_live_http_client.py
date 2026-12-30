@@ -163,6 +163,21 @@ class GenerationQueryTest(unittest.TestCase):
         u = self._urls(lambda: plive.edit_live("h", "n", 1, seg, generation=7))
         self.assertTrue(u[0].endswith("/api/profile/live?gen=7"), u)
 
+    def test_clear_trims_only_when_asked(self):
+        """v5 (WP5c): the default POST carries no trim field; clear_trims=True sends clear_trims=1."""
+        seg = [{"target": 100, "ramp": 50, "dwell": 1}]
+        bodies = []
+
+        def _capture(req, timeout=None):
+            bodies.append(req.data.decode())
+            return _fake_response(json.dumps({"ok": True}).encode())
+
+        with unittest.mock.patch.object(plive.urllib.request, "urlopen", side_effect=_capture):
+            plive.edit_live("h", "n", 1, seg)
+            plive.edit_live("h", "n", 1, seg, clear_trims=True)
+        self.assertNotIn("clear_trims", bodies[0])
+        self.assertIn("clear_trims=1", bodies[1])
+
     def test_edit_without_gen_has_no_query(self):
         seg = [{"target": 100, "ramp": 50, "dwell": 1}]
         u = self._urls(lambda: plive.edit_live("h", "n", 1, seg))

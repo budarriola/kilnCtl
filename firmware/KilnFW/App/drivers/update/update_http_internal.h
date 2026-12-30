@@ -30,6 +30,15 @@ bool update_http_gate_refuses(httpd_req_t *req, const char *what, const char *ip
 // True once a GitHub-fetch flash-writer op timed out: stage upload/clear may stay BUSY until reboot.
 bool update_fetch_writer_wedged(void);
 
+// M6: the install-time policy re-check (update_install_http.c): the policy gate re-run against the staged image
+// with the overrides carried by the install request. false = refused, msg holds the reason.
+typedef struct {
+    bool force;
+    bool allow_downgrade;
+    const char *confirm; // typed confirm text, may be NULL
+} update_install_flags_t;
+bool update_http_install_recheck(const update_install_flags_t *flags, char *msg, size_t cap);
+
 void update_fetch_running_identity(update_identity_t *r, const char *cand_commit);
 
 #ifdef __cplusplus

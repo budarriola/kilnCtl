@@ -12,72 +12,28 @@
 #include "esp_log.h"
 #include "persist_scratch.h"
 
-/* ZONES_CFG_VERSION 20->21 (docs/ARCHITECTURE_DECISIONS.md#zones-page-clean-up-info-disclosure-schema-v20-v21-chartjs) widened settings_source
- * from a single byte to settings_source[SRC_GROUP_COUNT] -- a MID-STRUCT
- * field, unlike every migration since v12->13, which only ever appended a
- * new field at the true tail. Every "predates X, byte-for-byte identical
- * prefix" per-zone raw memcpy in cases 15..19 below relied on that
- * appended-at-the-tail property to be a valid whole-element memcpy; it no
- * longer is, now that everything from settings_source onward has shifted.
- *
- * This helper does the same job those raw memcpys used to, in two pieces
- * instead of one: (1) the part of the layout that is IDENTICAL in every
- * historical version from v12 through v20 -- name..settings_source's OWN
- * first byte, i.e. everything up to but not including settings_source
- * itself -- copied as one block, then settings_source fanned out to every
- * SRC_GROUP_COUNT group; (2) the part that comes immediately AFTER
- * settings_source -- tuning_valid onward -- which is ALSO byte-for-byte
- * identical in relative order/type between any vN_t (N>=12) and the current
- * zone_cfg_t (just possibly shorter, missing whatever the current struct
- * grew after that historical version), copied as a second block sized to
- * exactly how much the SOURCE struct actually has past that point. Every
- * offset is taken from the CALLER's own vN_t type via offsetof(), never
- * hardcoded, so this stays correct even if an earlier field's size ever
- * changes. */
-static void zone_cfg_migrate_prefix_and_tail(zone_cfg_t *d, const void *src_zone, size_t src_zone_size,
-                                              size_t src_settings_source_off, size_t src_tuning_valid_off)
-{
-    memcpy(d, src_zone, src_settings_source_off);
-    uint8_t old_scalar = ((const uint8_t *)src_zone)[src_settings_source_off];
-    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-        d->settings_source[g] = old_scalar;
-    }
-    size_t tail_len = src_zone_size - src_tuning_valid_off;
-    memcpy((uint8_t *)d + offsetof(zone_cfg_t, tuning_valid), (const uint8_t *)src_zone + src_tuning_valid_off,
-           tail_len);
-}
-
 /* `scratch` (sizeof(zones_cfg_t) bytes, the largest layout) holds the historical
  * vN_t copy each case decodes from; heap, not stack, because this runs on the
  * shared httpd stack via nvs_load (check_httpd_task_stack_budget). */
-/* The one D1 step (docs/CONFIG_MIGRATION_CHAIN.md sec 0.2, 4.1): v26 -> v27
- * (2026-10-16). tc_sheath_tau_s is new and occupies the two padding bytes v26
- * had between failsafe_state and hyst_c, so zones_cfg_v26_t and zones_cfg_t
- * have the same size and every other offset. Field copy, then the new field
- * is zeroed EXPLICITLY: those bytes were padding on v26, not guaranteed zero,
- * and a stray value there must never turn into a lead term. 0 is the "no
- * protection tube" default: compensation off, control identical to v26.
- * The caller has already checked the v26 blob's own CRC. */
-_Static_assert(sizeof(zones_cfg_v26_t) == sizeof(zones_cfg_t),
-               "v26 -> v27 only fills padding; the wrapper size must not change");
-_Static_assert(sizeof(zone_cfg_v26_t) == sizeof(zone_cfg_t),
-               "v26 -> v27 only fills padding; the per-zone size must not change");
-static bool zones_cfg_step_v26_to_v27(const void *blob, zones_cfg_t *out, void *scratch)
+/* The one D1 step (docs/CONFIG_MIGRATION_CHAIN.md sec 0.2, 4.1): v29 -> v30 (docs/sim/WIZSIZE_STUDY.md).
+ * kiln_volume_dl lives in the two padding bytes at offset 6, whose content on a v29 board is undefined: every top-level
+ * field is copied by name (the padding is never read) and the new field is set EXPLICITLY to 0 = size not entered, so every
+ * consumer behaves exactly as it did on v29. The zones[] elements are the same layout and are copied whole. The caller has
+ * already checked the v29 blob's own CRC. */
+static bool zones_cfg_step_v29_to_v30(const void *blob, zones_cfg_t *out, void *scratch)
 {
-    zones_cfg_v26_t *src = (zones_cfg_v26_t *)scratch; /* scratch, not the stack */
+    zones_cfg_v29_t *src = (zones_cfg_v29_t *)scratch; /* scratch, not the stack */
     memcpy(src, blob, sizeof(*src));
     out->thermo_count = src->thermo_count;
     out->relay_count = src->relay_count;
     out->max_simultaneous_relays = src->max_simultaneous_relays;
     out->continue_on_zone_trip = src->continue_on_zone_trip;
     out->safety_tc_type = src->safety_tc_type;
+    out->kiln_volume_dl = 0;
     out->pc_link_abort_silence_ms = src->pc_link_abort_silence_ms;
     out->timing_profile_count = src->timing_profile_count;
     memcpy(out->timing_profiles, src->timing_profiles, sizeof(out->timing_profiles));
-    for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-        memcpy(&out->zones[i], &src->zones[i], sizeof(src->zones[i]));
-        out->zones[i].tc_sheath_tau_s = 0;
-    }
+    memcpy(out->zones, src->zones, sizeof(out->zones));
     return true;
 }
 
@@ -88,7 +44,7 @@ static bool convert_versioned_blob_to_current_impl(uint8_t version, const void *
     /* ZONES_CFG_VERSION 16->17: ease_off_window_mult is now PER-ZONE
      * (zone_cfg_t::ease_off_window_mult), not a single field set once here
      * ahead of the switch the way the removed global scalar's default used
-     * to be. Every convert_zone_v*() helper below already memset()s its
+     * to be. Every converter (all deleted since) memset() its
      * destination zone_cfg_t to 0 before filling in the fields its source
      * layout actually has, and 0 IS this field's documented "use the
      * firmware default" sentinel (see ZONE_EASE_OFF_WINDOW_MULT_MIN/MAX/
@@ -132,171 +88,11 @@ static bool convert_versioned_blob_to_current_impl(uint8_t version, const void *
      * store.c) pushes the migrated value out to relay_cycles.c right after
      * this function returns, same as it does for a same-version load. */
     switch (version) {
-    /* Cases 1..18 were deleted at the 26->27 bump (docs/CONFIG_MIGRATION_CHAIN.md
-     * sec 4.2, D2): ZONES_CFG_MIGRATION_EXPIRY_FLOOR (ZONES_CFG_VERSION - 8 = 19)
+    /* Cases 1..21 were deleted at the 29->30 bump (docs/CONFIG_MIGRATION_CHAIN.md
+     * sec 4.2, D2): ZONES_CFG_MIGRATION_EXPIRY_FLOOR (ZONES_CFG_VERSION - 8 = 22)
      * is the oldest version this firmware consumes. zones_config_json_decode_blob()
      * refuses anything older with a "too old to consume" reason before this
      * switch is reached. */
-    case 19: {
-        /* v19 -> v20 (THIS pass, RELAY_LIFE_BUDGET.md):
-         * relay_type is brand new -- see this function's own top-of-function
-         * comment for why every zone simply lands on the 0 (ssr) sentinel
-         * via the entry memset, with no explicit per-zone assignment
-         * needed. zone_cfg_v19_t (frozen in zones_config_json.h) is
-         * byte-for-byte identical to what zone_cfg_t was at v19, so a
-         * per-element memcpy of that prefix is exactly equivalent to a
-         * whole-array memcpy, just typed against the smaller historical
-         * shape -- same technique case 18 uses against zone_cfg_v18_t. */
-        zones_cfg_v19_t *src = (zones_cfg_v19_t *)scratch;
-        memcpy(src, blob, sizeof(*src));
-        out->thermo_count = src->thermo_count;
-        out->relay_count = src->relay_count;
-        out->max_simultaneous_relays = src->max_simultaneous_relays;
-        out->continue_on_zone_trip = src->continue_on_zone_trip;
-        out->safety_tc_type = src->safety_tc_type;
-        out->pc_link_abort_silence_ms = src->pc_link_abort_silence_ms; /* real v19 value */
-        out->timing_profile_count = src->timing_profile_count;
-        memcpy(out->timing_profiles, src->timing_profiles, sizeof(out->timing_profiles));
-        for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-            zone_cfg_migrate_prefix_and_tail(&out->zones[i], &src->zones[i], sizeof(src->zones[i]),
-                                              offsetof(zone_cfg_v19_t, settings_source),
-                                              offsetof(zone_cfg_v19_t, tuning_valid));
-            /* out->zones[i].relay_type already 0 (ssr) from this function's
-             * entry memset -- brand-new mechanism, no prior global opinion
-             * to carry forward, same as error_band_c/rate_band_c_per_s's
-             * own v18->v19 migration just above. */
-        }
-        /* src->crc32 deliberately NOT carried over -- it covered the v19
-         * shape; nvs_save() stamps a fresh one over the current (v20)
-         * struct. */
-        return true;
-    }
-    case 20: {
-        /* v20 -> v21 (THIS pass, docs/ARCHITECTURE_DECISIONS.md#zones-page-clean-up-info-disclosure-schema-v20-v21-chartjs): the single
-         * whole-zone settings_source byte becomes settings_source[
-         * SRC_GROUP_COUNT] -- a MID-STRUCT field growing, unlike relay_type
-         * (v19->v20) or error_band_c/rate_band_c_per_s (v18->v19), which
-         * were appended at the true tail. zone_cfg_v20_t is therefore NOT a
-         * byte-for-byte prefix of the current (v21) zone_cfg_t the way
-         * every other adjacent-version pair in this switch is -- everything
-         * from settings_source onward shifted, so this case copies every
-         * field explicitly instead of memcpy()ing a shared prefix, the same
-         * discipline the v9->v10/v10->v11 coupling-array insertions used
-         * the last time a field grew in the middle rather than at the tail.
-         *
-         * Migration rule: every group starts as a COPY of the old single
-         * byte, not a fresh CUSTOM -- a board mid-firing with zone 1 set to
-         * "same as zone 0" must keep behaving identically after this
-         * upgrade, for every one of the five now-independent groups, not
-         * silently reset to "custom" on four of them. */
-        zones_cfg_v20_t *src = (zones_cfg_v20_t *)scratch;
-        memcpy(src, blob, sizeof(*src));
-        out->thermo_count = src->thermo_count;
-        out->relay_count = src->relay_count;
-        out->max_simultaneous_relays = src->max_simultaneous_relays;
-        out->continue_on_zone_trip = src->continue_on_zone_trip;
-        out->safety_tc_type = src->safety_tc_type;
-        out->pc_link_abort_silence_ms = src->pc_link_abort_silence_ms; /* real v20 value */
-        out->timing_profile_count = src->timing_profile_count;
-        memcpy(out->timing_profiles, src->timing_profiles, sizeof(out->timing_profiles));
-        for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-            const zone_cfg_v20_t *s = &src->zones[i];
-            zone_cfg_t *d = &out->zones[i];
-            memcpy(d->name, s->name, sizeof(d->name));
-            d->cal_offset_c = s->cal_offset_c;
-            d->pid_kp = s->pid_kp;
-            d->pid_ki = s->pid_ki;
-            d->pid_kd = s->pid_kd;
-            d->max_ramp_c_per_hr = s->max_ramp_c_per_hr;
-            d->sanity_rate_c_per_min = s->sanity_rate_c_per_min;
-            d->max_temp_c = s->max_temp_c;
-            d->min_temp_c = s->min_temp_c;
-            d->heater_window_ms = s->heater_window_ms;
-            d->heater_min_on_ms = s->heater_min_on_ms;
-            d->heater_min_off_ms = s->heater_min_off_ms;
-            d->guard_wrong_dir_window_s = s->guard_wrong_dir_window_s;
-            d->guard_wrong_dir_rate_c_per_min = s->guard_wrong_dir_rate_c_per_min;
-            d->guard_off_settle_s = s->guard_off_settle_s;
-            d->guard_runaway_rate_c_per_min = s->guard_runaway_rate_c_per_min;
-            d->guard_runaway_margin_c = s->guard_runaway_margin_c;
-            d->guard_drift_period_s = s->guard_drift_period_s;
-            d->guard_sensor_fault_debounce_ticks = s->guard_sensor_fault_debounce_ticks;
-            d->guard_frozen_window_s = s->guard_frozen_window_s;
-            d->cross_zone_max_delta_c = s->cross_zone_max_delta_c;
-            d->model_k_dc = s->model_k_dc;
-            d->model_tau_s = s->model_tau_s;
-            d->model_dead_time_s = s->model_dead_time_s;
-            d->fuzzy_strength_pct = s->fuzzy_strength_pct;
-            memcpy(d->coupling_coeff, s->coupling_coeff, sizeof(d->coupling_coeff));
-            memcpy(d->coupling_tau_s, s->coupling_tau_s, sizeof(d->coupling_tau_s));
-            memcpy(d->coupling_dead_time_s, s->coupling_dead_time_s, sizeof(d->coupling_dead_time_s));
-            d->relay_mask = s->relay_mask;
-            d->control_mode = s->control_mode;
-            d->tc_type = s->tc_type;
-            d->thermo_mask = s->thermo_mask;
-            d->ct_mask = s->ct_mask;
-            d->timing_profile = s->timing_profile;
-            /* THE migration: one old byte fans out to every group. */
-            for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-                d->settings_source[g] = s->settings_source;
-            }
-            d->tuning_valid = s->tuning_valid;
-            d->tuning_method = s->tuning_method;
-            d->tuning_rule = s->tuning_rule;
-            d->tuning_settled = s->tuning_settled;
-            d->tuning_extrapolation_converged = s->tuning_extrapolation_converged;
-            d->tuning_tau_consistent = s->tuning_tau_consistent;
-            d->tuning_baseline_c = s->tuning_baseline_c;
-            d->tuning_step_ambient_c = s->tuning_step_ambient_c;
-            d->tuning_raw_rise_c = s->tuning_raw_rise_c;
-            d->tuning_rise_inf_c = s->tuning_rise_inf_c;
-            d->tuning_seq = s->tuning_seq;
-            d->adaptive_tune_enabled = s->adaptive_tune_enabled;
-            d->coupling_diag_k_dc = s->coupling_diag_k_dc;
-            d->ease_off_window_mult = s->ease_off_window_mult;
-            d->approach_rate_cap_c_per_hr = s->approach_rate_cap_c_per_hr;
-            d->error_band_c = s->error_band_c;
-            d->rate_band_c_per_s = s->rate_band_c_per_s;
-            d->relay_type = s->relay_type;
-        }
-        /* src->crc32 deliberately NOT carried over -- it covered the v20
-         * shape; nvs_save() stamps a fresh one over the current (v21)
-         * struct. */
-        return true;
-    }
-    case 21: {
-        /* v21 -> v22 (THIS pass, docs/audits/consumer_without_producer_
-         * 2026-09-06.md finding 1): progress_band_c is brand new, appended
-         * at the true tail after relay_type -- zone_cfg_v21_t is therefore
-         * a byte-for-byte prefix of the current (v22) zone_cfg_t, same
-         * "plain memcpy of the smaller historical shape" technique case 17/
-         * case 18 use, not case 20's field-by-field copy (that one was
-         * needed only because settings_source grew MID-struct at v20->v21;
-         * this hop is a pure tail append like every other one since). Every
-         * zone's progress_band_c lands on the 0 (use PROGRESS_BAND_C)
-         * sentinel via this function's entry memset -- brand-new mechanism,
-         * no prior global opinion to carry forward, same shape as relay_
-         * type's own v19->v20 migration. */
-        zones_cfg_v21_t *src = (zones_cfg_v21_t *)scratch;
-        memcpy(src, blob, sizeof(*src));
-        out->thermo_count = src->thermo_count;
-        out->relay_count = src->relay_count;
-        out->max_simultaneous_relays = src->max_simultaneous_relays;
-        out->continue_on_zone_trip = src->continue_on_zone_trip;
-        out->safety_tc_type = src->safety_tc_type;
-        out->pc_link_abort_silence_ms = src->pc_link_abort_silence_ms; /* real v21 value */
-        out->timing_profile_count = src->timing_profile_count;
-        memcpy(out->timing_profiles, src->timing_profiles, sizeof(out->timing_profiles));
-        for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-            memcpy(&out->zones[i], &src->zones[i], sizeof(src->zones[i]));
-            /* out->zones[i].progress_band_c already 0 from this function's
-             * entry memset -- see this case's own top comment. */
-        }
-        /* src->crc32 deliberately NOT carried over -- it covered the v21
-         * shape; nvs_save() stamps a fresh one over the current (v22)
-         * struct. */
-        return true;
-    }
     case 22: {
         /* v22 -> v23 (THIS pass, docs/ON_OFF_ZONE.md step 1):
          * zone_type/failsafe_state/hyst_c/min_on_s/min_off_s are brand new,
@@ -434,8 +230,73 @@ static bool convert_versioned_blob_to_current_impl(uint8_t version, const void *
          * struct. */
         return true;
     }
-    case 26:
-        return zones_cfg_step_v26_to_v27(blob, out, scratch);
+    case 26: {
+        /* v26 -> current (tail case since the 27->28 bump made zones_cfg_step_v27_to_v28 the one
+         * D1 step). tc_sheath_tau_s (v27) was padding on v26: zeroed EXPLICITLY, never adopted.
+         * model_source (v28) is backfilled centrally in zones_config_json_decode_blob(). Same size
+         * as the current layout, so a per-zone memcpy is exact. */
+        _Static_assert(sizeof(zone_cfg_v26_t) == sizeof(zone_cfg_v28_t), "v26 tail case copies the 248-byte element as one block");
+        zones_cfg_v26_t *src = (zones_cfg_v26_t *)scratch;
+        memcpy(src, blob, sizeof(*src));
+        out->thermo_count = src->thermo_count;
+        out->relay_count = src->relay_count;
+        out->max_simultaneous_relays = src->max_simultaneous_relays;
+        out->continue_on_zone_trip = src->continue_on_zone_trip;
+        out->safety_tc_type = src->safety_tc_type;
+        out->pc_link_abort_silence_ms = src->pc_link_abort_silence_ms;
+        out->timing_profile_count = src->timing_profile_count;
+        memcpy(out->timing_profiles, src->timing_profiles, sizeof(out->timing_profiles));
+        for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+            memcpy(&out->zones[i], &src->zones[i], sizeof(src->zones[i]));
+            out->zones[i].tc_sheath_tau_s = 0;
+        }
+        return true;
+    }
+    case 27: {
+        /* v27 -> current (tail case since the 29->30 bump made zones_cfg_step_v29_to_v30 the one
+         * D1 step). model_source (v28) is backfilled centrally in zones_config_json_decode_blob();
+         * the loss model (v29) and kiln_volume_dl (v30) stay "none"/0 from the entry memset. */
+        _Static_assert(sizeof(zone_cfg_v27_t) == sizeof(zone_cfg_v28_t), "v27 tail case copies the 248-byte element");
+        zones_cfg_v27_t *src = (zones_cfg_v27_t *)scratch;
+        memcpy(src, blob, sizeof(*src));
+        out->thermo_count = src->thermo_count;
+        out->relay_count = src->relay_count;
+        out->max_simultaneous_relays = src->max_simultaneous_relays;
+        out->continue_on_zone_trip = src->continue_on_zone_trip;
+        out->safety_tc_type = src->safety_tc_type;
+        out->pc_link_abort_silence_ms = src->pc_link_abort_silence_ms;
+        out->timing_profile_count = src->timing_profile_count;
+        memcpy(out->timing_profiles, src->timing_profiles, sizeof(out->timing_profiles));
+        for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+            memcpy(&out->zones[i], &src->zones[i], sizeof(src->zones[i]));
+        }
+        return true;
+    }
+    case 28: {
+        /* v28 -> current (tail case since the 29->30 bump made zones_cfg_step_v29_to_v30 the one D1 step).
+         * The v29 loss model is appended at the zone tail (248 -> 272 bytes): every zone is copied whole, then
+         * the new fields are set EXPLICITLY to "no loss model"; kiln_volume_dl stays 0 = not entered. */
+        _Static_assert(sizeof(zone_cfg_v28_t) == offsetof(zone_cfg_t, loss_alpha),
+                       "v28 -> v29 appends at the tail: the v28 element is exactly the v29 prefix");
+        _Static_assert(sizeof(zones_cfg_v28_t) == 896, "the frozen v28 wrapper is the 896-byte on-flash layout");
+        zones_cfg_v28_t *src = (zones_cfg_v28_t *)scratch; /* scratch, not the stack */
+        memcpy(src, blob, sizeof(*src));
+        out->thermo_count = src->thermo_count;
+        out->relay_count = src->relay_count;
+        out->max_simultaneous_relays = src->max_simultaneous_relays;
+        out->continue_on_zone_trip = src->continue_on_zone_trip;
+        out->safety_tc_type = src->safety_tc_type;
+        out->pc_link_abort_silence_ms = src->pc_link_abort_silence_ms;
+        out->timing_profile_count = src->timing_profile_count;
+        memcpy(out->timing_profiles, src->timing_profiles, sizeof(out->timing_profiles));
+        for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+            memcpy(&out->zones[i], &src->zones[i], sizeof(src->zones[i]));
+            out->zones[i].loss_source = ZONE_LOSS_SOURCE_NONE;
+        }
+        return true;
+    }
+    case 29:
+        return zones_cfg_step_v29_to_v30(blob, out, scratch);
     default:
         /* No known historical (or current) layout for this version --
          * zones_cfg_expected_len_for_version() already returned 0 for it and
@@ -635,6 +496,50 @@ zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len
          * for the same reasons given there (v24 is covered separately,
          * below, added in the 2026-09-16 release-hardening pass). */
         if (version == ZONES_CFG_VERSION - 1) {
+            _Static_assert(offsetof(zones_cfg_v29_t, crc32) + sizeof(uint32_t) == sizeof(zones_cfg_v29_t),
+                           "zones_cfg_v29_t's CRC check below assumes crc32 is its last field");
+            uint32_t stored_crc = 0;
+            memcpy(&stored_crc, (const uint8_t *)blob + offsetof(zones_cfg_v29_t, crc32), sizeof(stored_crc));
+            static const uint8_t zero4[sizeof(uint32_t)] = {0};
+            uint32_t computed_crc =
+                esp_crc32_le(0, (const uint8_t *)blob, offsetof(zones_cfg_v29_t, crc32));
+            computed_crc = esp_crc32_le(computed_crc, zero4, sizeof(zero4));
+            if (computed_crc != stored_crc) {
+                *reason = "CRC mismatch on the stored v29 blob -- treating as corrupt rather than migrating it";
+                return ZONES_DECODE_CORRUPT;
+            }
+        }
+        if (version == 28) { /* 29->30: literal, now a tail case (N-2) */
+            _Static_assert(offsetof(zones_cfg_v28_t, crc32) + sizeof(uint32_t) == sizeof(zones_cfg_v28_t),
+                           "zones_cfg_v28_t's CRC check below assumes crc32 is its last field");
+            uint32_t stored_crc = 0;
+            memcpy(&stored_crc, (const uint8_t *)blob + offsetof(zones_cfg_v28_t, crc32), sizeof(stored_crc));
+            static const uint8_t zero4[sizeof(uint32_t)] = {0};
+            uint32_t computed_crc =
+                esp_crc32_le(0, (const uint8_t *)blob, offsetof(zones_cfg_v28_t, crc32));
+            computed_crc = esp_crc32_le(computed_crc, zero4, sizeof(zero4));
+            if (computed_crc != stored_crc) {
+                *reason = "CRC mismatch on the stored v28 blob -- treating as corrupt rather than migrating it";
+                return ZONES_DECODE_CORRUPT;
+            }
+        }
+        if (version == 27) { /* 28->29: literal, now a tail case (N-2) */
+            _Static_assert(offsetof(zones_cfg_v27_t, crc32) + sizeof(uint32_t) == sizeof(zones_cfg_v27_t),
+                           "zones_cfg_v27_t's CRC check below assumes crc32 is its last field");
+            uint32_t stored_crc = 0;
+            memcpy(&stored_crc, (const uint8_t *)blob + offsetof(zones_cfg_v27_t, crc32), sizeof(stored_crc));
+            static const uint8_t zero4[sizeof(uint32_t)] = {0};
+            uint32_t computed_crc =
+                esp_crc32_le(0, (const uint8_t *)blob, offsetof(zones_cfg_v27_t, crc32));
+            computed_crc = esp_crc32_le(computed_crc, zero4, sizeof(zero4));
+            if (computed_crc != stored_crc) {
+                *reason = "CRC mismatch on the stored v27 blob -- treating as corrupt rather than migrating it";
+                return ZONES_DECODE_CORRUPT;
+            }
+        }
+        /* ZONES_CFG_VERSION 27->28: v26 keeps its own gate by literal version (it is now a tail
+         * case, N-2). */
+        if (version == 26) {
             _Static_assert(offsetof(zones_cfg_v26_t, crc32) + sizeof(uint32_t) == sizeof(zones_cfg_v26_t),
                            "zones_cfg_v26_t's CRC check below assumes crc32 is its last field");
             uint32_t stored_crc = 0;
@@ -671,7 +576,7 @@ zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len
         /* ZONES_CFG_VERSION 26->27 (sheath tau): the N-2 gate moves to v25;
          * v24 keeps its own gate by literal version so this bump does not
          * silently drop it back onto the uncovered list. */
-        if (version == ZONES_CFG_VERSION - 2 /* v25 */) {
+        if (version == 25) {
             _Static_assert(offsetof(zones_cfg_v25_t, crc32) + sizeof(uint32_t) == sizeof(zones_cfg_v25_t),
                            "zones_cfg_v25_t's CRC check below assumes crc32 is its last field");
             uint32_t stored_crc = 0;
@@ -727,7 +632,23 @@ zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len
          * old record with a real, previously-fitted model_k_dc/tau/dead_time
          * honestly reads its fit context as unknown rather than inventing a
          * plausible-looking temperature nobody ever measured. */
-        zones_config_json_apply_model_fit_defaults(out);
+        /* Review fix (C1): v24..v27 blobs carry REAL fit context (the v24 step copied it); only a
+         * source version that predates the field (< 24) lands on the UNKNOWN sentinel. */
+        if (version < 24) {
+            zones_config_json_apply_model_fit_defaults(out);
+        }
+
+        /* model_source backfill (field added at ZONES_CFG_VERSION 28): every source version below 28
+         * predates it, so an autotune-accepted model reads ISOLATED (pre-C1 behaviour unchanged),
+         * anything else NONE. Literal 28, not derived from ZONES_CFG_VERSION, so the next bump cannot
+         * silently widen it. */
+        if (version < 28) {
+            for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+                out->zones[i].model_source = (out->zones[i].model_k_dc > 0.0f)
+                                                 ? ZONE_MODEL_SOURCE_ISOLATED
+                                                 : ZONE_MODEL_SOURCE_NONE;
+            }
+        }
     }
 
     /* Before zones_config_json_validate(), not after: zones_config_json_validate() now
@@ -740,8 +661,23 @@ zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len
      * parse_zone_fields()'s refusal. */
     raise_heater_timing_to_floors(out);
 
+    /* C1 review fix: a model always has a source and a non-model has none. A stored config that says
+     * otherwise (NONE on a model, a source on no model) is coerced here, not quarantined over: the
+     * model numbers are intact and ISOLATED is the pre-C1 meaning. (Out-of-range codes still refuse.) */
+    for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+        zone_cfg_t *zc = &out->zones[i];
+        if (zc->model_source > ZONE_MODEL_SOURCE_EFFECTIVE) {
+            continue;
+        }
+        if (zc->model_k_dc > 0.0f && zc->model_source == ZONE_MODEL_SOURCE_NONE) {
+            zc->model_source = ZONE_MODEL_SOURCE_ISOLATED;
+        } else if (!(zc->model_k_dc > 0.0f)) {
+            zc->model_source = ZONE_MODEL_SOURCE_NONE;
+        }
+    }
+
     const char *validate_reason = "invalid stored config";
-    if (!zones_config_json_validate(out, &validate_reason)) {
+    if (!zones_config_json_validate_load_tolerant(out, &validate_reason)) {
         memset(out, 0, sizeof(*out));
         *reason = validate_reason;
         return ZONES_DECODE_CORRUPT;

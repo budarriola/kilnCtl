@@ -1,0 +1,13 @@
+set restart: rows base 60 before 60 after 60
+  base                   DONE 30 FAULT 29 SHORT 1 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 1
+  before (mean 0.85)     DONE 32 FAULT 26 SHORT 2 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 1
+  after (highest 0.90)   DONE 37 FAULT 22 SHORT 1 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 1
+  rows that differ after vs before: 7
+    ok2_6_0______1100: before FAULT 1.500 h -4.64/-4.49/-4.60 -> after DONE 5.438 h -0.06/+0.11/-0.06 (base FAULT 1.500 h -4.64/-4.49/-4.60)
+    ok2_6_0______1125: before FAULT 1.284 h -3.25/-3.10/-3.22 -> after DONE 4.498 h -0.05/+0.11/-0.06 (base FAULT 1.284 h -3.25/-3.10/-3.22)
+    ok2_6_0______1150: before FAULT 1.034 h -2.28/-2.13/-2.25 -> after DONE 3.083 h -0.04/+0.09/-0.05 (base FAULT 1.034 h -2.28/-2.13/-2.25)
+    ok2_10_0______1100: before SHORT 1.284 h -10.55/-10.34/-10.51 -> after DONE 20.666 h -0.02/+0.19/-0.07 (base FAULT 1.284 h -10.55/-10.34/-10.51)
+    ok2_10_0______1125: before FAULT 1.250 h -9.10/-8.91/-9.08 -> after DONE 41.736 h -0.01/+0.19/-0.05 (base FAULT 1.250 h -9.10/-8.91/-9.08)
+    ok2_10_0______1150: before FAULT 1.250 h -7.84/-7.65/-7.81 -> after FAULT 30.250 h -1.24/-1.04/-1.26 (base FAULT 1.250 h -7.84/-7.65/-7.81)
+    ok2_10_0______1175: before FAULT 1.000 h -6.74/-6.56/-6.73 -> after FAULT 1.876 h -5.22/-5.05/-5.24 (base FAULT 1.000 h -6.74/-6.56/-6.73)
+  restart rows where the sensor kiln completes: 19; repaired (ends as the sensor kiln after, not before): 5; lost: 0

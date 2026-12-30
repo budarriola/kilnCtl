@@ -239,6 +239,11 @@ class GpioTestClients:
     settle: Callable[[], None] = lambda: None
 
 
+GPIO_TEST_RETIRED_REASON = (
+    "this test can no longer run: the main-board probe denies GPIO4 and GPIO5, the pins that carry the safety link"
+)
+
+
 def check_preflight_refusal(preflight: GpioTestPreflight, confirm: bool) -> "tuple[str, ...]":
     """The single source of truth for whether a run should be refused, given
     an already-read preflight snapshot and the caller's `confirm` flag.
@@ -249,6 +254,9 @@ def check_preflight_refusal(preflight: GpioTestPreflight, confirm: bool) -> "tup
     link), so a caller must be able to decide refusal without ever building
     one."""
     reasons = list(preflight.refusal_reasons())
+    # The main-board probe now denies GPIO4/5 (the safety link pins), so the test can no longer pass; refuse
+    # before any board is halted or any client is built.
+    reasons.insert(0, GPIO_TEST_RETIRED_REASON)
     if not confirm:
         reasons.append("confirm=True was not passed -- refusing to drive any pin")
     return tuple(reasons)

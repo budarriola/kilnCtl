@@ -1,0 +1,146 @@
+1c1
+< ---- run output: sim_tube_study  ----
+---
+> ---- run output: sim_tube_study  ----
+361,362c361,362
+< | tube, tau 0 | dead element | 0 | 600 C | ESP G1 heating failed z0 | 987 | 554 | 553 | 557 | 554 | 553 | 0 | -1 | 54 |
+< | tube, tau 0 | K4 open (all heat lost) | 0 | 600 C | ESP G1 heating failed z2 | 851 | 555 | 554 | 558 | 555 | 554 | 0 | -1 | 20 |
+---
+> | tube, tau 0 | dead element | 0 | 600 C | ESP G4 drift z0 | 1027 | 553 | 552 | 556 | 553 | 552 | 0 | -1 | 54 |
+> | tube, tau 0 | K4 open (all heat lost) | 0 | 600 C | ESP G4 drift z2 | 884 | 554 | 553 | 557 | 554 | 553 | 0 | -1 | 20 |
+371c371
+< | tube, tau 60 | dead element | 0 | 600 C | ESP G1 heating failed z0 | 976 | 554 | 553 | 557 | 554 | 553 | 0 | -1 | 54 |
+---
+> | tube, tau 60 | dead element | 0 | 600 C | ESP G4 drift z0 | 1047 | 552 | 551 | 555 | 552 | 551 | 0 | -1 | 54 |
+381c381
+< | tube, tau(T) | dead element | 0 | 600 C | ESP G1 heating failed z0 | 980 | 554 | 553 | 556 | 554 | 553 | 0 | -1 | 53 |
+---
+> | tube, tau(T) | dead element | 0 | 600 C | ESP G4 drift z0 | 1068 | 551 | 550 | 554 | 551 | 550 | 0 | -1 | 53 |
+392c392
+< | fixed60 plant, tau 0 | K4 open (all heat lost) | 0 | 600 C | ESP G1 heating failed z2 | 933 | 560 | 557 | 564 | 560 | 557 | 0 | -1 | 20 |
+---
+> | fixed60 plant, tau 0 | K4 open (all heat lost) | 0 | 600 C | ESP G4 drift z1 | 966 | 559 | 556 | 563 | 559 | 556 | 0 | -1 | 20 |
+433,434c433,438
+< | bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 957 | 425 | 447 | 290 | 425 | 425 | 0 |
+< | bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 957 | 425 | 447 | 290 | 425 | 425 | 0 |
+---
+> | bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1858 | 536 | 557 | 289 | 536 | 536 | 0 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2297: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2305: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+> | bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1858 | 536 | 557 | 289 | 536 | 536 | 0 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2297: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2305: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+437,438c441,444
+< | bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+< | bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+---
+> | bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1941 | 1265 | 1280 | 1144 | 1265 | 1265 | 0 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2297: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+> | bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1941 | 1265 | 1280 | 1144 | 1265 | 1265 | 0 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2297: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+445,446c451,456
+< | tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+< | tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+---
+> | tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1893 | 540 | 561 | 288 | 540 | 540 | 0 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2297: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2305: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+> | tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1893 | 540 | 561 | 288 | 540 | 540 | 0 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2297: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2305: g12study: the blind-thermocouple runaway stays within 150 C of the injection temperature
+449,450c459,462
+< | tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 868 | 1204 | 1221 | 1142 | 1204 | 1204 | 0 |
+< | tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 868 | 1204 | 1221 | 1142 | 1204 | 1204 | 0 |
+---
+> | tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1769 | 1257 | 1273 | 1142 | 1257 | 1257 | 0 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2297: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+> | tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1769 | 1257 | 1273 | 1142 | 1257 | 1257 | 0 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2297: g12study: pinned row: a noisy-frozen thermocouple trips guard 1 at the pinned delay with the pinned true field (3 percent + 20 s, +15 C)
+456c468
+< | tube, tau(T) | dead element | 300 C ramp | ESP G1 heating failed (1069) | 47 | 52 | 57 | 103 | 113 | 169 | 186 | 0 |
+---
+> | tube, tau(T) | dead element | 300 C ramp | ESP G4 drift (1461) | 47 | 52 | 57 | 103 | 113 | 169 | 186 | 0 |
+459c471
+< | tube, tau(T) | K4 open (all heat lost) | 300 C ramp | ESP G1 heating failed (990) | 13 | 18 | 23 | 65 | 78 | 129 | 145 | 0 |
+---
+> | tube, tau(T) | K4 open (all heat lost) | 300 C ramp | ESP G4 drift (1211) | 13 | 18 | 23 | 65 | 78 | 129 | 145 | 0 |
+513,514c525,526
+< | small_tau30 | hold at the peak | gate | ESP G1 heating failed (283) | 939 | cut |
+< | small_tau30 | hold at the peak | base | ESP G1 heating failed (283) | 939 | cut |
+---
+> | small_tau30 | hold at the peak | gate | PICO S8 rate (312) | 945 | cut |
+> | small_tau30 | hold at the peak | base | PICO S8 rate (312) | 945 | cut |
+518c530
+< | size_90min_3z | hold at the peak | base | ESP G1 heating failed (538) | 1007 | cut |
+---
+> | size_90min_3z | hold at the peak | base | ESP G1 heating failed (1211) | 1007 | cut |
+520c532
+< | size_3h_3z | 300 C ramp | base | ESP G1 heating failed (475) | 308 | cut |
+---
+> | size_3h_3z | 300 C ramp | base | none: the run finishes short | 964 | ran to the end |
+534,535c546,549
+< | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 1938 | true at trip 1244 | max true 1244 | probes 0 |
+< | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 1938 | true at trip 1244 | max true 1244 | probes 0 |
+---
+> | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 2839 | true at trip 1290 | max true 1290 | probes 1 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2366: g1quick: with the kiln's own QUICK gains the noisy-frozen thermocouple is stopped by the pinned guard no later than the measured delay + 5 percent with a true field at most the measured value + 10 C (300 C rows: pinned at the G1QUICK-M4 below-rail probe values; 1150 C rows: the open weakness, unchanged)
+> | bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 2839 | true at trip 1290 | max true 1290 | probes 1 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2366: g1quick: with the kiln's own QUICK gains the noisy-frozen thermocouple is stopped by the pinned guard no later than the measured delay + 5 percent with a true field at most the measured value + 10 C (300 C rows: pinned at the G1QUICK-M4 below-rail probe values; 1150 C rows: the open weakness, unchanged)
+540,543c554,561
+< | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G1 heating failed z0 | 1003 | true at trip 429 | max true 429 | probes 0 |
+< | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 1003 | true at trip 429 | max true 429 | probes 0 |
+< | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 868 | true at trip 1202 | max true 1202 | probes 0 |
+< | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 868 | true at trip 1202 | max true 1202 | probes 0 |
+---
+> | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G1 heating failed z0 | 1904 | true at trip 539 | max true 539 | probes 2 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2370: g1quick: the protection-tube plant with its own FULL gains equals its nominal-gains row (3 percent + 20 s, +15 C): not affected when the autotune stores a FULL result (QUICK results are affected, see the header)
+> | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 1904 | true at trip 539 | max true 539 | probes 2 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2370: g1quick: the protection-tube plant with its own FULL gains equals its nominal-gains row (3 percent + 20 s, +15 C): not affected when the autotune stores a FULL result (QUICK results are affected, see the header)
+> | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 1769 | true at trip 1255 | max true 1255 | probes 1 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2370: g1quick: the protection-tube plant with its own FULL gains equals its nominal-gains row (3 percent + 20 s, +15 C): not affected when the autotune stores a FULL result (QUICK results are affected, see the header)
+> | tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 1769 | true at trip 1255 | max true 1255 | probes 1 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2370: g1quick: the protection-tube plant with its own FULL gains equals its nominal-gains row (3 percent + 20 s, +15 C): not affected when the autotune stores a FULL result (QUICK results are affected, see the header)
+553,554c571,574
+< | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 1936 | true at trip 1246 | max true 1246 | probes 0 |
+< | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 1936 | true at trip 1246 | max true 1246 | probes 0 |
+---
+> | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 2837 | true at trip 1290 | max true 1290 | probes 1 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2366: g1quick: with the kiln's own QUICK gains the noisy-frozen thermocouple is stopped by the pinned guard no later than the measured delay + 5 percent with a true field at most the measured value + 10 C (300 C rows: pinned at the G1QUICK-M4 below-rail probe values; 1150 C rows: the open weakness, unchanged)
+> | large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 2837 | true at trip 1290 | max true 1290 | probes 1 |
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:2366: g1quick: with the kiln's own QUICK gains the noisy-frozen thermocouple is stopped by the pinned guard no later than the measured delay + 5 percent with a true field at most the measured value + 10 C (300 C rows: pinned at the G1QUICK-M4 below-rail probe values; 1150 C rows: the open weakness, unchanged)
+624,625c644,646
+< tube floor pin: dead element 600 C: tripped 1, pico 0, delay 575 s (want 573), false trips 0
+< tube floor pin: K4 open 600 C: tripped 1, pico 0, delay 557 s (want 557), false trips 0
+---
+> tube floor pin: dead element 600 C: tripped 1, pico 0, delay 903 s (want 573), false trips 0
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:3847: dead element 600 C
+> tube floor pin: K4 open 600 C: tripped 1, pico 0, delay 562 s (want 557), false trips 0
+627c648,649
+< tube floor pin: dead element 1200 C hold: tripped 1, pico 0, delay 632 s (want 631), false trips 0
+---
+> tube floor pin: dead element 1200 C hold: tripped 1, pico 0, delay 897 s (want 631), false trips 0
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:3847: dead element 1200 C hold
+629,630c651,654
+< tube floor pin: bare placeholder PID: dead element 600 C (300 s window, no tube floor): delay 311 s (want 310)
+< tube floor pin: bare placeholder PID: dead element 1200 C hold (300 s window, no tube floor): delay 315 s (want 314)
+---
+> tube floor pin: bare placeholder PID: dead element 600 C (300 s window, no tube floor): delay 612 s (want 310)
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:3867: bare placeholder PID: dead element 600 C (300 s window, no tube floor)
+> tube floor pin: bare placeholder PID: dead element 1200 C hold (300 s window, no tube floor): delay 616 s (want 314)
+>   FAIL C:\wt\g1qm2_9w7w7g\firmware\KilnFW\App\test\sim_tube_study.c:3867: bare placeholder PID: dead element 1200 C hold (300 s window, no tube floor)
+632c656
+< ## g12study: CT shadow detector, false fires over every firing of this run (266 firings, 9004621 zone-seconds of usable on-time)
+---
+> ## g12study: CT shadow detector, false fires over every firing of this run (266 firings, 9083607 zone-seconds of usable on-time)
+726c750
+< done (380 harness checks, 0 failed)
+---
+> done (380 harness checks, 24 failed)
+730,731c754,757
+< Built: 5/5 executables
+< all 5 host test executables built and passed (tier full)
+---
+> Built: 4/4 executables
+> RUN FAILURES (2):
+>   sim_realexec
+>   sim_tube_study

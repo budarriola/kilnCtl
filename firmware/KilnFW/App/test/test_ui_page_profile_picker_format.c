@@ -98,4 +98,28 @@ void run_test_ui_page_profile_picker_format(void)
         TEST_CHECK(ui_page_profile_picker_format_clamp_page(3, 0, 4) == 0,
                    "id_count == 0 clamps to page 0, not an underflowed page count");
     }
+
+    TEST_SECTION("ui_page_profile_picker_format_net_name: AUDIT5 LOW-4 glyphs the font lacks");
+    {
+        char buf[40];
+        size_t r = ui_page_profile_picker_format_net_name("Home WiFi", buf, sizeof(buf));
+        TEST_CHECK(r == 0 && strcmp(buf, "Home WiFi") == 0, "plain ASCII name is shown unchanged");
+
+        r = ui_page_profile_picker_format_net_name("Caf\xC3\xA9 5G", buf, sizeof(buf));
+        TEST_CHECK(r == 1 && strncmp(buf, "Caf? 5G #", 9) == 0, "one multi-byte letter becomes one '?', rest kept");
+
+        char a[40], b[40];
+        ui_page_profile_picker_format_net_name("\xE4\xB8\xAD\xE6\x96\x87", a, sizeof(a));
+        ui_page_profile_picker_format_net_name("\xD0\xA0\xD1\x83\xD1\x81", b, sizeof(b));
+        TEST_CHECK(strncmp(a, "?? #", 4) == 0 && strncmp(b, "??? #", 5) == 0, "all-non-Latin names show '?' per character");
+        TEST_CHECK(strcmp(a, b) != 0, "two all-non-Latin networks stay tellable apart by the code");
+
+        char longname[40];
+        ui_page_profile_picker_format_net_name("\xE4\xB8\xAD" "abcdefghijklmnopqrstuvwxyz01234", longname, sizeof(longname));
+        TEST_CHECK(strlen(longname) <= 39, "32-character name plus code fits 40 bytes");
+        char tiny[4];
+        ui_page_profile_picker_format_net_name("\xE4\xB8\xAD" "abcdef", tiny, sizeof(tiny));
+        TEST_CHECK(strlen(tiny) <= 3, "small buffer truncates, never overflows");
+        TEST_CHECK(ui_page_profile_picker_format_net_name(NULL, buf, sizeof(buf)) == 0 && buf[0] == 0, "NULL name is empty");
+    }
 }

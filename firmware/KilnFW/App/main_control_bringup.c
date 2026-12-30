@@ -12,10 +12,12 @@
  * main_internal.h for the shared context struct and main.c for app_main()
  * itself, which calls main_control_bringup() after main_boot_early(). */
 
+#include "esp_attr.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
+#include "cooling_service.h" /* COOLING: the per-minute cooling estimate */
 #include "danger_mode.h"
 #include "firing_trace_glue.h" /* FD-02 */
 #include "heat_enable.h"
@@ -24,6 +26,7 @@
                               * 2026-09-15.md Defect 2 */
 #include "kiln_cfg_swap.h" /* kiln_cfg_swap_is_pending() -- kiln_cfg_store_autosave_from_live()'s
                              * swap-pending seam, review_autosave_rework_5bc9afb5_2026-09-15.md MEDIUM */
+#include "backup_restore_state.h" /* backup_import_restore_in_flight(): refresh-service hold (KCFG-STALE) */
 #include "kiln_io_owner.h"
 #include "pico_auto_update_boot.h" /* docs/PICO_AUTO_UPDATE.md G3 -- the boot-time
                                       * safety-processor firmware check started below */
@@ -31,7 +34,12 @@
 #include "autotune_engine.h"
 #include "relay_cycles.h"
 #include "safety_ceiling_sync.h"
+#include "ota_http.h" /* ota_http_live_hottest_for_ceiling() */
 #include "safety_link.h"
+#include "safety_cfg_store.h" /* onezone1a: safety_cfg_store_get_tc_placement() */
+#include "zones_config_json.h" /* INFO-9: J7 peer provider */
+#include <string.h>
+#include "thermo_channel_read.h" /* A2: J7 virtual thermocouple channel provider */
 #include "uart_bridge.h"
 
 #include "main_internal.h"
@@ -42,6 +50,35 @@
  * it rather than widening the hook type for one caller's return value,
  * which nothing downstream of the enforcement call site would ever look at
  * anyway (it is an unconditional "make it so", not a query). */
+/* A2: the safety link as the source of the virtual J7 thermocouple channel. */
+static EXT_RAM_BSS_ATTR SafetyLinkClass *s_j7_link;
+
+static bool j7_provider_from_safety_link(thermo_j7_sample_t *out);
+static bool j7_peer_ok_from_safety_link(void)
+{
+    thermo_j7_sample_t s;
+    memset(&s, 0, sizeof(s));
+    if (!j7_provider_from_safety_link(&s)) {
+        return false;
+    }
+    return s.peer_known && s.peer_version_compatible && s.peer_protocol >= THERMO_J7_MIN_PEER_PROTOCOL;
+}
+
+static bool j7_provider_from_safety_link(thermo_j7_sample_t *out)
+{
+    if (!(s_j7_link &&
+          safety_link_get_j7_sample(s_j7_link, &out->link_up, &out->peer_known, &out->peer_protocol, &out->peer_version_compatible, &out->flags,
+                                    &out->tc_temp_c, &out->age_ms) == ESP_OK)) {
+        return false;
+    }
+    /* onezone1a: the witness facts (unknown stays false = J7 not usable as a second opinion) */
+    if (safety_link_get_j7_borrowed(s_j7_link, &out->borrowed_known, &out->borrowed) != ESP_OK) {
+        out->borrowed_known = false;
+    }
+    safety_cfg_store_get_tc_placement(&out->placement_known, &out->placement_chamber);
+    return true;
+}
+
 static void main_control_bringup_all_relays_off_void(void)
 {
     esp_err_t err = kiln_io_owner_command_all_relays_off();
@@ -186,10 +223,13 @@ void main_control_bringup(main_boot_ctx_t *ctx)
      * captured Pico record -- see safety_ceiling_sync.h's doc comment on
      * this seam. */
     safety_ceiling_sync_set_expected_pico_fields_source(kiln_cfg_store_capture_expected_pico_fields);
+    /* Owner 2026-12-26: a max temperature saved below the live reading is refused as a bad value. */
+    safety_ceiling_sync_set_live_reading_source(ota_http_live_hottest_for_ceiling);
 
     /* review_autosave_rework_5bc9afb5_2026-09-15.md MEDIUM: see kiln_cfg_
      * store_set_swap_pending_source()'s doc comment (kiln_cfg_store.h). */
     kiln_cfg_store_set_swap_pending_source(kiln_cfg_swap_is_pending);
+    kiln_cfg_store_set_restore_in_flight_source(backup_import_restore_in_flight);
 
     /* docs/KILN_PROFILES_PLAN.md item 5. kiln_cfg_swap.c holds the safety
      * link as a module pointer handed to it once at bring-up -- the same
@@ -342,6 +382,9 @@ void main_control_bringup(main_boot_ctx_t *ctx)
         startup_fault_note(STARTUP_FAULT_RELAY_CYCLES);
     }
 
+    // RELAYREC: relay wear is fetched from the recorder in kiln_io.c (one counter per relay, written under the io lock).
+    relay_cycles_set_edge_source(kiln_io_relay_edges(&ctx->kio));
+
     main_heap_stage("safety+io_owner");
 
     // --- Profile executor (TODO.md section 6) -------------------------------
@@ -362,6 +405,7 @@ void main_control_bringup(main_boot_ctx_t *ctx)
     ctx->exec_err = ESP_ERR_INVALID_STATE;
     if (!ctx->recovery_mode) {
         firing_trace_glue_init(); /* FD-02: restore the durable firing-trace index before any firing can start */
+        profile_executor_set_tick_hook(cooling_service_due, cooling_service_feed);
         ctx->exec_err = profile_executor_start(ctx->io_ready ? &ctx->kio : NULL,
                                                 ctx->thermo_bus.initialized ? &ctx->thermo_bus : NULL,
                                                 safety_err == ESP_OK ? ctx->safety : NULL);
@@ -389,6 +433,9 @@ void main_control_bringup(main_boot_ctx_t *ctx)
     // wiring convention as everything else here; a board with no io/thermo_bus
     // this boot still gets the frame, just with zone_count=0/relay_now_mask=0.
     if (safety_err == ESP_OK) {
+        s_j7_link = ctx->safety;
+        thermo_channels_set_j7_provider(j7_provider_from_safety_link);
+        zones_config_json_set_j7_peer_provider(j7_peer_ok_from_safety_link);
         safety_link_set_context_sources(ctx->safety, ctx->io_ready ? &ctx->kio : NULL,
                                         ctx->thermo_bus.initialized ? &ctx->thermo_bus : NULL);
     }

@@ -45,14 +45,7 @@
  * adaptive_tune.c's top comment for the full reasoning. Narrow header
  * (esp_err.h only), not the hand-declaration this used to carry. */
 
-// True iff the calling task IS bx_flash_worker already -- see
-// adaptive_tune.c's adaptive_tune_clear_ki_baseline() for why this matters:
-// autotune_engine_accept() can reach that function while already running on
-// this worker (UART bridge accept path), and dispatching a second job onto
-// a busy, non-recursive-mutex-guarded, depth-1-queue worker from inside the
-// first one deadlocks the board permanently. Declared by hand for the same
-// reason the function above is.
-bool uart_bridge_ext_is_on_flash_worker(void);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 extern const char *ADAPTIVE_TUNE_TAG;
 
@@ -219,15 +212,24 @@ extern const char *ADAPTIVE_TUNE_TAG;
 // their own reference point was the live, already-adapted model_k_dc, which
 // they themselves had just moved. Literally ZONE_AUTOTUNE_K_DC_MAX
 // (zones_config_accessors.h), not a second, independently-chosen number --
-// see that constant's own comment for the physical derivation (this
-// system's own existing answer to "what temperature rise could this kiln
-// ever physically/safely report", ZONE_MAX_TEMP_C_MAX) so the two constants
-// can never silently drift apart.
+// see that constant's own comment: K is an extrapolated rise, not a reachable temperature, so this is a garbage filter (equal to
+// ZONE_MODEL_K_MAX), not a physical ceiling. Same constant, so the two can never silently drift apart.
 #define ADAPTIVE_TUNE_K_DC_ABS_MAX ZONE_AUTOTUNE_K_DC_MAX
 
 #define ADAPTIVE_TUNE_MIN_MATERIAL_MOVE_FRAC 0.005f
 
 #define ADAPTIVE_TUNE_MAX_EXCLUDED_FRACTION 0.05f
+
+// ELEMENT_AGING_PLAN C6 guards, on k_dc_ratio = live learned K_dc / autotune_baseline_k_dc.
+//   ratio < FREEZE: the learner stops writing (a model this far under the last full autotune is
+//                   describing failing elements, not a plant to keep tracking down).
+//   ratio < WEAK:   status alert "elements weak" (not a trip, not a write block by itself).
+// A run whose executor stretch_total_s exceeds STRETCH_EXCLUDE_FRAC of its planned time is not
+// training data: stretched heating distorts the duty/rise pairs the fit assumes.
+#define ADAPTIVE_TUNE_K_RATIO_FREEZE 0.6f
+#define ADAPTIVE_TUNE_K_RATIO_WEAK 0.7f
+#define ADAPTIVE_TUNE_STRETCH_EXCLUDE_FRAC 0.10f
+
 
 // ADAPTIVE_FUZZY_EVALUATION.md sec 3: how much a refined K_dc may move
 // (percent, either direction) from the prior accepted value and still count
@@ -256,6 +258,10 @@ NVS_KEY_LEN_CHECK(ADAPTIVE_TUNE_NVS_NAMESPACE);
 #define ADAPTIVE_TUNE_NVS_KEY_ENMASK_MIGRATED "en_migrated"
 NVS_KEY_LEN_CHECK(ADAPTIVE_TUNE_NVS_KEY_ENMASK);
 NVS_KEY_LEN_CHECK(ADAPTIVE_TUNE_NVS_KEY_ENMASK_MIGRATED);
+// One-shot C6 migration marker (adap_tune namespace, kiln_nvs): set once adaptive tune has been
+// switched ON for every zone that already had an accepted STEP model. Never read again after.
+#define ADAPTIVE_TUNE_NVS_KEY_C6_MIGRATED "c6_en_mig"
+NVS_KEY_LEN_CHECK(ADAPTIVE_TUNE_NVS_KEY_C6_MIGRATED);
 
 // P1/K6: the Ki-diagnosis baseline (adaptive_tune_zone_t.ki_baseline/
 // ki_baseline_valid) persisted alongside en_mask above -- see adaptive_
@@ -577,9 +583,10 @@ typedef struct {
     bool     revert_available;
     float    revert_kp, revert_ki, revert_kd;
     float    revert_k_dc, revert_tau_s, revert_dead_time_s;
+    uint8_t  revert_model_source; // C1: provenance of the restored model (ZONE_MODEL_SOURCE_*)
     // Fix-review F2: the values THIS adaptive commit left live. adaptive_tune_revert() refuses (and
     // clears revert_available) unless the live gains and model still equal these, so ANY other
-    // writer (Accept, PID POST, UART, iter_tune restore, backup import, kiln_cfg apply) that
+    // writer (Accept, PID POST, UART, backup import, kiln_cfg apply) that
     // changed the zone since invalidates the snapshot without each writer needing a hook.
     float    revert_expect_kp, revert_expect_ki, revert_expect_kd;
     float    revert_expect_k_dc, revert_expect_tau_s, revert_expect_dead_time_s;

@@ -23,6 +23,7 @@
                               * hands the ~10-15s measurement+commit off to http_async_job_try_start()
                               * instead of blocking httpd_worker inline. */
 #include "http_form.h"
+#include "unit_pref.h" /* WEBUNIT */
 #include "kiln_cfg_store.h" /* kiln_cfg_store_autosave_from_live() -- 2026-09-15 review HIGH 3,
                               * commissioning_post_handler()'s own comment below */
 #include "kiln_package.h" /* kiln_pkg_safety_t -- safety_cfg_http_apply_package_and_confirm(), item 5 */
@@ -37,6 +38,7 @@
 #include "system_mode_gate_http.h"
 #include "safety_cfg_writer_guard.h" /* single-flight vs every other Pico safety-config writer */
 #include "safety_trip_words.h" /* safety_fault_source_short_name() -- 2026-09-24 fault-edge instrumentation */
+#include "ct_gain_write.h"
 #include "safety_cfg_write.h" /* safety_cfg_post_pair_t + the stage/commit/confirm-by-
                                * read-back primitive. It moved to drivers/safety/ on
                                * 2026-09-16: writing a safety parameter over the safety
@@ -790,6 +792,20 @@ static bool commissioning_pair_range_problem(const safety_cfg_post_pair_t *pairs
     return false;
 }
 
+/* Owner decision 2026-11-19: tc_source (0x0101), borrowed_zone_index (0x0102) and tc_placement_mode (0x0103) are
+ * DEPRECATED. The Pico ignores them (own J7 plus every zone are always over-temp inputs) but its commissioning gate
+ * still needs their fields_set bits, so they stay writable -- as the fixed value 0 only. Any caller value (an old page,
+ * an old script, a backup-era client) is overwritten with "0" here, the single place every commissioning write passes. */
+static void commissioning_force_deprecated_tc_pairs(safety_cfg_post_pair_t *pairs, int n)
+{
+    for (int i = 0; i < n; i++) {
+        if (pairs[i].param_id >= 0x0101 && pairs[i].param_id <= 0x0103) {
+            pairs[i].value_text[0] = '0';
+            pairs[i].value_text[1] = '\0';
+        }
+    }
+}
+
 static esp_err_t commissioning_post_locked(httpd_req_t *req);
 static esp_err_t commissioning_post_handler(httpd_req_t *req)
 {
@@ -828,12 +844,25 @@ static esp_err_t commissioning_post_locked(httpd_req_t *req)
      * endpoint claiming success for a no-op is exactly the wrong failure
      * direction for the subsystem that stops a runaway.
      *
-     * `commit` alone is legitimate (a bare commit of already-staged values),
-     * so only refuse when there is neither a pair nor a commit. */
+     * `commit` alone is refused further down (apply_pairs: M1, LINKSIL review: a commit sends
+     * its values with it; a bare commit answers an error and keeps what is staged). Here only
+     * the case of neither a pair nor a commit is a 400. */
     if (n == 0 && !commit) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                             "no recognised id/value pairs in body -- expected id=<decimal>&value=<v>");
         return ESP_OK;
+    }
+
+    commissioning_force_deprecated_tc_pairs(pairs, n);
+
+    {
+        char topo_msg[260];
+        int n2 = safety_cfg_write_pair_ct_topology(pairs, n, SAFETY_CFG_POST_MAX_PAIRS, topo_msg, sizeof(topo_msg));
+        if (n2 < 0) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, topo_msg);
+            return ESP_OK;
+        }
+        n = n2;
     }
 
     /* Entry-range refusal, before anything is staged to the Pico: a bad pair
@@ -846,7 +875,24 @@ static esp_err_t commissioning_post_locked(httpd_req_t *req)
 
     char reason[160];
     safety_ceiling_refusal_class_t refusal_class = SAFETY_CEILING_REFUSAL_NONE;
-    bool ok = safety_cfg_write_apply_pairs(s_link, pairs, n, commit, reason, sizeof(reason), &refusal_class);
+    /* Owner 2026-12-26 (HOTSAVE L5): the same value rule as the zones save -- a direct write of abs_max_temp_c below what
+     * the kiln reads now would trip S1 the moment it lands. Refuse that value only, nothing staged. */
+    bool ok = false;
+    bool value_refused = false;
+    reason[0] = '\0';
+    for (int i = 0; i < n && !value_refused; i++) {
+        if (pairs[i].param_id == SAFETY_PARAM_ID_ABS_MAX_TEMP_C) {
+            char *vend = NULL;
+            const float v = strtof(pairs[i].value_text, &vend);
+            if (vend != pairs[i].value_text && isfinite(v) &&
+                !safety_ceiling_sync_check_target_vs_live(s_link, v, reason, sizeof(reason))) {
+                value_refused = true;
+            }
+        }
+    }
+    if (!value_refused) {
+        ok = safety_cfg_write_apply_pairs(s_link, pairs, n, commit, reason, sizeof(reason), &refusal_class);
+    }
     /* 2026-09-15 review (HIGH 2): record an ARMED refusal so the standing-
      * divergence warning (safety_ceiling_sync.c) can name the actual reason
      * a broadened-field mismatch cannot currently be corrected, instead of
@@ -956,36 +1002,10 @@ static esp_err_t commissioning_post_locked(httpd_req_t *req)
             }
         }
 
-        /* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md,
-         * MEDIUM 3 / HIGH 3 race): a committed-and-CONFIRMED (safety_cfg_write_apply_pairs()
-         * above already ran confirm_commit_landed()'s readback) Pico safety
-         * param write never touched the active kiln-config slot's captured
-         * Pico half, so the slot went stale relative to a legitimate live
-         * change -- the standing divergence check (safety_ceiling_sync.c)
-         * would then compare the slot's now-stale "expected" value against
-         * the Pico's new (correct) live value and report a divergence for a
-         * perfectly ordinary commissioning write.
-         *
-         * The original fix called kiln_cfg_store_autosave_from_live() here,
-         * discarding its result with (void) -- and that call is racy: a
-         * safety_poll_task tick landing in the gap between safety_cfg_write_apply_pairs()'s
-         * own confirm-by-readback and this line can latch the SAME
-         * divergence this write is meant to clear, which made the ordinary
-         * (divergence-gated) autosave path skip the very recapture that
-         * would resolve it, silently, with the discarded return value
-         * hiding the skip entirely. kiln_cfg_store_recapture_pico_half_
-         * confirmed() is the fix: it is for exactly this caller -- one that
-         * has JUST confirmed its own push -- and does not gate on the
-         * divergence latch at all, so the race window above cannot suppress
-         * it. Checked and logged, never discarded: the Pico write itself
-         * already landed and confirmed, so a failed recapture here must not
-         * fail this HTTP response, but it must not go unnoticed either. */
-        char autosave_reason[128];
-        if (!kiln_cfg_store_recapture_pico_half_confirmed(autosave_reason, sizeof(autosave_reason))) {
-            ESP_LOGW(TAG,
-                     "commissioning_post_handler: Pico-half recapture after confirmed push failed: %s",
-                     autosave_reason);
-        }
+        /* KCFG-STALE: no whole-table slot recapture here. safety_cfg_write_apply_pairs() records exactly the
+         * committed ids (plus Pico-derived dependents) for a SELECTIVE, divergence-gate-bypassing refresh once
+         * the commit is confirmed and persisted; a whole-table recapture would absorb unrelated divergences
+         * (including abs_max) and race the flash worker on the slot. */
     }
 
     char resp[256];
@@ -1185,17 +1205,9 @@ static esp_err_t ct_cal_post_locked(httpd_req_t *req)
         return ESP_OK;
     }
 
-    static const uint16_t K_CT_IDS[SAFETY_CT_CAL_CHANNELS] = { 0x0308, 0x0309, 0x030A };
-    static const uint16_t ZERO_COUNTS_IDS[SAFETY_CT_CAL_CHANNELS] = { 0x0302, 0x0303, 0x0304 };
-
-    safety_cfg_post_pair_t pairs[2];
-    pairs[0].param_id = K_CT_IDS[ch];
-    snprintf(pairs[0].value_text, sizeof(pairs[0].value_text), "%.9g", (double)k_ct_v_per_a);
-    pairs[1].param_id = ZERO_COUNTS_IDS[ch];
-    snprintf(pairs[1].value_text, sizeof(pairs[1].value_text), "%u", (unsigned)zero_counts);
-
+    /* Shared with the guided cal: k_ct + zero_counts AND the rescaled i_normal_a in one stage/commit transaction. */
     char reason[160];
-    bool ok = safety_cfg_write_apply_pairs(s_link, pairs, 2, commit, reason, sizeof(reason), NULL);
+    bool ok = ct_gain_write_apply(s_link, (uint8_t)ch, k_ct_v_per_a, zero_counts, commit, 0.0f, reason, sizeof(reason));
 
     bool persisted = false;
     esp_err_t nvs_err = ESP_OK;
@@ -2209,7 +2221,14 @@ static s8_rate_guard_estimate_reason_t rate_guard_gather_and_estimate(float *out
          * estimate.c's isfinite() check on the summed total). */
         float coupling_row[MAX31856_CHANNEL_COUNT] = {0};
         float coupling_sum = 0.0f;
-        if (zones_config_get_coupling(i, coupling_row)) {
+        /* C1 (docs/AUTOTUNE_ALL_ZONES.md sec 5): the coupling row is added ONLY on top of an
+         * isolated single-zone fit. An effective (adaptive/all-zones) model's k_dc already carries
+         * the neighbours' contribution, so adding the row would count it twice; unknown provenance
+         * is not guessed at (no row). */
+        uint8_t model_source = ZONE_MODEL_SOURCE_NONE;
+        const bool add_coupling_row =
+            zones_config_get_model_source(i, &model_source) && model_source == ZONE_MODEL_SOURCE_ISOLATED;
+        if (add_coupling_row && zones_config_get_coupling(i, coupling_row)) {
             for (uint8_t j = 0; j < thermo_count && j < MAX31856_CHANNEL_COUNT; j++) {
                 if (j == i) {
                     continue;
@@ -2277,8 +2296,8 @@ static bool rate_guard_auto_compute(float *out_candidate, float *out_current, bo
     *out_reason = reason;
     if (reason != S8_RATE_GUARD_ESTIMATE_OK && reason != S8_RATE_GUARD_ESTIMATE_OK_CLAMPED_FLOOR &&
         reason != S8_RATE_GUARD_ESTIMATE_OK_CLAMPED_CEILING) {
-        snprintf(err_out, err_cap, "no zone has a usable identification yet (run autotune on at "
-                                    "least one zone first)");
+        snprintf(err_out, err_cap, "no zone has a usable identification yet (run the "
+                                    "all-zones autotune first)");
         return false;
     }
     if (!rate_guard_current_value(out_current, out_current_is_set)) {
@@ -2387,8 +2406,12 @@ static esp_err_t rate_guard_auto_post_locked(httpd_req_t *req)
         len = snprintf(resp, sizeof(resp),
                         "{\"ok\":true,\"applied\":false,\"candidate_c_per_min\":%.6g,"
                         "\"current_c_per_min\":%.6g,\"reason\":\"this would LOOSEN the guard from "
-                        "%.6g to %.6g C/min -- POST again with confirm=1 to apply it anyway\"}",
-                        (double)candidate, (double)current, (double)current, (double)candidate);
+                        "%.6g to %.6g %s/min -- POST again with confirm=1 to apply it anyway\"}",
+                        (double)candidate, (double)current,
+                        /* WEBUNIT: the sentence follows the user's unit; the two named fields stay C */
+                        (double)unit_pref_convert(current, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                        (double)unit_pref_convert(candidate, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                        unit_pref_suffix(unit_pref_get()));
         httpd_resp_set_type(req, "application/json");
         return httpd_resp_send(req, resp, len > 0 && (size_t)len < sizeof(resp) ? (size_t)len : strlen(resp));
     }

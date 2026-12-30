@@ -28,6 +28,7 @@
 // map and the symbol-widening audit this move required.
 #include "uart_bridge.h"
 #include "uart_bridge_ext_internal.h"
+#include "../common/unit_text.h"
 
 #include "bx_worker_reentrancy.h"
 
@@ -128,7 +129,7 @@ const char *UART_BRIDGE_EXT_TAG = "uart_bridge_ext";
  *     matching the accept path below.
  *   - control_task:  zones_config_set_pid() and zones_config_set_model(),
  *     both of which end in zones_http.c's nvs_save().
- *   - autotune_task: autotune_engine_accept() -- which, since it now also
+ *   - autotune_task: the former one-zone accept -- which, since it now also
  *     calls adaptive_tune_clear_ki_baseline(), is itself a RE-ENTRANT caller
  *     of this same executor once its job is already running on bx_worker_
  *     task; see bx_run_on_internal_stack()'s own comment below for the
@@ -211,7 +212,7 @@ BaseType_t uart_bridge_ext_retry_task_create_pinned(TaskFunction_t task_fn, cons
  * Deliberately whole-message granularity, not per-flash-call: NVS reads trip
  * the same assert as NVS writes, the reachable call sites are numerous
  * (profiles_http_*, zones_config_set_*, profile_executor_*, run_state_*,
- * autotune_engine_accept) and the set will grow. Wrapping individual calls
+ * the former one-zone accept) and the set will grow. Wrapping individual calls
  * means re-auditing on every future edit; wrapping the switch body does not.
  *
  * Serialized by a mutex, so the queue only ever holds one job and a single
@@ -359,6 +360,12 @@ static bx_job_fn         s_bx_post_owner_fn;
 static bx_job_fn         s_bx_trace_fn;
 static bx_job_fn         s_bx_trace_owner_fn;
 
+/* FWSLOT-H1 (2026-12-18): the zones witness/tc_suspect flush's own posted slot (zones_config_store.c). The first slot is owned by
+ * safety_link_poll's Pico-half recapture job (the KCFG-STALE selective refresh), so the witness flush posting there made whichever
+ * posted first lock the other out until reboot. Same semantics and tripwire as the trace slot; independent state. */
+static bx_job_fn         s_bx_witness_fn;
+static bx_job_fn         s_bx_witness_owner_fn;
+
 /* Claims the posted job, if any, and clears the slot. s_bx_post_lock is
  * held ONLY across the pointer swap, never across the job itself -- this
  * repo's standing "never hold a lock across a producer or blocking call"
@@ -390,6 +397,21 @@ static bx_job_fn bx_take_trace_job(void)
     }
     bx_job_fn fn = s_bx_trace_fn;
     s_bx_trace_fn = NULL;
+    xSemaphoreGive(s_bx_post_lock);
+    return fn;
+}
+
+/* Same as bx_take_posted_job() for the witness-flush slot. */
+static bx_job_fn bx_take_witness_job(void)
+{
+    if (!s_bx_post_lock) {
+        return NULL;
+    }
+    if (xSemaphoreTake(s_bx_post_lock, portMAX_DELAY) != pdTRUE) {
+        return NULL;
+    }
+    bx_job_fn fn = s_bx_witness_fn;
+    s_bx_witness_fn = NULL;
     xSemaphoreGive(s_bx_post_lock);
     return fn;
 }
@@ -428,6 +450,10 @@ static void bx_worker_iteration(void)
         bx_job_fn trace = bx_take_trace_job();
         if (trace) {
             trace(NULL);
+        }
+        bx_job_fn witness = bx_take_witness_job();
+        if (witness) {
+            witness(NULL);
         }
         xSemaphoreGiveRecursive(s_bx_lock);
     }
@@ -618,7 +644,7 @@ esp_err_t uart_bridge_ext_start_flash_worker(void)
  * call, so the storage stays live.
  *
  * RE-ENTRANCY -- a job already running ON the worker (e.g. autotune_handle_
- * message() -> AUTOTUNE_CMD_ACCEPT -> autotune_engine_accept() ->
+ * message() -> AUTOTUNE_CMD_ACCEPT -> the former one-zone accept ->
  * adaptive_tune_clear_ki_baseline()) can legitimately need to dispatch
  * ANOTHER flash-safe call. Going through the normal path here would deadlock
  * permanently: s_bx_lock is already held by the ORIGINAL caller (e.g.
@@ -835,10 +861,40 @@ esp_err_t uart_bridge_ext_post_trace_on_flash_worker(void (*fn)(void *arg))
     if (s_bx_trace_fn) {
         err = ESP_ERR_INVALID_STATE; /* previous trace post not yet picked up */
     } else if (s_bx_trace_owner_fn && s_bx_trace_owner_fn != fn) {
+        ESP_LOGE(UART_BRIDGE_EXT_TAG, "trace slot has exactly one poster (%p); a SECOND poster (%p) was refused",
+                 (void *)s_bx_trace_owner_fn, (void *)fn);
         err = ESP_ERR_NOT_SUPPORTED; /* trace slot has exactly one poster */
     } else {
         s_bx_trace_owner_fn = fn;
         s_bx_trace_fn = fn;
+        err = ESP_OK;
+    }
+    xSemaphoreGive(s_bx_post_lock);
+    return err;
+}
+
+/* FWSLOT-H1: non-blocking post into the zones witness flush's own slot. Same return codes as the first slot. */
+esp_err_t uart_bridge_ext_post_witness_on_flash_worker(void (*fn)(void *arg))
+{
+    if (!fn) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_bx_post_lock || !s_bx_started) {
+        return ESP_FAIL;
+    }
+    if (xSemaphoreTake(s_bx_post_lock, 0) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t err;
+    if (s_bx_witness_fn) {
+        err = ESP_ERR_INVALID_STATE;
+    } else if (s_bx_witness_owner_fn && s_bx_witness_owner_fn != fn) {
+        ESP_LOGE(UART_BRIDGE_EXT_TAG, "witness slot has exactly one poster (%p); a SECOND poster (%p) was refused",
+                 (void *)s_bx_witness_owner_fn, (void *)fn);
+        err = ESP_ERR_NOT_SUPPORTED; /* witness slot has exactly one poster */
+    } else {
+        s_bx_witness_owner_fn = fn;
+        s_bx_witness_fn = fn;
         err = ESP_OK;
     }
     xSemaphoreGive(s_bx_post_lock);
@@ -865,7 +921,7 @@ esp_err_t uart_bridge_ext_run_on_flash_worker_timeout(void (*fn)(void *arg), voi
  * time. bx_run_on_internal_stack() above now protects every caller of this
  * file's own dispatcher regardless (see its "RE-ENTRANCY" comment), but a
  * caller that KNOWS it can be reached from an already-on-worker context --
- * adaptive_tune_clear_ki_baseline(), reached from autotune_engine_accept()
+ * adaptive_tune_clear_ki_baseline(), reached from the former one-zone accept
  * when that itself runs as part of AUTOTUNE_CMD_ACCEPT on this worker -- is
  * better off skipping the dispatch machinery entirely and just doing the
  * work: cheaper, and it keeps the "one job in flight at a time" invariant
@@ -943,11 +999,13 @@ size_t uart_bridge_ext_put_lstring(uint8_t *out, size_t cap, size_t o, const cha
     if (len > 255) {
         len = 255;
     }
-    out[o++] = (uint8_t)len;
+    size_t len_at = o++;
     if (len > 0) {
         memcpy(&out[o], text, len);
+        len = unit_text_strip_markers((char *)&out[o], len); /* the link carries plain Celsius text */
         o += len;
     }
+    out[len_at] = (uint8_t)len;
     return o;
 }
 

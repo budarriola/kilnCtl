@@ -162,6 +162,10 @@ hal_status_t hal_sysinfo_temp_init(void);
 hal_status_t hal_sysinfo_temp_read_celsius(float *out_c);
 hal_status_t hal_sysinfo_temp_deinit(void);
 
+/* Current CPU clock in MHz as the running chip reports it (ESP: esp_rom_get_cpu_ticks_per_us()),
+ * so a config that silently stayed at 160 is visible on the device. */
+uint32_t hal_sysinfo_cpu_mhz(void);
+
 /* esp_random()-shaped: hardware RNG, safety_link.c's boot-id source among
  * others. No seeding call -- esp_random() takes none and needs none
  * (SAR ADC/RF noise backed, per esp_random.h). */

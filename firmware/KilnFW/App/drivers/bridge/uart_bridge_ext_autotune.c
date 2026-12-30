@@ -15,7 +15,6 @@
 #include "freertos/task.h"
 
 #include "autotune_engine.h"
-#include "readiness_gate.h"
 #include "uart_task_ids.h"
 
 /* ==========================================================================
@@ -98,7 +97,7 @@ static size_t autotune_build_status(uint8_t *out)
      * fopdt_model_t::extrapolation_converged/::tau_consistent_with_gain
      * distinctly, not collapsed into the settled bit, so a PC-side caller
      * can tell an operator WHICH of the three ack_unsettled-gated
-     * conditions (autotune_engine_accept()'s own comment) is unmet, not
+     * conditions (the former one-zone accept's own comment) is unmet, not
      * just that one is. UART_PROTOCOL_VERSION bumped again (9->10) --
      * this is a second layout change to the same frame. */
     if (o < BRIDGE_REPLY_MAX) {
@@ -110,8 +109,7 @@ static size_t autotune_build_status(uint8_t *out)
     return o;
 }
 
-/* Runs on the flash-safe worker: AUTOTUNE_CMD_ACCEPT writes the tuned gains
- * through to NVS via autotune_engine_accept(). */
+/* Runs on the flash-safe worker (kept from when AUTOTUNE_CMD_ACCEPT wrote to NVS; no command writes now). */
 static void autotune_handle_message(void *vargs)
 {
     bx_handler_args_t          *args = (bx_handler_args_t *)vargs;
@@ -129,64 +127,22 @@ static void autotune_handle_message(void *vargs)
                 break;
             }
             case AUTOTUNE_CMD_START: {
-                if (!uart_bridge_ext_args_ok("autotune", &msg, 16)) break;
-                uint8_t zone = msg.payload[1];
-                uint8_t method = msg.payload[2];
-                float arg_a = uart_bridge_ext_f32_le(&msg.payload[3]);   /* step_duty or setpoint_c */
-                float relay_d = uart_bridge_ext_f32_le(&msg.payload[7]);
-                float relay_h = uart_bridge_ext_f32_le(&msg.payload[11]);
-                uint8_t rule_byte = msg.payload[15];
-
-                char err_msg[READINESS_GATE_MSG_CAP] = "";
-                bool ok;
-                if (method == AUTOTUNE_METHOD_WIRE_RELAY) {
-                    autotune_rule_t rule = (rule_byte == AUTOTUNE_RULE_WIRE_ZN) ? AUTOTUNE_RULE_ZIEGLER_NICHOLS
-                                                                                : AUTOTUNE_RULE_TYREUS_LUYBEN;
-                    ok = autotune_engine_run_relay(zone, arg_a, relay_d, relay_h, rule, err_msg, sizeof(err_msg));
-                } else if (method == AUTOTUNE_METHOD_WIRE_STEP) {
-                    /* Wire protocol has no step-rule byte of its own yet -- SIMC only,
-                     * same default the HTTP path uses when no rule is given. */
-                    ok = autotune_engine_run(zone, arg_a, AUTOTUNE_RULE_SIMC, err_msg, sizeof(err_msg));
-                } else {
-                    ok = false;
-                    snprintf(err_msg, sizeof(err_msg), "method must be 0 (step) or 1 (relay)");
-                }
-                uart_bridge_ext_reply_ok_err(ctx->proto, &msg, UART_TASK_ID_AUTOTUNE, subcmd, ok, err_msg);
+                /* OLDTUNE (owner 2026-12-28): the one-zone step and relay runs this command started are gone; the all-zones run is started
+                 * from the web page only. The number stays reserved (never reused). A clear answer, not silence, so an old PC tool says why. */
+                uart_bridge_ext_reply_ok_err(ctx->proto, &msg, UART_TASK_ID_AUTOTUNE, subcmd, false,
+                                             "not supported: start the all-zones autotune from the web page");
                 break;
             }
             case AUTOTUNE_CMD_ABORT: {
-                autotune_engine_abort("aborted from UART GUI");
+                autotune_engine_abort_operator("aborted from UART GUI");
                 uart_bridge_ext_reply_ok_err(ctx->proto, &msg, UART_TASK_ID_AUTOTUNE, subcmd, true, NULL);
                 break;
             }
             case AUTOTUNE_CMD_ACCEPT: {
-                /* payload[1] is the optional ack_unsettled byte -- see
-                 * autotune_engine_accept()'s own comment (autotune_engine.h)
-                 * for what it gates. A short/absent payload (an older
-                 * PC-tools client that has never heard of this byte)
-                 * defaults to false, i.e. exactly the refuse-a-low-
-                 * confidence-fit behavior that comment documents -- an old
-                 * client cannot accidentally force-accept a fit it doesn't
-                 * know is low-confidence. */
-                /* uart_bridge_ext_args_ok() is a REJECTION helper -- it logs
-                 * a warning every time it returns false, which is wrong
-                 * here: a missing ack_unsettled byte is an ordinary,
-                 * expected, common case (every client before this field
-                 * existed, and every accept of an already-settled fit), not
-                 * a truncated/malformed frame worth logging about. Probe the
-                 * length directly instead -- see this arg's own doc comment
-                 * (autotune_engine.h) for why a short payload correctly
-                 * defaults to false. */
-                bool ack_unsettled = (msg.length >= 2) && (msg.payload[1] != 0);
-                autotune_accept_opts_t accept_opts = {.ack_unsettled = ack_unsettled, .adopt_ceiling = false};
-                autotune_accept_result_t accept_result = {0};
-                bool ok = autotune_engine_accept(&accept_opts, &accept_result);
-                uart_bridge_ext_reply_ok_err(ctx->proto, &msg, UART_TASK_ID_AUTOTUNE, subcmd, ok,
-                                             ok ? NULL
-                                                : accept_result.refused_by_mode_gate
-                                                    ? accept_result.mode_reason
-                                                    : "no completed autotune result to accept, or it never settled "
-                                                         "and needs the ack_unsettled byte set to accept anyway");
+                /* OLDTUNE-D (owner 2026-12-28): the one-zone accept is gone. An all-zones result is saved from the web page, atomically for the
+                 * whole tuned set. The number stays reserved (never reused); a clear answer so an old PC tool says why. */
+                uart_bridge_ext_reply_ok_err(ctx->proto, &msg, UART_TASK_ID_AUTOTUNE, subcmd, false,
+                                             "not supported: save the all-zones autotune result from the web page");
                 break;
             }
             default:

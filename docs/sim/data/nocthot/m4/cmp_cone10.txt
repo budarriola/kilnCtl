@@ -1,0 +1,7 @@
+set cone10: rows base 27 before 27 after 27
+  base                   FAULT 27 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 1
+  before (mean 0.85)     FAULT 9 SHORT 18 | over-fire rows (above +0.35 cone and hotter than base): 1 (worst +1.17 s6h_10_0___slide0.05_700_2); any row above +0.35: 2
+  after (highest 0.90)   FAULT 8 SHORT 19 | over-fire rows (above +0.35 cone and hotter than base): 1 (worst +1.17 s6h_10_0___slide0.05_700_2); any row above +0.35: 2
+  rows that differ after vs before: 2
+    s6h_10_0___slide0.1_700_2: before SHORT 16.236 h -5.69/-5.57/-2.55 -> after SHORT 13.287 h -12.00/-11.98/-11.94 (base FAULT 12.621 h -15.83/-15.78/-15.40)
+    s6h_10_0___slide0.1_900_2: before FAULT 17.450 h -4.19/-4.07/-1.44 -> after SHORT 13.454 h -10.60/-10.60/-11.53 (base FAULT 12.787 h -14.43/-14.41/-14.95)

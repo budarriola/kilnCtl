@@ -196,6 +196,48 @@ static inline pico_auto_update_decision_t pico_auto_update_decide(const pico_aut
     return d;
 }
 
+// Wire-level safety gate for pushing the embedded image: the push picks its target slot from the Pico's
+// reported active slot, so an update is only attempted when that slot byte is known (a Pico without the
+// two-slot bootloader never reports one). A non-embedded image path has nothing to select and passes.
+static inline bool pico_auto_update_slot_gate_ok(bool use_embedded, bool wire_known)
+{
+    return !use_embedded || wire_known;
+}
+
+typedef enum {
+    PICO_AUTO_UPDATE_ACTION_NONE = 0, /* the decision is not NEEDED: nothing to push */
+    PICO_AUTO_UPDATE_ACTION_PUSH,     /* NEEDED and the slot gate passes */
+    PICO_AUTO_UPDATE_ACTION_NO_SLOT,  /* NEEDED but the embedded push has no known active slot: refuse */
+} pico_auto_update_action_t;
+
+// What the boot task does with a decision: the slot gate is applied here, so tests exercise the same
+// function the task calls rather than the gate alone.
+static inline pico_auto_update_action_t pico_auto_update_push_action(pico_auto_update_decision_t d,
+                                                                       bool use_embedded, bool wire_known)
+{
+    if (d != PICO_AUTO_UPDATE_NEEDED) {
+        return PICO_AUTO_UPDATE_ACTION_NONE;
+    }
+    return pico_auto_update_slot_gate_ok(use_embedded, wire_known) ? PICO_AUTO_UPDATE_ACTION_PUSH
+                                                                    : PICO_AUTO_UPDATE_ACTION_NO_SLOT;
+}
+
+/* OTA-B review MED-3: retry cadence after consecutive deferrals (the Pico said "not now": relay closed, trip pending,
+ * running slot unconfirmed, a firing started). `streak` is the number of deferrals already seen in a row before this
+ * one (0 for the first). 30 s, doubling, capped at 10 min. The caller resets the streak on MATCH or a completed
+ * transfer. A deferral spends no budget and writes nothing to NVS. */
+#define PICO_AUTO_UPDATE_DEFER_BACKOFF_MIN_MS 30000u
+#define PICO_AUTO_UPDATE_DEFER_BACKOFF_MAX_MS 600000u
+static inline uint32_t pico_auto_update_defer_backoff_ms(uint32_t streak)
+{
+    uint32_t ms = PICO_AUTO_UPDATE_DEFER_BACKOFF_MIN_MS;
+    while (streak > 0u && ms < PICO_AUTO_UPDATE_DEFER_BACKOFF_MAX_MS) {
+        ms *= 2u;
+        streak--;
+    }
+    return ms > PICO_AUTO_UPDATE_DEFER_BACKOFF_MAX_MS ? PICO_AUTO_UPDATE_DEFER_BACKOFF_MAX_MS : ms;
+}
+
 #ifdef __cplusplus
 }
 #endif

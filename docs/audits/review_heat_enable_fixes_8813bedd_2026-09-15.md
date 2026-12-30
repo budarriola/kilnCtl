@@ -123,7 +123,7 @@ only via `heat_enable_acquire()` -> `send_enable()`. The acquire call sites are:
 |---|---|
 | `profile_executor_run.c:949` (run start) | httpd, UART bridge, or LVGL/UI |
 | `profile_executor_status.c:237` (`profile_executor_resume()`) | httpd, UART bridge |
-| `autotune_engine.c:1416`, `:1525` | httpd, UART bridge |
+| `autotune_engine.c`, `:1525` | httpd, UART bridge |
 | `heat_enable_reconcile()` -> `send_enable("retry")` | **`profile_exec_wdt`** |
 
 Start/resume is reachable from `ui_page_home_actions.c:44`, so the LVGL/UI tick
@@ -220,7 +220,7 @@ while counting something closer to successes elsewhere. Diagnostics only.
 ### Finding 4 (MEDIUM-4): closed, and slightly more than claimed
 
 `autotune_begin_run_locked()` no longer acquires heat-enable. Both callers
-(`autotune_engine.c:1416` in `autotune_engine_run()`, `:1525` in
+(`autotune_engine.c` in `autotune_engine_run()`, `:1525` in
 `autotune_engine_run_to_target()`) now call
 `heat_enable_acquire(HEAT_ENABLE_CLAIMANT_AUTOTUNE)` after
 `xSemaphoreGive(s_at.lock)`, mirroring the pattern `059a896e` established for
@@ -229,10 +229,10 @@ invariant now holds on the autotune start path too.
 
 The commit message does not mention it, but `task_entry()` was also
 restructured so the per-tick not-running backstop
-(`heat_enable_release(HEAT_ENABLE_CLAIMANT_AUTOTUNE)`, `autotune_engine.c:861`)
+(`heat_enable_release(HEAT_ENABLE_CLAIMANT_AUTOTUNE)`, `autotune_engine.c`)
 runs **after** the unlock rather than under `s_at.lock`. That closes the second
 half of the prior review's MEDIUM-4, which had called out both the acquire and
-that release. The teardown funnel in `autotune_engine_guard.c:165` is unchanged
+that release. The teardown funnel in `autotune_engine_guard.c` is unchanged
 and was already outside the hazard.
 
 Lock order is unchanged and correct: nothing takes `s_exec.lock` while holding

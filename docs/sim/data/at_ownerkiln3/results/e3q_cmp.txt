@@ -1,0 +1,21 @@
+=== p1_010 (KILN_AT3_SCFRAC=0.10 against the unmodified build)
+candidate verdict line: E3Q verdict: FAIL (4441/4442 checks passed)
+run lines compared: 759 (base 759, candidate 759)
+runs with a changed length, state or flags: 23; mean change over ALL runs -0.006 h; mean over changed runs -0.20 h; longer 2, shorter 21; best -1.00 h, worst +0.30 h
+state changes (name, base state, candidate state; 5 = DONE, 6 = aborted): 0 []
+flag bits that differ (xor mask: runs): {'0x490000': 2, '0x8000200': 1}
+per preset (changed runs): small_tau60_pwr1p5 n=1 -1.00 h; size_3h_3z n=1 -0.40 h; small_tau30_b50 n=4 -0.30 h; asym_unc_toploss n=5 -0.20 h; small_tau60_pwr0p7 n=5 -0.18 h; size_3h_3z_b20 n=5 -0.14 h; big_uncoupled n=2 +0.25 h
+=== p2_ramp12 (KILN_AT3_SCRAMP=0.12 against the unmodified build)
+candidate verdict line: E3Q verdict: PASS (4443/4443 checks passed)
+run lines compared: 759 (base 759, candidate 759)
+runs with a changed length, state or flags: 14; mean change over ALL runs -0.005 h; mean over changed runs -0.25 h; longer 0, shorter 14; best -1.00 h, worst +0.00 h
+state changes (name, base state, candidate state; 5 = DONE, 6 = aborted): 0 []
+flag bits that differ (xor mask: runs): {'0x8000200': 1}
+per preset (changed runs): small_tau60_pwr1p5 n=1 -1.00 h; big_uncoupled n=1 -0.50 h; small_tau30_b50 n=2 -0.20 h; small_tau60_pwr0p7 n=5 -0.18 h; size_3h_3z_b20 n=5 -0.14 h
+=== p1_006 (KILN_AT3_SCFRAC=0.06 against the unmodified build)
+candidate verdict line: E3Q verdict: FAIL (4441/4442 checks passed)
+run lines compared: 759 (base 759, candidate 759)
+runs with a changed length, state or flags: 21; mean change over ALL runs -0.005 h; mean over changed runs -0.19 h; longer 2, shorter 19; best -1.00 h, worst +0.30 h
+state changes (name, base state, candidate state; 5 = DONE, 6 = aborted): 0 []
+flag bits that differ (xor mask: runs): {'0x490000': 2, '0x8000200': 1}
+per preset (changed runs): small_tau60_pwr1p5 n=1 -1.00 h; size_3h_3z n=1 -0.40 h; asym_unc_toploss n=5 -0.20 h; small_tau30_b50 n=2 -0.20 h; small_tau60_pwr0p7 n=5 -0.18 h; size_3h_3z_b20 n=5 -0.14 h; big_uncoupled n=2 +0.25 h

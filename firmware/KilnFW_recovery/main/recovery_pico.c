@@ -304,7 +304,8 @@ static void handle_frame(relay_t *r, const kilnlink_frame_t *f)
     switch (st.state) {
     case RPP_STATE_REFUSED:
     case RPP_STATE_REJECTED_SLOT_LINKAGE:
-    case RPP_STATE_REFUSED_RUNNING_IMAGE_OVERLAP: {
+    case RPP_STATE_REFUSED_RUNNING_IMAGE_OVERLAP:
+    case RPP_STATE_REFUSED_CONFIRM_PENDING: {
         char t[256];
         rpp_describe_state(st.state, st.err, t, sizeof(t));
         set_text(s_refusal, sizeof(s_refusal), t);

@@ -438,12 +438,10 @@ esp_err_t safety_link_set_poll_period(SafetyLinkClass *link, uint16_t period_ms)
 esp_err_t safety_link_get_stats(SafetyLinkClass *link, safety_link_stats_t *out);
 
 esp_err_t safety_link_set_fault(SafetyLinkClass *link, bool assert_fault);
-bool      safety_link_get_fault(SafetyLinkClass *link);
 esp_err_t safety_link_set_fault_source(SafetyLinkClass *link, uint32_t source_mask,
                                        bool assert_fault);
 uint32_t  safety_link_get_fault_sources(SafetyLinkClass *link);
 esp_err_t safety_link_fault_on_link_loss(SafetyLinkClass *link, bool enable);
-bool      safety_link_get_fault_on_link_loss(SafetyLinkClass *link);
 
 size_t safety_link_build_status_payload(SafetyLinkClass *link, uint8_t *out); /* 25 bytes */
 size_t safety_link_build_stats_payload(SafetyLinkClass *link, uint8_t *out);  /* 19 bytes */
@@ -726,3 +724,58 @@ policy is on); answer with a 22-byte frame and confirm it is rejected and
 counted rather than partially applied; answer with bits 0/1 set in flags and
 confirm the ESP clears them; push an unsolicited status and confirm the cache
 picks it up without a request.
+
+## Run energy accounting (COST e1)
+
+The Pico's Frame E carries `energy_wh` (f64, Wh since the Pico last booted, bytes 47..54; no protocol change). `safety_link_frames.c`
+caches it, with the frame's receive stamp, outside `safety_link_status_t`; `safety_link_get_power_energy_ex()` returns it with a validity
+bit (link up, a POWER frame within `SAFETY_LINK_POWER_FRESH_MS` = 6500 ms, finite, non-negative) and the 120 s average total power.
+
+`persist/run_energy.c` (host-tested, `test_run_energy.c`) counts the energy of one run, a profile firing or an autotune session (including the
+all-zones relay phase, which runs with the executor IDLE after the hand-over: the run is "executor RUNNING/PAUSED, or the autotune engine
+active", and the executor run key is unchanged through the hand-over), in `RUN_ENERGY_BUCKETS` = 192 buckets of 15 minutes relative to the run
+start (48 h), as u16 Wh. `persist/run_energy_feed.c` calls it once a second from the telemetry task. A run start is a change of
+`profile_executor_run_key()` (or the run going from inactive to active).
+
+Per tick the source is MEASURED only when all of these hold: the Pico reports its current measurement calibrated (Frame E flags bit 2) and mains
+voltage configured (bit 0); `ct_installed` is set, the CT topology is not summed, and every zone that has a heater relay maps a current channel
+whose `k_ct` is commissioned (`run_energy_sensing_covers_heaters()`; a summed single supply sensor is NOT trusted, because where the configuration
+cannot tell, measured mode is not used); the counter is valid and its power finite. Then the counter's increase since the last tick is added
+(spread over the buckets a gap spans, so a missed tick loses nothing). A decrease, or an increase above 1.5 x whole-kiln nameplate x dt + 1 Wh
+(100 kW when no nameplate), means the Pico rebooted or the counter is not trusted: it is re-baselined and the estimate is used for that tick. dt
+of that bound is the real time since the counter value last changed (Frame E arrives every 2 s against the 1 s tick, so a legitimate step is
+about 2 s of energy), never below `SAFETY_LINK_POWER_FRESH_MS` = 6.5 s. Plausibility net: the counter is a
+120 s moving average (see below), so the module keeps a per-second ring of the estimated power (`RUN_ENERGY_PICO_AVG_S` = 120, mirroring
+`CS_POWER_WINDOW_S`; the mean is over the samples seen until the ring is full, and idle seconds push the same relay-shadow estimate, because a manual relay test or a zone sweep draws real current that the Pico's window keeps averaging; nothing is accumulated while idle) and compares
+the counter increase with the estimate passed through the same average. Over a window of at least 110 s of valid measured ticks (emptied by a
+link outage, an untrusted or rebased tick, a gap over 10 s and a run start, so the net never acts on a half-filled window), when the averaged estimate is
+at least 20 Wh and measured is below 10 percent of it, the estimate is used (flag MEASURED_LOW) until, over a full window with at least 20 Wh of averaged
+estimate, measured is at least 30 percent of it. The net is only for a sensor that has gone dead: between 10 percent and 100 percent of the estimate (and above) the
+measurement is always kept, so a nameplate up to 10 times too high does not replace a correct measurement; a nameplate more than 10 times too high together with a
+working sensor is the one case that still switches. A Pico restart (a valid counter value below the last valid one, which is kept across link outages) resets the ring;
+after an ESP restart with the Pico's window full the ring starts empty (measured above estimate: at most MEASURED_HIGH, never a switch). In low mode the energy added is the averaged estimate, the series that continues the counter's, so a switch
+in either direction counts nothing twice and skips nothing. Under 20 Wh of averaged estimate the mode never changes. A dead sensor at full power costs about 185 s of
+estimated power before the switch (host test: about 380 to 405 Wh at 10.8 kW). Measured above 150 percent of the estimate only sets MEASURED_HIGH (information).
+Operator text for the later dashboard packages: MEASURED_LOW = "the current sensors read almost nothing while the heaters were on: check the current sensors, or
+the kiln power setting"; MEASURED_HIGH = "measured energy is well above the kiln power setting: check the kiln power setting".
+
+Otherwise ESTIMATED: sum over zones of nameplate W x the fraction of the tick the zone's heater relay(s) were commanded on, dt bounded at 10 s.
+The relay state is the relay shadow (`kiln_io_get_relay_shadow()`: the post minimum-on-time, post load-cap, post-PWM state written to the
+expander, so it is the same source during an executor run and the autotune relay phase), sampled each tick and mapped through each zone's relay
+mask; it counts nothing while `relay_authority_on_blocked()` (E-stop, trip, link loss) or while the K4 request is not granted
+(`heat_enable_is_granted()`), nor for a zone whose executor status says `heat_blocked`. On/off zones count like heater zones. Aux outputs have
+no nameplate and count nothing. A zone's nameplate is its `coil_power_w`, else an equal share of the whole-kiln nameplate (param 0x0319) over the
+zones; with neither it counts 0 and flags `NAMEPLATE_MISSING`.
+
+Accuracy limits: measured mode needs a calibrated current sensor on every heating zone (otherwise the Pico reports 0 W and the estimate is used,
+flag MEASURED_UNTRUSTED). The Pico computes power from the configured nominal mains voltage times the measured current, so a supply 5 percent
+off nominal gives about 5 percent error (no voltage measurement). The Pico's energy counter integrates the 120 s MOVING AVERAGE of power
+(`current_sense.c`: `p_avg_w` = V x the mean of the amps that really flowed over about 120 s (PICOPWR, 2026-12-24; before it V x conducting current x conduction fraction, which under-read a cycling heater by roughly 6 to 38 percent depending on load, about 13 percent over the owner's 7 h run, host-modelled and not kiln-verified; an un-updated Pico still does), then `energy_wh += the same average x period`), not the instantaneous
+power, so it lags every burst by up to 120 s. The energy still inside that average when a run ends (about 60 s x the end power, at most about 0.3
+percent of a firing) is never counted; up to about 60 s x power (180 Wh at 10.8 kW) of whatever ran just before a run start (still inside the Pico's average) is credited to the new run; the same up to 60 s x power can be counted twice or skipped where the source switches through a link outage
+or an untrusted period (those ticks use the instant estimate and the next valid counter value is a fresh baseline). The estimate is nameplate x relay state: wrong nameplates, aging elements and sag show up
+as error. `run_start_epoch` is read once at the first tick and not corrected if the wall clock steps later (an NTP sync); `elapsed_s` is monotonic.
+
+Energy after 48 h is in `total_wh` and `overflow_wh`, flagged, and in no bucket; in every snapshot the buckets plus `overflow_wh` equal `total_wh` exactly. A bucket stops at 65535 Wh (flag), never wraps. Frozen at
+run end and kept until the next run starts; a pause keeps integrating. Not persisted (a firing is not resumed across a reboot). State is in
+PSRAM (about 1 KB); `run_energy_get_snapshot(out, scratch)` copies it into a caller buffer (`run_energy_snapshot_t`, 420 bytes) using a caller-provided scratch of 192 uint32 (768 bytes, PSRAM) so nothing large lives on the caller's stack. Served by `GET /api/run_energy` (COST e2, OPEN, `http/run_energy_http.c`; see `docs/ENERGY_RATES.md`). The snapshot carries `ended_ago_s` (idle seconds since the run end, summed in 64 bit). `MEASURED_BELOW_NAMEPLATE` is information only (measured under 70 percent of the nameplate estimate over the run so far; clears above 75 percent).

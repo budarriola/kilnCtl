@@ -48,7 +48,7 @@ size_t kilnlink_context_encode(const kilnlink_context_t *ctx, uint8_t *out, size
         out[o + 10] = z->sample_counter;
         out[o + 11] = z->tc_type;
         out[o + 12] = z->tc_fault;
-        out[o + 13] = 0; /* reserved */
+        out[o + 13] = z->conv_counter; /* protocol 20: true conversion counter; 0 from a pre-20 sender */
         o += KILNLINK_CONTEXT_ZONE_BLOCK_LEN;
     }
 
@@ -92,6 +92,7 @@ kilnlink_context_status_t kilnlink_context_decode(const uint8_t *payload, size_t
         z->sample_counter = payload[o + 10];
         z->tc_type = payload[o + 11];
         z->tc_fault = payload[o + 12];
+        z->conv_counter = payload[o + 13];
         o += KILNLINK_CONTEXT_ZONE_BLOCK_LEN;
     }
 

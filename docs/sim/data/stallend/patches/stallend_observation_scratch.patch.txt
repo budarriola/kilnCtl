@@ -1,0 +1,72 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+index 1b113e009..693a4616c 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+@@ -1963,6 +1963,9 @@ bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s)
+         if (!exempt[zi] && !sz->rt_active && !sz->faulted) drive |= (uint8_t)(1u << zi);
+     }
+     const bool eligible = stallend_eligible(s_exec.state == PROFILE_EXEC_RUNNING, s_exec.at_run, s_exec.dwelling, s_exec.ramp_lock_held, exec_guard_sp_cooling(&s_exec, &s_exec.zones[0]));
++    {   const profile_segment_t *sg = s_exec.profile.segments; const uint8_t si = s_exec.segment_index; bool pk = si < s_exec.profile.segment_count && sg[si].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP;
++        for (uint8_t i = 0; pk && i < s_exec.profile.segment_count; i++) if (sg[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && sg[i].target_c > sg[si].target_c) pk = false;
++        g_se_peak_ramp = pk; }
+     double f_now[MAX31856_CHANNEL_COUNT], f_goal[MAX31856_CHANNEL_COUNT];
+     bool have_hw = false;
+     if (eligible && stallend_closing(&s_exec.stall_end, dt_s)) { /* the heat-work figures are read once per bucket (10 min), never per tick */
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_stall_end.h b/firmware/KilnFW/App/drivers/control/profile_executor_stall_end.h
+index 9ab4be3ab..f98e1ccc5 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_stall_end.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_stall_end.h
+@@ -19,6 +19,8 @@
+ #define PROFILE_EXECUTOR_STALL_END_H
+ 
+ #include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
+ #include <stdbool.h>
+ #include <stdint.h>
+ 
+@@ -49,6 +51,8 @@ typedef struct {
+     bool open;                                               /* a window is running */
+ } stallend_t;
+ 
++static int g_se_peak_ramp;
++static double g_se_t_s;
+ static inline void stallend_reset(stallend_t *s)
+ {
+     for (unsigned i = 0; i < (unsigned)sizeof(*s); i++) ((unsigned char *)s)[i] = 0u;
+@@ -81,6 +85,7 @@ static inline double stallend_need_s(double f_first, double f_last, double goal)
+ static inline bool stallend_tick(stallend_t *s, bool eligible, uint8_t segment, uint8_t drive_mask, uint8_t valid_mask, const float *reading_c, const float *duty, float setpoint_c, float dt_s,
+                                  const double *f_now, const double *f_goal, float need_max_s, uint8_t *zone_out)
+ {
++    g_se_t_s += (double)dt_s;
+     if (!eligible || drive_mask == 0u || (valid_mask & drive_mask) != drive_mask || !(dt_s > 0.0f) || !isfinite(setpoint_c)) {
+         stallend_reset(s);
+         return false;
+@@ -114,6 +119,27 @@ static inline bool stallend_tick(stallend_t *s, bool eligible, uint8_t segment,
+     }
+     s->n++;
+     s->acc_s = 0.0f;
++    if (getenv("SE_OBS")) {
++        static double se_t_s = 0.0;
++        (void)se_t_s;
++        float lastd = 9.0f, mind = 9.0f, maxrise = -1e9f, sumn = 0.0f; unsigned c2 = 0;
++        double needmax = 0.0, minfrac = 1e9; bool kn = f_goal != NULL && f_now != NULL, n0 = kn;
++        for (unsigned z = 0; z < STALLEND_MAX_ZONES; z++) {
++            if (!(drive_mask & (1u << z))) continue;
++            const float ld = s->mean_d[z][s->n - 1u]; if (ld < lastd) lastd = ld;
++            if (s->n >= STALLEND_BUCKETS) {
++                float ds = 0.0f; for (unsigned i = 0; i < STALLEND_BUCKETS; i++) ds += s->mean_d[z][i];
++                ds /= (float)STALLEND_BUCKETS; if (ds < mind) mind = ds;
++                const float r = s->mean_c[z][STALLEND_BUCKETS - 1u] - s->mean_c[z][0]; if (r > maxrise) maxrise = r;
++                const double t = stallend_need_s(s->f_b[z][0], s->f_b[z][STALLEND_BUCKETS - 1u], f_goal ? f_goal[z] : NAN);
++                if (isnan(t)) kn = false; else if (t > needmax) needmax = t;
++            }
++            sumn += s->mean_c[z][s->n - 1u]; c2++;
++            if (f_goal && f_now) { if (!(isfinite(f_now[z]) && isfinite(f_goal[z]) && f_goal[z] > 0.0)) n0 = false; else { if (f_now[z] < f_goal[z]) n0 = false; const double fr = f_now[z] / f_goal[z]; if (fr < minfrac) minfrac = fr; } }
++        }
++        fprintf(stderr, "SEOBS t %.4f n %u peak %d lastd %.3f mind %.3f maxrise %.2f gap %.1f needh %.3f known %d inst0 %d minfrac %.4f sp %.1f\n", g_se_t_s / 3600.0, (unsigned)s->n, g_se_peak_ramp, (double)lastd, (double)(s->n >= STALLEND_BUCKETS ? mind : -1.0f), (double)maxrise, (double)(c2 ? setpoint_c - sumn / (float)c2 : 0.0f), isinf(needmax) ? 99999.0 : needmax / 3600.0, (int)kn, (int)n0, minfrac, (double)setpoint_c);
++        return false;
++    }
+     if (s->n < STALLEND_BUCKETS) return false;
+     float sum_c = 0.0f, low_c = 0.0f;
+     unsigned cnt = 0, low_z = 0;

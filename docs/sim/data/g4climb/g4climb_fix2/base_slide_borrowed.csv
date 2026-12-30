@@ -1,0 +1,2 @@
+tag,plant,strength,ct,cone,ramp,fault,state,guard,zone,trip_h,node_c,climb_cpm,inj_h,delay_min,end_h,cone0,cone1,cone2,peak,note
+base,z1_nom,0.9,1,6,med,"RX_FAULT=slide,RX_SLIDE_CPM=0.3",FAULT,g1 G1 heating failed,0,11.834,1177 1187 1165,0.130,3.931,474.2,11.834,-0.70,+0.00,+0.00,1187/0/0,heating but rose only 2.00C in 15.0min (need >=2.25C)

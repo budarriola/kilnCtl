@@ -10,6 +10,7 @@
 #include "esp_log.h"
 #include "hal_time.h" /* CT_COMMISSIONING_PLAN.md step 2 -- relays_all_off_since_us, kiln_io_relays_off_ms() */
 #include "settings.h"
+#include "relay_off_tracker.h" /* the recorder stamps the ON-to-OFF time of a relay (RELAYREC) */
 
 #ifdef ESP_ERR_NOT_FINISHED /* host stubs do not define it; the target build pins the literal */
 _Static_assert(KILN_IO_ERR_UNSERIALISED_OFF == ESP_ERR_NOT_FINISHED, "kiln_io.h hard-codes ESP_ERR_NOT_FINISHED");
@@ -447,6 +448,17 @@ esp_err_t kiln_io_init(kiln_io_t *io, SX1509Class *exp)
  * value from before a failed write's resync. */
 static void kiln_io_note_relay_shadow_changed(kiln_io_t *io)
 {
+    /* RELAYREC recorder: cannot fail, waits for nothing, runs after the hardware write, under io_lock. Per relay whose
+     * known state changed: one change counted and the off-time stamped (relay_off_tracker, innermost spinlock). A
+     * refused or failed command leaves relay_shadow alone, so it records nothing; the unlocked OFF never gets here. */
+    uint8_t changed = (uint8_t)((io->relay_shadow ^ io->relay_rec_prev) & (uint8_t)((1u << KILN_IO_RELAY_COUNT) - 1u));
+    if (changed != 0u) {
+        for (uint8_t r = 0; r < KILN_IO_RELAY_COUNT; r++) {
+            if (changed & (uint8_t)(1u << r)) io->relay_edges[r]++;
+        }
+        relay_off_tracker_note_write(changed, (uint8_t)(io->relay_shadow & changed));
+        io->relay_rec_prev = io->relay_shadow;
+    }
     if (io->relay_shadow == 0u) {
         if (io->relays_all_off_since_us < 0) {
             io->relays_all_off_since_us = (int64_t)hal_time_now_us();
@@ -783,6 +795,11 @@ int kiln_io_irq_gpio(const kiln_io_t *io)
 bool kiln_io_irq_asserted(const kiln_io_t *io)
 {
     return (io && io->exp) ? SX1509_irq_asserted(io->exp) : false;
+}
+
+const volatile uint32_t *kiln_io_relay_edges(const kiln_io_t *io)
+{
+    return io ? io->relay_edges : NULL;
 }
 
 uint8_t kiln_io_get_relay_shadow(const kiln_io_t *io)

@@ -1,0 +1,25 @@
+ATC6 CHECKPOINT converged 0 u_plan 0.637 0.203 0.578 u_cp 0.637 0.203 0.578 run_est 36553 s cap 57600 plan.stop 0 worst_zone 0 t_cp 684.6 t_test_before 910.0
+ATC6 CHECKPOINT_DECIDED cp_stop 0 flags 0x6 t_test 910.0 t_plan 0.0
+ATC6 DWELL_FINISH soaked 1 dwell_n 660 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+ATC6   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7520
+ATC6   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.2125
+ATC6   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7962
+ATC6 BOUND zone 0 kind 2 kp 0.01814 ti 3788.6 l_bound 605.0 span 1096.5 kp*span 19.89 (max 40.0) ku nan tu nan l 605.0 ok 1
+ATC6 BOUND zone 1 kind 2 kp 0.00634 ti 14425.9 l_bound 607.3 span 1096.5 kp*span 6.96 (max 40.0) ku nan tu nan l 607.3 ok 1
+ATC6 BOUND zone 2 kind 2 kp 0.01940 ti 3758.6 l_bound 577.2 span 1096.5 kp*span 21.27 (max 40.0) ku nan tu nan l 577.2 ok 1
+  u_cp = 0.637 0.203 0.578 at 20382 s
+  owner: ticks=46972 (13.0 h) state=5 flags=0x10E cp_tick=20381 peak=917 tau_climb=37809 s est_cp=19952 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/16789/20382/28731/40669/0/46972 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+autotune: state 5 (DONE) flags 0x0010E, ended at 46972 s (13.05 h), T_test 910 C, dwell 6600 s, peak 917 C, reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+  phases: RAMP@1s HOLD@16791s CLIMB@20384s SETTLE@28733s DWELL@40671s; checkpoint tick 20381, relay ticks 0; the engine's own estimate at the start 11.9 h (cap 16 h), at the end of the run 3600 s remaining
+  result zone 0 (bottom): kind 2 flags 0x00002 K 1199 C tau 12629 s L 605 s (ff_l 211, l_meas 203) Kp 0.0181 Ti 3789 s alpha nan beta nan
+  result zone 1 (middle): kind 2 flags 0x00002 K 4242 C tau 48086 s L 607 s (ff_l 212, l_meas 189) Kp 0.0063 Ti 14426 s alpha nan beta nan
+  result zone 2 (top): kind 2 flags 0x80002 K 1132 C tau 12529 s L 577 s (ff_l 204, l_meas 178) Kp 0.0194 Ti 3759 s alpha 0.000817 beta 3.04e-14
+  detail zone 0: kprime 0.0949 ku nan tu nan tan_l 605 l_use 151 shadow kp nan ti nan kp*span 16.4
+  detail zone 1: kprime 0.0882 ku nan tu nan tan_l 607 l_use 152 shadow kp nan ti nan kp*span 5.7
+  detail zone 2: kprime 0.0904 ku nan tu nan tan_l 577 l_use 144 shadow kp nan ti nan kp*span 17.5
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS ok kinds 2/2/2
+RXPLANT variant 3 ctot 22000 ct 1 maxramp 300
+RXZ 0 kp 0.0181436744 ki 4.7890303e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1198.79736 tau 12628.6348 dead 211.237549 fzon 1 fit_t 910 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 1 kp 0.00634374609 ki 4.39747765e-07 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 4242.40869 tau 48086.25 dead 211.812653 fzon 1 fit_t 910 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 2 kp 0.0194026101 ki 5.16220416e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1132.29785 tau 12528.6348 dead 204.299545 fzon 1 fit_t 910 fit_a 8.5 lsrc 2 alpha 0.000817286957 beta 3.04025637e-14 tamb 8.5 tlo 684.625 thi 910

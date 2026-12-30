@@ -1,0 +1,15 @@
+720c720
+< G1AT_RLF kind 1 zone 0 inject_relay_s 300 end_tick 40261 relay_ticks 1738 state 6 flags 0x10E peakS 915 944 937 reason "zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling"
+---
+> G1AT_RLF kind 1 zone 0 inject_relay_s 300 end_tick 38259 relay_ticks 1536 state 6 flags 0x10E peakS 915 943 936 reason "zone 1: relay guard tripped: no response to heater switching in 3 relay cycles"
+722,723c722,724
+<   T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 7800 s K_i err 0.004 w_i err 0.002 k' 0.0000 0.1499 0.1096
+<   owner: ticks=40261 (11.2 h) state=6 flags=0x10E cp_tick=18501 peak=940 tau_climb=32143 s est_cp=22070 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14909/18502/22739/31019/38521/40261 reason="zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling"
+---
+>   T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 6000 s K_i err 0.004 w_i err 0.002 k' 0.0000 0.1500 0.1095
+>   owner: ticks=38259 (10.6 h) state=6 flags=0x10E cp_tick=18501 peak=939 tau_climb=32143 s est_cp=22070 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14909/18502/22739/31019/36721/38259 reason="zone 1: relay guard tripped: no response to heater switching in 3 relay cycles"
+>   FAIL C:\wt\atp3bscr_mhogmm\firmware\KilnFW\App\test\sim_tube_study.c:4853: atswing2: dead element, reading noise 2.0 C, 910 C: ended by the "drifted >25C from setpoint" check (reason "zone 1: relay guard tripped: no response to heater switching in 3 relay cycles")
+725c726
+< done (385 harness checks, 0 failed)
+---
+> done (385 harness checks, 1 failed)

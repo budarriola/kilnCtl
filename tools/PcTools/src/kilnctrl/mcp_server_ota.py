@@ -408,7 +408,7 @@ def sw_reset_esp(confirm: bool = False, host: Optional[str] = None,
 
 @_core._tool()
 def ota_update_pico(image_path: str, host: Optional[str] = None,
-                     force_version: bool = False) -> str:
+                     force_version: bool = False, ack_no_safety: bool = False) -> str:
     """Push a new RP2040 safety-processor firmware image -- POST
     /api/ota/pico. Stages `image_path` (a raw SaftyFW .bin) into the ESP's
     `pico_img` partition at Wi-Fi speed, then hands off to a background task
@@ -447,6 +447,13 @@ def ota_update_pico(image_path: str, host: Optional[str] = None,
     relay task itself caps retransmission rounds and fails cleanly rather
     than looping forever on a bad link.
 
+    `ack_no_safety=True` sends X-Ota-Ack-No-Safety: 1. It is the
+    recovery-mode route: in the recovery image the safety link is down, so
+    the interlock refuses ("safety link is down") unless the operator
+    acknowledges it. Send the slot image for the target slot shown in
+    UPDATE_STATUS (slot B on a blank record), then reset the Pico. Normal
+    operation never needs it (docs/PICO_AUTO_UPDATE.md section 11).
+
     NOT YET VERIFIED AGAINST REAL HARDWARE -- neither the ESP HTTP path nor
     the RP2040 relay has been exercised against physical boards from this
     tool; only request construction/response-parsing are unit-tested,
@@ -457,7 +464,8 @@ def ota_update_pico(image_path: str, host: Optional[str] = None,
     resolved = _ota_resolve_host(host)
     try:
         result = ota_http.push_pico_image(resolved, image_path,
-                                           force_version=force_version)
+                                           force_version=force_version,
+                                           ack_no_safety=ack_no_safety)
     except ota_http.OtaPicoProtocolVersionMismatch as exc:
         return (f"error: protocol version mismatch -- image declares link protocol "
                 f"{exc.image_protocol_version}, this board speaks {exc.esp_protocol_version} "

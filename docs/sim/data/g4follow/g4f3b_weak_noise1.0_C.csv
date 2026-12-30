@@ -1,0 +1,9 @@
+label,end,end_s,inject_s,fault_t,guard,peak_bot,peak_mid,peak_top,cone_bot,cone_mid,cone_top,hours,fs_zone,releases,enter_zones,n_enter
+brtf6nom|z2small|weak0.4|1000|name,done,41451,30791,,,1202,1208,1000,-0.58,-0.38,-6.33,11.514,,2,2@31209,1
+brtf6nom|z2small|weak0.4|1000|plain,done,41451,30791,,,1202,1208,1000,-0.58,-0.38,-6.33,11.514,,2,2@31209,1
+brtf6nom|z2small|weak0.6|1000|name,done,41447,30791,,,1202,1207,1027,-0.58,-0.39,-5.12,11.513,,2,2@31209,1
+brtf6nom|z2small|weak0.6|1000|plain,done,41447,30791,,,1202,1207,1027,-0.58,-0.39,-5.12,11.513,,2,2@31209,1
+brtf6slow|z2small|weak0.4|1000|name,done,46771,33712,,,1166,1160,1000,-0.41,-0.45,-6.37,12.992,,2,2@34124,1
+brtf6slow|z2small|weak0.4|1000|plain,done,46771,33712,,,1166,1160,1000,-0.41,-0.45,-6.37,12.992,,2,2@34124,1
+brtf6slow|z2small|weak0.6|1000|name,done,42148,33712,,,1186,1182,1000,-0.43,-0.47,-5.94,11.708,,2,2@34124,1
+brtf6slow|z2small|weak0.6|1000|plain,done,42148,33712,,,1186,1182,1000,-0.43,-0.47,-5.94,11.708,,2,2@34124,1

@@ -257,11 +257,8 @@ int update_install_post_boot(const update_install_ops_t *ops, const char *semver
 
 // Application, healthy confirmed boot (REVIEW_OTA_BOOT_FIXES LOW-4, AUDIT_UPDATE_FAULTS LOW-3): drop a
 // leftover install request so it cannot replay at a later recovery entry. `claimed` is whether the
-// update claim was taken (an install POST in flight holds it; then nothing is erased). Result:
-// 0 = erased (or nothing to do), 1 = skipped, claim busy, -1 = erase failed.
-int update_install_drop_stale(bool claimed, int (*req_erase)(void));
-
-// OA-03: same drop, but first records the outcome the lost recovery post_boot would have written. The
+// update claim was taken (an install POST in flight holds it; then nothing is erased).
+// The drop first records the outcome the lost recovery post_boot would have written. The
 // request is read through ops->req_read; when it decodes and `running_matches` says the running app is
 // that staged image (length and sha256 of the request), an OK result is written, else FAIL
 // outcome_unknown. The result is written BEFORE the request is cleared (a cut in between just repeats).
@@ -285,6 +282,9 @@ typedef struct {
     int (*req_write)(void *ctx, const uint8_t *buf, size_t len); // write request, read back equal
     // OC-04: optional. True while the running image is still unconfirmed (PENDING_VERIFY); the install is refused 409.
     bool (*running_unconfirmed)(void *ctx);
+    // M6: required. Re-runs the full update policy gate against the staged image at install time (the stage-time
+    // verdict is not trusted: running image, overrides or schema may differ now). false = refuse 409, msg set.
+    bool (*policy_recheck)(void *ctx, char *msg, size_t cap);
 } update_install_app_ops_t;
 
 // Returns true when a fresh request (attempts 0) is stored and read back. On false

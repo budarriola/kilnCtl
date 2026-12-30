@@ -1,0 +1,18 @@
+ADCHEAD tag oz22 seq gp learn 1 nz 1 kmult 1.30
+ADCFIRE tag oz22 seq gp learn 1 k 0 prof "cone 6 hold 10 min" hours 9.086 finished 1 faulted 0 trips 0 cone -0.060 K_before 2906.8 K_after 2906.8 Kp_before 0.01715 Kp_after 0.01715 Ki_after 7.2214e-05 ring 0 applied 0 ratio 1.000/0/0 fit -1.0/0 base 2906.8 coupling_writes 0 end_state 3 peak 1217
+ADCWHY tag oz22 seq gp learn 1 k 0 zone 0 refusal "only 0/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq gp learn 1 k 1 prof "cone 6 hold 10 min" hours 9.083 finished 1 faulted 0 trips 0 cone -0.061 K_before 2906.8 K_after 2906.8 Kp_before 0.01715 Kp_after 0.01715 Ki_after 7.2214e-05 ring 0 applied 0 ratio 1.000/0/0 fit -1.0/0 base 2906.8 coupling_writes 0 end_state 3 peak 1217
+ADCWHY tag oz22 seq gp learn 1 k 1 zone 0 refusal "only 0/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq gp learn 1 k 2 prof "cone 6 hold 10 min" hours 9.086 finished 1 faulted 0 trips 0 cone -0.061 K_before 2906.8 K_after 2906.8 Kp_before 0.01715 Kp_after 0.01715 Ki_after 7.2214e-05 ring 0 applied 0 ratio 1.000/0/0 fit -1.0/0 base 2906.8 coupling_writes 0 end_state 3 peak 1216
+ADCWHY tag oz22 seq gp learn 1 k 2 zone 0 refusal "only 0/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq gp learn 1 k 3 prof "cone 6 hold 10 min" hours 9.083 finished 1 faulted 0 trips 0 cone -0.063 K_before 2906.8 K_after 2906.8 Kp_before 0.01715 Kp_after 0.01715 Ki_after 7.2214e-05 ring 0 applied 0 ratio 1.000/0/0 fit -1.0/0 base 2906.8 coupling_writes 0 end_state 3 peak 1216
+ADCWHY tag oz22 seq gp learn 1 k 3 zone 0 refusal "only 0/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq gp learn 1 k 4 prof "cone 6 hold 10 min" hours 9.086 finished 1 faulted 0 trips 0 cone -0.061 K_before 2906.8 K_after 2906.8 Kp_before 0.01715 Kp_after 0.01715 Ki_after 7.2214e-05 ring 0 applied 0 ratio 1.000/0/0 fit -1.0/0 base 2906.8 coupling_writes 0 end_state 3 peak 1217
+ADCWHY tag oz22 seq gp learn 1 k 4 zone 0 refusal "only 0/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq gp learn 1 k 5 prof "cone 6 hold 10 min" hours 9.088 finished 1 faulted 0 trips 0 cone -0.059 K_before 2906.8 K_after 2906.8 Kp_before 0.01715 Kp_after 0.01715 Ki_after 7.2214e-05 ring 0 applied 0 ratio 1.000/0/0 fit -1.0/0 base 2906.8 coupling_writes 0 end_state 3 peak 1217
+ADCWHY tag oz22 seq gp learn 1 k 5 zone 0 refusal "only 0/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq gp learn 1 k 6 prof "cone 6 hold 10 min" hours 9.084 finished 1 faulted 0 trips 0 cone -0.063 K_before 2906.8 K_after 2906.8 Kp_before 0.01715 Kp_after 0.01715 Ki_after 7.2214e-05 ring 0 applied 0 ratio 1.000/0/0 fit -1.0/0 base 2906.8 coupling_writes 0 end_state 3 peak 1217
+ADCWHY tag oz22 seq gp learn 1 k 6 zone 0 refusal "only 0/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+ADCFIRE tag oz22 seq gp learn 1 k 7 prof "cone 6 hold 10 min" hours 9.086 finished 1 faulted 0 trips 0 cone -0.061 K_before 2906.8 K_after 2906.8 Kp_before 0.01715 Kp_after 0.01715 Ki_after 7.2214e-05 ring 0 applied 0 ratio 1.000/0/0 fit -1.0/0 base 2906.8 coupling_writes 0 end_state 3 peak 1216
+ADCWHY tag oz22 seq gp learn 1 k 7 zone 0 refusal "only 0/4 dwell observations" ki_reason "no Ki correction indicated (verdict 1)"
+WALL 87 s

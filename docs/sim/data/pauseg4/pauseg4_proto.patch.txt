@@ -1,0 +1,82 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_status.c b/firmware/KilnFW/App/drivers/control/profile_executor_status.c
+index 08d45662a..3222baabb 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_status.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_status.c
+@@ -537,6 +537,7 @@ bool profile_executor_resume(void)
+          * armed (same thresholds) and any latched trip is kept. */
+         if (z->active) {
+             thermal_guard_restart_windows(&z->guard_state);
++            { const char *pgf = getenv("PG_FIX"); if (pgf && (atoi(pgf) & 2) && z->actual_valid) { z->guard_state.g4r_left_s = 3600.0f; z->guard_state.g4r_ref_c = z->actual_c - 3.0f; } } /* PAUSEG4 prototype (scratch, PG_FIX bit 2): the zone is judged against its pre-pause reading for one hour at most */
+             /* AUDIT_CONTROL_EXECUTOR LOW-1 / ON_OFF_ZONE.md sec 5: pause opened the relay, so resume starts
+              * the on/off device in its fail-safe state -- the same three resets a fresh run applies in
+              * profile_executor_run(). Without them on_off_actuated_on stayed true and apply_relay(true)
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 4cd29c1b3..35708f8db 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -3,6 +3,7 @@
+ #include "ident_floor.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits carry (A0b); leaf header, no autotune dependency */
+ 
+ #include <math.h>
++#include <stdlib.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -277,6 +278,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
+     state->g4b_relief_ok = false;
+     state->g4c_proof = state->g4c_cur = false;
+     state->g4c_grace = 0u;
++    state->g4r_left_s = 0.0f; state->g4r_ref_c = 0.0f;
+     state->drift_in_band = false;
+     state->cool_rise_prev_c = 0.0f;
+     state->cool_rise_c = 0.0f;
+@@ -322,6 +324,10 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
+     state->frozen_window_active = false;
+     state->frozen_last_c = 0.0f;
+     state->frozen_elapsed_s = 0.0f;
++    { /* PAUSEG4 prototype (scratch only, PG_FIX bit 1; never committed): after a resume the zone is outside the band because the pause cooled it, not because it left the band at its rail; judge it as one that left the band at the rail with a reading that had not fallen, so the g4below relief (rail every tick, rise of G4_BELOW_RISE_C per period, current evidence) applies from the first tick */
++        const char *pgf = getenv("PG_FIX");
++        if (pgf && (atoi(pgf) & 1)) { state->drift_in_band = true; state->g4b_prev_rail = true; }
++    }
+ }
+ 
+ void thermal_guard_clear(thermal_guard_state_t *state)
+@@ -1435,6 +1441,8 @@ g1_probe_requested:
+                 if (!under || g4b_fell) state->g4b_slow_c += (in->dt_s / (G4_BELOW_FELL_TAU_S + in->dt_s)) * (in->measurement_c - state->g4b_slow_c);
+             }
+         }
++        const bool g4r_on = state->g4r_left_s > 0.0f && isfinite(in->measurement_c) && in->measurement_c < state->g4r_ref_c && in->measurement_c < in->setpoint_c; /* PAUSEG4 prototype: resume recovery allowance */
++        if (state->g4r_left_s > 0.0f) { state->g4r_left_s -= in->dt_s; if (!g4r_on || abs_error <= drift_band_c) state->g4r_left_s = 0.0f; }
+         state->drift_in_band = abs_error <= drift_band_c;
+         if (abs_error <= drift_band_c) {
+             state->g4b_relief_ok = false; /* decided again at the next exit */
+@@ -1566,7 +1574,7 @@ g1_probe_requested:
+                 state->g4f_nocur_s = 0.0f;
+             }
+             if (!above) { /* g4below: below the band; any tick not at the rail (or relay held off) restarts the period sums, a zone that is not at its rail gets no relief */
+-                if (!state->g4b_relief_ok || in->g4_no_relief || g12_duty_frac(in) < THERMAL_GUARD_G12_AT_RAIL_FRAC || in->relay_held_off || !isfinite(in->measurement_c)) { /* forced duty kept: real heat */
++                if (!state->g4b_relief_ok || (in->g4_no_relief && !g4r_on) || g12_duty_frac(in) < THERMAL_GUARD_G12_AT_RAIL_FRAC || in->relay_held_off || !isfinite(in->measurement_c)) { /* forced duty kept: real heat */
+                     state->cool_elapsed_s = 0.0f;
+                     state->cool_s0_n = state->cool_s1_n = 0;
+                     state->cool_s0_sum = state->cool_s1_sum = 0.0f;
+@@ -1587,7 +1595,7 @@ g1_probe_requested:
+                     if (state->cool_elapsed_s >= drift_period_cfg) {
+                         /* g4ct (M3, third review HIGH-1): a zone whose current sensor was proven live this run (ct_live_run, run-level evidence, not the 30 s ct_veto latch) and showed no current at the threshold
+                          * on any tick of the period, at its rail, heats nothing itself: its rise is a neighbour's heat, no relief (guard 4 then trips as on dev) */
+-                        if (state->cool_s0_n > 0 && state->cool_s1_n > 0 && !(state->g4b_judged && !state->g4b_cur) && g4_tail_rise(state, in->measurement_c) >= G4_BELOW_RISE_C) { state->at_setpoint_elapsed_s = 0.0f; state->g4b_since = 0u; }
++                        if (state->cool_s0_n > 0 && state->cool_s1_n > 0 && !(state->g4b_judged && !state->g4b_cur) && g4_tail_rise(state, in->measurement_c) >= (g4r_on ? 2.0f : G4_BELOW_RISE_C)) { state->at_setpoint_elapsed_s = 0.0f; state->g4b_since = 0u; }
+                         state->cool_elapsed_s = 0.0f;
+                         state->cool_s0_n = state->cool_s1_n = 0;
+                         state->cool_s0_sum = state->cool_s1_sum = 0.0f;
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 4eabb1db8..0d672c499 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -622,6 +622,7 @@ typedef struct {
+     bool  g4b_cur;    /* g4ct (M3): below the band, some tick of this period showed current at or above the threshold */
+     uint8_t g4b_since; /* g4below: ticks since the last period boundary that granted relief (255 = none this excursion) */
+     uint8_t g4b_fall_n; /* g4below: consecutive finite ticks with the reading more than G4_BELOW_FELL_C under its 20 s average */
++    float g4r_left_s, g4r_ref_c; /* PAUSEG4 prototype (scratch): resume recovery allowance: seconds left, and the pre-pause reading less a tolerance; 0 = inactive */
+     uint8_t g4c_grace; /* g4ct: windows excused by the proven-live sensor so far in this heat-off stretch (at most G4C_LIVE_GRACE_WINDOWS) */
+     bool  g4b_relief_ok; /* g4below: this excursion left the band at the rail with a reading that had not fallen; false from reset, cleared inside the band */
+     /* finshort: seconds the zone has been below the band at its duty rail without a break (relay not held off, reading finite); 0 inside the band, above it, or on any tick off the rail. */

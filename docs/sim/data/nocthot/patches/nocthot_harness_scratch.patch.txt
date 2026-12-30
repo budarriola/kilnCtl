@@ -1,0 +1,79 @@
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 77a35e676..78001c703 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -303,7 +303,7 @@ static void rx_configure_ct(int nz, float kiln_max_c)
+     g_stub_g3_row[g_stub_g3_nrows].id = 0x0109; g_stub_g3_row[g_stub_g3_nrows].u = 1; g_stub_g3_nrows++;
+     g_stub_g3_row[g_stub_g3_nrows].id = 0x0301; g_stub_g3_row[g_stub_g3_nrows].f = 3.0f; g_stub_g3_nrows++;
+     for (uint16_t c = 0; c < (s_pc.ok4.one_zone ? 1u : 3u); c++) { g_stub_g3_row[g_stub_g3_nrows].id = (uint16_t)(0x0308 + c); g_stub_g3_row[g_stub_g3_nrows].f = 0.01f; g_stub_g3_nrows++; }
+-    for (int z = 0; z < nz; z++) { g_stub_g3_ct_mask[z] = (uint8_t)(1u << z); g_stub_ctn_measured[z] = true; g_stub_ctn_norm[z] = RX_CT_ON_A; }
++    for (int z = 0; z < nz; z++) { g_stub_g3_ct_mask[z] = getenv("DC_CTSHARED") ? (uint8_t)7u : (uint8_t)(1u << z); /* DEADCOLD: one CT shared by all zones */ g_stub_ctn_measured[z] = true; g_stub_ctn_norm[z] = RX_CT_ON_A; }
+ }
+ /* one Pico tick from this second's plant and executor state; returns true on a Pico trip (reason in s_pico_st.reason) */
+ static bool rx_pico_tick(double t, const float *meas, const float *duty, int nz)
+@@ -576,6 +576,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+             for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) ps->dist_c[k] = sc;
+         }
+     }
++    if (getenv("DC_HOT_C") && s_pc.ok4.on) { const double hc = atof(getenv("DC_HOT_C")); for (int i = 0; i < SIM_OK4_N; i++) s_ps.ok4_t[i] = hc; } /* DEADCOLD scratch: a hot start for the ownerkiln plant (every ok4 node, walls included) */
+     memset(s_lag, 0, sizeof(s_lag));
+ 
+     profile_t prof;
+@@ -805,6 +806,18 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+                 exp(rx_off(row, hw, 0) * (row->lpc > 0.0 ? row->lpc : 1.0)), exp(rx_off(row, hw, 1) * (row->lpc > 0.0 ? row->lpc : 1.0)), exp(rx_off(row, hw, 2) * (row->lpc > 0.0 ? row->lpc : 1.0)),
+                 log(hw[0].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[1].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[2].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0)); ph_seg = (int)s_exec.segment_index; ph_fin = s_exec.wzr_finish_req; ph_low = s_exec.wzr_lowered; }
+         }
++        if (getenv("DC_K4CLOSED")) { s_exec.k4_seen = true; s_exec.k4_closed_s += 1.0f; } /* DEADCOLD scratch: the K4-closed timer lives in watchdog_task_entry(), which this harness does not run; a real firing has K4 closed */
++        if (getenv("DC_EVENTS")) { /* DEADCOLD scratch: first time each user-visible hint appears */
++            static double ev_ncn[3], ev_lock, ev_lockrun, ev_banner, ev_rel[3], ev_fs[3], ev_lastt; static int ev_init, lockn;
++            if (t < 1.5 || !ev_init) { for (int q = 0; q < 3; q++) ev_ncn[q] = ev_rel[q] = ev_fs[q] = -1.0; ev_lock = ev_banner = -1.0; lockn = 0; ev_init = 1; }
++            for (int q = 0; q < 3; q++) {
++                if (ev_ncn[q] < 0.0 && (s_exec.ncn_mask & (1u << q))) { ev_ncn[q] = t; printf("DCEV t %.0f s G12 no-current notice zone %d\n", t, q); }
++                if (ev_rel[q] < 0.0 && s_exec.zones[q].weak_released) { ev_rel[q] = t; printf("DCEV t %.0f s weak-zone release zone %d (S %.1f %.1f %.1f)\n", t, q, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c); }
++                if (ev_fs[q] < 0.0 && s_exec.zones[q].finish_short) { ev_fs[q] = t; printf("DCEV t %.0f s zone %d finish_short latch\n", t, q); }
++            }
++            if (getenv("DC_NCNDBG") && ((int)t == 300 || (int)t == 3000)) printf("DCEV t %.0f s NCNDBG k4seen %d prev %lu tick %lu k4_closed_s %.1f run_s %.1f %.1f %.1f acc %.1f %.1f %.1f ok %x seen %x mask %x cmd_on %d %d %d\n", t, (int)s_exec.k4_seen, (unsigned long)s_exec.k4_prev_tick, (unsigned long)g_test_stub_tick, (double)s_exec.k4_closed_s, (double)s_exec.ncn_run_s[0], (double)s_exec.ncn_run_s[1], (double)s_exec.ncn_run_s[2], (double)s_exec.ncn_acc_s[0], (double)s_exec.ncn_acc_s[1], (double)s_exec.ncn_acc_s[2], (unsigned)s_exec.ncn_ok_mask, (unsigned)s_exec.ncn_seen_mask, (unsigned)s_exec.ncn_mask, (int)s_exec.zones[0].relay_commanded_on, (int)s_exec.zones[1].relay_commanded_on, (int)s_exec.zones[2].relay_commanded_on);
++            if (s_exec.ramp_lock_held) { lockn++; if (ev_lock < 0.0) { ev_lock = t; printf("DCEV t %.0f s ramp lock first held (mask %x)\n", t, (unsigned)s_exec.ramp_lock_lagging_mask); } if (lockn == 6 && ev_banner < 0.0) { ev_banner = t; printf("DCEV t %.0f s lag banner (lock sustained, mask %x)\n", t, (unsigned)s_exec.ramp_lock_lagging_mask); } } else lockn = 0;
++        }
+         (void)prev_target;
+         if ((fault != RXF_NONE && !injected) && (getenv("RX_FAULT_T") ? (t >= atof(getenv("RX_FAULT_T"))) : (getenv("RX_FAULT_HOLD") ? (s_exec.state == PROFILE_EXEC_RUNNING && (int)s_exec.segment_index == peak_seg && s_exec.dwelling && (hold_t0 < 0.0 ? (hold_t0 = t, 0.0) : t - hold_t0) >= fault_delay_s) : (s_ps.zone[fault_zone].sensor_node_c >= fault_at_c)))) {
+             injected = true, inj_t = t, stuck_c = s_exec.target_c - (getenv("RX_STUCK_BELOW_C") ? (float)atof(getenv("RX_STUCK_BELOW_C")) : 10.0f);
+diff --git a/firmware/KilnFW/App/test/test_profile_executor_prestart.c b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+index 00aa3eac4..54f1f7468 100644
+--- a/firmware/KilnFW/App/test/test_profile_executor_prestart.c
++++ b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+@@ -805,6 +805,7 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
+             out->diag_frame_age_ms = g_stub_diag_frame_age_ms;
+             out->age_ms = g_stub_diag_age_ms;
+             for (int c_ = 0; c_ < 3; c_++) out->current_a[c_] = g_stub_ct_a[c_];
++            if (getenv("DC_K4CLOSED")) out->flags |= SAFETY_FLAG_RELAY; /* DEADCOLD scratch: K4 reported closed, as on a real firing */
+             if (g_stub_diag_tripped) out->diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+             out->diag_trip_mask = g_stub_diag_trip_mask;
+         }
+@@ -813,6 +814,7 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
+     }
+     if (out) {
+         if (g_stub_safety_rc == ESP_OK) *out = g_stub_safety_st;
++        if (g_stub_safety_rc == ESP_OK && getenv("DC_K4CLOSED")) out->flags |= SAFETY_FLAG_RELAY; /* DEADCOLD scratch */
+         else memset(out, 0, sizeof(*out));
+     }
+     return g_stub_safety_rc;
+@@ -1116,9 +1118,18 @@ bool zones_config_get_fuzzy_strength_pct(uint8_t zone_index, float *out_pct)
+     return s_test_fuzzy_strength_present;
+ }
+ 
++extern float g_stub_guard_extra[5]; extern bool g_stub_guard_extra_present; /* defined below */
+ bool zones_config_get_cross_zone_delta(uint8_t zone_index, float *out_max_delta_c)
+ {
+     (void)zone_index;
++    /* LOGTUNE2 study patch (scratch, never committed): RX_XZONE_C=<delta C> [RX_XZONE_PERIOD_S=<s>] turns guard 8 on, as the owner set it (150 C for 1800 s) */
++    const char *xz = getenv("RX_XZONE_C");
++    if (xz && atof(xz) > 0.0) {
++        if (out_max_delta_c) *out_max_delta_c = (float)atof(xz);
++        g_stub_guard_extra[4] = getenv("RX_XZONE_PERIOD_S") ? (float)atof(getenv("RX_XZONE_PERIOD_S")) : 1800.0f;
++        g_stub_guard_extra_present = true;
++        return true;
++    }
+     if (out_max_delta_c) *out_max_delta_c = 0.0f;
+     return false;
+ }

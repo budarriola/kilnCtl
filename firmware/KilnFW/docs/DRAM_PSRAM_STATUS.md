@@ -1027,3 +1027,36 @@ only, not a relocation, so it needed no soak to land in source, but it is
 still unflashed (the board is mid-firing) -- the next boot's `stack_margin`
 read should confirm the new worst case and can be pulled in the same pass
 that captures section 7's cap-raise numbers.
+
+## 240 MHz CPU clock soak checklist (2026-12-18, package LCD-B)
+
+`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y` is pinned in `sdkconfig.defaults` (was the IDF default 160). Goal: faster LCD
+rendering; at best 1.5x CPU, less in practice because code runs XIP from 40 MHz PSRAM (cache misses unchanged). The
+generated `sdkconfig` is gitignored and wins over the defaults: regenerate it before building, or the clock stays 160.
+**No 160 MHz baseline was taken before the kiln went to 240 MHz (skipped 2026-12-18), so nothing below compares against one.**
+Every item is an absolute pass limit. Record the readings in the bench log after the owner updates the kiln; any failure
+means: go back to the 160 MHz image (item 9) and report it.
+
+1. 240 MHz is live: `cpu_mhz` in `GET /api/board_temps` (and the "CPU clock N MHz" boot log line) reads 240.
+2. Die temperature: `esp32_c` below 70 C at kiln-room ambient, both idle (30 min after boot) and at the end of a full firing.
+3. Resets: zero brownout (level 7) resets, zero task-watchdog or interrupt-watchdog resets, zero panics, over an idle soak
+   (at least 2 h) and a full firing; check `reset_reason` and the crash records.
+4. Safety link: `safety_get_link_stats` shows no S6a or S6b trip, and the CRC/timeout counters do not grow during an idle
+   soak. Repeat during a flash write and an HTTPS update fetch (LINK_CRC_DURING_FETCH) and a Pico update through the ESP.
+5. MAX31856 fault, stale and SPI-timeout counters stay at zero during sustained LCD animation (shared bus); every zone
+   reading stays fresh. Cold-junction temperatures read sane (within the room range, no step at the clock change).
+6. SX1509 I2C error count stays zero; relay readback matches the commanded state; no ghost or missed touch taps over a
+   5 minute tap test.
+7. Runtime low-water marks, read from the running board (separate from the static ELF checks below):
+   - `GET /api/status` `heap_internal`: `min_free` at or above 8192 B (the internal floor) and `largest_free_block` at or above
+     7168 B (`KILN_DRAM_LARGEST_ALARM_BYTES`, `dram_margin.h`); `free` at or above 11903 B (`KILN_DRAM_FREE_ALARM_BYTES`).
+   - `heap_dma.min_free` and the PSRAM `min_free` do not fall below the values recorded at the start of the soak by more than
+     10 percent (a working limit, not a measured one: no earlier baseline exists, so the start-of-soak reading is the
+     reference here).
+   - Per-task stack low-water: no task reports a `stack_margin` HWM below its registered floor (diagnostics page / `stack_margin`
+     MCP tool).
+   Static, from the built ELF (run before flashing, they say nothing about runtime): `check_all_task_stack_budgets`,
+   `check_httpd_task_stack_budget` and `check_kilnfw_dram_bss_budget` all pass.
+8. LCD flush stats: `display_flush_us` mean at most 40 ms and worst case at most 150 ms (one 320x480 full-screen flush on
+   the shared SPI bus), with zero dropped flushes.
+9. One update cycle that ends ready to use, and a rollback to the previous 160 MHz image that still boots.

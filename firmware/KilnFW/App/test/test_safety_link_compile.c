@@ -74,8 +74,11 @@
 #include "profile_executor.h"
 #include "thermo_owner.h"
 #include "zones_config_accessors.h"
+#include "zones_config_json.h" /* THERMO_MASK_SAFETY_TC */
+#include "kilnlink/kilnlink_context.h"
 #include "safety_cfg_store.h"
 #include "kilnlink/kilnlink_fw_version.h" /* Frame C drift pin: CommonFW codec as reference */
+#include "kilnlink/kilnlink_power.h" /* cost-e1: Frame E energy_wh, encoded by the CommonFW codec */
 
 MAX31856Class *MAX31856_bus_channel(MAX31856BusClass *bus, uint8_t channel)
 { (void)bus; (void)channel; return NULL; }
@@ -83,12 +86,30 @@ esp_err_t MAX31856_get_config(MAX31856Class *ch, MAX31856Config *out_cfg)
 { (void)ch; (void)out_cfg; return ESP_FAIL; }
 esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t max_readings, size_t *out_count)
 { (void)bus; (void)out; (void)max_readings; (void)out_count; return ESP_FAIL; }
-uint8_t kiln_io_get_relay_shadow(const kiln_io_t *io) { (void)io; return 0; }
+static uint8_t s_stub_relay_shadow = 0;
+uint8_t kiln_io_get_relay_shadow(const kiln_io_t *io) { (void)io; return s_stub_relay_shadow; }
 uint8_t aux_outputs_cfg_enabled_mask(void) { return 0; } /* WP-9: safety_pico_relay_mask() */
+static uint8_t s_stub_step_relay_pub = 0; /* RELAYSTEP M3: relays held ON by profile relay steps */
+uint8_t profile_executor_step_relay_pub_mask(void) { return s_stub_step_relay_pub; }
+static bool s_stub_zones_active = false; /* WP6b test: report zones active with the own setpoints below */
+static float s_stub_own_sp[3] = {0.0f, 0.0f, 0.0f};
+static float s_stub_trim[3] = {0.0f, 0.0f, 0.0f};
+static float s_stub_target = 1200.0f;          /* S2-COOL test: the shared live target */
+static bool s_stub_zone_active[3] = {true, true, true};
+static profile_exec_state_t s_stub_exec_state = PROFILE_EXEC_IDLE;
 void profile_executor_get_status(profile_exec_status_t *out)
 {
     if (out) {
         memset(out, 0, sizeof(*out));
+        if (s_stub_zones_active) {
+            out->state = s_stub_exec_state;
+            out->target_c = s_stub_target; /* the shared target: must NOT be what the link sends per zone */
+            for (int i = 0; i < 3; i++) {
+                out->zones[i].active = s_stub_zone_active[i];
+                out->zones[i].own_setpoint_c = s_stub_own_sp[i];
+                out->zones[i].trim_applied_c = s_stub_trim[i];
+            }
+        }
     }
 }
 static bool s_stub_cfg_store_has_data = true;
@@ -97,25 +118,65 @@ bool safety_cfg_store_maybe_refetch(SafetyLinkClass *link, uint16_t live_config_
 { (void)link; (void)live_config_crc; return false; }
 bool safety_cfg_store_refetch(SafetyLinkClass *link, uint16_t config_crc)
 { (void)link; (void)config_crc; return false; }
+bool safety_cfg_store_refetch_nonblocking(SafetyLinkClass *link, uint16_t config_crc)
+{ (void)link; (void)config_crc; return false; }
+static MAX31856Reading s_stub_readings[4];
+static size_t s_stub_reading_count = 0;
 esp_err_t thermo_owner_command_read_all(MAX31856Reading *out, size_t max_readings, size_t *out_count)
-{ (void)out; (void)max_readings; (void)out_count; return ESP_FAIL; }
-bool zones_config_get_safety_tc_type(uint8_t *out_tc_type) { (void)out_tc_type; return false; }
+{
+    if (s_stub_reading_count == 0) { (void)out; (void)max_readings; (void)out_count; return ESP_FAIL; }
+    size_t n = s_stub_reading_count < max_readings ? s_stub_reading_count : max_readings;
+    memcpy(out, s_stub_readings, n * sizeof(out[0]));
+    *out_count = n;
+    return ESP_OK;
+}
+static uint8_t s_stub_tmask[8];  /* 0 = identity */
+static uint8_t s_stub_thermo_count = 3;
+static uint8_t s_stub_safety_tc_type = 0;
+uint8_t zones_config_get_thermo_count(void) { return s_stub_thermo_count; }
+static uint8_t s_stub_rmask[8];  /* 0 = identity */
+bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
+{
+    if (zone_index >= 8u) return false;
+    if (out_mask) *out_mask = s_stub_rmask[zone_index] ? s_stub_rmask[zone_index] : (uint8_t)(1u << zone_index);
+    return true;
+}
+bool zones_config_get_safety_tc_type(uint8_t *out_tc_type) { if (out_tc_type) *out_tc_type = s_stub_safety_tc_type; return true; }
 bool zones_config_is_valid(void) { return true; }
+static float s_stub_zone_cap[3] = {1300.0f, 1300.0f, 1300.0f}; /* S2-COOL: per-zone ceiling the floor is capped at */
+float zones_config_peek_slot_max_temp_c(uint8_t zone_index) { return zone_index < 3 ? s_stub_zone_cap[zone_index] : 0.0f; }
 /* AUDIT_THERMOCOUPLE LOW-1: the context frame now resolves each zone through its thermo mask.
  * Identity mask stub (zone i -> channel i); the mask-mean logic itself is covered in
  * test_max31856_hal_spi.c against the real thermo_zone_raw_from_readings(). */
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 {
     if (zone_index >= 8u) return false;
-    if (out_mask) *out_mask = (uint8_t)(1u << zone_index);
+    if (out_mask) *out_mask = s_stub_tmask[zone_index] ? s_stub_tmask[zone_index] : (uint8_t)(1u << zone_index);
     return true;
+}
+/* F1: mirrors the real thermo_reading_ok(): freshness is AGE, never .stale. */
+bool thermo_reading_ok(const MAX31856Reading *r)
+{
+    if (!r) return false;
+    bool too_old = r->continuous && (r->age_ms > MAX31856_CONTROL_MAX_AGE_MS);
+    bool fault_bits_bad = (r->fault_status & (0x01u | 0x02u | 0x40u | 0x80u)) != 0;
+    if (r->age_ms == MAX31856_READING_AGE_UNKNOWN) too_old = true;
+    return !r->spi_failed && !isnan(r->tc_temperature_c) && !fault_bits_bad && !too_old;
+}
+static float s_stub_j7_c = NAN;
+static bool s_stub_j7_ok = false;
+float thermo_zone_raw_with_j7(const MAX31856Reading *readings, size_t count, uint8_t thermo_mask, bool *out_valid)
+{
+    (void)readings; (void)count; (void)thermo_mask;
+    if (out_valid) *out_valid = s_stub_j7_ok;
+    return s_stub_j7_ok ? s_stub_j7_c : NAN;
 }
 float thermo_zone_raw_from_readings(const MAX31856Reading *readings, size_t count, uint8_t thermo_mask,
                                     bool *out_valid)
 {
     for (size_t r = 0; readings && r < count; r++) {
         if (thermo_mask == (uint8_t)(1u << readings[r].channel)) {
-            bool ok = !readings[r].spi_failed && !isnan(readings[r].tc_temperature_c);
+            bool ok = thermo_reading_ok(&readings[r]);
             if (out_valid) *out_valid = ok;
             return ok ? readings[r].tc_temperature_c : NAN;
         }
@@ -152,10 +213,11 @@ void safety_ceiling_sync_reconcile_on_link_up_nonblocking(SafetyLinkClass *link)
  * this compile-check executable links -- same "everything else is faked"
  * convention as the stubs above. The poll's real behaviour is not tested
  * here; this file only needs safety_poll_task() to link. */
+static bool s_stub_standing_diverged_latched = false;
 bool safety_ceiling_sync_is_standing_diverged(char *reason_out, size_t reason_cap)
 {
     if (reason_out && reason_cap > 0) { reason_out[0] = 0; }
-    return false;
+    return s_stub_standing_diverged_latched;
 }
 /* 2026-09-16 (HIGH 1 of the adversarial review of 60d6552f): these three
  * stubs are no longer inert. safety_poll_task is the SOLE sender of the
@@ -176,6 +238,22 @@ static int s_stub_autosave_calls = 0;
 #define STUB_SLOW_FLASH_JOB_US 11987003ull
 
 bool kiln_cfg_store_pico_half_recapture_pending(void) { return s_stub_recapture_pending; }
+/* KCFG-STALE: selective refresh owed after an operator-intent commit; serviced by the same job, bypassing the
+ * divergence gate. */
+static bool s_stub_refresh_owed = false;
+static int s_stub_refresh_service_calls = 0;
+static bool s_stub_restore_in_flight = false;
+static bool s_stub_refresh_failed = false;
+bool kiln_cfg_store_pico_half_refresh_owed(void) { return s_stub_refresh_owed; }
+bool kiln_cfg_store_pico_half_refresh_due_now(void) { return s_stub_refresh_owed && !s_stub_refresh_failed; }
+bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_cap)
+{
+    if (reason_out && reason_cap > 0) { reason_out[0] = 0; }
+    s_stub_refresh_service_calls++;
+    s_stub_refresh_owed = false;
+    return true;
+}
+bool backup_import_restore_in_flight(void) { return s_stub_restore_in_flight; }
 void *g_stub_autosave_dispatcher = (void *)-1;
 bool kiln_cfg_store_autosave_from_live_for_dispatcher(void *dispatcher_task, char *reason_out,
                                                       size_t reason_cap)
@@ -356,9 +434,14 @@ static void fake_inbox_push(const uart_proto_message_t *msg)
     s_fake_inbox_empty_poll_count = 0;
 }
 
+/* Poll-loop world (test_linksil_poll_loop_*): when set, the receive below, the broadcast and vTaskDelay() all run on one clock and one modelled Pico. */
+static esp_err_t (*s_pl_receive)(uart_proto_message_t *out_msg, uint32_t wait_ms) = NULL;
+static void (*s_pl_sent)(const uint8_t *payload, size_t length) = NULL;
+static void (*s_pl_delay)(uint32_t ms) = NULL;
 esp_err_t uart_protocol_receive(QueueHandle_t inbox, uart_proto_message_t *out_msg, TickType_t wait_ticks)
 {
     (void)inbox;
+    if (s_pl_receive) return s_pl_receive(out_msg, (uint32_t)wait_ticks);
     if (s_fake_inbox_pos < s_fake_inbox_count) {
         *out_msg = s_fake_inbox[s_fake_inbox_pos++];
         s_fake_inbox_empty_poll_count = 0;
@@ -432,7 +515,7 @@ static uart_proto_message_t s_stub_broadcast_leading_msg;
 #define STUB_BROADCAST_LOG_MAX 8
 static unsigned s_stub_broadcast_count = 0;
 static uint8_t s_stub_broadcast_cmd[STUB_BROADCAST_LOG_MAX];
-static uint8_t s_stub_broadcast_last_payload[64];
+static uint8_t s_stub_broadcast_last_payload[128];
 static bool s_stub_patch_request_id;
 static uint8_t s_stub_request_id_delta;
 static size_t s_stub_broadcast_last_len = 0;
@@ -440,6 +523,7 @@ esp_err_t uart_protocol_send_broadcast(uart_protocol_t *proto, uart_proto_device
                                         uint8_t dst_task, uint8_t src_task,
                                         const uint8_t *payload, size_t length)
 { (void)proto; (void)dst_device; (void)dst_task; (void)src_task;
+  if (s_pl_sent) { s_pl_sent(payload, length); return ESP_OK; }
   if (s_stub_broadcast_count < STUB_BROADCAST_LOG_MAX) {
       s_stub_broadcast_cmd[s_stub_broadcast_count] = (payload && length) ? payload[0] : 0u;
   }
@@ -501,6 +585,8 @@ static inline BaseType_t safety_link_test_xSemaphoreTake(SemaphoreHandle_t sem, 
 static TickType_t s_fake_tick_count = 0;
 static inline TickType_t safety_link_test_xTaskGetTickCount(void) { return s_fake_tick_count; }
 #define xTaskGetTickCount safety_link_test_xTaskGetTickCount
+static inline void safety_link_test_vTaskDelay(TickType_t ticks) { if (s_pl_delay) s_pl_delay((uint32_t)ticks); }
+#define vTaskDelay safety_link_test_vTaskDelay
 
 #include "../drivers/safety/safety_link.c"
 
@@ -544,6 +630,7 @@ uint32_t time_sync_utc_or_zero(void) { return 0u; }
 
 #undef xSemaphoreTake
 #undef xTaskGetTickCount
+#undef vTaskDelay
 
 // relay_authority.c -- the REAL, compiled chokepoint (not a stub -- no other
 // host test in this suite links the real relay_authority_on_blocked(),
@@ -586,6 +673,10 @@ static void set_diag_frame(uint8_t *p, uint8_t trip_reason, uint8_t state)
     memset(p, 0, SAFETY_LINK_DIAG_FRAME_LEN_V2);
     p[0] = SAFETY_CMD_DIAG;
     p[1] = trip_reason;
+    if (trip_reason >= 1u && trip_reason <= 16u) {
+        p[4] = (uint8_t)((1u << (trip_reason - 1u)) & 0xFFu); /* trip_mask LE, as the real Pico sends */
+        p[5] = (uint8_t)((1u << (trip_reason - 1u)) >> 8);
+    }
     p[24] = state;
 }
 
@@ -596,6 +687,374 @@ static SafetyLinkClass make_link(void)
     link.state_lock = xSemaphoreCreateMutex();
     link.xact_lock = xSemaphoreCreateMutex();
     return link;
+}
+
+static void test_context_zone_setpoint_is_own_wp6b(void)
+{
+    TEST_SECTION("WP6b: PUSH_CONTEXT zone setpoint_c is each zone's own setpoint (shared + trim), not the shared target");
+    SafetyLinkClass link = make_link();
+    link.context_io = (void *)&link;
+    link.context_thermo_bus = (void *)&link;
+    memset(s_stub_readings, 0, sizeof(s_stub_readings));
+    for (int i = 0; i < 3; i++) {
+        s_stub_readings[i].channel = (uint8_t)i;
+        s_stub_readings[i].tc_temperature_c = 100.0f + (float)i;
+    }
+    s_stub_reading_count = 3;
+    memset(s_stub_tmask, 0, sizeof(s_stub_tmask));
+    memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
+    s_stub_zones_active = true;
+    s_stub_own_sp[0] = 1200.0f;
+    s_stub_own_sp[1] = 1225.0f; /* +25 C trim */
+    s_stub_own_sp[2] = 1190.0f; /* -10 C trim */
+    s_stub_trim[1] = 25.0f;
+    s_stub_trim[2] = -10.0f;
+    s_stub_broadcast_count = 0;
+    safety_build_and_send_context(&link);
+    kilnlink_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    TEST_CHECK(kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx) == KILNLINK_CONTEXT_OK,
+               "context frame decodes");
+    TEST_CHECK(ctx.zones[0].setpoint_c == 1200.0f, "zero-trim zone sends the shared target");
+    TEST_CHECK(ctx.zones[1].setpoint_c == 1225.0f, "a +25 C trimmed zone sends its own setpoint (S2 threshold moves by 25)");
+    TEST_CHECK(ctx.zones[2].setpoint_c == 1190.0f, "a negative-trim zone sends its own setpoint");
+    /* approach-capped cool: commanded setpoint (effective target + trim) below shared + trim: S2 gets the higher */
+    s_stub_own_sp[2] = 1170.0f; /* capped effective target 1180 - 10 */
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[2].setpoint_c == 1190.0f, "a commanded setpoint below shared + trim sends shared + trim (S2 safe direction)");
+    /* capped cool where the effective target is ABOVE the shared target: the commanded setpoint wins */
+    s_stub_own_sp[0] = 1250.0f;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].setpoint_c == 1250.0f, "a capped zone whose effective target is above the shared target sends its commanded setpoint");
+    s_stub_zones_active = false;
+    s_stub_trim[1] = s_stub_trim[2] = 0.0f;
+}
+
+/* S2-COOL wiring (LOW-3): the frame builder feeds s2_cool_floor from the ACTIVE zones with a valid reading (a J7 zone through the
+ * J7 value), sends max(normal, floor) capped per zone at that zone's ceiling (0 = 2500 C fallback), and only to active zones. */
+static void s2c_frame(SafetyLinkClass *link, kilnlink_context_t *ctx, float target, float r0, float r1, float r2)
+{
+    s_stub_readings[0].tc_temperature_c = r0;
+    s_stub_readings[1].tc_temperature_c = r1;
+    s_stub_readings[2].tc_temperature_c = r2;
+    s_stub_target = target;
+    for (int i = 0; i < 3; i++) s_stub_own_sp[i] = target;
+    safety_build_and_send_context(link);
+    memset(ctx, 0, sizeof(*ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, ctx);
+}
+
+static void test_context_s2_cool_floor_wiring(void)
+{
+    TEST_SECTION("S2-COOL: the context frame sends the floor per zone: capped at each zone's ceiling, active zones only, measured-valid only, J7 zone included");
+    SafetyLinkClass link = make_link();
+    link.context_io = (void *)&link;
+    link.context_thermo_bus = (void *)&link;
+    memset(s_stub_readings, 0, sizeof(s_stub_readings));
+    for (int i = 0; i < 3; i++) s_stub_readings[i].channel = (uint8_t)i;
+    s_stub_reading_count = 3;
+    memset(s_stub_tmask, 0, sizeof(s_stub_tmask));
+    memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
+    s_stub_zones_active = true;
+    s_stub_exec_state = PROFILE_EXEC_RUNNING;
+    s_stub_broadcast_count = 0;
+    s2_cool_floor_reset();
+    kilnlink_context_t ctx;
+    s2c_frame(&link, &ctx, 1200.0f, 1200.0f, 1190.0f, 1195.0f); /* hold: converged, no floor */
+    TEST_CHECK(ctx.zones[0].setpoint_c == 1200.0f, "during the hold the setpoint is the plain target");
+    s2c_frame(&link, &ctx, 30.0f, 1198.0f, 1190.0f, 1195.0f); /* ramp-0 free cool */
+    TEST_CHECK(fabsf(ctx.zones[0].setpoint_c - 1193.0f) < 0.01f, "free cool: zone 0 (hottest, 1198) sends hottest - 5");
+    TEST_CHECK(fabsf(ctx.zones[1].setpoint_c - 1193.0f) < 0.01f && fabsf(ctx.zones[2].setpoint_c - 1193.0f) < 0.01f, "every active zone sends the floor");
+    /* per-zone cap: zone 2 has a 1000 C ceiling; zone 1 an unset ceiling (0 -> 2500 fallback, so the floor passes uncapped) */
+    s_stub_zone_cap[2] = 1000.0f;
+    s_stub_zone_cap[1] = 0.0f;
+    s2c_frame(&link, &ctx, 30.0f, 1190.0f, 1185.0f, 1180.0f);
+    TEST_CHECK(fabsf(ctx.zones[0].setpoint_c - 1185.0f) < 0.01f, "zone 0 sends the floor (1190 - 5)");
+    TEST_CHECK(ctx.zones[2].setpoint_c == 1000.0f, "zone 2's floor is capped at its own ceiling");
+    TEST_CHECK(fabsf(ctx.zones[1].setpoint_c - 1185.0f) < 0.01f, "a ceiling of 0 falls back to 2500 C: the floor is sent");
+    s_stub_zone_cap[1] = s_stub_zone_cap[2] = 1300.0f;
+    /* an inactive zone gets no setpoint and does not feed the floor */
+    s_stub_zone_active[1] = false;
+    s2c_frame(&link, &ctx, 30.0f, 1180.0f, 1500.0f, 1170.0f);
+    TEST_CHECK(isnan(ctx.zones[1].setpoint_c), "an inactive zone still sends no setpoint");
+    TEST_CHECK(fabsf(ctx.zones[0].setpoint_c - 1180.0f) < 0.01f, "an inactive zone's 1500 C reading is not fed (no rise-drop, floor from the active zones' minima)");
+    s_stub_zone_active[1] = true;
+    /* a stale/invalid reading is not noted: zone 0 fault bits make it not ok */
+    s_stub_readings[0].fault_status = 0x01u;
+    s2c_frame(&link, &ctx, 30.0f, 1900.0f, 1170.0f, 1160.0f);
+    TEST_CHECK(ctx.zones[1].setpoint_c > 1100.0f && ctx.zones[1].setpoint_c < 1200.0f, "an invalid reading (fault bit) is not fed to the floor");
+    s_stub_readings[0].fault_status = 0;
+    /* J7 zone (zone 1) is included through the J7 value */
+    s2_cool_floor_reset();
+    s_stub_tmask[1] = THERMO_MASK_SAFETY_TC;
+    s_stub_j7_c = 1210.0f;
+    s_stub_j7_ok = true;
+    s2c_frame(&link, &ctx, 1200.0f, 1000.0f, 0.0f, 1000.0f); /* converged: reference frame */
+    s_stub_j7_c = 1209.0f;
+    s2c_frame(&link, &ctx, 30.0f, 1000.0f, 0.0f, 1000.0f);
+    TEST_CHECK(fabsf(ctx.zones[0].setpoint_c - 1204.0f) < 0.01f, "the J7 zone value (1209) is the hottest and sets the floor");
+    s_stub_j7_ok = false;
+    s_stub_tmask[1] = 0;
+    s_stub_exec_state = PROFILE_EXEC_IDLE;
+    s_stub_target = 1200.0f;
+    s_stub_zones_active = false;
+    s2_cool_floor_reset();
+}
+
+static void test_context_zone_blocks_a4_b4(void)
+{
+    TEST_SECTION("A4/B4: PUSH_CONTEXT zone blocks -- J7 zone has no measurement and SOURCE_SAFETY_TC; "
+                 "tc_fault/sample_counter follow the zone's own mask; RELAY_ON follows the Pico-visible relay mask");
+    SafetyLinkClass link = make_link();
+    link.context_io = (void *)&link;          /* any non-NULL; stubs ignore it */
+    link.context_thermo_bus = (void *)&link;
+    memset(s_stub_readings, 0, sizeof(s_stub_readings));
+    for (int i = 0; i < 3; i++) {
+        s_stub_readings[i].channel = (uint8_t)i;
+        s_stub_readings[i].tc_temperature_c = 100.0f + (float)i;
+        s_stub_readings[i].fault_status = (uint8_t)((i == 2) ? 0x08u : (0x10u << i)); /* never 0x43: those make thermo_reading_ok false */
+        s_stub_readings[i].conv_count = (uint8_t)(0x40u + i); /* j7ride */
+        s_stub_readings[i].stale = false;
+    }
+    s_stub_reading_count = 3;
+    s_stub_tmask[0] = 0x04u;                  /* zone 0 reads channel 2 */
+    s_stub_tmask[1] = THERMO_MASK_SAFETY_TC;  /* zone 1 = J7 */
+    s_stub_rmask[0] = 0x06u;                  /* zone 0 owns relays 2 and 3 */
+    s_stub_rmask[1] = 0x01u;
+    s_stub_relay_shadow = 0x04u;              /* relay 3 on only */
+
+    s_stub_broadcast_count = 0;
+    safety_build_and_send_context(&link);
+    kilnlink_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    TEST_CHECK(s_stub_broadcast_count == 1 && kilnlink_context_decode(s_stub_broadcast_last_payload,
+               s_stub_broadcast_last_len, &ctx) == KILNLINK_CONTEXT_OK, "context frame encodes and decodes");
+    TEST_CHECK(ctx.zone_count >= 2, "context carries zones");
+    const kilnlink_zone_context_t *z0 = &ctx.zones[0], *z1 = &ctx.zones[1];
+    TEST_CHECK(z0->tc_fault == 0x08u, "zone 0 tc_fault comes from channel 2 (its thermo_mask), not channel 0");
+    TEST_CHECK((z0->flags & KILNLINK_ZONE_FLAG_MEASURED_VALID) && z0->measured_c == 102.0f,
+               "zone 0 measured from channel 2");
+    TEST_CHECK(link.context_sample_counter[0] >= 1u && z0->sample_counter >= 1u,
+               "zone 0 sample counter is per ZONE and advances when its mask channel (2) is fresh");
+    TEST_CHECK(z0->flags & KILNLINK_ZONE_FLAG_RELAY_ON,
+               "zone 0 RELAY_ON from relay_mask & Pico relay mask although executor flag is clear");
+    TEST_CHECK(!(z1->flags & KILNLINK_ZONE_FLAG_RELAY_ON), "zone 1 relay 1 off -> RELAY_ON clear");
+    TEST_CHECK(z1->flags & KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC, "J7 zone sets SOURCE_SAFETY_TC");
+    TEST_CHECK(!(z1->flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "J7 zone MEASURED_VALID clear");
+    TEST_CHECK(isnan(z1->measured_c), "J7 zone measured_c NaN");
+    TEST_CHECK(z1->tc_fault == 0u, "J7 zone tc_fault 0");
+    TEST_CHECK(z1->sample_counter == 0u && link.context_sample_counter[1] == 0u, "J7 zone sample counter frozen");
+    TEST_CHECK(z1->conv_counter == 0u, "j7ride: a J7 zone carries conv_counter 0");
+    TEST_CHECK(z0->conv_counter == 0x42u, "j7ride: a thermocouple zone carries its channel's true conversion counter (channel 2)");
+
+    memset(s_stub_tmask, 0, sizeof(s_stub_tmask));
+    memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
+    s_stub_reading_count = 0;
+    s_stub_relay_shadow = 0;
+}
+
+static void test_context_step_relay_not_reported(void)
+{
+    TEST_SECTION("RELAYSTEP M3: a relay held ON by a profile relay step is not in the relay mask sent to the Pico; a heater relay is");
+    SafetyLinkClass link = make_link();
+    link.context_io = (void *)&link;
+    link.context_thermo_bus = (void *)&link;
+    s_stub_relay_shadow = 0x0Cu;     /* relay 3 (heater) and relay 4 (vent step) on */
+    s_stub_step_relay_pub = 0x08u;
+    s_stub_broadcast_count = 0;
+    safety_build_and_send_context(&link);
+    kilnlink_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    TEST_CHECK(s_stub_broadcast_count == 1 && kilnlink_context_decode(s_stub_broadcast_last_payload,
+               s_stub_broadcast_last_len, &ctx) == KILNLINK_CONTEXT_OK, "M3: context frame decodes");
+    TEST_CHECK(ctx.relay_now_mask == 0x04u, "M3: the step relay is stripped, the heater relay stays");
+    TEST_CHECK((ctx.relay_recent_mask & 0x08u) == 0u, "M3: the step relay never enters the recent mask");
+    s_stub_step_relay_pub = 0;
+    s_stub_relay_shadow = 0;
+}
+
+static void test_context_zone_blocks_review_lows(void)
+{
+    TEST_SECTION("review LOW-1..5: beyond-thermo_count zones carry no mask, multi-bit fault OR / freshness, first-bit fallback, "
+                 "J7 constant counter and safety tc_type, no-bus zone entries");
+    SafetyLinkClass link = make_link();
+    link.context_io = (void *)&link;
+    link.context_thermo_bus = (void *)&link;
+    memset(s_stub_readings, 0, sizeof(s_stub_readings));
+    for (int i = 0; i < 3; i++) {
+        s_stub_readings[i].channel = (uint8_t)i;
+        s_stub_readings[i].tc_temperature_c = 100.0f + (float)i;
+    }
+    s_stub_reading_count = 3;
+    kilnlink_context_t ctx;
+
+    /* LOW-2: 2-zone kiln, relay 3 in zone 0 mask; zone 2 (beyond thermo_count) must not get RELAY_ON. */
+    s_stub_thermo_count = 2;
+    s_stub_rmask[0] = 0x05u; /* relays 1 and 3 */
+    s_stub_rmask[1] = 0x02u;
+    s_stub_relay_shadow = 0x04u; /* relay 3 on */
+    s_stub_broadcast_count = 0;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    TEST_CHECK(kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx) == KILNLINK_CONTEXT_OK,
+               "LOW-2: frame decodes");
+    TEST_CHECK((ctx.zones[0].flags & KILNLINK_ZONE_FLAG_RELAY_ON) != 0u, "LOW-2: zone 0 owns relay 3 -> RELAY_ON");
+    TEST_CHECK(!(ctx.zones[2].flags & KILNLINK_ZONE_FLAG_RELAY_ON), "LOW-2: zone 2 beyond thermo_count never RELAY_ON");
+    TEST_CHECK(!(ctx.zones[2].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID) && ctx.zones[2].tc_fault == 0u,
+               "LOW-2: zone 2 has no channel (no measurement, no fault)");
+
+    /* LOW-3: multi-bit mask 0x03: tc_fault ORs both channels; counter advances only when BOTH are fresh. */
+    s_stub_thermo_count = 3;
+    memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
+    s_stub_relay_shadow = 0;
+    s_stub_tmask[0] = 0x03u;
+    s_stub_tmask[1] = 0x04u;
+    s_stub_readings[0].fault_status = 0x10u;
+    s_stub_readings[1].fault_status = 0x20u;
+    memset(link.context_sample_counter, 0, sizeof(link.context_sample_counter));
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].tc_fault == 0x30u, "LOW-3: tc_fault is the OR over every channel in the mask");
+    TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: both channels fresh -> counter advances");
+    s_stub_readings[1].continuous = true;
+    s_stub_readings[1].age_ms = MAX31856_CONTROL_MAX_AGE_MS + 1u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: one age-expired channel in the mask -> counter holds");
+    s_stub_readings[1].age_ms = 0u;
+    /* F1: a .stale flag (no new conversion for this reader) with a fresh age keeps the counter advancing. */
+    s_stub_readings[1].stale = true;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].sample_counter == 2u, "F1: stale-flagged but age-fresh channel -> counter advances");
+    s_stub_readings[1].stale = false;
+    link.context_sample_counter[0] = 1u;
+    /* LOW: MEASURED_VALID follows the counter's freshness rule (single-channel mask: the stub resolves it). */
+    s_stub_tmask[0] = 0x01u;
+    s_stub_readings[0].continuous = true;
+    s_stub_readings[0].age_ms = MAX31856_CONTROL_MAX_AGE_MS + 1u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(!(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "LOW: an age-expired channel -> MEASURED_VALID clear");
+    s_stub_readings[0].age_ms = 0u;
+    s_stub_readings[0].stale = true;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK((ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID) && ctx.zones[0].measured_c == 100.0f,
+               "F1: stale-flagged but age-fresh channel keeps MEASURED_VALID and the measured value");
+    s_stub_readings[0].stale = false;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID, "LOW control: fresh channel -> MEASURED_VALID");
+    /* ZR-04: fault 0x01 (OPEN) is not ok in the real thermo_reading_ok -> no MEASURED_VALID. */
+    s_stub_readings[0].fault_status = 0x01u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(!(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "ZR-04: OPEN fault -> MEASURED_VALID clear");
+    s_stub_readings[0].fault_status = 0u;
+    /* ZR-05: a non-continuous channel is fresh only when !stale. */
+    s_stub_readings[0].continuous = false;
+    s_stub_readings[0].stale = true;
+    {
+        uint8_t before = link.context_sample_counter[0];
+        safety_build_and_send_context(&link);
+        memset(&ctx, 0, sizeof(ctx));
+        (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+        TEST_CHECK(!(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "ZR-05: stale one-shot -> MEASURED_VALID clear");
+        TEST_CHECK(link.context_sample_counter[0] == before, "ZR-05: stale one-shot -> counter holds");
+    }
+    s_stub_readings[0].stale = false;
+    {
+        uint8_t before = link.context_sample_counter[0];
+        safety_build_and_send_context(&link);
+        memset(&ctx, 0, sizeof(ctx));
+        (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+        TEST_CHECK(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID, "ZR-05: non-stale one-shot -> MEASURED_VALID");
+        TEST_CHECK(link.context_sample_counter[0] == (uint8_t)(before + 1u), "ZR-05: non-stale one-shot -> counter advances");
+    }
+    /* ZR-11: mask 0x03, channel 0 continuous and fresh, channel 1 a stale one-shot: the zone stays valid with
+     * the mean of channel 0 only, and the counter holds (not every mask channel is ok). */
+    s_stub_tmask[0] = 0x03u;
+    s_stub_readings[0].continuous = true;
+    s_stub_readings[0].stale = false;
+    s_stub_readings[1].continuous = false;
+    s_stub_readings[1].stale = true;
+    {
+        uint8_t before = link.context_sample_counter[0];
+        safety_build_and_send_context(&link);
+        memset(&ctx, 0, sizeof(ctx));
+        (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+        TEST_CHECK((ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID) && ctx.zones[0].measured_c == 100.0f,
+                   "ZR-11: stale one-shot sibling -> zone valid, mean from channel 0 only");
+        TEST_CHECK(link.context_sample_counter[0] == before, "ZR-11: stale one-shot sibling -> counter holds");
+    }
+    s_stub_readings[1].stale = false;
+    {
+        safety_build_and_send_context(&link);
+        memset(&ctx, 0, sizeof(ctx));
+        (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+        TEST_CHECK(ctx.zones[0].measured_c == 100.5f, "ZR-11: both ok -> mean of both channels");
+    }
+    s_stub_readings[0].continuous = false;
+    s_stub_readings[1].continuous = false;
+
+    link.context_sample_counter[0] = 1u; /* back to the value the LOW-3 checks above left */
+    /* LOW-4: mask 0x06 where channel 1 has no reading: the channel that does have one supplies the fault. */
+    s_stub_tmask[0] = 0x06u;
+    s_stub_tmask[1] = 0x01u;
+    s_stub_readings[1].channel = 7u; /* no reading for channel 1 */
+    s_stub_readings[0].fault_status = 0u;
+    s_stub_readings[2].fault_status = 0x08u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].tc_fault == 0x08u, "LOW-4: the channel that has a reading supplies the fault");
+    TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: a mask channel with no reading is not fresh -> counter holds");
+    s_stub_readings[1].channel = 1u;
+
+    /* LOW-5: J7 on zone 1 while channel 1 is read by zone 0: constant counter 0, safety tc_type. */
+    s_stub_tmask[0] = 0x02u;
+    s_stub_tmask[1] = THERMO_MASK_SAFETY_TC;
+    s_stub_safety_tc_type = 4u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[1].sample_counter == 0u && (ctx.zones[1].flags & KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC),
+               "LOW-5: J7 counter is constant even though another zone uses channel 1");
+    TEST_CHECK(ctx.zones[1].tc_type == 4u, "LOW-5: J7 entry carries the safety tc_type");
+
+    /* LOW-1: no thermo bus -> the configured zones are still sent, MEASURED_VALID clear, RELAY_ON kept. */
+    link.context_thermo_bus = NULL;
+    s_stub_thermo_count = 2;
+    s_stub_tmask[0] = 0x01u;
+    s_stub_tmask[1] = 0x02u;
+    s_stub_rmask[0] = 0x04u;
+    s_stub_rmask[1] = 0x02u;
+    s_stub_relay_shadow = 0x04u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zone_count == 2u, "LOW-1: no bus -> the configured zones (2) are sent, not zero");
+    TEST_CHECK(!(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "LOW-1: MEASURED_VALID clear without a bus");
+    TEST_CHECK((ctx.zones[0].flags & KILNLINK_ZONE_FLAG_RELAY_ON) != 0u, "LOW-1: per-zone RELAY_ON still sent");
+
+    memset(s_stub_tmask, 0, sizeof(s_stub_tmask));
+    memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
+    s_stub_reading_count = 0;
+    s_stub_relay_shadow = 0;
+    s_stub_thermo_count = 3;
+    s_stub_safety_tc_type = 0;
 }
 
 static void test_apply_status_accepts_v1_and_v2_lengths(void)
@@ -664,6 +1123,103 @@ static void set_power_frame_v2(uint8_t *p, uint8_t flags, uint16_t c0, uint16_t 
     memcpy(&p[55], &c0, sizeof(uint16_t));
     memcpy(&p[57], &c1, sizeof(uint16_t));
     memcpy(&p[59], &c2, sizeof(uint16_t));
+}
+
+// cost-e1: the Frame E energy counter is cached and served by safety_link_get_power_energy_ex(). The frame is produced by the CommonFW
+// ENCODER (the reference layout), so a drift in either side's byte offset or flag bit turns this red. The flags go through the codec
+// (pw.flags -> wire -> safety_apply_power), never by setting cached fields.
+static void power_energy_apply_flags(SafetyLinkClass *link, double energy_wh, float p_total_w, uint8_t flags)
+{
+    kilnlink_power_t pw;
+    memset(&pw, 0, sizeof(pw));
+    pw.power_window_s = 120;
+    pw.flags = flags;
+    pw.mains_voltage_v = 240.0f;
+    pw.p_total_w = p_total_w;
+    pw.energy_wh = energy_wh;
+    uint8_t wire[KILNLINK_POWER_LEN_V2];
+    kilnlink_power_status_t st = KILNLINK_POWER_ERR_BUFFER_TOO_SMALL;
+    size_t len = kilnlink_power_encode(&pw, wire, sizeof(wire), &st);
+    TEST_CHECK(len == KILNLINK_POWER_LEN_V2 && st == KILNLINK_POWER_OK, "codec encodes a Frame E");
+    uart_proto_message_t msg;
+    memset(&msg, 0, sizeof(msg));
+    memcpy(msg.payload, wire, len);
+    msg.length = (uint8_t)len;
+    msg.rx_ms = uart_proto_rx_stamp_ms(s_fake_tick_count);
+    TEST_CHECK(safety_apply_power(link, &msg) == true, "the encoded Frame E is accepted");
+    link->ever_received = true;
+    link->cached_tick = s_fake_tick_count;
+}
+
+static void power_energy_apply(SafetyLinkClass *link, double energy_wh, float p_total_w)
+{
+    power_energy_apply_flags(link, energy_wh, p_total_w, 0u);
+}
+
+static void test_power_energy_cached_and_gated_on_link_and_freshness(void)
+{
+    TEST_SECTION("cost-e1: Frame E energy_wh round-trips from an encoded frame; invalid when the link is down or the frame is stale");
+    SafetyLinkClass link = make_link();
+    link.initialized = true;
+    safety_link_power_energy_t pe;
+    TEST_CHECK(safety_link_get_power_energy_ex(&link, &pe) == ESP_OK && !pe.valid && pe.energy_wh == 0.0, "no frame yet: invalid, energy 0");
+
+    power_energy_apply(&link, 1234.5678, 900.0f);
+    TEST_CHECK(safety_link_get_power_energy_ex(&link, &pe) == ESP_OK, "getter ok");
+    TEST_CHECK(pe.valid && pe.energy_wh == 1234.5678 && pe.power_total_w == 900.0f, "fresh frame, link up: energy and total power round-trip exactly");
+
+    power_energy_apply(&link, 0.0, NAN);
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(pe.valid && pe.energy_wh == 0.0 && isnan(pe.power_total_w), "a zero counter is valid (non-negative); NaN power is passed through for the caller to judge");
+
+    power_energy_apply(&link, -5.0, 100.0f);
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(!pe.valid && pe.energy_wh == 0.0, "a negative counter is invalid");
+
+    power_energy_apply(&link, (double)NAN, 100.0f);
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(!pe.valid, "a NaN counter is invalid");
+
+    power_energy_apply(&link, 50.0, 100.0f);
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(pe.valid && pe.energy_wh == 50.0, "valid again after a good frame");
+    {
+        /* review H2 / LOW-5: the flag bits decoded through the real codec, each separately */
+        power_energy_apply_flags(&link, 50.0, 100.0f, KILNLINK_POWER_FLAG_CALIBRATED | KILNLINK_POWER_FLAG_MAINS_VOLTAGE_CONFIGURED);
+        TEST_CHECK(safety_link_get_power_energy_ex(&link, &pe) == ESP_OK && pe.valid && pe.energy_wh == 50.0 && pe.calibrated && pe.mains_configured && !pe.clipped,
+                   "codec flags CALIBRATED + MAINS_CONFIGURED: both set, clipped clear");
+        power_energy_apply_flags(&link, 50.0, 100.0f, KILNLINK_POWER_FLAG_MAINS_VOLTAGE_CONFIGURED | KILNLINK_POWER_FLAG_ANY_CHANNEL_CLIPPED);
+        (void)safety_link_get_power_energy_ex(&link, &pe);
+        TEST_CHECK(pe.valid && !pe.calibrated && pe.mains_configured && pe.clipped, "codec flags MAINS + CLIPPED: calibrated clear");
+        power_energy_apply_flags(&link, 50.0, 100.0f, KILNLINK_POWER_FLAG_CALIBRATED);
+        (void)safety_link_get_power_energy_ex(&link, &pe);
+        TEST_CHECK(pe.valid && pe.calibrated && !pe.mains_configured && !pe.clipped, "codec flag CALIBRATED alone: mains-configured clear");
+        power_energy_apply_flags(&link, 50.0, 100.0f, 0u);
+        (void)safety_link_get_power_energy_ex(&link, &pe);
+        TEST_CHECK(pe.valid && !pe.calibrated && !pe.mains_configured && !pe.clipped, "no flags on the wire: all clear");
+        power_energy_apply_flags(&link, 50.0, 100.0f, KILNLINK_POWER_FLAG_CALIBRATED);
+        link.ever_received = false;
+        (void)safety_link_get_power_energy_ex(&link, &pe);
+        TEST_CHECK(!pe.valid && !pe.calibrated && !pe.mains_configured && !pe.clipped, "link down: every flag false");
+        link.ever_received = true;
+        TEST_CHECK(safety_link_get_power_energy_ex(NULL, &pe) == ESP_ERR_INVALID_ARG, "extended getter: null link refused");
+    }
+
+    /* stale frame, link still up: the link's own status frame keeps arriving, the POWER frame does not */
+    power_energy_apply(&link, 50.0, 100.0f);
+    const uint32_t t0 = uart_proto_rx_stamp_ms(s_fake_tick_count);
+    while ((uint32_t)(uart_proto_rx_stamp_ms(s_fake_tick_count) - t0) < SAFETY_LINK_POWER_FRESH_MS + 500u) {
+        s_fake_tick_count += 10;
+    }
+    link.cached_tick = s_fake_tick_count; /* link up (a status frame just arrived) */
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(!pe.valid && pe.energy_wh == 0.0, "frame older than SAFETY_LINK_POWER_FRESH_MS with the link up: invalid");
+
+    /* link down, frame fresh: a long silence on the status frames */
+    power_energy_apply(&link, 60.0, 100.0f);
+    link.ever_received = false; /* a link that never received a status frame is down */
+    (void)safety_link_get_power_energy_ex(&link, &pe);
+    TEST_CHECK(!pe.valid, "link down: invalid even though a POWER frame is cached");
 }
 
 static void test_apply_power_accepts_v1_and_v2_lengths_and_gates_counts_on_flag(void)
@@ -2916,6 +3472,76 @@ static void test_recapture_not_posted_while_cache_unfetched(void)
     s_fake_tick_count = 0;
 }
 
+// KCFG-STALE: a refresh owed by an ESP-sanctioned commit is posted and performed even while the standing
+// divergence is latched (it is what caused it); a bare standing divergence with no refresh owed still is not.
+static void test_refresh_owed_posts_despite_standing_divergence(void)
+{
+    TEST_SECTION("safety_poll: KCFG-STALE refresh runs through the confirmed (gate-bypassing) recapture");
+    fake_time_reset_all();
+    s_stub_standing_diverged_latched = true;
+    s_stub_cfg_store_has_data = true;
+    s_stub_recapture_pending = false;
+    s_stub_refresh_owed = false;
+    s_stub_posted_fn = NULL;
+    s_stub_autosave_calls = 0;
+    s_stub_refresh_service_calls = 0;
+
+    s_fake_tick_count += 6000u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn == NULL, "standing divergence with nothing owed posts nothing");
+
+    s_stub_refresh_owed = true;
+    s_fake_tick_count += 6000u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn != NULL, "an owed refresh posts a job despite the latched divergence");
+    stub_run_posted_job_as_the_worker_would();
+    TEST_CHECK(s_stub_refresh_service_calls == 1, "the job uses the selective refresh service");
+    TEST_CHECK(s_stub_autosave_calls == 0, "and not the divergence-gated autosave");
+
+    // FWSLOT-L1: an owed refresh is serviced on the very NEXT tick (~0.5 s later), not after the 5 s housekeeping interval.
+    s_stub_refresh_owed = true;
+    s_stub_posted_fn = NULL;
+    s_fake_tick_count += 500u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn != NULL, "an owed refresh is posted again within one poll tick, not after 5 s");
+    stub_run_posted_job_as_the_worker_would();
+    // After a failed refresh save the 5 s interval applies again (so the 5-failure give-up spans ~25 s).
+    s_stub_refresh_owed = true;
+    s_stub_refresh_failed = true;
+    s_stub_posted_fn = NULL;
+    s_fake_tick_count += 500u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn == NULL, "owed but already failed once: the 5 s interval throttles the retry");
+    s_fake_tick_count += 6000u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn != NULL, "...and it retries once the interval has passed");
+    stub_run_posted_job_as_the_worker_would();
+    s_stub_refresh_failed = false;
+    // ...whereas with nothing owed the 5 s throttle still applies.
+    s_stub_refresh_owed = false;
+    s_stub_recapture_pending = true;
+    s_stub_standing_diverged_latched = false;
+    s_stub_posted_fn = NULL;
+    s_fake_tick_count += 500u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn == NULL, "nothing owed: the 5 s interval still throttles the normal recapture");
+    s_stub_recapture_pending = false;
+    s_stub_standing_diverged_latched = true;
+
+    // KCFG-STALE: a backup restore in flight holds the refresh off (it stays pending)
+    s_stub_refresh_owed = true;
+    s_stub_restore_in_flight = true;
+    s_stub_posted_fn = NULL;
+    s_fake_tick_count += 6000u;
+    safety_poll_service_pico_half_recapture();
+    TEST_CHECK(s_stub_posted_fn == NULL, "restore in flight: no job posted");
+    TEST_CHECK(s_stub_refresh_owed, "restore in flight: the refresh stays pending");
+    s_stub_restore_in_flight = false;
+    s_stub_refresh_owed = false;
+    s_stub_standing_diverged_latched = false;
+    s_fake_tick_count = 0;
+}
+
 // --------------------------------------------------------------------------
 // 2026-09-24 fault-edge instrumentation (safety_link.h's safety_fault_edge_t
 // comment): the ring/counters that let a latched S6a mainFault be traced
@@ -3941,6 +4567,20 @@ static void test_boot_clear_persistent_refusal_gives_up_after_bound(void)
                "attempt count never exceeds the bound");
 }
 
+/* M-b: an i_present_a above the Pico ceiling is clamped before every push. */
+static void test_set_param_clamps_i_present_a(void)
+{
+    TEST_SECTION("M-b -- ESP clamps i_present_a (0x0301) to 20 A before pushing to the Pico");
+    kilnlink_set_param_t m = { .param_id = 0x0301u, .type = KILNLINK_PARAM_TYPE_F32 };
+    m.value.f32_val = 35.0f;
+    TEST_CHECK(kilnlink_set_param_clamp_i_present(&m) && m.value.f32_val == 20.0f, "35 A clamps to 20 A");
+    m.value.f32_val = 5.0f;
+    TEST_CHECK(!kilnlink_set_param_clamp_i_present(&m) && m.value.f32_val == 5.0f, "5 A untouched");
+    m.value.f32_val = 35.0f;
+    m.param_id = 0x0302u;
+    TEST_CHECK(!kilnlink_set_param_clamp_i_present(&m) && m.value.f32_val == 35.0f, "other ids untouched");
+}
+
 static void test_boot_clear_never_fires_for_a_non_s6a_trip(void)
 {
     TEST_SECTION("safety_link_service_boot_clear_if_pending -- a trip reason other than "
@@ -3958,6 +4598,169 @@ static void test_boot_clear_never_fires_for_a_non_s6a_trip(void)
     TEST_CHECK(s_stub_broadcast_count == base, "no CLEAR_TRIP is ever sent for a non-S6a trip reason");
     TEST_CHECK(s_boot_clear_attempts == 0, "attempt count stays at 0 -- this trip is simply not "
                                             "this mechanism's to clear");
+}
+
+
+// Owner 2026-11-29 (update leaves the kiln ready): the update-reboot window reuses the boot-clean machinery,
+// strictly S6a with trip_mask exactly 0x0020, and only while armed.
+static unsigned drive_one_diag_mask_and_service(SafetyLinkClass *link, uint8_t trip_reason, uint16_t mask)
+{
+    uart_proto_message_t status;
+    memset(&status, 0, sizeof(status));
+    status.rx_ms = (uint32_t)s_fake_tick_count;
+    set_status_frame(status.payload, 0, 20.0f, 20.0f, 0, 0, 0, 0);
+    status.length = SAFETY_LINK_STATUS_FRAME_LEN_V1;
+    safety_apply_status(link, &status);
+    uart_proto_message_t diag;
+    memset(&diag, 0, sizeof(diag));
+    diag.rx_ms = (uint32_t)s_fake_tick_count;
+    set_diag_frame(diag.payload, trip_reason, SAFETY_LINK_DIAG_STATE_TRIPPED);
+    diag.payload[4] = (uint8_t)(mask & 0xFFu);
+    diag.payload[5] = (uint8_t)(mask >> 8);
+    diag.length = SAFETY_LINK_DIAG_FRAME_LEN;
+    TEST_CHECK(safety_apply_diag(link, &diag) == true, "DIAG frame decodes");
+    safety_link_service_boot_clear_if_pending(link);
+    return s_stub_broadcast_count;
+}
+
+static void test_update_clear_arms_and_clears_only_exact_s6a(void)
+{
+    TEST_SECTION("update-reboot trip clear -- armed window clears S6a with mask exactly 0x0020, is closed by "
+                 "disarm, and never clears S6a combined with another guard or any other reason");
+
+    /* disarmed: nothing is sent */
+    SafetyLinkClass link = boot_clear_test_setup();
+    safety_link_disarm_update_trip_clear();
+    unsigned base = s_stub_broadcast_count;
+    TEST_CHECK(!safety_link_update_trip_clear_armed(), "disarmed");
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "disarmed: an S6a is not cleared");
+
+    /* armed + exact S6a: one CLEAR_TRIP */
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear(&link);
+    TEST_CHECK(safety_link_update_trip_clear_armed(), "armed");
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "armed but the Pico reboot not yet seen: an S6a is not attributable, not cleared");
+    safety_note_pico_reboot_locked(&link);
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base + 1u,
+               "armed: exact S6a mask 0x0020 is cleared");
+
+    /* armed + S6a plus another latched guard (S1 = bit 0): never */
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear(&link);
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0021u) == base,
+               "armed: S6a|S1 (mask 0x0021) is NOT cleared");
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0060u) == base,
+               "armed: S6a|S6b (mask 0x0060) is NOT cleared");
+
+    /* armed + S1 alone / S12-ish other reasons: never */
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear(&link);
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, 1u, 0x0001u) == base, "armed: S1 is NOT cleared");
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, 12u, 0x0800u) == base, "armed: reason 12 is NOT cleared");
+
+    /* disarm closes an open window */
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear(&link);
+    safety_link_disarm_update_trip_clear();
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "disarm closes the window");
+
+    /* window expiry */
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear(&link);
+    safety_note_pico_reboot_locked(&link);
+    s_fake_tick_count += SAFETY_LINK_BOOT_CLEAN_WINDOW_MS + 1u;
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "an expired window clears nothing");
+}
+
+static void test_update_clear_attribution_and_slow_return(void)
+{
+    TEST_SECTION("update-reboot trip clear -- an own fault source that rose and fell since arm keeps the S6a "
+                 "latched; a slow Pico return still gets its full window; reboot note forgets the cached slot");
+
+    /* unrelated own fault rose and fell after arm, before the reboot: never cleared */
+    fake_time_reset_all();
+    SafetyLinkClass link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear(&link);
+    s_fake_tick_count += 100u;
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_MANUAL, true) == ESP_OK, "assert");
+    fake_time_advance_us((uint64_t)(SAFETY_FAULT_MIN_HOLD_MS + 1u) * 1000u);
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_MANUAL, false) == ESP_OK, "release");
+    TEST_CHECK(link.fault_sources == 0u, "fault_sources back to 0");
+    s_fake_tick_count += 500u;
+    safety_note_pico_reboot_locked(&link);
+    unsigned base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "unrelated S6a (own fault rose and fell in the window) stays latched");
+    TEST_CHECK(!safety_link_update_trip_clear_armed(), "window closed for good");
+
+    /* slow return: reboot seen 80 s after arm, DIAG at 100 s still clears */
+    fake_time_reset_all();
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear(&link);
+    s_fake_tick_count += 80u * 1000u;
+    safety_note_pico_reboot_locked(&link);
+    s_fake_tick_count += 20u * 1000u; /* past the 90 s arm window, inside 30 s of the Pico being seen back */
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base + 1u,
+               "slow return: S6a still clears, the window started when the Pico was seen back");
+
+    /* stale slot: the reboot note forgets the cached slot until the new boot's Frame A */
+    link = boot_clear_test_setup();
+    link.cached.pico_active_slot_known = true;
+    link.cached.pico_active_slot_is_b = true;
+    safety_note_pico_reboot_locked(&link);
+    TEST_CHECK(!link.cached.pico_active_slot_known, "reboot note clears pico_active_slot_known");
+}
+
+static void test_update_clear_safety_link_rise_before_return_tolerated(void)
+{
+    TEST_SECTION("update-reboot trip clear -- the update's own SAFETY_LINK source rise between arm and the Pico "
+                 "return does not close the window; the same source rising AFTER the Pico is back, or any "
+                 "other source, still does");
+
+    /* SAFETY_LINK rises (link drops during the reboot) before the Pico is back: still cleared */
+    fake_time_reset_all();
+    SafetyLinkClass link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear(&link);
+    s_fake_tick_count += 100u;
+    link.peer_version_known = false;
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_SAFETY_LINK, true) == ESP_OK, "assert link");
+    fake_time_advance_us((uint64_t)(SAFETY_FAULT_MIN_HOLD_MS + 1u) * 1000u);
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_SAFETY_LINK, false) == ESP_OK, "release link");
+    s_fake_tick_count += 500u;
+    safety_note_pico_reboot_locked(&link);
+    link.peer_version_known = true;
+    TEST_CHECK(link.fault_sources == 0u, "fault sources clear before the Pico returns");
+    TEST_CHECK(safety_link_update_trip_clear_armed(), "update window still armed before the Pico returns");
+    unsigned base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base + 1u,
+               "SAFETY_LINK rise before the Pico returned does not close the update window");
+
+    /* SAFETY_LINK rises again after the Pico is back: closed for good */
+    fake_time_reset_all();
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear(&link);
+    safety_note_pico_reboot_locked(&link);
+    link.peer_version_known = true;
+    base = s_stub_broadcast_count;
+    (void)drive_one_diag_mask_and_service(&link, 1u, 0x0001u); /* DIAG seen with the Pico back: stamps the return */
+    s_fake_tick_count += 100u;
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_SAFETY_LINK, true) == ESP_OK, "assert link");
+    fake_time_advance_us((uint64_t)(SAFETY_FAULT_MIN_HOLD_MS + 1u) * 1000u);
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_SAFETY_LINK, false) == ESP_OK, "release link");
+    s_fake_tick_count += 500u;
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "SAFETY_LINK rise after the Pico returned closes the window");
 }
 
 static void test_fault_edge_uninitialized_link_refuses(void)
@@ -4088,6 +4891,439 @@ static void test_diag_age_does_not_alias_fresh_after_2p32_ms(void)
     s_fake_tick_count = saved_tick;
 }
 
+
+// ---- LINKSIL (H2): the REAL ESP link health code (safety_update_health, the fault-source setter, the pin) against the REAL Pico guards (safety_guards.c) ----
+// The ESP half is production code: safety_reset_stale_peer_info_if_link_down() + safety_update_health() + safety_link_service_pending_fault_deassert(), in the order safety_poll_task() runs them, every 500 ms,
+// driving a fake GPIO. The Pico half is safety_guards_tick() once a second with S6a's input taken from that pin (debounced 200 ms like discrete_task) and link_up true (the ESP keeps polling the Pico).
+// The Pico's quiet is modelled as "no status frame reaches the ESP for N seconds"; a restart also resets the guard state when the Pico returns and its FW_VERSION arrives 0.3 s after its first status.
+#include "../../../SaftyFW/src/safety_guards.h"
+typedef struct { uint32_t pin_high_ms_max; bool pin_ever_high; bool pico_tripped; int pico_reason; bool blocked_seen; bool blocked_at_end; uint32_t pin_first_high_ms; uint32_t blocked_first_ms; uint32_t sources_end; } ls_world_t;
+static ls_world_t ls_run_world(uint32_t quiet_start_ms, uint32_t quiet_ms, bool restart, bool pico_alive_guard_input_trip, uint32_t total_ms, bool never_confirmed)
+{
+    ls_world_t w;
+    memset(&w, 0, sizeof(w));
+    fake_time_reset_all();
+    fake_gpio_reset();
+    s_fake_tick_count = 100000u; // never 0: ever_received/cached_tick compare against it
+    SafetyLinkClass link = make_link();
+    link.initialized = true;
+    link.fault_on_link_loss = true;
+    link.poll_period_ms = 500u;
+    link.fault_io = 6;
+    (void)hal_gpio_init_out(link.fault_io, false);
+    safety_guard_state_t st;
+    safety_guard_cfg_t cfg;
+    memset(&st, 0, sizeof(st));
+    memset(&cfg, 0, sizeof(cfg));
+    safety_guards_reset(&st);
+    cfg.tc_placement_valid = true;
+    cfg.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
+    cfg.abs_max_temp_c = 1300.0f;
+    uart_proto_message_t fw;
+    memset(&fw, 0, sizeof(fw));
+    fw.length = set_fw_version_frame(fw.payload, false, NULL, 0, NULL, 0, 7, 0, 0);
+    bool pico_down_since_restart = false;
+    uint32_t pin_high_ms = 0u;
+    bool fw_pending = false;
+    bool fw_requested_after_quiet = false;
+    uint32_t fw_at_ms = 0u;
+    uint32_t quiet_end_ms = quiet_start_ms + quiet_ms;
+    uint32_t last_frame_ms = 0u;
+    bool first_frame_done = false;
+    for (uint32_t ms = 0; ms < total_ms; ms += 100u) {
+        s_fake_tick_count += 100u;
+        fake_time_advance_ms(100u);
+        bool quiet = ms >= quiet_start_ms && ms < quiet_end_ms;
+        if (restart && ms == quiet_end_ms) {
+            safety_guards_reset(&st);
+            pico_down_since_restart = false;
+        }
+        if (restart && quiet) {
+            pico_down_since_restart = true;
+        }
+        // The Pico sends a status frame every 500 ms (first one at 0 ms); a quiet link drops them all.
+        if ((ms % 500u) == 0u && !quiet) {
+            if (!never_confirmed || ms >= 100000u) {
+                link.ever_received = true;
+                link.cached_tick = s_fake_tick_count;
+                last_frame_ms = ms;
+                if (!first_frame_done || (restart && ms == quiet_end_ms + (500u - (quiet_end_ms % 500u)) % 500u)) {
+                    if (!first_frame_done) {
+                        safety_apply_fw_version(&link, &fw); // the boot broadcast (and, after a restart, the burst 0.3 s after the first frame)
+                    } else {
+                        fw_pending = true;
+                        fw_at_ms = ms + 300u;
+                    }
+                    first_frame_done = true;
+                }
+            }
+        }
+        (void)last_frame_ms;
+        if (fw_pending && ms >= fw_at_ms) {
+            safety_apply_fw_version(&link, &fw);
+            fw_pending = false;
+        }
+        // A quiet-but-alive Pico (frames lost, no restart) answers the poll's version request the first time it can: 0.3 s after its first frame back.
+        if (!restart && !quiet && !fw_requested_after_quiet && ms >= quiet_end_ms && quiet_ms > 0u) {
+            fw_requested_after_quiet = true; /* the loop steps 100 ms; a quiet end between steps (2250 ms) must still count */
+            fw_pending = true;
+            fw_at_ms = ms + 300u;
+        }
+        if ((ms % 500u) == 0u) {
+            safety_reset_stale_peer_info_if_link_down(&link);
+            safety_update_health(&link);
+        }
+        safety_link_service_pending_fault_deassert(&link);
+        bool pin = safety_link_fault_line_asserted(&link);
+        TEST_CHECK(pin == (fake_gpio_current_level(link.fault_io) != 0), "the reported line level equals the physical fake pin");
+        pin_high_ms = pin ? pin_high_ms + 100u : 0u;
+        if (pin) {
+            if (!w.pin_ever_high) w.pin_first_high_ms = ms;
+            w.pin_ever_high = true;
+        }
+        if (pin_high_ms > w.pin_high_ms_max) w.pin_high_ms_max = pin_high_ms;
+        bool blocked = relay_authority_on_blocked(&link, NULL);
+        if (blocked && !w.blocked_seen && ms > 2000u) {
+            w.blocked_seen = true;
+            w.blocked_first_ms = ms;
+        }
+        if ((ms % 1000u) == 900u && !pico_down_since_restart) {
+            safety_guard_input_t pi;
+            memset(&pi, 0, sizeof(pi));
+            pi.tc_valid = true; pi.tc_c = pico_alive_guard_input_trip ? 1340.0f : 25.0f; pi.cj_c = 25.0f;
+            pi.context_valid = true; pi.zone_count = 1; pi.zone_ok[0] = true; pi.zone_c[0] = 25.0f;
+            pi.nearest_zone_measured_c = 25.0f; pi.zone_hot_max_c = 25.0f; pi.zone_working_count = 1;
+            pi.link_up = true; pi.dt_s = 1.0f;
+            pi.main_fault_asserted = pin_high_ms >= 200u;
+            if (safety_guards_tick(&st, &cfg, &pi) && !w.pico_tripped) {
+                w.pico_tripped = true;
+                w.pico_reason = (int)st.reason;
+            }
+        }
+        w.blocked_at_end = blocked;
+    }
+    w.sources_end = safety_link_get_fault_sources(&link);
+    return w;
+}
+
+static void test_linksil_quiet_link_does_not_trip_the_pico(void)
+{
+    TEST_SECTION("LINKSIL H2: 1, 1.8, 2.25, 5, 29 s of quiet: heat is blocked from 1.5 s but the isolated line stays low and the Pico does not trip S6a; 31 s: the line rises at 30 s and the Pico trips");
+    static const uint32_t quiet_ms[] = {1000u, 1800u, 2250u, 5000u, 29000u};
+    for (unsigned i = 0; i < sizeof(quiet_ms) / sizeof(quiet_ms[0]); i++) {
+        ls_world_t w = ls_run_world(10000u, quiet_ms[i], false, false, 10000u + quiet_ms[i] + 12000u, false);
+        printf("  quiet %u ms: pin ever high %d, Pico tripped %d, blocked seen %d (first %u ms), blocked at end %d, sources at end 0x%02X\n", (unsigned)quiet_ms[i], (int)w.pin_ever_high, (int)w.pico_tripped, (int)w.blocked_seen, (unsigned)w.blocked_first_ms, (int)w.blocked_at_end, (unsigned)w.sources_end);
+        TEST_CHECK(!w.pin_ever_high, "the isolated fault line never rises for a quiet shorter than 30 s");
+        TEST_CHECK(!w.pico_tripped, "the Pico does not trip (S6a) for a quiet shorter than 30 s");
+        TEST_CHECK(w.blocked_seen == (quiet_ms[i] >= 1800u), "relay-on is blocked from 1.5 s of quiet (and not for 1 s)");
+        TEST_CHECK(!w.blocked_at_end && w.sources_end == 0u, "everything is released again after the quiet (link up, version known)");
+    }
+    ls_world_t w31 = ls_run_world(10000u, 31000u, false, false, 10000u + 31000u + 3000u, false);
+    printf("  quiet 31000 ms: pin first high at %u ms, Pico tripped %d reason %d\n", (unsigned)w31.pin_first_high_ms, (int)w31.pico_tripped, w31.pico_reason);
+    TEST_CHECK(w31.pin_ever_high && w31.pin_first_high_ms >= 10000u + 29500u && w31.pin_first_high_ms <= 10000u + 31000u, "the line rises at about 30 s of quiet, not before");
+    TEST_CHECK(w31.pico_tripped && w31.pico_reason == (int)SAFETY_TRIP_MAIN_FAULT, "the Pico trips S6a once the line has been up for the debounce time");
+}
+
+static void test_linksil_pico_restart_is_not_tripped_by_the_line(void)
+{
+    TEST_SECTION("LINKSIL H2: a Pico restart with 0.5, 2.25 and 5 s dead time: no line, no S6a trip, heat returns once the version is known again");
+    static const uint32_t dead_ms[] = {500u, 2250u, 5000u};
+    for (unsigned i = 0; i < sizeof(dead_ms) / sizeof(dead_ms[0]); i++) {
+        ls_world_t w = ls_run_world(10000u, dead_ms[i], true, false, 10000u + dead_ms[i] + 12000u, false);
+        printf("  restart %u ms: pin ever high %d, Pico tripped %d, blocked seen %d, blocked at end %d\n", (unsigned)dead_ms[i], (int)w.pin_ever_high, (int)w.pico_tripped, (int)w.blocked_seen, (int)w.blocked_at_end);
+        TEST_CHECK(!w.pin_ever_high && !w.pico_tripped, "no fault line and no S6a trip across a Pico restart shorter than 30 s");
+        TEST_CHECK(!w.blocked_at_end && w.sources_end == 0u, "heat is allowed again after the restart (link up, version known)");
+    }
+}
+
+static void test_linksil_decide_limits(void)
+{
+    TEST_SECTION("LINKSIL H2: the deferral decision, edge by edge (frames fresh but the version lost: the same 30 s limit counts from the first lost second)");
+    TEST_CHECK(safety_link_fault_line_deferred_decide(true, false, 100u, 0u), "fresh link, nothing degraded: deferred");
+    TEST_CHECK(safety_link_fault_line_deferred_decide(true, false, 100u, 29999u), "version lost for 29.999 s on a fresh link: still deferred");
+    TEST_CHECK(!safety_link_fault_line_deferred_decide(true, false, 100u, 30000u), "version lost for 30 s on a fresh link: the line follows the source bit");
+    TEST_CHECK(safety_link_fault_line_deferred_decide(true, false, 29000u, 29000u), "29 s of silence: deferred");
+    TEST_CHECK(!safety_link_fault_line_deferred_decide(true, false, 30001u, 100u), "silence past 30 s: not deferred whatever the timer says");
+    TEST_CHECK(!safety_link_fault_line_deferred_decide(false, false, 100u, 0u), "never confirmed: not deferred");
+    TEST_CHECK(!safety_link_fault_line_deferred_decide(true, true, 100u, 0u), "incompatible peer: not deferred");
+}
+
+static void test_linksil_unconfirmed_link_keeps_the_line(void)
+{
+    TEST_SECTION("LINKSIL H2: a link that was never confirmed this boot keeps the line asserted as before (the deferral only follows a link that was up)");
+    ls_world_t w = ls_run_world(0u, 0u, false, false, 8000u, true);
+    TEST_CHECK(w.pin_ever_high, "no Pico ever heard: the isolated line stays asserted");
+}
+
+static void test_linksil_real_trip_during_quiet(void)
+{
+    TEST_SECTION("LINKSIL H2: a real over-temperature (S1) on the Pico during a 20 s quiet trips by itself with the line low; the line does not matter for it");
+    ls_world_t w = ls_run_world(10000u, 20000u, false, true, 32000u, false);
+    TEST_CHECK(w.pico_tripped && w.pico_reason == (int)SAFETY_TRIP_OVERTEMP, "S1 trips on the Pico");
+    TEST_CHECK(!w.pin_ever_high, "while the line stayed low (the ESP learns of the trip from the frames after the quiet)");
+}
+
+static void test_linksil_incompatible_peer_keeps_the_line(void)
+{
+    TEST_SECTION("LINKSIL H2: a peer whose version is known and incompatible keeps the line asserted (nothing about it resolves by waiting)");
+    fake_time_reset_all();
+    fake_gpio_reset();
+    s_fake_tick_count = 100000u;
+    SafetyLinkClass link = make_link();
+    link.initialized = true; link.fault_on_link_loss = true; link.poll_period_ms = 500u; link.fault_io = 6;
+    (void)hal_gpio_init_out(link.fault_io, false);
+    link.ever_received = true; link.cached_tick = s_fake_tick_count;
+    link.peer_version_known = true; link.peer_version_compatible = false;
+    link.link_ever_confirmed = true;
+    safety_update_health(&link);
+    TEST_CHECK(safety_link_fault_line_asserted(&link), "known incompatible version: line asserted at once");
+}
+
+
+static void test_linksil_clear_trip_with_estop_pressed_says_so(void)
+{
+    TEST_SECTION("LINKSIL L5: Clear Trip while the E-stop input is still pressed is refused with its own answer, not ok");
+    SafetyLinkClass link = boot_clear_test_setup();
+    m4_apply_diag(&link, SAFETY_LINK_DIAG_FRAME_LEN_V2, 0x2Bu, true);
+    link.cached.flags |= SAFETY_FLAG_ESTOP;
+    link.ever_received = true;
+    link.cached_tick = s_fake_tick_count;
+    unsigned base = s_stub_broadcast_count;
+    TEST_CHECK(safety_link_send_clear_trip(&link) == SAFETY_LINK_CLEAR_REFUSED_ESTOP, "E-stop pressed: refused with the E-stop answer");
+    TEST_CHECK(s_stub_broadcast_count == base, "and nothing is sent");
+    link.cached.flags &= (uint8_t)~SAFETY_FLAG_ESTOP;
+    TEST_CHECK(safety_link_send_clear_trip(&link) == ESP_OK, "E-stop released: the clear sends");
+}
+
+static void test_linksil_start_names_version_mismatch_and_missing_commissioning(void)
+{
+    TEST_SECTION("LINKSIL L6 / L8: a start names an incompatible Pico version, and a Pico that reports its commissioning incomplete");
+    SafetyLinkClass link = boot_clear_test_setup();
+    link.fault_on_link_loss = true;
+    link.peer_version_known = true;
+    link.peer_version_compatible = false;
+    link.peer_protocol_version = 11u;
+    (void)safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_SAFETY_LINK, true);
+    char err[160];
+    memset(err, 0, sizeof(err));
+    TEST_CHECK(relay_authority_start_blocked(&link, err, sizeof(err), "a firing cannot start"), "a start on an incompatible Pico is refused");
+    TEST_CHECK(strstr(err, "does not match") != NULL && strstr(err, "version 11") != NULL, "L6: the refusal names the version mismatch");
+    // L8: a compatible, fresh, untripped Pico whose DIAG says the commissioning is incomplete.
+    SafetyLinkClass l2 = make_link();
+    l2.initialized = true;
+    l2.poll_period_ms = 500u;
+    l2.ever_received = true;
+    l2.cached_tick = s_fake_tick_count;
+    l2.peer_version_known = true;
+    l2.peer_version_compatible = true;
+    uart_proto_message_t diag;
+    memset(&diag, 0, sizeof(diag));
+    diag.rx_ms = (uint32_t)s_fake_tick_count;
+    set_diag_frame(diag.payload, 0, SAFETY_LINK_DIAG_STATE_ARMED);
+    diag.payload[25] |= SAFETY_LINK_DIAG_FLAG_CALIBRATION_MISSING;
+    diag.length = SAFETY_LINK_DIAG_FRAME_LEN;
+    (void)safety_apply_diag(&l2, &diag);
+    memset(err, 0, sizeof(err));
+    bool refused = relay_authority_start_blocked(&l2, err, sizeof(err), "a firing cannot start");
+    TEST_CHECK(refused && strstr(err, "not fully commissioned") != NULL, "L8: an incomplete commissioning is named at the start");
+}
+
+static void test_linksil_commit_notes_set_the_follow_ups(void)
+{
+    TEST_SECTION("LINKSIL M2: an ACKed commit asks for the Pico's version once; an unconfirmed save is owed a read-back");
+    SafetyLinkClass link = make_link();
+    link.initialized = true;
+    TEST_CHECK(!link.fw_version_refresh_pending && !link.cfg_readback_owed, "nothing owed at the start");
+    safety_link_note_commit_acked(&link);
+    TEST_CHECK(link.fw_version_refresh_pending && !link.cfg_readback_owed, "an ACKed commit owes a FW_VERSION request only");
+    link.fw_version_refresh_pending = false;
+    safety_link_note_cfg_readback_owed(&link);
+    TEST_CHECK(link.fw_version_refresh_pending && link.cfg_readback_owed, "an unconfirmed save owes the read-back and a FW_VERSION request");
+}
+
+static void test_linksil_review_backoff_version_readback(void)
+{
+    TEST_SECTION("LINKSIL review H2/M3/L5: no poll back-off once the Pico was confirmed; the version request repeats until answered; the read-back runs at most once a second");
+    SafetyLinkClass link = make_link();
+    link.initialized = true;
+    link.poll_period_ms = 500u;
+    /* production order: the streak climbs miss by miss (safety_poll_task), the sleep extra is asked each pass */
+    bool never_extra = false;
+    for (unsigned streak = 1; streak <= 6u; streak++) {
+        link.no_reply_streak = streak;
+        uint32_t extra = safety_link_backoff_extra_ms(link.poll_period_ms, (uint8_t)link.no_reply_streak, link.link_ever_confirmed);
+        if (streak >= 3u && extra > 0u) never_extra = true;
+        TEST_CHECK(extra <= SAFETY_LINK_BACKOFF_MAX_EXTRA_MS, "the stretch stays capped before the peer was ever seen");
+    }
+    TEST_CHECK(never_extra, "a Pico that was never seen is still polled with the old back-off");
+    safety_link_note_peer_confirmed(&link);
+    for (unsigned streak = 0; streak <= 12u; streak++) {
+        TEST_CHECK(safety_link_backoff_extra_ms(link.poll_period_ms, (uint8_t)streak, link.link_ever_confirmed) == 0u, "once confirmed, the loop is never stretched, whatever the streak");
+    }
+    /* M3: the request is repeated until a FW_VERSION frame is applied */
+    uart_proto_message_t fw;
+    memset(&fw, 0, sizeof(fw));
+    fw.length = set_fw_version_frame(fw.payload, false, NULL, 0, NULL, 0, 7, 0, 0);
+    safety_link_note_commit_acked(&link);
+    uint32_t before = link.fw_version_rx_count;
+    safety_link_fw_refresh_settle(&link, before); /* the request went out, the reply was lost */
+    TEST_CHECK(link.fw_version_refresh_pending, "M3: a lost reply leaves the request pending");
+    safety_link_fw_refresh_settle(&link, before);
+    TEST_CHECK(link.fw_version_refresh_pending, "M3: still pending on the next pass");
+    safety_apply_fw_version(&link, &fw);
+    safety_link_fw_refresh_settle(&link, before);
+    TEST_CHECK(!link.fw_version_refresh_pending, "M3: a FW_VERSION frame since the request settles it");
+    /* L5 */
+    fake_time_reset_all();
+    s_fake_tick_count = 100000u;
+    TEST_CHECK(safety_link_readback_try_due(&link), "L5: the first try is due at once");
+    TEST_CHECK(!safety_link_readback_try_due(&link), "L5: not again in the same instant");
+    s_fake_tick_count += 999u;
+    TEST_CHECK(!safety_link_readback_try_due(&link), "L5: not after 999 ms");
+    s_fake_tick_count += 1u;
+    TEST_CHECK(safety_link_readback_try_due(&link), "L5: due again after 1 s, no limit in number");
+    for (int i = 0; i < 50; i++) { s_fake_tick_count += 1000u; TEST_CHECK(safety_link_readback_try_due(&link), "L5: there is no cap on the number of tries"); }
+}
+
+/* The REAL safety_poll_task() loop on a 1 ms clock against a modelled Pico (status every 500 ms that no request triggers, FW_VERSION 20 ms after a request).
+ * The other LINKSIL tests call the health code at a fixed 500 ms and the helpers by hand; only this one sees how long a pass really takes. Left by longjmp once the time is up. */
+#include <setjmp.h>
+typedef struct { uint32_t from_ms, to_ms; bool restart; } pl_quiet_t; /* the Pico is not heard in [from, to) */
+static struct {
+    SafetyLinkClass link; jmp_buf done;
+    uint32_t t, total, next_status, fw_at, last_send, max_send_gap, sends, fw_requests, drop_fw_replies;
+    pl_quiet_t q[4]; int nq;
+    bool confirmed, confirmed_at_send;
+    uint32_t last_frame, allowed_ms, allowed_unconfirmed_ms, first_allowed, blocked_latency_max, back_latency_max, pin_high_at, quiet_end;
+    bool was_quiet, was_allowed;
+} s_pl;
+static bool pl_quiet(uint32_t t) { for (int i = 0; i < s_pl.nq; i++) if (t >= s_pl.q[i].from_ms && t < s_pl.q[i].to_ms) return true; return false; }
+static void pl_step(void)
+{
+    s_pl.t++; s_fake_tick_count++; fake_time_advance_ms(1u);
+    const bool quiet = pl_quiet(s_pl.t);
+    const bool allowed = !relay_authority_on_blocked(&s_pl.link, NULL);
+    if (allowed) {
+        s_pl.allowed_ms++;
+        if (!s_pl.first_allowed) s_pl.first_allowed = s_pl.t;
+        if (!s_pl.confirmed) s_pl.allowed_unconfirmed_ms++;
+    }
+    if (s_pl.was_quiet && !quiet) s_pl.quiet_end = s_pl.t;
+    if (quiet && s_pl.was_allowed && !allowed && s_pl.last_frame) { uint32_t d = s_pl.t - s_pl.last_frame; if (d > s_pl.blocked_latency_max) s_pl.blocked_latency_max = d; }
+    if (!quiet && !s_pl.was_allowed && allowed && s_pl.quiet_end) { uint32_t d = s_pl.t - s_pl.quiet_end; if (d > s_pl.back_latency_max) s_pl.back_latency_max = d; }
+    if (s_pl.confirmed && quiet && allowed && s_pl.t - s_pl.last_frame > s_pl.blocked_latency_max) s_pl.blocked_latency_max = s_pl.t - s_pl.last_frame;
+    if (s_pl.confirmed && !s_pl.pin_high_at && safety_link_fault_line_asserted(&s_pl.link)) s_pl.pin_high_at = s_pl.t;
+    s_pl.was_quiet = quiet; s_pl.was_allowed = allowed;
+    if (s_pl.t >= s_pl.total) longjmp(s_pl.done, 1);
+}
+static void pl_delay(uint32_t ms) { while (ms--) pl_step(); }
+static bool pl_due(uart_proto_message_t *m)
+{
+    memset(m, 0, sizeof(*m)); m->rx_ms = (uint32_t)s_fake_tick_count;
+    if (s_pl.fw_at && s_pl.t >= s_pl.fw_at) {
+        s_pl.fw_at = 0u;
+        if (!pl_quiet(s_pl.t)) {
+            if (s_pl.drop_fw_replies) { s_pl.drop_fw_replies--; return false; }
+            m->length = set_fw_version_frame(m->payload, false, NULL, 0, NULL, 0, 7, 0, 0); s_pl.confirmed = true; s_pl.last_frame = s_pl.last_frame ? s_pl.last_frame : s_pl.t; return true;
+        }
+    }
+    while (s_pl.t >= s_pl.next_status) {
+        const uint32_t at = s_pl.next_status; s_pl.next_status += 503u; /* the Pico's own clock drifts against ours */
+        if (pl_quiet(at)) continue;
+        set_status_frame(m->payload, (uint8_t)SAFETY_FLAG_TEMP_VALID, 25.0f, 24.0f, 0, 0.0f, 0.0f, 0.0f);
+        m->length = SAFETY_LINK_STATUS_FRAME_LEN_V1; s_pl.last_frame = at; return true;
+    }
+    return false;
+}
+static esp_err_t pl_receive(uart_proto_message_t *m, uint32_t wait_ms)
+{
+    for (uint32_t w = 0;; w++) { if (pl_due(m)) return ESP_OK; if (w >= wait_ms) return ESP_ERR_TIMEOUT; pl_step(); }
+}
+static void pl_sent(const uint8_t *p, size_t n)
+{
+    if (n == 1u && p[0] == SAFETY_CMD_GET_STATUS) {
+        if (s_pl.last_send && s_pl.t - s_pl.last_send > s_pl.max_send_gap && s_pl.confirmed_at_send) s_pl.max_send_gap = s_pl.t - s_pl.last_send;
+        s_pl.last_send = s_pl.t; s_pl.confirmed_at_send = s_pl.link.link_ever_confirmed; s_pl.sends++;
+    }
+    if (n == 1u && p[0] == SAFETY_CMD_FW_VERSION) { s_pl.fw_requests++; if (!pl_quiet(s_pl.t)) s_pl.fw_at = s_pl.t + 20u; }
+}
+static void pl_run(uint32_t total, uint32_t phase, const pl_quiet_t *q, int nq, void (*prep)(SafetyLinkClass *))
+{
+    memset(&s_pl, 0, sizeof(s_pl));
+    fake_time_reset_all(); fake_gpio_reset(); fake_inbox_reset();
+    s_fake_tick_count = 100000u;
+    s_pl.link = make_link();
+    s_pl.link.initialized = true; s_pl.link.fault_on_link_loss = true; s_pl.link.poll_period_ms = 500u; s_pl.link.fault_io = 6;
+    (void)hal_gpio_init_out(s_pl.link.fault_io, false);
+    s_pl.total = total; s_pl.next_status = 1u + phase; s_pl.nq = nq; memcpy(s_pl.q, q, (size_t)nq * sizeof(q[0]));
+    (void)safety_link_set_fault_source(&s_pl.link, SAFETY_FAULT_SRC_SAFETY_LINK, true); /* safety_link_start() does the same before the task runs */
+    if (prep) prep(&s_pl.link);
+    s_pl_receive = pl_receive; s_pl_sent = pl_sent; s_pl_delay = pl_delay;
+    if (setjmp(s_pl.done) == 0) safety_poll_task(&s_pl.link);
+    s_pl_receive = NULL; s_pl_sent = NULL; s_pl_delay = NULL;
+}
+static void test_linksil_poll_loop_real_timing(void)
+{
+    TEST_SECTION("LINKSIL H2: the real poll loop: once confirmed, heat is blocked about 1.5 s after the last frame, also at the second loss and after a restart; the line rises at 30 s; a Pico never confirmed allows no heat");
+    uint32_t block = 0, back = 0, gap = 0; bool pin = false;
+    for (uint32_t phase = 0; phase < 500u; phase += 37u) {
+        static const pl_quiet_t q[] = { {20000u, 45000u, false}, {60000u, 62250u, true}, {80000u, 108500u, false} };
+        pl_run(130000u, phase, q, 3, NULL);
+        TEST_CHECK(s_pl.allowed_unconfirmed_ms == 0u && s_pl.first_allowed > 0u, "no heat before the first FW_VERSION, heat after it");
+        if (s_pl.blocked_latency_max > block) block = s_pl.blocked_latency_max;
+        if (s_pl.back_latency_max > back) back = s_pl.back_latency_max;
+        if (s_pl.max_send_gap > gap) gap = s_pl.max_send_gap;
+        pin = pin || s_pl.pin_high_at != 0u;
+    }
+    printf("  poll loop: blocked at most %u ms after the last frame, heat back at most %u ms after the quiet, longest gap between polls %u ms, line raised %d\n", block, back, gap, (int)pin);
+    TEST_CHECK(block <= 2200u, "heat is blocked at most 2.2 s after the last frame, in every phase and at every loss");
+    TEST_CHECK(back <= 1600u, "heat is allowed again at most 1.6 s after the quiet ends");
+    TEST_CHECK(gap <= 700u, "a confirmed Pico is polled about twice a second also while it is silent");
+    TEST_CHECK(!pin, "no quiet under 30 s raises the line");
+    uint32_t lo = 0xFFFFFFFFu, hi = 0;
+    for (uint32_t phase = 0; phase < 500u; phase += 37u) {
+        static const pl_quiet_t q[] = { {20000u, 200000u, false} };
+        pl_run(60000u, phase, q, 1, NULL);
+        const uint32_t d = s_pl.pin_high_at ? s_pl.pin_high_at - s_pl.last_frame : 0u;
+        if (d < lo) lo = d;
+        if (d > hi) hi = d;
+    }
+    printf("  poll loop: silent for good: line raised %u to %u ms after the last frame\n", lo, hi);
+    TEST_CHECK(lo >= 29500u && hi <= 31000u, "silent for good: the line rises about 30 s after the last frame");
+    static const pl_quiet_t never[] = { {0u, 0xFFFFFFFFu, false} };
+    pl_run(300000u, 0u, never, 1, NULL);
+    printf("  poll loop: never heard: %u polls in 300 s, heat allowed for %u ms, line %d\n", s_pl.sends, s_pl.allowed_ms, (int)safety_link_fault_line_asserted(&s_pl.link));
+    TEST_CHECK(s_pl.allowed_ms == 0u && safety_link_fault_line_asserted(&s_pl.link), "a Pico never heard this boot: no heat at any time, line up");
+    TEST_CHECK(s_pl.sends < 100u, "and it is polled with the old back-off");
+    static const pl_quiet_t late[] = { {0u, 60000u, false}, {90000u, 100000u, false} };
+    pl_run(130000u, 0u, late, 2, NULL);
+    printf("  poll loop: first heard at 60 s: heat from %u ms, blocked %u ms after the last frame at the later loss\n", s_pl.first_allowed, s_pl.blocked_latency_max);
+    TEST_CHECK(s_pl.allowed_unconfirmed_ms == 0u && s_pl.first_allowed > 60000u && s_pl.first_allowed < 67000u, "fitted late: heat only after its version, within one stretched pass");
+    TEST_CHECK(s_pl.blocked_latency_max <= 2200u, "and a loss after that is seen without a stretch");
+}
+static void pl_prep_refresh(SafetyLinkClass *l) { l->fw_version_refresh_pending = true; }
+static void test_linksil_poll_loop_repeats_version_request(void)
+{
+    TEST_SECTION("LINKSIL M3: the real poll loop repeats the version request while the reply is lost and stops once it arrived");
+    static const pl_quiet_t none[] = { {0u, 0u, false} };
+    pl_run(5000u, 0u, none, 1, NULL);
+    const uint32_t healthy = s_pl.fw_requests;
+    pl_run(5000u, 0u, none, 1, pl_prep_refresh);
+    TEST_CHECK(!s_pl.link.fw_version_refresh_pending, "answered: nothing pending");
+    /* the version is known, a commit asks for a refresh and the first three replies are lost */
+    memset(&s_pl, 0, sizeof(s_pl));
+    fake_time_reset_all(); fake_gpio_reset(); s_fake_tick_count = 100000u;
+    s_pl.link = make_link(); s_pl.link.initialized = true; s_pl.link.fault_on_link_loss = true; s_pl.link.poll_period_ms = 500u; s_pl.link.fault_io = 6;
+    s_pl.link.peer_version_known = s_pl.link.peer_version_compatible = true; s_pl.link.ever_received = true; s_pl.link.cached_tick = s_fake_tick_count;
+    safety_link_note_commit_acked(&s_pl.link);
+    s_pl.total = 8000u; s_pl.next_status = 1u; s_pl.drop_fw_replies = 3u;
+    s_pl_receive = pl_receive; s_pl_sent = pl_sent; s_pl_delay = pl_delay;
+    if (setjmp(s_pl.done) == 0) safety_poll_task(&s_pl.link);
+    s_pl_receive = NULL; s_pl_sent = NULL; s_pl_delay = NULL;
+    printf("  poll loop: version requests: healthy boot %u, after a commit with three lost replies %u\n", healthy, s_pl.fw_requests);
+    TEST_CHECK(s_pl.fw_requests >= 4u && s_pl.fw_requests <= 6u && !s_pl.link.fw_version_refresh_pending, "three lost replies: asked again each pass, then no more");
+}
+
 int main(void)
 {
 #ifdef KILN_TICK10_ONLY
@@ -4098,9 +5334,15 @@ int main(void)
 
     test_apply_status_accepts_v1_and_v2_lengths();
     test_apply_power_accepts_v1_and_v2_lengths_and_gates_counts_on_flag();
+    test_power_energy_cached_and_gated_on_link_and_freshness();
     test_apply_status_v3_borrowed();
     test_apply_status_v3_tc_config_reasserted();
     test_apply_status_v3_active_slot();
+    test_context_zone_blocks_a4_b4();
+    test_context_zone_setpoint_is_own_wp6b();
+    test_context_s2_cool_floor_wiring();
+    test_context_zone_blocks_review_lows();
+    test_context_step_relay_not_reported();
     test_safety_tc_is_separate_physical_sensor_predicate();
     test_apply_status_temp_valid_flag_is_sole_authority();
     test_apply_status_ignores_peer_link_up_and_fault_bits();
@@ -4153,6 +5395,7 @@ int main(void)
     test_exchange_timeout_is_reported_even_when_link_reads_up();
     test_recapture_cannot_stall_the_heartbeat_task();
     test_recapture_not_posted_while_cache_unfetched();
+    test_refresh_owed_posts_despite_standing_divergence();
 
     test_fault_edge_records_a_single_transition();
     test_fault_edge_no_op_set_does_not_record();
@@ -4163,6 +5406,9 @@ int main(void)
     test_m4_clear_trip_echoes_diag_trip_seq();
     test_boot_clear_refused_then_retried_succeeds();
     test_boot_clear_stops_after_own_fault_source_rises();
+    test_update_clear_arms_and_clears_only_exact_s6a();
+    test_update_clear_attribution_and_slow_return();
+    test_update_clear_safety_link_rise_before_return_tolerated();
     test_low1_pico_reboot_forgets_cached_diag_trip_seq();
     test_low2_boot_clear_waits_for_trip_seq_diag_on_v17_peer();
     test_diag_reannounce_is_bounded();
@@ -4179,6 +5425,19 @@ int main(void)
     test_long_outage_repeat_boot_id_reboot_detected();
     test_boot_clear_persistent_refusal_gives_up_after_bound();
     test_boot_clear_never_fires_for_a_non_s6a_trip();
+    test_set_param_clamps_i_present_a();
+    test_linksil_quiet_link_does_not_trip_the_pico();
+    test_linksil_pico_restart_is_not_tripped_by_the_line();
+    test_linksil_decide_limits();
+    test_linksil_unconfirmed_link_keeps_the_line();
+    test_linksil_real_trip_during_quiet();
+    test_linksil_incompatible_peer_keeps_the_line();
+    test_linksil_clear_trip_with_estop_pressed_says_so();
+    test_linksil_start_names_version_mismatch_and_missing_commissioning();
+    test_linksil_commit_notes_set_the_follow_ups();
+    test_linksil_review_backoff_version_readback();
+    test_linksil_poll_loop_real_timing();
+    test_linksil_poll_loop_repeats_version_request();
     run_golden_payload_tests();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);

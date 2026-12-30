@@ -88,6 +88,15 @@ void relay_authority_heat_run_active(bool *profile, bool *autotune)
         *autotune = s_heat_autotune_claim;
     }
 }
+/* The real one also reports the zone current sweep's and the guided current calibration's claim as "autotune". */
+static bool s_heat_sweep_claim;
+void relay_authority_heat_run_active_manual(bool *profile, bool *autotune)
+{
+    relay_authority_heat_run_active(profile, autotune);
+    if (autotune && s_heat_sweep_claim) {
+        *autotune = true;
+    }
+}
 bool stack_margin_register(const char *name, void *slot, uint32_t bytes)
 {
     (void)name;
@@ -304,6 +313,15 @@ static void test_heat_claim_exclusion(void)
     CHECK(!s_dm.window_open);
     CHECK(s_enable_calls == 0 && s_relays_off_calls == 0);
     s_heat_profile_claim = false;
+
+    /* A current sweep or a guided calibration switches relays too: leaving the window (stop or 5 min idle) commands
+     * all relays off in the middle of its sampling, so the window must not open under it. */
+    s_heat_sweep_claim = true;
+    CHECK(!danger_mode_request_start());
+    CHECK(!s_dm.window_open);
+    s_heat_sweep_claim = false;
+    danger_mode_stop("test");
+    reset_counters();
 
     /* with no claim it opens, and blocks_start reports it */
     CHECK(danger_mode_request_start());

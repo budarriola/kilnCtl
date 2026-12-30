@@ -855,11 +855,10 @@ HTTP endpoint and zones-page UI.
       all 27 segments, extends to the coupled case. The module stays in-tree,
       unwired, as a parked experiment with the artifact pinned by a test.
 - [x] **Iterative tuning** — built as `iter_tune.c/.h` (`fe14ddf`, `17f7ebd`).
-      **SUPERSEDED 2026-09-08 by `docs/ITER_TUNE_REDESIGN.md`** (owner
-      decision: keep the feature, redesign it — score matched profile
-      *segments*, not whole firings, so a different starting temperature stops
-      mattering). Everything below this line describes the shipped-but-unwired
-      whole-firing design and is retained as history, not as a plan of record.
+      **REMOVED 2026-12-28 (owner decision):** the trial-and-error tuner
+      (`iter_tune`, its scorer and the ramp experiments) never changed a gain
+      or a firing in a shipped build; the all-zones autotune is the one tuner.
+      Everything below this line is retained as history, not as a plan of record.
       Scores each firing by the `iae_normalized` the executor already records,
       perturbs gains, and keeps the change only if the next *comparable* firing
       beats the prior score. **The blocking unknown is the noise floor**: two
@@ -5816,9 +5815,6 @@ trusting its heading. Nothing was reopened; three items confirmed already
 closed with the doc's own evidence, and one gap found and closed below.
 
 **Confirmed still open (needs a firing or hardware, not attempted here):**
-- `iter_tune.c` wire-vs-delete — owner decision pending
-  (`docs/audits/iter_tune_decision_2026-09-07.md`), left untouched per
-  standing instruction.
 - §3.6 "fuzzy layer has never run above `strength_pct = 0` on hardware."
 - §3.7 validation gap — bench rig is 0-80 °C, radiative (`T⁴`) behaviour at
   cone temperature is unmeasured; stays open until a real firing.

@@ -1,0 +1,8 @@
+Item 1 (round 5): noisy reading stuck below the setpoint, 3 zones, QUICK gains, plant R_2_22000, CT off, sim_realexec, nstuck injection.
+row                                        | ee0f05363 (dev)  | round 4 (9507367f4) | round 5 (this build)
+60 C/h zone 1 at 680 C, 2 C under          | 41349 s / 777 C  | 41897 s / 807 C     | 41349 s / 777 C
+60 C/h zone 2 at 500 C, 8 C under          | 30288 s / 595 C  | 30718 s / 620 C     | 30288 s / 595 C
+60 C/h zone 2 at 500 C, 2 C under          | 30697 s / 605 C  | 31075 s / 627 C     | 30697 s / 605 C
+45 C/h zone 1 at 600 C, 2 C under          | 48567 s / 714 C  | 48813 s / 729 C     | 48567 s / 714 C
+30 C/h zone 0 at 680 C, 2 C under          | 82213 s / 753 C  | 82424 s / 766 C     | 82213 s / 757 C (1 probe, 690 s, ends at the trip)
+Direct cases (flat noisy reading 25 C low, duty ramping to 1.0, 3404): later than without a model: 0, worst 0 s (direct_cases_output.txt).

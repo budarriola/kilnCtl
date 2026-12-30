@@ -12,6 +12,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "uart_task_ids.h" /* THERMO_CHANNEL_COUNT (== MAX31856_CHANNEL_COUNT) */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -30,6 +32,9 @@ extern "C" {
 #define PROFILES_MAX_COUNT 100
 #define PROFILE_NAME_MAX_LEN 15
 #define PROFILE_MAX_SEGMENTS 12
+/* E3k: dwell_min of an autotune ZONE_RAMP segment that the executor never ends on its own (the engine ends it).
+ * Its duration is UNKNOWN in plan math (profile_feasibility_plan_curve() reports -1). */
+#define PROFILE_EXEC_AT_OPEN_DWELL_MIN (0xFFFFFFFFu / 60u)
 
 /* profiles_slot_bitmap.h's profiles_slot_bitmap_to_u32()/_from_u32() are now
  * ONLY the legacy single-word migration seam: they let profiles_http.c's
@@ -127,6 +132,15 @@ typedef struct {
                                   * Meaningful only for a RELAY_IO segment with io_blocking == 0. */
 } profile_segment_t;
 
+/* True when a ZONE_RAMP segment climbs (or holds level) from prev_target_c to target_c. The max_ramp_c_per_hr ceiling
+ * limits what the elements must deliver, so only a rising segment is held to it: a kiln cannot be forced to cool, a fast
+ * programmed cool (999 or 9999 C/hr = "as fast as it goes") just coasts. Same test the executor uses at run time to pick
+ * the setpoint direction (target >= current setpoint is rising). */
+static inline bool profile_seg_rises(float prev_target_c, float target_c)
+{
+    return target_c >= prev_target_c;
+}
+
 /* docs/ON_OFF_ZONE.md sec 3/7 (plan step 5) -- one per (profile,
  * segment, on/off zone) rule. Storage lives with the PROFILE, not the zone
  * (zone_cfg_t only holds the device's physical properties -- type,
@@ -147,6 +161,10 @@ typedef struct {
  * copy the trigger axes across without a field-by-field translation layer
  * silently drifting from the decision core's own struct. */
 #define PROFILE_MAX_ON_OFF_RULES 8
+
+/* Per-zone trim array length and the "no trim segment" sentinel (profile_t::zone_trim_c/trim_seg). */
+#define PROFILE_TRIM_ZONES THERMO_CHANNEL_COUNT
+#define PROFILE_TRIM_SEG_NONE 0xFFu
 
 typedef struct {
     uint8_t  segment_index;      /* 0-based; must be < the owning profile's segment_count */
@@ -191,6 +209,17 @@ typedef struct {
      * existed). */
     uint8_t on_off_rule_count;
     profile_on_off_rule_t on_off_rules[PROFILE_MAX_ON_OFF_RULES];
+    /* Tail-append, PROFILE_VERSION 4 -> 5 (docs/WITNESS_CONE.md sec 4.8).
+     * Per-zone peak trim: a DELTA in C on the shared schedule's setpoint for
+     * that zone, applied only while dwelling in segment trim_seg (the executor
+     * side is WP6a; until then these fields are stored and validated but never
+     * acted on). trim_seg is the profile's peak segment index, or
+     * PROFILE_TRIM_SEG_NONE. Migration default for every pre-existing profile:
+     * all 0 and PROFILE_TRIM_SEG_NONE -- today's behaviour exactly. A profile
+     * whose trims are ALL zero is "no trims" whatever trim_seg holds (a
+     * zero-initialised profile has trim_seg 0). Rules: profile_trims.h. */
+    float zone_trim_c[PROFILE_TRIM_ZONES];
+    uint8_t trim_seg;
 } profile_t;
 
 #ifdef __cplusplus

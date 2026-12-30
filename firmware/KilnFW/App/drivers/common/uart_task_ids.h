@@ -1,8 +1,10 @@
 #ifndef UART_TASK_IDS_H
 #define UART_TASK_IDS_H
 
+#include "kilnlink/kilnlink_update.h"
+
 /* Shared uart_protocol task_id numbering. Both the ESP firmware and the PC
- * side must agree on these -- see pc_tools/src/kilnctrl/protocol.py for the
+ * side must agree on these -- see tools/PcTools/src/kilnctrl/protocol.py for the
  * matching Python constants and command payload (de)serialization. */
 
 /* Bump this any time a change here would break a peer running the old
@@ -148,7 +150,7 @@
  * converged and tau_consistent_with_gain (fopdt_model_t's own fields,
  * pid_autotune.h) -- genuinely appended after model_settled, itself already
  * after abort_reason's length-prefixed string, same append-only discipline
- * Version 9 established. These fold into autotune_engine_accept()'s
+ * Version 9 established. These fold into the former one-zone accept's
  * ack_unsettled gate alongside settled (autotune_engine.h's own comment on
  * that function), so a PC-side caller needs all three, distinctly, to tell
  * an operator WHICH condition is unmet before they acknowledge it -- not
@@ -1027,11 +1029,11 @@
  *                      (that file's own header comment: "invented here
  *                      since nothing else in this codebase defines it").
  */
-#define SAFETY_CMD_UPDATE_BEGIN   0x10u
-#define SAFETY_CMD_UPDATE_DATA    0x11u
-#define SAFETY_CMD_UPDATE_END     0x12u
-#define SAFETY_CMD_UPDATE_ABORT   0x13u
-#define SAFETY_CMD_UPDATE_STATUS  0x14u
+#define SAFETY_CMD_UPDATE_BEGIN   KILNLINK_UPDATE_CMD_BEGIN
+#define SAFETY_CMD_UPDATE_DATA    KILNLINK_UPDATE_CMD_DATA
+#define SAFETY_CMD_UPDATE_END     KILNLINK_UPDATE_CMD_END
+#define SAFETY_CMD_UPDATE_ABORT   KILNLINK_UPDATE_CMD_ABORT
+#define SAFETY_CMD_UPDATE_STATUS  KILNLINK_UPDATE_CMD_STATUS
 
 /* See SAFETY_CMD_GET_DIAG's doc comment above for both GET_DIAG and
  * GET_TRIP_EVENT's payload layouts -- 0x15 is the next free id after the
@@ -1471,7 +1473,7 @@
  * everything zones_config_get_*() already exposes as a getter, and
  * SET_ZONE_PID/SET_ZONE_MODEL write through the two setters zones_http.h
  * already exports publicly (zones_config_set_pid/zones_config_set_model --
- * the same ones autotune_engine_accept() uses). Zone naming, relay
+ * the same ones the former one-zone accept uses). Zone naming, relay
  * assignment, heater window timing and the cross-zone guard threshold remain
  * HTTP-only; use the Thermocouples & Zones page for those.
  *
@@ -1637,6 +1639,7 @@
  *   bytes(8+N1)..(11+N1)  = target_c, f32 LE
  *   bytes(12+N1)..(15+N1) = segment_elapsed_s, u32 LE
  *   bytes(16+N1)..(19+N1) = dwell_remaining_s, u32 LE
+ *                           0xFFFFFFFF = unknown (open-ended autotune hold); show "--"
  *   byte(20+N1)  = ramp_lock_held (0/1)
  *   byte(21+N1)  = ramp_lock_lagging_mask
  *   byte(22+N1)  = fault_guard (thermal_guard_trip_t; only meaningful when
@@ -1666,46 +1669,23 @@
 #define PROFILES_SAVE_ID_NEW 0xFFu /* byte1 sentinel for "first free slot" */
 
 /* --- AUTOTUNE (task_id = UART_TASK_ID_AUTOTUNE) ---
- * Mirrors dashboard_http.c's /api/autotune (GET) and /api/autotune/
- * start|abort|accept. /api/autotune/matrix (the cross-zone coupling matrix +
- * RGA) and /api/autotune/trace.csv|history.csv (the raw sample dumps) are
- * NOT mirrored -- both are bulk/table data (up to MAX31856_CHANNEL_COUNT^2
- * matrix cells with nested arrays, or up to AUTOTUNE_ENGINE_MAX_SAMPLES CSV
- * rows) that do not fit this protocol's 253-byte payload cap and do not have
- * a meaningful truncated form -- a partial coupling matrix or a truncated
- * CSV trace is actively misleading rather than merely incomplete. Use HTTP
- * for those.
+ * Mirrors dashboard_http.c's /api/autotune (GET) and /api/autotune/abort. /api/autotune/trace.csv|history.csv
+ * (the raw sample dumps) are NOT mirrored: bulk data that does not fit this protocol's 253-byte payload cap and has no
+ * meaningful truncated form. Use HTTP for those. Start and Accept of the all-zones run are web only.
  *
  * byte0 = subcommand:
  *   0x01 GET_STATUS (no args) -- QUERY, see below
- *   0x02 START      byte1=zone_index
- *                    byte2=method (0=step, 1=relay)
- *                    bytes3..6  = step_duty (method 0) or setpoint_c
- *                                 (method 1), f32 LE
- *                    bytes7..10 = relay_d, f32 LE (method 1 only; <=0 means
- *                                 "engine default", same as the HTTP form)
- *                    bytes11..14= relay_h_c, f32 LE (method 1 only; <=0 =
- *                                 default)
- *                    byte15     = rule (method 1 only: 0=tyreus-luyben,
- *                                 1=ziegler-nichols)
- *                    Always send all 16 argument bytes; the ones the
- *                    selected method doesn't use are ignored, same as the
- *                    HTTP form's optional fields defaulting server-side.
- *                    -- QUERY-style reply, see below
+ *   0x02 START      REMOVED (OLDTUNE, owner 2026-12-28; the number is reserved, never reused). It started the one-zone step
+ *                    and relay runs, which no longer exist. A PC that sends it gets the QUERY-style reply below with
+ *                    ok=0 and the text "not supported: start the all-zones autotune from the web page". Any payload is ignored.
  *   0x03 ABORT      (no args) -- QUERY-style reply, always ok
- *   0x04 ACCEPT     (no args) -- QUERY-style reply, see below. No
- *                    adopt_ceiling option on this wire path -- it calls
- *                    autotune_engine_accept() with opts->adopt_ceiling
- *                    always false. Adopting the
- *                    predicted ramp ceiling into max_ramp_c_per_hr is web-UI
- *                    only, via POST /api/autotune/accept's adopt_ceiling
- *                    form field (dashboard_autotune_http.c).
+ *   0x04 ACCEPT     REMOVED from this wire (OLDTUNE; the number is reserved, never reused). The reply is the QUERY-style
+ *                    reply below with ok=0 and "not supported". Accepting the all-zones result is the web page's Accept.
  *
  * GET_STATUS response payload:
  *   byte0        = AUTOTUNE_CMD_GET_STATUS (0x01)
- *   byte1        = state (autotune_engine_state_t: 0=idle 1=settling
- *                  2=stepping 3=relay_approach 4=relay_cycling 5=done
- *                  6=aborted)
+ *   byte1        = state (autotune_engine_state_t: 0=idle 5=done 6=aborted 7=allzones;
+ *                  1..4 were the removed one-zone runs)
  *   byte2        = method (0=step, 1=relay)
  *   byte3        = zone_index
  *   bytes4..7    = elapsed_s, u32 LE
@@ -1742,14 +1722,9 @@
  *   byte1 = ok (0/1)
  */
 #define AUTOTUNE_CMD_GET_STATUS 0x01u
-#define AUTOTUNE_CMD_START      0x02u
+#define AUTOTUNE_CMD_START      0x02u /* reserved: answered "not supported" (see above) */
 #define AUTOTUNE_CMD_ABORT      0x03u
 #define AUTOTUNE_CMD_ACCEPT     0x04u
-
-#define AUTOTUNE_METHOD_WIRE_STEP  0x00u
-#define AUTOTUNE_METHOD_WIRE_RELAY 0x01u
-#define AUTOTUNE_RULE_WIRE_TL 0x00u
-#define AUTOTUNE_RULE_WIRE_ZN 0x01u
 
 /* --- WIFI (task_id = UART_TASK_ID_WIFI) ---
  * Mirrors wifi_provision_http.c's GET /status, GET /scan, POST /provision,

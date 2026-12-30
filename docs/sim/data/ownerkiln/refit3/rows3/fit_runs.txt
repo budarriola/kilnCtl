@@ -1,0 +1,17 @@
+Repeated fits from different starts (docs/sim/OWNERKILN3_MODEL.md, "Identifiability"). obj = RMS of the fitted residuals in C (temperature residuals, plus the six hold-duty residuals repeated 200 times where marked); offsets pinned (-1.073 / +1.757 C), kscale 1, gleak 0.
+Held-out fits leave out the climb piece 22000 to 28000 s and the cooldown below 500 C. cs / taus = slow store (J/K, s).
+A: no slow store, held-out fit               obj 4.07  M=63080 msb=0.286 hx=135.2 Fx=0.473 mdot=2.611 ar2=0.005126 tube_rho=4487 xgrow=0.353 hi=2.64 L=0.06424 rho_s=0.005(bound) floor_k=0.748 lid_k=2.68 cface=14270
+B: + slow store, held-out fit                obj 3.34  M=52110 msb=0.311 hx=150.1 Fx=0.050 mdot=2.563 ar2=0.004949 tube_rho=4504 xgrow=0.333 hi=3.0 L=0.06456 rho_s=0.005(bound) floor_k=0.432 lid_k=3.24 cface=14890 cs=8937 taus=300(bound)
+C: B + hold duty residual, held-out fit      obj 3.30  M=43060 msb=0.313 hx=160 Fx=0 mdot=2.664 ar2=0.004502 tube_rho=3618 xgrow=0.230 hi=4.51 L=0.06745 rho_s=0.005(bound) floor_k=0.427 lid_k=3.34 cface=17620 cs=9928 taus=793   (= heldout_fit_params3.json)
+D: all bins, no duty residual                obj 3.95  M=44650 msb=0.258 hx=67.5 Fx=0.368 mdot=2.592 ar2=0.004524 tube_rho=3610 xgrow=0.296 hi=4.79 L=0.06867 rho_s=0.005(bound) floor_k=0.413 lid_k=3.32 cface=17610 cs=9760 taus=1706
+E: all bins + hold duty residual (INSTALLED)  obj 3.98  M=42300 msb=0.268 hx=77.4 Fx=0.245 mdot=2.600 ar2=0.004173 tube_rho=3632 xgrow=0.255 hi=5.21 L=0.06722 rho_s=0.005(bound) floor_k=0.377 lid_k=3.17 cface=17930 cs=11110 taus=1708   (= final_params3.json)
+F: all bins, no slow store                   obj 4.43  M=46940 msb=0.262 hx=80.3 Fx=0.195 mdot=2.536 ar2=0.005207 tube_rho=1749 xgrow=0.305 hi=4.81 L=0.06635 rho_s=0.005(bound) floor_k=0.387 lid_k=3.05 cface=20120
+Profile of the slow store on the installed fit (all other values fixed at E, temperature residuals only, RMS in C), cs rows (J/K) x taus columns (300 / 1000 / 3000 / 10000 s):
+  1000    23.8 23.8 24.0 24.7
+  5000    14.2 14.3 15.0 18.5
+  10000    4.8  4.6  5.5 12.4
+  20000   21.6 20.7 18.4 14.9
+  40000   61.9 60.5 56.3 43.8
+  80000  126.8 124.6 118.3 99.2
+(the sum of the capacities is fixed by the data; how it divides between M and the slow store is not: with M free the optimum moves along the valley, taus 793 to 1708 s, cs 8900 to 11100 J/K.)
+Power scale per zone (powerscale3.py, everything else fixed): 1.0027 / 0.9978 / 0.9976, RMS 3.949 against 3.951 at 1.000.

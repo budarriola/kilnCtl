@@ -19,6 +19,7 @@
 #include "pid_fuzzy.h" /* pid_fuzzy_derive_bands() -- fuzzy_model_valid, see its call site below */
 #include "safety_ceiling_sync.h" /* owner request 2026-09-10 -- Pico abs_max_temp_c tracking display */
 #include "web_encoding.h"
+#include "tc_suspect_store.h" /* decision 70: per-zone suspect-thermocouple state */
 
 /* Embedded via EMBED_TXTFILES, pre-gzipped at configure time by
  * App/drivers/CMakeLists.txt -- same convention as every other *_page.html
@@ -276,7 +277,8 @@ esp_err_t zones_get_handler(httpd_req_t *req)
     APPEND("{\"generation\":%u,"
            "\"thermo_count\":%u,\"relay_count\":%u,\"max_simultaneous_relays\":%u,"
            "\"continue_on_zone_trip\":%s,\"safety_tc_type\":%u,\"safety_tc_type_known\":%s,"
-           "\"pc_link_abort_silence_ms\":%.0f,"
+           "\"pc_link_abort_silence_ms\":%.0f,\"heater_window_ms_max\":%.0f,"
+           "\"kiln_volume_l\":%.1f,"
            /* docs/ON_OFF_ZONE.md step 6: the resolved-default numbers
             * zones_config_get_hyst_c()/_min_on_s()/_min_off_s() substitute
             * for a stored 0, derived from the SAME ZONE_HYST_C_DEFAULT/
@@ -311,10 +313,11 @@ esp_err_t zones_get_handler(httpd_req_t *req)
            "\"safety_ceiling\":{\"target_c\":%.1f,\"pico_known\":%s,\"pico_current_c\":%.1f},"
            "\"relay_names\":[",
            (unsigned)config_generation,
-           s_zones.cfg.thermo_count, s_zones.cfg.relay_count, s_zones.cfg.max_simultaneous_relays,
+           s_zones.cfg.thermo_count, (unsigned)KILN_IO_RELAY_COUNT, s_zones.cfg.max_simultaneous_relays,
            s_zones.cfg.continue_on_zone_trip ? "true" : "false", live_pico_tc_type,
            live_pico_tc_type_known ? "true" : "false",
-           (double)s_zones.cfg.pc_link_abort_silence_ms,
+           (double)s_zones.cfg.pc_link_abort_silence_ms, (double)ZONE_HEATER_WINDOW_MS_USE_MAX,
+           (double)s_zones.cfg.kiln_volume_dl / 10.0,
            (double)ZONE_HYST_C_DEFAULT, (unsigned)ZONE_MIN_ON_OFF_S_DEFAULT,
            zone_owned_relay_mask(&s_zones.cfg),
            safety_wiring.link_up ? "true" : "false", safety_wiring.tc_temp_valid ? "true" : "false",
@@ -466,7 +469,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
              * (control_set_zone_limits/_type/_coupling); %.9g is lossless
              * for a float32 (see zones_config_export_canonical()'s own
              * "%.9g" precedent, test_zones_http.c). */
-            "\"model_k_dc\":%.9g,\"model_tau_s\":%.1f,\"model_dead_time_s\":%.1f,"
+            "\"model_k_dc\":%.9g,\"model_tau_s\":%.9g,\"model_dead_time_s\":%.9g,"
             /* tc_type is CONFIG, not a live reading, so it deliberately does
              * NOT go anywhere near kc-live-value on the page -- see
              * zones_page.html's rendering of this field. */
@@ -643,6 +646,9 @@ esp_err_t zones_get_handler(httpd_req_t *req)
          * same small-gain-zone concern. Always emitted, same always-emit
          * convention as model_k_dc/model_fit_temp_c above. */
         APPEND("\"autotune_baseline_k_dc\":%.4f,", (double)z->autotune_baseline_k_dc);
+        /* ZONES_CFG_VERSION 27->28 (C1): provenance of model_k_dc (0 none, 1 isolated step, 2
+         * effective/all-zones). Always emitted; read-back clients must not need to know it. */
+        APPEND("\"model_source\":%u,", (unsigned)z->model_source);
         /* ZONES_CFG_VERSION 24->25's coil_power_w -- per-coil nameplate
          * wattage override, 0 meaning "not overridden, use an equal share
          * of the whole-kiln max_expected_power_w nameplate sum" (see that
@@ -666,7 +672,8 @@ esp_err_t zones_get_handler(httpd_req_t *req)
         }
         APPEND("},\"settings_source\":%u}", z->settings_source[SRC_GROUP_LIMITS]);
     }
-    APPEND("]}");
+    /* Decision 70: per-zone suspect-thermocouple state, 0 none / 1 warn (never blocks) / 2 blocks the next start. */
+    APPEND("],\"tc_suspect\":[%u,%u,%u]}", (unsigned)tc_suspect_get(0), (unsigned)tc_suspect_get(1), (unsigned)tc_suspect_get(2));
 
 #undef APPEND
 
@@ -728,7 +735,7 @@ truncated:
  * history behind that rule). */
 esp_err_t zones_diag_get_handler(httpd_req_t *req)
 {
-    const size_t json_cap = 1024; /* measured worst case (MAX31856_CHANNEL_COUNT=3
+    const size_t json_cap = 2048; /* C3 (loss model, 6 keys/zone) widened 1024 -> 2048; measured worst case (MAX31856_CHANNEL_COUNT=3
                       * zones, every coupling_tau_c%u/coupling_dead_time_c%u/
                       * model_fit_temp_c/model_fit_ambient_c pinned at its
                       * documented MAX bound) is confirmed by
@@ -781,8 +788,15 @@ esp_err_t zones_diag_get_handler(httpd_req_t *req)
         /* model_fit_temp_c/model_fit_ambient_c: -273.15 (ZONE_MODEL_FIT_
          * TEMP_UNKNOWN) still means "no operating point recorded", emitted
          * verbatim, same sentinel convention as before the move. */
-        APPEND("\"model_fit_temp_c\":%.2f,\"model_fit_ambient_c\":%.2f}",
+        APPEND("\"model_fit_temp_c\":%.2f,\"model_fit_ambient_c\":%.2f,",
                (double)z->model_fit_temp_c, (double)z->model_fit_ambient_c);
+        /* ZONES_CFG_VERSION 28->29 (C3): the two-term loss model, read-only like the fit context above (no POST
+         * key; the whole-page POST carries it over). loss_source 0 = none, with every parameter 0. %.9g: a float
+         * round-trips. Lives here, not on /api/zones, so the zones page response keeps its headroom. */
+        APPEND("\"loss_source\":%u,\"loss_alpha\":%.9g,\"loss_beta\":%.9g,\"loss_t_amb_c\":%.9g,"
+               "\"loss_t_lo_c\":%.9g,\"loss_t_hi_c\":%.9g}",
+               (unsigned)z->loss_source, (double)z->loss_alpha, (double)z->loss_beta, (double)z->loss_t_amb_c,
+               (double)z->loss_t_lo_c, (double)z->loss_t_hi_c);
     }
     APPEND("]}");
 

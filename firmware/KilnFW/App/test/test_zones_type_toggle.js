@@ -101,6 +101,9 @@ class Node2 {
     return this.children.map((c) => c.textContent).join('');
   }
   set textContent(v) { this._text = v; this.children = []; }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
   matches(sel) {
     if (sel[0] === '.') return this.classes.includes(sel.slice(1));
     return this.tag === sel;
@@ -222,6 +225,7 @@ function renderZoneFragment(zoneType, overrides) {
       ...(overrides || {}),
     },
     current: {},
+    hwv: { w: 60000, on: 10000, off: 2000, note: '' }, // HWINDOW-G3: zoneBlock()'s heaterWindowView() result
     i: 0,
     mode: 0,
     k: 0, tau: 0, dead: 0, haveModel: false,
@@ -235,9 +239,10 @@ function renderZoneFragment(zoneType, overrides) {
     infoDetailsHtml: () => '',
     result: undefined,
   };
+  sandbox.window = { kcUnit: require('./_kcunit_real.js').makeKcUnit('c') };
   vm.createContext(sandbox);
   vm.runInContext(
-    KGR6_SRC + '\n' + TEMPLATE_SRC + '\nresult = settingsStackHtml + zoneTypeHtml;',
+    KGR6_SRC + '\n' + require('./_kcunit_real.js').kgUnitsSrc(SRC) + '\n' + TEMPLATE_SRC + '\nresult = settingsStackHtml + zoneTypeHtml;',
     sandbox
   );
   return sandbox.result;
@@ -372,14 +377,15 @@ assert(typeof toggleZoneTypeUi === 'function', 'sanity: toggleZoneTypeUi extract
   // -- so this exercises the actual collection code, not a regex belief
   // about it.
   const SIX_FIELD_ROUND_TRIP_SRC = extractRange(
-    "    params.push('z' + i + '_coupling_diag_k_dc=' + ownStack.querySelector('.couplingdiag').value);",
-    "    params.push('z' + i + '_progressband=' + ownStack.querySelector('.progressband').value);"
+    "    params.push('z' + i + '_coupling_diag_k_dc=' + kgPostC(ownStack.querySelector('.couplingdiag')));",
+    "    params.push('z' + i + '_progressband=' + kgPostC(ownStack.querySelector('.progressband')));"
   );
   assert(SIX_FIELD_ROUND_TRIP_SRC.indexOf('easeoffmult') !== -1,
     'sanity: extracted range is the six-field round-trip block');
 
   function runSixFieldRoundTrip(i, ownStack) {
-    const ctx = vm.createContext({ i, ownStack, params: [] });
+    const ctx = vm.createContext({ i, ownStack, params: [], window: { kcUnit: require('./_kcunit_real.js').makeKcUnit('c') } });
+    vm.runInContext(require('./_kcunit_real.js').kgUnitsSrc(SRC), ctx);
     new vm.Script('(function(){\n' + SIX_FIELD_ROUND_TRIP_SRC + '\n})();',
       { filename: 'zones_page.html (six-field round-trip slice)' }).runInContext(ctx);
     return ctx.params;

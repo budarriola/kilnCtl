@@ -19,6 +19,7 @@
 
 #include "MAX31856.h"
 #include "aux_outputs_cfg.h" /* AUX_OUTPUTS_COUNT -- profile_exec_status_t.aux[] */
+#include "heatwork_estimator.h" /* profile_exec_zone_status_t::heatwork */
 #include "kiln_io.h"
 #include "pid.h"
 #include "profiles_types.h"
@@ -275,6 +276,21 @@ typedef struct {
      * meaningful when control_mode == ZONE_CONTROL_MODE_PID; always false
      * for BANGBANG (no continuous u=0 to observe the same way) and OFF. */
     bool     cooling_limited;
+    /* Dashboard notice "cooling slower than programmed": RUNNING, zone active, not faulted, not riding through, (guard 4's
+     * cool_exempt_now or cooling_limited) AND the measured temperature fell >= 0.3 C in each of the last two 120 s windows. Separate from
+     * cooling_limited (PID-only meaning, /api/control). */
+    bool     cool_slow;
+    /* Decision 71: thermocouple ride-through. 0 = off, 1 = riding through on a neighbour's duty (ridethru_follow = that zone), 2 = riding
+     * through with heat off (no model, or no neighbour this tick). Bit 2 (value 4) is OR-ed in when the zone's sensor is the safety
+     * board's J7 (j7ride): 5 and 6 are the J7 forms of 1 and 2. Bit 3 (value 8) is OR-ed in when the ride-through was entered by guard 4's hand-off (g4follow: the zone stopped
+     * climbing at its rail; the cause is unknown, not a lost thermocouple): 9 and 10 are its forms of 1 and 2. */
+    uint8_t  ridethru;
+    int8_t   ridethru_follow;
+    /* WP6b: this zone's real commanded setpoint, zone_commanded_setpoint_c() = (shared target, or the approach-capped effective
+     * target) + applied witness trim. Valid while the profile is not IDLE and the zone is active. */
+    float    own_setpoint_c;
+    /* WP6b: the applied witness trim alone (0 without a trim); the Pico link needs shared + trim as a floor for S2. */
+    float    trim_applied_c;
 
     /* PID_EXPANSION_PLAN.md Phase 7a: this run's tracking-quality figures so
      * far -- live and still accumulating while state == RUNNING/PAUSED,
@@ -287,19 +303,11 @@ typedef struct {
      * comment for units and sign. */
     profile_exec_firing_stats_t firing_stats;
 
-    /* docs/audits/iter_tune_decision_2026-09-07.md prep: this zone's
-     * actual_c at its first accumulated tick this run -- see zone_runtime_t.
-     * fs_start_temp_c's own doc comment (profile_executor_internal.h) for
-     * the exact capture rule. Deliberately NOT added to profile_exec_
-     * firing_stats_t/profile_firing_zone_record_t above: that struct is
-     * embedded byte-for-byte in profile_firing_history_blob_t, which is
-     * persisted to NVS as a fixed-size blob with no version field
-     * (profile_executor_firing_stats.c's firing_stats_persist()/
-     * firing_stats_load()) -- widening it changes that blob's sizeof and is
-     * a schema bump, out of scope for this reversible prep pass. This
-     * field is LIVE-ONLY (profile_executor_get_status(), /api/profile_exec)
-     * and carries no persisted counterpart yet. */
-    float    start_temp_c;
+    /* Heat-work estimate (heatwork_estimator.h), LIVE-ONLY, RAM-only; frozen
+     * once the run ends and kept until the next start. report.valid is false
+     * for a zone that has accumulated nothing (never started, or still cold):
+     * the JSON then omits the object. */
+    heatwork_report_t heatwork;
 
     /* PID_EXPANSION_PLAN.md sec 7.1/7.4: sustained-lag detection, reported
      * REGARDLESS of ramp_assist_enabled (dashboard_http.c's own field of
@@ -324,8 +332,21 @@ typedef struct {
      * dwell is entered whether or not the flag was on to actually spend it.
      * See zone_runtime_t.dwell_credit_s (profile_executor_internal.h). */
     float    ramp_dwell_credit_s;
+    /* WP7a: mean duty over the last (up to) 300 s (ten 30 s buckets); valid false until a bucket completes. */
+    float    duty_mean_300s;
+    bool     duty_mean_valid;
 } profile_exec_zone_status_t;
 
+#define PE_TC_FALL_MASK 0x0Fu    /* tc_fall_mask: the dropout episodes (zone bits 0 to 2) */
+#define PE_TC_NOISE_BIT0 0x10u   /* tc_fall_mask: TCNOISE, bit 4 + zone */
+#define PE_TC_NOISE_MASK 0x70u
+#define PE_FS_RUN 0x01u
+#define PE_FS_QUIET 0x10u
+#define PE_FS_ZONE_SHIFT 1u
+#define PE_FS_ZONE_MASK 0x0Eu
+static inline uint8_t pe_fs_pack(bool run, bool quiet, uint8_t zones) { return run ? (uint8_t)(PE_FS_RUN | (quiet ? PE_FS_QUIET : 0u) | ((zones & 7u) << PE_FS_ZONE_SHIFT)) : 0u; }
+static inline bool pe_fs_told(uint8_t fs) { return (fs & PE_FS_RUN) != 0u && (fs & PE_FS_QUIET) == 0u; }
+static inline uint8_t pe_fs_zones(uint8_t fs) { return (uint8_t)((fs & PE_FS_ZONE_MASK) >> PE_FS_ZONE_SHIFT); }
 typedef struct {
     profile_exec_state_t state;
     uint8_t  profile_id;
@@ -342,6 +363,9 @@ typedef struct {
                                  * because at least one active, non-faulted zone is outside
                                  * PROFILE_EXECUTOR_RAMP_LOCK_BAND_C of target_c */
     uint8_t  ramp_lock_lagging_mask; /* which zone(s) are the reason, if ramp_lock_held */
+    /* EA C3 finish-short (owner 2026-11-19): a stalled zone finished a hold short with guard 1's rise demand
+     * lifted for the rest of that dwell. Per run; the run is excluded from C6 learning. */
+    uint8_t  finish_short;     /* PE_FS_RUN: the internal run flag (learning exclusion); PE_FS_QUIET: planned heat work reached, tell nothing; bits 1-3: zones named in the notice (0 = all / unknown). Read with pe_fs_told / pe_fs_zones */
 
     /* PID_EXPANSION_PLAN.md sec 7.2: auto-stretch INSTRUMENTATION -- how
      * much of segment_elapsed_s/target_c's real-world advance has been
@@ -354,6 +378,11 @@ typedef struct {
      * per-segment array (dashboard_json.h's per-field buffer budget). */
     float    ramp_stretch_segment_s;
     float    ramp_stretch_total_s;
+    /* EA C3 (docs/ELEMENT_AGING_PLAN.md): largest (target - actual) over the driving zones recorded
+     * when the arrival-gated hold ran out of stretch budget and opened anyway; 0 when never. */
+    float    target_shortfall_c;
+    float    hot_stop_c;           /* CL-03 bound: the measured reading (C, stored unit) of the zone that stopped cooling when a too-hot dwell wait ended by the bound */
+    int8_t   hot_stop_zone;        /* CL-03 bound: that zone's index; -1 = never this run */
 
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit actually SPENT against
      * the most recent dwell's timer, in seconds -- 0.0f for a run started
@@ -363,6 +392,39 @@ typedef struct {
      * changed something" shape. See s_exec_state_t.dwell_credit_applied_s
      * (profile_executor_internal.h) for the exact accumulation/reset rule. */
     float    ramp_dwell_credit_applied_s;
+    /* WP7a (docs/WITNESS_CONE.md sec 7): the witness record's run-level fields. witness_seg 0xFF = no witness segment (credit not suppressed). */
+    uint8_t  witness_seg;
+    bool     witness_hot_start;
+    bool     witness_pre_done;     /* the single learned-start solve of the firing has been taken */
+    uint8_t  witness_look_due;     /* WP11: WITNESS_LOOK_DUE_NONE / RAMP / LATE: a look is due now (latched until one is committed) */
+    uint8_t  witness_look_note;    /* WP11: WITNESS_LOOK_NOTE_*: 1 = step peak with no hold and stretch off (no late look window) */
+    uint8_t  hold_clock;           /* witness peak dwell, 0 unless RUNNING: 1 hold timer stopped and the hold IS stretched (ramp lock holds the dwell, or the gate waits for the median zone, or the too-hot rule resets the timer), 2 hold timer running while a zone has not arrived (NOT stretched), 0 neither; fills the padding byte before the int16. Sent as witness.hold_clock */
+    int16_t  witness_look_eta_min; /* WP11: minutes until the next look is due (0 when due), -1 unknown / none pending */
+    uint8_t  witness_placed_mask;  /* zones with a placed set */
+    uint8_t  ct_norm_drift_mask;   /* ctnormdrift: zones whose measured on-current differs from the stored normal_current_a (advice only; kept after the run ends, until the next start) */
+    float    ct_norm_drift_a[MAX31856_CHANNEL_COUNT]; /* ctnormdrift: the window mean current behind each set bit (0 when clear) */
+    /* tcdrop: per zone, thermocouple reading dropouts this run (held events, tc_reading_hold.h) and the longest one, seconds. Advice only; independent of the
+     * state (kept after the run ends until the next start). Nothing in start, control or guard paths reads these (test_tc_drop_notice_never_gates). */
+    uint16_t tc_drop_n[MAX31856_CHANNEL_COUNT];
+    uint16_t tc_drop_s[MAX31856_CHANNEL_COUNT];
+    int16_t  tc_step_c[MAX31856_CHANNEL_COUNT]; /* tcstep: per zone, the signed size (C) of a reading step that persisted this firing; 0 = none. Advice only; kept after the run ends until the next start */
+    uint8_t  tc_held_mask;   /* tcdrop L6: zones whose thermocouple reading is being held right now (RUNNING only) */
+    uint8_t  tc_fall_mask;   /* tcdrop L6: zones that had a fast-fall episode this run (the notice says "reading dropped", else "dropped out"), bits 0 to 2. TCNOISE shares the byte: bits 4 to 6 (PE_TC_NOISE_BIT0 << zone) = the zone's reading jumped at its own heater's switching edges this firing (advice only, kept after the run until the next start); the byte is full, sizeof(profile_exec_status_t) is pinned at its ceiling, so use PE_TC_FALL_MASK / PE_TC_NOISE_MASK to read it */
+    uint8_t  ct_none_mask;         /* G12: zones whose relay is on but whose CT shows no current (advice only; kept after the run ends, until the next start); bit 7 (0x80) = every zone with a usable CT shows it, at least two: name the main contactor */
+    uint8_t  witness_observed_mask;
+    uint8_t  at_warmup_hold;       /* ATCANDLE-L5: 1 = the all-zones autotune is in the candle warm-up hold that may end early (the time left is an upper bound); filled by the exec status handler (the LCD asks the engine itself), 0 from the executor getter. Fills the second padding byte before the int16 */
+    uint8_t  ct_silent_mask;       /* SENSOR-SILENT: zones whose configured current sensor gave no usable sample for 300 relay-on seconds while the safety link was up (advice only, no fault, no gating); a usable sample clears the bit, a run start clears all. Fills the padding byte before the int16 */
+    int16_t  witness_scheduled_dwell_min;
+    int16_t  witness_added_min;
+    int16_t  witness_headroom_min;
+    uint16_t witness_seq;
+    /* WP7b */
+    uint8_t  witness_anchored_mask;
+    int8_t   witness_pinned_zone;      /* -1 = every set drives */
+    int16_t  witness_net_min;
+    bool     witness_cones_frozen;
+    int8_t   witness_cone_set[3];      /* cone_table indexes (guide, firing, guard), -1 until frozen (WITNESS_SET_CONES) */
+    uint32_t witness_cone_gen;
     profile_exec_zone_status_t zones[MAX31856_CHANNEL_COUNT];
 
     /* Spare-relay WP-3 (docs/SPARE_RELAY_ONOFF_PLAN.md sec 6.3/7): one entry
@@ -432,6 +494,8 @@ typedef struct {
      * start), reported unconditionally so it is visible even once the
      * board has moved past the run that latched it. */
     bool     mode_state_fault_latched;
+    /* PAUSEFIX r3: the rate a hold climbs back at after a resume when its own segment stores none (lowest stored maximum ramp of the driving zones, else 100 C/h), whole C/h; the plan helper uses it. 16 bits: it sits in the padding here, the struct does not grow (its size is pinned in test_profiles_http.c). */
+    uint16_t resume_climb_rate_c_per_hr;
     uint32_t mode_state_violation_count;
     uint8_t  fault_guard;        /* thermal_guard_trip_t, only meaningful when state == PROFILE_EXEC_FAULTED */
 

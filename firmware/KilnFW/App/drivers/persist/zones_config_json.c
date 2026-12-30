@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR -- the conflict message buffer */
 #include "esp_log.h"
 
 #include "http_form.h"
@@ -129,9 +130,45 @@ bool zones_config_json_settings_source_chain_has_cycle(const zone_cfg_t zones[MA
  * link at a time is guaranteed to terminate within MAX31856_CHANNEL_COUNT
  * passes since each pass strictly shrinks the number of zones still
  * mid-chain. */
+/* OT-01: a J7 zone's thermocouple is typed on the Pico, so no zone may inherit its tc group from
+ * a J7 zone, and a J7 zone's own tc source is CUSTOM. Rewrites to CUSTOM, never touches tc_type. */
+void zones_config_json_normalize_tc_source_j7(zone_cfg_t *zones, uint8_t thermo_count)
+{
+    if (thermo_count > MAX31856_CHANNEL_COUNT) {
+        thermo_count = MAX31856_CHANNEL_COUNT;
+    }
+    for (uint8_t i = 0; i < thermo_count; i++) {
+        uint8_t src = zones[i].settings_source[SRC_GROUP_TC];
+        uint8_t src_mask = src < thermo_count ? zones[src].thermo_mask : 0;
+        if (zones_config_json_tc_link_needs_j7_rewrite(src, zones[i].thermo_mask, src_mask, thermo_count)) {
+            zones[i].settings_source[SRC_GROUP_TC] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        }
+    }
+}
+
+void zones_config_json_collapse_closed_links(zone_cfg_t *zones, uint8_t thermo_count)
+{
+    if (thermo_count > MAX31856_CHANNEL_COUNT) {
+        thermo_count = MAX31856_CHANNEL_COUNT;
+    }
+    /* A link into a closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) is stale: collapse to Custom so a
+     * later grow cannot revive it. RAM-only, no save here: the import and compare
+     * paths call it on candidate copies, and a caller that must persist the result saves afterwards. */
+    for (uint8_t i = 0; i < thermo_count; i++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            uint8_t src = zones[i].settings_source[g];
+            if (src != ZONE_SETTINGS_SOURCE_CUSTOM && src >= thermo_count && src < MAX31856_CHANNEL_COUNT) {
+                zones[i].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+            }
+        }
+    }
+}
+
 void zones_config_json_normalize_settings_source_cycles(zones_cfg_t *cfg, const char *partition)
 {
     uint8_t thermo_count = cfg->thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : cfg->thermo_count;
+    zones_config_json_collapse_closed_links(cfg->zones, thermo_count);
+    zones_config_json_normalize_tc_source_j7(cfg->zones, thermo_count);
     /* Each of the SRC_GROUP_COUNT groups has its own, entirely independent
      * chain -- a cycle in one group says nothing about any other -- so this
      * whole walk-and-collapse runs once per group. */
@@ -220,6 +257,57 @@ uint8_t zones_config_json_aux_enabled_mask(void)
     return s_aux_enabled_provider != NULL ? s_aux_enabled_provider() : 0u;
 }
 
+bool zones_config_json_relay_overlap(const zones_cfg_t *cfg, uint8_t *relay_out, uint8_t *zone_a_out,
+                                     uint8_t *zone_b_out)
+{
+    if (cfg == NULL) {
+        return false;
+    }
+    uint8_t n = cfg->thermo_count < MAX31856_CHANNEL_COUNT ? cfg->thermo_count : MAX31856_CHANNEL_COUNT;
+    for (uint8_t a = 0; a < n; a++) {
+        for (uint8_t b = (uint8_t)(a + 1u); b < n; b++) {
+            uint8_t both = (uint8_t)(cfg->zones[a].relay_mask & cfg->zones[b].relay_mask);
+            if (both != 0u) {
+                uint8_t bit = 0;
+                while (((both >> bit) & 1u) == 0u) {
+                    bit++;
+                }
+                if (relay_out) *relay_out = (uint8_t)(bit + 1u);
+                if (zone_a_out) *zone_a_out = (uint8_t)(a + 1u);
+                if (zone_b_out) *zone_b_out = (uint8_t)(b + 1u);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void zones_config_json_relay_label(uint8_t relay_1based, char *out, size_t cap)
+{
+    /* L2: the contactor the zones page labels the checkbox with (one numbering everywhere). */
+    static const char *const k_contactor[] = {"K3/J8", "K5/J11", "K2/J4", "K1/J3"};
+    if (out == NULL || cap == 0) {
+        return;
+    }
+    if (relay_1based >= 1u && relay_1based <= 4u) {
+        snprintf(out, cap, "%s", k_contactor[relay_1based - 1u]);
+    } else {
+        snprintf(out, cap, "relay %u", (unsigned)relay_1based);
+    }
+}
+
+const char *zones_config_json_relay_overlap_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap)
+{
+    uint8_t r = 0, za = 0, zb = 0;
+    if (!zones_config_json_relay_overlap(cfg, &r, &za, &zb)) {
+        return NULL;
+    }
+    char who[16];
+    zones_config_json_relay_label(r, who, sizeof(who));
+    snprintf(msg, msg_cap, "%s is assigned to zone %u and zone %u", who, (unsigned)za, (unsigned)zb);
+    return msg;
+}
+
 uint8_t zones_config_json_aux_conflict_mask(const zones_cfg_t *cfg)
 {
     if (cfg == NULL) {
@@ -239,7 +327,113 @@ uint8_t zones_config_json_aux_conflict_mask(const zones_cfg_t *cfg)
  * have been saved years ago, under looser bounds, or by firmware this build
  * has since tightened, so it is re-checked here rather than trusted because
  * it was valid once. */
+static const char *thermo_conflict_impl(const zones_cfg_t *cfg, char *msg, size_t msg_cap, bool skip_single_rule)
+{
+    /* A1/A3/A6: cross-zone thermocouple rules. Strict writes refuse them; a load tolerates them (the config is
+     * adopted as saved, never reset to defaults) and a firing start refuses via zones_config_get_live_conflict. */
+    if (cfg == NULL || msg == NULL || msg_cap == 0) {
+        return NULL;
+    }
+    uint8_t n = cfg->thermo_count < MAX31856_CHANNEL_COUNT ? cfg->thermo_count : MAX31856_CHANNEL_COUNT;
+    uint8_t masks[MAX31856_CHANNEL_COUNT];
+    for (uint8_t i = 0; i < n; i++) {
+        masks[i] = cfg->zones[i].thermo_mask;
+    }
+    /* OT-01: a stored multi-bit or zero mask loads (legal before 2026-11-28) but must never fire. */
+    for (uint8_t i = 0; i < n && !skip_single_rule; i++) {
+        if (zones_thermo_mask_valid(masks[i], n) &&
+            !zones_thermo_mask_valid_single_for_type(cfg->zones[i].zone_type == (uint8_t)ZONE_TYPE_ON_OFF, masks[i])) {
+            snprintf(msg, msg_cap, "zone %u must use exactly one thermocouple", (unsigned)(i + 1u));
+            return msg;
+        }
+    }
+    uint8_t first_j7 = 0xFFu;
+    for (uint8_t i = 0; i < n; i++) {
+        if (!zones_thermo_mask_is_safety_tc(masks[i])) {
+            continue;
+        }
+        if (first_j7 != 0xFFu) {
+            snprintf(msg, msg_cap, "only one zone may use the safety thermocouple (J7): zone %u and zone %u",
+                     (unsigned)(first_j7 + 1u), (unsigned)(i + 1u));
+            return msg;
+        }
+        first_j7 = i;
+        if (cfg->zones[i].cal_offset_c != 0.0f) {
+            snprintf(msg, msg_cap,
+                     "zone %u cal_offset_c must be 0 on a J7 zone (calibrate on the safety processor)",
+                     (unsigned)(i + 1u));
+            return msg;
+        }
+    }
+    uint8_t ch = 0, za = 0, zb = 0;
+    if (zones_thermo_mask_find_shared(masks, n, &ch, &za, &zb)) {
+        static const char *const tc_names[4] = {"TC0", "TC1", "TC2", "the safety thermocouple (J7)"};
+        snprintf(msg, msg_cap, "%s is assigned to zone %u and zone %u", tc_names[ch & 3u],
+                 (unsigned)za + 1u, (unsigned)zb + 1u);
+        return msg;
+    }
+    return NULL;
+}
+
+const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap)
+{
+    return thermo_conflict_impl(cfg, msg, msg_cap, false);
+}
+
+static EXT_RAM_BSS_ATTR zones_j7_peer_ok_fn s_j7_peer_provider;
+
+void zones_config_json_set_j7_peer_provider(zones_j7_peer_ok_fn fn)
+{
+    s_j7_peer_provider = fn;
+}
+
+bool zones_config_json_j7_peer_ok_for_mask(uint8_t thermo_mask)
+{
+    return !zones_thermo_mask_is_safety_tc(thermo_mask) || s_j7_peer_provider == NULL || s_j7_peer_provider();
+}
+
+const char *zones_config_json_j7_peer_refusal(const zones_cfg_t *cfg)
+{
+    if (cfg == NULL || s_j7_peer_provider == NULL) {
+        return NULL;
+    }
+    uint8_t n = cfg->thermo_count < MAX31856_CHANNEL_COUNT ? cfg->thermo_count : MAX31856_CHANNEL_COUNT;
+    for (uint8_t i = 0; i < n; i++) {
+        if (zones_thermo_mask_is_safety_tc(cfg->zones[i].thermo_mask) && !s_j7_peer_provider()) {
+            return "a safety thermocouple (J7) zone needs a safety processor update (protocol 19 or newer)";
+        }
+    }
+    return NULL;
+}
+
+const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap)
+{
+    /* Conflicts a LOAD tolerates (a config legal before the rule existed) but a firing start refuses.
+     * Add further tolerated-on-load cross-zone checks here so they share the strict/tolerant split. */
+    const char *m = zones_config_json_relay_overlap_message(cfg, msg, msg_cap);
+    return m != NULL ? m : zones_config_json_thermo_conflict_message(cfg, msg, msg_cap);
+}
+
+static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char **err_reason, bool strict,
+                                            bool legacy_thermo_ok);
+
 bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason)
+{
+    return zones_config_json_validate_impl(cand, err_reason, true, false);
+}
+
+bool zones_config_json_validate_restore(const zones_cfg_t *cand, const char **err_reason)
+{
+    return zones_config_json_validate_impl(cand, err_reason, true, true);
+}
+
+bool zones_config_json_validate_load_tolerant(const zones_cfg_t *cand, const char **err_reason)
+{
+    return zones_config_json_validate_impl(cand, err_reason, false, false);
+}
+
+static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char **err_reason, bool strict,
+                                            bool legacy_thermo_ok)
 {
     if (cand->thermo_count > MAX31856_CHANNEL_COUNT) {
         *err_reason = "thermo_count out of range";
@@ -255,6 +449,10 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
     }
     if (cand->safety_tc_type > ZONE_TC_TYPE_MAX_REAL) {
         *err_reason = "safety_tc_type out of range";
+        return false;
+    }
+    if (cand->kiln_volume_dl != 0u && (cand->kiln_volume_dl < KILN_VOLUME_DL_MIN || cand->kiln_volume_dl > KILN_VOLUME_DL_MAX)) {
+        *err_reason = "kiln_volume_dl out of range";
         return false;
     }
     if (!isfinite(cand->pc_link_abort_silence_ms) || cand->pc_link_abort_silence_ms < 0.0f ||
@@ -324,9 +522,7 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         }
     }
     uint8_t relay_valid_bits =
-        cand->relay_count >= 8 ? 0xFF : (uint8_t)((1u << cand->relay_count) - 1u);
-    uint8_t thermo_valid_bits =
-        cand->thermo_count >= 8 ? 0xFF : (uint8_t)((1u << cand->thermo_count) - 1u);
+        (uint8_t)((1u << KILN_IO_RELAY_COUNT) - 1u);
     for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
         const zone_cfg_t *z = &cand->zones[i];
         /* tc_type is per-CHANNEL, meaningful past thermo_count too -- same
@@ -342,8 +538,8 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
             *err_reason = "zone relay_mask references an unconfigured relay";
             return false;
         }
-        if ((z->thermo_mask & ~thermo_valid_bits) != 0) {
-            *err_reason = "zone thermo_mask references an unconfigured thermocouple channel";
+        if (!zones_thermo_mask_valid(z->thermo_mask, cand->thermo_count)) {
+            *err_reason = zones_thermo_mask_refusal_text(z->thermo_mask);
             return false;
         }
         {
@@ -363,12 +559,42 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         }
         if (!isfinite(z->cal_offset_c) || z->cal_offset_c < ZONE_CAL_OFFSET_MIN_C ||
             z->cal_offset_c > ZONE_CAL_OFFSET_MAX_C) {
-            *err_reason = "zone cal_offset_c out of range";
+            *err_reason = "zone Calibration offset is out of range";
             return false;
         }
         /* ZONES_CFG_VERSION 26->27: protection-tube tau, 0 = off. */
         if ((float)z->tc_sheath_tau_s > ZONE_TC_SHEATH_TAU_MAX_S) {
             *err_reason = "zone tc_sheath_tau_s out of range";
+            return false;
+        }
+        /* ZONES_CFG_VERSION 27->28: model provenance, 0..2. */
+        if (z->model_source > ZONE_MODEL_SOURCE_EFFECTIVE) {
+            *err_reason = "zone model_source out of range";
+            return false;
+        }
+        /* A model has a source (v28 blobs only: an older blob's padding was normalised to 0 and is relabelled
+         * by the migration/backfill). */
+        if (cand->version >= ZONES_CFG_VERSION && z->model_k_dc > 0.0f && z->model_source == ZONE_MODEL_SOURCE_NONE &&
+            strict) {
+            *err_reason = "zone has a model but model_source is none";
+            return false;
+        }
+        /* ...and a source needs a model (the setter refuses it too). Strict only, same reasoning. */
+        if (cand->version >= ZONES_CFG_VERSION && !(z->model_k_dc > 0.0f) && z->model_source != ZONE_MODEL_SOURCE_NONE &&
+            strict) {
+            *err_reason = "zone has a model_source but no model";
+            return false;
+        }
+        /* ZONES_CFG_VERSION 28->29: two-term loss model (C3). NONE needs all zeros; a model needs sane
+         * finite non-negative parameters (zone_loss_params_valid). Always checked, any candidate version:
+         * the migration leaves older candidates at NONE/zeros. */
+        if (!zone_loss_params_valid(z->loss_source, z->loss_alpha, z->loss_beta, z->loss_t_amb_c, z->loss_t_lo_c,
+                                    z->loss_t_hi_c)) {
+            *err_reason = "zone loss model out of range";
+            return false;
+        }
+        if (!zone_loss_fit_temp_ok(z->loss_source, z->loss_t_amb_c, z->loss_t_hi_c, z->model_fit_temp_c)) {
+            *err_reason = "zone loss model needs a model_fit_temp_c inside [ambient + 5, loss_t_hi_c]";
             return false;
         }
         if (!isfinite(z->pid_kp) || z->pid_kp < 0.0f || z->pid_kp > 1000.0f) {
@@ -385,12 +611,12 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         }
         if (!isfinite(z->max_ramp_c_per_hr) || z->max_ramp_c_per_hr < 0.0f ||
             z->max_ramp_c_per_hr > ZONE_MAX_RAMP_C_PER_HR_MAX) {
-            *err_reason = "zone max_ramp_c_per_hr out of range";
+            *err_reason = "zone Max ramp rate is out of range";
             return false;
         }
         if (!isfinite(z->sanity_rate_c_per_min) || z->sanity_rate_c_per_min < 0.0f ||
             z->sanity_rate_c_per_min > ZONE_SANITY_RATE_MAX_C_PER_MIN) {
-            *err_reason = "zone sanity_rate_c_per_min out of range";
+            *err_reason = "zone Minimum rise rate is out of range";
             return false;
         }
         if (z->control_mode > (uint8_t)ZONE_CONTROL_MODE_PID_FUZZY) {
@@ -419,7 +645,7 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         }
         if (!isfinite(z->hyst_c) || z->hyst_c < 0.0f || z->hyst_c > ZONE_HYST_C_MAX ||
             (z->hyst_c != 0.0f && z->hyst_c < ZONE_HYST_C_MIN)) {
-            *err_reason = "zone hyst_c out of range";
+            *err_reason = "zone Temperature hysteresis is out of range";
             return false;
         }
         if (z->min_on_s > ZONE_MIN_ON_OFF_S_MAX ||
@@ -470,10 +696,10 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
          * (the documented "no baseline recorded yet" sentinel, same
          * convention model_k_dc itself already uses); anything else must be
          * finite, non-negative, and no larger than ZONE_AUTOTUNE_K_DC_MAX --
-         * the same physically-derived ceiling adaptive_tune_model.c's
-         * blend/plausibility path enforces before ever writing this field,
-         * kept in sync deliberately, same reasoning as coil_power_w's own
-         * comment just above. */
+         * a garbage filter (K is an extrapolated rise, not a reachable
+         * temperature), the same bound adaptive_tune_model.c's blend path
+         * enforces before ever writing this field, kept in sync deliberately,
+         * same reasoning as coil_power_w's own comment just above. */
         if (z->autotune_baseline_k_dc != 0.0f &&
             (!isfinite(z->autotune_baseline_k_dc) || z->autotune_baseline_k_dc < 0.0f ||
              z->autotune_baseline_k_dc > ZONE_AUTOTUNE_K_DC_MAX)) {
@@ -481,16 +707,16 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
             return false;
         }
         if (!isfinite(z->max_temp_c) || z->max_temp_c < 0.0f || z->max_temp_c > ZONE_MAX_TEMP_C_MAX) {
-            *err_reason = "zone max_temp_c out of range";
+            *err_reason = "zone Max temp is out of range";
             return false;
         }
         if (!isfinite(z->min_temp_c) || z->min_temp_c < ZONE_MIN_TEMP_C_MIN ||
             z->min_temp_c > ZONE_MIN_TEMP_C_MAX) {
-            *err_reason = "zone min_temp_c out of range";
+            *err_reason = "zone Min temp is out of range";
             return false;
         }
         if (!isfinite(z->heater_window_ms) || z->heater_window_ms < 0.0f ||
-            z->heater_window_ms > ZONE_HEATER_WINDOW_MS_MAX) {
+            z->heater_window_ms > ZONE_HEATER_WINDOW_MS_LOAD_MAX) {
             *err_reason = "zone heater_window_ms out of range";
             return false;
         }
@@ -519,7 +745,7 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         }
         if (!isfinite(z->guard_wrong_dir_rate_c_per_min) || z->guard_wrong_dir_rate_c_per_min < 0.0f ||
             z->guard_wrong_dir_rate_c_per_min > ZONE_GUARD_RATE_C_PER_MIN_MAX) {
-            *err_reason = "zone guard_wrong_dir_rate_c_per_min out of range";
+            *err_reason = "zone Wrong-direction rate is out of range";
             return false;
         }
         if (!isfinite(z->guard_off_settle_s) || z->guard_off_settle_s < 0.0f ||
@@ -529,12 +755,12 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         }
         if (!isfinite(z->guard_runaway_rate_c_per_min) || z->guard_runaway_rate_c_per_min < 0.0f ||
             z->guard_runaway_rate_c_per_min > ZONE_GUARD_RATE_C_PER_MIN_MAX) {
-            *err_reason = "zone guard_runaway_rate_c_per_min out of range";
+            *err_reason = "zone Runaway rate is out of range";
             return false;
         }
         if (!isfinite(z->guard_runaway_margin_c) || z->guard_runaway_margin_c < 0.0f ||
             z->guard_runaway_margin_c > ZONE_GUARD_MARGIN_C_MAX) {
-            *err_reason = "zone guard_runaway_margin_c out of range";
+            *err_reason = "zone Runaway margin is out of range";
             return false;
         }
         if (!isfinite(z->guard_drift_period_s) || z->guard_drift_period_s < 0.0f ||
@@ -554,7 +780,7 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         }
         if (!isfinite(z->cross_zone_max_delta_c) || z->cross_zone_max_delta_c < 0.0f ||
             z->cross_zone_max_delta_c > ZONE_CROSS_ZONE_DELTA_C_MAX) {
-            *err_reason = "zone cross_zone_max_delta_c out of range";
+            *err_reason = "zone Cross-zone plausibility is out of range";
             return false;
         }
         /* The nine timing-override checks that used to live here moved to the
@@ -655,7 +881,7 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
             (z->approach_rate_cap_c_per_hr != 0.0f &&
              (z->approach_rate_cap_c_per_hr < ZONE_APPROACH_RATE_CAP_C_PER_HR_MIN ||
               z->approach_rate_cap_c_per_hr > ZONE_APPROACH_RATE_CAP_C_PER_HR_MAX))) {
-            *err_reason = "zone approach_rate_cap_c_per_hr out of range";
+            *err_reason = "zone Approach-rate cap is out of range";
             return false;
         }
         /* ZONES_CFG_VERSION 18->19 (PID_EXPANSION_PLAN.md sec 3.6g): same
@@ -666,14 +892,14 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         if (!isfinite(z->error_band_c) ||
             (z->error_band_c != 0.0f &&
              (z->error_band_c < ZONE_ERROR_BAND_C_MIN || z->error_band_c > ZONE_ERROR_BAND_C_MAX))) {
-            *err_reason = "zone error_band_c out of range";
+            *err_reason = "zone Fuzzy error band is out of range";
             return false;
         }
         if (!isfinite(z->rate_band_c_per_s) ||
             (z->rate_band_c_per_s != 0.0f &&
              (z->rate_band_c_per_s < ZONE_RATE_BAND_C_PER_S_MIN ||
               z->rate_band_c_per_s > ZONE_RATE_BAND_C_PER_S_MAX))) {
-            *err_reason = "zone rate_band_c_per_s out of range";
+            *err_reason = "zone Fuzzy rate band is out of range";
             return false;
         }
         /* ZONES_CFG_VERSION 21->22 (docs/audits/consumer_without_producer_
@@ -683,7 +909,7 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         if (!isfinite(z->progress_band_c) ||
             (z->progress_band_c != 0.0f &&
              (z->progress_band_c < ZONE_PROGRESS_BAND_C_MIN || z->progress_band_c > ZONE_PROGRESS_BAND_C_MAX))) {
-            *err_reason = "zone progress_band_c out of range";
+            *err_reason = "zone Guard 1 progress/arrival band is out of range";
             return false;
         }
         /* settings_source[group]: either the CUSTOM sentinel, or a real zone
@@ -727,6 +953,26 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         if (!isfinite(z->tuning_baseline_c) || !isfinite(z->tuning_step_ambient_c) ||
             !isfinite(z->tuning_raw_rise_c) || !isfinite(z->tuning_rise_inf_c)) {
             *err_reason = "zone tuning quality temperature out of range";
+            return false;
+        }
+    }
+    if (strict) {
+        /* Tolerant (load) mode skips this: a stored overlap was legal before B1 and must still load. */
+        /* err_reason must outlive this call, so this one caller keeps a buffer of its own. */
+        static EXT_RAM_BSS_ATTR char s_validate_overlap[96];
+        /* legacy_thermo_ok (backup restore only): a zone mask of 0 or several channels is OT-01-legacy, restored
+         * as saved and blocked at use by zones_config_get_live_conflict; every other conflict still refuses. */
+        const char *overlap = zones_config_json_relay_overlap_message(cand, s_validate_overlap, sizeof(s_validate_overlap));
+        if (overlap == NULL) {
+            overlap = thermo_conflict_impl(cand, s_validate_overlap, sizeof(s_validate_overlap), legacy_thermo_ok);
+        }
+        if (overlap != NULL) {
+            *err_reason = overlap;
+            return false;
+        }
+        const char *j7_peer = zones_config_json_j7_peer_refusal(cand);
+        if (j7_peer != NULL) {
+            *err_reason = j7_peer;
             return false;
         }
     }
@@ -876,6 +1122,18 @@ bool zones_config_json_parse_timing_profile_fields(const char *body, uint8_t p, 
     snprintf(key, sizeof(key), "tp%u_ramplock", p);
     if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_GUARD_MARGIN_C_MAX, &tp->ramp_lock_band_c)) {
         *err_reason = "timing profile ramp_lock_band_c missing or out of range";
+        return false;
+    }
+    /* EA C1 (docs/ELEMENT_AGING_PLAN.md F1): guard 4 must stay wider than the
+     * ramp lock band, or a held lock certainly trips DRIFT. Config SAVE only:
+     * the load-time validate must not wipe an already stored config. */
+    /* Lock band 0 means the executor default (25 C), so it is checked as 25 too. Both left at 0
+     * (all defaults) is accepted: guard 4 widens itself to lock + 5 at run time, and refusing it
+     * would make the default timing profile unsaveable. */
+    if ((tp->guard_drift_hysteresis_c > 0.0f || tp->ramp_lock_band_c > 0.0f) &&
+        (tp->ramp_lock_band_c > 0.0f ? tp->ramp_lock_band_c : 25.0f) >
+            (tp->guard_drift_hysteresis_c > 0.0f ? tp->guard_drift_hysteresis_c : 25.0f) - 5.0f) {
+        *err_reason = "timing profile ramp_lock_band_c must be at most guard_drift_hysteresis_c - 5";
         return false;
     }
     return true;

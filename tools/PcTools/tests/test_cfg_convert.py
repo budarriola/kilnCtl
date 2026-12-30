@@ -304,7 +304,11 @@ def test_additive_top_level_prefs_pass_through():
     base = json.loads((FIXTURES / "v1_synthesized.json").read_text(encoding="utf-8"))
     extra = {"relay_cycles": {"hw_relays": 4, "c0": 1}, "unit": 1, "ramp_assist": True,
              "display_power": {"brightness_percent": 50}, "hidden_builtin_profiles": ["a"],
-             "tz": "UTC0", "relay_names": [{"relay": 1, "name": "x", "type": 2}]}
+             "tz": "UTC0", "relay_names": [{"relay": 1, "name": "x", "type": 2}],
+             "witness_offsets": [{"l": 4.5, "n": 2, "m": 305419896}, {"l": 0, "n": 0, "m": 0}, {"l": -3, "n": 1, "m": 4294967295}],
+             "energy_rates": {"v": 1, "currency": "$", "note": "t", "default_price": 4372,
+                              "entries": [{"months": 4095, "days": 127, "start_min": 0, "end_min": 1440, "price": 6150}],
+                              "max_entries": 24, "price_unit": 0.0001}}
     doc = dict(base)
     doc.update(extra)
     for target in (1, 3, 4, int(doc["version"])):
@@ -323,3 +327,117 @@ def test_topology_keys_kept_at_v7_dropped_below():
     out, report = cfg_convert.convert(doc, 6)
     assert "thermo_count" not in out and "relay_count" not in out
     assert any(o.field == "thermo_count" and o.outcome == "dropped" for o in report.outcomes)
+
+
+def test_ramp_assist_stretch_max_pct_kept_and_validated():
+    base = json.loads((FIXTURES / "v1_synthesized.json").read_text(encoding="utf-8"))
+    for pct in (0, 100, 300):
+        doc = dict(base, ramp_assist_stretch_max_pct=pct)
+        for target in (1, 4, int(doc["version"])):
+            out, _ = cfg_convert.convert(doc, target)
+            assert out["ramp_assist_stretch_max_pct"] == pct, (pct, target)
+    out, _ = cfg_convert.convert(dict(base), 4)
+    assert "ramp_assist_stretch_max_pct" not in out  # older input: not fabricated
+    for bad in (301, -1, "100", True, 1.5):
+        with pytest.raises(cfg_convert.CfgConvertError):
+            cfg_convert.convert(dict(base, ramp_assist_stretch_max_pct=bad), 4)
+
+
+def test_kiln_volume_l_kept_unchanged_and_never_fabricated():
+    base = json.loads((FIXTURES / "v1_synthesized.json").read_text(encoding="utf-8"))
+    for liters in (0, 197.5, 5000):
+        doc = dict(base, kiln_volume_l=liters)
+        for target in (1, 4, int(doc["version"])):
+            out, _ = cfg_convert.convert(doc, target)
+            assert out["kiln_volume_l"] == liters, (liters, target)
+    out, _ = cfg_convert.convert(dict(base), 4)
+    assert "kiln_volume_l" not in out  # an older backup: no size is invented (the board keeps what it has)
+
+
+def test_board_wide_settings_and_favourites_kept_and_never_fabricated():
+    base = json.loads((FIXTURES / "v1_synthesized.json").read_text(encoding="utf-8"))
+    extra = {
+        "max_simultaneous_relays": 2,
+        "continue_on_zone_trip": 1,
+        "pc_link_abort_silence_ms": 12345.5,
+        "favorite_profiles": [0, 3, 129],
+    }
+    doc = dict(base, **extra)
+    for target in (1, 4, int(doc["version"])):
+        out, _ = cfg_convert.convert(doc, target)
+        for key, value in extra.items():
+            assert out[key] == value, (key, target)
+    out, _ = cfg_convert.convert(dict(base), 4)
+    for key in extra:
+        assert key not in out, key  # an older backup: nothing is invented, the board keeps its own values
+
+
+def test_cooling_safe_open_dc_kept_unchanged_and_never_fabricated():
+    base = json.loads((FIXTURES / "v1_synthesized.json").read_text(encoding="utf-8"))
+    for tenths in (378, 933, 1489):
+        doc = dict(base, cooling_safe_open_dc=tenths)
+        for target in (1, 4, int(doc["version"])):
+            out, _ = cfg_convert.convert(doc, target)
+            assert out["cooling_safe_open_dc"] == tenths, (tenths, target)
+    out, _ = cfg_convert.convert(dict(base), 4)
+    assert "cooling_safe_open_dc" not in out  # an older backup: the board keeps its own setting
+
+
+def test_relay_not_a_known_zone_key():
+    assert "relay" not in cfg_convert.KNOWN_ADDITIVE_ZONE_KEYS
+
+
+# --- AUDIT5 LOW-2: keep or clearly refuse what cannot be expressed; odd files give one plain line -----------------
+
+def _v7_doc() -> dict:
+    return {"kind": "kilnctl_backup", "version": 7, "zones": [], "profiles": [
+        {"id": 0, "name": "p", "segments": [
+            {"target_c": 100.0, "ramp_c_per_hr": 50.0, "dwell_min": 5, "seg_kind": 0},
+            {"target_c": 0.0, "ramp_c_per_hr": 0.0, "dwell_min": 0, "seg_kind": 1, "io_target": 0, "io_state": 1}]}]}
+
+
+def test_downgrade_below_v6_refuses_a_relay_on_off_segment():
+    with pytest.raises(cfg_convert.CfgConvertError, match="relay on/off step"):
+        cfg_convert.convert(_v7_doc(), 5)
+    out, _ = cfg_convert.convert(_v7_doc(), 6)  # v6 can express it
+    assert out["profiles"][0]["segments"][1]["seg_kind"] == 1
+
+
+def test_downgrade_below_v6_keeps_plain_profiles():
+    doc = _v7_doc()
+    del doc["profiles"][0]["segments"][1]
+    out, _ = cfg_convert.convert(doc, 5)
+    assert len(out["profiles"][0]["segments"]) == 1
+
+
+def test_target_newer_than_known_is_refused():
+    with pytest.raises(cfg_convert.CfgConvertError, match="newer"):
+        cfg_convert.convert(_v7_doc(), 99)
+
+
+def test_zones_as_object_is_a_plain_error():
+    doc = _v7_doc()
+    doc["zones"] = {"0": {}}
+    with pytest.raises(cfg_convert.CfgConvertError, match="list of objects"):
+        cfg_convert.load_package(json.dumps(doc))
+
+
+def test_cli_odd_files_give_one_error_line(tmp_path, capsys):
+    good = json.dumps(_v7_doc())
+    for name, data in (("bom.json", b"\xef\xbb\xbf" + good.encode()), ("u16.json", good.encode("utf-16"))):
+        f = tmp_path / name
+        f.write_bytes(data)
+        assert cfg_convert.main([str(f), "--to-version", "7", "--quiet"]) == 0  # readable, not a traceback
+    capsys.readouterr()
+    f = tmp_path / "bin.json"
+    f.write_bytes(b"\xff\xfe\x00")
+    assert cfg_convert.main([str(f), "--to-version", "7"]) == 1
+    f2 = tmp_path / "zones.json"
+    d = _v7_doc()
+    d["zones"] = {"a": 1}
+    f2.write_text(json.dumps(d))
+    assert cfg_convert.main([str(f2), "--to-version", "7"]) == 1
+    assert cfg_convert.main([str(tmp_path / "missing.json"), "--to-version", "7"]) == 1
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and err.count("cfg_convert: error:") == 3
+

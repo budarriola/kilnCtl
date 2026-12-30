@@ -1,0 +1,66 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index c54eb2b5b..c904cb8c6 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -147,6 +147,7 @@ void az_ws_hold_add(az_ws_t *w)
+ {
+     if (w->hold_n >= AZ_HOLD_N) return;
+     for (uint8_t k = 0; k < w->nz; k++) w->hold_u[k][w->hold_n] = w->s_d[k];
++    for (uint8_t k = 0; k < w->nz; k++) w->hold_c[k][w->hold_n] = w->s_c[k];
+     w->hold_n++;
+ }
+ 
+@@ -182,6 +183,17 @@ void az_ws_hold_conv_begin(az_ws_t *w)
+     for (uint8_t k = 0; k < w->nz; k++) w->hc_u[k] = w->hc_tau[k] = NAN;
+ }
+ 
++/* CPHOLD7: the convergence test of az_ws_hold_conv_step on the commanded hold duty of zone k (dscr[1] as scratch), true only when it passes AND its u_inf is within
++ * max(AZ_CP_CMD_AGREE_ABS, AZ_CP_CMD_AGREE_REL x u_inf) of the delivered fit `full` (a gap from a load cap or the minimum on-time shows up as disagreement and keeps today's rule). */
++static AZF_NOINLINE bool az_ws_hold_cmd_agrees(az_ws_t *w, uint8_t k, int n, const aaz_exp_fit_t *full)
++{
++    for (int j = 0; j < n; j++) w->dscr[1][j] = (double)w->hold_c[k][j];
++    aaz_exp_fit_t fc;
++    if (!aaz_exp_fit(w->dscr[1], n, (double)AAZ_GB_SAMPLE_S, 0.0, &fc)) return false;
++    if (!aaz_exp_fit_converged_with(w->dscr[1], n, AZ_CP_LAG_SAMPLES, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &fc) || (double)n * (double)AAZ_GB_SAMPLE_S < 2.0 * fc.tau_s) return false;
++    return fabs(full->u_inf - fc.u_inf) <= fmax((double)AZ_CP_CMD_AGREE_ABS, (double)AZ_CP_CMD_AGREE_REL * fabs(fc.u_inf));
++}
++
+ AZF_NOINLINE bool az_ws_hold_conv_step(az_ws_t *w, bool *conv_out)
+ {
+     AZ_OUTSIDE_LOCK("checkpoint convergence fit");
+@@ -202,8 +214,12 @@ AZF_NOINLINE bool az_ws_hold_conv_step(az_ws_t *w, bool *conv_out)
+             w->hc_u[k] = (float)full.u_inf;
+             w->hc_tau[k] = (float)full.tau_s; /* an edge tau is a lower bound: exactly what the stationarity floor needs on a slow kiln */
+             w->hc_have |= (uint8_t)(1u << k);
+-            if (!aaz_exp_fit_converged_with(w->dscr[0], n, AZ_CP_LAG_SAMPLES, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &full) ||
+-                (double)n * (double)AAZ_GB_SAMPLE_S < 2.0 * full.tau_s) {
++            bool zone_ok = aaz_exp_fit_converged_with(w->dscr[0], n, AZ_CP_LAG_SAMPLES, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &full) &&
++                           (double)n * (double)AAZ_GB_SAMPLE_S >= 2.0 * full.tau_s;
++            /* CPHOLD7: the delivered duty is on-ticks over a 60 s window (1/60 steps), so the 2 % test of a low-duty zone can sit below one step and fail on a hold that has settled.
++             * The same test on the commanded duty (smooth) may also pass the zone, but only when the delivered fit agrees with the commanded one: u_cp stays the delivered fit. */
++            if (!zone_ok) zone_ok = az_ws_hold_cmd_agrees(w, k, n, &full);
++            if (!zone_ok) {
+                 w->hc_ok = false;
+             }
+         } else {
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+index edf400a14..c51164b7c 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+@@ -1206,6 +1206,8 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
+ #define AZ_CP_CHECK_SAMPLES 6u             /* convergence checked once a minute */
+ #define AZ_CP_LAG_SAMPLES 60               /* u_inf of the first n - lag samples against all n (10 min) */
+ #define AZ_CP_TOL 0.02                     /* 2 % */
++#define AZ_CP_CMD_AGREE_ABS 0.02           /* CPHOLD7: the delivered fit must agree with the commanded-duty fit within this absolute ... */
++#define AZ_CP_CMD_AGREE_REL 0.05           /* ... or this fraction of the commanded u_inf, whichever is larger */
+ #define AZ_UNCONV_AGREE_FRAC 0.03          /* ATHEADROOM P2: a stationary zone whose u_inf did not converge is acceptable only if its last-window mean and its full-fit u_inf agree within this fraction of the window mean (one place); its hold duty is then their midpoint */
+ #define AZ_REFIT_SAMPLES 60u               /* gb refit every 10 min (Q12) */
+ #define AZ_BACKOFF_SAMPLES 30u             /* Q4: duty backoff judged per 5 min */
+@@ -1343,6 +1345,7 @@ typedef struct az_ws {
+     bool     win_frozen;
+     /* checkpoint hold */
+     float    hold_u[AAZ_MAX_ZONES][AZ_HOLD_N];
++    float    hold_c[AAZ_MAX_ZONES][AZ_HOLD_N];  /* CPHOLD7: the commanded duty of the same samples (no on-tick quantisation); a second, independent series for the convergence test only */
+     uint16_t hold_n;
+     /* checkpoint convergence, one zone's fits per tick: pending mask, running verdict, and each zone's all-n fit (reused by the checkpoint) */
+     uint8_t  hc_pending, hc_have;

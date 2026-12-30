@@ -159,11 +159,15 @@
 <div id="homeSection">
   <h2>Networks</h2>
   <button id="scanBtn" type="button">Scan</button>
+  <button id="otherBtn" type="button">Other network...</button>
   <ul id="networks"><li>Press Scan to list nearby networks.</li></ul>
 
   <div id="connectSection">
     <label for="ssid">Network name (SSID)</label>
     <input type="text" id="ssid" name="ssid" maxlength="32" readonly disabled>
+    <div class="hint" id="pwHint">Leave the password blank for an open network. A password must be 8 to 63 characters.
+      Tap a saved network in the list to enter a new password for it. The board keeps the old password until the
+      new one has really joined, and says here which one it is using.</div>
     <label for="password">Password</label>
     <input type="password" id="password" name="password" maxlength="64">
     <button id="connectSubmitBtn" type="button">Connect</button>
@@ -735,6 +739,17 @@ function renderStatus(s) {
     if (s.ssid && s.state !== 'unprovisioned') {
       addRow('Network', s.ssid || '—', true);
     }
+    var joinNote = {
+      trying_new: 'Trying the new password. The old one is kept until the new one works.',
+      using_old: 'Using the old password. The new password is not confirmed yet; the board keeps trying it for up to 30 minutes.',
+      rejected: 'The router refused the new password. The old one is still in use.',
+      kept_old: 'Connected with the old password. The new one was not used and was not saved.',
+      gave_up: 'The new password did not work within 30 minutes and was dropped. The old one is in use.',
+      rejected_first: 'The router refused this password. Check it and enter it again.'
+    }[s.join_note];
+    if (joinNote) {
+      addRow('Password', joinNote, true);
+    }
     if (s.sta_ip) {
       addRow('IP Address', s.sta_ip, true);
     }
@@ -958,8 +973,20 @@ function poll() {
   });
 }
 
+/* Typing the name of a hidden network: the SSID box is editable only for this entry path. */
+function openOtherNetwork() {
+  var box = document.getElementById('ssid');
+  openConnectSection('');
+  box.disabled = false;
+  box.readOnly = false;
+  box.focus();
+}
+
 function openConnectSection(ssid) {
   var section = document.getElementById('connectSection');
+  var box = document.getElementById('ssid');
+  box.readOnly = true;
+  box.disabled = true;
   document.getElementById('ssid').value = ssid;
   document.getElementById('password').value = '';
   section.style.display = '';
@@ -968,12 +995,31 @@ function openConnectSection(ssid) {
 
 function closeConnectSection() {
   var section = document.getElementById('connectSection');
+  document.getElementById('ssid').readOnly = true;
+  document.getElementById('ssid').disabled = true;
   section.style.display = 'none';
   document.getElementById('ssid').value = '';
   document.getElementById('password').value = '';
 }
 
+/* Same rule as the board (wifi_prov_sta_password_arg_valid): empty, 8-63 characters, or 64 hex digits. */
+function wifiPasswordProblem(pw) {
+  if (pw.length === 0) return '';
+  if (pw.length < 8 || pw.length > 64 || (pw.length === 64 && !/^[0-9a-fA-F]+$/.test(pw))) {
+    return 'The Wi-Fi password must be empty (open network) or 8 to 63 characters.';
+  }
+  return '';
+}
+
 function submitConnect() {
+  var problem = wifiPasswordProblem(document.getElementById('password').value);
+  if (!document.getElementById('ssid').value) problem = problem || 'Type the network name first.';
+  if (problem) {
+    document.getElementById('statusRows').innerHTML =
+      '<li><span class="status-label">Error</span><span class="status-value" id="pwProblem"></span></li>';
+    document.getElementById('pwProblem').textContent = problem;
+    return;
+  }
   var body = 'ssid=' + encodeURIComponent(document.getElementById('ssid').value) +
              '&password=' + encodeURIComponent(document.getElementById('password').value);
   var rows = document.getElementById('statusRows');
@@ -1058,7 +1104,7 @@ function renderNetworkList(list) {
     li.appendChild(left);
     li.appendChild(right);
 
-    if (!net.saved && net.in_range) {
+    if (net.saved || net.in_range) {
       li.addEventListener('click', function () {
         openConnectSection(net.ssid);
       });
@@ -1077,6 +1123,7 @@ function fetchNetworks() {
   });
 }
 
+document.getElementById('otherBtn').addEventListener('click', openOtherNetwork);
 document.getElementById('scanBtn').addEventListener('click', function () {
   document.getElementById('networks').innerHTML = '<li>Scanning…</li>';
   fetchNetworks();

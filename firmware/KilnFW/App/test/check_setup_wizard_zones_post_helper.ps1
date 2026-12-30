@@ -27,7 +27,7 @@
 #
 # WHAT THIS CHECKS. Counts every occurrence of `fetch('/api/zones'` in
 # setup_wizard_page.html (the only file this wizard's JS lives in -- it is
-# not split across modules). There must be EXACTLY ONE, and it must fall
+# not split across modules). Every one must fall
 # inside the body of function submitZonesConfig(...) -- i.e. between that
 # function's opening `{` and the file's next top-level `function ` after it.
 # A second occurrence anywhere else in the file means some step reverted to
@@ -57,27 +57,34 @@ if ($fetchLineIdxs.Count -eq 0) {
     throw "check_setup_wizard_zones_post_helper: found ZERO fetch('/api/zones' calls in $pageFileResolved -- has submitZonesConfig() been renamed or removed? This check would pass vacuously if it just skipped an empty result."
 }
 
-if ($fetchLineIdxs.Count -gt 1) {
-    $where = ($fetchLineIdxs | ForEach-Object { "line $($_ + 1)" }) -join ", "
-    throw "check_setup_wizard_zones_post_helper: found $($fetchLineIdxs.Count) fetch('/api/zones' call sites ($where) -- expected exactly 1, inside submitZonesConfig(). A step is hand-building its own whole-page POST again, bypassing zoneToPostParams()/submitZonesConfig() and reopening the omit-deletes/omit-required hazard on z%u_k/z%u_tau/z%u_deadtime and friends. Route it through submitZonesConfig() instead."
-}
-
-# Confirm the single call site is actually inside submitZonesConfig(), not
-# some other function that happens to share the fetch pattern.
-$fetchIdx = $fetchLineIdxs[0]
-$funcStart = -1
-for ($i = $fetchIdx; $i -ge 0; $i--) {
-    if ($lines[$i] -match "^function\s+(\w+)\s*\(") {
-        $funcStart = $i
-        break
+# Every call site must sit inside submitZonesConfig(). That helper itself
+# makes two: the whole-page POST and, after a successful save, a plain GET
+# re-read to adopt the new zones generation (c0964b4ec). A site in any other
+# function means a step is hand-building its own POST again.
+$where = ($fetchLineIdxs | ForEach-Object { "line $($_ + 1)" }) -join ", "
+foreach ($fetchIdx in $fetchLineIdxs) {
+    $funcStart = -1
+    for ($i = $fetchIdx; $i -ge 0; $i--) {
+        if ($lines[$i] -match "^function\s+(\w+)\s*\(") {
+            $funcStart = $i
+            break
+        }
+    }
+    if ($funcStart -lt 0) {
+        throw "check_setup_wizard_zones_post_helper: could not find an enclosing top-level function for the fetch('/api/zones' call at line $($fetchIdx + 1) -- this check's function-boundary scan has gone blind."
+    }
+    if ($lines[$funcStart] -notmatch "^function\s+submitZonesConfig\s*\(") {
+        throw "check_setup_wizard_zones_post_helper: the fetch('/api/zones' call at line $($fetchIdx + 1) is inside '$($lines[$funcStart])', not submitZonesConfig(). A step is hand-building its own whole-page POST again, bypassing zoneToPostParams()/submitZonesConfig() and reopening the omit-deletes/omit-required hazard on z%u_k/z%u_tau/z%u_deadtime and friends. Route it through submitZonesConfig() instead."
     }
 }
-if ($funcStart -lt 0) {
-    throw "check_setup_wizard_zones_post_helper: could not find an enclosing top-level function for the fetch('/api/zones' call at line $($fetchIdx + 1) -- this check's function-boundary scan has gone blind."
+$postCount = 0
+foreach ($fetchIdx in $fetchLineIdxs) {
+    $win = ($lines[$fetchIdx..([Math]::Min($fetchIdx + 2, $lines.Count - 1))]) -join " "
+    if ($win -match "method:\s*'POST'") { $postCount++ }
 }
-if ($lines[$funcStart] -notmatch "^function\s+submitZonesConfig\s*\(") {
-    throw "check_setup_wizard_zones_post_helper: the sole fetch('/api/zones' call at line $($fetchIdx + 1) is inside '$($lines[$funcStart])', not submitZonesConfig() -- the helper has been renamed/restructured in a way this check no longer recognizes, or a call was moved out of the shared helper."
+if ($postCount -ne 1) {
+    throw "check_setup_wizard_zones_post_helper: expected exactly 1 POST fetch('/api/zones' inside submitZonesConfig(), found $postCount ($where)."
 }
 
-Write-Host "Setup wizard zones-POST helper check passed: exactly 1 fetch('/api/zones' call site, inside submitZonesConfig() (line $($fetchIdx + 1))."
+Write-Host "Setup wizard zones-POST helper check passed: $($fetchLineIdxs.Count) fetch('/api/zones' call site(s) ($where), all inside submitZonesConfig(), exactly 1 POST."
 exit 0

@@ -1,0 +1,8 @@
+sched|faulted zone|fault|param|injected at (C)|dev end second (guard 4 fault)|tripping zone (finished short at the same second)|true peaks bot/mid/top (C)|cones bot/mid/top (positive = over-fired)
+brtf6slow|z0|slide|0.3|900|32515|z0|1229/1170/1160|+1.47/-1.12/-1.32
+brtf6slow|z0|slide|0.6|1000|22322|z0|1121/1126/1099|-3.20/-2.78/-3.57
+brtf6slow|z0|slide|0.6|900|22859|z0|1131/1126/1109|-2.91/-2.70/-3.43
+brtf6slow|z0|slide|1.0|1000|21122|z0|1094/1115/1088|-4.10/-3.24/-4.05
+brtf6slow|z0|slide|1.0|900|21032|z0|1087/1105/1076|-4.32/-3.61/-4.45
+brtf6slow|z1|slide|0.3|1000|28363|z1|1144/1194/1146|-1.84/-0.51/-1.83
+brtf6slow|z2|slide|0.3|1100|24025|z2|1109/1125/1111|-3.09/-2.58/-3.03

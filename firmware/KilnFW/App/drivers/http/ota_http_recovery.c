@@ -4,6 +4,8 @@
 
 #include <stdarg.h>
 #include <string.h>
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
+#include "update_policy.h"
 
 #include "psa/crypto.h"
 
@@ -13,6 +15,7 @@
 #include "esp_app_desc.h"
 #include "esp_app_format.h" /* esp_image_header_t, ESP_IMAGE_HEADER_MAGIC -- section 3's pre-esp_ota_begin() check */
 #include "esp_log.h"
+#include "relay_cycles.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_rom_crc.h" /* esp_rom_crc32_le() -- section 4's Pico-image running CRC32, see ota_pico_do_stage() */
@@ -33,7 +36,6 @@
 #include "kilnlink/kilnlink_rollback_result.h" /* KILNLINK_ROLLBACK_RESULT_REASON_* -- ota_pico_rollback_post_handler()'s response mapping */
 #include "kiln_io.h"
 #include "MAX31856.h"
-#include "ota_auth.h"
 #include "ota_pico_relay.h"
 #include "ota_record.h"
 #include "hal_sysinfo.h" /* hal_sysinfo_get_build_info() */
@@ -101,6 +103,7 @@ static void ota_recovery_exit_reboot_task(void *arg)
 {
     (void)arg;
     vTaskDelay(pdMS_TO_TICKS(300));
+    relay_cycles_flush_logged("recovery_exit");
     ESP_LOGW(OTA_HTTP_TAG, "recovery-mode exit requested over HTTP -- rebooting now");
     hal_wdt_reboot(); /* esp_restart() under the hood on this backend; never returns -- see hal_wdt.h.
                         * Same internal-RAM-stack requirement as before: esp_restart() disables the
@@ -170,17 +173,17 @@ esp_err_t ota_recovery_exit_post_handler(httpd_req_t *req)
      * task delays before rebooting, so the response still goes out first. */
     dram_watch_log_task("recovery_exit", "before-create");
     bool task_started = dram_watch_task_after("recovery_exit",
-                                              xTaskCreate(ota_recovery_exit_reboot_task, "recovery_exit_reboot", 2048, NULL,
+                                              xTaskCreate(ota_recovery_exit_reboot_task, "recovery_exit_reboot", 3072, NULL,
                                                           tskIDLE_PRIORITY + 1, &s_recovery_exit_reboot_task)) == pdPASS;
     /* Registered unconditionally, success or not -- stack_margin_register()
      * reads *task_handle_slot fresh at report time, so a creation failure
      * just reads back alive=false rather than needing a second branch here.
-     * 2048 must match the xTaskCreate() literal above. Label shortened to
+     * 3072 must match the xTaskCreate() literal above. Label shortened to
      * "recovery_exit" (not the full "recovery_exit_reboot" FreeRTOS task
      * name, unchanged above) -- the full name is 20 chars and
      * STACK_MARGIN_NAME_MAX (20) leaves only 19 usable, which would
      * silently truncate it to "recovery_exit_rebo". */
-    stack_margin_register("recovery_exit", &s_recovery_exit_reboot_task, 2048);
+    stack_margin_register("recovery_exit", &s_recovery_exit_reboot_task, 3072);
     if (!task_started) {
         ESP_LOGE(OTA_HTTP_TAG, "recovery-mode exit: failed to start the reboot task -- board will NOT "
                       "reboot; the counter is already cleared, retry or power-cycle");
@@ -243,6 +246,7 @@ static void ota_recovery_boot_reboot_task(void *arg)
 {
     (void)arg;
     vTaskDelay(pdMS_TO_TICKS(500));
+    relay_cycles_flush_logged("recovery_boot"); /* before the announce, see sw_reset */
     // Best-effort, same as ota_rollback_reboot_task(): a failed send only
     // means SaftyFW's S6b may nuisance-trip, which is the expected outcome
     // of leaving the application anyway.
@@ -292,7 +296,7 @@ esp_err_t ota_recovery_boot_run(httpd_req_t *req, const ota_recovery_boot_hooks_
 
     // 3. Same interlock as every OTA-family route.
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason,
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(OTA_HTTP_TAG, "recovery_boot from %s: refused by interlock: %s", ip, reason);
@@ -304,7 +308,7 @@ esp_err_t ota_recovery_boot_run(httpd_req_t *req, const ota_recovery_boot_hooks_
         ESP_LOGW(OTA_HTTP_TAG, "recovery_boot from %s: refused, an update is already in progress", ip);
         httpd_resp_set_status(req, "409 Conflict");
         httpd_resp_set_type(req, "text/plain");
-        httpd_resp_send(req, "an update is already in progress", HTTPD_RESP_USE_STRLEN);
+        httpd_resp_send(req, ota_http_update_refusal_text(), HTTPD_RESP_USE_STRLEN);
         return ESP_OK;
     }
 
@@ -320,7 +324,9 @@ esp_err_t ota_recovery_boot_run(httpd_req_t *req, const ota_recovery_boot_hooks_
     }
 
     if (hooks != NULL && hooks->prepare != NULL) {
-        char prep_msg[96];
+        // F3: the install recheck text runs to ~165 chars; the httpd stack has no room (4576/4608), so the buffer is
+        // a static in PSRAM (one recovery_boot request at a time: ota_http_update_try_begin above).
+        static EXT_RAM_BSS_ATTR char prep_msg[UPDATE_INSTALL_MSG_CAP];
         int prep_status = 409;
         prep_msg[0] = '\0';
         if (!hooks->prepare(prep_msg, sizeof(prep_msg), &prep_status)) {
@@ -534,7 +540,7 @@ esp_err_t ota_interlock_get_handler(httpd_req_t *req)
      * is the overridable one, so it can offer the warning dialog instead of
      * greying the control out. */
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t r = ota_http_check_interlocks(false, reason, sizeof(reason));
+    ota_interlock_result_t r = ota_http_check_update_interlocks(false, reason, sizeof(reason));
 
     char body[OTA_INTERLOCK_REASON_MAX + 64];
     int n;

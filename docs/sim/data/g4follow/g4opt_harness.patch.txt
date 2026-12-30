@@ -1,0 +1,163 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+index 036a7b3a7..3a79d4d7c 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -1633,6 +1633,7 @@ bool finish_short_drift_end(uint8_t zi, thermal_guard_state_t *gs);
+ bool g4follow_try(uint8_t zi, thermal_guard_state_t *gs);
+ #ifndef ESP_PLATFORM
+ extern int g4follow_hits, g4follow_zone, g4follow_calls; /* host harness only: count of hand-offs, the last zone, and of calls to g4follow_try (pins the call site in the guard-trip branch) */
++extern bool g4opt_zoneoff[8]; extern void (*g4opt_rt_hook)(int enter); /* g4opt study, host only: option B per-zone latch; hook that swaps in the ride-through model table */
+ extern int g4follow_off; /* host harness only (RX_G4FOLLOW_OFF): 1 disables the hand-off so dev-equivalent rows can be produced */
+ #endif
+ void guard9_assert_stale_tick_fault(void);
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c b/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
+index be10a0fde..aabb77dae 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
+@@ -155,7 +155,14 @@ bool ridethru_try_enter(uint8_t zi)
+ static bool rt_u_hold(uint8_t zi, float sp_c, float *out_u)
+ {
+     float k = 0.0f, tau = 0.0f, l = 0.0f;
+-    if (!zone_model_at(zi, sp_c, &k, &tau, &l) || !isfinite(k) || !isfinite(tau) || !isfinite(l) || !(k > 0.0f) || !(tau > 0.0f) ||
++#ifndef ESP_PLATFORM
++    if (g4opt_rt_hook) g4opt_rt_hook(1); /* g4opt study (host only): the ride-through model comes from the harness's own table, the trunk keeps its stub model */
++#endif
++    const bool have_model = zone_model_at(zi, sp_c, &k, &tau, &l);
++#ifndef ESP_PLATFORM
++    if (g4opt_rt_hook) g4opt_rt_hook(0);
++#endif
++    if (!have_model || !isfinite(k) || !isfinite(tau) || !isfinite(l) || !(k > 0.0f) || !(tau > 0.0f) ||
+         !(l > 0.0f)) {
+         return false;
+     }
+@@ -197,6 +204,16 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
+             want_relay_on[zi] = false;
+             continue;
+         }
++#ifndef ESP_PLATFORM
++        if (g4follow_off == 2 && g4opt_zoneoff[zi]) { /* g4opt option B (study only): the handed-off zone's heat is off for the rest of the firing */
++            z->rt_no_model = true;
++            z->duty = 0.0f;
++            z->rt_last_duty = 0.0f;
++            z->duty_breakdown.final_commanded = 0.0f;
++            want_relay_on[zi] = false;
++            continue;
++        }
++#endif
+         const int nb = ridethru_pick_neighbor(zi, working, MAX31856_CHANNEL_COUNT);
+         const float sp = zone_commanded_setpoint_c(z, zi);
+         bool changed = (nb != z->rt_follow);
+@@ -544,11 +561,14 @@ bool g4follow_try(uint8_t zi, thermal_guard_state_t *gs)
+ {
+ #ifndef ESP_PLATFORM
+     g4follow_calls++;
+-    if (g4follow_off) return false;
++    if (g4follow_off == 1) return false; /* 1 = off (option A); 2 = g4opt option B (zone off, study only) */
+ #endif
+     if (gs == NULL || gs->reason != THERMAL_GUARD_TRIP_DRIFT || gs->g4f_end_ok || !gs->g4f_follow_ok) return false; /* g4f_end_ok: a climbing zone still finishes short */
+     if (s_exec.wzr.rel_mask == 0u || s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zi >= MAX31856_CHANNEL_COUNT) return false;
+     if (zones_config_get_continue_on_zone_trip()) return false; /* that policy does not end the firing on a zone trip: unchanged */
++#ifndef ESP_PLATFORM
++    if (g4follow_off != 2)
++#endif
+     if (!g4follow_can_follow(zi)) return false; /* no stored model for the zone or its peer: ride-through would give it no heat, so the fault stays */
+     zone_runtime_t *z = &s_exec.zones[zi];
+     z->rt_g4 = true; /* before the entry, so it logs no thermocouple line */
+@@ -556,6 +576,9 @@ bool g4follow_try(uint8_t zi, thermal_guard_state_t *gs)
+         z->rt_g4 = false;
+         return false;
+     }
++#ifndef ESP_PLATFORM
++    if (g4follow_off == 2 && zi < 8u) g4opt_zoneoff[zi] = true;
++#endif
+     z->rt_latched = true; /* stays on the peer for the rest of the firing, never returns to its own reading */
+     ESP_LOGW(PE_TAG, "zone %u stopped climbing at its rail: guard 4 handed it to a peer, the firing continues; cause unknown (thermocouple reading low or stuck, or the zone lost power)", (unsigned)zi + 1u);
+ #ifndef ESP_PLATFORM
+@@ -567,4 +590,6 @@ bool g4follow_try(uint8_t zi, thermal_guard_state_t *gs)
+ }
+ #ifndef ESP_PLATFORM
+ int g4follow_off = 0, g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
++bool g4opt_zoneoff[8];
++void (*g4opt_rt_hook)(int enter);
+ #endif
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 4411cbacc..098ab18d7 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -839,6 +839,52 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
+     }
+ }
+ 
++/* g4opt study (host only, default off): RX_RTMODEL=<RXZ file> gives ONLY ride-through its per-zone stored model (what an autotune accept stored: k, tau, dead time and the loss model of
++ * each RXZ line). The trunk (feed-forward, PID start) keeps whatever model it had, so options A, B and C of docs/sim/G4FOLLOW_STUDY.md differ in the hand-off alone. The ride-through
++ * lookup (rt_u_hold) calls the hook, which swaps the stub tables for the ride-through copies and back. */
++static float s_rt_k[8], s_rt_tau[8], s_rt_dead[8], s_rt_fit_t[8], s_rt_fit_a[8];
++static struct { uint8_t src; float alpha, beta, t_amb, t_lo, t_hi; } s_rt_loss[8];
++static void rx_rt_hook(int enter)
++{
++    (void)enter; /* the swap is its own inverse */
++    for (int z = 0; z < NZ; z++) { /* NZ, not 8: the stub model arrays hold MAX31856_CHANNEL_COUNT entries */
++        float t;
++        t = g_stub_model_k_dc[z]; g_stub_model_k_dc[z] = s_rt_k[z]; s_rt_k[z] = t;
++        t = g_stub_model_tau_s[z]; g_stub_model_tau_s[z] = s_rt_tau[z]; s_rt_tau[z] = t;
++        t = g_stub_model_dead_s[z]; g_stub_model_dead_s[z] = s_rt_dead[z]; s_rt_dead[z] = t;
++        t = g_stub_fit_t[z]; g_stub_fit_t[z] = s_rt_fit_t[z]; s_rt_fit_t[z] = t;
++        t = g_stub_fit_a[z]; g_stub_fit_a[z] = s_rt_fit_a[z]; s_rt_fit_a[z] = t;
++        unsigned char lt[sizeof g_stub_loss[0]]; memcpy(lt, &g_stub_loss[z], sizeof lt); memcpy(&g_stub_loss[z], &s_rt_loss[z], sizeof lt); memcpy(&s_rt_loss[z], lt, sizeof lt);
++    }
++}
++static bool rx_rt_load(const char *path)
++{
++    FILE *f = fopen(path, "r");
++    if (!f) { printf("cannot open RX_RTMODEL %s\n", path); return false; }
++    char line[1024];
++    int n = 0;
++    while (fgets(line, sizeof line, f)) {
++        int zi = -1;
++        rx_zin_t q;
++        memset(&q, 0, sizeof q);
++        if (sscanf(line, "RXZ %d kp %f ki %f kd %f dtau %f b %f range %f derive %d ffon %d k %f tau %f dead %f fzon %d fit_t %f fit_a %f lsrc %d alpha %f beta %f tamb %f tlo %f thi %f", &zi, &q.kp, &q.ki, &q.kd, &q.dtau, &q.b, &q.range, &q.derive, &q.ffon, &q.k, &q.tau, &q.dead, &q.fzon, &q.fit_t,
++                   &q.fit_a, &q.lsrc, &q.alpha, &q.beta, &q.tamb, &q.tlo, &q.thi) != 21 || zi < 0 || zi >= NZ) continue;
++        if (q.ffon) s_rt_k[zi] = q.k, s_rt_tau[zi] = q.tau, s_rt_dead[zi] = q.dead;
++        s_rt_fit_t[zi] = ZONE_MODEL_FIT_TEMP_UNKNOWN, s_rt_fit_a[zi] = ZONE_MODEL_FIT_TEMP_UNKNOWN;
++        if (q.fzon) {
++            s_rt_loss[zi].src = (uint8_t)q.lsrc, s_rt_loss[zi].alpha = q.alpha, s_rt_loss[zi].beta = q.beta;
++            s_rt_loss[zi].t_amb = q.tamb, s_rt_loss[zi].t_lo = q.tlo, s_rt_loss[zi].t_hi = q.thi;
++            s_rt_fit_t[zi] = q.fit_t, s_rt_fit_a[zi] = q.fit_a;
++        }
++        printf("RTMODEL zone %d k %.1f tau %.0f dead %.1f lsrc %d\n", zi, (double)s_rt_k[zi], (double)s_rt_tau[zi], (double)s_rt_dead[zi], q.lsrc);
++        n++;
++    }
++    fclose(f);
++    if (n != NZ) { printf("RX_RTMODEL %s: %d RXZ zones, need %d\n", path, n, NZ); return false; }
++    g4opt_rt_hook = rx_rt_hook;
++    return true;
++}
++
+ /* ---- inputs from the hand-mirror part ---- */
+ static bool rx_load_file(const char *path, int prof_idx, rx_row_t *row)
+ {
+@@ -937,7 +983,7 @@ static double rx_sc_first_trip_s(bool run_fault, int guard)
+ typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
+ static int rx_selfcheck(void)
+ {
+-    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
++    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+     _putenv("RX_QUIET=1");
+     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
+     static const rx_sc_row_t rows[] = {
+@@ -1064,12 +1110,13 @@ int main(void)
+     }
+     if (getenv("RX_G4FOLLOW_OFF")) { /* study switch, default off (the hand-off is production behaviour): 1 disables guard 4's hand-off to a peer so dev-equivalent rows can still be produced */
+         g4follow_off = atoi(getenv("RX_G4FOLLOW_OFF"));
+-        printf("G4FOLLOW_OFF: %d (guard 4 hand-off %s)\n", g4follow_off, g4follow_off ? "disabled" : "on");
++        printf("G4FOLLOW_OFF: %d (guard 4 hand-off %s)\n", g4follow_off, g4follow_off == 1 ? "disabled" : g4follow_off == 2 ? "option B, zone heat off (g4opt study)" : "on");
+     }
+     if (getenv("RX_STUBMODEL")) { /* g4follow rework study switch (default off): give the three zones a stored model (k_dc = this value, tau 600 s, dead time 30 s) so ride-through can follow a peer on the built-in rows, which carry none; the feed-forward then also uses it, so compare only with RX_G4FOLLOW_OFF=1 rows made with the same value */
+         for (int mz = 0; mz < NZ; mz++) g_stub_model_k_dc[mz] = (float)atof(getenv("RX_STUBMODEL")), g_stub_model_tau_s[mz] = 600.0f, g_stub_model_dead_s[mz] = 30.0f;
+         printf("RX_STUBMODEL: k_dc %.0f on all zones\n", atof(getenv("RX_STUBMODEL")));
+     }
++    if (getenv("RX_RTMODEL") && !rx_rt_load(getenv("RX_RTMODEL"))) return 2; /* g4opt study switch, default off (see rx_rt_hook) */
+     if (getenv("CAPG4_MODE")) { /* capg4 prototypes (default off; need CAPG4_PROTO, the scratch-build patch docs/sim/data/capg4_proto.patch.txt applied on top of c10weak_proto.patch.txt) */
+ #ifndef CAPG4_PROTO
+         printf("CAPG4_MODE needs a prototype build (docs/sim/data/capg4_proto.patch.txt applied to the executor sources); refused\n");

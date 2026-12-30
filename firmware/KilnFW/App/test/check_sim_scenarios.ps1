@@ -27,19 +27,15 @@
 # it wires the standalone WI-7 proof script (run_sim_scenarios.ps1) that
 # build_host_tests.ps1 does not invoke at all. Keep both checks.
 #
-# Follows check_sim_iter_tune_bars.ps1's exact three-status convention (see
-# that file's long header for the full rationale, repeated only in brief
-# here): exit 0 PASS, exit 1 FAIL (a real regression against this checkout's
+# Three-status convention: exit 0 PASS, exit 1 FAIL (a real regression against this checkout's
 # own source), exit 3 SKIP (MSVC toolchain genuinely not found/invocable --
 # an environment prerequisite, never counted as a clean pass).
 #
 # Self-contained build: own object dir (build_sim_scenarios_check_obj,
-# distinct from build_host_tests.ps1's shared App/test/build and from
-# check_sim_iter_tune_bars.ps1's own build_sim_iter_tune_bars_obj -- several
+# distinct from build_host_tests.ps1's shared App/test/build -- several
 # agents/checks can build concurrently in this tree without clobbering each
 # other's .obj files) and its own inline /I list (the same set
-# build_host_tests.ps1's $hostTestsRsp and check_sim_iter_tune_bars.ps1 both
-# use), so this check has no dependency on build_host_tests.ps1 having run
+# build_host_tests.ps1's $hostTestsRsp uses), so this check has no dependency on build_host_tests.ps1 having run
 # first.
 #
 # Budget (plan sec 8): under 60s wall-clock including the build plus both the
@@ -83,14 +79,13 @@ try {
         (Join-Path $testDir "sim_mistune.c"),
         (Join-Path $driversDir "control\pid.c"),
         (Join-Path $driversDir "control\pid_fuzzy.c"),
-        (Join-Path $driversDir "control\pid_autotune.c"),
-        (Join-Path $driversDir "control\firing_score.c")
+        (Join-Path $testDir "firing_score.c")
     )
     $srcQuoted = ($src | ForEach-Object { "`"$_`"" }) -join " "
 
     # Same /I set build_host_tests.ps1's shared host_tests_common_flags.rsp
-    # and check_sim_iter_tune_bars.ps1 both use -- inlined here so this check
-    # has no dependency on either having run first.
+    # uses -- inlined here so this check
+    # has no dependency on it having run first.
     $includeDirs = @(
         (Join-Path $testDir "stubs"),
         (Join-Path $testDir "..\..\..\CommonFW\include"),

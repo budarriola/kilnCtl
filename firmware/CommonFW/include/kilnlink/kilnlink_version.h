@@ -371,8 +371,29 @@
  *   - the ESP sends the 5-byte CLEAR_TRIP only when its cached DIAG was the
  *     32-byte form, and TEST_TRIP only to a Pico known to be >= 18 (an older
  *     Pico has no 0x2E case; silence is never evidence of success);
- *   - a 17 ESP never receives 0x2F, which is request-triggered. */
-#define KILNLINK_PROTOCOL_VERSION 18
+ *   - a 17 ESP never receives 0x2F, which is request-triggered.
+ *
+ * 18 -> 19 (2026-11-27, docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md WP-0): the context
+ * zone flags byte gains KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC (0x10, the zone's
+ * sensor is the Pico's own J7 TC; the entry is sent not-measured-valid and an
+ * ACTIVE one counts toward the Pico's S2 max setpoint only), and the
+ * RELAY_ON bit becomes "a relay in this zone's relay_mask is on in the
+ * hardware shadow" instead of "relay bit z". Additive and gated on both
+ * sides, so KILNLINK_MIN_COMPATIBLE is NOT raised: a pre-19 Pico ignores the
+ * unknown flag bit and keeps its own relay_now_mask & (1<<z) reading; a
+ * pre-19 ESP never sets the flag. */
+#define KILNLINK_PROTOCOL_VERSION 20
+
+/* 19 -> 20 (2026-12-20, j7ride): context zone block byte 13 (reserved, 0 until now) carries a true conversion
+ * counter for the zone's thermocouple (u8, wraps; DRDY-based on the ESP, never advanced on timing alone). The
+ * Pico uses it, with a value-change window, to prove a forwarded thermocouple is live before it lets a firing
+ * continue with its own J7 thermocouple lost. Frame length unchanged. Additive and gated on both sides, so
+ * KILNLINK_MIN_COMPATIBLE is NOT raised: a pre-20 Pico ignores the byte; a pre-20 ESP writes 0, and a 20 Pico
+ * never trusts the byte from a peer < 20 (zones are then never "proven": behaviour as before). */
+#define KILNLINK_PROTOCOL_VERSION_CONV_COUNTER 20u
+
+/* First protocol that understands the zone-sensor/relay flexibility fields. */
+#define KILNLINK_PROTOCOL_VERSION_ZONE_SAFETY_TC 19u
 
 /* The oldest peer this build will talk to (docs/LINK_PROTOCOL.md section 4,
  * "What 'compatible' means"). Deliberately NOT bumped alongside the 5 -> 6

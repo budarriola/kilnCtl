@@ -1,0 +1,16 @@
+ATC6 CHECKPOINT converged 1 u_plan 0.736 0.263 0.750 u_cp 0.736 0.263 0.750 run_est 52096 s cap 57600 plan.stop 0 worst_zone 2 t_cp 918.8 t_test_before 1222.2
+ATC6 CHECKPOINT_DECIDED cp_stop 0 flags 0x4 t_test 1222.2 t_plan 0.0
+ATC6 BUDGET_HOLD ph 3 lo 1219.9 t_test 1222.2 t_cp 918.8
+ATC6 REACH_STOP ph 3 zone 0 t_c 1219.9 t_test 1219.9 msg the 90 min dwell no longer fits the 16 h limit: the run ends at the reachable maximum, no dwell result
+  u_cp = 0.736 0.263 0.750 at 28532 s
+  owner: ticks=52200 (14.5 h) state=5 flags=0x80400C cp_tick=28531 peak=1230 tau_climb=42404 s est_cp=28045 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25479/28532/43373/0/0/52200 reason="the 90 min dwell no longer fits the 16 h limit: the run ends at the reachable maximum, no dwell"
+autotune: state 5 (DONE) flags 0x80400C, ended at 52200 s (14.50 h), T_test 1220 C, dwell 0 s, peak 1230 C, reason "the 90 min dwell no longer fits the 16 h limit: the run ends at the reachable maximum, no dwell"
+  phases: RAMP@1s HOLD@25481s CLIMB@28534s SETTLE@43375s; checkpoint tick 28531, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 11520 s remaining
+  result zone 0 (bottom): kind 4 flags 0x00100 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00100 K nan C tau nan s L nan s (ff_l nan, l_meas 189) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00100 K nan C tau nan s L nan s (ff_l nan, l_meas 178) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

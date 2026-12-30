@@ -76,7 +76,11 @@ SRC_DIR = os.path.join(REPO_ROOT, "firmware", "SaftyFW", "src")
 # reflow of an EXISTING call site (in TASKS already) still fails loud
 # either way -- missing_from_source fires when the old shape can no longer
 # be found -- which is the safe direction and was never the bug.
-CALL_RE = re.compile(r'\bxTaskCreate\(\s*([A-Za-z_]\w*)\s*,\s*"([^"]+)"\s*,')
+# 2026-11-29: widened to EVERY xTaskCreate* form (Static, AffinitySet, StaticAffinitySet,
+# PinnedToCore) -- flash_lockout.c creates its two tasks via xTaskCreateStaticAffinitySet
+# with a ternary name (`c ? "flash_lk1" : "flash_lk0"`), so the name argument may be any
+# expression containing string literals; the key's name is its literals sorted, joined by "|".
+CALL_RE = re.compile(r'\bxTaskCreate\w*\(\s*([A-Za-z_]\w*)\s*,\s*([^,;]*?"[^"]+"[^,;]*?)\s*,')
 
 
 def find_call_sites():
@@ -93,7 +97,7 @@ def find_call_sites():
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read()
             for m in CALL_RE.finditer(text):
-                key = (m.group(1), m.group(2))
+                key = (m.group(1), "|".join(sorted(re.findall(r'"([^"]+)"', m.group(2)))))
                 lineno = text.count("\n", 0, m.start()) + 1
                 sites.setdefault(key, []).append((path, lineno))
     return sites
@@ -101,7 +105,7 @@ def find_call_sites():
 
 def main():
     call_sites = find_call_sites()
-    table_keys = {(task["root"], task["name"]) for task in budgets.TASKS}
+    table_keys = {(task["root"], task.get("call_name", task["name"])) for task in budgets.TASKS}
     call_keys = set(call_sites.keys())
 
     missing_from_table = call_keys - table_keys   # real call site, no TASKS row

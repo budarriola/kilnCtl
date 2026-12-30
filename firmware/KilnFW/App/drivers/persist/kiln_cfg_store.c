@@ -1,4 +1,5 @@
 #include "kiln_cfg_store.h"
+#include "../common/unit_text.h" /* WEBUNIT: UT_ABS, rendered at the web exit */
 
 #include <ctype.h>
 #include <stdio.h>
@@ -36,6 +37,8 @@
 #include "kiln_cfg_store_internal.h"
 #include "cfg_fs.h" /* cfg_fs_read(), cfg_fs_is_available() */
 #include "persist_scratch.h"
+#include "witness_offsets_store.h" /* witness_offsets_clear_all() -- WP8b M1 */
+#include "element_watch_store.h" /* element_watch_store_erase_for_reset(): deletes the file now and posts the clear for the RAM copy */
 #include "kiln_cfg_store_cfg_fs.h"
 #include "kiln_package.h" /* kiln_package_capture_pico_half()/_compute_hash() -- explicit even
                             * though kiln_cfg_store_internal.h already drags this in transitively,
@@ -77,7 +80,7 @@ NVS_KEY_LEN_CHECK(NVS_NAMESPACE);
 NVS_KEY_LEN_CHECK(NVS_KEY_STORE);
 NVS_KEY_LEN_CHECK(NVS_KEY_STORE_REV);
 
-/* KILN_CFG_STORE_VERSION (currently 2) and the current-version
+/* KILN_CFG_STORE_VERSION (currently 4) and the current-version
  * kiln_cfg_entry_t/kiln_cfg_store_blob_t layout now live in
  * kiln_cfg_store_internal.h, shared with kiln_cfg_store_cfg_fs.c (the `cfg`
  * LittleFS dual-write bridge for this whole store, docs/
@@ -110,6 +113,14 @@ NVS_KEY_LEN_CHECK(NVS_KEY_STORE_REV);
  * written with -- never re-derived from a macro that keeps changing. */
 #define KILN_CFG_STORE_V1_COUNT 8u
 #define KILN_CFG_STORE_V2_COUNT 8u
+#define KILN_CFG_STORE_V3_COUNT 10u
+
+/* v2 and v3 blob ceiling: 896. ZONES_CONFIG_BLOB_MAX_SIZE was widened 896 -> 1152 at ZONES_CFG_VERSION 28->29 (the
+ * per-zone loss model, docs/AUTOTUNE_ALL_ZONES.md C3) and, exactly as the 512 -> 640 widening above did, that
+ * macro sizes a member of the PERSISTED struct, so the kiln-config store went v3 -> v4 with it. The frozen v2 and v3
+ * layouts hardcode the 896 they were written with; they must never track the live macro again. */
+#define KILN_CFG_STORE_BLOB_MAX_SIZE_V2 896u
+#define KILN_CFG_STORE_BLOB_MAX_SIZE_V3 896u
 
 /* ---- Frozen v1 on-flash layout -------------------------------------------
  * Used ONLY to reinterpret a stored v1 blob during migration. Never grown,
@@ -146,7 +157,7 @@ typedef struct {
     int32_t id;
     char name[KILN_CFG_NAME_MAX_LEN + 1];
     uint16_t blob_len;
-    uint8_t blob[ZONES_CONFIG_BLOB_MAX_SIZE];
+    uint8_t blob[KILN_CFG_STORE_BLOB_MAX_SIZE_V2];
 } kiln_cfg_entry_v2_t;
 
 typedef struct {
@@ -155,6 +166,29 @@ typedef struct {
     int32_t next_id;
     kiln_cfg_entry_v2_t entries[KILN_CFG_STORE_V2_COUNT];
 } kiln_cfg_store_blob_v2_t;
+
+/* ---- Frozen v3 on-flash layout --------------------------------------------
+ * This WAS kiln_cfg_entry_t / kiln_cfg_store_blob_t until the v3 -> v4 bump (ZONES_CFG_VERSION 28->29 grew the zones
+ * blob past 896 bytes). 10 slots, ESP blob ceiling 896, Pico half and package identity. Frozen field for field,
+ * hardcoded 10 slots / 896 bytes, purely so a v3 store already on a board's flash can still be read and migrated. */
+typedef struct {
+    uint8_t in_use;
+    int32_t id;
+    char name[KILN_CFG_NAME_MAX_LEN + 1];
+    uint16_t blob_len;
+    uint8_t blob[KILN_CFG_STORE_BLOB_MAX_SIZE_V3];
+    uint8_t pico_populated;
+    uint16_t pkg_schema;
+    uint32_t pkg_hash;
+    kiln_pkg_safety_t pico;
+} kiln_cfg_entry_v3_t;
+
+typedef struct {
+    uint8_t version;
+    int32_t active_id;
+    int32_t next_id;
+    kiln_cfg_entry_v3_t entries[KILN_CFG_STORE_V3_COUNT];
+} kiln_cfg_store_blob_v3_t;
 
 /* Budget guard: kiln_cfg_store_blob_t is a permanent member of s_store
  * (static, BSS-resident); the v1/v2 frozen structs are heap-allocated only
@@ -176,7 +210,8 @@ typedef struct {
  * necessarily invoked in C11 mode. A negative array size is a hard error in
  * every C standard this file has ever been built under. */
 typedef char kiln_cfg_store_blob_budget_check
-    [(sizeof(kiln_cfg_store_blob_t) + sizeof(kiln_cfg_store_blob_v1_t) + sizeof(kiln_cfg_store_blob_v2_t) < 40000)
+    [(sizeof(kiln_cfg_store_blob_t) + sizeof(kiln_cfg_store_blob_v1_t) + sizeof(kiln_cfg_store_blob_v2_t) +
+       sizeof(kiln_cfg_store_blob_v3_t) < 64000)
          ? 1
          : -1];
 
@@ -226,15 +261,15 @@ static void migrate_store_v1_to_v2(const kiln_cfg_store_blob_v1_t *src, kiln_cfg
  * not-in-use, same as any other never-used slot. Lossless for every v2
  * field: a user's existing 8 saved kiln configs, their names, ids, and
  * active_id/next_id all survive this migration untouched. */
-static void migrate_store_v2_to_v3(const kiln_cfg_store_blob_v2_t *src, kiln_cfg_store_blob_t *dst)
+static void migrate_store_v2_to_v3(const kiln_cfg_store_blob_v2_t *src, kiln_cfg_store_blob_v3_t *dst)
 {
     memset(dst, 0, sizeof(*dst));
-    dst->version = KILN_CFG_STORE_VERSION;
+    dst->version = 3;
     dst->active_id = src->active_id;
     dst->next_id = src->next_id;
-    for (size_t i = 0; i < KILN_CFG_STORE_V2_COUNT && i < KILN_CFG_MAX_COUNT; i++) {
+    for (size_t i = 0; i < KILN_CFG_STORE_V2_COUNT && i < KILN_CFG_STORE_V3_COUNT; i++) {
         const kiln_cfg_entry_v2_t *se = &src->entries[i];
-        kiln_cfg_entry_t *de = &dst->entries[i];
+        kiln_cfg_entry_v3_t *de = &dst->entries[i];
         de->in_use = se->in_use;
         de->id = se->id;
         memcpy(de->name, se->name, sizeof(de->name));
@@ -246,6 +281,50 @@ static void migrate_store_v2_to_v3(const kiln_cfg_store_blob_v2_t *src, kiln_cfg
     }
 }
 
+/* Migrates a v3 store into the current (v4) layout (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES.md C3: the
+ * zones blob grew to 968 bytes, so every entry's blob array widened 896 -> 1152). Every field copied by name, the
+ * shorter blob copied into the wider array and the remainder left zeroed (blob_len still says how much is real, and
+ * the zones decoder migrates the 896-byte v28 bytes inside it when the slot is applied). Lossless. */
+static void migrate_store_v3_to_v4(const kiln_cfg_store_blob_v3_t *src, kiln_cfg_store_blob_t *dst)
+{
+    memset(dst, 0, sizeof(*dst));
+    dst->version = KILN_CFG_STORE_VERSION;
+    dst->active_id = src->active_id;
+    dst->next_id = src->next_id;
+    for (size_t i = 0; i < KILN_CFG_STORE_V3_COUNT && i < KILN_CFG_MAX_COUNT; i++) {
+        const kiln_cfg_entry_v3_t *se = &src->entries[i];
+        kiln_cfg_entry_t *de = &dst->entries[i];
+        de->in_use = se->in_use;
+        de->id = se->id;
+        memcpy(de->name, se->name, sizeof(de->name));
+        de->name[sizeof(de->name) - 1] = '\0';
+        uint16_t n = se->blob_len;
+        if (n > KILN_CFG_STORE_BLOB_MAX_SIZE_V3) {
+            n = KILN_CFG_STORE_BLOB_MAX_SIZE_V3; /* stored length can never exceed v3's own array */
+        }
+        de->blob_len = n;
+        memcpy(de->blob, se->blob, n);
+        de->pico_populated = se->pico_populated;
+        de->pkg_schema = se->pkg_schema;
+        de->pkg_hash = se->pkg_hash;
+        de->pico = se->pico;
+    }
+}
+
+/* v2 -> current (v4): through the frozen v3 shape. The v3 intermediate is ~8.8 KiB, so it is heap/PSRAM scratch, never the
+ * stack. Returns false (dst untouched) when the scratch cannot be allocated. */
+static bool migrate_store_v2_to_current(const kiln_cfg_store_blob_v2_t *src, kiln_cfg_store_blob_t *dst)
+{
+    kiln_cfg_store_blob_v3_t *v3 = persist_scratch_alloc(sizeof(*v3));
+    if (!v3) {
+        return false;
+    }
+    migrate_store_v2_to_v3(src, v3);
+    migrate_store_v3_to_v4(v3, dst);
+    free(v3);
+    return true;
+}
+
 /* Topology override (review 14 LOW-4): owned by the task that installed it.
  * The restore path installs the backup's planned counts so the compatibility
  * check runs against the topology being restored; any OTHER task validating a
@@ -254,7 +333,6 @@ static void migrate_store_v2_to_v3(const kiln_cfg_store_blob_v2_t *src, kiln_cfg
  * Writer order: fields, then owner, then active (clear: active, then owner). */
 static bool s_topology_override_active = false;
 static uint8_t s_topology_override_thermo = 0;
-static uint8_t s_topology_override_relay = 0;
 static void *s_topology_override_owner = NULL;
 
 void kiln_cfg_store_restore_topology_override(bool active, uint8_t thermo_count, uint8_t relay_count)
@@ -263,11 +341,10 @@ void kiln_cfg_store_restore_topology_override(bool active, uint8_t thermo_count,
         s_topology_override_active = false;
         s_topology_override_owner = NULL;
         s_topology_override_thermo = 0;
-        s_topology_override_relay = 0;
         return;
     }
     s_topology_override_thermo = thermo_count;
-    s_topology_override_relay = relay_count;
+    (void)relay_count; /* inert since 2026-11-29: the relay count is always the hardware count */
     s_topology_override_owner = (void *)xTaskGetCurrentTaskHandle();
     s_topology_override_active = true;
 }
@@ -449,8 +526,13 @@ static bool nvs_load_store(void)
         }
         migrate_store_v1_to_v2(v1, v2);
         free(v1);
-        migrate_store_v2_to_v3(v2, &s_store);
+        const bool chained = migrate_store_v2_to_current(v2, &s_store);
         free(v2);
+        if (!chained) {
+            ESP_LOGW(TAG, "kiln_cfg_store v1->v%u migration buffer alloc failed -- defaults stand",
+                     (unsigned)KILN_CFG_STORE_VERSION);
+            return false;
+        }
         ESP_LOGI(TAG, "kiln_cfg_store migrated v1 -> v%u (blob ceiling %u -> %u, %u -> %u slots); saved "
                       "kiln configs kept, no Pico half (never captured by v1-era firmware)",
                  (unsigned)KILN_CFG_STORE_VERSION, (unsigned)KILN_CFG_STORE_BLOB_MAX_SIZE_V1,
@@ -493,14 +575,59 @@ static bool nvs_load_store(void)
             free(v2);
             return false;
         }
-        migrate_store_v2_to_v3(v2, &s_store);
+        const bool chained = migrate_store_v2_to_current(v2, &s_store);
         free(v2);
+        if (!chained) {
+            ESP_LOGW(TAG, "kiln_cfg_store v2->v%u migration buffer alloc failed -- defaults stand",
+                     (unsigned)KILN_CFG_STORE_VERSION);
+            return false;
+        }
         ESP_LOGI(TAG, "kiln_cfg_store migrated v2 -> v%u (%u -> %u slots, Pico half added); saved kiln "
                       "configs kept, no Pico half on migrated slots until re-saved",
                  (unsigned)KILN_CFG_STORE_VERSION, (unsigned)KILN_CFG_STORE_V2_COUNT, (unsigned)KILN_CFG_MAX_COUNT);
         hal_status_t save_err = nvs_save_store();
         if (save_err != HAL_OK) {
             ESP_LOGW(TAG, "kiln_cfg_store v2->v%u rewrite failed: %s -- will re-migrate next boot",
+                     (unsigned)KILN_CFG_STORE_VERSION, hal_status_to_name(save_err));
+        }
+        return true;
+    }
+
+    if (stored_len == sizeof(kiln_cfg_store_blob_v3_t)) {
+        /* A board saved before ZONES_CFG_VERSION 29 widened the zones blob (v3: 10 slots, 896-byte ESP blob).
+         * Same heap-not-BSS reasoning as the branches above; runs at most once per board. */
+        kiln_cfg_store_blob_v3_t *v3 = persist_scratch_alloc(sizeof(*v3));
+        if (!v3) {
+            hal_kv_close(&h);
+            ESP_LOGW(TAG, "kiln_cfg_store v3 migration buffer alloc failed -- defaults stand");
+            return false;
+        }
+        size_t v3_len = sizeof(*v3);
+        err = hal_kv_get_blob(&h, NVS_KEY_STORE, v3, &v3_len);
+        hal_kv_close(&h);
+        if (err != HAL_OK || v3_len != sizeof(*v3)) {
+            set_quarantine("a v3-sized kiln config blob existed but could not be fully re-read (truncated "
+                           "or corrupted on flash)");
+            free(v3);
+            return false;
+        }
+        if (v3->version != 3) {
+            char msg[128];
+            snprintf(msg, sizeof(msg),
+                     "kiln config blob is v3-SIZED but claims version %u, which is not a v3 blob",
+                     (unsigned)v3->version);
+            set_quarantine(msg);
+            free(v3);
+            return false;
+        }
+        migrate_store_v3_to_v4(v3, &s_store);
+        free(v3);
+        ESP_LOGI(TAG, "kiln_cfg_store migrated v3 -> v%u (blob ceiling %u -> %u); saved kiln configs kept",
+                 (unsigned)KILN_CFG_STORE_VERSION, (unsigned)KILN_CFG_STORE_BLOB_MAX_SIZE_V3,
+                 (unsigned)ZONES_CONFIG_BLOB_MAX_SIZE);
+        hal_status_t save_err = nvs_save_store();
+        if (save_err != HAL_OK) {
+            ESP_LOGW(TAG, "kiln_cfg_store v3->v%u rewrite failed: %s -- will re-migrate next boot",
                      (unsigned)KILN_CFG_STORE_VERSION, hal_status_to_name(save_err));
         }
         return true;
@@ -622,6 +749,9 @@ static kcs_migrate_result_t migrate_older_cfg_file(uint32_t *out_rev)
     if (4 + sizeof(kiln_cfg_store_blob_v2_t) > cap) {
         cap = 4 + sizeof(kiln_cfg_store_blob_v2_t);
     }
+    if (4 + sizeof(kiln_cfg_store_blob_v3_t) > cap) {
+        cap = 4 + sizeof(kiln_cfg_store_blob_v3_t);
+    }
     uint8_t *raw = persist_scratch_alloc(cap);
     if (!raw) {
         return MIGRATE_TRANSIENT;
@@ -646,8 +776,8 @@ static kcs_migrate_result_t migrate_older_cfg_file(uint32_t *out_rev)
         if (v1 && v2) {
             memcpy(v1, blob, sizeof(*v1));
             migrate_store_v1_to_v2(v1, v2);
-            migrate_store_v2_to_v3(v2, &s_store);
-            ok = true;
+            ok = migrate_store_v2_to_current(v2, &s_store);
+            alloc_failed = !ok;
         } else {
             alloc_failed = true;
         }
@@ -657,12 +787,22 @@ static kcs_migrate_result_t migrate_older_cfg_file(uint32_t *out_rev)
         kiln_cfg_store_blob_v2_t *v2 = persist_scratch_alloc(sizeof(*v2));
         if (v2) {
             memcpy(v2, blob, sizeof(*v2));
-            migrate_store_v2_to_v3(v2, &s_store);
-            ok = true;
+            ok = migrate_store_v2_to_current(v2, &s_store);
+            alloc_failed = !ok;
         } else {
             alloc_failed = true;
         }
         free(v2);
+    } else if (blen == sizeof(kiln_cfg_store_blob_v3_t) && blob[0] == 3) {
+        kiln_cfg_store_blob_v3_t *v3 = persist_scratch_alloc(sizeof(*v3));
+        if (v3) {
+            memcpy(v3, blob, sizeof(*v3));
+            migrate_store_v3_to_v4(v3, &s_store);
+            ok = true;
+        } else {
+            alloc_failed = true;
+        }
+        free(v3);
     }
     if (!ok && !alloc_failed) {
         (void)kiln_cfg_store_cfg_fs_preserve_bad(raw, len);
@@ -1053,9 +1193,11 @@ static void rehash_slot_in_ram(kiln_cfg_entry_t *e)
     uint8_t *canonical = persist_scratch_alloc(ZONES_CONFIG_BLOB_MAX_SIZE);
     size_t canonical_len = 0;
     uint32_t hash = 0;
-    if (cfg && canonical && e->blob_len <= sizeof(*cfg)) {
-        memset(cfg, 0, sizeof(*cfg));
-        memcpy(cfg, e->blob, e->blob_len);
+    const char *why = "";
+    /* The stored blob may be ANY readable version (a kiln saved before an update): decode (migrate) it, never
+     * memcpy its raw bytes over the current struct (every field after the first changed offset would be wrong). */
+    if (cfg && canonical &&
+        zones_config_json_decode_blob(e->blob, e->blob_len, cfg, &why) == ZONES_DECODE_OK) {
         if (zones_config_export_canonical(cfg, canonical, ZONES_CONFIG_BLOB_MAX_SIZE, &canonical_len) &&
             kiln_package_compute_hash(e->pkg_schema, canonical, (uint16_t)canonical_len, &e->pico, &hash) &&
             hash != 0) {
@@ -1137,7 +1279,7 @@ esp_err_t kiln_cfg_store_init(void)
         } else {
             char reason[96];
             reason[0] = '\0';
-            if (!zones_config_import_blob(s_store.entries[idx].blob, s_store.entries[idx].blob_len,
+            if (!zones_config_import_blob_tolerant(s_store.entries[idx].blob, s_store.entries[idx].blob_len,
                                           reason, sizeof(reason))) {
                 if (strcmp(reason, ZONES_IMPORT_REASON_RUN_CLAIMED) == 0) {
                     /* Review 15 LOW-1: refused only because a run holds the claim (HTTP/LCD are up before this
@@ -1238,6 +1380,47 @@ bool kiln_cfg_store_get_name(int32_t id, char *out, size_t out_cap)
  * must treat as "no Pico half to push" -- never a silently wrong or stale
  * one. Losing the ESP-side save over a Pico-cache read glitch would be a
  * worse failure than the one this guards against. */
+/* KCFG-STALE (2026-12-18): SELECTIVE refresh owed after an ESP-sanctioned, confirmed, persisted Pico commit
+ * (kiln_cfg_store_refresh_active_pico_half() below). Holds only the committed param ids (plus the ids the Pico
+ * derives from them) and the live value recorded for each right after the confirm read-back. The service merges
+ * ONLY those ids into the slot's Pico half and only if the live value still equals the recorded one, so a
+ * refresh can never clear a divergence on an id it did not commit. All fields guarded by
+ * s_pico_half_dirty_lock (leaf lock; never held across a save). Zero-init bss, RAM only: a pending refresh is
+ * lost on reboot (the standing warning then reappears until the operator saves; docs/KNOWN_ISSUES.md). */
+#define KCFG_REFRESH_MAX_IDS SAFETY_CFG_PARAM_COUNT
+_Static_assert(KCFG_REFRESH_MAX_IDS >= SAFETY_CFG_PARAM_COUNT, "the refresh table must hold every Pico param");
+EXT_RAM_BSS_ATTR static uint16_t s_rf_ids[KCFG_REFRESH_MAX_IDS];
+EXT_RAM_BSS_ATTR static uint32_t s_rf_bits[KCFG_REFRESH_MAX_IDS];
+EXT_RAM_BSS_ATTR static uint8_t s_rf_flags[KCFG_REFRESH_MAX_IDS];
+static uint8_t s_rf_n;
+static uint32_t s_rf_seq;   /* bumped on every record; compare-and-clear token for the service */
+static int32_t s_rf_slot;
+#define KCFG_REFRESH_MAX_SAVE_FAILURES 5 /* FWSLOT-L3: consecutive failed refresh saves before the refresh is dropped */
+static uint8_t s_rf_fail_n;
+static bool s_rf_overflow;  /* defensive: latched for the rest of the batch, never refilled; dropped by the service */
+static uint8_t s_rf_cap_override; /* test seam only (kiln_cfg_store_test_set_refresh_cap); 0 = full table */
+/* Pre-commit live values of the Pico-derived dependents (kiln_cfg_store_refresh_snapshot_dependents). A dependent
+ * is owed a refresh only if the commit changed it, i.e. its post-confirm value differs from this snapshot. */
+#define KCFG_DEP_COUNT 5u
+static const uint16_t s_dep_ids[KCFG_DEP_COUNT] = { 0x031Fu, 0x031Au, 0x031Bu, 0x031Cu, 0x0301u };
+EXT_RAM_BSS_ATTR static uint32_t s_dep_pre_bits[KCFG_DEP_COUNT];
+EXT_RAM_BSS_ATTR static uint8_t s_dep_pre_flags[KCFG_DEP_COUNT];
+static bool s_dep_pre_valid;
+static uint32_t s_dep_snap_gen; /* safety_cfg_store cache generation the snapshot was taken at */
+
+/* Merge set for the one in-flight refresh save (flash-worker job only). The arrays are static (PSRAM bss, too big
+ * for a stack) but are reached ONLY through a kcfg_merge_t handed to the save by the refresh service, never
+ * through a global the save could find on its own, so an unrelated autosave can never pick them up. */
+EXT_RAM_BSS_ATTR static uint16_t s_merge_ids_job[KCFG_REFRESH_MAX_IDS];
+EXT_RAM_BSS_ATTR static uint32_t s_merge_bits_job[KCFG_REFRESH_MAX_IDS];
+EXT_RAM_BSS_ATTR static uint8_t s_merge_flags_job[KCFG_REFRESH_MAX_IDS];
+typedef struct {
+    const uint16_t *ids;
+    const uint8_t *flags;
+    const uint32_t *bits;
+    uint8_t n;
+} kcfg_merge_t;
+
 /* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md, finding
  * 1): `recapture_pico_half` lets a caller (kiln_cfg_store_autosave_from_live()
  * while a standing divergence is latched) recompute this slot's package
@@ -1253,8 +1436,14 @@ bool kiln_cfg_store_get_name(int32_t id, char *out, size_t out_cap)
  * held) and only recomputes e->pkg_hash over the (possibly changed) ESP
  * canonical bytes plus that UNCHANGED Pico half -- the hash must still track
  * the ESP-side edit even when the Pico half is deliberately held back. */
-static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *cfg, bool recapture_pico_half)
+static bool populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *cfg, bool recapture_pico_half,
+                                        const kcfg_merge_t *merge)
 {
+    /* FWSLOT-L2: returns false ONLY when a selective merge is pending and the package hash over the merged half could not
+     * be recomputed (scratch alloc, canonical encode, or hash failure). Saving then would persist the merged Pico half
+     * under the OLD pkg_hash, a slot that disagrees with itself; the caller restores the entry and fails the save so the
+     * refresh stays owed. Every other path keeps its documented leave-unchanged behaviour and returns true. */
+    const bool merge_pending = merge && merge->n != 0 && !recapture_pico_half;
     /* An unfetched safety_cfg_store cache reads set=false for every param and
      * capture would succeed on it, storing an all-unset half as populated (or
      * overwriting a good existing half with one). Hold the existing half
@@ -1265,6 +1454,9 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
         recapture_pico_half = false;
     }
     if (!recapture_pico_half) {
+        if (merge && merge->n != 0 && e->pico_populated) {
+            (void)kiln_package_merge_pico_values(&e->pico, merge->ids, merge->flags, merge->bits, merge->n);
+        }
         if (!e->pico_populated) {
             /* Nothing captured yet to keep (a brand-new slot, or one already
              * downgraded to "not yet captured") -- there is no honest hash to
@@ -1272,7 +1464,7 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
              * that: not yet captured. Never silently invent a Pico half here. */
             e->pkg_hash = 0;
             e->pkg_schema = 0;
-            return;
+            return true;
         }
         /* Heap, not stack: this runs on the shared 8 KB httpd stack
          * (check_httpd_task_stack_budget); an alloc failure is the same
@@ -1284,7 +1476,7 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
             ESP_LOGW(TAG, "kiln_cfg_store: canonical ESP-half encoding failed for '%s' while keeping "
                           "the existing Pico half -- package hash left unchanged",
                      e->name);
-            return;
+            return !(merge_pending && e->pico_populated);
         }
         uint32_t hash = 0;
         bool hash_ok =
@@ -1297,8 +1489,11 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
             ESP_LOGW(TAG, "kiln_cfg_store: package hash recomputation failed (kept existing Pico half) "
                           "for '%s' -- package hash left unchanged",
                      e->name);
+            if (merge_pending) {
+                return false;
+            }
         }
-        return;
+        return true;
     }
 
     kiln_pkg_pico_source_t source = kiln_pkg_pico_source_default();
@@ -1310,7 +1505,7 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
         ESP_LOGW(TAG, "kiln_cfg_store: Pico-half capture failed for '%s' -- this slot's package "
                       "identity reads as not-yet-captured, ESP half saved regardless",
                  e->name);
-        return;
+        return true;
     }
     /* H1 fix (docs/audits/kiln_profiles_robustness_2026-09-14.md,
      * docs/audits/kiln_package_canonical_serializer_2026-09-14.md): the ESP
@@ -1335,7 +1530,7 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
         ESP_LOGW(TAG, "kiln_cfg_store: canonical ESP-half encoding failed for '%s' -- this slot's "
                       "package identity reads as not-yet-captured, ESP half saved regardless",
                  e->name);
-        return;
+        return true;
     }
     /* H2 fix (docs/audits/kiln_profiles_robustness_2026-09-14.md): pkg_hash
      * == 0 is the documented "never computed" sentinel
@@ -1365,6 +1560,7 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
                       "ESP half saved regardless",
                  e->name);
     }
+    return true;
 }
 
 /* Shared body for kiln_cfg_store_save_current() (public, always recaptures
@@ -1372,8 +1568,19 @@ static void populate_pico_half_and_hash(kiln_cfg_entry_t *e, const zones_cfg_t *
  * "snapshot everything live right now" action) and the autosave paths below
  * that may need to hold the Pico half back (see populate_pico_half_and_hash()'s
  * own doc comment on `recapture_pico_half`). */
+static bool kiln_cfg_store_save_current_merge(const char *name, int32_t id_or_negative, int32_t *out_id,
+                                               bool recapture_pico_half, const kcfg_merge_t *merge, char *reason_out,
+                                               size_t reason_cap);
 static bool kiln_cfg_store_save_current_ex(const char *name, int32_t id_or_negative, int32_t *out_id,
                                             bool recapture_pico_half, char *reason_out, size_t reason_cap)
+{
+    return kiln_cfg_store_save_current_merge(name, id_or_negative, out_id, recapture_pico_half, NULL, reason_out,
+                                              reason_cap);
+}
+
+static bool kiln_cfg_store_save_current_merge(const char *name, int32_t id_or_negative, int32_t *out_id,
+                                               bool recapture_pico_half, const kcfg_merge_t *merge, char *reason_out,
+                                               size_t reason_cap)
 {
     if (refuse_if_quarantined(reason_out, reason_cap)) {
         return false;
@@ -1481,10 +1688,18 @@ static bool kiln_cfg_store_save_current_ex(const char *name, int32_t id_or_negat
      * cheap insurance against that changing. */
     memset(scratch_cfg, 0, sizeof(*scratch_cfg));
     memcpy(scratch_cfg, scratch, blob_size);
-    populate_pico_half_and_hash(e, scratch_cfg, recapture_pico_half);
+    const bool populate_ok = populate_pico_half_and_hash(e, scratch_cfg, recapture_pico_half, merge);
     free(scratch);
     free(scratch_cfg);
+    if (!populate_ok) {
+        /* FWSLOT-L2: a pending merge whose hash could not be recomputed is a FAILED save, never a save with a stale hash. */
+        memcpy(e, prev_entry, sizeof(*e));
+        free(prev_entry);
+        return set_reason(reason_out, reason_cap,
+                          "package hash could not be recomputed for the merged Pico half -- not saved, refresh stays owed");
+    }
 
+    bool drop_owner_after_save = false;
     if (id_or_negative < 0) {
         /* A config just saved FROM the running kiln is, by construction,
          * exactly what's live right now -- marking it active is recording a
@@ -1496,9 +1711,9 @@ static bool kiln_cfg_store_save_current_ex(const char *name, int32_t id_or_negat
          * have set a fresh pending flag against the NEW slot `id`, and
          * drop_if_owned_by() only clears a flag whose owner matches, so the
          * new one survives. */
-        if (s_store.active_id != id) {
-            pico_half_dirty_drop_if_owned_by(s_store.active_id);
-        }
+        /* KCFG-STALE LOW-6: the drop itself is deferred until nvs_save_store() succeeded (below), so a failed
+         * save-as-new keeps the refresh owed to the slot that stays active. */
+        drop_owner_after_save = (s_store.active_id != id);
         s_store.active_id = id;
     }
 
@@ -1510,26 +1725,95 @@ static bool kiln_cfg_store_save_current_ex(const char *name, int32_t id_or_negat
         return fail_persist(reason_out, reason_cap, "kiln config", err, " -- not saved");
     }
     free(prev_entry);
+    if (drop_owner_after_save) {
+        pico_half_dirty_drop_if_owned_by(prev_active);
+    }
     if (out_id) {
         *out_id = id;
     }
     return true;
 }
 
+/* FWSLOT-L4: every kiln config slot mutation (save, clone, rename, delete, apply's tail) runs ON the single-threaded flash
+ * worker, inline when already on it. A mutation edits the table in place and a failed write rolls the entry back from a
+ * copy; two writers interleaving (httpd vs the worker's autosave / KCFG refresh) could roll back over each other. A mutex
+ * across the write is NOT safe (the write hops to the worker; a worker job taking a lock held by a task waiting on the
+ * worker deadlocks), so the worker itself is the lock: no new lock, no lock order. Never call this holding
+ * kiln_cfg_store_lock() (kiln_cfg_store.h): a worker job must never take it. */
+typedef bool (*kcfg_ser_fn)(void *ctx);
+typedef struct {
+    kcfg_ser_fn fn;
+    void *ctx;
+    bool ok;
+} kcfg_ser_t;
+
+static void kcfg_save_job(void *arg)
+{
+    kcfg_ser_t *t = (kcfg_ser_t *)arg;
+    t->ok = t->fn(t->ctx);
+}
+
+static bool kcfg_serialize(kcfg_ser_fn fn, void *ctx, char *reason_out, size_t reason_cap)
+{
+    if (uart_bridge_ext_is_on_flash_worker()) {
+        return fn(ctx);
+    }
+    kcfg_ser_t t = { fn, ctx, false };
+    if (uart_bridge_ext_run_on_flash_worker(kcfg_save_job, &t) != ESP_OK) {
+        /* A storage fault, not a bad request: carries KILN_CFG_PERSIST_FAIL_TEXT so the HTTP layer answers 500. */
+        return fail_persist(reason_out, reason_cap, "kiln config", HAL_NOT_READY, " -- flash worker unavailable");
+    }
+    return t.ok;
+}
+
+typedef struct {
+    const char *name;
+    int32_t id_or_negative;
+    int32_t *out_id;
+    char *reason_out;
+    size_t reason_cap;
+} kcfg_save_ctx_t;
+
+static bool kcfg_save_body(void *arg)
+{
+    kcfg_save_ctx_t *c = (kcfg_save_ctx_t *)arg;
+    return kiln_cfg_store_save_current_ex(c->name, c->id_or_negative, c->out_id, /*recapture_pico_half=*/true,
+                                          c->reason_out, c->reason_cap);
+}
+
 bool kiln_cfg_store_save_current(const char *name, int32_t id_or_negative, int32_t *out_id,
                                   char *reason_out, size_t reason_cap)
 {
-    /* Public entry point always recaptures the Pico half -- see kiln_cfg_
-     * store_save_current_ex()'s own doc comment above for why an explicit
-     * operator save/clone-from-live is exempt from the autosave paths'
-     * divergence hold-back. */
-    return kiln_cfg_store_save_current_ex(name, id_or_negative, out_id, /*recapture_pico_half=*/true, reason_out,
-                                           reason_cap);
+    /* Public entry point always recaptures the Pico half -- see kiln_cfg_store_save_current_ex()'s own doc comment above
+     * for why an explicit operator save/clone-from-live is exempt from the autosave paths' divergence hold-back. */
+    kcfg_save_ctx_t ctx = { name, id_or_negative, out_id, reason_out, reason_cap };
+    return kcfg_serialize(kcfg_save_body, &ctx, reason_out, reason_cap);
 }
+
+typedef struct {
+    int32_t src_id;
+    const char *name;
+    int32_t *out_id;
+    char *reason_out;
+    size_t reason_cap;
+} kcfg_clone_ctx_t;
+static bool kcfg_clone_body(void *arg);
 
 bool kiln_cfg_store_clone(int32_t src_id, const char *name, int32_t *out_id, char *reason_out,
                           size_t reason_cap)
 {
+    kcfg_clone_ctx_t ctx = { src_id, name, out_id, reason_out, reason_cap };
+    return kcfg_serialize(kcfg_clone_body, &ctx, reason_out, reason_cap);
+}
+
+static bool kcfg_clone_body(void *arg)
+{
+    const kcfg_clone_ctx_t *c = (const kcfg_clone_ctx_t *)arg;
+    const int32_t src_id = c->src_id;
+    const char *name = c->name;
+    int32_t *out_id = c->out_id;
+    char *reason_out = c->reason_out;
+    const size_t reason_cap = c->reason_cap;
     if (refuse_if_quarantined(reason_out, reason_cap)) {
         return false;
     }
@@ -1714,6 +1998,115 @@ bool kiln_cfg_store_slot_hardware_differs(int32_t id, char *msg, size_t msg_cap)
     return apply_hardware_differs(&s_store.entries[idx].pico, msg, msg_cap);
 }
 
+typedef struct {
+    int32_t id;
+    char *reason_out;
+    size_t reason_cap;
+    bool same_kiln; /* nothing was active and the live zones already are this configuration */
+} kcfg_apply_tail_ctx_t;
+
+/* BACKUP-GAPS review, finding 1. A restore onto a new or reset board brings back the zones, the measured currents, the cone
+ * offsets and the saved configurations, but marks no configuration active, and tells the user to re-apply the one that was. That
+ * apply is not a change of kiln, so it must not forget what the restore just brought back. True only when no configuration is
+ * active and the live zones equal the slot in everything but the write counters, the retired safety_tc_type mirror and the unused
+ * zone slots (the restore does not carry those three). Any doubt (no memory, undecodable) answers false: the caller then clears. */
+static bool live_zones_are_slot(const kiln_cfg_entry_t *e)
+{
+    if (s_store.active_id != KILN_CFG_NO_ACTIVE_ID) {
+        return false;
+    }
+    bool same = false;
+    const char *why = "";
+    uint8_t *raw = (uint8_t *)persist_scratch_alloc(ZONES_CONFIG_BLOB_MAX_SIZE);
+    zones_cfg_t *c = (zones_cfg_t *)persist_scratch_alloc(2 * sizeof(*c));
+    if (raw && c && zones_config_export_blob(raw, ZONES_CONFIG_BLOB_MAX_SIZE)) {
+        memset(c, 0, 2 * sizeof(*c));
+        if (zones_config_json_decode_blob(raw, zones_config_blob_size(), &c[0], &why) == ZONES_DECODE_OK &&
+            zones_config_json_decode_blob(e->blob, e->blob_len, &c[1], &why) == ZONES_DECODE_OK) {
+            for (int i = 0; i < 2; i++) {
+                c[i].crc32 = 0;
+                c[i].safety_tc_type = 0;
+                /* A backup made before these three were exported leaves the board's own values; they say nothing about the kiln. */
+                c[i].max_simultaneous_relays = 0;
+                c[i].continue_on_zone_trip = 0;
+                c[i].pc_link_abort_silence_ms = 0.0f;
+                for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+                    c[i].zones[z].tuning_seq = 0;
+                    if (z >= c[i].thermo_count) {
+                        memset(&c[i].zones[z], 0, sizeof(c[i].zones[z]));
+                    }
+                }
+            }
+            same = memcmp(&c[0], &c[1], sizeof(c[0])) == 0;
+        }
+    }
+    free(c);
+    free(raw);
+    return same;
+}
+/* CFGOWN P1: what a measured heater current or a cone offset was measured ON. Two configurations that agree in all of this
+ * are the same kiln (a tuning variant: only gains, guards, timing differ), so the values stay valid. Zone count, relay
+ * count, kiln volume, and per zone the relays, thermocouples, current transformers, thermocouple type and calibration,
+ * zone and relay type and the element power. */
+static bool kiln_hardware_same(const zones_cfg_t *a, const zones_cfg_t *b)
+{
+    if (a->thermo_count != b->thermo_count || a->relay_count != b->relay_count || a->kiln_volume_dl != b->kiln_volume_dl) {
+        return false;
+    }
+    for (uint8_t z = 0; z < a->thermo_count && z < MAX31856_CHANNEL_COUNT; z++) {
+        const zone_cfg_t *x = &a->zones[z];
+        const zone_cfg_t *y = &b->zones[z];
+        if (x->relay_mask != y->relay_mask || x->thermo_mask != y->thermo_mask || x->ct_mask != y->ct_mask ||
+            x->tc_type != y->tc_type || x->zone_type != y->zone_type || x->relay_type != y->relay_type ||
+            x->cal_offset_c != y->cal_offset_c || x->coil_power_w != y->coil_power_w) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool kiln_cfg_store_forget_measurements_if_other_kiln(const void *old_blob, size_t old_len, const void *new_blob,
+                                                      size_t new_len)
+{
+    bool same = false;
+    const char *why = "";
+    zones_cfg_t *c = (zones_cfg_t *)persist_scratch_alloc(2 * sizeof(*c));
+    if (c && old_blob && new_blob) {
+        memset(c, 0, 2 * sizeof(*c));
+        if (zones_config_json_decode_blob(old_blob, old_len, &c[0], &why) == ZONES_DECODE_OK &&
+            zones_config_json_decode_blob(new_blob, new_len, &c[1], &why) == ZONES_DECODE_OK) {
+            same = kiln_hardware_same(&c[0], &c[1]);
+        }
+    }
+    free(c);
+    if (same) {
+        return false;
+    }
+    (void)witness_offsets_clear_all();
+    (void)zone_normals_invalidate_mask(0xFFu); /* no decision uses a stored normal as a ratio (that function's own comment) */
+    /* The element measurement belongs to the kiln it was measured on. The file goes now, not at the feed task's next idle tick: the zone hashes of two kilns
+     * can be equal, so a restart (or a firing that starts at once and is cut) between a posted request and its effect gave the old record to the new kiln.
+     * The swap calls this before it closes its journal, so a power cut before this line is made good by the boot recovery. */
+    (void)element_watch_store_erase_for_reset();
+    return true;
+}
+
+/* A restore changed the live zones. The backup carries the measured currents and cone offsets but not the element measurement, so that one is
+ * forgotten when the restored zones are another kiln, and kept when a kiln gets its own backup back. Any doubt (no memory) forgets. */
+void kiln_cfg_store_forget_element_record_if_zones_changed(const void *zones_before)
+{
+    zones_cfg_t *now = (zones_cfg_t *)persist_scratch_alloc(sizeof(*now));
+    if (now) {
+        zones_config_get_full_copy(now);
+    }
+    if (!now || !kiln_hardware_same((const zones_cfg_t *)zones_before, now)) {
+        (void)element_watch_store_erase_for_reset();
+    }
+    free(now);
+}
+
+static bool kcfg_apply_tail_body(void *arg);
+
 bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_hardware_differs,
                           char *reason_out, size_t reason_cap)
 {
@@ -1810,15 +2203,15 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
             if (!cand) {
                 return set_reason(reason_out, reason_cap, "out of memory");
             }
-            memset(cand, 0, sizeof(*cand));
-            size_t copy_len = s_store.entries[idx].blob_len;
-            if (copy_len > sizeof(*cand)) {
-                copy_len = sizeof(*cand);
-            }
-            memcpy(cand, s_store.entries[idx].blob, copy_len);
+            /* Decode (migrate) the stored blob: it may be an older version whose zones sit at other offsets. An
+             * undecodable blob has no zones to check here; zones_config_import_blob() below refuses it. */
+            const char *decode_why = "";
+            const bool decoded = zones_config_json_decode_blob(s_store.entries[idx].blob,
+                                                               s_store.entries[idx].blob_len, cand,
+                                                               &decode_why) == ZONES_DECODE_OK;
 
             float max_zone_temp_c = 0.0f;
-            for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            for (uint8_t z = 0; decoded && z < MAX31856_CHANNEL_COUNT; z++) {
                 const zone_cfg_t *zc = &cand->zones[z];
                 if (zc->thermo_mask != 0 && zc->max_temp_c > max_zone_temp_c) {
                     max_zone_temp_c = zc->max_temp_c;
@@ -1829,8 +2222,8 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
             if (max_zone_temp_c > 0.0f && live_abs_max_temp_c < max_zone_temp_c) {
                 char msg[256];
                 snprintf(msg, sizeof(msg),
-                         "this controller's live safety-processor ceiling (abs_max_temp_c=%.1f C) is "
-                         "lower than this kiln's highest configured zone max_temp_c (%.1f C) -- the "
+                         "this controller's live safety-processor ceiling (%.1f" UT_ABS ") is "
+                         "lower than this kiln's highest configured zone Max temp (%.1f" UT_ABS ") -- the "
                          "safety ceiling must never be tighter than the kiln it is armed for",
                          live_abs_max_temp_c, max_zone_temp_c);
                 return set_reason(reason_out, reason_cap, msg);
@@ -1850,6 +2243,7 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
      * that writes the incoming config over the OUTGOING kiln's saved slot.
      * kiln_cfg_store_lock() is the same s_swap_lock kiln_cfg_swap.c already
      * serializes this override through. */
+    const bool same_kiln = live_zones_are_slot(&s_store.entries[idx]); /* before the import below makes them equal */
     kiln_cfg_store_lock();
     kiln_cfg_store_set_autosave_target_override(id);
     bool import_ok = zones_config_import_blob(s_store.entries[idx].blob, s_store.entries[idx].blob_len,
@@ -1858,6 +2252,33 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
     kiln_cfg_store_unlock();
     if (!import_ok) {
         return false;
+    }
+    /* FWSLOT-L4: only the tail (witness clear, pico-half drop, active_id, save) runs on the flash worker; kiln_cfg_store_lock()
+     * was released above and is never taken on the worker. */
+    kcfg_apply_tail_ctx_t tail = { id, reason_out, reason_cap, same_kiln };
+    return kcfg_serialize(kcfg_apply_tail_body, &tail, reason_out, reason_cap);
+}
+
+static bool kcfg_apply_tail_body(void *arg)
+{
+    const kcfg_apply_tail_ctx_t *c = (const kcfg_apply_tail_ctx_t *)arg;
+    const int32_t id = c->id;
+    char *reason_out = c->reason_out;
+    const size_t reason_cap = c->reason_cap;
+    /* WP8b M1 / LOW-6: switching to a DIFFERENT kiln config must not inherit learned witness offsets (they were learned on the
+     * outgoing kiln and the stamp can match by coincidence). Re-applying the already-active config clears nothing here (a
+     * changed thermocouple/calibration still clears its zone through the zones-save stamp hook). Deliberately NOT the
+     * tc_suspect latches. If the offsets file is not read yet the clear is held pending and applied by the store's first
+     * read; a failed persist keeps the RAM clear and queues a flush retry inside the store. The apply itself stands. */
+    if (s_store.active_id != id && !c->same_kiln) {
+        (void)witness_offsets_clear_all();
+        /* BACKUP-GAPS F7: the measured heater currents belong to the kiln they were measured on. A different configuration is
+         * a different kiln, so they are forgotten ("not measured") rather than shown as this kiln's. Re-applying the active
+         * configuration keeps them. No decision uses them as a ratio (zone_normals_invalidate_mask()'s own comment). */
+        (void)zone_normals_invalidate_mask(0xFFu);
+        /* AGEFW-1R3 M1: the element measurement too (a different kiln). Save-as, the first named save and re-applying the active
+         * configuration do not come here with a different kiln. */
+        (void)element_watch_store_erase_for_reset();
     }
     /* LOW 7: same choke-point drop kiln_cfg_store_set_active_id_raw() does
      * -- this apply path changes the active slot without going through it. */
@@ -1874,6 +2295,13 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
     return true;
 }
 
+typedef struct {
+    int32_t id;
+    char *reason_out;
+    size_t reason_cap;
+} kcfg_delete_ctx_t;
+static bool kcfg_delete_body(void *arg);
+
 bool kiln_cfg_store_delete(int32_t id, bool ack_no_safety_processor, char *reason_out, size_t reason_cap)
 {
     if (refuse_if_quarantined(reason_out, reason_cap)) {
@@ -1886,7 +2314,17 @@ bool kiln_cfg_store_delete(int32_t id, bool ack_no_safety_processor, char *reaso
     if (ota_http_check_interlocks(ack_no_safety_processor, reason_out, reason_cap) != OTA_INTERLOCK_OK) {
         return false;
     }
+    /* FWSLOT-L4: interlocks answered on the caller; only the mutation runs on the flash worker. */
+    kcfg_delete_ctx_t ctx = { id, reason_out, reason_cap };
+    return kcfg_serialize(kcfg_delete_body, &ctx, reason_out, reason_cap);
+}
 
+static bool kcfg_delete_body(void *arg)
+{
+    const kcfg_delete_ctx_t *c = (const kcfg_delete_ctx_t *)arg;
+    const int32_t id = c->id;
+    char *reason_out = c->reason_out;
+    const size_t reason_cap = c->reason_cap;
     int idx = find_index_by_id(id);
     if (idx < 0) {
         return set_reason(reason_out, reason_cap, "no saved kiln config with that id");
@@ -1931,8 +2369,27 @@ bool kiln_cfg_store_rename(int32_t id, const char *name)
     return kiln_cfg_store_rename_ex(id, name, NULL, 0);
 }
 
+typedef struct {
+    int32_t id;
+    const char *name;
+    char *reason_out;
+    size_t reason_cap;
+} kcfg_rename_ctx_t;
+static bool kcfg_rename_body(void *arg);
+
 bool kiln_cfg_store_rename_ex(int32_t id, const char *name, char *reason_out, size_t reason_cap)
 {
+    kcfg_rename_ctx_t ctx = { id, name, reason_out, reason_cap };
+    return kcfg_serialize(kcfg_rename_body, &ctx, reason_out, reason_cap);
+}
+
+static bool kcfg_rename_body(void *arg)
+{
+    const kcfg_rename_ctx_t *c = (const kcfg_rename_ctx_t *)arg;
+    const int32_t id = c->id;
+    const char *name = c->name;
+    char *reason_out = c->reason_out;
+    const size_t reason_cap = c->reason_cap;
     if (s_quarantined) {
         return false; /* H3 -- no reason_out on this function's signature; kiln_cfg_http.c's rename
                        * handler should call kiln_cfg_store_is_quarantined() itself for a specific message,
@@ -2344,6 +2801,8 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
                                          uint32_t *pkg_hash_out, char *reason_out, size_t reason_cap,
                                          bool allow_unset_ceiling)
 {
+    /* allow_unset_ceiling doubles as "backup restore": that path (and only that path) also accepts an
+     * OT-01-legacy zone thermo_mask (0 or several channels) via zones_config_json_validate_restore(). */
     char name[KILN_CFG_NAME_MAX_LEN + 1];
     uint16_t pkg_schema = 0;
     uint16_t esp_blob_len = 0;
@@ -2379,10 +2838,27 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
         IMPORT_REFUSE("package's ESP configuration section is larger than this firmware's own "
                       "configuration -- likely from an incompatible build");
     }
-    memset(&s->cand, 0, sizeof(s->cand));
-    memcpy(&s->cand, s->esp_blob, esp_blob_len);
+    /* The package's ESP half may be ANY readable zones version (packages exported before an update): decode
+     * (migrate) it into the current struct -- never memcpy raw old bytes over it, whose fields sit at other
+     * offsets. src_version is the version the package's own firmware wrote; it picks the legacy hash form below. */
+    const uint8_t src_version = (esp_blob_len > 0) ? s->esp_blob[0] : 0;
+    {
+        const char *decode_why = "";
+        const zones_decode_result_t dr = zones_config_json_decode_blob(s->esp_blob, esp_blob_len, &s->cand, &decode_why);
+        if (dr != ZONES_DECODE_OK) {
+            char msg[200];
+            snprintf(msg, sizeof(msg), "package's kiln configuration could not be read: %s",
+                     decode_why ? decode_why : "unspecified");
+            IMPORT_REFUSE(msg);
+        }
+    }
     const char *val_err = NULL;
-    if (!zones_config_json_validate(&s->cand, &val_err)) {
+    /* OT-01: at least one zone is required. A zero-zone package is refused with KILN_CFG_REASON_NO_ZONES only AFTER the
+     * hash and Pico-half checks below, so a corrupt package is reported as corrupt, not as a skippable one; on that
+     * refusal the identity outputs are still filled so a restore can tell which board slot it names. */
+    const bool no_zones = (s->cand.thermo_count == 0);
+    if (!no_zones && !(allow_unset_ceiling ? zones_config_json_validate_restore(&s->cand, &val_err)
+                              : zones_config_json_validate(&s->cand, &val_err))) {
         char msg[160];
         snprintf(msg, sizeof(msg), "package's kiln configuration is not valid: %s",
                  val_err ? val_err : "unspecified");
@@ -2424,17 +2900,26 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
     if (!kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)canonical_len, &s->pico, &recomputed)) {
         IMPORT_REFUSE("internal error: hash computation failed");
     }
-    if (recomputed != declared_hash && s->cand.version < 27) {
+    if (recomputed != declared_hash && src_version < 30) {
         /* BW-06 follow-up: a package exported before zones v27 hashed the canonical form without
-         * tc_sheath_tau_s. Verify against that form, then re-hash in the current form. */
+         * tc_sheath_tau_s, before v28 without model_source, before v29 (C3) without the loss model, and before v30 without kiln_volume_dl. Verify
+         * against the form of the version that wrote it, then re-hash in the current form. The candidate is the
+         * DECODED (migrated) config, so import, store, boot rehash and export all hash the same bytes. */
         size_t legacy_len = 0;
         uint32_t legacy = 0;
-        if (zones_config_export_canonical_pre_v27(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len) &&
-            kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)legacy_len, &s->pico, &legacy) &&
-            legacy == declared_hash) {
-            for (size_t zi = 0; zi < sizeof(s->cand.zones) / sizeof(s->cand.zones[0]); zi++) {
-                s->cand.zones[zi].tc_sheath_tau_s = 0; /* v26 padding bytes, not a setting */
+        bool matched = false;
+        /* Forms older firmware hashed this config in, picked by the version that WROTE the package (src_version, byte 0
+         * of the raw blob), built from the decoded candidate: v29 = current minus kiln_volume_dl; v28 = current minus the loss model; v27 also minus
+         * model_source; v26 and older also minus tc_sheath_tau_s; and for v26 the pre-C1 form with raw tau padding. */
+        for (unsigned form = 0; form < 2 && !matched; form++) {
+            if (zones_config_export_canonical_older_firmware(&s->cand, s->esp_blob, esp_blob_len, form, s->canonical,
+                                                             sizeof(s->canonical), &legacy_len) &&
+                kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)legacy_len, &s->pico, &legacy) &&
+                legacy == declared_hash) {
+                matched = true;
             }
+        }
+        if (matched) {
             if (!zones_config_export_canonical(&s->cand, s->canonical, sizeof(s->canonical), &canonical_len) ||
                 !kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)canonical_len, &s->pico,
                                            &recomputed)) {
@@ -2527,7 +3012,7 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
      * controller) is accepted -- only what this hardware cannot run at all
      * is refused. */
     const bool topo_override_here = topology_override_applies_here();
-    uint8_t live_relay_count = topo_override_here ? s_topology_override_relay : zones_config_get_relay_count();
+    uint8_t live_relay_count = KILN_IO_RELAY_COUNT; /* any relay for any zone (owner 2026-11-29) */
     uint8_t live_thermo_count = topo_override_here ? s_topology_override_thermo : zones_config_get_thermo_count();
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         const zone_cfg_t *zc = &s->cand.zones[z];
@@ -2541,17 +3026,15 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
                 IMPORT_REFUSE(msg);
             }
         }
-        if (zc->thermo_mask != 0 && live_thermo_count > 0) {
-            for (uint8_t bit = 0; bit < 8; bit++) {
-                if ((zc->thermo_mask & (1u << bit)) && (uint8_t)(bit + 1) > live_thermo_count) {
-                    char msg[160];
-                    snprintf(msg, sizeof(msg),
-                             "package configures zone %u on thermocouple channel %u; this controller "
-                             "has only %u channel(s) -- refused, not truncated",
-                             (unsigned)z + 1, (unsigned)bit + 1, (unsigned)live_thermo_count);
-                    IMPORT_REFUSE(msg);
-                }
-            }
+        if (zc->thermo_mask != 0 && live_thermo_count > 0 && !zones_thermo_mask_valid(zc->thermo_mask, live_thermo_count)) {
+            /* Redundant after zones_config_json_validate*() above (same loose rule, which already refuses
+             * stray high bits and J7 mixed with channels); kept as a defensive second check. */
+            char msg[160];
+            snprintf(msg, sizeof(msg),
+                     "package configures zone %u on a thermocouple this controller does not have "
+                     "(mask 0x%02X) -- refused, not truncated",
+                     (unsigned)z + 1, (unsigned)zc->thermo_mask);
+            IMPORT_REFUSE(msg);
         }
     }
 
@@ -2606,7 +3089,7 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
         }
         if (max_zone_temp_c > 0.0f) {
             if (!have_abs_max && !allow_unset_ceiling) {
-                IMPORT_REFUSE("package's safety-processor section has no abs_max_temp_c ceiling set, "
+                IMPORT_REFUSE("package's safety-processor section has no ceiling temperature set, "
                               "so it cannot be checked against the package's own configured zone "
                               "temperatures -- refused rather than assumed safe");
             }
@@ -2623,8 +3106,8 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
                  * buffers). */
                 char msg[256];
                 snprintf(msg, sizeof(msg),
-                         "package's safety-processor ceiling (abs_max_temp_c=%.1f C) is lower than its "
-                         "own highest configured zone max_temp_c (%.1f C) -- the safety ceiling must "
+                         "package's safety-processor ceiling (%.1f" UT_ABS ") is lower than its "
+                         "own highest configured zone Max temp (%.1f" UT_ABS ") -- the safety ceiling must "
                          "never be tighter than the kiln it packages with",
                          pico_abs_max_temp_c, max_zone_temp_c);
                 IMPORT_REFUSE(msg);
@@ -2637,8 +3120,8 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
              * too. */
             char msg[256];
             snprintf(msg, sizeof(msg),
-                     "package's safety-processor ceiling (abs_max_temp_c=%.1f C) exceeds this "
-                     "firmware's absolute sanity ceiling (%.1f C)",
+                     "package's safety-processor ceiling (%.1f" UT_ABS ") exceeds this "
+                     "firmware's absolute sanity ceiling (%.1f" UT_ABS ")",
                      pico_abs_max_temp_c, (float)ZONE_MAX_TEMP_C_MAX);
             IMPORT_REFUSE(msg);
         }
@@ -2655,6 +3138,10 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
     *pkg_schema_out = pkg_schema;
     *esp_blob_len_out = esp_blob_len;
     *pkg_hash_out = recomputed;
+    if (no_zones) {
+        set_reason(reason_out, reason_cap, KILN_CFG_REASON_NO_ZONES);
+        goto done; /* result stays false; identity outputs above are valid */
+    }
     result = true;
 
 done:
@@ -2679,6 +3166,17 @@ bool kiln_cfg_store_validate_package_json(const char *json, char *name_out, size
                                           uint16_t *out_pkg_schema, uint32_t *out_pkg_hash, char *reason_out,
                                           size_t reason_cap)
 {
+    return kiln_cfg_store_validate_package_json_ex(json, name_out, name_cap, out_pkg_schema, out_pkg_hash, NULL,
+                                                   reason_out, reason_cap);
+}
+
+bool kiln_cfg_store_validate_package_json_ex(const char *json, char *name_out, size_t name_cap,
+                                             uint16_t *out_pkg_schema, uint32_t *out_pkg_hash,
+                                             uint8_t *legacy_zone_mask_out, char *reason_out, size_t reason_cap)
+{
+    if (legacy_zone_mask_out) {
+        *legacy_zone_mask_out = 0;
+    }
     if (!name_out || name_cap == 0 || !out_pkg_schema || !out_pkg_hash) {
         return set_reason(reason_out, reason_cap, "internal error: NULL output buffer");
     }
@@ -2690,8 +3188,61 @@ bool kiln_cfg_store_validate_package_json(const char *json, char *name_out, size
     bool ok = validate_package_json_common(json, s, name_out, name_cap, out_pkg_schema, &esp_blob_len,
                                            out_pkg_hash, reason_out, reason_cap,
                                            /*allow_unset_ceiling=*/true); /* backup restore dry-run only */
+    if (ok && legacy_zone_mask_out) {
+        /* OT-01: bit z set when zone z carries a mask that is not exactly one thermocouple (restore-tolerated). */
+        for (uint8_t z = 0; z < s->cand.thermo_count && z < MAX31856_CHANNEL_COUNT && z < 8; z++) {
+            if (!zones_thermo_mask_valid_single_for_type(s->cand.zones[z].zone_type == (uint8_t)ZONE_TYPE_ON_OFF,
+                                                         s->cand.zones[z].thermo_mask)) {
+                *legacy_zone_mask_out = (uint8_t)(*legacy_zone_mask_out | (1u << z));
+            }
+        }
+    }
     free(s);
     return ok;
+}
+
+/* BACKUP-GAPS F8. Hash over the canonical form with every zone's tuning_seq zeroed (the counter an autosave bumps), so two
+ * configurations that differ only in that counter compare equal. */
+static bool hash_ignoring_tuning_seq(uint16_t pkg_schema, zones_cfg_t *cfg, uint8_t *canonical, const kiln_pkg_safety_t *pico,
+                                     uint32_t *out)
+{
+    size_t len = 0;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        cfg->zones[z].tuning_seq = 0;
+    }
+    return zones_config_export_canonical(cfg, canonical, ZONES_CONFIG_BLOB_MAX_SIZE, &len) &&
+           kiln_package_compute_hash(pkg_schema, canonical, (uint16_t)len, pico, out);
+}
+
+bool kiln_cfg_store_package_same_content_as_slot(const char *package_json, int32_t id)
+{
+    int idx = find_index_by_id(id);
+    if (idx < 0 || !s_store.entries[idx].pico_populated) {
+        return false;
+    }
+    kiln_cfg_import_scratch_t *s = (kiln_cfg_import_scratch_t *)persist_scratch_alloc(sizeof(*s));
+    zones_cfg_t *slot_cfg = persist_scratch_alloc(sizeof(*slot_cfg));
+    bool same = false;
+    if (s != NULL && slot_cfg != NULL) {
+        char name[KILN_CFG_NAME_MAX_LEN + 1];
+        uint16_t file_schema = 0, blob_len = 0;
+        uint32_t file_hash = 0;
+        char reason[64];
+        const char *why = "";
+        const kiln_cfg_entry_t *e = &s_store.entries[idx];
+        uint32_t file_h = 0, slot_h = 0;
+        if (validate_package_json_common(package_json, s, name, sizeof(name), &file_schema, &blob_len, &file_hash, reason,
+                                         sizeof(reason), true) &&
+            file_schema == e->pkg_schema &&
+            zones_config_json_decode_blob(e->blob, e->blob_len, slot_cfg, &why) == ZONES_DECODE_OK &&
+            hash_ignoring_tuning_seq(file_schema, &s->cand, s->canonical, &s->pico, &file_h) &&
+            hash_ignoring_tuning_seq(e->pkg_schema, slot_cfg, s->canonical, &e->pico, &slot_h)) {
+            same = (file_h == slot_h);
+        }
+    }
+    free(s);
+    free(slot_cfg);
+    return same;
 }
 
 bool kiln_cfg_store_import_package_json(const char *json, int32_t *out_id, char *reason_out,
@@ -2868,16 +3419,15 @@ static int32_t autosave_active_target(void *dispatcher_task)
  * kiln_cfg_store_autosave_from_live()'s own comment. Cleared the next time
  * either that function or kiln_cfg_store_recapture_pico_half_confirmed()
  * successfully performs the deferred recapture. Exposed read-only via
- * kiln_cfg_store_pico_half_recapture_pending() for a non-PSRAM-stacked,
- * NVS-capable caller to poll and retry -- wired up to ui_page_home_refresh.c's
- * LVGL tick (2026-09-15 review HIGH 1 fix); this module itself still has no
- * polling task of its own.
+ * kiln_cfg_store_pico_half_recapture_pending(). 2026-12-18: the ONE servicer is safety_link_poll.c's
+ * safety_poll_service_pico_half_recapture() on safety_poll_task, which posts safety_poll_pico_half_recapture_job to the flash
+ * worker. That job runs the KCFG-STALE selective refresh (kiln_cfg_store_service_pico_half_refresh()) while one is owed, and
+ * otherwise the divergence-gated whole-table autosave. The old httpd recapture_pico_half_confirmed() path and the LVGL poller
+ * no longer exist; this module still has no polling task of its own.
  *
  * 2026-09-15 review (review_divergence_fixes_b2e7017f_2026-09-15.md,
- * LOW 7/8): now three tasks can touch this pair (the flash worker via
- * kiln_cfg_store_autosave_from_live(), the httpd task via kiln_cfg_store_
- * recapture_pico_half_confirmed(), and the LVGL task via the new poller
- * above) -- s_pico_half_dirty_lock (a lazily-created mutex, same convention
+ * LOW 7/8): the tasks that can touch this pair are the flash worker (autosave, and the posted refresh job) and the
+ * safety_poll_task reader above -- s_pico_half_dirty_lock (a lazily-created mutex, same convention
  * as s_swap_lock just below) serializes every read/write of both fields so
  * no update can be lost. s_pico_half_dirty_slot records WHICH slot the
  * pending recapture belongs to ("reset one side of a pair" -- CLAUDE.md):
@@ -2952,6 +3502,10 @@ static bool pico_half_dirty_get(int32_t *out_slot)
 static void pico_half_dirty_drop_if_owned_by(int32_t slot)
 {
     pico_half_dirty_lock_take();
+    if (s_rf_n != 0 && s_rf_slot == slot) {
+        s_rf_n = 0; /* a slot switch drops the refresh owed to the old slot */
+        s_rf_fail_n = 0;
+    }
     if (s_pico_half_dirty && s_pico_half_dirty_slot == slot) {
         s_pico_half_dirty = false;
         s_pico_half_dirty_slot = KILN_CFG_NO_ACTIVE_ID;
@@ -2976,6 +3530,12 @@ void kiln_cfg_store_set_autosave_target_override(int32_t id_or_none_sentinel)
  * doesn't need it) reads as "no swap pending", matching every other
  * off-by-default seam in this file. */
 static bool (*s_swap_pending_fn)(void) = NULL;
+static bool (*s_restore_in_flight_fn)(void) = NULL;
+
+void kiln_cfg_store_set_restore_in_flight_source(bool (*fn)(void))
+{
+    s_restore_in_flight_fn = fn;
+}
 
 void kiln_cfg_store_set_swap_pending_source(bool (*fn)(void))
 {
@@ -3152,8 +3712,302 @@ bool kiln_cfg_store_pico_half_recapture_pending(void)
     return pico_half_dirty_get(NULL);
 }
 
-bool kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,
-                                                                 size_t reason_cap)
+/* Params the Pico derives as a side effect of committing `id` (SaftyFW link_task.c COMMIT_CONFIG finalize
+ * chain, config_params.c finalize_zone_ct_channel / finalize_i_normal_a_invalidation / finalize_i_present_a):
+ *   ct_topology (0x031F) and zone_ct_channel (0x0320-2) -> ct_topology, i_normal_a[0..2], i_present_a
+ *   i_normal_a[0..2] (0x031A-C)                         -> i_present_a (0x0301)
+ *   ct_channel_map (0x0106-8)                           -> nothing derived. */
+static size_t refresh_dependents(uint16_t id, uint16_t out[KCFG_DEP_COUNT])
+{
+    size_t n = 0;
+    if (id == 0x031Fu || (id >= 0x0320u && id <= 0x0322u)) {
+        for (size_t k = 0; k < KCFG_DEP_COUNT; k++) {
+            out[n++] = s_dep_ids[k];
+        }
+    } else if (id >= 0x031Au && id <= 0x031Cu) {
+        out[n++] = 0x0301u;
+    }
+    return n;
+}
+
+static uint8_t refresh_cap(void)
+{
+    return (s_rf_cap_override != 0 && s_rf_cap_override < KCFG_REFRESH_MAX_IDS) ? s_rf_cap_override
+                                                                               : (uint8_t)KCFG_REFRESH_MAX_IDS;
+}
+
+void kiln_cfg_store_test_set_refresh_cap(uint8_t cap)
+{
+    s_rf_cap_override = cap;
+}
+
+/* The snapshot is only a valid "before" if the cache it read was the Pico's PRE-commit state. A cache refetch that
+ * lands between the snapshot and the commit send would already hold values the Pico had before our commit but
+ * not before the snapshot -- the snapshot would then be stale and an unchanged dependent could look changed.
+ * The boundary: the cache generation must be identical when the snapshot is taken (before AND after reading the
+ * values) and at the instant just before COMMIT_CONFIG is sent (kiln_cfg_store_refresh_note_commit_send()). Any
+ * move means a refetch landed in between, and no dependent is recorded for this commit (the committed ids still
+ * are; a skipped dependent merely leaves its standing warning for the operator). Refetches after the send,
+ * including the confirm's own, are expected and allowed. */
+void kiln_cfg_store_refresh_snapshot_dependents(void)
+{
+    kiln_pkg_pico_source_t src = kiln_pkg_pico_source_default();
+    uint8_t fl[KCFG_DEP_COUNT];
+    uint32_t bt[KCFG_DEP_COUNT];
+    const uint32_t gen0 = safety_cfg_store_cache_generation();
+    bool ok = true;
+    for (size_t k = 0; k < KCFG_DEP_COUNT; k++) {
+        if (!kiln_package_live_param_bits(&src, s_dep_ids[k], &fl[k], &bt[k])) {
+            ok = false;
+        }
+    }
+    ok = ok && safety_cfg_store_cache_generation() == gen0;
+    pico_half_dirty_lock_take();
+    s_dep_pre_valid = ok;
+    s_dep_snap_gen = gen0;
+    if (ok) {
+        memcpy(s_dep_pre_flags, fl, sizeof fl);
+        memcpy(s_dep_pre_bits, bt, sizeof bt);
+    }
+    pico_half_dirty_lock_give();
+}
+
+void kiln_cfg_store_refresh_note_commit_send(void)
+{
+    const uint32_t gen = safety_cfg_store_cache_generation();
+    bool dropped = false;
+    pico_half_dirty_lock_take();
+    if (s_dep_pre_valid && gen != s_dep_snap_gen) {
+        s_dep_pre_valid = false;
+        dropped = true;
+    }
+    pico_half_dirty_lock_give();
+    if (dropped) {
+        ESP_LOGW(TAG, "kiln_cfg_store: a cache refetch landed between the dependents snapshot and the commit send; "
+                      "no derived param will be refreshed for this commit");
+    }
+}
+
+/* KCFG-STALE: see kiln_cfg_store.h. Records only (a few table writes under the leaf lock; the live value of
+ * each id is read from safety_cfg_store BEFORE taking it, so no lock is held across that producer). Safe from
+ * any task; ~70 B of stack (the table lives in bss), because the httpd worker's honest free is only ~1.8 KB.
+ * `dep_idx` >= 0 marks a Pico-derived dependent: recorded only if its value changed since the pre-commit
+ * snapshot (an unchanged dependent may already diverge for another reason and is not ours to absorb). */
+static void refresh_record_one(uint16_t id, const kiln_pkg_pico_source_t *src, int32_t active, int dep_idx)
+{
+    if (id == 0x0104u) {
+        return; /* abs_max_temp_c is the safety ceiling: never refreshed from a record, only by an operator save */
+    }
+    uint8_t flags = 0;
+    uint32_t bits = 0;
+    if (!kiln_package_live_param_bits(src, id, &flags, &bits)) {
+        return; /* not in this build's table: nothing to refresh */
+    }
+    bool overflow = false;
+    pico_half_dirty_lock_take();
+    if (dep_idx >= 0 && (!s_dep_pre_valid || (s_dep_pre_flags[dep_idx] == flags && s_dep_pre_bits[dep_idx] == bits))) {
+        pico_half_dirty_lock_give();
+        return;
+    }
+    if (s_rf_n != 0 && s_rf_slot != active) {
+        s_rf_n = 0; /* owed to a previous slot: drop, never re-target */
+        s_rf_overflow = false;
+    }
+    if (s_rf_n == 0) {
+        s_rf_fail_n = 0; /* a new batch starts with a clean failure count */
+    }
+    s_rf_slot = active;
+    if (!s_rf_overflow) {
+        uint8_t i = 0;
+        for (; i < s_rf_n && s_rf_ids[i] != id; i++) {
+        }
+        if (i == s_rf_n) {
+            if (s_rf_n >= refresh_cap()) {
+                overflow = true;
+                s_rf_overflow = true; /* latched: the service drops the whole batch, nothing refills it */
+            } else {
+                s_rf_n++;
+                s_rf_ids[i] = id;
+            }
+        }
+        if (!overflow) {
+            s_rf_flags[i] = flags;
+            s_rf_bits[i] = bits;
+        }
+    }
+    s_rf_seq++;
+    pico_half_dirty_lock_give();
+    if (overflow) {
+        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh batch dropped (more distinct ids than the table holds); the "
+                      "standing warning stays until the operator saves over the slot");
+    }
+}
+
+void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n)
+{
+    int32_t active = kiln_cfg_store_get_active_id();
+    if (active == KILN_CFG_NO_ACTIVE_ID || !ids) {
+        return;
+    }
+    kiln_pkg_pico_source_t src = kiln_pkg_pico_source_default();
+    for (size_t k = 0; k < n; k++) {
+        refresh_record_one(ids[k], &src, active, -1);
+    }
+    for (size_t k = 0; k < n; k++) {
+        uint16_t dep[KCFG_DEP_COUNT];
+        size_t nd = refresh_dependents(ids[k], dep);
+        for (size_t d = 0; d < nd; d++) {
+            bool committed = false;
+            for (size_t m = 0; m < n && !committed; m++) {
+                committed = ids[m] == dep[d];
+            }
+            int di = -1;
+            for (size_t m = 0; m < KCFG_DEP_COUNT; m++) {
+                if (s_dep_ids[m] == dep[d]) {
+                    di = (int)m;
+                }
+            }
+            if (!committed && di >= 0) {
+                refresh_record_one(dep[d], &src, active, di);
+            }
+        }
+    }
+}
+
+bool kiln_cfg_store_pico_half_refresh_owed(void)
+{
+    pico_half_dirty_lock_take();
+    bool owed = s_rf_n != 0;
+    pico_half_dirty_lock_give();
+    return owed;
+}
+
+bool kiln_cfg_store_pico_half_refresh_due_now(void)
+{
+    pico_half_dirty_lock_take();
+    bool due = s_rf_n != 0 && s_rf_fail_n == 0;
+    pico_half_dirty_lock_give();
+    return due;
+}
+
+bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_cap)
+{
+    if (reason_out && reason_cap > 0) {
+        reason_out[0] = '\0';
+    }
+    if (autosave_blocked_by_swap_pending() || (s_restore_in_flight_fn && s_restore_in_flight_fn())) {
+        return true; /* stays pending: a swap or a backup restore is mid-flight */
+    }
+    int32_t active = kiln_cfg_store_get_active_id();
+    pico_half_dirty_lock_take();
+    if (s_rf_n == 0 && !s_rf_overflow) {
+        s_rf_fail_n = 0;
+        pico_half_dirty_lock_give();
+        return true;
+    }
+    if (s_quarantined) {
+        /* FWSLOT-L3: a quarantined store refuses every save for good; the refresh could never land and would block the
+         * deferred whole-table recapture forever. Drop it and let the normal path run. */
+        s_rf_n = 0;
+        s_rf_overflow = false;
+        s_rf_fail_n = 0;
+        pico_half_dirty_lock_give();
+        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped, the kiln config store is quarantined");
+        return true;
+    }
+    if (s_rf_overflow) {
+        s_rf_n = 0;
+        s_rf_overflow = false;
+        pico_half_dirty_lock_give();
+        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh batch dropped (overflow)");
+        return true;
+    }
+    if (s_rf_slot != active) {
+        s_rf_n = 0; /* LOW: recorded slot is no longer the active one -- refuse */
+        pico_half_dirty_lock_give();
+        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped, the active slot changed since it was recorded");
+        return true;
+    }
+    uint8_t n = s_rf_n;
+    uint32_t seq0 = s_rf_seq;
+    memcpy(s_merge_ids_job, s_rf_ids, sizeof(uint16_t) * n);
+    memcpy(s_merge_bits_job, s_rf_bits, sizeof(uint32_t) * n);
+    memcpy(s_merge_flags_job, s_rf_flags, n);
+    pico_half_dirty_lock_give();
+
+    /* A live value that no longer equals what the confirmed commit read back means something else changed
+     * it since: not ours to absorb. Drop the refresh and leave the warning to the operator. */
+    kiln_pkg_pico_source_t src = kiln_pkg_pico_source_default();
+    for (uint8_t i = 0; i < n; i++) {
+        uint8_t fl = 0;
+        uint32_t bt = 0;
+        if (!kiln_package_live_param_bits(&src, s_merge_ids_job[i], &fl, &bt) || fl != s_merge_flags_job[i] ||
+            bt != s_merge_bits_job[i]) {
+            pico_half_dirty_lock_take();
+            if (s_rf_seq == seq0) {
+                s_rf_n = 0;
+            }
+            pico_half_dirty_lock_give();
+            ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped, param 0x%04X changed since the commit",
+                     (unsigned)s_merge_ids_job[i]);
+            return true;
+        }
+    }
+    char name[KILN_CFG_NAME_MAX_LEN + 1];
+    if (!kiln_cfg_store_get_name(active, name, sizeof(name))) {
+        pico_half_dirty_lock_take();
+        if (s_rf_seq == seq0) {
+            s_rf_n = 0;
+        }
+        pico_half_dirty_lock_give();
+        ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped, the active slot has no readable name");
+        return true;
+    }
+    const kcfg_merge_t merge = { s_merge_ids_job, s_merge_flags_job, s_merge_bits_job, n };
+    bool ok = kiln_cfg_store_save_current_merge(name, active, NULL, /*recapture_pico_half=*/false, &merge, reason_out,
+                                                 reason_cap);
+    if (!ok) {
+        static int64_t s_last_warn_us = 0;
+        int64_t now_us = (int64_t)hal_time_now_us();
+        if (now_us - s_last_warn_us >= 60000000LL) {
+            ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh save failed: %s", reason_out ? reason_out : "");
+            s_last_warn_us = now_us;
+        }
+        /* FWSLOT-L3: a refresh that can never save must not block the deferred recapture forever. */
+        pico_half_dirty_lock_take();
+        s_rf_fail_n++;
+        const bool give_up = s_rf_fail_n >= KCFG_REFRESH_MAX_SAVE_FAILURES;
+        if (give_up) {
+            if (s_rf_seq == seq0) {
+                s_rf_n = 0;
+            }
+            s_rf_fail_n = 0;
+        }
+        pico_half_dirty_lock_give();
+        if (give_up) {
+            ESP_LOGW(TAG, "kiln_cfg_store: Pico-half refresh dropped after %d consecutive save failures (%s); the "
+                          "deferred recapture path takes over",
+                     KCFG_REFRESH_MAX_SAVE_FAILURES, reason_out ? reason_out : "");
+            return true;
+        }
+        return false;
+    }
+    pico_half_dirty_lock_take();
+    s_rf_fail_n = 0;
+    if (s_rf_seq == seq0) {
+        s_rf_n = 0; /* compare-and-clear: a commit recorded while we saved keeps its own ids pending */
+    }
+    pico_half_dirty_lock_give();
+    return true;
+}
+
+#ifdef KILNCTL_KCFG_TEST_ONLY_RECAPTURE
+/* TEST SEAM ONLY (host tests define KILNCTL_KCFG_TEST_ONLY_RECAPTURE): a whole-table, divergence-gate-bypassing
+ * recapture that tests use to seed a slot. It has no production caller and is compiled out of the firmware: the
+ * only sanctioned refresh of a slot's Pico half after an ESP-side commit is the SELECTIVE one
+ * (kiln_cfg_store_refresh_active_pico_half), because a whole-table recapture launders unrelated divergences. */
+bool kiln_cfg_store_test_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,
+                                                                      size_t reason_cap)
 {
     /* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md,
      * MEDIUM 3 / HIGH3 race): callers of this function have JUST performed
@@ -3192,6 +4046,8 @@ bool kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(void *dispatche
     return ok;
 }
 
+#endif /* KILNCTL_KCFG_TEST_ONLY_RECAPTURE (the _for_dispatcher seam above) */
+
 /* Plain entry points: no dispatcher identity, so the autosave-target
  * override is never honored (kiln_cfg_store.h explains why that default is
  * the safe one). Every caller that is NOT an in-flight import's own
@@ -3202,10 +4058,12 @@ bool kiln_cfg_store_autosave_from_live(char *reason_out, size_t reason_cap)
     return kiln_cfg_store_autosave_from_live_for_dispatcher(NULL, reason_out, reason_cap);
 }
 
-bool kiln_cfg_store_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap)
+#ifdef KILNCTL_KCFG_TEST_ONLY_RECAPTURE
+bool kiln_cfg_store_test_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap)
 {
-    return kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(NULL, reason_out, reason_cap);
+    return kiln_cfg_store_test_recapture_pico_half_confirmed_for_dispatcher(NULL, reason_out, reason_cap);
 }
+#endif
 
 uint32_t kiln_cfg_store_generation(void)
 {
@@ -3246,11 +4104,45 @@ size_t kiln_cfg_store_capture_expected_pico_fields(safety_ceiling_expected_param
     if (!kiln_cfg_store_get_full_package(active, NULL, 0, NULL, &pico, NULL, 0)) {
         return 0;
     }
+    /* FWSLOT-L1: while a selective refresh is owed for THIS slot, its pending ids are in flight (the Pico already holds the
+     * operator's value; the slot catches up asynchronously on the poll task). Comparing them now would raise a false
+     * divergence warning for the few seconds until the refresh lands. They are skipped on the expected side (and so on the
+     * live side too: the comparator walks this list). If the refresh is later dropped the ids leave the table, the next
+     * evaluation includes them again and the real divergence warning returns. */
+    uint16_t pending_ids[KCFG_REFRESH_MAX_IDS];
+    uint32_t pending_bits[KCFG_REFRESH_MAX_IDS];
+    uint8_t pending_flags[KCFG_REFRESH_MAX_IDS];
+    uint8_t pending_n = 0;
+    pico_half_dirty_lock_take();
+    if (s_rf_n != 0 && !s_rf_overflow && s_rf_slot == active) {
+        pending_n = s_rf_n;
+        memcpy(pending_ids, s_rf_ids, sizeof(uint16_t) * pending_n);
+        memcpy(pending_bits, s_rf_bits, sizeof(uint32_t) * pending_n);
+        memcpy(pending_flags, s_rf_flags, pending_n);
+    }
+    pico_half_dirty_lock_give();
     size_t n = 0;
     for (uint16_t i = 0; i < pico.count && n < cap; i++) {
         const kiln_pkg_pico_param_t *p = &pico.entries[i];
         if (!(p->flags & KILN_PKG_PARAM_FLAG_SET)) {
             continue; /* never fabricate a value for a param this slot never captured */
+        }
+        /* In flight: expect the RECORDED (confirmed-commit) value, not the slot's stale one. A live value equal to it gives no
+         * warning; any other change to the id (a non-intent write inside the window) diverges at once. */
+        uint32_t value_bits = p->value_bits;
+        bool skip_unset = false;
+        for (uint8_t q = 0; q < pending_n; q++) {
+            if (pending_ids[q] == p->param_id) {
+                if (!(pending_flags[q] & KILN_PKG_PARAM_FLAG_SET)) {
+                    skip_unset = true;
+                } else {
+                    value_bits = pending_bits[q];
+                }
+                break;
+            }
+        }
+        if (skip_unset) {
+            continue;
         }
         if (p->param_id == SAFETY_PARAM_ID_ABS_MAX_TEMP_C) {
             continue; /* stays the existing dedicated field in safety_ceiling_sync.c, never duplicated */
@@ -3279,14 +4171,14 @@ size_t kiln_cfg_store_capture_expected_pico_fields(safety_ceiling_expected_param
         switch (p->type) {
         case KILNLINK_PARAM_TYPE_BOOL:
         case KILNLINK_PARAM_TYPE_U8:
-            value = (float)(uint8_t)(p->value_bits & 0xFFu);
+            value = (float)(uint8_t)(value_bits & 0xFFu);
             break;
         case KILNLINK_PARAM_TYPE_U16:
-            value = (float)(uint16_t)(p->value_bits & 0xFFFFu);
+            value = (float)(uint16_t)(value_bits & 0xFFFFu);
             break;
         case KILNLINK_PARAM_TYPE_F32:
         default: {
-            uint32_t bits = p->value_bits;
+            uint32_t bits = value_bits;
             memcpy(&value, &bits, sizeof(value));
             break;
         }

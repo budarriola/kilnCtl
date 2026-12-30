@@ -1,0 +1,10 @@
+key,plant,cone,zone,t,dur,frac,br,seed,state,detail,tripzone,trip_s,end_h,climbs_trip_zone,max_climb_trip_zone,max_climb_any
+ok3_10_____nom_0,ok3,10,,,,,nom,0,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,62742,17.428,1.79 -0.41 -1.20 -1.24,1.79,1.79
+ok3_10_____nom_1,ok3,10,,,,,nom,1,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,63007,17.502,1.66 -0.74 -1.31 -1.10,1.66,1.71
+ok3_10_____nom_2,ok3,10,,,,,nom,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,62975,17.493,1.81 0.27 -1.29 -1.13,1.81,1.93
+ok3_10_____low_0,ok3,10,,,,,low,0,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,61080,16.967,1.70 -0.61 -1.14 -0.94,1.70,1.72
+ok3_10_____low_1,ok3,10,,,,,low,1,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,61667,17.130,1.12 -1.03 -0.94 -1.03,1.12,1.18
+ok3_10_____low_2,ok3,10,,,,,low,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,61725,17.146,1.17 -0.98 -1.04 -0.92,1.17,1.23
+ok3_10_____high_0,ok3,10,,,,,high,0,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,64188,17.830,1.92 1.07 -1.30 -1.40,1.92,1.94
+ok3_10_____high_1,ok3,10,,,,,high,1,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,64222,17.839,1.52 0.12 -1.42 -1.55,1.52,1.64
+ok3_10_____high_2,ok3,10,,,,,high,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",2,64189,17.830,1.71 1.22 -1.23 -1.46,1.71,1.81

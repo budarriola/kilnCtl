@@ -152,6 +152,7 @@
      skipped (SETUP_WIZARD.md section 6). Same visual weight as the
      safety-commissioning page's writewindow banners. ---- */
   .gate { border-radius: var(--ui-radius); padding: 0.8em 1em; margin: 0.8em 0; font-weight: bold; }
+  .gate.gate-runtime { background: var(--warn); color: #fff; font-weight: normal; }
   .gate.gate-incomplete { background: var(--warn); color: #fff; font-weight: normal; }
   .gate.gate-complete { background: var(--ok); color: #fff; }
   .gate ul { margin: 0.4em 0 0; padding-left: 1.3em; font-weight: normal; }
@@ -182,7 +183,7 @@
   .wok { color: var(--ok); font-weight: bold; margin: 0.4em 0; }
   .crashbanner { background: var(--bad); color: #fff; border-radius: var(--ui-radius);
     padding: 0.7em 1em; margin: 0.6em 0; font-weight: bold; }
-  /* ---- Step 9's heat-required warning reuses .crashbanner's exact visual
+  /* ---- The Verify CT mapping section's (step 8) heat-required warning reuses .crashbanner's exact visual
      weight (same --bad token) -- no new colour, just a semantic alias for
      the one other class of banner this wizard needs: "this is about to
      apply heat", not "something already went wrong". ---- */
@@ -266,7 +267,7 @@ from the board (<code>GET /api/readiness</code>), never trusted from memory alon
   <!-- Steps 0-3 (implementation steps 4-5 of SETUP_WIZARD.md section 8):
        real content, wired to the same endpoints/validation the existing
        settings pages already use -- see the per-step render*/commit*
-       functions below. Every step 0-11 now has its own real body. -->
+       functions below. Every step 0-10 now has its own real body. -->
   <div id="stepBody0" hidden></div>
   <div id="stepBody1" hidden></div>
   <div id="stepBody2" hidden></div>
@@ -283,18 +284,18 @@ from the board (<code>GET /api/readiness</code>), never trusted from memory alon
        implementation of confirm-and-verify. This step also covers
        current-sensing (CT) install, topology, per-zone channel mapping and
        gain calibration, folded in 2026-09-19 so the same one screen and
-       write path own the whole safety-processor commissioning surface. -->
+       write path own the whole safety-processor commissioning surface. The
+       former step 9 "CT mapping verification" (heat sweep) was merged into
+       this same screen 2026-12-13 as its "Verify CT mapping" section. -->
   <div id="stepBody7" hidden></div>
-  <!-- Steps 8-11 (this pass): CT mapping verification (heat), PID gains
-       (autotune or hand-entered; the cross-zone coupling summary is folded
-       into this step's own render, see renderStep9), final gate,
-       authentication. Persisted-state compatibility for every step
+  <!-- Steps 8-10: PID gains (autotune or hand-entered; the cross-zone
+       coupling summary is folded into this step's own render, see
+       renderStep8), final gate, authentication. Persisted-state compatibility for every step
        removal/renumber is handled server-side by
        setup_wizard_progress.c's versioned migration chain, not by a gap. -->
   <div id="stepBody8" hidden></div>
   <div id="stepBody9" hidden></div>
   <div id="stepBody10" hidden></div>
-  <div id="stepBody11" hidden></div>
 
   <div class="gnav">
     <button type="button" onclick="gGoto('overview')">Back to overview</button>
@@ -347,9 +348,14 @@ var WIZARD_STEPS = [
   // parameter in the safety processor's config set, including the CT mapping
   // and calibration fields, so it reflects this step's now-larger scope with
   // no separate key needed.
-  { id: 7, title: 'Safety processor & current-sensing commissioning', readinessKeys: ['safety_commissioned'], safety: true },
-  { id: 8, title: 'CT mapping verification', readinessKeys: ['ct_attribution'], safety: true },
-  { id: 9, title: 'PID gains (autotune or by hand)', readinessKeys: ['autotune'], safety: false },
+  //
+  // 2026-12-13: the former step 9 "CT mapping verification" (readiness item
+  // ct_attribution) was merged into this step as its "Verify CT mapping"
+  // section, so this step is done only when BOTH the safety-processor
+  // commissioning and the CT attribution read ok (ct_attribution reads
+  // deliberately_off when no CT is fitted).
+  { id: 7, title: 'Safety processor & current-sensing commissioning', readinessKeys: ['safety_commissioned', 'ct_attribution'], safety: true },
+  { id: 8, title: 'PID gains (autotune or by hand)', readinessKeys: ['autotune'], safety: false },
   // Former steps "Coupling matrix (optional)" and "Current sensing: install
   // & calibrate" were both removed from the numbered list 2026-09-19 -- the
   // first because nothing on that screen could be triggered from the wizard
@@ -363,9 +369,14 @@ var WIZARD_STEPS = [
   // only whatever was stored for a step that was actually removed is
   // discarded, matching computeStepState()'s existing "absence of data is
   // not absence of problems" discipline for content that is no longer read.
-  { id: 10, title: 'First profile & final readiness gate', readinessKeys: ['profile_saved', 'storage'], safety: false },
-  { id: 11, title: 'Authentication (optional)', readinessKeys: [], safety: false },
+  { id: 9, title: 'First profile & final readiness gate', readinessKeys: ['profile_saved', 'storage'], safety: false },
+  { id: 10, title: 'Authentication (optional)', readinessKeys: [], safety: false },
 ];
+
+// Step-numbering layout this page was built for; every progress POST carries it and the board refuses a different
+// one with 409 (a stale tab must not mark the wrong step). Mirrors SETUP_WIZARD_LAYOUT in setup_wizard_progress.h
+// (pinned by setup_wizard_step_count_mirror_drift_check.py).
+var SETUP_WIZARD_LAYOUT = 6;
 
 // WZ-03: headings show id+1, so every user-visible step number goes through this.
 function stepLabel(id) { return id + 1; }
@@ -390,8 +401,14 @@ function defaultProgress() {
 // directions, the stored blob is read but never lets a stale "done" survive
 // a real regression, and never blocks a true completion it simply never
 // saw happen through this UI.
+var STEP4_REOPEN_NOTE = 'zone added';
 function computeStepState(step, storedStep, readinessByKey) {
   var storedState = storedStep && storedStep.state ? storedStep.state : 'pending';
+  /* M4: step 4 reopened by a zone added in step 2. The board cannot tell a zone's Off from "never chosen", so the stored
+   * reopen mark decides here until step 4 is saved again. */
+  if (step.id === 4 && storedState === 'pending' && storedStep && storedStep.note === STEP4_REOPEN_NOTE) {
+    return { state: 'pending', detail: 'A zone was added: choose its temperature control (On or Off) in this step.' };
+  }
   var items = step.readinessKeys.map(function (k) { return readinessByKey[k]; }).filter(Boolean);
   var anyNotDone = items.some(function (it) { return it.status === 'not_done'; });
   var anyCannotYet = items.some(function (it) { return it.status === 'cannot_yet'; });
@@ -403,9 +420,9 @@ function computeStepState(step, storedStep, readinessByKey) {
   // back to an empty item list, or readiness_http.c's own checklist got
   // truncated and dropped exactly this step's key(s)) must never fall
   // through to trusting the stored blob -- absence of data is not absence
-  // of problems. Steps that legitimately declare no readinessKeys (0
-  // and 11, "Welcome / preflight" and "Authentication (optional)" as of
-  // the 2026-09-19 step-count reduction to 12 -- step 8 has
+  // of problems. Steps that legitimately declare no readinessKeys (ids 0
+  // and 10, "Welcome / preflight" and "Authentication (optional)" as of
+  // the 2026-12-13 reduction to 11 steps -- step id 7 also has
   // 'ct_attribution' with docs/CT_ATTRIBUTION_VERIFICATION.md, which is
   // exactly what lets this file's existing regression machinery refuse a
   // stale 'done' there; see the comment above WIZARD_STEPS) are unaffected:
@@ -489,8 +506,19 @@ function computeCompleteness(mergedSteps, readiness) {
   if (items.length === 0) {
     reasons.push({ text: 'The readiness checklist could not be read from the board -- completeness is unknown, not confirmed.', fix_url: null });
   }
+  var runtime = [];
   items.forEach(function (it) {
     if (it.status === 'not_done' || it.status === 'cannot_yet') {
+      // Owner 2026-12-18: a runtime-state item (active safety trip / E-stop
+      // latch, link down, ...) is a condition of the moment, not setup work.
+      // It goes in `runtime`, never in `reasons`, so it cannot turn the
+      // banner into "Setup NOT complete" nor offer a setup "Fix this" link.
+      // Firing refusal is untouched (readiness_gate.h gates on these items
+      // server-side, regardless of this presentation split).
+      if (it.class === 'runtime') {
+        runtime.push({ key: it.key, label: it.label, status: it.status, detail: it.detail, fix_url: it.fix_url || null });
+        return;
+      }
       // Decision 3: a reason no wizard step owns (no step's readinessKeys
       // names this item's key) still deserves a way to act on it -- render
       // the readiness item's own fix_url, exactly as readiness_page.html
@@ -510,7 +538,7 @@ function computeCompleteness(mergedSteps, readiness) {
       reasons.push({ text: 'Step ' + stepLabel(s.id) + ' (' + s.title + ') readiness could not be read -- state unknown.', fix_url: null, step_id: s.id });
     }
   });
-  return { complete: reasons.length === 0, reasons: reasons };
+  return { complete: reasons.length === 0, reasons: reasons, runtime: runtime };
 }
 
 // Decision 3: a reason with no step-owned readiness key (an external
@@ -530,6 +558,25 @@ function gateReasonsHtml(reasons) {
     }
     return '<li>' + text + '</li>';
   }).join('');
+}
+
+// Separate runtime notice (not a setup list): says plainly what is latched and
+// where to clear it. Links go to the safety/diagnostics page, never /setup.
+function runtimeNoticeHtml(runtime) {
+  if (!runtime || !runtime.length) return '';
+  return '<div class="gate gate-runtime"><strong>Runtime state (not a setup item):</strong><ul>' +
+    runtime.map(function (r) {
+      var text;
+      if (r.key === 'safety_trip' && r.status === 'not_done') {
+        // The detail (from the board) names the latched guards and the remedy.
+        text = 'Firing will be refused -- ' + window.kcEscapeHtml(r.detail || '');
+      } else {
+        text = window.kcEscapeHtml(r.label + ' is ' + r.status + ' -- ' + (r.detail || ''));
+      }
+      var link = r.key === 'safety_trip' ? '/safety' : (r.fix_url && r.fix_url !== '/setup' ? r.fix_url : null);
+      return '<li>' + text + (link ? ' <a href="' + window.kcEscapeHtml(link) + '">' +
+        (r.key === 'safety_trip' ? 'Open safety page' : 'Details') + ' &rarr;</a>' : '') + '</li>';
+    }).join('') + '</ul></div>';
 }
 
 // Task requirement 3: "resumable across browser sessions and reboots" --
@@ -566,23 +613,37 @@ function pickResumeStep(mergedSteps) {
 // uart_task_ids.h); if that driver enum ever grows, both copies need the
 // same edit -- flagged here rather than silently drifting apart.
 var TC_TYPES = [
-  { code: 0, name: 'Type B', range: '0 to 1820°C', note: 'highest range; no CJ compensation below ~50°C' },
-  { code: 1, name: 'Type E', range: '-200 to 900°C', note: 'highest output signal of any type' },
-  { code: 2, name: 'Type J', range: '-40 to 750°C', note: 'iron leg corrodes above ~500°C in open air' },
-  { code: 3, name: 'Type K', range: '-200 to 1350°C', note: 'general purpose -- what this kiln ships with' },
-  { code: 4, name: 'Type N', range: '-200 to 1300°C', note: 'more stable than K at high temp, less common' },
-  { code: 5, name: 'Type R', range: '-50 to 1760°C', note: 'platinum/rhodium, for high-fire kilns' },
-  { code: 6, name: 'Type S', range: '-50 to 1760°C', note: 'platinum/rhodium, for high-fire kilns' },
-  { code: 7, name: 'Type T', range: '-200 to 350°C', note: 'lowest range -- not for a kiln\'s hot side' },
+  { code: 0, name: 'Type B', min: 0, max: 1820, note: 'highest range; no CJ compensation below {~50}' },
+  { code: 1, name: 'Type E', min: -200, max: 900, note: 'highest output signal of any type' },
+  { code: 2, name: 'Type J', min: -40, max: 750, note: 'iron leg corrodes above {~500} in open air' },
+  { code: 3, name: 'Type K', min: -200, max: 1350, note: 'general purpose -- what this kiln ships with' },
+  { code: 4, name: 'Type N', min: -200, max: 1300, note: 'more stable than K at high temp, less common' },
+  { code: 5, name: 'Type R', min: -50, max: 1760, note: 'platinum/rhodium, for high-fire kilns' },
+  { code: 6, name: 'Type S', min: -50, max: 1760, note: 'platinum/rhodium, for high-fire kilns' },
+  { code: 7, name: 'Type T', min: -200, max: 350, note: 'lowest range -- not for a kiln\'s hot side' },
 ];
+/* WEBUNIT-2: the range and the notes of a thermocouple type follow the chosen unit (the table keeps Celsius; {~50} = "~" and 50 C in the user's unit). */
+function tcRangeText(t) { return window.kcUnit.fmtRange(t.min, t.max, 'abs'); }
+function tcNoteText(t) {
+  return t.note.replace(/\{(~?)(-?\d+)\}/g, function (m, tilde, n) { return tilde + window.kcUnit.inputText(Number(n), 'abs') + window.kcUnit.label(); });
+}
+function tcOptionText(t) { return t.name + ' (' + tcRangeText(t) + ') -- ' + tcNoteText(t); }
+/* The unit often arrives after the lists are drawn (every page starts in C until /api/status answers): only the option texts change, never the choice. */
+function tcRefreshUnits() {
+  if (!document.querySelectorAll) return;
+  document.querySelectorAll('option[data-tc]').forEach(function (o) {
+    TC_TYPES.forEach(function (t) { if (String(t.code) === o.getAttribute('data-tc')) o.textContent = tcOptionText(t); });
+  });
+}
+window.addEventListener('kcunitchange', tcRefreshUnits);
 var THERMO_COUNT_MAX = 3; // matches zones_page.html's #thermoCount max (THERMO_CHANNEL_COUNT)
-var RELAY_COUNT_MAX = 4; // matches zones_page.html's #relayCount max (KILN_IO_RELAY_COUNT)
+var RELAY_COUNT_MAX = 4; // ESP relays K1..K4-less pool (KILN_IO_RELAY_COUNT); every zone may use any of them
 
 function tcTypeOptionsHtml(selected) {
   var sel = (typeof selected === 'number') ? selected : 3;
   return TC_TYPES.map(function (t) {
-    return '<option value="' + t.code + '"' + (t.code === sel ? ' selected' : '') + '>' +
-      t.name + ' (' + t.range + ') -- ' + t.note + '</option>';
+    return '<option value="' + t.code + '"' + (t.code === sel ? ' selected' : '') + ' data-tc="' + t.code + '">' +
+      tcOptionText(t) + '</option>';
   }).join('');
 }
 
@@ -599,12 +660,54 @@ function isZoneCommissioned(zone) {
 
 function kgR6(v) { if (v === undefined || v === null || v === '') return ''; var n = Number(v); return isFinite(n) ? parseFloat(n.toPrecision(6)) : ''; }
 
-/* Lossless save (copy of zones_page.html's helpers; test_zones_kgr6.js pins them identical): inputs show kgR6(raw) but remember the exact GET value; kgPost returns raw unless the user edited the field. */
+/* Lossless save for NON-temperature fields (copy of zones_page.html's helpers; test_zones_kgr6.js pins them identical; no wizard field uses them today). Every temperature field goes through window.kcUnit.inputAttrs/readInput instead (selected C/F unit, same lossless untouched-box rule). */
 function kgRawAttrs(v) { return (v === undefined || v === null || !isFinite(Number(v))) ? '' : ' data-raw="' + String(v) + '" data-disp="' + kgR6(v) + '"'; }
 function kgPost(el) { var r = el.getAttribute('data-raw'); return (r !== null && el.value === el.getAttribute('data-disp')) ? r : el.value; }
 
-function formatZoneLimitC(v) {
-  return (v === 0) ? 'NOT SET' : (kgR6(v) + '°C');
+/* Selected-unit display (owner 2026-12-05: every shown AND typed temperature uses the C/F unit the
+ * kiln is set to; the API, backups and every POST stay in C). kind: 'abs' | 'delta' | 'rate' (app.js kcUnit). */
+function kgTT(c, kind, sep) {
+  if (c === undefined || c === null || c === '' || isNaN(c)) return 'n/a';
+  return kgR6(window.kcUnit.toDisplay(c, kind || 'abs')) + (sep || '') + window.kcUnit.label();
+}
+function kgVText(t, a, b, kind, sfx) {
+  var u = window.kcUnit;
+  if (t === 'u') return u.label() + sfx;
+  if (t === 'r') return u.fmtRange(a, b, kind) + sfx;
+  if (t === 'z') return (a === 0 ? 'NOT SET' : kgTT(a, kind, '') + sfx);
+  return kgTT(a, kind, ' ') + sfx;
+}
+/* A span that re-renders itself on kcunitchange: t 'u' unit label (+sfx), 't' value, 'r' range, 'z' value or NOT SET. */
+function kgV(t, a, b, kind, sfx) {
+  sfx = sfx || '';
+  return '<span class="kcv" data-t="' + t + '" data-a="' + (a === undefined || a === null ? '' : a) + '" data-b="' +
+    (b === undefined || b === null ? '' : b) + '" data-kind="' + (kind || 'abs') + '" data-sfx="' + sfx + '">' +
+    kgVText(t, a, b, kind || 'abs', sfx) + '</span>';
+}
+function kgRefreshUnits() {
+  if (!document.querySelectorAll) return;
+  document.querySelectorAll('.kcv').forEach(function (sp) {
+    var a = sp.getAttribute('data-a'), b = sp.getAttribute('data-b');
+    sp.textContent = kgVText(sp.getAttribute('data-t'), a === '' ? null : Number(a), b === '' ? null : Number(b),
+      sp.getAttribute('data-kind'), sp.getAttribute('data-sfx') || '');
+  });
+  document.querySelectorAll('[data-minc]').forEach(function (e) {
+    e.setAttribute('min', window.kcUnit.inputText(Number(e.getAttribute('data-minc')), e.getAttribute('data-tkind')));
+    e.setAttribute('max', window.kcUnit.inputText(Number(e.getAttribute('data-maxc')), e.getAttribute('data-tkind')));
+  });
+  document.querySelectorAll('[data-phc]').forEach(function (e) {
+    e.setAttribute('placeholder', 'e.g. ' + kgTT(Number(e.getAttribute('data-phc')), e.getAttribute('data-tkind'), ''));
+  });
+}
+window.addEventListener('kcunitchange', kgRefreshUnits);
+/* min/max attributes for a bound input, given in C, shown in the selected unit; kgRefreshUnits keeps them current. */
+function kgMinMaxAttrs(minC, maxC, kind) {
+  var u = window.kcUnit;
+  return ' min="' + u.inputText(minC, kind) + '" max="' + u.inputText(maxC, kind) + '" data-minc="' + minC + '" data-maxc="' + maxC + '"';
+}
+
+function formatZoneLimitC(v, kind) {
+  return (v === 0) ? 'NOT SET' : kgTT(v, kind || 'abs', '');
 }
 
 // Step 1 (network/time/units) commit-time validator. Mirrors, at the
@@ -634,13 +737,32 @@ function validateStep1(fields) {
 function validateStep2(thermoCount, zones) {
   var errors = [];
   if (!(thermoCount >= 1 && thermoCount <= THERMO_COUNT_MAX)) {
-    errors.push('Thermocouples in use must be between 1 and ' + THERMO_COUNT_MAX + '.');
+    errors.push('Zones (1-' + THERMO_COUNT_MAX + ') must be between 1 and ' + THERMO_COUNT_MAX + '.');
     return { valid: false, errors: errors };
   }
+  // Owner 2026-11-28: one zone, one thermocouple. Exactly one bit among 0..3 (TC0, TC1, TC2, J7).
   for (var i = 0; i < thermoCount; i++) {
     var z = zones[i] || {};
-    if (!z.thermo_mask) {
-      errors.push('Zone ' + (i + 1) + ' has no thermocouple channel assigned yet.');
+    var m = z.thermo_mask || 0; // no & 15: a mask with a bit above 3 is invalid, not "the low bits"
+    if (!m) {
+      errors.push('Zone ' + (i + 1) + ': each zone needs exactly one thermocouple (choose one).');
+    } else if ((m & (m - 1)) || m > 8) {
+      errors.push('Zone ' + (i + 1) + ': a zone uses exactly one thermocouple (choose one).');
+    }
+  }
+  if (errors.length) return { valid: false, errors: errors };
+  // A6: any channel for any zone, but a channel may belong to only one zone (the firmware refuses
+  // "thermocouple N is assigned to zone X and zone Y"; tell the operator before the POST).
+  for (var a = 0; a < thermoCount; a++) {
+    for (var b = a + 1; b < thermoCount; b++) {
+      var ma = (zones[a] || {}).thermo_mask || 0, mb = (zones[b] || {}).thermo_mask || 0;
+      var both = ma & mb;
+      if (both) {
+        var shch = 0;
+        while (!((both >> shch) & 1)) shch++;
+        errors.push('Thermocouple ' + (shch === 3 ? 'J7' : 'TC' + shch) + ' is assigned to zone ' + (a + 1) + ' and zone ' + (b + 1) + '.');
+        return { valid: false, errors: errors };
+      }
     }
   }
   return { valid: errors.length === 0, errors: errors };
@@ -666,8 +788,8 @@ function validateStep3(thermoCount, zones, calMinC, calMaxC) {
     }
     if (typeof z.cal_offset_c !== 'number' || isNaN(z.cal_offset_c) ||
         z.cal_offset_c < calMinC || z.cal_offset_c > calMaxC) {
-      errors.push('Zone ' + (i + 1) + ' calibration offset must be a number between ' +
-        calMinC + ' and ' + calMaxC + ' °C.');
+      errors.push('Zone ' + (i + 1) + ' calibration offset must be a number from ' +
+        window.kcUnit.fmtRange(calMinC, calMaxC, 'delta') + '.');
     }
     if ('tc_sheath_tau_s' in z && (typeof z.tc_sheath_tau_s !== 'number' ||
         !isFinite(z.tc_sheath_tau_s) || Math.round(z.tc_sheath_tau_s) !== z.tc_sheath_tau_s ||
@@ -726,7 +848,8 @@ function zoneToPostParams(z, i) {
   add('thermo_mask', z.thermo_mask || 0);
   add('ct_mask', z.ct_mask || 0);
   add('tctype', (z.tc_type != null) ? z.tc_type : 3);
-  add('cal', z.cal_offset_c || 0);
+  // J7 zone (thermo_mask exactly 8): the board refuses a nonzero cal (409), so always send 0.
+  add('cal', (z.thermo_mask === 8) ? 0 : (z.cal_offset_c || 0));
   // Omit preserves (parser): only echo a tau GET actually reported or this
   // step set. Never default a missing value to 0 -- that would clear it.
   if (typeof z.tc_sheath_tau_s === 'number') add('sheath_tau', z.tc_sheath_tau_s);
@@ -738,9 +861,12 @@ function zoneToPostParams(z, i) {
   add('sanity', z.sanity_rate_c_per_min || 0);
   add('maxtemp', z.max_temp_c || 0);
   add('mintemp', (z.min_temp_c != null) ? z.min_temp_c : -20);
-  add('window', z.heater_window_ms || 0);
-  add('minon', z.heater_min_on_ms || 0);
-  add('minoff', z.heater_min_off_ms || 0);
+  /* HWINDOW-G3: the kiln uses at most 60 s; re-post a longer stored window clamped (min on/off to 1/3 of it)
+     or the firmware refuses the whole save. Mirrors zones_config_get_heater_cfg(). */
+  var hwClamp = (z.heater_window_ms || 0) > 60000;
+  add('window', hwClamp ? 60000 : (z.heater_window_ms || 0));
+  add('minon', hwClamp ? Math.min(z.heater_min_on_ms || 0, 20000) : (z.heater_min_on_ms || 0));
+  add('minoff', hwClamp ? Math.min(z.heater_min_off_ms || 0, 20000) : (z.heater_min_off_ms || 0));
   add('wrongdirwindow', z.guard_wrong_dir_window_s || 0);
   add('wrongdirrate', z.guard_wrong_dir_rate_c_per_min || 0);
   add('offsettle', z.guard_off_settle_s || 0);
@@ -784,6 +910,19 @@ function timingProfileToPostParams(tp, p) {
   return params;
 }
 
+function zonesThermoMaskProblem(data, liveZones) {
+  var n = data.thermo_count || 0;
+  for (var i = 0; i < n; i++) {
+    var z = (liveZones && liveZones[i]) || (data.zones && data.zones[i]) || {};
+    var m = z.thermo_mask || 0;
+    if (m === 0 && z.zone_type === 1) continue; /* ON/OFF zone: no thermocouple is valid (heater zones still need exactly one) */
+    if (!(m === 1 || m === 2 || m === 4 || m === 8)) {
+      return 'Zone ' + (i + 1) + ' must use exactly one thermocouple -- fix it on the zones page (/settings/zones) or in wizard step 2.';
+    }
+  }
+  return '';
+}
+
 // Whole-page POST, replaying every zone 0..thermo_count-1 through
 // zoneToPostParams() plus every timing profile GET returned, then any
 // extra params the caller supplies (e.g. relay<N>_name). `liveZones` is a
@@ -792,9 +931,16 @@ function timingProfileToPostParams(tp, p) {
 // builds liveZones as a copy of data.zones with only its own fields
 // overridden -- see step 4/5/6's own commit handlers).
 function submitZonesConfig(data, liveZones, extraParams) {
+  // Front check: the firmware refuses a zero or multi-bit thermo_mask with a 400 ("each zone needs
+  // exactly one thermocouple"); name the zone and point at the zones page instead of echoing it.
+  if (!((data.thermo_count || 0) >= 1)) {
+    return Promise.reject(new Error('At least one zone is required -- set the zone count in step 2.'));
+  }
+  var tcProblem = zonesThermoMaskProblem(data, liveZones);
+  if (tcProblem) return Promise.reject(new Error(tcProblem));
   var params = [
     'thermo_count=' + (data.thermo_count || 0),
-    'relay_count=' + (data.relay_count || 0),
+    'relay_count=' + RELAY_COUNT_MAX,
     'max_simultaneous_relays=' + (data.max_simultaneous_relays || 0),
     'continue_on_zone_trip=' + (data.continue_on_zone_trip ? 1 : 0),
   ];
@@ -817,15 +963,27 @@ function submitZonesConfig(data, liveZones, extraParams) {
       return r.text().then(function (t) {
         try {
           var j = JSON.parse(t);
+          if (j && typeof j.reason === 'string' && j.reason) {
+            /* a plain-words refusal (e.g. the maximum temperature is below what the kiln reads now): show it, not the JSON */
+            var re = new Error(j.reason); re.plainReason = true; throw re;
+          }
           if (j && j.error === 'zones_config_stale') {
             throw new Error('The zone settings changed elsewhere since this step loaded (autotune, another page or a tool). ' +
               'Nothing was saved. Reload this page and redo the step.');
           }
-        } catch (pe) { if (pe && pe.message && pe.message.indexOf('Nothing was saved') !== -1) throw pe; }
+        } catch (pe) { if (pe && (pe.plainReason || (pe.message && pe.message.indexOf('Nothing was saved') !== -1))) throw pe; }
         throw new Error(t || ('http ' + r.status));
       });
     }
-    return r;
+    /* The save bumped the board's generation. Adopt the new one into `data` (without re-rendering
+       the step, which would throw away what is on screen) so a second Save on the same page is
+       not refused as "changed elsewhere" -- same re-GET zones_page.html does after its save.
+       Callers that passed a copy of their data copy .generation back. A failed re-GET leaves the
+       old generation: the next save is then refused with the reload message, never applied blind. */
+    return fetch('/api/zones').then(function (g) { return g && g.ok ? g.json() : null; }).then(function (d) {
+      if (d && d.generation !== undefined && d.generation !== null) data.generation = d.generation;
+      return r;
+    }, function () { return r; });
   });
 }
 
@@ -847,7 +1005,7 @@ function validateStep4(zones) {
   zones.forEach(function (z, i) {
     if (z.zone_type !== 1) return;
     if (!(z.hyst_c >= 0.5 && z.hyst_c <= 25)) {
-      errors.push('Zone ' + (i + 1) + ' hysteresis must be between 0.5 and 25 °C.');
+      errors.push('Zone ' + (i + 1) + ' hysteresis must be between ' + window.kcUnit.fmtRange(0.5, 25, 'delta') + '.');
     }
     if (!(z.min_on_s >= 1 && z.min_on_s <= 3600)) {
       errors.push('Zone ' + (i + 1) + ' minimum ON time must be between 1 and 3600 s.');
@@ -878,17 +1036,40 @@ function step4ZoneTypeConfirmLines(priorZones, liveZones, thermoCount) {
   return out;
 }
 
+/* WIZ2-R2 M2: the confirm line for heater zones this step switches from Off to On (a kiln whose zones are all Off and whose
+ * step 4 was never done cannot fire at all, so On is preselected, but never written without being listed). '' when none. */
+function step4ModeConfirmLines(priorZones, liveZones, thermoCount) {
+  var idx = [];
+  for (var i = 0; i < thermoCount; i++) {
+    var live = liveZones[i] || {};
+    if (live.zone_type !== 1 && ((priorZones[i] || {}).control_mode || 0) === 0 && live.control_mode === 2) idx.push(i + 1);
+  }
+  if (!idx.length) return [];
+  var names = idx.length === 1 ? 'Zone ' + idx[0] : 'Zones ' + idx.slice(0, -1).join(', ') + ' and ' + idx[idx.length - 1];
+  return [names + ': temperature control On (was Off)'];
+}
+
 /* ---- Step 5 (relay assignment). Requirement 2: max_simultaneous_relays'
  * on/off interaction (bf1db47f -- on/off zones now COUNT toward the cap and
  * are suppressed LAST, after every heater; profile_executor_run() refuses
  * to start when the on/off zone count alone exceeds the cap) is surfaced as
  * a live count against the configured cap, not left implicit. `zones` here
  * is the same dense [0, thermoCount) slice validateStep4/6 use. ---- */
-function validateStep5(relayCount, zones, maxSimultaneous) {
+function validateStep5(zones, maxSimultaneous) {
   var errors = [];
-  if (!(relayCount >= 0 && relayCount <= RELAY_COUNT_MAX)) {
-    errors.push('Relays in use must be between 0 and ' + RELAY_COUNT_MAX + '.');
-  }
+  // L3: two zones may not share a relay (the firmware refuses the save too); name the contactor.
+  var relayOwner = {};
+  zones.forEach(function (z, i) {
+    for (var b = 0; b < 4; b++) {
+      if (!((z.relay_mask || 0) & (1 << b))) continue;
+      if (relayOwner.hasOwnProperty(b)) {
+        errors.push(RELAY_CONTACTOR_NAMES[b] + ' is assigned to zone ' + (relayOwner[b] + 1) +
+          ' and zone ' + (i + 1) + '. Give each relay to one zone.');
+      } else {
+        relayOwner[b] = i;
+      }
+    }
+  });
   var onOffCount = zones.filter(function (z) { return z.zone_type === 1; }).length;
   if (maxSimultaneous > 0 && onOffCount > maxSimultaneous) {
     errors.push('This board has ' + onOffCount + ' on/off zone(s) configured, which alone would exceed ' +
@@ -939,15 +1120,15 @@ function validateStep6(zones, absMaxTempC) {
           ' -- a firing refuses to start until every zone has a real ceiling.');
       }
       if (z.zone_type !== 1 && !(z.max_ramp_c_per_hr > 0)) {
-        errors.push('Zone ' + (i + 1) + ' max ramp rate is ' + formatZoneLimitC(0) +
+        errors.push('Zone ' + (i + 1) + ' max ramp rate is ' + formatZoneLimitC(0, 'rate') +
           ' -- a firing refuses to start until every heater zone has one.');
       }
     }
     if (typeof absMaxTempC === 'number' && z.max_temp_c > 0 && kgR6(z.max_temp_c) > kgR6(absMaxTempC)) {
-      errors.push('Zone ' + (i + 1) + ' max temp (' + kgR6(z.max_temp_c) + ' °C) exceeds the safety ' +
-        'processor\'s abs_max_temp_c ceiling (' + absMaxTempC + ' °C). The Pico\'s ceiling is a ' +
-        'second set of eyes and must never be tighter than the ESP\'s -- lower this zone\'s max temp, or ' +
-        'raise abs_max_temp_c in step 8 first. Refused, not clamped.');
+      errors.push('Zone ' + (i + 1) + ' max temp (' + kgTT(z.max_temp_c, 'abs', ' ') + ') exceeds the safety ' +
+        'processor\'s absolute-maximum ceiling (' + kgTT(absMaxTempC, 'abs', ' ') + '). The safety processor\'s ceiling is a ' +
+        'second check and must never be lower than the controller\'s limit. Lower this zone\'s max temp, or ' +
+        'raise the absolute-maximum ceiling in step 8 first. The value is not saved or adjusted for you.');
     }
   });
   return { valid: errors.length === 0, errors: errors };
@@ -968,16 +1149,16 @@ function step6LimitConfirmLines(priorZones, liveZones, thermoCount) {
       out.push(label + ' max temp: ' + formatZoneLimitC(was.max_temp_c) + ' -> ' + formatZoneLimitC(now.max_temp_c));
     }
     if (now.max_ramp_c_per_hr !== undefined && (was.max_ramp_c_per_hr || 0) !== (now.max_ramp_c_per_hr || 0)) {
-      out.push(label + ' max ramp: ' + formatZoneLimitC(was.max_ramp_c_per_hr) + '/hr -> ' + formatZoneLimitC(now.max_ramp_c_per_hr) + '/hr');
+      out.push(label + ' max ramp: ' + formatZoneLimitC(was.max_ramp_c_per_hr, 'rate') + '/hr -> ' + formatZoneLimitC(now.max_ramp_c_per_hr, 'rate') + '/hr');
     }
   }
   return out;
 }
 
 /* ==========================================================================
- * Steps 8-10 (this pass): CT setup, CT mapping verification (HEAT), PID
- * gains (autotune or hand-entered; step 10 also carries the cross-zone
- * coupling summary, see couplingSummaryHtml() -- the former standalone step
+ * Steps 8-10 (displayed numbers; ids 7-9): CT setup + CT mapping verification
+ * (HEAT, merged into step 8 on 2026-12-13), PID
+ * gains (autotune or hand-entered; the former standalone step
  * 11 was removed 2026-09-19, see the comment above WIZARD_STEPS). Step 7
  * (safety processor commissioning) is a different pass's territory and is
  * left exactly as the shell generates it today (generic placeholder) -- not
@@ -1025,6 +1206,12 @@ function getCommissioningParam(commissioning, name) {
 // is a real, unresolved conflict (a stale sweep, or a commit from another
 // tab) -- surfaced explicitly rather than silently preferring one source, and
 // blocking until the operator re-commits so the two sources agree again.
+// ct_channel_map values are relay indices 0..3. Owner 2026-11-29: show the relay number the rest of
+// the UI uses (Relay0..Relay3, as the zones page checkboxes) with its contactor, not the contactor alone.
+var RELAY_CONTACTOR_NAMES = ['K3/J8', 'K5/J11', 'K2/J4', 'K1/J3'];
+function ctRelayLabel(i) {
+  return RELAY_CONTACTOR_NAMES[i] !== undefined ? 'Relay' + i + ' (' + RELAY_CONTACTOR_NAMES[i] + ')' : 'Relay' + i;
+}
 function validateStep8(ctInstalled, ctTopology, mapMask, zoneForCh, committedMask, committedZone) {
   if (ctInstalled !== 1) return { valid: true, errors: [] };
   var errors = [];
@@ -1048,9 +1235,9 @@ function validateStep8(ctInstalled, ctTopology, mapMask, zoneForCh, committedMas
     for (var ch = 0; ch < chCount; ch++) {
       if (!(effectiveMask & (1 << ch))) continue; // neither source has this channel yet
       if ((mapMask & (1 << ch)) && (committedMask & (1 << ch)) && zoneForCh[ch] !== committedZone[ch]) {
-        errors.push('CT channel ' + ch + ': sweep says zone ' + (zoneForCh[ch] + 1) +
-          ', safety processor has zone ' + (committedZone[ch] + 1) + ' committed -- re-commit this channel\'s ' +
-          'mapping so the two sources agree before this step can pass.');
+        errors.push('CT channel ' + ch + ': sweep says ' + ctRelayLabel(zoneForCh[ch]) +
+          ', safety processor has ' + ctRelayLabel(committedZone[ch]) + ' saved -- save this channel\'s ' +
+          'mapping again so the two agree before this step can pass.');
         continue;
       }
       var z = (mapMask & (1 << ch)) ? zoneForCh[ch] : committedZone[ch];
@@ -1059,13 +1246,13 @@ function validateStep8(ctInstalled, ctTopology, mapMask, zoneForCh, committedMas
         // it -- report that rather than folding undefined/NaN into `seen`,
         // where it would read as a duplicate of the next such channel.
         errors.push('CT channel ' + ch + ' is reported as mapped but no zone came back with it -- ' +
-          're-run the current sweep, or re-commit the mapping for this channel.');
+          'run the current sweep again, or save the mapping for this channel again.');
         continue;
       }
       if (seen.hasOwnProperty(z)) {
-        errors.push('CT channels ' + seen[z] + ' and ' + ch + ' both map to zone ' + (z + 1) +
-          ' under per-zone topology -- the dashboard can only show one CT per single-zone card, so one ' +
-          'of these two channels needs a different zone (or the topology should be "summed").');
+        errors.push('CT channels ' + seen[z] + ' and ' + ch + ' both map to ' + ctRelayLabel(z) +
+          ' under per-zone topology -- one relay can be read by only one CT channel, so one ' +
+          'of these two channels needs a different relay (or the topology should be "summed").');
       } else {
         seen[z] = ch;
       }
@@ -1084,7 +1271,7 @@ function ctZoneAssignmentHtml(mapMask, zoneForCh, ctTopology) {
     } else if (ctTopology === 1) {
       text = 'feeds the shared (summed) section on the dashboard';
     } else {
-      text = 'zone ' + (zoneForCh[ch] + 1) + ' -- renders inside that zone\'s card';
+      text = ctRelayLabel(zoneForCh[ch]) + ' -- the zone owning this relay renders it in its card';
     }
     rows += '<div class="review-row"><span>CT' + ch + '</span><span class="rv">' + text + '</span></div>';
   }
@@ -1092,20 +1279,18 @@ function ctZoneAssignmentHtml(mapMask, zoneForCh, ctTopology) {
 }
 var ZONE_CT_CHANNEL_COUNT_JS = 3; // mirrors ZONE_CT_CHANNEL_COUNT (zones_config_accessors.h)
 
-/* ---- Step 8 (CT mapping verification, applies HEAT). Requirement 3: this
- * is one of only two steps in the whole wizard that heats the kiln (the
- * other is step 9's autotune) -- the screen must not be walkable into
- * unaware, must clearly say heat + owner presence are required, and must
- * remain skippable/resumable. Reuses /api/zones/current_sweep/{start,
- * status,abort} verbatim -- no second sweep
- * implementation. Busy refusal mirrors the existing safety-commissioning
- * page's own busy check: poll /api/profile_exec + /api/autotune,
- * refuse when either is actually running, never block on a failed fetch. */
-var step8Poll = null;
+/* ---- CT mapping verification (applies HEAT), a section of step 7 since 2026-12-13 (it was a separate step 9).
+ * Requirement 3: this is one of only two places in the whole wizard that heat the kiln (the other is PID step 9's
+ * autotune) -- the section must not be walked into unaware, must clearly say heat + owner presence are required, and
+ * stays optional to run (the step simply stays pending until a sweep resolves). Reuses /api/zones/current_sweep/
+ * {start,status,abort} verbatim -- no second sweep implementation. Busy refusal mirrors the existing
+ * safety-commissioning page's own busy check: poll /api/profile_exec + /api/autotune, refuse when either is actually
+ * running, never block on a failed fetch. */
+var ctVerifyPoll = null;
 
-function step8StopPoll() { if (step8Poll) { clearInterval(step8Poll); step8Poll = null; } }
+function ctVerifyStopPoll() { if (ctVerifyPoll) { clearInterval(ctVerifyPoll); ctVerifyPoll = null; } }
 
-function step8CheckBusy() {
+function ctVerifyCheckBusy() {
   return Promise.all([
     fetchJsonOr('/api/profile_exec', null),
     fetchJsonOr('/api/autotune', null),
@@ -1113,8 +1298,8 @@ function step8CheckBusy() {
     var exec = r[0], at = r[1];
     // State strings are LOWERCASE on the wire: exec_state_name()
     // (dashboard_exec_http.c) emits idle/running/paused/done/faulted, and
-    // autotune_state_name() (dashboard_json.c) emits idle/settling/stepping/
-    // relay_approach/relay_cycling/done/aborted. This function previously
+    // autotune_state_name() (dashboard_json.c) emits idle/allzones/done/aborted
+    // (the one-zone states went with the one-zone autotunes). This function previously
     // compared against 'RUNNING'/'PAUSED'/'IDLE', which matched nothing the
     // firmware ever sends -- a live firing did NOT refuse the sweep, while a
     // finished autotune ('done') falsely reported busy forever. Same
@@ -1127,13 +1312,13 @@ function step8CheckBusy() {
   });
 }
 
-// Step 9's verdict, kept top-level so it is testable on its own
+// The verification sweep's verdict, kept top-level so it is testable on its own
 // (test_setup_wizard.js). A finished sweep is a pass for the wizard only if
 // the firmware actually attributed a CT channel to every zone it swept:
 // ct_map_derived_mask carries one bit per resolved CT channel. Everything
 // else -- no zones swept, a partial mask, a missing mask -- is INCONCLUSIVE,
 // and an inconclusive run must never render or persist a green verdict.
-function step8SweepVerdict(st) {
+function ctVerifySweepVerdict(st) {
   if (!st || st.state !== 'done') {
     return { resolved: false, text: 'The CT verification sweep did not finish.' };
   }
@@ -1151,138 +1336,170 @@ function step8SweepVerdict(st) {
     ' This step is not complete -- the result is inconclusive, not a pass.' };
 }
 
-function renderStep8() {
-  var el = document.getElementById('stepBody8');
-  step8StopPoll();
-  el.innerHTML = '<p class="hint">Loading&hellip;</p>';
-  return fetchJsonOr('/api/safety/commissioning', null).then(function (commissioning) {
-    var ctInstalled = getCommissioningParam(commissioning, 'ct_installed');
-    if (ctInstalled === 0) {
-      // ct_installed=0 is a COMPLETE answer, not a deferral -- same
-      // precedent as step 8's own ct_installed=0 handling (:869) and as
-      // `deliberately_off` in computeCompleteness(). Posting 'skipped' here
-      // used to permanently block completion (WIZARD_STEPS marks step 9
-      // safety:true unconditionally, and computeCompleteness() treats any
-      // skipped safety step as an outstanding reason forever) even though
-      // this screen tells the operator skipping is the legitimate finish --
-      // a CT-less kiln (the normal state of this bench, see
-      // project_no_cts_fitted_guard_coverage) could never reach "complete".
-      // Posting 'done' instead makes the two screens agree, and matches the
-      // one-word fix the review recommended over making `safety` a
-      // predicate over live ct_installed.
-      el.innerHTML = '<p class="hint">No CT installed (step 8) -- there is nothing to verify. This is a ' +
-        'legitimate finish, not a deferral.</p><div class="gnav"><button type="button" id="step8Skip">No CT ' +
-        'installed &amp; mark done</button></div>';
-      document.getElementById('step8Skip').addEventListener('click', function () {
-        postStepState(8, 'done', 'ct_installed=0, no check').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
-      });
-      return;
-    }
-    var html = '<div class="crashbanner heatwarn">THIS STEP APPLIES HEAT and energizes relays one group at a ' +
-      'time to verify the CT reads the right zone. The owner must be physically present for the whole run. ' +
-      '<b>Closing this browser tab does NOT stop it</b> -- use the Abort button below, or ' +
-      '<a href="/settings/zones">/settings/zones</a>, to actually stop heating.</div>';
-    html += '<label style="display:flex;align-items:center;gap:0.5em;min-height:32px;"><input type="checkbox" ' +
-      'id="step8Ack"> I am present and the kiln is safe to heat right now.</label>';
-    html += '<div id="step8Busy" class="hint"></div>';
-    html += '<div id="step8Status" class="hint">Not running.</div>';
-    html += '<div id="step8Err"></div><div id="step8Ok"></div>';
-    html += '<p class="hint">Skipping stays pending: this step is safety-relevant, so "Skip for now" leaves ' +
-      'it outstanding and permanently blocks "setup complete" until you come back and finish it.</p>';
-    html += '<div class="gnav"><button type="button" id="step8Start" disabled>Start CT verification sweep</button>' +
-      '<button type="button" id="step8Abort">Abort</button>' +
-      '<button type="button" id="step8SkipLater">Skip for now</button></div>';
-    el.innerHTML = html;
-
-    var ackBox = document.getElementById('step8Ack');
-    var startBtn = document.getElementById('step8Start');
-    ackBox.addEventListener('change', function () { startBtn.disabled = !ackBox.checked; });
-
-    function renderSweepStatus(st) {
-      var statusEl = document.getElementById('step8Status');
-      if (!st) { statusEl.textContent = 'Could not read sweep status.'; return; }
-      statusEl.textContent = 'State: ' + st.state + ' -- zone ' + (st.zone_index + 1) + ', ' + st.zones_done +
-        ' of ' + st.zones_total + ' zones done.' + (st.reason ? ' (' + st.reason + ')' : '') +
-        (st.ct_map_reason ? ' CT mapping: ' + st.ct_map_reason : '');
-      if (st.state === 'done') {
-        step8StopPoll();
-        var v = step8SweepVerdict(st);
-        var okEl = document.getElementById('step8Ok');
-        if (!v.resolved) {
-          // A sweep that RAN is not a sweep that RESOLVED anything. The
-          // firmware reports which CT channels it could actually attribute
-          // (ct_map_derived_mask); if it could not attribute every zone the
-          // run is INCONCLUSIVE and must not print or persist a green
-          // verdict. Nothing is posted, so the step stays PENDING -- posting
-          // 'skipped' would make computeCompleteness() treat this safety step
-          // as an outstanding reason forever.
-          okEl.innerHTML = '<p class="werr">' + v.text + '</p>';
-          loadAll();
-          return;
-        }
-        okEl.innerHTML = '<p class="wok">' + v.text + '</p>';
-        postStepState(8, 'done').then(function (r) {
-          if (stepSaveFailed(r)) return;
-          armStepMessage(9, function () {
-            var ok2 = document.getElementById('step8Ok');
-            if (ok2) ok2.innerHTML = '<p class="wok">' + v.text + '</p>';
-          });
-          loadAll();
-        });
-      } else if (st.state === 'failed' || st.state === 'aborted') {
-        step8StopPoll();
-      }
-    }
-
-    /* L-5: a sweep already running (page reload, or coming back to this step) must not read
-       "Not running." -- show it and resume polling. Only a running sweep is rendered here, so a
-       finished one is never re-posted as done on a mere visit. */
-    fetchJsonOr('/api/zones/current_sweep/status', null).then(function (st0) {
-      if (!st0 || st0.state !== 'running' || !document.getElementById('step8Status')) return;
-      renderSweepStatus(st0);
-      step8StopPoll();
-      step8Poll = setInterval(function () {
-        fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
-      }, 2000);
-    });
-
-    document.getElementById('step8Start').addEventListener('click', function () {
-      var errEl = document.getElementById('step8Err');
-      renderErrList(errEl, []);
-      if (!ackBox.checked) { renderErrList(errEl, ['Confirm you are present and it is safe to heat first.']); return; }
-      step8CheckBusy().then(function (busyReason) {
-        if (busyReason) { renderErrList(errEl, [busyReason]); return; }
-        fetch('/api/zones/current_sweep/start', { method: 'POST' }).then(function (r) {
-          return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, body: j }; });
-        }).then(function (res) {
-          if (!res.body || res.body.ok !== true) {
-            // Rejection text rendered verbatim, exactly as the firmware
-            // phrases it (zone_sweep_refusal_str()) -- never paraphrased.
-            renderErrList(errEl, [res.body && res.body.reason ? res.body.reason : 'sweep refused to start']);
-            return;
-          }
-          step8StopPoll();
-          step8Poll = setInterval(function () {
-            fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
-          }, 2000);
-        });
-      });
-    });
-
-    document.getElementById('step8Abort').addEventListener('click', function () {
-      fetch('/api/zones/current_sweep/abort', { method: 'POST' }).then(function () {
-        return fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
-      });
-    });
-
-    document.getElementById('step8SkipLater').addEventListener('click', function () {
-      step8StopPoll();
-      postStepState(8, 'skipped', 'deferred, needs heat + owner').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
-    });
-  });
+// Start-button state of the Verify CT mapping section. The sweep energizes relays one group at a time and the CT setup
+// widget (clamp meter run) owns the same relays and the safety processor's config writer while it runs, so Start is
+// disabled for as long as a CT setup run is active (or its state is not known yet), whatever the presence checkbox
+// says. ctSetupActive is true / false / null (unknown). Pure; unit-tested.
+function ctVerifyStartState(ackChecked, ctSetupActive) {
+  if (ctSetupActive === null || ctSetupActive === undefined) {
+    // The CT setup widget has not reported its state yet: never enable Start on a guess.
+    return { disabled: true, hint: 'Checking CT setup status...' };
+  }
+  if (ctSetupActive) {
+    return { disabled: true, hint: 'CT setup is running above. Finish it (Save and continue) or cancel it before ' +
+      'running the verification sweep.' };
+  }
+  return { disabled: !ackChecked, hint: '' };
 }
 
-/* ---- Step 10 (PID gains: autotune or hand-entered). Requirement 1: hand-
+// Step 7's completion rule after "Stage & commit": the step is only done once nothing is left to verify. That is when
+// CTs are not fitted (ct_installed=0 is a complete answer, not a deferral) or when the board's readiness item
+// ct_attribution already reads ok (an earlier sweep resolved it) and this commit did not change ct_installed or
+// ct_topology (ctChanged). Otherwise the save is recorded on the board but the
+// step stays pending until CT setup and the Verify CT mapping sweep are done. Pure; unit-tested.
+function ctStep7ShouldPostDone(committedCtInstalled, readiness, ctChanged) {
+  if (committedCtInstalled === 0) return true;
+  // This commit changed ct_installed or ct_topology: the readiness read now may still describe the OLD wiring, so an
+  // "ok" proves nothing about the new one. Verify again.
+  if (ctChanged) return false;
+  var items = (readiness && readiness.items) || [];
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].key === 'ct_attribution') return items[i].status === 'ok';
+  }
+  return false;
+}
+
+// The three CT mapping sources for one channel, spelled out so none reads like the other's absence:
+//   sweep   -- zone mapping measured by the verification sweep (GET /api/zones/ct_channel_map mask/relay[])
+//   sp      -- zone mapping committed on the safety processor (committed_mask/committed_relay[])
+//   gain    -- the sweep's k when k_mask has the bit, else the gain CT setup committed on the safety processor
+//              (GET /api/safety/commissioning params 776/777/778 = k_ct_v_per_a[0..2], V per A)
+// Pure; unit-tested.
+var CT_GAIN_PARAM_IDS = [776, 777, 778];
+function ctMapSourceTexts(ch, m, byId) {
+  var sweepTxt = (m.mask & (1 << ch)) ? ctRelayLabel((m.relay || [])[ch]) : 'not run yet';
+  var spTxt = (m.committedMask & (1 << ch)) ? ctRelayLabel((m.committedRelay || [])[ch]) : 'not set';
+  var gainTxt;
+  var sp = byId && byId[CT_GAIN_PARAM_IDS[ch]];
+  if (m.kMask & (1 << ch)) {
+    gainTxt = 'Gain k=' + (m.k || [])[ch] + ' (verification sweep)';
+  } else if (sp && sp.set && isFinite(Number(sp.value))) {
+    gainTxt = 'Gain ' + Number(sp.value) + ' V/A (CT setup)';
+  } else {
+    gainTxt = 'no gain yet';
+  }
+  return { sweep: 'Verification sweep: ' + sweepTxt, sp: 'Safety processor: ' + spTxt, gain: gainTxt };
+}
+
+// Wires the Verify CT mapping section (markup built by renderStep7) once it is in the DOM. The CT setup widget feeds
+// its view to the returned onView(v) on every redraw; Start follows the LAST view it gave (v.active) and stays
+// disabled until the first one arrives. With no widget on the page (hasCtWidget false) there is no CT setup run
+// to wait for. Returns { onView, refresh }.
+function ctVerifyWire(hasCtWidget) {
+  var ackBox = document.getElementById('s7VerifyAck');
+  var startBtn = document.getElementById('s7VerifyStart');
+  var ccActive = hasCtWidget ? null : false;
+  function refresh() {
+    var s = ctVerifyStartState(ackBox.checked, ccActive);
+    startBtn.disabled = s.disabled;
+    var hintEl = document.getElementById('s7VerifyHint');
+    if (hintEl) hintEl.textContent = s.hint;
+  }
+  ackBox.addEventListener('change', refresh);
+  refresh();
+
+  function renderSweepStatus(st) {
+    var statusEl = document.getElementById('s7VerifyStatus');
+    if (!statusEl) { ctVerifyStopPoll(); return; } // the screen was left or re-rendered: nothing to update
+    if (!st) { statusEl.textContent = 'Could not read sweep status.'; return; }
+    statusEl.textContent = 'State: ' + st.state + ' -- zone ' + (st.zone_index + 1) + ', ' + st.zones_done +
+      ' of ' + st.zones_total + ' zones done.' + (st.reason ? ' (' + st.reason + ')' : '') +
+      (st.ct_map_reason ? ' CT mapping: ' + st.ct_map_reason : '');
+    if (st.state === 'done') {
+      ctVerifyStopPoll();
+      var v = ctVerifySweepVerdict(st);
+      var okEl = document.getElementById('s7VerifyOk');
+      if (!v.resolved) {
+        // A sweep that RAN is not a sweep that RESOLVED anything. The
+        // firmware reports which CT channels it could actually attribute
+        // (ct_map_derived_mask); if it could not attribute every zone the
+        // run is INCONCLUSIVE and must not print or persist a green
+        // verdict. Nothing is posted, so the step stays PENDING -- posting
+        // 'skipped' would make computeCompleteness() treat this safety step
+        // as an outstanding reason forever.
+        if (okEl) okEl.innerHTML = '<p class="werr">' + v.text + '</p>';
+        armStepMessage(7, function () {
+          var ok3 = document.getElementById('s7VerifyOk');
+          if (ok3) ok3.innerHTML = '<p class="werr">' + v.text + '</p>';
+        });
+        loadAll();
+        return;
+      }
+      if (okEl) okEl.innerHTML = '<p class="wok">' + v.text + '</p>';
+      postStepState(7, 'done').then(function (r) {
+        if (stepSaveFailed(r)) return;
+        armStepMessage(7, function () {
+          var ok2 = document.getElementById('s7VerifyOk');
+          if (ok2) ok2.innerHTML = '<p class="wok">' + v.text + '</p>';
+        });
+        loadAll();
+      });
+    } else if (st.state === 'failed' || st.state === 'aborted') {
+      ctVerifyStopPoll();
+    }
+  }
+
+  /* L-5: a sweep already running (page reload, or coming back to this step) must not read
+     "Not running." -- show it and resume polling. Only a running sweep is rendered here, so a
+     finished one is never re-posted as done on a mere visit. */
+  fetchJsonOr('/api/zones/current_sweep/status', null).then(function (st0) {
+    if (!st0 || st0.state !== 'running' || !document.getElementById('s7VerifyStatus')) return;
+    renderSweepStatus(st0);
+    ctVerifyStopPoll();
+    ctVerifyPoll = setInterval(function () {
+      fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
+    }, 2000);
+  });
+
+  startBtn.addEventListener('click', function () {
+    var errEl = document.getElementById('s7VerifyErr');
+    renderErrList(errEl, []);
+    var gate = ctVerifyStartState(true, ccActive);
+    if (gate.disabled) { refresh(); renderErrList(errEl, [gate.hint]); return; }
+    if (!ackBox.checked) { renderErrList(errEl, ['Confirm you are present and it is safe to heat first.']); return; }
+    ctVerifyCheckBusy().then(function (busyReason) {
+      if (busyReason) { renderErrList(errEl, [busyReason]); return; }
+      fetch('/api/zones/current_sweep/start', { method: 'POST' }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, body: j }; });
+      }).then(function (res) {
+        if (!res.body || res.body.ok !== true) {
+          // Rejection text rendered verbatim, exactly as the firmware
+          // phrases it (zone_sweep_refusal_str()) -- never paraphrased.
+          renderErrList(errEl, [res.body && res.body.reason ? res.body.reason : 'sweep refused to start']);
+          return;
+        }
+        ctVerifyStopPoll();
+        ctVerifyPoll = setInterval(function () {
+          fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
+        }, 2000);
+      });
+    });
+  });
+
+  /* Current sweep: short, an immediate stop is useful, so no dialog (same as the dashboard run card). */
+  document.getElementById('s7VerifyAbort').addEventListener('click', function () {
+    fetch('/api/zones/current_sweep/abort', { method: 'POST' }).then(function (r) {
+      if (!r.ok) { window.kcAlert('The abort was NOT accepted (HTTP ' + r.status + '). Check the run state.'); }
+    }, function (err) {
+      if (!(window.kcIsAuthCancelled && window.kcIsAuthCancelled(err))) window.kcAlert('No answer from the board. Check the run state.');
+    }).then(function () {
+      return fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
+    });
+  });
+  return { refresh: refresh, onView: function (v) { ccActive = !!(v && v.active); refresh(); } };
+}
+
+/* ---- Step 9 (PID gains: autotune or hand-entered; renumbered from 10 on 2026-12-13). Requirement 1: hand-
  * entered gains COUNT as complete -- autotune is not mandatory, and this
  * screen says so explicitly (not a silently-tolerated loophole). Both
  * paths are offered side by side; autotune links out to the existing
@@ -1293,6 +1510,12 @@ function renderStep8() {
  * link is even followed. Hand-entered gains post straight to the existing
  * narrow POST /api/zones/pid endpoint and re-read the result back, same
  * "confirm, don't assume" pattern main_page.html's PID popup already uses. */
+// Recommend the all-zones autotune whenever at least one heater zone can be tuned (a one-zone kiln included: it is the only autotune left).
+function wizardAzRecommend(zones, thermoCount) {
+  var n = 0;
+  for (var i = 0; i < thermoCount; i++) { var z = zones[i] || {}; if (!autotunePrecheck(z)) n++; }
+  return n >= 1;
+}
 function autotunePrecheck(zone) {
   if (!zone.thermo_mask) {
     return 'zone has no thermocouple channel assigned -- autotune cannot measure a response with no sensor to read';
@@ -1306,40 +1529,10 @@ function autotunePrecheck(zone) {
   return null;
 }
 
-// Cross-zone coupling summary line folded into step 10 (2026-09-19 removal
-// of former step 11 "Coupling matrix (optional)" -- see the comment above
-// WIZARD_STEPS). Reuses GET /api/autotune/matrix verbatim, same as the old
-// step 11 did; ON_OFF zones are excluded from the pair count for the same
-// reason the old step excluded them from its review rows (their coupling
-// row/column is zeroed by construction -- ON_OFF_ZONE.md).
-function couplingSummaryHtml(matrix, zones) {
-  if (!matrix || !matrix.cells) {
-    return '<p class="hint">Cross-zone coupling: no data yet (populated by autotune). ' +
-      '<a href="/settings/zones">View matrix &rarr;</a></p>';
-  }
-  var total = 0, measured = 0;
-  matrix.cells.forEach(function (c) {
-    if (zones[c.i] && zones[c.i].zone_type === 1) return;
-    if (zones[c.j] && zones[c.j].zone_type === 1) return;
-    total++;
-    if (c.valid) measured++;
-  });
-  if (total === 0) {
-    return '<p class="hint">Cross-zone coupling: not applicable for a single-zone kiln (no other ' +
-      'zone to couple with).</p>';
-  }
-  return '<p class="hint">Cross-zone coupling: ' + measured + ' of ' + total +
-    ' pair(s) measured (populated by autotune). <a href="/settings/zones">View matrix &rarr;</a></p>';
-}
-
-function renderStep9() {
-  var el = document.getElementById('stepBody9');
+function renderStep8() {
+  var el = document.getElementById('stepBody8');
   el.innerHTML = '<p class="hint">Loading zones&hellip;</p>';
-  return Promise.all([
-    fetchJsonOr('/api/zones', null),
-    fetchJsonOr('/api/autotune/matrix', null),
-  ]).then(function (r) {
-    var data = r[0], matrix = r[1];
+  return fetchJsonOr('/api/zones', null).then(function (data) {
     if (!data) {
       el.innerHTML = '<p class="werr">Could not reach this board -- reload once it answers again.</p>';
       return;
@@ -1356,6 +1549,10 @@ function renderStep9() {
       'noticed. <code>/api/readiness</code>\'s <code>autotune</code> item accepts either a full identified ' +
       'model or <code>kp &gt; 0</code> typed in by hand, for every zone, and this screen checks the exact ' +
       'same thing.</p>';
+    if (wizardAzRecommend(zones, thermoCount)) {
+      html += '<p class="hint"><b>Recommended: <a href="/settings/zones#azAutotuneCard">Autotune all zones</a></b> -- ' +
+        'one run (empty kiln, furniture only, pick the highest cone you fire to) tunes every heater zone together; on a kiln with one zone it tunes that zone.</p>';
+    }
     for (var i = 0; i < thermoCount; i++) {
       var z = zones[i] || {};
       var pre = autotunePrecheck(z);
@@ -1367,35 +1564,32 @@ function renderStep9() {
         html += '<p class="werr">Autotune refuses this zone: "' + window.kcEscapeHtml(pre) + '" ' +
           'Hand-enter gains instead, or fix the cause above first.</p>';
       } else {
-        html += '<p class="hint"><a href="/settings/zones">Run autotune on this zone &rarr;</a> (multi-hour, ' +
-          'one zone at a time, needs a rested kiln at ambient -- the linked page shows the full warning and ' +
-          'every other real-time refusal from the engine).</p>';
+        html += '<p class="hint">Autotune can measure this zone: use the all-zones autotune linked above.</p>';
       }
-      html += '<div class="wfield"><label>Kp</label><input type="number" step="0.0001" class="s10kp" data-zone="' +
+      html += '<div class="wfield"><label>Kp</label><input type="number" step="0.0001" class="s9kp" data-zone="' +
         i + '" value="' + (z.pid_kp || 0) + '"></div>';
-      html += '<div class="wfield"><label>Ki</label><input type="number" step="0.0001" class="s10ki" data-zone="' +
+      html += '<div class="wfield"><label>Ki</label><input type="number" step="0.0001" class="s9ki" data-zone="' +
         i + '" value="' + (z.pid_ki || 0) + '"></div>';
-      html += '<div class="wfield"><label>Kd</label><input type="number" step="0.0001" class="s10kd" data-zone="' +
+      html += '<div class="wfield"><label>Kd</label><input type="number" step="0.0001" class="s9kd" data-zone="' +
         i + '" value="' + (z.pid_kd || 0) + '"></div>';
-      html += '<button type="button" class="s10save" data-zone="' + i + '">Save gains for zone ' + (i + 1) + '</button>';
-      html += '<span class="s10result" data-zone="' + i + '"></span></div>';
+      html += '<button type="button" class="s9save" data-zone="' + i + '">Save gains for zone ' + (i + 1) + '</button>';
+      html += '<span class="s9result" data-zone="' + i + '"></span></div>';
     }
-    html += couplingSummaryHtml(matrix, zones);
     html += '<p class="hint">Status: ' + window.kcEscapeHtml(
-      (latestMerged.filter(function (m) { return m.id === 9; })[0] || {}).detail || '') + '</p>';
+      (latestMerged.filter(function (m) { return m.id === 8; })[0] || {}).detail || '') + '</p>';
     el.innerHTML = html;
 
-    el.querySelectorAll('.s10save').forEach(function (btn) {
+    el.querySelectorAll('.s9save').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var zi = parseInt(this.dataset.zone, 10);
         var card = el.querySelector('.zonecard[data-zone="' + zi + '"]');
-        var kp = parseFloat(card.querySelector('.s10kp').value);
-        var ki = parseFloat(card.querySelector('.s10ki').value);
-        var kd = parseFloat(card.querySelector('.s10kd').value);
-        var resultEl = card.querySelector('.s10result');
+        var kp = parseFloat(card.querySelector('.s9kp').value);
+        var ki = parseFloat(card.querySelector('.s9ki').value);
+        var kd = parseFloat(card.querySelector('.s9kd').value);
+        var resultEl = card.querySelector('.s9result');
         if (!(kp >= 0 && kp <= 1000) || !(ki >= 0 && ki <= 1000) || !(kd >= 0 && kd <= 1000)) {
           resultEl.textContent = 'Kp/Ki/Kd must each be between 0 and 1000.';
-          resultEl.className = 's10result werr';
+          resultEl.className = 's9result werr';
           return;
         }
         resultEl.textContent = 'Applying…';
@@ -1414,24 +1608,25 @@ function renderStep9() {
             var matched = !!stored && pidReadbackMatches(kp, stored.pid_kp) &&
               pidReadbackMatches(ki, stored.pid_ki) && pidReadbackMatches(kd, stored.pid_kd);
             resultEl.textContent = matched ? 'Stored.' : 'WARNING: board reports different gains than sent.';
-            resultEl.className = matched ? 's10result wok' : 's10result werr';
+            resultEl.className = matched ? 's9result wok' : 's9result werr';
             var allKp = matched && cfg2.zones.slice(0, thermoCount).every(function (zz) { return zz && zz.pid_kp > 0; });
             if (allKp) {
-              postStepState(9, 'done').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
+              postStepState(8, 'done').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
             }
           });
         }).catch(function (e) {
           if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(e)) return;
           resultEl.textContent = 'Not applied: ' + e.message;
-          resultEl.className = 's10result werr';
+          resultEl.className = 's9result werr';
         });
       });
     });
   });
 }
 
-/* ---- Step 11 (first profile + final readiness gate, renumbered from 12 on
- * 2026-09-19 when former step 11 "Coupling matrix (optional)" was removed).
+/* ---- Step 10 (first profile + final readiness gate, renumbered from 12 on
+ * 2026-09-19 when former step 11 "Coupling matrix (optional)" was removed, then
+ * to 11 and, 2026-12-13, to 10 when CT mapping verification merged into step 7).
  * Requirement 4: the completion gate itself is NOT reimplemented here --
  * computeCompleteness() (already landed, already tested) is the single
  * source of truth and is rendered on the OVERVIEW screen's gate banner;
@@ -1442,23 +1637,24 @@ function renderStep9() {
  * design (plan section 5: the wizard stores no config value and no
  * completion flag; the only authority is /api/readiness, read fresh every
  * time). */
-function renderStep10() {
-  var el = document.getElementById('stepBody10');
+function renderStep9() {
+  var el = document.getElementById('stepBody9');
   el.innerHTML = '<p class="hint">Loading&hellip;</p>';
   return fetchJsonOr('/api/profiles', null).then(function (profiles) {
     var gate = computeCompleteness(latestMerged, latestReadiness);
     var html = gate.complete
-      ? '<div class="gate gate-complete">Setup complete -- every readiness item is ok or deliberately off, ' +
+      ? '<div class="gate gate-complete">Setup complete -- every setup item is ok or deliberately off, ' +
         'and no safety-relevant step was skipped.</div>'
       : ('<div class="gate gate-incomplete">Not complete yet:<ul>' +
         gateReasonsHtml(gate.reasons) + '</ul></div>');
+    html += runtimeNoticeHtml(gate.runtime);
     html += '<p class="hint">' + ((profiles && profiles.length) ? profiles.length + ' profile(s) saved.' :
       'No profile saved yet.') + ' <a href="/profiles">Manage profiles &rarr;</a></p>';
     el.innerHTML = html;
   });
 }
 
-/* ---- Step 11 (WEB_AUTH_PLAN.md section 11; renumbered from 13 to 12 on
+/* ---- Step 11 here is displayed number, id 10 (WEB_AUTH_PLAN.md section 11; renumbered from 13 to 12 on
  * 2026-09-19 when former step 11 "Coupling matrix (optional)" was removed,
  * then from 12 to 11 later the same day when the standalone CT step was
  * folded into step 7): "the setup wizard should recommend enabling it. It
@@ -1474,8 +1670,8 @@ function renderStep10() {
  * (same "no wizard-owned copy of a config value" rule every other step
  * follows). readinessKeys: [] -- like step 0, this step is optional and
  * never blocks the final completeness gate. */
-function renderStep11() {
-  var el = document.getElementById('stepBody11');
+function renderStep10() {
+  var el = document.getElementById('stepBody10');
   el.innerHTML = '<p class="hint">Loading&hellip;</p>';
   // Reads/writes the real routes directly (GET /api/auth/config, POST
   // /api/auth/security) -- credentials are staged in this form's own inputs
@@ -1497,23 +1693,23 @@ function renderStep11() {
       'firing or change a safety limit -- the OTA/factory-reset/system-reset routes are open too ' +
       'while login is off.</p>' +
       statusLine +
-      '<div class="wfield"><label for="s11User">Administrator username</label>' +
-      '<input type="text" id="s11User" autocomplete="username" value="' + window.kcEscapeHtml(adminUser) + '"></div>' +
-      '<div class="wfield"><label for="s11Pass">Administrator password</label>' +
-      '<input type="password" id="s11Pass" autocomplete="new-password" placeholder="leave blank to keep current"></div>' +
+      '<div class="wfield"><label for="s10User">Administrator username</label>' +
+      '<input type="text" id="s10User" autocomplete="username" value="' + window.kcEscapeHtml(adminUser) + '"></div>' +
+      '<div class="wfield"><label for="s10Pass">Administrator password</label>' +
+      '<input type="password" id="s10Pass" autocomplete="new-password" placeholder="leave blank to keep current"></div>' +
       '<label style="display:flex;align-items:center;gap:0.5em;min-height:32px;">' +
-      '<input type="checkbox" id="step11Enable"' + (webOn ? ' checked' : '') + '> Require this login for the web UI</label>' +
-      '<div id="step11Err"></div><p id="step11Msg" class="hint"></p>' +
-      '<div class="gnav"><button type="button" id="step11Save">Save credentials &amp; policy</button>' +
-      '<button type="button" id="step11Skip">Skip (optional) &amp; mark done</button></div>';
+      '<input type="checkbox" id="step10Enable"' + (webOn ? ' checked' : '') + '> Require this login for the web UI</label>' +
+      '<div id="step10Err"></div><p id="step10Msg" class="hint"></p>' +
+      '<div class="gnav"><button type="button" id="step10Save">Save credentials &amp; policy</button>' +
+      '<button type="button" id="step10Skip">Skip (optional) &amp; mark done</button></div>';
     el.innerHTML = html;
-    var errEl = document.getElementById('step11Err');
-    var msgEl = document.getElementById('step11Msg');
-    document.getElementById('step11Save').addEventListener('click', function () {
+    var errEl = document.getElementById('step10Err');
+    var msgEl = document.getElementById('step10Msg');
+    document.getElementById('step10Save').addEventListener('click', function () {
       msgEl.textContent = '';
-      var username = document.getElementById('s11User').value.trim();
-      var password = document.getElementById('s11Pass').value;
-      var wantEnable = document.getElementById('step11Enable').checked;
+      var username = document.getElementById('s10User').value.trim();
+      var password = document.getElementById('s10Pass').value;
+      var wantEnable = document.getElementById('step10Enable').checked;
       if (wantEnable && !username) {
         renderErrList(errEl, ['Enter an administrator username before requiring login.']);
         return;
@@ -1533,8 +1729,8 @@ function renderStep11() {
         return;
       }
       renderErrList(errEl, []);
-      var unlock11 = lockSave('step11Save');
-      if (!unlock11) return;
+      var unlock10 = lockSave('step10Save');
+      if (!unlock10) return;
       var chain = Promise.resolve();
       var pwSaved = false;
       if (username && password) {
@@ -1582,7 +1778,7 @@ function renderStep11() {
         });
       }).then(function (r) {
         if (!r.ok) {
-          renderErrList(errEl, [step11FailureText(pwSaved, (r.body && r.body.error) || 'Save refused -- see status above and try again.')]);
+          renderErrList(errEl, [step10FailureText(pwSaved, (r.body && r.body.error) || 'Save refused -- see status above and try again.')]);
           return;
         }
         // Re-read the policy: the text below reports what the board says, not what was sent.
@@ -1593,14 +1789,14 @@ function renderStep11() {
         }).then(function (cfg) {
           msgEl.textContent = wizardLoginReadBackText(wantEnable, cfg);
           if (!cfg || typeof cfg.web_enabled === 'undefined' || !!cfg.web_enabled !== !!wantEnable) {
-            renderErrList(errEl, ['The board does not report the requested login setting. Step 12 is NOT marked done -- check and save again.']);
+            renderErrList(errEl, ['The board does not report the requested login setting. Step 11 is NOT marked done -- check and save again.']);
             return null;
           }
-          return postStepState(11, 'done');
+          return postStepState(10, 'done');
         }, function (rbErr) {
           if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(rbErr)) throw rbErr;
           msgEl.textContent = wizardLoginReadBackText(wantEnable, null);
-          renderErrList(errEl, ['Could not read the setting back to confirm it. Step 12 is NOT marked done -- try again.']);
+          renderErrList(errEl, ['Could not read the setting back to confirm it. Step 11 is NOT marked done -- try again.']);
           return null;
         }).then(function (r) { if (r && !stepSaveFailed(r)) loadAll(); });
       }).catch(function (err) {
@@ -1608,17 +1804,17 @@ function renderStep11() {
           renderErrList(errEl, ['Sign-in cancelled.']);
           return;
         }
-        renderErrList(errEl, [step11FailureText(pwSaved, (err && err.message) ||
+        renderErrList(errEl, [step10FailureText(pwSaved, (err && err.message) ||
           'Could not reach the board to save this -- try again once it answers.')]);
-      }).then(unlock11);
+      }).then(unlock10);
     });
-    document.getElementById('step11Skip').addEventListener('click', function () {
-      postStepState(11, 'skipped', 'optional, deferred').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
+    document.getElementById('step10Skip').addEventListener('click', function () {
+      postStepState(10, 'skipped', 'optional, deferred').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
     });
   });
 }
 
-/* Step 11 read-back text. cfg = parsed GET /api/auth/config, or null when it could not be read
+/* Step 11 (id 10) read-back text. cfg = parsed GET /api/auth/config, or null when it could not be read
  * (401, network): then only "sent" is claimed. Pure; unit-tested. */
 function wizardLoginReadBackText(wantEnable, cfg) {
   if (!cfg || typeof cfg.web_enabled === 'undefined') {
@@ -1636,6 +1832,16 @@ function wizardLoginReadBackText(wantEnable, cfg) {
  * abs_max_temp_c (id 260), ct_installed (id 265), ct_topology (id 799). Same
  * ids, same enum codes as that page -- this is not a second, possibly-
  * disagreeing definition of what those numbers mean. ---- */
+var STEP7_MAINS_MIN_V = 50, STEP7_MAINS_MAX_V = 500;   /* the safety processor's own range */
+var STEP7_MAX_RATE_MIN = 15, STEP7_MAX_RATE_MAX = 60;
+var STEP7_MAINS_SUGGESTED_V = 240;
+var STEP7_POWER_MAX_W = 1000000, STEP7_POWER_MIN_W = 100;
+/* Sum of the zones' heater coil powers when they are known, else '' (the user then types the nameplate figure). */
+function step7SuggestedPowerW(zones) {
+  var sum = 0, all = true;
+  (zones || []).forEach(function (z) { if (z && z.coil_power_w > 0) sum += z.coil_power_w; else all = false; });
+  return (all && sum > 0) ? Math.round(sum) : '';
+}
 var STEP7_TC_TYPES = [
   [0, 'Type B'], [1, 'Type E'], [2, 'Type J'], [3, 'Type K'],
   [4, 'Type N'], [5, 'Type R'], [6, 'Type S'], [7, 'Type T'],
@@ -1645,6 +1851,26 @@ var STEP7_ENUM_LABELS = {
   265: [[1, 'Yes -- CTs fitted'], [0, 'No -- no CTs']],
   799: [[0, 'Per-zone'], [1, 'Summed']],
 };
+/* The Pico rewrites ct_topology (799) from zone_ct_channel (800-802): identity
+ * reads 0, any other map reads 1. The real topology is "summed" only when all
+ * three zone_ct_channel entries are 2; 799 decides only when that group is
+ * not fully set. Returns 0, 1, or null (unknown). */
+function step7DerivedCtTopology(byId) {
+  var all = true, summed = true;
+  for (var id = 800; id <= 802; id++) {
+    var p = byId[id];
+    if (!p || !p.set) { all = false; break; }
+    if (Number(p.value) !== 2) summed = false;
+  }
+  if (all) return summed ? 1 : 0;
+  if (byId[799] && byId[799].set) return Number(byId[799].value) !== 0 ? 1 : 0;
+  return null;
+}
+/* 799 is posted only when the operator changed the select from its loaded value. */
+function step7ShouldPostCtTopology(loadedValue, currentValue) {
+  return String(loadedValue === null || loadedValue === undefined ? '' : loadedValue) !== String(currentValue);
+}
+
 function step7EnumLabelFor(id, rawValue) {
   var opts = STEP7_ENUM_LABELS[id];
   if (!opts) return null;
@@ -1678,43 +1904,167 @@ function validateStep7(fields, zoneMaxTemps) {
   }
   if (fields.tcOffsetC !== '' && (!isFinite(fields.tcOffsetC) ||
       Math.abs(Number(fields.tcOffsetC)) > STEP7_TC_OFFSET_MAX_C)) {
-    errors.push('Calibration offset (tc_offset_c) must be a finite number within +/-' +
-      STEP7_TC_OFFSET_MAX_C + ' °C (the safety processor refuses more).');
+    errors.push('Calibration offset must be a finite number within +/-' +
+      kgTT(STEP7_TC_OFFSET_MAX_C, 'delta', ' ') + ' (the safety processor refuses more).');
   }
   // tc_sheath_tau_s (id 267, 0x010B): bare = 0, tubed = a whole number of seconds 1..600.
   if (fields.tcSheath !== 'bare' && fields.tcSheath !== 'tubed') {
-    errors.push('Answer whether the safety processor\'s thermocouple is bare or in a protection tube ' +
-      '(tc_sheath_tau_s).');
+    errors.push('Answer whether the safety processor\'s thermocouple is bare or in a protection tube' +
+      '.');
   } else if (fields.tcSheath === 'tubed' &&
              !(Number.isInteger(fields.tcSheathTauS) && fields.tcSheathTauS >= 1 && fields.tcSheathTauS <= 600)) {
-    errors.push('Tube time constant (tc_sheath_tau_s) must be a whole number of seconds from 1 to 600 ' +
+    errors.push('Tube time constant must be a whole number of seconds from 1 to 600 ' +
       '(choose "bare" for 0).');
   }
   if (!(fields.absMaxTempC > 0) || fields.absMaxTempC > STEP7_ABS_MAX_TEMP_MAX_C) {
-    errors.push('Enter the safety processor\'s absolute-maximum ceiling (abs_max_temp_c) -- a real ' +
-      'positive number up to ' + STEP7_ABS_MAX_TEMP_MAX_C + ' °C, no "unlimited" value.');
+    errors.push('Enter the safety processor\'s absolute-maximum ceiling -- a real ' +
+      'positive number up to ' + kgTT(STEP7_ABS_MAX_TEMP_MAX_C, 'abs', ' ') + ', no "unlimited" value.');
   } else {
     var maxZone = (zoneMaxTemps || []).filter(function (v) { return v > 0; })
       .reduce(function (a, b) { return Math.max(a, b); }, 0);
     if (maxZone > 0 && kgR6(fields.absMaxTempC) < kgR6(maxZone)) {
-      errors.push('abs_max_temp_c (' + fields.absMaxTempC + ' °C) is BELOW the highest configured ' +
-        'zone max_temp_c (' + maxZone + ' °C). The Pico\'s ceiling is a second set of eyes and must ' +
-        'never be tighter than the ESP\'s -- refused, not clamped. Raise abs_max_temp_c or lower that ' +
+      errors.push('The absolute-maximum ceiling (' + kgTT(fields.absMaxTempC, 'abs', ' ') + ') is BELOW the highest configured ' +
+        'zone max temp (' + kgTT(maxZone, 'abs', ' ') + '). The safety processor\'s ceiling is a second check and must ' +
+        'never be lower than the controller\'s limit, so it is not saved. Raise the absolute-maximum ceiling or lower that ' +
         'zone\'s max temp in step 7 first.');
     }
   }
   if (fields.ctInstalled !== 0 && fields.ctInstalled !== 1) {
-    errors.push('Answer whether current transformers (CTs) are physically fitted (ct_installed) -- no ' +
-      'default is safe here, the firmware cannot see whether one is clamped on.');
+    errors.push('Answer whether current transformers (CTs) are physically fitted -- no ' +
+      'default is safe here, the controller cannot see whether one is clamped on.');
   } else if (fields.ctInstalled === 1 && fields.ctTopology !== 0 && fields.ctTopology !== 1) {
-    errors.push('Choose the CT topology (ct_topology: per-zone or summed) -- required whenever CTs are fitted.');
+    errors.push('Choose the CT topology (per-zone or summed) -- required whenever CTs are fitted.');
+  }
+  // mains_voltage_v (id 782) and max_rate_c_per_min (id 516) are part of the safety processor's own "commissioned"
+  // test (config_params_all_required_set), so this step must write them. Mains: the supply this kiln really runs on.
+  if (!(Number(fields.mainsV) >= STEP7_MAINS_MIN_V && Number(fields.mainsV) <= STEP7_MAINS_MAX_V)) {
+    errors.push('Enter the mains supply voltage this kiln runs on (' + STEP7_MAINS_MIN_V + ' to ' + STEP7_MAINS_MAX_V +
+      ' V, for example 240).');
+  }
+  // max_expected_power_w (id 793): the readiness item "Safety processor commissioned" counts it, so it must be answered.
+  var pw = Number(fields.powerW);
+  if (!(isFinite(pw) && pw >= STEP7_POWER_MIN_W && pw <= STEP7_POWER_MAX_W)) {
+    errors.push('Enter how much power this kiln draws at full output, in watts (' + STEP7_POWER_MIN_W + ' to ' +
+      STEP7_POWER_MAX_W + ', for example volts times amps from the nameplate). The kiln uses it to check the current ' +
+      'sensors, to limit the first heating of an autotune and to work out energy and cost.');
+  }
+  // Rate guard: 0 = off (ships off); otherwise the safety processor accepts 15 to 60 C/min.
+  var mr = Number(fields.maxRateCPerMin);
+  if (!(isFinite(mr) && (mr === 0 || (mr >= STEP7_MAX_RATE_MIN && mr <= STEP7_MAX_RATE_MAX)))) {
+    errors.push('Rate guard (max_rate_c_per_min): enter 0 to switch it off, or at least ' + kgTT(STEP7_MAX_RATE_MIN, 'delta', ' ') +
+      ' per minute (at most ' + kgTT(STEP7_MAX_RATE_MAX, 'delta', ' ') + '). The safety processor does not accept anything in between.');
   }
   return { valid: errors.length === 0, errors: errors };
+}
+
+/* The pairs step 7's "Stage & commit" posts. Pure, so the host drive runs this exact list. ids 257/258/259 are the
+ * deprecated tc_source / borrowed_zone_index / tc_placement_mode: the safety processor still needs their set bits
+ * and the server forces them to 0 whatever is sent, the same as /safety/commissioning sends them. */
+function step7BuildBodyPairs(fields, ctTopoLoaded, byId) {
+  var pairs = [
+    { id: 261, name: 'tc_type', value: fields.tcType },
+    { id: 266, name: 'tc_offset_c', value: fields.tcOffsetC },
+    { id: 260, name: 'abs_max_temp_c', value: fields.absMaxTempC },
+    { id: 267, name: 'tc_sheath_tau_s', value: fields.tcSheathTauS },
+    { id: 265, name: 'ct_installed', value: fields.ctInstalled },
+    { id: 782, name: 'mains_voltage_v', value: fields.mainsV },
+    { id: 793, name: 'max_expected_power_w', value: fields.powerW },
+    { id: 516, name: 'max_rate_c_per_min', value: fields.maxRateCPerMin },
+    { id: 257, name: 'tc_source (deprecated, fixed 0)', value: 0 },
+    { id: 258, name: 'borrowed_zone_index (deprecated, fixed 0)', value: 0 },
+    { id: 259, name: 'tc_placement_mode (deprecated, fixed 0)', value: 0 },
+  ];
+  if (fields.ctInstalled === 0) {
+    /* No CT: nothing to map, but the readiness item still counts zone_ct_channel[0..2] (ids 800-802). Each zone's own
+     * channel (the compiled identity default) is the only meaningful answer. With CTs, CT setup writes them. */
+    /* M1: only where the safety processor has none stored. An existing map stays: rewriting it as identity would move
+     * zones to other channels and clear their stored normal currents. */
+    [0, 1, 2].forEach(function (z) {
+      if (!(byId && byId[800 + z] && byId[800 + z].set)) pairs.push({ id: 800 + z, name: 'zone_ct_channel[' + z + ']', value: z });
+    });
+  }
+  if (fields.ctInstalled === 1 && step7ShouldPostCtTopology(ctTopoLoaded, fields.ctTopology)) {
+    pairs.push({ id: 799, name: 'ct_topology', value: fields.ctTopology });
+  }
+  return pairs;
 }
 
 /* ==========================================================================
  * DOM wiring below. Kept separate from the pure functions above on purpose.
  * ========================================================================== */
+
+/* Step 7's form: what the stored safety values put into the fields, and what the fields then say. Both work through
+ * document.getElementById only, so the host drive runs them on stand-in elements. fillLoaded returns the loaded CT topology. */
+function step7FillLoaded(byId) {
+  function setVal(id, v) { var e2 = document.getElementById(id); if (e2 && v !== undefined && v !== null) e2.value = String(v); }
+  if (byId[261] && byId[261].set) setVal('s7TcType', byId[261].value);
+  if (byId[266] && byId[266].set) window.kcUnit.bindInput(document.getElementById('s7TcOffset'), Number(byId[266].value), 'delta');
+  if (byId[260] && byId[260].set) window.kcUnit.bindInput(document.getElementById('s7AbsMax'), Number(byId[260].value), 'abs');
+  if (byId[267] && byId[267].set) {
+    var tau267 = Number(byId[267].value);
+    setVal('s7TcSheath', tau267 > 0 ? 'tubed' : 'bare');
+    if (tau267 > 0) setVal('s7TcTau', tau267);
+  }
+  if (byId[782] && byId[782].set) setVal('s7Mains', byId[782].value);
+  if (byId[793] && byId[793].set && Number(byId[793].value) > 0) setVal('s7Power', byId[793].value);
+  if (byId[516] && byId[516].set) window.kcUnit.bindInput(document.getElementById('s7MaxRate'), Number(byId[516].value), 'delta');
+  if (byId[265] && byId[265].set) setVal('s7CtInstalled', byId[265].value);
+  var topo = step7DerivedCtTopology(byId);
+  if (topo !== null) setVal('s7CtTopology', topo);
+  return topo;
+}
+function step7ReadFields() {
+  function g(id) { return document.getElementById(id); }
+  var tcOffsetEl = g('s7TcOffset'), tcSheathRaw = g('s7TcSheath').value, tcTauRaw = g('s7TcTau').value;
+  var tcTypeRaw = g('s7TcType').value, ctInstalledRaw = g('s7CtInstalled').value, ctTopologyRaw = g('s7CtTopology').value;
+  return {
+    tcType: tcTypeRaw === '' ? -1 : parseInt(tcTypeRaw, 10),
+    tcOffsetC: tcOffsetEl.value === '' ? 0 : window.kcUnit.readInput(tcOffsetEl, 'delta'),
+    absMaxTempC: window.kcUnit.readInput(g('s7AbsMax'), 'abs'),
+    tcSheath: tcSheathRaw,
+    tcSheathTauS: tcSheathRaw === 'tubed' ? (tcTauRaw === '' ? NaN : Number(tcTauRaw)) : 0,
+    ctInstalled: ctInstalledRaw === '' ? -1 : parseInt(ctInstalledRaw, 10),
+    ctTopology: ctTopologyRaw === '' ? -1 : parseInt(ctTopologyRaw, 10),
+    mainsV: g('s7Mains').value === '' ? NaN : Number(g('s7Mains').value),
+    powerW: g('s7Power').value === '' ? NaN : Number(g('s7Power').value),
+    maxRateCPerMin: g('s7MaxRate').value === '' ? NaN : window.kcUnit.readInput(g('s7MaxRate'), 'delta'),
+  };
+}
+
+/* WIZ2-R2 M3: "not read yet" is not "not set". The board answers set:false for every value both when nothing is stored and when
+ * it cannot tell (link just came up, peer version unknown, older safety processor firmware); only unset_reporting_reliable
+ * separates them. Values count as read only with the link up, the unset flags reliable and the cache not stale. */
+function step7ValuesRead(c) {
+  return !!(c && c.params && c.link_up === true && c.unset_reporting_reliable === true && c.stale !== true);
+}
+var STEP7_NOT_READ_TEXT = 'The safety processor\'s stored values have not been read yet, so nothing here can be edited or written ' +
+  '(the link may have only just come up, or the safety processor\'s firmware is older). Try again in a few seconds.';
+
+/* The save of step 7: re-reads the safety processor, builds the pairs against what it holds NOW (an unreadable read refuses: the
+ * zone channel map must never be written blind), asks the confirm box for the changes, writes, reads back. confirmFn is only for
+ * the host drive; the page uses the themed confirm. */
+function step7Commit(fields, ctTopoLoaded, setMsg, confirmFn) {
+  return fetchJsonOr('/api/safety/commissioning', null).then(function (freshCommissioning) {
+    if (!freshCommissioning || !freshCommissioning.params) {
+      return { ok: false, message: 'Could not read the safety processor\'s stored values -- nothing was written. Try again.' };
+    }
+    if (!step7ValuesRead(freshCommissioning)) {
+      return { ok: false, message: 'Not saved: ' + STEP7_NOT_READ_TEXT };
+    }
+    var freshById = {};
+    freshCommissioning.params.forEach(function (p) { freshById[p.id] = p; });
+    var bodyPairs = step7BuildBodyPairs(fields, ctTopoLoaded, freshById);
+    var criticalIds = bodyPairs.map(function (p) { return p.id; });
+    var critical = window.kcCommissioningFindCriticalChanges(freshCommissioning.params, criticalIds, bodyPairs, step7EnumLabelFor);
+    var mapMoved = critical.some(function (c) { return c.id >= 800 && c.id <= 802 && c.oldDisplay !== '(unset)'; });
+    return window.kcCommissioningCommitAndVerify(bodyPairs, critical, {
+      extraLines: mapMoved ? ['The stored normal currents of the zones whose current sensor channel changes are cleared; run the current sensor setup again for them.'] : [],
+      setMsg: setMsg,
+      confirmFn: confirmFn,
+      confirmPrefix: 'This WRITES THE SAFETY PROCESSOR\'S (RP2040) FLASH -- safety-processor commissioning:',
+    });
+  });
+}
 
 var latestMerged = [];
 var latestReadiness = { items: [] };
@@ -1776,7 +2126,7 @@ function gRenderOverview() {
   var gate = computeCompleteness(latestMerged, latestReadiness);
   var gateEl = document.getElementById('gateBanner');
   if (gate.complete) {
-    gateEl.innerHTML = '<div class="gate gate-complete">Setup complete -- every readiness item is ' +
+    gateEl.innerHTML = '<div class="gate gate-complete">Setup complete -- every setup item is ' +
       'ok or deliberately off, and no safety-relevant step was skipped.</div>';
   } else {
     gateEl.innerHTML = '<div class="gate gate-incomplete">Setup NOT complete. Outstanding before this ' +
@@ -1784,6 +2134,7 @@ function gRenderOverview() {
       gateReasonsHtml(gate.reasons) +
       '</ul></div>';
   }
+  gateEl.innerHTML += runtimeNoticeHtml(gate.runtime);
 }
 
 function currentStepId() {
@@ -1809,7 +2160,19 @@ function currentStepId() {
 // eye.
 var gRenderNavCount = 0;
 
+/* Leaving step 8 (id 7) while this page holds a live CT setup run abandons it: ask first. Yes = cancel the run
+ * (heat off) then navigate; No = stay on step 8. Refresh/reload never gets here (the widget adopts the run). */
+var gCtLeaveOk = false;
 function gRenderTarget(target) {
+  if (!gCtLeaveOk && target !== 7 && step7Cc && step7Cc.isActive() && window.kcConfirm) {
+    return window.kcConfirm(window.kcCtCommission.leaveMessage).then(function (ok) {
+      if (!ok) { window.location.hash = '#step=7'; return; }
+      return step7Cc.cancelRun().then(function () {
+        gCtLeaveOk = true;
+        try { gRenderTarget(target); } finally { gCtLeaveOk = false; }
+      });
+    });
+  }
   gRenderNavCount++;
   var overview = document.getElementById('gscreenOverview');
   var stepScreen = document.getElementById('gscreenStep');
@@ -1841,7 +2204,7 @@ function gGoto(target) {
  * (gRenderStepDetail) and when a step's progress save succeeds (postStepState). */
 var kcDirty = false;
 var kcEditSeq = 0; /* bumped by every real edit: a save clears the guard only for edits made before it was sent */
-[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].forEach(function (id) {
+[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].forEach(function (id) {
   var body = document.getElementById('stepBody' + id);
   if (!body) return;
   body.addEventListener('input', function () { kcDirty = true; kcEditSeq++; });
@@ -1860,7 +2223,7 @@ window.addEventListener('beforeunload', function (e) {
 // reflect the board's own merged verdict rather than an optimistic local guess.
 function postStepState(stepId, state, note) {
   var seqAtSend = kcEditSeq;
-  var body = 'step=' + stepId + '&state=' + encodeURIComponent(state) +
+  var body = 'layout=' + SETUP_WIZARD_LAYOUT + '&step=' + stepId + '&state=' + encodeURIComponent(state) +
     (note ? ('&note=' + encodeURIComponent(note)) : '');
   return fetch('/api/setup/progress', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body,
@@ -1906,7 +2269,7 @@ function step3SettleThenVerify(thermoCount) {
 }
 
 // WZ-13: if the password write succeeded but the policy write did not, say so.
-function step11FailureText(passwordSaved, msg) {
+function step10FailureText(passwordSaved, msg) {
   if (!passwordSaved) return msg;
   return 'The administrator login details WERE saved, but the login setting change was not applied: ' + msg;
 }
@@ -2063,13 +2426,41 @@ function renderStep1() {
  * gate. ---- */
 var step2Poll = null;
 
-function step2ZoneRowHtml(i, z) {
-  var bits = '';
-  for (var ch = 0; ch < THERMO_COUNT_MAX; ch++) {
-    var checked = (z.thermo_mask & (1 << ch)) ? ' checked' : '';
-    bits += '<label><input type="checkbox" class="s2chan" data-zone="' + i + '" data-ch="' + ch + '"' +
-      checked + '> Ch ' + ch + '</label>';
+/* Effective thermo_mask for each of the n rows. Never auto-assign a TC to a row the operator already has:
+ * a row below validCount keeps its mask as is (0 = left on "Choose one..."). A grown row keeps the hidden
+ * stored mask when it is a single TC0..TC2 bit no visible row uses, else the lowest unused TC0..TC2, else 0. */
+function step2EffectiveMasks(n, zones, validCount) {
+  var eff = [], used = 0, i, m, b;
+  zones = zones || [];
+  for (i = 0; i < n && i < validCount; i++) {
+    eff[i] = (zones[i] && zones[i].thermo_mask) || 0;
+    used |= eff[i];
   }
+  for (i = validCount; i < n; i++) {
+    m = (zones[i] && zones[i].thermo_mask) || 0;
+    if (zones[i] && zones[i].zone_type === 1) { eff[i] = 0; continue; } /* ON/OFF row: never auto-assign a TC */
+    if ((m === 1 || m === 2 || m === 4) && !(used & m)) { eff[i] = m; used |= m; continue; }
+    eff[i] = 0;
+    for (b = 0; b < THERMO_COUNT_MAX; b++) { if (!(used & (1 << b))) { eff[i] = 1 << b; used |= eff[i]; break; } }
+  }
+  return eff;
+}
+
+function step2ZoneRowHtml(i, z) {
+  /* One zone, one thermocouple (owner 2026-11-28): a single choice among TC0..TC2 and the safety
+   * processor's J7 thermocouple (thermo_mask bit 3). A legacy zero or multi-bit mask shows the
+   * "choose one" placeholder, which validateStep2 refuses until one is picked. */
+  var tm = z.thermo_mask || 0; // no & 15: a stored mask with a bit above 3 shows the placeholder
+  var single = (tm > 0 && tm <= 8 && !(tm & (tm - 1))) ? tm : 0;
+  var bits = '<select class="s2tc" data-zone="' + i + '">' +
+    '<option value=""' + (single ? '' : ' selected') + '>Choose one...</option>';
+  for (var ch = 0; ch < THERMO_COUNT_MAX; ch++) {
+    bits += '<option value="' + (1 << ch) + '"' + (single === (1 << ch) ? ' selected' : '') + '>TC' + ch + '</option>';
+  }
+  bits += '<option value="8"' + (single === 8 ? ' selected' : '') + '>Safety thermocouple (J7)</option></select>' +
+    '<div class="hint j7warn">Choosing J7: control and the safety processor\'s over-temperature check then read the same ' +
+    'sensor (this zone\'s control and the safety check share one sensor), so a fault in it affects both. ' +
+    'Needs safety processor firmware v19 or later.</div>';
   var commissioned = isZoneCommissioned(z);
   var badge = commissioned ? '<span class="badge badge-ok">limits set</span>' :
     '<span class="badge badge-warn">limits NOT SET (step 7)</span>';
@@ -2077,12 +2468,19 @@ function step2ZoneRowHtml(i, z) {
     '<h4>Zone ' + (i + 1) + badge + '</h4>' +
     '<div class="wfield"><label>Name</label><input type="text" class="s2name" data-zone="' + i +
     '" value="' + window.kcEscapeHtml(z.name || '') + '"></div>' +
-    '<div class="wfield chanbits"><label>Thermocouple channel(s)</label>' + bits + '</div>' +
+    '<div class="wfield chanbits"><label>Thermocouple</label>' + bits + '</div>' +
     '<p class="hint">Live reading: <span class="livereading" data-zone="' + i + '">n/a</span> -- ' +
     'wiggle the probe now and confirm the right number moves, before saving.</p>' +
-    '<p class="hint">Commissioning limits (max temp ' + formatZoneLimitC(z.max_temp_c) + ', max ramp ' +
-    formatZoneLimitC(z.max_ramp_c_per_hr) + (z.max_ramp_c_per_hr === 0 ? '' : '/hr') +
+    '<p class="hint">Commissioning limits (max temp ' + kgV('z', z.max_temp_c, null, 'abs') + ', max ramp ' +
+    kgV('z', z.max_ramp_c_per_hr, null, 'rate', z.max_ramp_c_per_hr === 0 ? '' : '/hr') +
     ') are set in step 7, not here.</p></div>';
+}
+
+// True when the requested zone count is valid but the cards on screen do not match it yet (the count
+// was edited without "Apply channel count"), so validating or posting would cover zones the operator
+// cannot see.
+function step2CountUnapplied(n) {
+  return n >= 1 && n <= THERMO_COUNT_MAX && document.querySelectorAll('#stepBody2 .zonecard').length !== n;
 }
 
 function step2ReadCurrentZones(thermoCount, existingZones) {
@@ -2095,8 +2493,8 @@ function step2ReadCurrentZones(thermoCount, existingZones) {
     // matching element (step 3's own zone cards use the same class).
     var card = document.querySelector('#stepBody2 .zonecard[data-zone="' + i + '"]');
     if (!card) { zones.push(existingZones[i] || {}); continue; }
-    var mask = 0;
-    card.querySelectorAll('.s2chan:checked').forEach(function (cb) { mask |= (1 << parseInt(cb.dataset.ch, 10)); });
+    var tcSel = card.querySelector('.s2tc');
+    var mask = tcSel ? (parseInt(tcSel.value, 10) || 0) : 0;
     var name = card.querySelector('.s2name').value;
     var prev = existingZones[i] || {};
     zones.push({ name: name, thermo_mask: mask, max_temp_c: prev.max_temp_c, max_ramp_c_per_hr: prev.max_ramp_c_per_hr });
@@ -2111,7 +2509,7 @@ function step2PollLive() {
       var i = parseInt(span.dataset.zone, 10);
       var z = st.zones[i];
       if (!z) { span.textContent = 'n/a'; return; }
-      span.textContent = z.actual_valid ? (z.actual_c.toFixed(1) + '°C') : 'no valid reading (fault or unassigned)';
+      span.textContent = z.actual_valid ? kgTT(Math.round(z.actual_c * 10) / 10, 'abs', '') : 'no valid reading (fault or unassigned)';
     });
   }).catch(function () {});
 }
@@ -2127,9 +2525,10 @@ function renderStep2() {
     }
     var thermoCount = data.thermo_count || 0;
     var zones = data.zones || [];
-    var html = '<div class="wfield"><label for="s2count">Thermocouples in use (1-' + THERMO_COUNT_MAX + ')</label>' +
+    var html = '<div class="wfield"><label for="s2count">Zones (1-' + THERMO_COUNT_MAX + ')</label>' +
       '<input type="number" id="s2count" min="1" max="' + THERMO_COUNT_MAX + '" value="' + (thermoCount || 1) + '"></div>';
     html += '<div id="s2zones"></div>';
+    if (window.kcKiln) html += window.kcKiln.sectionHtml(typeof data.kiln_volume_l === 'number' ? data.kiln_volume_l : 0);
     html += '<div id="step2Err"></div><div id="step2Ok"></div>';
     html += '<div class="gnav"><button type="button" id="s2rebuild">Apply channel count</button>' +
       '<button type="button" id="step2Save">Save &amp; mark done</button></div>';
@@ -2138,14 +2537,23 @@ function renderStep2() {
     function rebuild(n) {
       var zdiv = document.getElementById('s2zones');
       var html2 = '';
+      /* Cards already on screen keep the operator's name/TC edits; only newly added rows come from the GET. */
+      var rendered = document.querySelectorAll('#stepBody2 .zonecard').length;
+      var kept = Math.min(rendered, n);
+      var base = step2ReadCurrentZones(kept, zones);
+      for (var bi = kept; bi < n; bi++) { base.push(zones[bi] || {}); }
+      var validCount = rendered > 0 ? kept : thermoCount;
+      var eff = step2EffectiveMasks(n, base, validCount);
       for (var i = 0; i < n; i++) {
-        html2 += step2ZoneRowHtml(i, zones[i] || { name: '', thermo_mask: (1 << i), max_temp_c: 0, max_ramp_c_per_hr: 0 });
+        var rz = base[i] || {};
+        html2 += step2ZoneRowHtml(i, { name: rz.name || '', thermo_mask: eff[i], max_temp_c: rz.max_temp_c, max_ramp_c_per_hr: rz.max_ramp_c_per_hr });
       }
       zdiv.innerHTML = html2;
       step2PollLive();
       if (!step2Poll) step2Poll = setInterval(step2PollLive, 3000);
     }
     rebuild(thermoCount || 1);
+    var kilnFields = window.kcKiln ? window.kcKiln.wireUp(zones) : null;
 
     document.getElementById('s2rebuild').addEventListener('click', function () {
       var n = parseInt(document.getElementById('s2count').value, 10);
@@ -2155,6 +2563,14 @@ function renderStep2() {
 
     document.getElementById('step2Save').addEventListener('click', function () {
       var thermoCountNow = parseInt(document.getElementById('s2count').value, 10);
+      // Validate only zones the operator can see: if the count was changed without "Apply channel count",
+      // render the cards now and ask for a review instead of validating (or posting) hidden zones.
+      if (step2CountUnapplied(thermoCountNow)) {
+        rebuild(thermoCountNow);
+        renderErrList(document.getElementById('step2Err'),
+          ['The zone count changed: the zone cards now shown match it. Check each zone\'s thermocouple, then save again.']);
+        return;
+      }
       var liveZones = step2ReadCurrentZones(thermoCountNow, zones);
       // Commit-time re-validation (requirement 3): validated against the
       // fields as they stand right now, not against what loaded initially.
@@ -2163,6 +2579,8 @@ function renderStep2() {
       var okEl = document.getElementById('step2Ok');
       okEl.innerHTML = '';
       if (!v.valid) { renderErrList(errEl, v.errors); return; }
+      var ks = kilnFields ? window.kcKiln.read(kilnFields()) : { error: [], extra: [], liters: null };
+      if (ks.error.length) { renderErrList(errEl, ks.error); return; }
       renderErrList(errEl, []);
       // Whole-page submit (this file's own zoneToPostParams()/
       // submitZonesConfig() comment): zones_http_post_parse.c requires most
@@ -2182,14 +2600,22 @@ function renderStep2() {
         copy.thermo_mask = liveZones[mi].thermo_mask;
         mergedZones.push(copy);
       }
+      var priorCount4 = data.thermo_count || 0;
       var unlock2 = lockSave('step2Save');
       if (!unlock2) return;
-      submitZonesConfig(dataCopy, mergedZones).then(function () {
-        return postStepStateOrThrow(2, 'done');
+      /* M4 / L4: a zone added after step 4 was done has no chosen mode: step 4 is open again (existing zones keep their mode).
+       * The mark is written FIRST, so a failed zones save cannot leave a new zone Off with step 4 still done. */
+      var reopen4 = thermoCountNow > priorCount4 && priorCount4 > 0;
+      Promise.resolve(reopen4 ? postStepStateOrThrow(4, 'pending', STEP4_REOPEN_NOTE) : null).then(function () {
+        return submitZonesConfig(dataCopy, mergedZones, ks.extra).then(function () {
+          data.generation = dataCopy.generation; // adopt the post-save generation (submitZonesConfig)
+          return postStepStateOrThrow(2, 'done');
+        });
       }).then(function () {
         armStepMessage(2, function () {
           var ok2 = document.getElementById('step2Ok');
-          if (ok2) ok2.innerHTML = '<p class="wok">Saved.</p>';
+          if (ok2) ok2.innerHTML = '<p class="wok">Saved.' + (ks.cleared ? ' Kiln size cleared. Autotune uses its standard start.' :
+            (ks.liters ? ' Kiln size saved: ' + window.kcKiln.describe(ks.liters) + '. Autotune will use it for the first heating.' : '')) + '</p>';
         });
         loadAll();
       }).catch(function (e) {
@@ -2215,10 +2641,15 @@ var step3PollTimer = null;
 function step3ZoneRowHtml(i, z) {
   return '<div class="zonecard" data-zone="' + i + '">' +
     '<h4>Zone ' + (i + 1) + '</h4>' +
-    '<div class="wfield"><label>Thermocouple type</label><select class="s3type" data-zone="' + i + '">' +
-    tcTypeOptionsHtml(z.tc_type) + '</select></div>' +
-    '<div class="wfield"><label>Calibration offset (&deg;C)</label>' +
-    '<input type="number" step="0.1" class="s3cal" data-zone="' + i + '"' + kgRawAttrs(z.cal_offset_c) + ' value="' + kgR6(z.cal_offset_c) + '"></div>' +
+    (z.thermo_mask === 8
+      // F3: J7 is the Pico's own thermocouple; type and cal are not set from here (cal must be 0).
+      ? '<div class="wfield"><label>Thermocouple type</label><input type="text" class="s3type s3j7" data-zone="' + i + '" value="J7 (safety processor)" readonly></div>' +
+        '<div class="wfield"><label>Calibration offset (' + kgV('u') + ')</label>' +
+        '<input type="text" class="s3cal s3j7" data-zone="' + i + '" value="J7 (safety processor)" readonly></div>'
+      : '<div class="wfield"><label>Thermocouple type</label><select class="s3type" data-zone="' + i + '">' +
+        tcTypeOptionsHtml(z.tc_type) + '</select></div>' +
+        '<div class="wfield"><label>Calibration offset (' + kgV('u') + ')</label>' +
+        '<input type="number" step="any" class="s3cal" data-zone="' + i + '"' + window.kcUnit.inputAttrs(z.cal_offset_c, 'delta') + '></div>') +
     step3SheathHtml(i, z) +
     '<p class="hint">Verify: <span class="s3verify" data-zone="' + i + '">not yet checked</span></p></div>';
 }
@@ -2235,10 +2666,9 @@ function step3SheathHtml(i, z) {
     '<div class="wfield"><label>Tube lag tau (s, ' + SHEATH_TAU_MIN_S + '-' + SHEATH_TAU_MAX_S + ')</label>' +
     '<input type="number" step="1" min="' + SHEATH_TAU_MIN_S + '" max="' + SHEATH_TAU_MAX_S + '" class="s3tau" data-zone="' + i +
     '" value="' + (tubed ? tau : SHEATH_TAU_TUBED_DEFAULT_S) + '"></div>' +
-    '<p class="hint">Used only when a tube is fitted. Thin tubes are tens of seconds, thick mullite up to a few ' +
-    'minutes; ' + SHEATH_TAU_TUBED_DEFAULT_S + ' s is a reasonable start. To measure: step the kiln (or move the ' +
-    'tubed probe into a hot hold) and time how long the reading takes to cover 63% of the change. ' +
-    'The verify below does not check this value.</p>';
+    '<p class="hint">Used only when a tube is fitted: enter 0 for a bare or thin-sheathed thermocouple (or its measured 63% step time when short), ' +
+    SHEATH_TAU_TUBED_DEFAULT_S + ' for a thermocouple in a protection tube, 90 for a heavy-walled tube. ' +
+    'Do not enter a cold step time measured through a protection tube; settings above 90 act as 90, and the lead shrinks above ' + kgTT(600, 'abs', ' ') + '. The verify below does not check this value.</p>';
 }
 
 function step3ReadCurrentZones(thermoCount, existingZones) {
@@ -2247,10 +2677,16 @@ function step3ReadCurrentZones(thermoCount, existingZones) {
     var card = document.querySelector('#stepBody3 .zonecard[data-zone="' + i + '"]');
     var prev = existingZones[i] || {};
     if (!card) { zones.push(prev); continue; }
-    var row = {
-      tc_type: parseInt(card.querySelector('.s3type').value, 10),
-      cal_offset_c: parseFloat(kgPost(card.querySelector('.s3cal'))),
-    };
+    var row;
+    if (prev.thermo_mask === 8) {
+      // F3: J7 zone is read-only here; keep the stored type, force cal 0.
+      row = { tc_type: (prev.tc_type != null) ? prev.tc_type : 3, cal_offset_c: 0 };
+    } else {
+      row = {
+        tc_type: parseInt(card.querySelector('.s3type').value, 10),
+        cal_offset_c: window.kcUnit.readInput(card.querySelector('.s3cal'), 'delta'),
+      };
+    }
     var tube = card.querySelector('.s3tube');
     var tauEl = card.querySelector('.s3tau');
     // No tube control on the card: tau not edited here, leave it absent
@@ -2353,7 +2789,7 @@ function pollVerifyAfterWrite(thermoCount, attemptsLeft, delayMs) {
       var span = document.querySelector('.s3verify[data-zone="' + i + '"]');
       var z = st && st.zones ? st.zones[i] : null;
       var ok = !!(z && z.actual_valid);
-      if (span) span.textContent = ok ? 'converting (' + z.actual_c.toFixed(1) + '°C)' :
+      if (span) span.textContent = ok ? 'converting (' + kgTT(Math.round(z.actual_c * 10) / 10, 'abs', '') + ')' :
         'no valid reading yet' + (attemptsLeft > 1 ? ' -- retrying' : ' -- NOT VERIFIED');
       if (!ok) allOk = false;
     }
@@ -2364,8 +2800,41 @@ function pollVerifyAfterWrite(thermoCount, attemptsLeft, delayMs) {
   });
 }
 
-/* ---- Step 4 DOM: zone type. ---- */
-function step4ZoneRowHtml(i, z, hystDefault, minOnOffDefault) {
+/* ---- Step 4: zone type and temperature control. ----
+ * A heater zone also gets "Temperature control": On (PID) = control_mode 2, Off = 0. A zone still at 0 is preselected
+ * On until this step has been completed once; after that a stored 0 means "chosen Off" and stays Off. Zones already
+ * in bang-bang (1) or PID with fuzzy (3) keep that mode unless the user picks On or Off. On/off devices have no choice. */
+function step4ModeChoiceFor(z, step4Done, anyModeSet) {
+  var m = z.control_mode || 0;
+  /* Off next to a zone that has a mode may be a choice made on /settings/zones or restored from a backup: ask. */
+  if (m === 0) return step4Done ? '0' : (anyModeSet ? '' : '2');
+  if (m === 2) return '2';
+  return 'keep';
+}
+/* Builds the zone list step 4 saves. readCard(i) returns the card's current inputs: { type, failsafe, hyst, minOn,
+ * minOff, mode } with mode '2' | '0' | 'keep'. Pure, so the host drive runs this exact code. */
+function step4BuildLiveZones(zones, thermoCount, readCard) {
+  var liveZones = zones.slice();
+  for (var i = 0; i < thermoCount; i++) {
+    var c = readCard(i);
+    var copy = Object.assign({}, zones[i] || {});
+    copy.zone_type = c.type;
+    if (copy.zone_type === 1) {
+      copy.failsafe_state = c.failsafe;
+      copy.hyst_c = c.hyst;
+      copy.min_on_s = c.minOn;
+      copy.min_off_s = c.minOff;
+    } else if (c.mode === '2') {
+      copy.control_mode = 2;
+    } else if (c.mode === '0') {
+      copy.control_mode = 0;
+    }
+    liveZones[i] = copy;
+  }
+  return liveZones;
+}
+
+function step4ZoneRowHtml(i, z, hystDefault, minOnOffDefault, step4Done, anyModeSet) {
   var zoneType = z.zone_type || 0;
   var failsafeOn = z.failsafe_state ? 1 : 0;
   var hystC = (z.hyst_c != null && z.hyst_c !== 0) ? z.hyst_c : hystDefault;
@@ -2380,14 +2849,26 @@ function step4ZoneRowHtml(i, z, hystDefault, minOnOffDefault) {
     '</select></div>' +
     '<p class="werr s4warn" data-zone="' + i + '" style="' + (zoneType === 1 ? '' : 'display:none') + '">' +
       window.kcEscapeHtml(ZONE_TYPE_CONSEQUENCE_TEXT) + '</p>' +
+    '<div class="wfield s4modewrap" data-zone="' + i + '" style="' + (zoneType === 1 ? 'display:none' : '') + '">' +
+      '<label>Temperature control</label><select class="s4mode" data-zone="' + i + '">' +
+      (function () {
+        var pick = step4ModeChoiceFor(z, step4Done, anyModeSet);
+        var o = (pick === '' ? '<option value="" selected>-- choose (now Off) --</option>' : '') + '<option value="2"' + (pick === '2' ? ' selected' : '') + '>On (PID, recommended)</option>' +
+          '<option value="0"' + (pick === '0' ? ' selected' : '') + '>Off (this zone never heats)</option>';
+        if (z.control_mode === 1 || z.control_mode === 3) {
+          o += '<option value="keep"' + (pick === 'keep' ? ' selected' : '') + '>Keep the current setting (' +
+            (z.control_mode === 1 ? 'on/off switching' : 'PID with fuzzy') + ')</option>';
+        }
+        return o;
+      })() + '</select></div>' +
     '<div class="s4onoff" data-zone="' + i + '" style="' + (zoneType === 1 ? '' : 'display:none') + '">' +
       '<div class="wfield"><label>Fail-safe state</label><select class="s4failsafe" data-zone="' + i + '">' +
         '<option value="0"' + (failsafeOn ? '' : ' selected') + '>OFF (default -- de-energised on any abort/fault/trip)</option>' +
         '<option value="1"' + (failsafeOn ? ' selected' : '') + '>ON (energised on abort/fault/trip)</option>' +
       '</select><p class="hint">ON cannot be honoured if this device shares a K4-interlocked supply with ' +
       'the heaters -- the interlock still opens on a trip.</p></div>' +
-      '<div class="wfield"><label>Temperature hysteresis (&deg;C, 0.5-25, default ' + hystDefault + ')</label>' +
-      '<input type="number" step="0.1" min="0.5" max="25" class="s4hystc" data-zone="' + i + '" value="' + hystC + '"></div>' +
+      '<div class="wfield"><label>Temperature hysteresis (' + kgV('r', 0.5, 25, 'delta') + ', default ' + kgV('t', hystDefault, null, 'delta') + ')</label>' +
+      '<input type="number" step="any"' + kgMinMaxAttrs(0.5, 25, 'delta') + ' class="s4hystc" data-zone="' + i + '"' + window.kcUnit.inputAttrs(hystC, 'delta') + '></div>' +
       '<div class="wfield"><label>Minimum ON time (s, default ' + minOnOffDefault + ')</label>' +
       '<input type="number" step="1" min="1" max="3600" class="s4minons" data-zone="' + i + '" value="' + minOnS + '"></div>' +
       '<div class="wfield"><label>Minimum OFF time (s, default ' + minOnOffDefault + ')</label>' +
@@ -2413,8 +2894,11 @@ function renderStep4() {
     var hystDefault = (data.on_off_hyst_c_default != null) ? data.on_off_hyst_c_default : 2.0;
     var minOnOffDefault = (data.on_off_min_on_off_s_default != null) ? data.on_off_min_on_off_s_default : 30;
     var html = '';
+    var s4st = latestProgress && latestProgress.steps && latestProgress.steps[4];
+    var step4Done = !!(s4st && s4st.state === 'done');
+    var anyModeSet = zones.slice(0, thermoCount).some(function (z) { return z && z.zone_type !== 1 && z.control_mode > 0; });
     for (var i = 0; i < thermoCount; i++) {
-      html += step4ZoneRowHtml(i, zones[i] || {}, hystDefault, minOnOffDefault);
+      html += step4ZoneRowHtml(i, zones[i] || {}, hystDefault, minOnOffDefault, step4Done, anyModeSet);
     }
     html += '<div id="step4Err"></div><div id="step4Ok"></div>';
     html += '<div class="gnav"><button type="button" id="step4Save">Save &amp; mark done</button></div>';
@@ -2426,28 +2910,35 @@ function renderStep4() {
         var isOnOff = this.value === '1';
         var warn = el.querySelector('.s4warn[data-zone="' + zi + '"]');
         var panel = el.querySelector('.s4onoff[data-zone="' + zi + '"]');
+        var modeWrap = el.querySelector('.s4modewrap[data-zone="' + zi + '"]');
         if (warn) warn.style.display = isOnOff ? '' : 'none';
         if (panel) panel.style.display = isOnOff ? '' : 'none';
+        if (modeWrap) modeWrap.style.display = isOnOff ? 'none' : '';
       });
     });
 
     document.getElementById('step4Save').addEventListener('click', function () {
       // Commit-time re-validation (requirement 4): read every field fresh
       // from the DOM right now, not whatever was true when the screen loaded.
-      var liveZones = zones.slice();
-      for (var i = 0; i < thermoCount; i++) {
+      var liveZones = step4BuildLiveZones(zones, thermoCount, function (i) {
         var card = el.querySelector('.zonecard[data-zone="' + i + '"]');
-        var copy = Object.assign({}, zones[i] || {});
-        copy.zone_type = parseInt(card.querySelector('.s4type').value, 10);
-        if (copy.zone_type === 1) {
-          copy.failsafe_state = card.querySelector('.s4failsafe').value === '1';
-          copy.hyst_c = parseFloat(card.querySelector('.s4hystc').value);
-          copy.min_on_s = parseInt(card.querySelector('.s4minons').value, 10);
-          copy.min_off_s = parseInt(card.querySelector('.s4minoffs').value, 10);
+        var type = parseInt(card.querySelector('.s4type').value, 10);
+        var c = { type: type, mode: card.querySelector('.s4mode').value };
+        if (type === 1) {
+          c.failsafe = card.querySelector('.s4failsafe').value === '1';
+          c.hyst = window.kcUnit.readInput(card.querySelector('.s4hystc'), 'delta');
+          c.minOn = parseInt(card.querySelector('.s4minons').value, 10);
+          c.minOff = parseInt(card.querySelector('.s4minoffs').value, 10);
         }
-        liveZones[i] = copy;
-      }
+        return c;
+      });
       var v = validateStep4(liveZones.slice(0, thermoCount));
+      for (var mi = 0; mi < thermoCount; mi++) {
+        var mc = el.querySelector('.zonecard[data-zone="' + mi + '"]');
+        if (mc.querySelector('.s4type').value !== '1' && mc.querySelector('.s4mode').value === '') {
+          v.valid = false; v.errors.push('Zone ' + (mi + 1) + ': choose whether this zone heats (temperature control On or Off).');
+        }
+      }
       var errEl = document.getElementById('step4Err');
       var okEl = document.getElementById('step4Ok');
       okEl.innerHTML = '';
@@ -2464,7 +2955,9 @@ function renderStep4() {
       // safety-INCREASING direction, not a boundary a routine click could
       // cross by accident, so it is not confirmed here (over-confirming a
       // direction that only restores protection just trains click-through).
-      var newlyOnOff = step4ZoneTypeConfirmLines(zones, liveZones, thermoCount);
+      var onOffLines = step4ZoneTypeConfirmLines(zones, liveZones, thermoCount);
+      var modeLines = step4ModeConfirmLines(zones, liveZones, thermoCount);
+      var newlyOnOff = modeLines.concat(onOffLines);
 
       function doSubmit() {
         var unlock4 = lockSave('step4Save');
@@ -2506,7 +2999,9 @@ function renderStep4() {
         return;
       }
       window.kcConfirmConsequentialChange(newlyOnOff, {
-        confirmPrefix: 'This disables safety guards for the zone(s) below and zeroes their coupling row/column:',
+        confirmPrefix: onOffLines.length ? (modeLines.length ? 'Step 4 will change:' :
+          'This disables safety guards for the zone(s) below and zeroes their coupling row/column:') :
+          'This switches temperature control on, so the zone heats during a firing:',
         onBusy: function (msg) { renderErrList(errEl, [msg]); },
       }).then(function (confirmed) {
         if (!confirmed) {
@@ -2521,19 +3016,18 @@ function renderStep4() {
 }
 
 /* ---- Step 5 DOM: relay assignment, names, max_simultaneous_relays. ---- */
-function step5RelayZoneRowHtml(i, z, relayCount) {
+function step5RelayZoneRowHtml(i, z) {
   var bits = '';
-  for (var r = 0; r < relayCount; r++) {
+  for (var r = 0; r < RELAY_COUNT_MAX; r++) {
     var checked = (z.relay_mask & (1 << r)) ? ' checked' : '';
     bits += '<label><input type="checkbox" class="s5relaybit" data-zone="' + i + '" data-bit="' + r + '"' +
-      checked + '> Relay ' + r + '</label>';
+      checked + '> ' + ctRelayLabel(r) + '</label>';
   }
   var relayType = z.relay_type || 0;
   var onOffBadge = (z.zone_type === 1) ? '<span class="badge badge-warn">on/off</span>' : '';
   return '<div class="zonecard" data-zone="' + i + '">' +
     '<h4>Zone ' + (i + 1) + (z.name ? ' -- ' + window.kcEscapeHtml(z.name) : '') + onOffBadge + '</h4>' +
-    '<div class="wfield chanbits"><label>Relay(s) driving this zone</label>' + (bits || '<p class="hint">' +
-    'No relays configured -- set the count above.</p>') + '</div>' +
+    '<div class="wfield chanbits"><label>Relay(s) driving this zone</label><p class="hint">After changing a zone\'s relays, re-run Measure Normal Current so the CT mapping follows.</p>' + bits + '</div>' +
     '<div class="wfield"><label>Relay type</label><select class="s5relaytype" data-zone="' + i + '">' +
       '<option value="0"' + (relayType === 0 ? ' selected' : '') + '>SSR</option>' +
       '<option value="1"' + (relayType === 1 ? ' selected' : '') + '>Contactor</option>' +
@@ -2541,10 +3035,9 @@ function step5RelayZoneRowHtml(i, z, relayCount) {
     '</select></div></div>';
 }
 
-function step5RenderRelayNames(relayCount, ownedMask, names) {
-  if (relayCount === 0) return '<p class="hint">No relays configured -- set the count above.</p>';
+function step5RenderRelayNames(ownedMask, names) {
   var html = '';
-  for (var r = 0; r < relayCount; r++) {
+  for (var r = 0; r < RELAY_COUNT_MAX; r++) {
     var owned = (ownedMask & (1 << r)) !== 0;
     var stored = names[r] || '';
     if (owned) {
@@ -2583,9 +3076,7 @@ function renderStep5() {
       return;
     }
     var namesArr = (data.relay_names || []).slice();
-    var html = '<div class="wfield"><label for="s5relaycount">Relays in use (0-' + RELAY_COUNT_MAX + ')</label>' +
-      '<input type="number" id="s5relaycount" min="0" max="' + RELAY_COUNT_MAX + '" value="' + (data.relay_count || 0) + '"></div>';
-    html += '<div id="s5zones"></div>';
+    var html = '<div id="s5zones"></div>';
     html += '<div class="wfield"><label for="s5maxsim">Max relays energized at once (0 = unlimited)</label>' +
       '<input type="number" id="s5maxsim" min="0" max="' + RELAY_COUNT_MAX + '" value="' + (data.max_simultaneous_relays || 0) + '">' +
       '<p class="hint">On/off zones now COUNT toward this cap and are suppressed LAST, after every heater ' +
@@ -2595,7 +3086,7 @@ function renderStep5() {
     html += '<p class="hint" id="s5onoffcapnote"></p>';
     html += '<h4>Names for relays not assigned to any zone</h4><div id="s5names"></div>';
     html += '<div id="step5Err"></div><div id="step5Ok"></div>';
-    html += '<div class="gnav"><button type="button" id="s5rebuild">Apply relay count</button>' +
+    html += '<div class="gnav">' +
       '<button type="button" id="step5Save">Save &amp; mark done</button></div>';
     el.innerHTML = html;
 
@@ -2618,10 +3109,9 @@ function renderStep5() {
     }
 
     function updateCapNote() {
-      var relayCount = parseInt(document.getElementById('s5relaycount').value, 10) || 0;
       var maxSim = parseInt(document.getElementById('s5maxsim').value, 10) || 0;
       var liveZones = currentZonesLive();
-      var v = validateStep5(relayCount, liveZones.slice(0, thermoCount), maxSim);
+      var v = validateStep5(liveZones.slice(0, thermoCount), maxSim);
       var onOffCount = liveZones.slice(0, thermoCount).filter(function (z) { return z.zone_type === 1; }).length;
       var noteEl = document.getElementById('s5onoffcapnote');
       noteEl.textContent = 'On/off zones configured: ' + onOffCount + '; cap: ' + (maxSim > 0 ? maxSim : 'unlimited') +
@@ -2631,36 +3121,32 @@ function renderStep5() {
     }
 
     function rebuild() {
-      var relayCount = parseInt(document.getElementById('s5relaycount').value, 10) || 0;
-      if (!(relayCount >= 0 && relayCount <= RELAY_COUNT_MAX)) relayCount = 0;
       var zonesDiv = document.getElementById('s5zones');
       var h = '';
-      for (var i = 0; i < thermoCount; i++) h += step5RelayZoneRowHtml(i, zones[i] || {}, relayCount);
+      for (var i = 0; i < thermoCount; i++) h += step5RelayZoneRowHtml(i, zones[i] || {});
       zonesDiv.innerHTML = h;
       var liveZones = currentZonesLive();
       var ownedMask = step5ComputeOwnedMask(liveZones, thermoCount);
-      document.getElementById('s5names').innerHTML = step5RenderRelayNames(relayCount, ownedMask, namesArr);
+      document.getElementById('s5names').innerHTML = step5RenderRelayNames(ownedMask, namesArr);
       updateCapNote();
     }
     rebuild();
 
-    document.getElementById('s5rebuild').addEventListener('click', rebuild);
     document.getElementById('s5maxsim').addEventListener('input', updateCapNote);
 
     document.getElementById('step5Save').addEventListener('click', function () {
       // Commit-time re-validation (requirement 4): read the fields as they
       // stand right now.
-      var relayCount = parseInt(document.getElementById('s5relaycount').value, 10) || 0;
       var maxSim = parseInt(document.getElementById('s5maxsim').value, 10) || 0;
       var liveZones = currentZonesLive();
-      var v = validateStep5(relayCount, liveZones.slice(0, thermoCount), maxSim);
+      var v = validateStep5(liveZones.slice(0, thermoCount), maxSim);
       var errEl = document.getElementById('step5Err');
       var okEl = document.getElementById('step5Ok');
       okEl.innerHTML = '';
       if (!v.valid) { renderErrList(errEl, v.errors); return; }
       renderErrList(errEl, []);
       var dataCopy = Object.assign({}, data);
-      dataCopy.relay_count = relayCount;
+      dataCopy.relay_count = RELAY_COUNT_MAX;
       dataCopy.max_simultaneous_relays = maxSim;
       var relayNameParams = [];
       document.querySelectorAll('#s5names .s5relayname').forEach(function (inp) {
@@ -2669,6 +3155,7 @@ function renderStep5() {
       var unlock5 = lockSave('step5Save');
       if (!unlock5) return;
       submitZonesConfig(dataCopy, liveZones, relayNameParams).then(function () {
+        data.generation = dataCopy.generation; // adopt the post-save generation (submitZonesConfig)
         return postStepStateOrThrow(5, 'done');
       }).then(function () {
         armStepMessage(5, function () {
@@ -2688,17 +3175,17 @@ function renderStep5() {
  * min_temp_c) and the abs-max-vs-Pico-ceiling refusal. ---- */
 function step6ZoneRowHtml(i, z) {
   var rampField = (z.zone_type === 1) ? '' :
-    '<div class="wfield"><label>Max ramp rate (&deg;C/hr) -- required for a heater zone, 0 = NOT SET</label>' +
-    '<input type="number" step="1" class="s6ramp" data-zone="' + i + '"' + kgRawAttrs(z.max_ramp_c_per_hr || 0) + ' value="' + kgR6(z.max_ramp_c_per_hr || 0) + '"></div>';
+    '<div class="wfield"><label>Max ramp rate (' + kgV('u', null, null, 'rate', '/hr') + ') -- required for a heater zone, 0 = NOT SET; limits heating segments only</label>' +
+    '<input type="number" step="any" class="s6ramp" data-zone="' + i + '"' + window.kcUnit.inputAttrs(z.max_ramp_c_per_hr || 0, 'rate') + '></div>';
   return '<div class="zonecard" data-zone="' + i + '">' +
     '<h4>Zone ' + (i + 1) + (z.name ? ' -- ' + window.kcEscapeHtml(z.name) : '') + '</h4>' +
-    '<div class="wfield"><label>Max temp (&deg;C) -- required, hard safety trip, no debounce, 0 = NOT SET</label>' +
-    '<input type="number" step="1" class="s6maxtemp" data-zone="' + i + '"' + kgRawAttrs(z.max_temp_c || 0) + ' value="' + kgR6(z.max_temp_c || 0) + '"></div>' +
+    '<div class="wfield"><label>Max temp (' + kgV('u') + ') -- required, hard safety trip, no debounce, 0 = NOT SET</label>' +
+    '<input type="number" step="any" class="s6maxtemp" data-zone="' + i + '"' + window.kcUnit.inputAttrs(z.max_temp_c || 0, 'abs') + '></div>' +
     rampField +
-    '<div class="wfield"><label>Min temp (&deg;C) -- below this reads as a broken/disconnected sensor</label>' +
-    '<input type="number" step="1" class="s6mintemp" data-zone="' + i + '"' + kgRawAttrs(z.min_temp_c) + ' value="' + kgR6(z.min_temp_c) + '"></div>' +
-    '<p class="hint">Currently stored: max temp ' + formatZoneLimitC(z.max_temp_c) + ', max ramp ' +
-    formatZoneLimitC(z.max_ramp_c_per_hr) + (z.max_ramp_c_per_hr ? '/hr' : '') + '.</p></div>';
+    '<div class="wfield"><label>Min temp (' + kgV('u') + ') -- below this reads as a broken/disconnected sensor</label>' +
+    '<input type="number" step="any" class="s6mintemp" data-zone="' + i + '"' + window.kcUnit.inputAttrs(z.min_temp_c, 'abs') + '></div>' +
+    '<p class="hint">Currently stored: max temp ' + kgV('z', z.max_temp_c, null, 'abs') + ', max ramp ' +
+    kgV('z', z.max_ramp_c_per_hr, null, 'rate', z.max_ramp_c_per_hr ? '/hr' : '') + '.</p></div>';
 }
 
 function step6ReadLiveZones(el, zones, thermoCount) {
@@ -2706,10 +3193,10 @@ function step6ReadLiveZones(el, zones, thermoCount) {
   for (var i = 0; i < thermoCount; i++) {
     var card = el.querySelector('.zonecard[data-zone="' + i + '"]');
     var copy = Object.assign({}, zones[i] || {});
-    copy.max_temp_c = parseFloat(kgPost(card.querySelector('.s6maxtemp'))) || 0;
+    copy.max_temp_c = window.kcUnit.readInput(card.querySelector('.s6maxtemp'), 'abs') || 0;
     var rampInput = card.querySelector('.s6ramp');
-    if (rampInput) copy.max_ramp_c_per_hr = parseFloat(kgPost(rampInput)) || 0;
-    copy.min_temp_c = parseFloat(kgPost(card.querySelector('.s6mintemp')));
+    if (rampInput) copy.max_ramp_c_per_hr = window.kcUnit.readInput(rampInput, 'rate') || 0;
+    copy.min_temp_c = window.kcUnit.readInput(card.querySelector('.s6mintemp'), 'abs');
     out[i] = copy;
   }
   return out;
@@ -2720,9 +3207,9 @@ function step6RevertInputsOn(el, zones, thermoCount) {
     var card = el.querySelector('.zonecard[data-zone="' + i + '"]');
     var z = zones[i] || {};
     var maxTempInput = card.querySelector('.s6maxtemp');
-    if (maxTempInput) maxTempInput.value = kgR6(z.max_temp_c || 0);
+    if (maxTempInput) window.kcUnit.bindInput(maxTempInput, z.max_temp_c || 0, 'abs');
     var rampInput = card.querySelector('.s6ramp');
-    if (rampInput) rampInput.value = kgR6(z.max_ramp_c_per_hr || 0);
+    if (rampInput) window.kcUnit.bindInput(rampInput, z.max_ramp_c_per_hr || 0, 'rate');
   }
 }
 
@@ -2747,12 +3234,12 @@ function renderStep6() {
     }
     var absMaxTempC = getAbsMaxTempC(commissioning);
     var html = '<p class="hint">' + (typeof absMaxTempC === 'number' ?
-      'Safety processor ceiling (abs_max_temp_c): ' + absMaxTempC + ' °C. The Pico\'s ceiling is a second ' +
-      'set of eyes and must never be tighter than the ESP\'s -- a zone max temp entered here ABOVE this ' +
-      'ceiling is REFUSED, not clamped.' :
-      'Safety processor ceiling (abs_max_temp_c) is not known yet -- step 8 commissions it. Once set there ' +
+      'Safety processor ceiling: ' + kgV('t', absMaxTempC, null, 'abs') + '. The safety processor\'s ceiling is a second ' +
+      'check and must never be lower than the controller\'s limit -- a zone max temp entered here ABOVE this ' +
+      'ceiling is REFUSED and is not adjusted for you.' :
+      'Safety processor ceiling is not known yet -- step 8 sets it. Once set there ' +
       'it must never be tighter than the highest zone max temp set here; that relationship is re-checked ' +
-      'again at step 8\'s own commit, and this screen re-checks it live at commit whenever the value ' +
+      'again when step 8 saves it, and this screen re-checks it live when saving whenever the value ' +
       'becomes known.') + '</p>';
     for (var i = 0; i < thermoCount; i++) html += step6ZoneRowHtml(i, zones[i] || {});
     html += '<div id="step6Err"></div><div id="step6Ok"></div>';
@@ -2835,57 +3322,11 @@ function renderStep6() {
  * here is treated as critical (named confirm + independent read-back),
  * since this whole step exists to change what the safety processor's own
  * over-temperature protection believes. ---- */
-// Same wire format and result handling as safety_commissioning_page.html's
-// wireCtCalButtons(): each row posts ch/a_fs/zero_mv/commit=1 straight to
-// POST /api/safety/commissioning/ct_cal (source=manual is fixed server-side)
-// and reports the derived k_ct_v_per_a/zero_counts inline, then reloads this
-// step so the "source" label and stored values reflect what was just applied.
-function wireStep7CtCalButtons() {
-  document.querySelectorAll('#s7CtCalWrap .ct-cal-row').forEach(function (row) {
-    var ch = row.getAttribute('data-ct-cal-ch');
-    var btn = row.querySelector('.ct-cal-apply');
-    var result = row.querySelector('.ct-cal-result');
-    if (!btn) return;
-    btn.onclick = function () {
-      var afs = row.querySelector('.ct-cal-afs').value;
-      var zmv = row.querySelector('.ct-cal-zeromv').value;
-      if (afs === '' || zmv === '') {
-        result.textContent = 'enter both A_fs and zero_mv first';
-        result.className = 'ct-cal-result crc-mismatch';
-        return;
-      }
-      btn.disabled = true;
-      result.textContent = 'applying...';
-      result.className = 'ct-cal-result';
-      var body = 'ch=' + encodeURIComponent(ch) + '&a_fs=' + encodeURIComponent(afs) +
-        '&zero_mv=' + encodeURIComponent(zmv) + '&commit=1';
-      fetch('/api/safety/commissioning/ct_cal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body,
-      }).then(function (r) { return ctCalResponseBody(r); })
-        .then(function (j) {
-          btn.disabled = false;
-          if (j.ok) {
-            result.textContent = 'ok -- k_ct_v_per_a=' + j.k_ct_v_per_a + ', zero_counts=' + j.zero_counts;
-            result.className = 'ct-cal-result';
-            // WZ-08: no renderStep7() here -- it would drop unsaved edits on the form.
-          } else {
-            result.textContent = 'FAILED: ' + (j.reason || 'unknown error');
-            result.className = 'ct-cal-result crc-mismatch';
-          }
-        }).catch(function (authErr) {
-          btn.disabled = false;
-          if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(authErr)) return;
-          result.textContent = 'FAILED: request error';
-          result.className = 'ct-cal-result crc-mismatch';
-        });
-    };
-  });
-}
+var step7Cc = null;
 
 function renderStep7() {
   var el = document.getElementById('stepBody7');
+  ctVerifyStopPoll();
   el.innerHTML = '<p class="hint">Loading safety processor status&hellip;</p>';
   return Promise.all([
     fetchJsonOr('/api/safety/commissioning', null),
@@ -2895,6 +3336,12 @@ function renderStep7() {
     var commissioning = r[0], zonesData = r[1], ctMapData = r[2];
     if (!commissioning) {
       el.innerHTML = '<p class="werr">Could not reach the safety processor -- reload once it answers again.</p>';
+      return;
+    }
+    if (!step7ValuesRead(commissioning)) {
+      el.innerHTML = '<p class="werr">' + window.kcEscapeHtml(STEP7_NOT_READ_TEXT) + '</p>' +
+        '<div class="gnav"><button type="button" id="step7Retry">Try again</button></div>';
+      document.getElementById('step7Retry').addEventListener('click', function () { renderStep7(); });
       return;
     }
     var byId = {};
@@ -2914,14 +3361,13 @@ function renderStep7() {
 
     var html = '<p class="hint">Commissions the safety processor\'s own thermocouple type, ' +
       'calibration offset, absolute-maximum ceiling, and current-transformer (CT) install, topology and ' +
-      'per-zone mapping -- stored on the safety processor, outside both firmware update slots, enforced ' +
-      'there independent of everything else on this board. This screen writes those ' +
-      'values through the exact same stage-then-commit, then-read-back-confirmed path as ' +
-      '<a href="/safety/commissioning">/safety/commissioning</a>, not a second write path. CT gain ' +
-      'calibration (A_fs / zero_mv per channel) is entered directly below too -- it is not a Pico param ' +
-      'and commits through its own endpoint, not this screen\'s "Stage &amp; commit".</p>';
+      'per-zone mapping -- stored on the safety processor, kept across firmware updates, and enforced ' +
+      'there independent of everything else on this board. This screen saves those ' +
+      'values the same way as the <a href="/safety/commissioning">safety commissioning page</a> and reads them back to confirm. CT gain ' +
+      'and zero calibration is measured by the guided CT setup below with your clamp meter -- it saves ' +
+      'separately, not through this screen\'s "Stage &amp; commit".</p>';
     html += '<p class="hint">' + (commissioning.link_up ? 'Safety processor: LINK UP.' :
-      'Safety processor: LINK DOWN -- values below are the ESP\'s last cached copy and may be stale.') +
+      'Safety processor: LINK DOWN -- values below are the controller\'s last stored copy and may be stale.') +
       (commissioning.commissioned ? ' Commissioned: YES.' : ' Commissioned: NO.') + '</p>';
 
     var tcOffsetP = byId[266];
@@ -2940,18 +3386,18 @@ function renderStep7() {
       'different, physically separate sensor from any zone thermocouple on the main board. A successful write ' +
       'confirms the safety processor\'s CONFIG RECORD now holds this type, NOT that the MAX31856 chip\'s own ' +
       'CR1 register accepted it -- that signal has no free bit on the wire today ' +
-      '(max31856_tc_type_verified() is not transmitted), so a successful commit is the best available proxy, ' +
+      '(the safety processor does not report it), so a successful save is the best available proxy, ' +
       'not proof the physical chip is running that type.</p></div>';
 
-    html += '<div class="wfield"><label for="s7TcOffset">Calibration offset (tc_offset_c, &deg;C)</label>' +
-      '<input type="number" step="any" id="s7TcOffset" placeholder="0 = no correction">' +
+    html += '<div class="wfield"><label for="s7TcOffset">Calibration offset (' + kgV('u') + ')</label>' +
+      '<input type="number" step="any" id="s7TcOffset"' + window.kcUnit.inputAttrs(null, 'delta') + ' placeholder="0 = no correction">' +
       '<p class="hint">Added to the safety board\'s own MAX31856 reading, before any guard sees it. ' +
       '0 means no correction.</p></div>';
 
     html += '<div class="wfield"><label for="s7TcSheath">Safety processor thermocouple: bare or in a protection tube?</label>' +
       '<select id="s7TcSheath"><option value="">-- choose --</option>' +
       '<option value="bare">Bare (no tube)</option><option value="tubed">In a protection tube</option></select>' +
-      '<div id="s7TcTauWrap" style="display:none"><label for="s7TcTau">Tube time constant (tc_sheath_tau_s, s)</label>' +
+      '<div id="s7TcTauWrap" style="display:none"><label for="s7TcTau">Tube time constant (s)</label>' +
       '<input type="number" step="1" min="1" max="600" id="s7TcTau" value="60"></div>' +
       '<p class="hint">A tube makes the reading lag the true temperature while heating. With a tube, the ' +
       'safety processor estimates the hotter true temperature and its over-temperature guards (S1, S2) trip ' +
@@ -2959,18 +3405,38 @@ function renderStep7() {
       'typical starting value for a tubed thermocouple; it has not been measured on this kiln. Bare = 0, no ' +
       'compensation.</p></div>';
 
-    html += '<div class="wfield"><label for="s7AbsMax">Absolute-maximum ceiling (abs_max_temp_c, &deg;C)</label>' +
-      '<input type="number" step="any" min="0.0001" id="s7AbsMax" placeholder="e.g. 1300">' +
+    html += '<div class="wfield"><label for="s7AbsMax">Absolute-maximum ceiling (' + kgV('u') + ')</label>' +
+      '<input type="number" step="any" id="s7AbsMax"' + window.kcUnit.inputAttrs(null, 'abs') + ' data-phc="1300" placeholder="e.g. ' + kgTT(1300, 'abs', '') + '">' +
       '<p class="hint">The highest temperature this kiln\'s furniture/elements/brick can survive -- not the ' +
       'hottest firing you plan. Required, no "unlimited" value. Currently the highest configured zone ceiling ' +
-      'is ' + (highestZoneMax > 0 ? (highestZoneMax + ' °C') : 'not set yet (step 7)') + ' -- this value must ' +
-      'never be BELOW that: the Pico\'s ceiling is a second set of eyes and must never be tighter than the ' +
-      'ESP\'s. Refused, not clamped, if it would be.</p></div>';
+      'is ' + (highestZoneMax > 0 ? kgV('t', highestZoneMax, null, 'abs') : 'not set yet (step 7)') + ' -- this value must ' +
+      'never be BELOW that: the safety processor\'s ceiling is a second check and must never be lower than the ' +
+      'controller\'s limit. A lower value is refused, not adjusted for you.</p></div>';
+
+    html += '<div class="wfield"><label for="s7Mains">Mains supply voltage (mains_voltage_v, V)</label>' +
+      '<input type="number" step="any" min="' + STEP7_MAINS_MIN_V + '" max="' + STEP7_MAINS_MAX_V + '" id="s7Mains" value="' +
+      STEP7_MAINS_SUGGESTED_V + '">' +
+      '<p class="hint">Pre-filled with ' + STEP7_MAINS_SUGGESTED_V + ' V as a suggestion only -- change it to the supply your ' +
+      'kiln runs on (for example 208, 240 or 400). Used for the power estimate; power goes as V squared, so a ' +
+      '5% error is a 10% error in power.</p></div>';
+
+    html += '<div class="wfield"><label for="s7Power">Power at full output (max_expected_power_w, W)</label>' +
+      '<input type="number" step="any" min="1" id="s7Power" value="' + step7SuggestedPowerW(((zonesData && zonesData.zones) || []).slice(0, thermoCountS7)) + '">' +
+      '<p class="hint">Roughly what the kiln draws with every element on: volts times amps from the nameplate. ' +
+      'Pre-filled from the zone heater powers only when every zone\'s power is known; otherwise type it. The kiln uses ' +
+      'this number to check the current sensors after their test, to limit the first heating of an autotune, and to ' +
+      'work out energy and cost. No safety trip reads it.</p></div>';
+
+    html += '<div class="wfield"><label for="s7MaxRate">Rate guard (max_rate_c_per_min, ' + kgV('u') + ' per minute)</label>' +
+      '<input type="number" step="any" id="s7MaxRate"' + window.kcUnit.inputAttrs(0, 'delta') + '>' +
+      '<p class="hint">0 = off, the same default as /safety/commissioning. Turn it on later, once a real full-power ' +
+      'ramp has been logged: about twice the fastest ramp measured, from ' + kgTT(STEP7_MAX_RATE_MIN, 'delta', ' ') + ' to ' +
+      kgTT(STEP7_MAX_RATE_MAX, 'delta', ' ') + ' per minute.</p><p class="hint" id="s7MaxRateOld" style="display:none"></p></div>';
 
     html += '<div class="wfield"><label for="s7CtInstalled">Current transformers (CTs) physically fitted?</label>' +
       '<select id="s7CtInstalled"><option value="">-- choose --</option>' +
       '<option value="1">Yes</option><option value="0">No</option></select>' +
-      '<p class="hint">No default -- the firmware cannot see whether a CT is fitted. "No" switches S3/S4/S9/S14 ' +
+      '<p class="hint">No default -- the controller cannot see whether a CT is fitted. "No" switches S3/S4/S9/S14 ' +
       'off and reports them off; that is a legitimate, complete commissioning state, not a workaround.</p></div>';
 
     html += '<div class="wfield" id="s7CtTopologyWrap"><label for="s7CtTopology">CT topology</label>' +
@@ -2988,108 +3454,95 @@ function renderStep7() {
     // moment either source has it -- this display never conflates the two
     // into a single number.
     var ctMask = (ctMapData && ctMapData.mask) || 0;
-    var ctZone = (ctMapData && ctMapData.zone) || [];
+    var ctZone = (ctMapData && (ctMapData.relay || ctMapData.zone)) || []; // relay indices since B2
     var ctCommittedMask = (ctMapData && ctMapData.committed_mask) || 0;
-    var ctCommittedZone = (ctMapData && ctMapData.committed_zone) || [];
+    var ctCommittedZone = (ctMapData && (ctMapData.committed_relay || ctMapData.committed_zone)) || [];
     // k_mask/k[] are a third, independent source: per-channel measured/
-    // calibrated gain (A per volt) presence and value, distinct from BOTH
-    // the sweep-measured zone mapping and the committed zone mapping above --
-    // a channel can be zone-mapped with no gain measured yet, or vice versa.
+    // calibrated gain presence and value. Each source is spelled out explicitly
+    // ("not run yet" / "not set" / "no gain yet") so a channel CT setup just
+    // wrote is never described as "not measured": CT setup commits its gain
+    // and zone mapping to the safety processor, which is a different source
+    // from the verification sweep's own measurement. ctMapSourceTexts().
     var ctKMask = (ctMapData && ctMapData.k_mask) || 0;
     var ctK = (ctMapData && ctMapData.k) || [];
     var ctMapRows = '';
     for (var mch = 0; mch < 3; mch++) {
-      var measuredTxt = (ctMask & (1 << mch)) ? ('zone ' + (ctZone[mch] + 1) + ' (measured by current-sweep)') : 'not measured yet';
-      var committedTxt = (ctCommittedMask & (1 << mch)) ? ('zone ' + (ctCommittedZone[mch] + 1) + ' (set on the safety processor)') : 'not set on the safety processor';
-      var kTxt = (ctKMask & (1 << mch)) ? ('k=' + ctK[mch]) : 'no gain measured';
-      ctMapRows += '<div class="review-row"><span>CT' + mch + '</span><span class="rv">' + measuredTxt + ' -- ' + committedTxt + ' -- ' + kTxt + '</span></div>';
+      var srcTxt = ctMapSourceTexts(mch, { mask: ctMask, relay: ctZone, committedMask: ctCommittedMask,
+        committedRelay: ctCommittedZone, kMask: ctKMask, k: ctK }, byId);
+      ctMapRows += '<div class="review-row"><span>CT' + mch + '</span><span class="rv">' +
+        window.kcEscapeHtml(srcTxt.sweep) + ' | ' + window.kcEscapeHtml(srcTxt.sp) + ' | ' +
+        window.kcEscapeHtml(srcTxt.gain) + '</span></div>';
     }
     html += '<div class="wfield"><label>Current CT channel mapping (three sources)</label>' + ctMapRows + '</div>';
 
-    var zoneOptsHtml = '<option value="">-- choose --</option>';
-    for (var zi = 0; zi < thermoCountS7; zi++) {
-      zoneOptsHtml += '<option value="' + zi + '">Zone ' + (zi + 1) + '</option>';
-    }
-    html += '<div class="wfield" id="s7CtMapWrap"><label>Per-zone CT channel mapping</label>' +
-      '<p class="hint">Which zone each current-transformer channel actually watches -- the map itself, not just ' +
-      'a link to set it elsewhere. Set all three together (a blank map is committed as unset and readiness will flag it), only when CTs are fitted with per-zone ' +
-      'topology; a summed CT (one shared channel) has no per-relay question to answer here.</p>' +
-      [0, 1, 2].map(function (ch) {
-        return '<div class="wfield"><label for="s7CtMap' + ch + '">CT channel ' + ch + '</label>' +
-          '<select id="s7CtMap' + ch + '">' + zoneOptsHtml + '</select></div>';
-      }).join('') + '</div>';
-
-    // CT gain calibration (ct_cal): A_fs (clamp full-scale rating, amps) and
-    // zero_mv (measured zero-current offset, millivolts) per channel. NOT a
-    // Pico param id -- converts via safety_ct_cal_convert() into
-    // k_ct_v_per_a/zero_counts and posts straight to
-    // POST /api/safety/commissioning/ct_cal (safety_cfg_http.c), same as
-    // /safety/commissioning's own ct-cal-row Apply button. Kept as its own
-    // section with its own per-row Apply, not folded into "Stage & commit",
-    // for the same reason that screen keeps it separate: it does not ride
-    // the generic params[] staging pass.
-    var ctCalArr = (commissioning.ct_cal || []);
-    var ctCalRows = [0, 1, 2].map(function (ch) {
-      var c = ctCalArr[ch] || {};
-      var afsVal = c.has_value ? c.a_fs : '';
-      var zmvVal = c.has_value ? c.zero_mv : '';
-      var srcTxt = c.has_value ? (' (source: ' + window.kcEscapeHtml(String(c.source || 'unknown')) + ')') : ' (not calibrated yet)';
-      return '<div class="wfield ct-cal-row" data-ct-cal-ch="' + ch + '"><label>CT channel ' + ch + ' gain calibration' + srcTxt + '</label>' +
-        '<label>A_fs (clamp full-scale rating, A) <input type="number" step="any" min="0" class="ct-cal-afs" ' +
-        'value="' + window.kcEscapeHtml(String(afsVal)) + '" placeholder="e.g. 30"></label> ' +
-        '<label>zero_mv (measured zero-current offset, mV) <input type="number" step="any" class="ct-cal-zeromv" ' +
-        'value="' + window.kcEscapeHtml(String(zmvVal)) + '" placeholder="e.g. 0, 2.5"></label> ' +
-        '<button type="button" class="ct-cal-apply">Apply</button> <span class="ct-cal-result"></span></div>';
-    }).join('');
-    html += '<div class="wfield" id="s7CtCalWrap"><label>CT gain calibration</label>' +
-      '<p class="hint">Converts a clamp\'s full-scale amp rating and a measured zero-current millivolt offset ' +
-      'into the safety processor\'s internal gain/offset counts. Each row commits on its own Apply -- these are ' +
-      'ESP-local inputs that write straight to the safety processor, not part of "Stage &amp; commit" above.' +
-      '</p>' + ctCalRows + '</div>';
+    html += '<div class="wfield" id="s7CtSetup" style="display:none"><label>CT setup (clamp meter)</label>' +
+      '<div id="s7CtSetupHost"></div></div>';
 
     html += '<div id="step7Err"></div><div id="step7Ok"></div><p id="step7Msg" class="hint"></p>';
     html += '<div class="gnav"><button type="button" id="step7Save">Stage &amp; commit</button></div>';
+
+    // Verify CT mapping (heat sweep) -- the former step 9, merged into this screen 2026-12-13. Shown only once the
+    // board's COMMITTED ct_installed is 1 (a CT-less kiln has nothing to verify).
+    html += '<div class="wfield" id="s7Verify" style="display:none"><label>Verify CT mapping</label>' +
+      '<p class="hint">Run after CT setup above; re-run whenever CT setup is redone.</p>' +
+      '<div class="crashbanner heatwarn">THIS STEP APPLIES HEAT and energizes relays one group at a ' +
+      'time to verify the CT reads the right zone. The owner must be physically present for the whole run. ' +
+      '<b>Closing this browser tab does NOT stop it</b> -- use the Abort button below, or ' +
+      '<a href="/settings/zones">/settings/zones</a>, to actually stop heating.</div>' +
+      '<label style="display:flex;align-items:center;gap:0.5em;min-height:32px;"><input type="checkbox" ' +
+      'id="s7VerifyAck"> I am present and the kiln is safe to heat right now.</label>' +
+      '<p id="s7VerifyHint" class="hint"></p>' +
+      '<div id="s7VerifyStatus" class="hint">Not running.</div>' +
+      '<div id="s7VerifyErr"></div><div id="s7VerifyOk"></div>' +
+      '<p class="hint">This step stays pending until a verification sweep resolves a CT channel for every zone; ' +
+      'it is safety-relevant, so leaving it pending blocks "setup complete".</p>' +
+      '<div class="gnav"><button type="button" id="s7VerifyStart" disabled>Start CT verification sweep</button>' +
+      '<button type="button" id="s7VerifyAbort">Abort</button></div></div>';
     el.innerHTML = html;
 
-    function setVal(id, v) { var e2 = document.getElementById(id); if (e2 && v !== undefined && v !== null) e2.value = String(v); }
-    if (byId[261] && byId[261].set) setVal('s7TcType', byId[261].value);
-    if (byId[266] && byId[266].set) setVal('s7TcOffset', byId[266].value);
-    if (byId[260] && byId[260].set) setVal('s7AbsMax', byId[260].value);
-    if (byId[267] && byId[267].set) {
-      var tau267 = Number(byId[267].value);
-      setVal('s7TcSheath', tau267 > 0 ? 'tubed' : 'bare');
-      if (tau267 > 0) setVal('s7TcTau', tau267);
-    }
+    var ctTopoLoaded = step7FillLoaded(byId);
+    /* WIZ2-R2 M3: a suggestion (240 V, rate guard off) stays only for a value the board reports as not set. */
+    if (!byId[782]) document.getElementById('s7Mains').value = '';
+    if (!byId[516]) document.getElementById('s7MaxRate').value = '';
     function refreshTcTauVisibility() {
       document.getElementById('s7TcTauWrap').style.display =
         (document.getElementById('s7TcSheath').value === 'tubed') ? '' : 'none';
     }
     document.getElementById('s7TcSheath').addEventListener('change', refreshTcTauVisibility);
     refreshTcTauVisibility();
-    if (byId[265] && byId[265].set) setVal('s7CtInstalled', byId[265].value);
-    if (byId[799] && byId[799].set) setVal('s7CtTopology', byId[799].value);
-    if (byId[262] && byId[262].set) setVal('s7CtMap0', byId[262].value);
-    if (byId[263] && byId[263].set) setVal('s7CtMap1', byId[263].value);
-    if (byId[264] && byId[264].set) setVal('s7CtMap2', byId[264].value);
-
-    function refreshCtMapVisibility() {
-      var wrap = document.getElementById('s7CtMapWrap');
-      if (!wrap) return;
-      var installed = document.getElementById('s7CtInstalled').value === '1';
-      var perZone = document.getElementById('s7CtTopology').value === '0';
-      wrap.style.display = (installed && perZone) ? '' : 'none';
+    /* L3: an old rate guard below the lowest accepted value (or above the highest): say what to do instead of only refusing. */
+    var oldRate = (byId[516] && byId[516].set) ? Number(byId[516].value) : 0;
+    if (oldRate > 0 && (oldRate < STEP7_MAX_RATE_MIN || oldRate > STEP7_MAX_RATE_MAX)) {
+      var oldEl = document.getElementById('s7MaxRateOld');
+      oldEl.style.display = '';
+      oldEl.className = 'werr';
+      oldEl.textContent = 'The stored rate guard (' + kgTT(oldRate, 'delta', ' ') + ' per minute) is outside what the safety processor ' +
+        'accepts now. Type 0 to switch it off, or ' + kgTT(STEP7_MAX_RATE_MIN, 'delta', ' ') + ' or more (at most ' +
+        kgTT(STEP7_MAX_RATE_MAX, 'delta', ' ') + ') per minute.';
     }
-    function refreshCtCalVisibility() {
-      var wrap = document.getElementById('s7CtCalWrap');
-      if (!wrap) return;
-      wrap.style.display = (document.getElementById('s7CtInstalled').value === '1') ? '' : 'none';
+    var ctInstalledCommitted = (byId[265] && byId[265].set) ? Number(byId[265].value) : null;
+    function ctStartBlocked() {
+      var inst = document.getElementById('s7CtInstalled').value;
+      var topo = document.getElementById('s7CtTopology').value;
+      if (inst !== String(ctInstalledCommitted) || (ctTopoLoaded !== null && topo !== String(ctTopoLoaded))) {
+        return 'Stage & commit the CT settings above first.';
+      }
+      return '';
     }
-    document.getElementById('s7CtInstalled').addEventListener('change', refreshCtMapVisibility);
-    document.getElementById('s7CtTopology').addEventListener('change', refreshCtMapVisibility);
-    document.getElementById('s7CtInstalled').addEventListener('change', refreshCtCalVisibility);
-    refreshCtMapVisibility();
-    refreshCtCalVisibility();
-    wireStep7CtCalButtons();
+    if (step7Cc) { step7Cc.stop(); step7Cc = null; }
+    var verifyCtl = null;
+    if (ctInstalledCommitted === 1) {
+      document.getElementById('s7Verify').style.display = '';
+      verifyCtl = ctVerifyWire(!!window.kcCtCommission);
+    }
+    if (ctInstalledCommitted === 1 && window.kcCtCommission) {
+      document.getElementById('s7CtSetup').style.display = '';
+      step7Cc = window.kcCtCommission.mount(document.getElementById('s7CtSetupHost'), { startBlocked: ctStartBlocked,
+        onView: function (v) { if (verifyCtl) verifyCtl.onView(v); } });
+      var redrawCc = function () { if (step7Cc) step7Cc.draw(); };
+      document.getElementById('s7CtInstalled').addEventListener('change', redrawCc);
+      document.getElementById('s7CtTopology').addEventListener('change', redrawCc);
+    }
 
     document.getElementById('step7Save').addEventListener('click', function () {
       var errEl = document.getElementById('step7Err');
@@ -3097,38 +3550,15 @@ function renderStep7() {
       var msgEl = document.getElementById('step7Msg');
       okEl.innerHTML = '';
       msgEl.textContent = '';
-
-      var tcTypeRaw = document.getElementById('s7TcType').value;
-      var tcOffsetRaw = document.getElementById('s7TcOffset').value;
-      var absMaxRaw = document.getElementById('s7AbsMax').value;
-      var tcSheathRaw = document.getElementById('s7TcSheath').value;
-      var tcTauRaw = document.getElementById('s7TcTau').value;
-      var ctInstalledRaw = document.getElementById('s7CtInstalled').value;
-      var ctTopologyRaw = document.getElementById('s7CtTopology').value;
-      var ctMapRaw = [0, 1, 2].map(function (ch) { return document.getElementById('s7CtMap' + ch).value; });
-
-      var fields = {
-        tcType: tcTypeRaw === '' ? -1 : parseInt(tcTypeRaw, 10),
-        tcOffsetC: tcOffsetRaw === '' ? 0 : parseFloat(tcOffsetRaw),
-        absMaxTempC: parseFloat(absMaxRaw),
-        tcSheath: tcSheathRaw,
-        tcSheathTauS: tcSheathRaw === 'tubed' ? (tcTauRaw === '' ? NaN : Number(tcTauRaw)) : 0,
-        ctInstalled: ctInstalledRaw === '' ? -1 : parseInt(ctInstalledRaw, 10),
-        ctTopology: ctTopologyRaw === '' ? -1 : parseInt(ctTopologyRaw, 10),
-        ctChannelMap: ctMapRaw.map(function (v) { return v === '' ? -1 : parseInt(v, 10); }),
-      };
-      var ctMapNeeded = fields.ctInstalled === 1 && fields.ctTopology === 0;
-      var ctMapAnySet = fields.ctChannelMap.some(function (v) { return v >= 0; });
-      var ctMapAllSet = fields.ctChannelMap.every(function (v) { return v >= 0; });
-      if (ctMapNeeded && ctMapAnySet && !ctMapAllSet) {
-        renderErrList(errEl, ['Per-zone CT channel mapping is all-or-nothing -- set all three channels ' +
-          'together, or leave all three blank.']);
+      /* A running CT setup owns the safety processor's config writer until it finishes, so this save would only be
+       * refused with "another commissioning operation is running". Say what to do instead (kiln 2026-12-13). */
+      if (step7Cc && step7Cc.view().active) {
+        renderErrList(errEl, ['CT setup is still running. Finish it first: press Save and continue (or Cancel) in the ' +
+          'CT setup box, then Stage & commit.']);
         return;
       }
-      if (ctMapNeeded && ctMapAllSet) {
-        var mapCheck = validateStep8(fields.ctInstalled, fields.ctTopology, 0x07, fields.ctChannelMap, 0, []);
-        if (!mapCheck.valid) { renderErrList(errEl, mapCheck.errors); return; }
-      }
+
+      var fields = step7ReadFields();
       // Independent of what is being typed right now: does the sweep-
       // measured map (ctMask/ctZone) agree with what is already committed
       // on the safety processor (ctCommittedMask/ctCommittedZone)? A channel
@@ -3158,45 +3588,40 @@ function renderStep7() {
         if (!v.valid) { renderErrList(errEl, v.errors); return; }
         renderErrList(errEl, []);
 
-        var bodyPairs = [
-          { id: 261, name: 'tc_type', value: fields.tcType },
-          { id: 266, name: 'tc_offset_c', value: fields.tcOffsetC },
-          { id: 260, name: 'abs_max_temp_c', value: fields.absMaxTempC },
-          { id: 267, name: 'tc_sheath_tau_s', value: fields.tcSheathTauS },
-          { id: 265, name: 'ct_installed', value: fields.ctInstalled },
-        ];
-        if (fields.ctInstalled === 1) {
-          bodyPairs.push({ id: 799, name: 'ct_topology', value: fields.ctTopology });
-        }
-        if (ctMapNeeded && ctMapAllSet) {
-          bodyPairs.push({ id: 262, name: 'ct_channel_map[0]', value: fields.ctChannelMap[0] });
-          bodyPairs.push({ id: 263, name: 'ct_channel_map[1]', value: fields.ctChannelMap[1] });
-          bodyPairs.push({ id: 264, name: 'ct_channel_map[2]', value: fields.ctChannelMap[2] });
-        }
-
-        fetchJsonOr('/api/safety/commissioning', null).then(function (freshCommissioning) {
-          var freshParams = (freshCommissioning && freshCommissioning.params) || [];
-          var criticalIds = bodyPairs.map(function (p) { return p.id; });
-          var critical = window.kcCommissioningFindCriticalChanges(freshParams, criticalIds, bodyPairs, step7EnumLabelFor);
-          window.kcCommissioningCommitAndVerify(bodyPairs, critical, {
-            setMsg: function (t) { msgEl.textContent = t; },
-            confirmPrefix: 'This WRITES THE SAFETY PROCESSOR\'S (RP2040) FLASH -- safety-processor commissioning:',
-          }).then(function (res) {
+        step7Commit(fields, ctTopoLoaded, function (t) { msgEl.textContent = t; }).then(function (res) {
             msgEl.textContent = res.message;
             if (res.ok) {
-              postStepState(7, 'done').then(function (r) {
-                if (stepSaveFailed(r)) return;
-                var savedMsg = res.message;
+              var savedMsg = res.message;
+              /* Done only when nothing is left to verify: no CT fitted, or the board already reads ct_attribution ok.
+               * Otherwise the save stands but the step stays pending until CT setup + Verify CT mapping finish. */
+              fetchJsonOr('/api/readiness', null).then(function (readiness) {
+                var ctChanged = (fields.ctInstalled !== ctInstalledCommitted) ||
+                  (fields.ctInstalled === 1 && fields.ctTopology !== ctTopoLoaded);
+                if (ctStep7ShouldPostDone(fields.ctInstalled, readiness, ctChanged)) {
+                  return postStepState(7, 'done').then(function (r) {
+                    if (stepSaveFailed(r)) return;
+                    armStepMessage(7, function () {
+                      var ok2 = document.getElementById('step7Ok');
+                      var msg2 = document.getElementById('step7Msg');
+                      if (ok2) ok2.innerHTML = '<p class="wok">Saved.</p>';
+                      if (msg2) msg2.textContent = savedMsg;
+                    });
+                    loadAll();
+                  });
+                }
                 armStepMessage(7, function () {
                   var ok2 = document.getElementById('step7Ok');
                   var msg2 = document.getElementById('step7Msg');
-                  if (ok2) ok2.innerHTML = '<p class="wok">Saved.</p>';
+                  if (ok2) ok2.innerHTML = '<p class="wok">Saved. Next: run CT setup below, then Verify CT mapping.</p>';
                   if (msg2) msg2.textContent = savedMsg;
                 });
                 loadAll();
               });
             }
-          });
+        }).catch(function (e) {
+          /* L5: a write that gets no answer must not leave "Staging and committing..." on the page for good. */
+          if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(e)) { msgEl.textContent = ''; return; }
+          msgEl.textContent = 'Not confirmed: the board did not answer, so the safety processor may or may not hold the new values. Reload this step to see what it holds, then try again.';
         });
       });
     });
@@ -3255,13 +3680,14 @@ function gRenderStepDetail(stepId) {
 
   // Dispatch to this step's real content. Only one body div is ever visible
   // at a time.
-  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].forEach(function (id) {
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].forEach(function (id) {
     var body = document.getElementById('stepBody' + id);
     if (body) body.hidden = (stepId !== id);
   });
   if (step2Poll) { clearInterval(step2Poll); step2Poll = null; }
   if (step3PollTimer) { clearTimeout(step3PollTimer); step3PollTimer = null; }
-  if (step8Poll) { step8StopPoll(); }
+  ctVerifyStopPoll();
+  if (step7Cc) { step7Cc.stop(); step7Cc = null; }
   var renderPromise;
   if (stepId === 0) renderPromise = renderStep0();
   else if (stepId === 1) renderPromise = renderStep1();
@@ -3274,7 +3700,6 @@ function gRenderStepDetail(stepId) {
   else if (stepId === 8) renderPromise = renderStep8();
   else if (stepId === 9) renderPromise = renderStep9();
   else if (stepId === 10) renderPromise = renderStep10();
-  else if (stepId === 11) renderPromise = renderStep11();
   // Apply a save confirmation armed for THIS step (see armStepMessage()
   // above) only after this step's own render has actually finished
   // rebuilding the DOM -- applying it any earlier would just get overwritten

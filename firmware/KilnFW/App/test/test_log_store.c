@@ -491,8 +491,84 @@ static void test_torn_tail_starts_new_segment(void)
     TEST_CHECK(log_store_segment_count(kind) == segs, "a clean tail does not start a new segment");
 }
 
+// AUDIT5 LOW-6. A 00 00 length prefix (flash zero-fill) used to come back as a zero-length "record"; the HTTP
+// stream turned that into a 0-byte chunk, which ends the response, dropping every later record silently.
+static void test_zero_length_record_is_skipped_and_counted(void)
+{
+    TEST_SECTION("log_store: a zero-length record is skipped and counted; the records after it stay readable (AUDIT5 LOW-6)");
+    const char *base = "log_store_test_zero";
+    log_store_kind_t kind = LOG_STORE_KIND_FIRING;
+    reset_scratch_dir(base, kind, 4);
+    TEST_CHECK(log_store_init(base) == ESP_OK, "init");
+    /* [len 3 "abc"][00 00][00 00][len 3 "def"] written by hand (the API never writes a zero prefix). */
+    static const uint8_t seg[] = { 3, 0, 'a', 'b', 'c', 0, 0, 0, 0, 3, 0, 'd', 'e', 'f' };
+    char sp[600];
+    seg_path(base, kind, 0, sp, sizeof(sp));
+    write_raw(sp, seg, sizeof(seg));
+    write_manifest(base, kind, 0, 0);
+    TEST_CHECK(log_store_init(base) == ESP_OK, "re-init picks the hand-made segment up");
+
+    log_store_reader_t *rd = log_store_reader_open(kind);
+    uint8_t buf[LOG_STORE_MAX_RECORD_LEN];
+    size_t n = 0;
+    int count = 0;
+    bool got_def = false, any_zero = false;
+    while (log_store_reader_next(rd, buf, sizeof(buf), &n)) {
+        count++;
+        if (n == 0) any_zero = true;
+        if (n == 3 && memcmp(buf, "def", 3) == 0) got_def = true;
+    }
+    TEST_CHECK(!any_zero, "no zero-length record is ever handed to the caller");
+    TEST_CHECK(count == 2 && got_def, "abc and the record AFTER the zero prefixes are both returned");
+    TEST_CHECK(log_store_reader_skipped(rd) == 2, "both zero prefixes are counted so the download can mark them");
+    log_store_reader_close(rd);
+    rmdir_recursive_best_effort(base);
+}
+
+// AUDIT5 LOW-6: the ring wraps (oldest segment deleted by a rotation) while a reader is part-way through it.
+static void test_wrap_around_with_reader_in_the_middle(void)
+{
+    TEST_SECTION("log_store: rotation deletes the oldest segment while a reader is inside it (AUDIT5 LOW-6)");
+    const char *base = "log_store_test_wrapread";
+    log_store_kind_t kind = LOG_STORE_KIND_FIRING;
+    reset_scratch_dir(base, kind, LOG_STORE_MAX_SEGMENTS + 4);
+    TEST_CHECK(log_store_init(base) == ESP_OK, "init");
+    size_t last_idx = LOG_STORE_MAX_SEGMENTS - 1;
+    for (size_t i = 0; i < LOG_STORE_MAX_SEGMENTS; i++) {
+        fill_segment(base, kind, i, i == last_idx ? LOG_STORE_SEGMENT_MAX_BYTES : (size_t)4096);
+    }
+    write_manifest(base, kind, 0, last_idx);
+    TEST_CHECK(log_store_init(base) == ESP_OK, "re-init picks the full store up");
+
+    log_store_reader_t *rd = log_store_reader_open(kind);
+    uint8_t buf[LOG_STORE_MAX_RECORD_LEN];
+    size_t n = 0;
+    size_t count = 0;
+    for (int i = 0; i < 5; i++) {
+        TEST_CHECK(log_store_reader_next(rd, buf, sizeof(buf), &n), "reader reads inside segment 0");
+        count++;
+    }
+    /* The writer rotates now: segment 0 (the one the reader has open) is trimmed away. */
+    static const char rec[] = "record that forces the wrap";
+    TEST_CHECK(log_store_append(kind, rec, sizeof(rec)) == ESP_OK, "append forces rotation past the cap");
+
+    size_t guard = 0;
+    bool zero_seen = false;
+    while (log_store_reader_next(rd, buf, sizeof(buf), &n) && guard++ < 100000) {
+        count++;
+        if (n == 0) zero_seen = true;
+    }
+    TEST_CHECK(guard < 100000, "the reader still reaches end of stream (does not wedge or loop)");
+    TEST_CHECK(!zero_seen, "no empty record appears around the wrap");
+    TEST_CHECK(count >= 5 + 100, "the records after the wrap point stay readable");
+    log_store_reader_close(rd);
+    rmdir_recursive_best_effort(base);
+}
+
 void run_test_log_store(void)
 {
+    test_zero_length_record_is_skipped_and_counted();
+    test_wrap_around_with_reader_in_the_middle();
     test_torn_manifest_recovers_from_other_copy();
     test_manifest_highest_sequence_wins();
     test_torn_tail_starts_new_segment();

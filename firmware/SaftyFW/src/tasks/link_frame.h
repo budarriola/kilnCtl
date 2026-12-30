@@ -23,6 +23,7 @@
 
 #include "safety_guards.h" // safety_trip_t -- pure, no RTOS/SDK, same as this file
 #include "snapshots.h"
+#include "kilnlink/kilnlink_update.h"
 #include "../config_store.h" // config_store_record_t -- pure, host-testable (its own header
                               // comment), same as this file; link_frame_apply_set_config()/
                               // link_frame_apply_set_ct_cal() below need the full record shape
@@ -580,11 +581,11 @@ void link_frame_apply_set_ct_cal(const config_store_record_t *committed, uint8_t
 // update_task.c, and UPDATE_STATUS's wire layout is update_task.c's own
 // invention (UPDATE_PROTOCOL.md section 4 names the frame but never specifies
 // its payload) -- see that file's header comment for the chosen layout.
-#define LINK_FRAME_UPDATE_BEGIN_CMD  0x10u
-#define LINK_FRAME_UPDATE_DATA_CMD   0x11u
-#define LINK_FRAME_UPDATE_END_CMD    0x12u
-#define LINK_FRAME_UPDATE_ABORT_CMD  0x13u
-#define LINK_FRAME_UPDATE_STATUS_CMD 0x14u
+#define LINK_FRAME_UPDATE_BEGIN_CMD  KILNLINK_UPDATE_CMD_BEGIN
+#define LINK_FRAME_UPDATE_DATA_CMD   KILNLINK_UPDATE_CMD_DATA
+#define LINK_FRAME_UPDATE_END_CMD    KILNLINK_UPDATE_CMD_END
+#define LINK_FRAME_UPDATE_ABORT_CMD  KILNLINK_UPDATE_CMD_ABORT
+#define LINK_FRAME_UPDATE_STATUS_CMD KILNLINK_UPDATE_CMD_STATUS
 
 // --- Mutual version compatibility --------------------------------------------
 // LINK_PROTOCOL.md section 4's exact formula, both directions:

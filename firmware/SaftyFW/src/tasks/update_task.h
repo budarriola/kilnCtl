@@ -146,6 +146,8 @@ bool update_task_reboot_allowed(const char **out_reason, uint8_t *out_reason_cod
 // want the world to see before calling it.
 void update_task_reboot_now(void);
 
+// (OTA review L6, 2026-12-18: also true during UPDATE_BEGIN's slot erase, s_erase_active, which is armed before
+// the first sector is erased and cleared on every exit of the BEGIN handler.)
 // True while an UPDATE_BEGIN...UPDATE_END/ABORT transfer is actively staged
 // (s_transfer_active, update_task.c) -- i.e. between a UPDATE_BEGIN this
 // task accepted and whichever of UPDATE_END/UPDATE_ABORT/an internal

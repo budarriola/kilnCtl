@@ -89,6 +89,9 @@ registers over the debuggers (`GPIO_IN_REG` 0x6000403C on the ESP,
 | C | ESP GPIO6 = high (fault asserted) | Pico GP10 | **low** — U1's LED lit |
 | C | ESP held in reset (GPIO6 high-Z) | Pico GP10 | **high** — R8 pulls up |
 
+Since 2026-12-28 `gpio_probe` refuses GPIO4/5 (and every pin of the relay expander, the PC link and the fault line) and
+refuses while anything may heat, so this measurement can no longer be repeated through the probe; use the debuggers.
+
 Register-level corroboration: ESP `GPIO_IN_REG` `0xAC000381` -> `0xAC000391`
 (exactly bit 4) when Pico GP4 went low; Pico `SIO_GPIO_IN` `0x02031B82` ->
 `0x02031BA2` (exactly bit 5) when ESP GPIO5 went low; ESP `GPIO_OUT_REG`

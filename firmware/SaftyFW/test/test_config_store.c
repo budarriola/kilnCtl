@@ -597,8 +597,9 @@ static void test_decide_write_ex_tc_type_armed_relaxation(void)
     // ARMED, NOT a tc_type-only change (some other field, or tc_type bundled with another
     // field change) -- refused unconditionally, regardless of heat_safe. This is the "every
     // other param keeps the existing ARMED refusal" requirement.
-    TEST_CHECK(config_store_decide_write_ex(true, false, true) == CONFIG_STORE_WRITE_REFUSED_ARMED,
-               "ARMED + NOT tc_type-only + heat safe: still refused (only tc_type gets the relaxation)");
+    // Owner decision 2026-11-29: a full-record write while ARMED is accepted when heat is safe.
+    TEST_CHECK(config_store_decide_write_ex(true, false, true) == CONFIG_STORE_WRITE_OK,
+               "ARMED + full record + heat safe: allowed (2026-11-29)");
     TEST_CHECK(config_store_decide_write_ex(true, false, false) == CONFIG_STORE_WRITE_REFUSED_ARMED,
                "ARMED + NOT tc_type-only + heat not safe: still refused");
 
@@ -3254,10 +3255,10 @@ static void test_config_params_commit_refused_while_armed(void)
     TEST_CHECK(config_store_decide_write_ex(true, tc_type_only, true) == CONFIG_STORE_WRITE_OK,
                "COMMIT_CONFIG while ARMED: the same tc_type-only change IS accepted "
                "once heat is confirmed safe -- the Pico never disarms to take it");
-    TEST_CHECK(config_store_decide_write_ex(true, false, true) == CONFIG_STORE_WRITE_REFUSED_ARMED,
-               "COMMIT_CONFIG while ARMED: the staged record above (tc_source/"
-               "tc_placement_mode changed, not tc_type) is refused with the generic "
-               "ARMED reason regardless of heat state -- the carve-out is tc_type-only");
+    TEST_CHECK(config_store_decide_write_ex(true, false, true) == CONFIG_STORE_WRITE_OK,
+               "COMMIT_CONFIG while ARMED: a full record is accepted when heat is safe (2026-11-29)");
+    TEST_CHECK(config_store_decide_write_ex(true, false, false) == CONFIG_STORE_WRITE_REFUSED_ARMED,
+               "COMMIT_CONFIG while ARMED: a full record is refused when heat is not safe/unknown");
 
     // The plain (non-tc_type-aware) decision this test originally covered,
     // kept for regression coverage of config_store_decide_write()'s own
@@ -3549,13 +3550,18 @@ static void test_sr04_05_06_physical_ranges(void)
     TEST_SECTION("SR-04/05/06 -- physical-range SET_PARAM bounds (inclusive edges accepted, beyond refused)");
     static const struct { uint16_t id; uint8_t type; double ok_lo, ok_hi, bad; const char *name; } k[] = {
         { 0x031Du, KILNLINK_PARAM_TYPE_U16, 100, 300, 65535, "overcurrent_pct" },
-        { 0x0106u, KILNLINK_PARAM_TYPE_U8, 0, 2, 200, "ct_channel_map[0]" },
-        { 0x0108u, KILNLINK_PARAM_TYPE_U8, 0, 2, 3, "ct_channel_map[2]" },
+        { 0x0106u, KILNLINK_PARAM_TYPE_U8, 0, 3, 4, "ct_channel_map[0]" }, /* relay ids 0..3 */
+        { 0x0107u, KILNLINK_PARAM_TYPE_U8, 0, 3, 4, "ct_channel_map[1]" },
+        { 0x0108u, KILNLINK_PARAM_TYPE_U8, 0, 3, 4, "ct_channel_map[2]" }, /* WP B3: relay ids 0..3 */
         { 0x0302u, KILNLINK_PARAM_TYPE_U16, 0, 4095, 4096, "zero_counts[0]" },
         { 0x0305u, KILNLINK_PARAM_TYPE_U16, 0, 3600, 3601, "correlation_window_s" },
         { 0x030Fu, KILNLINK_PARAM_TYPE_U16, 0, 3600, 65535, "power_window_s" },
         { 0x030Eu, KILNLINK_PARAM_TYPE_F32, 90, 264, 1.0e9, "mains_voltage_v" },
-        { 0x0301u, KILNLINK_PARAM_TYPE_F32, 0, 1000, 1.0e6, "i_present_a" },
+        { 0x0301u, KILNLINK_PARAM_TYPE_F32, 0, 20, 21, "i_present_a (L3: at most 20 A)" },
+        { 0x0501u, KILNLINK_PARAM_TYPE_U16, 0, 600, 601, "startup_grace_s (L2)" },
+        { 0x0502u, KILNLINK_PARAM_TYPE_U16, 0, 1000, 1001, "estop_debounce_ms (L2)" },
+        { 0x0503u, KILNLINK_PARAM_TYPE_U16, 0, 10000, 10001, "watchdog_timeout_ms (L2)" },
+        { 0x0504u, KILNLINK_PARAM_TYPE_U16, 1, 3600, 3601, "config_check_period_s (L2: 1..3600)" },
         { 0x031Au, KILNLINK_PARAM_TYPE_F32, 0, 1000, 1.0e6, "i_normal_a[0]" },
         { 0x0319u, KILNLINK_PARAM_TYPE_F32, 0, 1.0e6, 1.0e9, "max_expected_power_w" },
         { 0x020Bu, KILNLINK_PARAM_TYPE_F32, 60, 150, 1.0e6, "cj_warn_c" },
@@ -3588,6 +3594,19 @@ static void test_sr04_05_06_physical_ranges(void)
         TEST_CHECK(config_params_set(&rec, 0x031Du, KILNLINK_PARAM_TYPE_U16, v), "overcurrent_pct 0 (default sentinel) accepted");
         memset(&v, 0, sizeof v); v.f32_val = 0.0f;
         TEST_CHECK(config_params_set(&rec, 0x030Eu, KILNLINK_PARAM_TYPE_F32, v), "mains_voltage_v 0 (unset) accepted");
+        memset(&v, 0, sizeof v);
+        TEST_CHECK(!config_params_set(&rec, 0x0504u, KILNLINK_PARAM_TYPE_U16, v), "L2: config_check_period_s 0 refused");
+        memset(&v, 0, sizeof v); v.f32_val = 1000.0f;
+        TEST_CHECK(!config_params_set(&rec, 0x0301u, KILNLINK_PARAM_TYPE_F32, v), "L3: i_present_a 1000 A refused");
+        v.f32_val = 3.8f;
+        TEST_CHECK(config_params_set(&rec, 0x0301u, KILNLINK_PARAM_TYPE_F32, v), "L3: the owner's 3.8 A kiln value accepted");
+        config_store_record_t big; config_store_default(&big);
+        big.i_present_a = 500.0f;
+        const char *f = NULL, *r = NULL; config_params_reject_reason_t why;
+        TEST_CHECK(!config_params_validate_ranges(&big, &f, &r, &why), "L3: a whole record with i_present_a 500 A fails validate_ranges");
+        big.i_present_a = 0.0f; big.fields_set |= CONFIG_STORE_SET_I_NORMAL_A_0; big.i_normal_a[0] = 900.0f;
+        config_params_finalize_i_present_a(&big);
+        TEST_CHECK(big.i_present_a == CONFIG_PARAMS_I_PRESENT_A_MAX, "L3: a derived i_present_a is clamped to the bound");
     }
 }
 
@@ -3665,8 +3684,37 @@ static void test_unpack_clamps_tc_offset_on_v2_migration_and_reports(void)
     TEST_CHECK(config_store_unpack_ex(cur, &back, &info) && info.tc_offset_clamped && info.tc_offset_stored_c == 80.0f,
                "current-format clamp is reported");
 }
+// M-b: a stored i_present_a above the SET_PARAM ceiling clamps at load; calibration stays present.
+static void test_unpack_clamps_i_present_a(void)
+{
+    TEST_SECTION("M-b -- stored i_present_a 35 A loads clamped to 20 A, SET_PARAM 35 refused");
+    config_store_record_t rec, back;
+    config_store_default(&rec);
+    rec.calibration_missing = false;
+    rec.i_present_a = 35.0f;
+    uint8_t cur[CONFIG_STORE_RECORD_LEN];
+    config_store_pack(&rec, cur);
+    config_store_reject_info_t info;
+    TEST_CHECK(config_store_unpack_ex(cur, &back, &info) && !info.rejected, "35 A record loads, not rejected");
+    TEST_CHECK(back.i_present_a == CONFIG_PARAMS_I_PRESENT_A_MAX, "35 A clamps to 20 A");
+    TEST_CHECK(info.i_present_clamped && info.i_present_stored_a == 35.0f,
+               "M-b: the i_present_a clamp is reported (original value), not silent");
+    rec.i_present_a = 5.0f;
+    config_store_pack(&rec, cur);
+    TEST_CHECK(config_store_unpack_ex(cur, &back, &info) && !info.i_present_clamped,
+               "M-b: in-range i_present_a not reported clamped");
+    rec.i_present_a = 35.0f;
+    config_store_pack(&rec, cur);
+    config_store_unpack_ex(cur, &back, &info);
+    TEST_CHECK(!back.calibration_missing, "calibration not marked missing");
+    kilnlink_param_value_t v;
+    memset(&v, 0, sizeof v);
+    v.f32_val = 35.0f;
+    TEST_CHECK(!config_params_set(&back, 0x0301u, KILNLINK_PARAM_TYPE_F32, v), "SET_PARAM 35 A still refused");
+}
 void run_test_config_store(void)
 {
+    test_unpack_clamps_i_present_a();
     test_tc_offset_magnitude_bound();
     test_tc_sheath_tau_param();
     test_config_crc_is_value_function_at_fixed_seq();

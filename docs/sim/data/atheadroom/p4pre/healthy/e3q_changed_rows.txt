@@ -1,0 +1,64 @@
+rows 759 759 759
+#17 [-- E3r: dead / dying / weak element and a misplaced or partly displaced TC still end the r] big_uncoupled 
+    base: T_test 889.8 (T* 913.7) true hold 0.817 flags 0x410146 15.4 h | 0.80: T_test 850.9 hold 0.766 flags 0x40146 15.4 h | 0.85: T_test 885.3 hold 0.811 flags 0x410146 15.2 h
+#18 [-- E3r: dead / dying / weak element and a misplaced or partly displaced TC still end the r] big_uncoupled 
+    base: T_test 926.5 (T* 913.7) true hold 0.868 flags 0x410144 15.7 h | 0.80: T_test 855.5 hold 0.772 flags 0x40144 15.3 h | 0.85: T_test 898.6 hold 0.829 flags 0x410144 15.2 h
+#19 [-- E3r: dead / dying / weak element and a misplaced or partly displaced TC still end the r] big_uncoupled 
+    base: T_test 895.5 (T* 913.7) true hold 0.825 flags 0x81014C 15.6 h | 0.80: T_test 855.7 hold 0.773 flags 0x40144 15.5 h | 0.85: T_test 887.3 hold 0.814 flags 0x410144 15.1 h
+#35 [-- E3r: dead / dying / weak element and a misplaced or partly displaced TC still end the r] big_uncoupled 
+    base: T_test 889.7 (T* 913.7) true hold 0.817 flags 0x410146 15.4 h | 0.80: T_test 850.9 hold 0.766 flags 0x40146 15.5 h | 0.85: T_test 876.7 hold 0.800 flags 0x10346 16.0 h
+#36 [-- E3r: dead / dying / weak element and a misplaced or partly displaced TC still end the r] big_uncoupled 
+    base: T_test 922.5 (T* 913.7) true hold 0.862 flags 0xC1014C 16.0 h | 0.80: T_test 856.7 hold 0.774 flags 0x40144 15.4 h | 0.85: T_test 899.9 hold 0.831 flags 0x410144 15.3 h
+#37 [-- E3r: dead / dying / weak element and a misplaced or partly displaced TC still end the r] big_uncoupled 
+    base: T_test 896.1 (T* 913.7) true hold 0.826 flags 0x10344 16.0 h | 0.80: T_test 854.2 hold 0.771 flags 0x40144 15.5 h | 0.85: T_test 888.4 hold 0.816 flags 0x80144 16.0 h
+#72 [-- E3r: the verification window forced on every healthy preset (at the high-to-low flip an] big_underpowered_top 
+    base: T_test 1097.9 (T* 1105.0) true hold 0.832 flags 0x100140 13.3 h | 0.80: T_test 1086.4 hold 0.817 flags 0x100140 12.9 h | 0.85: T_test 1097.9 hold 0.832 flags 0x100140 13.3 h
+#73 [-- E3r: the verification window forced on every healthy preset (at the high-to-low flip an] big_underpowered_top 
+    base: T_test 1101.3 (T* 1105.0) true hold 0.836 flags 0x100140 13.2 h | 0.80: T_test 1075.2 hold 0.804 flags 0x100140 13.8 h | 0.85: T_test 1099.8 hold 0.834 flags 0x10340 16.0 h
+#153 [-- E3r: the verification window forced on every healthy preset (at the high-to-low flip an] size_3h_3z_pwr0p7 
+    base: T_test 1105.0 (T* 1105.0) true hold 0.819 flags 0x41010C 15.3 h | 0.80: T_test 1086.3 hold 0.796 flags 0x100144 15.2 h | 0.85: T_test 1105.0 hold 0.819 flags 0x41010C 15.3 h
+#160 [-- E3r: the verification window forced on every healthy preset (at the high-to-low flip an] hold_0p86 
+    base: T_test 1086.5 (T* 1097.3) true hold 0.836 flags 0xC1010C 15.5 h | 0.80: T_test 1062.1 hold 0.806 flags 0x100144 15.1 h | 0.85: T_test 1086.5 hold 0.836 flags 0xC1010C 15.5 h
+#161 [-- E3r: the verification window forced on every healthy preset (at the high-to-low flip an] hold_0p86 
+    base: T_test 1101.2 (T* 1097.3) true hold 0.855 flags 0xC1010C 15.5 h | 0.80: T_test 1080.1 hold 0.828 flags 0x100144 15.3 h | 0.85: T_test 1101.2 hold 0.855 flags 0xC1010C 15.5 h
+#202 [-- E3r: the verification window forced on every healthy preset (at the high-to-low flip an] big_underpowered_top 
+    base: T_test 1097.9 (T* 1105.0) true hold 0.832 flags 0x100140 13.3 h | 0.80: T_test 1086.4 hold 0.817 flags 0x100140 12.9 h | 0.85: T_test 1097.9 hold 0.832 flags 0x100140 13.3 h
+#203 [-- E3r: the verification window forced on every healthy preset (at the high-to-low flip an] big_underpowered_top 
+    base: T_test 1101.3 (T* 1105.0) true hold 0.836 flags 0x100140 13.2 h | 0.80: T_test 1075.2 hold 0.804 flags 0x100140 13.8 h | 0.85: T_test 1099.8 hold 0.834 flags 0x10340 16.0 h
+#283 [-- E3r: the verification window forced on every healthy preset (at the high-to-low flip an] size_3h_3z_pwr0p7 
+    base: T_test 1105.0 (T* 1105.0) true hold 0.819 flags 0x41010C 15.3 h | 0.80: T_test 1086.3 hold 0.796 flags 0x100144 15.3 h | 0.85: T_test 1105.0 hold 0.819 flags 0x41010C 15.3 h
+#290 [-- E3r: the verification window forced on every healthy preset (at the high-to-low flip an] hold_0p86 
+    base: T_test 1086.5 (T* 1097.3) true hold 0.836 flags 0xC1010C 15.5 h | 0.80: T_test 1062.1 hold 0.806 flags 0x100144 15.1 h | 0.85: T_test 1086.5 hold 0.836 flags 0xC1010C 15.5 h
+#291 [-- E3r: the verification window forced on every healthy preset (at the high-to-low flip an] hold_0p86 
+    base: T_test 1101.2 (T* 1097.3) true hold 0.855 flags 0xC1010C 15.5 h | 0.80: T_test 1080.1 hold 0.828 flags 0x100144 15.4 h | 0.85: T_test 1101.2 hold 0.855 flags 0xC1010C 15.5 h
+#332 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] big_underpowered_top 
+    base: T_test 1097.9 (T* 1105.0) true hold 0.832 flags 0x40140 13.9 h | 0.80: T_test 1086.4 hold 0.817 flags 0x40140 13.6 h | 0.85: T_test 1097.9 hold 0.832 flags 0x40140 13.9 h
+#333 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] big_underpowered_top 
+    base: T_test 1101.3 (T* 1105.0) true hold 0.836 flags 0x40140 14.0 h | 0.80: T_test 1075.2 hold 0.804 flags 0x40140 14.6 h | 0.85: T_test 1099.8 hold 0.834 flags 0x10340 16.0 h
+#413 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] size_3h_3z_pwr0p7 
+    base: T_test 1105.0 (T* 1105.0) true hold 0.819 flags 0x41010C 15.3 h | 0.80: T_test 1086.3 hold 0.796 flags 0x40144 15.8 h | 0.85: T_test 1105.0 hold 0.819 flags 0x41010C 15.3 h
+#420 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] hold_0p86 
+    base: T_test 1086.5 (T* 1097.3) true hold 0.836 flags 0xC1010C 15.5 h | 0.80: T_test 1062.1 hold 0.806 flags 0x40144 15.7 h | 0.85: T_test 1086.5 hold 0.836 flags 0xC1010C 15.5 h
+#421 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] hold_0p86 
+    base: T_test 1101.2 (T* 1097.3) true hold 0.855 flags 0xC1010C 15.5 h | 0.80: T_test 1080.1 hold 0.828 flags 0x40144 16.0 h | 0.85: T_test 1101.2 hold 0.855 flags 0xC1010C 15.5 h
+#462 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] big_underpowered_top 
+    base: T_test 1097.9 (T* 1105.0) true hold 0.832 flags 0x140 13.0 h | 0.80: T_test 1086.4 hold 0.817 flags 0x140 12.7 h | 0.85: T_test 1097.9 hold 0.832 flags 0x140 13.0 h
+#463 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] big_underpowered_top 
+    base: T_test 1101.3 (T* 1105.0) true hold 0.836 flags 0x140 13.1 h | 0.80: T_test 1075.2 hold 0.804 flags 0x140 13.7 h | 0.85: T_test 1099.8 hold 0.834 flags 0x340 16.0 h
+#543 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] size_3h_3z_pwr0p7 
+    base: T_test 1105.0 (T* 1105.0) true hold 0.819 flags 0x10C 15.3 h | 0.80: T_test 1086.3 hold 0.796 flags 0x144 15.0 h | 0.85: T_test 1105.0 hold 0.819 flags 0x10C 15.3 h
+#550 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] hold_0p86 
+    base: T_test 1086.5 (T* 1097.3) true hold 0.836 flags 0x80010C 15.5 h | 0.80: T_test 1062.1 hold 0.806 flags 0x144 14.8 h | 0.85: T_test 1086.5 hold 0.836 flags 0x80010C 15.5 h
+#551 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] hold_0p86 
+    base: T_test 1101.2 (T* 1097.3) true hold 0.855 flags 0x80010C 15.5 h | 0.80: T_test 1080.1 hold 0.828 flags 0x144 15.1 h | 0.85: T_test 1101.2 hold 0.855 flags 0x80010C 15.5 h
+#592 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] big_underpowered_top 
+    base: T_test 1097.9 (T* 1105.0) true hold 0.832 flags 0x40140 13.9 h | 0.80: T_test 1086.4 hold 0.817 flags 0x40140 13.6 h | 0.85: T_test 1097.9 hold 0.832 flags 0x40140 13.9 h
+#593 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] big_underpowered_top 
+    base: T_test 1101.3 (T* 1105.0) true hold 0.836 flags 0x40140 14.0 h | 0.80: T_test 1075.2 hold 0.804 flags 0x40140 14.6 h | 0.85: T_test 1099.8 hold 0.834 flags 0x10340 16.0 h
+#673 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] size_3h_3z_pwr0p7 
+    base: T_test 1105.0 (T* 1105.0) true hold 0.819 flags 0x41010C 15.3 h | 0.80: T_test 1086.3 hold 0.796 flags 0x40144 15.8 h | 0.85: T_test 1105.0 hold 0.819 flags 0x41010C 15.3 h
+#680 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] hold_0p86 
+    base: T_test 1086.5 (T* 1097.3) true hold 0.836 flags 0xC1010C 15.5 h | 0.80: T_test 1062.1 hold 0.806 flags 0x40144 15.7 h | 0.85: T_test 1086.5 hold 0.836 flags 0xC1010C 15.5 h
+#681 [-- E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, d] hold_0p86 
+    base: T_test 1101.2 (T* 1097.3) true hold 0.855 flags 0xC1010C 15.5 h | 0.80: T_test 1080.1 hold 0.828 flags 0x40144 16.0 h | 0.85: T_test 1101.2 hold 0.855 flags 0xC1010C 15.5 h
+changed rows: 31

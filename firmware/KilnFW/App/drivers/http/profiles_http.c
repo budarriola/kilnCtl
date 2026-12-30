@@ -26,11 +26,14 @@
 #include "nvs_key_check.h"
 
 #include "MAX31856.h"
+#include "unit_pref.h"
 #include "http_form.h"
 #include "kiln_io.h"
 #include "live_profile.h" /* live_edit_name_collides() -- profiles_http_save() dup-name refusal */
 #include "persist_scratch.h"
 #include "profile_feasibility.h"
+#include "profile_trims.h"
+#include "profile_trim_zones.h"
 #include "profiles_builtin.h"
 #include "profiles_favorites.h" /* profiles_favorites_set() -- see profiles_http_delete()'s doc
                                   * comment; profiles_edit_http.c's web delete handler already
@@ -194,6 +197,10 @@ NVS_KEY_LEN_CHECK(PROFILES_NVS_PARTITION);
  * v3 gets its own migration case (convert_profile_v3()) rather than being
  * folded into convert_profile_v2()'s path.
  *
+ * 4 -> 5 (docs/WITNESS_CONE.md sec 4.8, WP5a): profile_t grew a trailing zone_trim_c[]/trim_seg pair; segment and
+ * rule shapes are unchanged, so convert_profile_v4() copies them by value and defaults the tail to all-zero trims with
+ * trim_seg PROFILE_TRIM_SEG_NONE (today's behaviour exactly). profile_t_v4/profile_persisted_v4_t freeze the old shape.
+ *
  * 2 -> 3 (this pass, TODO relay/IO segments -- see profiles_http.h's
  * profile_seg_kind_t doc comment for the owner's request that drove this):
  * profile_segment_t itself grew four uint8_t fields (seg_kind/io_target/
@@ -215,7 +222,7 @@ NVS_KEY_LEN_CHECK(PROFILES_NVS_PARTITION);
  * every segment field-by-field for exactly this reason -- a struct
  * assignment or memcpy across the shape change is never safe again from this
  * version forward. */
-#define PROFILE_VERSION 4
+#define PROFILE_VERSION 5
 
 /* PROFILES_MAX_COUNT / PROFILE_NAME_MAX_LEN / PROFILE_MAX_SEGMENTS and the
  * profile_t/profile_segment_t layout now live in profiles_http.h --
@@ -469,6 +476,34 @@ _Static_assert(sizeof(profile_persisted_v3_t) == 268,
 _Static_assert(offsetof(profile_persisted_v3_t, profile) == 4, "profile_t_v3 must start right after the padded version byte");
 _Static_assert(offsetof(profile_persisted_v3_t, crc32) == 264, "crc32 must sit at the true tail of profile_persisted_v3_t");
 
+/* EXACT snapshot of profile_t as it was BEFORE PROFILE_VERSION 4 -> 5 (docs/WITNESS_CONE.md sec 4.8, WP5a)
+ * appended zone_trim_c[]/trim_seg: the on/off-rule shape, no trims. Same discipline as profile_t_v3 above: never
+ * grown or reused, frozen the moment PROFILE_VERSION moved past it. Every v4 blob on a real board is exactly this
+ * shape. Field-for-field copy of the pre-v5 profile_t. */
+typedef struct {
+    char name[PROFILE_NAME_MAX_LEN + 1];
+    uint8_t zone_mask;
+    uint8_t segment_count;
+    profile_segment_t segments[PROFILE_MAX_SEGMENTS];
+    uint8_t on_off_rule_count;
+    profile_on_off_rule_t on_off_rules[PROFILE_MAX_ON_OFF_RULES];
+} profile_t_v4;
+
+typedef struct {
+    uint8_t version;
+    profile_t_v4 profile;
+    uint32_t crc32;
+} profile_persisted_v4_t; /* v4: crc32 tail, on/off rules, NO trims */
+
+_Static_assert(sizeof(profile_t_v4) == 424, "profile_t_v4 must stay exactly the pre-trims profile_t shape");
+_Static_assert(sizeof(profile_persisted_v4_t) == 432,
+               "profile_persisted_v4_t must stay exactly the v4 on-flash wrapper shape");
+_Static_assert(offsetof(profile_persisted_v4_t, profile) == 4, "profile_t_v4 must start right after the padded version byte");
+_Static_assert(offsetof(profile_persisted_v4_t, crc32) == 428, "crc32 must sit at the true tail of profile_persisted_v4_t");
+_Static_assert(PROFILE_TRIM_ZONES == MAX31856_CHANNEL_COUNT, "one trim per thermocouple zone");
+_Static_assert(sizeof(profile_t) == 440, "profile_t (v5) is 424 + 3 trim floats + trim_seg + pad; PcTools config_convert mirrors it");
+_Static_assert(sizeof(profile_persisted_t) == 448, "profile_persisted_t (v5) is the 448-byte on-flash wrapper");
+
 /* Per-version expected blob length, checked in decode_profile_blob() BEFORE a
  * single byte is copied out of a stored blob or interpreted as any field --
  * same discipline as zones_http.c's expected_len_for_version(). A stored blob
@@ -493,6 +528,7 @@ static size_t expected_len_for_version(uint8_t version)
     case 1: return sizeof(profile_persisted_v1_t);
     case 2: return sizeof(profile_persisted_v2_t);
     case 3: return sizeof(profile_persisted_v3_t);
+    case 4: return sizeof(profile_persisted_v4_t);
     case PROFILE_VERSION: return sizeof(profile_persisted_t);
     default: return 0;
     }
@@ -542,6 +578,29 @@ static void convert_profile_v3(const profile_persisted_v3_t *src, profile_t *out
         out->segments[i] = src->profile.segments[i];
     }
     out->on_off_rule_count = 0; /* migration default -- see profiles_types.h */
+    out->trim_seg = PROFILE_TRIM_SEG_NONE; /* v5 migration default (zone_trim_c[] already 0 by the memset) */
+}
+
+/* v4 -> current: the segment and on/off-rule shapes are IDENTICAL (only the tail grew), so they copy by value.
+ * Migration default for the new tail (profiles_types.h): every trim 0 and trim_seg PROFILE_TRIM_SEG_NONE --
+ * a v4 profile never had a trim, so this reproduces its old behaviour exactly. */
+static void convert_profile_v4(const profile_persisted_v4_t *src, profile_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    strncpy(out->name, src->profile.name, sizeof(out->name) - 1);
+    out->zone_mask = src->profile.zone_mask;
+    out->segment_count = src->profile.segment_count;
+    for (uint8_t i = 0; i < src->profile.segment_count && i < PROFILE_MAX_SEGMENTS; i++) {
+        out->segments[i] = src->profile.segments[i];
+    }
+    out->on_off_rule_count = src->profile.on_off_rule_count;
+    for (uint8_t i = 0; i < PROFILE_MAX_ON_OFF_RULES; i++) {
+        out->on_off_rules[i] = src->profile.on_off_rules[i];
+    }
+    for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+        out->zone_trim_c[z] = 0.0f;
+    }
+    out->trim_seg = PROFILE_TRIM_SEG_NONE;
 }
 
 static void convert_profile_v1(const profile_persisted_v1_t *src, profile_t *out)
@@ -551,6 +610,7 @@ static void convert_profile_v1(const profile_persisted_v1_t *src, profile_t *out
     out->zone_mask = src->profile.zone_mask;
     out->segment_count = src->profile.segment_count;
     convert_profile_v2_segments(src->profile.segments, src->profile.segment_count, out);
+    out->trim_seg = PROFILE_TRIM_SEG_NONE; /* v5 migration default (zone_trim_c[] already 0 by the memset) */
 }
 
 /* Same shape conversion as convert_profile_v1() above -- v1 and v2 share the
@@ -568,6 +628,7 @@ static void convert_profile_v2(const profile_persisted_v2_t *src, profile_t *out
     out->zone_mask = src->profile.zone_mask;
     out->segment_count = src->profile.segment_count;
     convert_profile_v2_segments(src->profile.segments, src->profile.segment_count, out);
+    out->trim_seg = PROFILE_TRIM_SEG_NONE; /* v5 migration default (zone_trim_c[] already 0 by the memset) */
 }
 
 /* esp_crc32_le() over `p` with crc32 zeroed -- the one place this file
@@ -673,6 +734,22 @@ profile_decode_result_t profile_decode_blob(const void *blob, size_t len, profil
             return PROFILE_DECODE_CORRUPT;
         }
         *out = loaded.profile;
+        return PROFILE_DECODE_OK;
+    }
+
+    if (version == 4) {
+        /* Current segment and rule shapes, crc32 tail, no trims yet -- same CRC gate as every other version. */
+        profile_persisted_v4_t loaded_v4;
+        memcpy(&loaded_v4, blob, sizeof(loaded_v4));
+        uint32_t stored_crc = loaded_v4.crc32;
+        profile_persisted_v4_t tmp = loaded_v4;
+        tmp.crc32 = 0;
+        uint32_t computed_crc = esp_crc32_le(0, (const uint8_t *)&tmp, sizeof(tmp));
+        if (computed_crc != stored_crc) {
+            *reason = "CRC mismatch -- treating as corrupt";
+            return PROFILE_DECODE_CORRUPT;
+        }
+        convert_profile_v4(&loaded_v4, out);
         return PROFILE_DECODE_OK;
     }
 
@@ -1861,9 +1938,11 @@ bool profile_exceeds_zone_ceiling(const profile_t *p, char *note, size_t note_ca
             }
             if (target > zone_max_c) {
                 if (note && note_cap > 0) {
+                    unit_pref_t up_ = unit_pref_get();
                     snprintf(note, note_cap,
-                            "segment %u: target %.1fC exceeds zone %u's %.1fC limit -- cannot run here",
-                            i + 1, (double)target, zi, (double)zone_max_c);
+                            "segment %u: target %.1f%s exceeds zone %u's %.1f%s limit -- cannot run here",
+                            i + 1, (double)unit_pref_convert(target, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), (unsigned)zi + 1u, (double)unit_pref_convert(zone_max_c, up_, UNIT_PREF_KIND_ABSOLUTE),
+                            unit_pref_suffix(up_));
                 }
                 return true;
             }
@@ -1904,26 +1983,49 @@ bool profiles_http_save(uint8_t requested_id, const profile_t *candidate, uint8_
 
 static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id,
                                     uint8_t *out_warning_count, bool *out_persisted, bool check_rev,
-                                    uint32_t expected_rev, char *err_msg, size_t err_cap);
+                                    uint32_t expected_rev, bool restore, char *err_msg, size_t err_cap);
 
 bool profiles_http_save_ex(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id,
                            uint8_t *out_warning_count, bool *out_persisted, char *err_msg, size_t err_cap)
 {
-    return profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, out_persisted, false, 0, err_msg,
-                                   err_cap);
+    bool ok = profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, out_persisted, false, 0, false,
+                                      err_msg, err_cap);
+    if (ok) {
+        live_profile_note_change(); /* any successful save can stale a cached cone offer */
+    }
+    return ok;
 }
 
 bool profiles_http_save_expect_rev(uint8_t requested_id, const profile_t *candidate, uint32_t expected_rev,
                                    uint8_t *out_id, uint8_t *out_warning_count, char *err_msg, size_t err_cap)
 {
-    return profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, NULL, true, expected_rev,
-                                   err_msg, err_cap);
+    bool ok = profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, NULL, true, expected_rev, false,
+                                      err_msg, err_cap);
+    if (ok) {
+        live_profile_note_change();
+    }
+    return ok;
+}
+
+bool profiles_http_save_restore(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id, uint8_t *out_warning_count,
+                                char *err_msg, size_t err_cap)
+{
+    bool ok = profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, NULL, false, 0, true, err_msg,
+                                      err_cap);
+    if (ok) {
+        live_profile_note_change();
+    }
+    return ok;
 }
 
 static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id,
                                     uint8_t *out_warning_count, bool *out_persisted, bool check_rev,
-                                    uint32_t expected_rev, char *err_msg, size_t err_cap)
+                                    uint32_t expected_rev, bool restore, char *err_msg, size_t err_cap)
 {
+    /* restore (backup import): a profile is data to keep. Checks that depend on today's zone count, ramp ceilings, zone types,
+     * aux and relay settings are skipped; the start of a firing makes them again and refuses a profile that no longer fits. */
+    static const profile_validate_state_t k_restore_state = { .lenient = true };
+    const profile_validate_state_t *vst = restore ? &k_restore_state : NULL;
     if (out_persisted) {
         *out_persisted = true;
     }
@@ -1937,7 +2039,7 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
     }
     uint8_t thermo_count = zones_config_get_thermo_count();
     uint8_t valid_zone_bits = thermo_count >= 8 ? 0xFF : (uint8_t)((1u << thermo_count) - 1u);
-    if (candidate->zone_mask == 0 || (candidate->zone_mask & (uint8_t)~valid_zone_bits) != 0) {
+    if (candidate->zone_mask == 0 || (!restore && (candidate->zone_mask & (uint8_t)~valid_zone_bits) != 0)) {
         snprintf(err_msg, err_cap,
                 "zone_mask must select at least one configured zone (check Thermocouples & Zones settings)");
         return false;
@@ -1945,7 +2047,7 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
     for (uint8_t i = 0; i < candidate->segment_count; i++) {
         const profile_segment_t *seg = &candidate->segments[i];
         if (seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO) {
-            if (!validate_io_segment(seg, i + 1, err_msg, err_cap)) {
+            if (!validate_io_segment_in_state(seg, (uint8_t)(i + 1), vst, err_msg, err_cap)) {
                 return false;
             }
             continue; /* target_c/ramp_c_per_hr are not meaningful for this kind */
@@ -1955,17 +2057,24 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
             return false;
         }
         if (isnan(seg->target_c) || seg->target_c < PROFILE_TARGET_C_MIN || seg->target_c > PROFILE_TARGET_C_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: target_c out of range (%.0f-%.0f)", i + 1,
-                     (double)PROFILE_TARGET_C_MIN, (double)PROFILE_TARGET_C_MAX);
+            snprintf(err_msg, err_cap, "segment %u: target temperature must be between %.0f %s and %.0f %s", i + 1,
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MIN, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()),
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MAX, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()));
             return false;
         }
         if (isnan(seg->ramp_c_per_hr) || seg->ramp_c_per_hr < PROFILE_RAMP_C_PER_HR_MIN ||
             seg->ramp_c_per_hr > PROFILE_RAMP_C_PER_HR_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: ramp_c_per_hr out of range (0-1000)", i + 1);
+            snprintf(err_msg, err_cap, "segment %u: ramp rate must be between %.0f %s/hr and %.0f %s/hr", i + 1,
+                     (double)unit_pref_convert(PROFILE_RAMP_C_PER_HR_MIN, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                     unit_pref_suffix(unit_pref_get()),
+                     (double)unit_pref_convert(PROFILE_RAMP_C_PER_HR_MAX, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                     unit_pref_suffix(unit_pref_get()));
             return false;
         }
         if (seg->dwell_min > PROFILE_DWELL_MIN_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: dwell_min out of range (0-1440)", i + 1);
+            snprintf(err_msg, err_cap, "segment %u: hold time must be between 0 and 1440 min", i + 1);
             return false;
         }
     }
@@ -1973,21 +2082,34 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
         snprintf(err_msg, err_cap, "on_off_rule_count out of range (0-%u)", (unsigned)PROFILE_MAX_ON_OFF_RULES);
         return false;
     }
-    if (!validate_on_off_rules(candidate, err_msg, err_cap)) {
+    if (!validate_on_off_rules_in_state(candidate, vst, err_msg, err_cap)) {
         return false;
+    }
+    {
+        /* WP5c F1: zone-independent trim rules (values, 0.5 C step, trim_seg is the peak) refuse here for every
+         * writer; zone-dependent ones (BAD_ZONE, OVER_CEILING) stay warnings so a restore onto another kiln works. */
+        uint8_t trim_zone = 0;
+        profile_trim_verdict_t tv = profile_trims_check_full(candidate, NULL, &trim_zone);
+        if (tv != PROFILE_TRIM_OK) {
+            snprintf(err_msg, err_cap, "zone %u trim %s", (unsigned)trim_zone + 1u, profile_trim_verdict_text(tv));
+            return false;
+        }
     }
 
     /* Feasibility check (TODO.md section 5), same rule profile_post_handler
      * runs: every participating zone's max-ramp ceiling must accommodate
      * every ramped segment, or the whole submission is rejected. */
     uint8_t warn_count = 0;
+    float save_prev_c = candidate->segment_count ? candidate->segments[0].target_c : 0.0f; /* segment 0 counts as rising */
     for (uint8_t i = 0; i < candidate->segment_count; i++) {
         if (candidate->segments[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) {
             continue; /* a relay/IO segment has no ramp rate to check against a zone's ceiling */
         }
         float rate = candidate->segments[i].ramp_c_per_hr;
-        if (rate <= 0.0f) {
-            continue;
+        bool save_rises = profile_seg_rises(save_prev_c, candidate->segments[i].target_c);
+        save_prev_c = candidate->segments[i].target_c;
+        if (rate <= 0.0f || !save_rises) {
+            continue; /* the ceiling limits heating only (coolgate) */
         }
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!(candidate->zone_mask & (1u << zi))) {
@@ -1995,9 +2117,13 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
             }
             float ceiling = 0.0f;
             zones_config_get_max_ramp(zi, &ceiling);
+            if (restore) {
+                continue; /* a restored profile faster than a ceiling is kept; the start of a firing refuses it */
+            }
             if (rate > ceiling) {
-                snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f C/hr exceeds zone %u's %.1f C/hr ceiling",
-                        i + 1, (double)rate, zi, (double)ceiling);
+                unit_pref_t up_ = unit_pref_get();
+                snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f %s/hr exceeds zone %u's %.1f %s/hr ceiling",
+                        i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), (unsigned)zi + 1u, (double)unit_pref_convert(ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                 return false;
             }
             if (rate > PROFILE_RAMP_WARN_FRACTION * ceiling) {
@@ -2021,6 +2147,9 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
      * stops the run. */
     if (profile_exceeds_zone_ceiling(candidate, NULL, 0)) {
         warn_count++;
+    }
+    if (profile_trims_would_drop_now(candidate, NULL, NULL)) {
+        warn_count++; /* WP5a L5: the trims would not be applied at the next start */
     }
 
     /* SAVE-VS-COPY, for a save aimed at a builtin catalogue id: the catalogue
@@ -2099,7 +2228,7 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
 
     /* Re-validate under the lock: a zone/aux conversion may have committed since
      * the unlocked validation above. */
-    if (!validate_on_off_rules(candidate, err_msg, err_cap)) {
+    if (!validate_on_off_rules_in_state(candidate, vst, err_msg, err_cap)) {
         profiles_save_unlock();
         return false;
     }
@@ -2270,7 +2399,7 @@ profiles_delete_result_t profiles_delete_slot(uint8_t id)
      * profile_executor_run()'s copied-at-start name/segments as the only
      * surviving record of what is actually executing, and a later re-save
      * of this id would silently relabel that run's history. The narrow
-     * accessor avoids a 1512-byte profile_exec_status_t stack local; it takes
+     * accessor avoids a 1752-byte profile_exec_status_t stack local; it takes
      * and drops s_exec.lock, and nothing is held here while it does. */
     uint8_t active_id = 0;
     if (profile_executor_get_active_id(&active_id) && active_id == id) {
@@ -2324,6 +2453,7 @@ profiles_delete_result_t profiles_delete_slot(uint8_t id)
         ESP_LOGE(PROFILES_TAG, "nvs_erase_slot(%u) failed: %s -- slot kept, retry", id, esp_err_to_name(err));
         return PROFILES_DELETE_PERSIST_FAILED;
     }
+    live_profile_note_change(); /* WP10: the witness status cache must not outlive a delete */
     return PROFILES_DELETE_OK;
 }
 
@@ -2691,7 +2821,7 @@ static bool retarget_plan(uint8_t zone, uint8_t relay, bool zone_has_tc, bool al
             hits++;
             if (r->temp_source > 1) {
                 snprintf(err, err_cap,
-                         "profile slot %u rule %u uses temp_source %u, which an aux output cannot represent", id, i,
+                         "profile slot %u rule %u uses temp_source %u, which an aux output cannot represent", id, i + 1u,
                          r->temp_source);
                 if (counts) *counts = c;
                 return false;
@@ -2700,14 +2830,14 @@ static bool retarget_plan(uint8_t zone, uint8_t relay, bool zone_has_tc, bool al
                 snprintf(err, err_cap,
                          "profile slot %u rule %u has a temperature compare but the aux output would have no "
                          "thermocouple zone",
-                         id, i);
+                         id, i + 1u);
                 if (counts) *counts = c;
                 return false;
             }
         }
         if (hits != 0) {
             if (have_active && active_id == id) {
-                snprintf(err, err_cap, "profile slot %u is running or paused and has a rule for zone %u", id, zone);
+                snprintf(err, err_cap, "profile slot %u is running or paused and has a rule for zone %u", id, (unsigned)zone + 1u);
                 if (counts) *counts = c;
                 return false;
             }

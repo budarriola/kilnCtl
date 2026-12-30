@@ -1,0 +1,81 @@
+level cand plant dhours ddwell_min flag dK%(b/m/t) max|dcone| c04/c6/c10 firing_trips at_trips
+default C1 nom +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+default C1 low -2.60 -180 newacc +nan/+nan/+nan na/na/na 0 0
+default C1 high +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+default C1 asrun +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+default C2 nom +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+default C2 low -2.78 -190 newacc +nan/+nan/+nan na/na/na 0 0
+default C2 high +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+default C2 asrun +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+default C3 nom +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+default C3 low -2.94 -200 newacc +nan/+nan/+nan na/na/na 0 0
+default C3 high -2.33 -140  +1.6/-11.3/+2.0 0.03/0.55/1.56 4 0
+default C3 asrun +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+default C4 nom -0.02 -50  +0.1/-0.8/+0.3 0.00/0.05/0.07 0 0
+default C4 low -2.60 -180 newacc +nan/+nan/+nan na/na/na 0 0
+default C4 high +0.80 -170 NEWREF +nan/+nan/+nan na/na/na 0 0
+default C4 asrun +0.00 -180 NEWREF +nan/+nan/+nan na/na/na 0 0
+default C5 nom -0.20 -60  +0.1/-0.8/+0.3 0.00/0.01/0.07 0 0
+default C5 low -2.78 -190 newacc +nan/+nan/+nan na/na/na 0 0
+default C5 high -0.33 -120  +0.4/-5.0/+0.8 0.01/0.17/0.56 0 0
+default C5 asrun +0.00 -190 NEWREF +nan/+nan/+nan na/na/na 0 0
+default C6 nom -0.02 -20  +0.1/-0.1/+0.3 0.00/0.05/0.03 0 0
+default C6 low -1.18 -150 newacc +nan/+nan/+nan na/na/na 0 0
+default C6 high -0.33 -80  +0.4/-4.8/+0.5 0.01/0.16/0.53 0 0
+default C6 asrun +0.00 -150 NEWREF +nan/+nan/+nan na/na/na 0 0
+default C7 nom +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+default C7 low -2.60 -180 newacc +nan/+nan/+nan na/na/na 0 0
+default C7 high +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+default C7 asrun -0.34 -20  -1.0/+3.9/-0.1 0.13/0.16/0.19 0 0
+default C8 nom +0.03 +0  -0.8/+2.4/+0.0 0.01/0.22/0.13 0 0
+default C8 low -2.60 -180 newacc +nan/+nan/+nan na/na/na 0 0
+default C8 high +0.00 +0  +0.0/+0.0/+0.0 0.00/0.01/0.01 0 0
+default C8 asrun -0.67 -40  +0.9/-0.1/+0.1 0.02/0.01/0.01 0 0
+default C9 nom -0.02 -50  -0.8/-0.6/+0.3 0.01/0.01/0.09 0 0
+default C9 low -2.78 -190 newacc +nan/+nan/+nan na/na/na 0 0
+default C9 high -0.83 -110  -0.6/-4.2/+0.6 0.01/0.16/0.47 0 0
+default C9 asrun -2.84 -180  +0.9/-11.8/+0.1 0.24/0.57/0.75 0 0
+default C10 nom -0.05 -20  -0.8/+2.4/+0.3 0.01/0.05/0.15 0 0
+default C10 low -2.60 -180 newacc +nan/+nan/+nan na/na/na 0 0
+default C10 high -0.33 -80  +0.4/-4.8/+0.6 0.01/0.16/0.53 0 0
+default C10 asrun +0.00 -150 NEWREF +nan/+nan/+nan na/na/na 0 0
+cone6 C1 nom +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+cone6 C1 low +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C1 high +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C1 asrun +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C2 nom +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+cone6 C2 low +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C2 high +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C2 asrun +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C3 nom +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+cone6 C3 low +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C3 high -3.50 -210 newacc +nan/+nan/+nan na/na/na 0 0
+cone6 C3 asrun +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C4 nom -0.33 -40  +0.2/-0.2/+0.6 0.00/0.00/0.01 0 0
+cone6 C4 low +0.00 -217  +nan/+nan/+nan na/na/na 0 0
+cone6 C4 high -0.34 -180 newacc +nan/+nan/+nan na/na/na 0 0
+cone6 C4 asrun +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C5 nom +2.17 -50  -0.4/+6.5/+0.2 0.01/0.05/0.04 4 0
+cone6 C5 low -0.45 -167 newacc +nan/+nan/+nan na/na/na 0 0
+cone6 C5 high -2.67 -190 newacc +nan/+nan/+nan na/na/na 0 0
+cone6 C5 asrun +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C6 nom +0.00 -10  +0.2/+0.0/+0.6 0.01/0.00/0.00 0 0
+cone6 C6 low +0.00 -217  +nan/+nan/+nan na/na/na 0 0
+cone6 C6 high -0.17 -150 newacc +nan/+nan/+nan na/na/na 0 0
+cone6 C6 asrun +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C7 nom +0.00 +0  +0.0/+0.0/+0.0 0.00/0.00/0.00 0 0
+cone6 C7 low +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C7 high -0.50 -30 newacc +nan/+nan/+nan na/na/na 0 0
+cone6 C7 asrun +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C8 nom +0.00 +0  +0.0/+0.3/+0.0 0.00/0.01/0.01 0 0
+cone6 C8 low -0.45 -27 newacc +nan/+nan/+nan na/na/na 0 0
+cone6 C8 high +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C8 asrun +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C9 nom -0.33 -40  +0.2/+1.0/+0.6 0.00/0.05/0.03 0 0
+cone6 C9 low -1.92 -157 newacc +nan/+nan/+nan na/na/na 0 0
+cone6 C9 high -1.50 -180 newacc +nan/+nan/+nan na/na/na 0 0
+cone6 C9 asrun +0.00 +0  +nan/+nan/+nan na/na/na 0 0
+cone6 C10 nom +0.00 -10  +0.2/+0.3/+0.6 0.01/0.09/0.02 0 0
+cone6 C10 low -1.07 -127 newacc +nan/+nan/+nan na/na/na 0 0
+cone6 C10 high -1.67 -150 newacc +nan/+nan/+nan na/na/na 0 0
+cone6 C10 asrun +0.00 +0  +nan/+nan/+nan na/na/na 0 0

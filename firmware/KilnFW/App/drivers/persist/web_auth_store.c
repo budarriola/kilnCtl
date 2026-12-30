@@ -14,6 +14,7 @@
 // watchdog fix) for why this loop sleeps periodically.
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "kiln/kiln_crc32.h"
 
 // --- Placement: default `nvs` partition, own namespace (see header) --------
 // partition == NULL -- the default `nvs` partition, per hal_kv_open()'s own
@@ -93,35 +94,18 @@ typedef struct {
     uint32_t crc32;
 } web_auth_policy_blob_t;
 
-// --- CRC32 (IEEE 802.3 / zlib polynomial), table-less -----------------------
-// Same construction as boot_guard.c's crc32_compute() -- verified against
-// the standard "123456789" -> 0xCBF43926 test vector below in the host test
-// file, not duplicated as a comment claim here.
-static uint32_t crc32_compute(const void *data, size_t len)
-{
-    const uint8_t *p = (const uint8_t *)data;
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= p[i];
-        for (int b = 0; b < 8; b++) {
-            uint32_t mask = -(int32_t)(crc & 1u);
-            crc = (crc >> 1) ^ (0xEDB88320u & mask);
-        }
-    }
-    return ~crc;
-}
 
 static uint32_t web_blob_crc(const web_auth_web_blob_t *b)
 {
-    return crc32_compute(b, offsetof(web_auth_web_blob_t, crc32));
+    return kiln_crc32_le(0, (const uint8_t *)b, offsetof(web_auth_web_blob_t, crc32));
 }
 static uint32_t lcd_blob_crc(const web_auth_lcd_blob_t *b)
 {
-    return crc32_compute(b, offsetof(web_auth_lcd_blob_t, crc32));
+    return kiln_crc32_le(0, (const uint8_t *)b, offsetof(web_auth_lcd_blob_t, crc32));
 }
 static uint32_t policy_blob_crc(const web_auth_policy_blob_t *b)
 {
-    return crc32_compute(b, offsetof(web_auth_policy_blob_t, crc32));
+    return kiln_crc32_le(0, (const uint8_t *)b, offsetof(web_auth_policy_blob_t, crc32));
 }
 
 // --- Strength rules (item 3) -------------------------------------------------

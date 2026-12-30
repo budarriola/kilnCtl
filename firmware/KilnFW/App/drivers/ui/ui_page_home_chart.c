@@ -29,20 +29,10 @@ float ui_home_plan_lookup(const profile_plan_point_t *pts, size_t n, float t)
     return pts[n - 1].c;
 }
 
-/* LV_EVENT_DRAW_TASK_ADDED hook on s_ui_home_chart -- the only way to get a dashed
- * series line out of LVGL 9.5's lv_chart (grepped this tree's own
- * lv_chart.c/.h first: draw_series_line() builds one lv_draw_line_dsc_t per
- * series from LV_PART_ITEMS style properties and calls lv_draw_line() with
- * it -- there is no per-series "dashed" flag or style selector to reach any
- * other way). lv_draw_line_dsc_t itself DOES support dashing natively
- * (dash_width/dash_gap fields, draw/lv_draw_line.h) -- LVGL's line drawing
- * primitive can dash, the chart widget just never exposes it -- so this
- * intercepts each line draw task after the chart builds it and, for the one
- * belonging to the planned-profile series (identified by its already-applied
- * color, set from s_ui_home_chart_planned_series's own color at lv_chart_add_series()
- * time below), turns on the same 6-on/4-off dash main_page.html's
- * `ctx.setLineDash([6, 4])` uses. Every other draw task (the actual-series
- * line, any bullets, the card background/border) passes through untouched. */
+/* LV_EVENT_DRAW_TASK_ADDED hook on s_ui_home_chart: the only way to give the two series different line widths (lv_chart builds
+ * one lv_draw_line_dsc_t from LV_PART_ITEMS for every series). The series is recognised by its colour. The plan's dashes are NOT
+ * made here: LVGL's software renderer honours dash_width/dash_gap on level and upright lines only (lv_draw_sw_line.c,
+ * draw_line_skew ignores them), so a climbing plan came out solid; see ui_page_home_plan_dash_gap(). */
 void ui_home_chart_draw_event_cb(lv_event_t *e)
 {
     lv_draw_task_t *draw_task = lv_event_get_draw_task(e);
@@ -51,11 +41,14 @@ void ui_home_chart_draw_event_cb(lv_event_t *e)
         return; /* not a line task (rect/label/etc) -- nothing to dash */
     }
     lv_color_t plan_color = lv_color_hex(UI_PAGE_HOME_PLAN_COLOR_HEX);
-    if (!lv_color_eq(line_dsc->color, plan_color)) {
-        return; /* the actual-series line (or anything else), leave solid */
+    if (lv_color_eq(line_dsc->color, UI_THEME_ACCENT_1)) {
+        line_dsc->width = UI_PAGE_HOME_AVG_LINE_WIDTH_PX; /* the average: thick and solid */
+        return;
     }
-    line_dsc->dash_width = UI_PAGE_HOME_PLAN_DASH_WIDTH_PX;
-    line_dsc->dash_gap = UI_PAGE_HOME_PLAN_DASH_GAP_PX;
+    if (!lv_color_eq(line_dsc->color, plan_color)) {
+        return; /* anything else, leave untouched */
+    }
+    line_dsc->width = UI_PAGE_HOME_PLAN_LINE_WIDTH_PX; /* the plan: thin; its dashes are left-out points (ui_page_home_plan_dash_gap) */
 }
 
 /* LV_EVENT_DRAW_POST hook on s_ui_home_chart -- draws the UI_PAGE_HOME_Y_TICK_COUNT
@@ -107,6 +100,9 @@ void ui_home_chart_y_tick_draw_event_cb(lv_event_t *e)
  * of lv_obj*, so this only ever calls lv_label_set_text()/lv_obj_set_pos()
  * on objects built once in ui_page_home_build() -- no allocation here, per
  * this task's "never allocate inside the refresh callback" requirement. */
+/* The 4 px tick marks are drawn at the plot's left edge (ui_home_chart_y_tick_draw_event_cb): the label starts 6 px right of them (closer, the tick reads as a minus sign), or the first digit is struck through ("1250C" read "T250C"). */
+#define UI_PAGE_HOME_Y_LABEL_X_PX 10
+
 void ui_home_chart_set_y_ticks(int32_t axis_lo, int32_t axis_hi, unit_pref_t unit)
 {
     s_ui_home_chart_axis_lo = axis_lo;
@@ -142,7 +138,7 @@ void ui_home_chart_set_y_ticks(int32_t axis_lo, int32_t axis_hi, unit_pref_t uni
         char buf[16];
         snprintf(buf, sizeof(buf), "%d%s", (int)value, unit_pref_suffix(unit));
         lv_obj_t *label = s_ui_home_chart_y_tick_labels[k];
-        lv_label_set_text(label, buf);
+        ui_label_set_text_if_changed(label, buf);
         lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
 
         /* k=0 is the BOTTOM tick (axis_lo), k=10 the TOP (axis_hi) -- same
@@ -156,7 +152,11 @@ void ui_home_chart_set_y_ticks(int32_t axis_lo, int32_t axis_hi, unit_pref_t uni
         if (y_pos < -pad_top) {
             y_pos = -pad_top; /* keep the top label's first pixel row inside the chart */
         }
-        lv_obj_set_pos(label, 0, y_pos);
+        int32_t y_max = (content.y2 - content.y1) + UI_PAGE_HOME_X_ROW_PX - lv_obj_get_height(label);
+        if (y_pos > y_max) {
+            y_pos = y_max; /* the bottom label may hang into the padding row but never past the chart's edge */
+        }
+        lv_obj_set_pos(label, UI_PAGE_HOME_Y_LABEL_X_PX, y_pos);
     }
 }
 
@@ -191,18 +191,9 @@ void ui_home_chart_hide_y_ticks(void)
  * trace lines are often passing through near the end of a run. */
 #define UI_PAGE_HOME_X_TICK_LEFT_MARGIN_PX 24
 
-void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
+/* Lays the four already-formatted tick texts along the bottom row (the h:mm ticks of the run view and the after view). */
+static void ui_home_chart_place_x_labels(const char texts[UI_PAGE_HOME_X_TICK_COUNT][16])
 {
-    if (!has_span) {
-        for (int k = 0; k < UI_PAGE_HOME_X_TICK_COUNT; k++) {
-            lv_obj_add_flag(s_ui_home_chart_x_tick_labels[k], LV_OBJ_FLAG_HIDDEN);
-        }
-        return;
-    }
-
-    float ticks[4];
-    ui_page_home_x_ticks(horizon_s, ticks);
-
     lv_obj_update_layout(s_ui_home_chart);
     lv_area_t content;
     lv_obj_get_content_coords(s_ui_home_chart, &content);
@@ -219,13 +210,18 @@ void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
         return;
     }
     int32_t left_bound = content_left_local + UI_PAGE_HOME_X_TICK_LEFT_MARGIN_PX;
+    if (!lv_obj_has_flag(s_ui_home_chart_y_tick_labels[0], LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_update_layout(s_ui_home_chart_y_tick_labels[0]);
+        int32_t yw = UI_PAGE_HOME_Y_LABEL_X_PX + lv_obj_get_width(s_ui_home_chart_y_tick_labels[0]) + 4;
+        if (yw > left_bound) {
+            left_bound = yw; /* never under the bottom Y label, whatever its width */
+        }
+    }
     int32_t right_bound = content_left_local + width - 2;
 
     for (int k = 0; k < UI_PAGE_HOME_X_TICK_COUNT; k++) {
-        char buf[16];
-        ui_page_home_format_mmss((uint32_t)lroundf(ticks[k]), buf, sizeof(buf));
         lv_obj_t *label = s_ui_home_chart_x_tick_labels[k];
-        lv_label_set_text(label, buf);
+        ui_label_set_text_if_changed(label, texts[k]);
         lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_update_layout(label);
         int32_t label_w = lv_obj_get_width(label);
@@ -240,8 +236,32 @@ void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
         if (x_local + label_w > right_bound) {
             x_local = right_bound - label_w;
         }
-        lv_obj_set_pos(label, x_local, content_bottom_local - label_h);
+        /* The row sits in the chart's bottom padding (UI_PAGE_HOME_X_ROW_PX), below the plot. */
+        lv_obj_set_pos(label, x_local, content_bottom_local + UI_PAGE_HOME_X_ROW_PX - label_h);
     }
+}
+
+void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
+{
+    if (!has_span) {
+        for (int k = 0; k < UI_PAGE_HOME_X_TICK_COUNT; k++) {
+            lv_obj_add_flag(s_ui_home_chart_x_tick_labels[k], LV_OBJ_FLAG_HIDDEN);
+        }
+        return;
+    }
+    float ticks[4];
+    ui_page_home_x_ticks(horizon_s, ticks);
+    char texts[UI_PAGE_HOME_X_TICK_COUNT][16];
+    for (int k = 0; k < UI_PAGE_HOME_X_TICK_COUNT; k++) {
+        ui_page_home_format_hmm((uint32_t)lroundf(ticks[k]), texts[k], sizeof(texts[k]));
+    }
+    ui_home_chart_place_x_labels((const char (*)[16])texts);
+}
+
+/* LCDIDLE: legend row 0 reads "Kiln" in the live view (one curve, no plan), "Average" while a run is drawn. */
+void ui_home_chart_set_legend_name(bool live)
+{
+    ui_label_set_text_if_changed(s_ui_home_chart_legend_label[0], live ? "Kiln" : "Average");
 }
 
 /* Shows/hides and repositions the 0-2 legend rows built in
@@ -256,8 +276,9 @@ void ui_home_chart_set_x_ticks(float horizon_s, bool has_span)
  * overlap right where the actual/planned trace lines are often passing
  * through near the end of a run. Rows stack bottom-up so the LAST visible
  * row (row 1, "Plan", when both are shown) sits closest to the tick row and
- * row 0 ("Actual") sits above it. */
-void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_planned)
+ * row 0 ("Actual") sits above it. LCDIDLE: top_right puts the rows in the top right corner instead (row 0 on top), for a cooled firing whose
+ * curve ends in the bottom right. */
+void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_planned, bool top_right)
 {
     bool show_actual, show_plan;
     ui_page_home_legend_visibility(has_span, has_actual_multi, has_planned, &show_actual, &show_plan);
@@ -296,8 +317,47 @@ void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_pla
      * real text/a resolved layout on s_ui_home_chart_x_tick_labels[0]. A 2px buffer
      * keeps the legend from touching the tick text baseline-to-baseline. */
     int32_t tick_row_h = (int32_t)lv_obj_get_height(s_ui_home_chart_x_tick_labels[0]);
-    int32_t legend_bottom_local = content_bottom_local - tick_row_h - 2;
+    (void)tick_row_h;
+    int32_t legend_bottom_local = content_bottom_local - 2;
 
+    /* LCDFIX 4: the legend sits in the corner the caller prefers, unless a plotted point (actual or planned) lies in that corner's box; then the other corner, when it is free.
+     * A cooling or finished curve runs down into the bottom right, a heating plan runs up into the top right. */
+    {
+        int32_t box_w = 0, box_h = 0;
+        for (int k = 0; k < UI_PAGE_HOME_LEGEND_ROWS; k++) {
+            if (!row_visible[k]) continue;
+            const int32_t rw = lv_obj_get_width(s_ui_home_chart_legend_row[k]);
+            if (rw > box_w) box_w = rw;
+            box_h += lv_obj_get_height(s_ui_home_chart_legend_row[k]);
+        }
+        const int32_t bx0 = right_bound - box_w - 3, bx1 = right_bound + 3;
+        bool hit_bottom = false, hit_top = false;
+        for (uint32_t i = 0; i < UI_PAGE_HOME_CHART_POINTS && !(hit_bottom && hit_top); i++) {
+            for (int sr = 0; sr < 2; sr++) {
+                const int32_t v = sr == 0 ? s_ui_home_chart_actual_pts[i] : s_ui_home_chart_planned_pts[i];
+                if (v == LV_CHART_POINT_NONE) continue;
+                lv_point_t pp;
+                lv_chart_get_point_pos_by_id(s_ui_home_chart, sr == 0 ? s_ui_home_chart_actual_series : s_ui_home_chart_planned_series, i, &pp);
+                if (pp.x < bx0 || pp.x > bx1) continue;
+                if (pp.y >= legend_bottom_local - box_h - 3 && pp.y <= legend_bottom_local + 3) hit_bottom = true;
+                if (pp.y >= 2 - 3 && pp.y <= 2 + box_h + 3) hit_top = true;
+            }
+        }
+        top_right = ui_page_home_legend_use_top(top_right, hit_bottom, hit_top);
+    }
+
+    if (top_right) {
+        int32_t yt = 2;
+        for (int k = 0; k < UI_PAGE_HOME_LEGEND_ROWS; k++) {
+            if (!row_visible[k]) continue;
+            lv_obj_t *row = s_ui_home_chart_legend_row[k];
+            int32_t x = right_bound - lv_obj_get_width(row);
+            if (x < content_left_local) x = content_left_local;
+            lv_obj_set_pos(row, x, yt);
+            yt += lv_obj_get_height(row);
+        }
+        return;
+    }
     int32_t y = legend_bottom_local;
     for (int k = UI_PAGE_HOME_LEGEND_ROWS - 1; k >= 0; k--) {
         if (!row_visible[k]) {

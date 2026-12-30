@@ -1,0 +1,10 @@
+plant,zone,peer,max shift of (zone minus peer) vs healthy C,at s,shift 1h after,shift 2h after,max |zone vs its own healthy| C,end state
+nom,0,1,84,21450,-2,55,52,ran to 21810 s
+nom,1,0,-34,21270,11,-24,36,ran to 21790 s
+nom,2,1,41,20370,23,36,40,ran to 21810 s
+slow,0,1,-80,23260,-30,-33,60,ran to 23400 s
+slow,1,0,49,23260,18,0,83,ran to 28650 s
+slow,2,1,-90,23130,6,-14,48,ran to 27970 s
+p15n,0,1,74,32960,-17,17,75,ran to 33010 s
+p15n,1,0,42,26620,37,26,42,ran to 33120 s
+p15n,2,1,82,30750,36,56,81,ran to 30770 s

@@ -182,6 +182,51 @@ foreach ($f in $sourceFiles) {
     }
 }
 
+# --- RELAYREC (P3): the other doors and the bookkeeping. Each rule names functions that may only be CALLED (or defined) in the
+# listed files, matched on code with comments stripped, test doubles excluded like above. A rule that finds no hit in any of its
+# allowed files has gone blind and fails. ---
+$base = "firmware/KilnFW/App/drivers/"
+$extraRules = @(
+    @{ Name = "direct relay write (kiln_io_set_relay)";               Fn = "kiln_io_set_relay";               Allowed = @("${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "direct relay write (kiln_io_set_relay_mask_if_epoch)"; Fn = "kiln_io_set_relay_mask_if_epoch"; Allowed = @("${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "expander repair (kiln_io_reinit)";                     Fn = "kiln_io_reinit";                  Allowed = @("${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "expander repair (kiln_io_reset_and_reinit)";           Fn = "kiln_io_reset_and_reinit";        Allowed = @("${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "raw expander write (SX1509_write_masked)";             Fn = "SX1509_write_masked";             Allowed = @("${base}hw/SX1509.c", "${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "raw expander write (SX1509_write_port)";               Fn = "SX1509_write_port";               Allowed = @("${base}hw/SX1509.c", "${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "raw expander write (SX1509_write_pin)";                Fn = "SX1509_write_pin";                Allowed = @("${base}hw/SX1509.c", "${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "raw expander write (SX1509_write_reg)";                Fn = "SX1509_write_reg";                Allowed = @("${base}hw/SX1509.c", "${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "raw expander write (SX1509_write_reg16)";              Fn = "SX1509_write_reg16";              Allowed = @("${base}hw/SX1509.c", "${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "raw expander write (SX1509_set_dir)";                  Fn = "SX1509_set_dir";                  Allowed = @("${base}hw/SX1509.c", "${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "raw expander reset (SX1509_reset)";                    Fn = "SX1509_reset";                    Allowed = @("${base}hw/SX1509.c", "${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "raw expander pin set-up (SX1509_led_driver)";                    Fn = "SX1509_led_driver";                    Allowed = @("${base}hw/SX1509.c", "${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "raw expander pin set-up (SX1509_set_open_drain)";                    Fn = "SX1509_set_open_drain";                    Allowed = @("${base}hw/SX1509.c", "${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "raw expander pin set-up (SX1509_set_pullup)";                    Fn = "SX1509_set_pullup";                    Allowed = @("${base}hw/SX1509.c", "${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "raw expander pin set-up (SX1509_set_pulldown)";                    Fn = "SX1509_set_pulldown";                    Allowed = @("${base}hw/SX1509.c", "${base}owners/kiln_io.c", "${base}owners/kiln_io_owner.c") },
+    @{ Name = "wear bookkeeping by a caller (relay_cycles_add)";      Fn = "relay_cycles_add";                Allowed = @("${base}persist/relay_cycles.c") },
+    @{ Name = "off-time stamp by a caller (relay_off_tracker_note_write)"; Fn = "relay_off_tracker_note_write"; Allowed = @("${base}owners/kiln_io.c", "${base}control/relay_off_tracker.c") }
+)
+$extraHits = @{}
+foreach ($rule in $extraRules) { $extraHits[$rule.Fn] = 0 }
+foreach ($f in $sourceFiles) {
+    $codeLines = Get-CodeOnlyLines -Path $f.FullName
+    $rel = "firmware/KilnFW/App/" + ($f.FullName.Substring($appDirResolved.Length + 1) -replace '\\', '/')
+    foreach ($rule in $extraRules) {
+        $allowedHere = $false
+        foreach ($a in $rule.Allowed) { if ($rel -ieq $a) { $allowedHere = $true } }
+        for ($i = 0; $i -lt $codeLines.Count; $i++) {
+            if ($codeLines[$i] -match "\b$($rule.Fn)\s*\(") {
+                if ($allowedHere) { $extraHits[$rule.Fn]++ }
+                else { $violations += "${rel}:$($i + 1): $($rule.Name) called outside $($rule.Allowed -join ', ')" }
+            }
+        }
+    }
+}
+foreach ($rule in $extraRules) {
+    if ($extraHits[$rule.Fn] -lt 1) {
+        throw "check_relay_writes_through_owner: rule '$($rule.Name)' found no call or definition of $($rule.Fn)( in its allowed files -- the name or the files have changed and this rule has gone blind."
+    }
+}
+
 if ($ownerCallsSeen -lt 1) {
     throw "check_relay_writes_through_owner: found zero calls to kiln_io_set_relay_mask()/kiln_io_all_relays_off() inside kiln_io_owner.c itself -- the pattern or the owner file's contents have changed and this check has gone blind. Update it before trusting this result."
 }
@@ -202,5 +247,5 @@ if ($violations.Count -gt 0) {
     throw "$($violations.Count) direct relay-write call(s) found outside kiln_io_owner.c"
 }
 
-Write-Host "Relay write ownership check passed: kiln_io_set_relay_mask()/kiln_io_all_relays_off() called only from kiln_io_owner.c ($ownerCallsSeen call(s) there) or a reasoned allowlist entry ($($allowlist.Count) entries)."
+Write-Host "Relay write ownership check passed (RELAYREC rules: $($extraRules.Count) more names): kiln_io_set_relay_mask()/kiln_io_all_relays_off() called only from kiln_io_owner.c ($ownerCallsSeen call(s) there) or a reasoned allowlist entry ($($allowlist.Count) entries)."
 exit 0

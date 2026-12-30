@@ -38,6 +38,7 @@ int g_test_count = 0;
 #include "profile_executor.h"
 #include "profiles_builtin.h"
 #include "../drivers/http/profiles_http_internal.h"
+#include "../drivers/persist/profile_trims.h" /* WP5b: the fake parser honours carry with the shared rule */
 
 // live_profile.c guards its own internal shim declaration of
 // profile_decode_result_t behind this macro (see that file's header
@@ -208,17 +209,45 @@ bool profiles_http_delete(uint8_t id)
 // limit, per the real function's contract); g_fake_parse_ok=false
 // simulates a parse failure regardless of body. -----------------------------
 static bool g_fake_parse_ok = true;
+/* When set the fake parser behaves like a real one that sets only the fields it knows: it does NOT memset, and it
+ * records whether the memory it was handed carried zero trims (H1: the candidate is a poisoned, unzeroed heap block). */
+static bool g_fake_parse_partial = false;
+static bool g_fake_parse_saw_zero_trims = false;
+/* WP5b: the carry the handler handed the parser (the CURRENT working copy), recorded so a test can assert it. */
+static bool g_fake_parse_got_carry = false;
+static profile_t g_fake_parse_carry_copy;
 
-bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg, size_t err_cap)
+bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile_t *carry, bool *trims_cleared,
+                                   char *err_msg, size_t err_cap)
 {
+    g_fake_parse_got_carry = (carry != NULL);
+    if (carry) g_fake_parse_carry_copy = *carry;
+    if (trims_cleared) *trims_cleared = false;
     if (!g_fake_parse_ok) {
         snprintf(err_msg, err_cap, "bad parse (test)");
         return false;
+    }
+    if (g_fake_parse_partial) {
+        g_fake_parse_saw_zero_trims = true;
+        for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+            if (p->zone_trim_c[z] != 0.0f) g_fake_parse_saw_zero_trims = false;
+        }
+        memset(p->name, 0, sizeof(p->name));
+        p->zone_mask = 0; /* equals the forked origin's mask (the window refuses a mask change) */
+        p->trim_seg = PROFILE_TRIM_SEG_NONE; /* the real parser sets the v5 tail explicitly too */
+        memset(p->zone_trim_c, 0, sizeof(p->zone_trim_c));
+        strncpy(p->name, "cand", sizeof(p->name) - 1);
+        p->segment_count = 1;
+        p->segments[0].target_c = 100.0f;
+        return true;
     }
     memset(p, 0, sizeof(*p));
     strncpy(p->name, (body && strstr(body, "badbound")) ? "badbound" : "cand", sizeof(p->name) - 1);
     p->segment_count = 1;
     p->segments[0].target_c = 100.0f;
+    /* Honour carry like the real parser (shared rule), so a handler that passes NULL loses the trims. */
+    bool moved = profile_trims_carry(p, carry, body && strstr(body, "clear_trims=1") != NULL);
+    if (trims_cleared) *trims_cleared = moved;
     return true;
 }
 
@@ -236,11 +265,33 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
     return true;
 }
 
+// ---- fakes: zone facts the shared trim rule (profile_trim_zones.h) reads ----
+static float g_fake_trim_zone_max[3] = {1300.0f, 1300.0f, 1300.0f};
+static bool g_fake_trim_zone_monitor[3];
+bool zones_config_get_temp_limits(uint8_t zone_index, float *out_max_temp_c, float *out_min_temp_c)
+{
+    if (out_max_temp_c) *out_max_temp_c = zone_index < 3 ? g_fake_trim_zone_max[zone_index] : 0.0f;
+    if (out_min_temp_c) *out_min_temp_c = 0.0f;
+    return zone_index < 3;
+}
+bool zone_is_on_off(uint8_t zone_index) { (void)zone_index; return false; }
+bool zone_is_monitor_only(uint8_t zone_index) { return zone_index < 3 && g_fake_trim_zone_monitor[zone_index]; }
+
 // ---- fakes: profile_executor.h's live-status accessor ---------------------
 static profile_executor_live_status_t g_fake_live_status;
 void profile_executor_get_live_status(profile_executor_live_status_t *out)
 {
     *out = g_fake_live_status;
+}
+
+// ---- fake: executor running copy (WP7b) ------------------------------------
+static bool g_fake_running_valid;
+static profile_t g_fake_running;
+bool profile_executor_get_running_profile(profile_t *out, uint8_t expect_profile_id)
+{
+    if (!g_fake_running_valid || expect_profile_id != g_fake_live_status.profile_id) return false;
+    *out = g_fake_running;
+    return true;
 }
 
 // ---- fakes: wifi_provision_http.h / http_auth_http.h ----------------------
@@ -478,6 +529,16 @@ void json_escape(const char *src, char *out, size_t out_cap)
 // use for the identical embedded-page-blob externs.
 #define asm(x)
 
+// WP9: profiles_live_http_start() registers the witness route through this seam; its own tests are test_profiles_live_witness_http.c.
+#include "../drivers/http/profiles_live_witness_http.h"
+static int g_witness_register_calls = 0;
+esp_err_t profiles_live_witness_http_register(httpd_handle_t server)
+{
+    (void)server;
+    g_witness_register_calls++;
+    return ESP_OK;
+}
+
 // Pull in the real modules under test: live_profile.c AFTER the fakes above
 // (same convention test_live_profile.c uses for its own real-storage
 // backend), then profiles_live_http.c which #includes live_profile.h only
@@ -510,11 +571,16 @@ static void reset_fakes(void)
     memset(&g_fake_profiles_state, 0, sizeof(g_fake_profiles_state));
     memset(g_fake_slots, 0, sizeof(g_fake_slots));
     g_fake_profiles_http_get_fail = false;
+    g_fake_running_valid = false;
     g_fake_profiles_http_save_fail = false;
     g_fake_profiles_http_save_unpersisted = false;
     g_fake_profiles_http_save_unreadable = false;
     g_fake_save_hook = NULL;
     g_fake_parse_ok = true;
+    g_fake_parse_partial = false;
+    g_fake_parse_saw_zero_trims = false;
+    s_stub_heap_caps_malloc_poison = false;
+    memset(g_fake_trim_zone_monitor, 0, sizeof(g_fake_trim_zone_monitor));
     g_fake_builtin_on = false;
     g_fake_no_server = false;
     s_stub_query = NULL;
@@ -660,6 +726,89 @@ static void test_accept_success_200(void)
     profile_t working;
     TEST_CHECK(live_profile_load_working(&working), "working slot readable after accept");
     TEST_CHECK(strcmp(working.name, "cand") == 0, "working slot holds the parsed candidate");
+}
+
+// WP5a review H1: the live-edit candidate is an unzeroed heap block. With every allocation poisoned (0xA5) the
+// handler must zero it before the parser sees it: the edit passes and the stored result carries no trims.
+// WP7b: the web route's window reference is the executor's running copy (profile_executor_get_running_profile), not the stored slot.
+static void test_wp7b_accept_window_reference_is_running_copy(void)
+{
+    TEST_SECTION("POST /api/profile/live -- the window reference is the executor's running copy; the stored slot is the fallback");
+    reset_fakes();
+    fork_for_tests(0);
+    /* a run whose zone_mask differs from the (stored-equal) candidate: the window check refuses a mask change */
+    g_fake_running = g_fake_slots[0];
+    g_fake_running.zone_mask = 0x01;
+    g_fake_running_valid = true;
+    httpd_req_t req = make_req("body=ok");
+    esp_err_t err = api_profile_live_post_handler(&req);
+    TEST_CHECK(err == ESP_OK && strcmp(s_resp_status, "409 Conflict") == 0, "a candidate that differs from the RUNNING copy is a window 409");
+    g_fake_running_valid = false;
+    httpd_req_t req2 = make_req("body=ok");
+    err = api_profile_live_post_handler(&req2);
+    TEST_CHECK(err == ESP_OK && strstr(s_resp_body, "\"ok\":true") != NULL, "control: with no running copy the stored slot is the reference and the same edit is accepted");
+    /* the getter is asked for the origin id and refuses another one (the firing changed under the caller) */
+    g_fake_running = g_fake_slots[0];
+    g_fake_running.zone_mask = 0x01;
+    g_fake_running_valid = true;
+    g_fake_live_status.profile_id = 0;
+    TEST_CHECK(profile_executor_get_running_profile(&g_fake_running, 0) && !profile_executor_get_running_profile(&g_fake_running, 1), "fake mirrors the id gate");
+    g_fake_running_valid = false;
+}
+
+static void test_accept_candidate_is_zeroed_before_parse(void)
+{
+    TEST_SECTION("POST /api/profile/live -- H1: poison-filled candidate heap never reaches the parser or the working slot");
+    reset_fakes();
+    fork_for_tests(0);
+    g_fake_parse_partial = true;
+    s_stub_heap_caps_malloc_poison = true;
+    httpd_req_t req = make_req("body=ok");
+    esp_err_t err = api_profile_live_post_handler(&req);
+    s_stub_heap_caps_malloc_poison = false;
+    if (strstr(s_resp_body, "\"ok\":true") == NULL) printf("  resp: %s %.120s\n", s_resp_status, s_resp_body);
+    TEST_CHECK(err == ESP_OK && strstr(s_resp_body, "\"ok\":true") != NULL, "the edit passes");
+    TEST_CHECK(g_fake_parse_saw_zero_trims, "the parser was handed zeroed trims, not 0xA5 poison");
+    profile_t working;
+    TEST_CHECK(live_profile_load_working(&working), "working slot readable");
+    TEST_CHECK(!profile_has_trims(&working) && working.trim_seg == PROFILE_TRIM_SEG_NONE,
+              "the saved working copy has zero trims and trim_seg NONE");
+}
+
+// WP5a review M2b: the fork source is the origin as the executor ran it -- invalid trims dropped, valid ones kept.
+static void test_fork_applies_the_start_drop_rule(void)
+{
+    TEST_SECTION("POST /api/profile/live/fork -- M2b: origin trims that fail the start rule are not forked");
+    reset_fakes();
+    profile_t *o = &g_fake_slots[0];
+    memset(o, 0, sizeof(*o));
+    o->zone_mask = 0x01;
+    o->segment_count = 2;
+    o->segments[0].target_c = 100.0f;
+    o->segments[1].target_c = 900.0f;
+    o->zone_trim_c[0] = 5.0f;
+    o->trim_seg = 1;
+    g_fake_trim_zone_monitor[0] = true;
+    fork_for_tests(0);
+    profile_t working;
+    TEST_CHECK(live_profile_load_working(&working), "working readable");
+    TEST_CHECK(!profile_has_trims(&working) && working.trim_seg == PROFILE_TRIM_SEG_NONE,
+              "the dropped trims were not forked");
+
+    g_fake_trim_zone_monitor[0] = false;
+    char e[96];
+    live_profile_clear(e, sizeof(e));
+    reset_fakes();
+    memset(o, 0, sizeof(*o));
+    o->zone_mask = 0x01;
+    o->segment_count = 2;
+    o->segments[0].target_c = 100.0f;
+    o->segments[1].target_c = 900.0f;
+    o->zone_trim_c[0] = 5.0f;
+    o->trim_seg = 1;
+    fork_for_tests(0);
+    TEST_CHECK(live_profile_load_working(&working) && working.zone_trim_c[0] == 5.0f && working.trim_seg == 1,
+              "valid trims are forked unchanged");
 }
 
 static void test_generation_guard(void)
@@ -1245,6 +1394,96 @@ static void test_get_content_serves_the_working_copy(void)
     TEST_CHECK(strstr(s_resp_body, expect) != NULL, "body reports the working slot id");
 }
 
+// WP5b: the live POST hands the parser the CURRENT working copy as carry, keeps its trims, and the content GET emits
+// them as the zone_trim_c array (deg C) + trim_seg.
+static void test_wp5b_live_post_carries_trims_and_content_emits_them(void)
+{
+    TEST_SECTION("POST /api/profile/live -- carries the working copy's trims; GET content emits zone_trim_c + trim_seg");
+    reset_fakes();
+    fork_for_tests(0);
+    profile_t w;
+    TEST_CHECK(live_profile_load_working(&w), "setup: working copy readable");
+    w.segment_count = 1;
+    w.segments[0].target_c = 100.0f;
+    w.zone_trim_c[0] = -24.5f;
+    w.zone_trim_c[1] = 6.5f;
+    w.zone_trim_c[2] = 0.0f;
+    w.trim_seg = 0;
+    char serr[96] = "";
+    TEST_CHECK(live_profile_save_working(&w, serr, sizeof(serr)), "setup: working copy with trims saved");
+    g_fake_slots[0].segment_count = 1;
+
+    g_fake_parse_got_carry = false;
+    memset(&g_fake_parse_carry_copy, 0, sizeof(g_fake_parse_carry_copy));
+    httpd_req_t req = make_req("body=ok");
+    TEST_CHECK(api_profile_live_post_handler(&req) == ESP_OK && strstr(s_resp_body, "\"ok\":true") != NULL,
+               "a POST without trim fields is accepted");
+    TEST_CHECK(g_fake_parse_got_carry && g_fake_parse_carry_copy.zone_trim_c[0] == -24.5f &&
+                   g_fake_parse_carry_copy.zone_trim_c[1] == 6.5f && g_fake_parse_carry_copy.trim_seg == 0,
+               "the parser was handed the working copy (with its trims) as carry");
+    TEST_CHECK(strstr(s_resp_body, "trims_cleared") == NULL, "no trims_cleared when nothing moved");
+
+    s_stub_query = "content=1";
+    httpd_req_t greq = make_req(NULL);
+    TEST_CHECK(api_profile_live_get_handler(&greq) == ESP_OK, "content GET ok");
+    TEST_CHECK(strstr(s_resp_body, "\"zone_trim_c\":[-24.5,6.5,0],\"trim_seg\":0}") != NULL,
+               "content carries the zone_trim_c array (deg C) and trim_seg after the carried save");
+    s_stub_query = NULL;
+
+    httpd_req_t creq = make_req("body=ok&clear_trims=1");
+    TEST_CHECK(api_profile_live_post_handler(&creq) == ESP_OK, "clear_trims POST ok");
+    TEST_CHECK(live_profile_load_working(&w) && !profile_has_trims(&w) && w.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "clear_trims=1 zeroes the working copy's trims");
+}
+
+// M2 (review 2026-12-28): the live page posts no rule fields and the parser starts a candidate with zero rules, so a live edit used to
+// drop every on/off rule of the working copy. An edit that posts no rule fields keeps all of them; a client that posts rule fields owns the list.
+static void test_live_post_without_rule_fields_keeps_the_rules(void)
+{
+    TEST_SECTION("POST /api/profile/live -- an edit with no rule fields keeps every on/off rule of the working copy; posted rules win");
+    reset_fakes();
+    fork_for_tests(0);
+    profile_t w;
+    TEST_CHECK(live_profile_load_working(&w), "setup: working copy readable");
+    w.segment_count = 1;
+    w.segments[0].target_c = 100.0f;
+    w.on_off_rule_count = 2;
+    for (uint8_t i = 0; i < 2; i++) {
+        w.on_off_rules[i].segment_index = 0;
+        w.on_off_rules[i].zone_index = (uint8_t)(10 + i);
+        w.on_off_rules[i].enable = 1;
+        w.on_off_rules[i].phase_mask = 3;
+        w.on_off_rules[i].direction_mask = 7;
+        w.on_off_rules[i].time_stop_s = (uint16_t)(100 + i);
+    }
+    char serr[96] = "";
+    TEST_CHECK(live_profile_save_working(&w, serr, sizeof(serr)), "setup: working copy with two rules saved");
+    g_fake_slots[0] = w;
+
+    httpd_req_t req = make_req("body=ok&seg0_target=100");
+    TEST_CHECK(api_profile_live_post_handler(&req) == ESP_OK && strstr(s_resp_body, "\"ok\":true") != NULL, "an edit without rule fields is accepted");
+    profile_t after;
+    TEST_CHECK(live_profile_load_working(&after) && after.on_off_rule_count == 2, "both rules are still in the working copy");
+    TEST_CHECK(after.on_off_rules[1].zone_index == 11 && after.on_off_rules[1].time_stop_s == 101 && after.on_off_rules[0].phase_mask == 3,
+               "and they are unchanged field by field");
+
+    /* steps added (the working copy has 2 steps, the edit posts 1): a kept rule would belong to another step */
+    w.segment_count = 2;
+    w.segments[1] = w.segments[0];
+    TEST_CHECK(live_profile_save_working(&w, serr, sizeof(serr)), "setup: working copy with two steps and two rules");
+    httpd_req_t req1 = make_req("body=ok&seg0_target=100");
+    TEST_CHECK(api_profile_live_post_handler(&req1) == ESP_OK && strstr(s_resp_body, "on/off rules that belong to its steps") != NULL, "another number of steps: refused in plain words");
+    TEST_CHECK(live_profile_load_working(&after) && after.segment_count == 2 && after.on_off_rule_count == 2, "and nothing is written");
+    w.segment_count = 1;
+    memset(&w.segments[1], 0, sizeof(w.segments[1]));
+    TEST_CHECK(live_profile_save_working(&w, serr, sizeof(serr)), "setup: back to one step");
+
+    httpd_req_t req2 = make_req("body=ok&rule0_zone=10&rule0_segment=0");
+    TEST_CHECK(api_profile_live_post_handler(&req2) == ESP_OK, "an edit that posts a rule list is handled");
+    TEST_CHECK(strstr(s_resp_body, "cannot change") != NULL && live_profile_load_working(&after) && after.on_off_rule_count == 2,
+               "a posted (here: empty) rule list is not overridden by the carry: the window refuses dropping the rule of the running step, the working copy is unchanged");
+}
+
 // The edit-window rule's polarity, pinned at the handler. live_edit_check_
 // window() returns TRUE on a REFUSAL, so `if (check_window(...)) 409` is the
 // correct reading -- an inverted handler would 409 every legal edit and wave
@@ -1553,6 +1792,9 @@ int main(void)
     test_accept_bad_parse_400();
     test_accept_bad_bound_400();
     test_accept_success_200();
+    test_wp7b_accept_window_reference_is_running_copy();
+    test_accept_candidate_is_zeroed_before_parse();
+    test_fork_applies_the_start_drop_rule();
     test_generation_guard();
     test_decide_nothing_pending_409();
     test_decide_fenced_during_restore();
@@ -1581,6 +1823,8 @@ int main(void)
     test_get_status_last_refusal_is_null_not_false();
     test_get_content_requires_a_working_copy();
     test_get_content_serves_the_working_copy();
+    test_wp5b_live_post_carries_trims_and_content_emits_them();
+    test_live_post_without_rule_fields_keeps_the_rules();
     test_accept_window_violation_409();
     test_accept_inside_the_window_200();
     test_refusals_are_json_with_an_error_field();

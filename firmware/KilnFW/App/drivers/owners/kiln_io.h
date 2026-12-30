@@ -93,6 +93,12 @@ typedef struct {
      * also what the GUI re-syncs its checkboxes from. */
     uint8_t relay_shadow;
 
+    /* RELAYREC: the relay recorder (kiln_io_note_relay_shadow_changed(), under io_lock, after the hardware write).
+     * relay_edges[r] counts every verified change of relay r+1 (closing or opening); relay_rec_prev is the shadow
+     * the recorder last saw. Relay wear (relay_cycles) FETCHES the counters; this layer never calls it. Zero at start. */
+    volatile uint32_t relay_edges[KILN_IO_RELAY_COUNT];
+    uint8_t relay_rec_prev;
+
     /* Commanded level of IO_1..IO_7, bits 0-6. Only meaningful for the ones
      * currently configured as outputs; kept for all seven so that flipping an
      * input to an output has a defined level to start from. */
@@ -307,6 +313,9 @@ int kiln_io_irq_gpio(const kiln_io_t *io);
 /* True while ~INT is asserted (low). Reads the ESP32 GPIO, not the expander --
  * no I2C traffic, safe to poll. */
 bool kiln_io_irq_asserted(const kiln_io_t *io);
+
+/* RELAYREC: the per-relay change counters (KILN_IO_RELAY_COUNT words, whole 32-bit reads, no lock needed); NULL if io is NULL. */
+const volatile uint32_t *kiln_io_relay_edges(const kiln_io_t *io);
 
 /* Commanded relay state, bits 0-3 = Relay1..Relay4. Not a device read. */
 uint8_t kiln_io_get_relay_shadow(const kiln_io_t *io);

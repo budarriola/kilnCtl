@@ -1,0 +1,46 @@
+R_est 6.40 C/min
+
+dmax 0.6 profile: worst plan/capability, peak C, plan hours
+  C10COOL60   demand 0.48  peak 1285  plan 22.0 h
+  C10COOL150  demand 0.48  peak 1285  plan 19.1 h
+  C10RPL      demand 0.59  peak 1300  plan 38.2 h
+  C6DHSC      demand 1.34  peak 1204  plan 14.6 h
+  C5DHSC      demand 1.31  peak 1183  plan 14.0 h
+  QICA        demand 0.77  peak 1204  plan 30.4 h
+  C6IRED      demand 1.34  peak 1204  plan 9.9 h
+  FSCG1       demand 3.92  peak 1270  plan 7.8 h
+
+dmax 0.7 profile: worst plan/capability, peak C, plan hours
+  C10COOL60   demand 0.63  peak 1285  plan 22.0 h
+  C10COOL150  demand 0.63  peak 1285  plan 19.1 h
+  C10RPL      demand 0.68  peak 1300  plan 38.2 h
+  C6DHSC      demand 1.65  peak 1204  plan 14.6 h
+  C5DHSC      demand 1.60  peak 1183  plan 14.0 h
+  QICA        demand 0.94  peak 1204  plan 30.4 h
+  C6IRED      demand 1.65  peak 1204  plan 9.9 h
+  FSCG1       demand 5.13  peak 1270  plan 7.8 h
+dmax 0.6 threshold 0.8: warned profiles ['C5DHSC', 'C6DHSC', 'C6IRED', 'FSCG1'] | problem rows caught 0 missed 15 | healthy rows wrongly warned 24, not warned 9
+dmax 0.6 threshold 1.0: warned profiles ['C5DHSC', 'C6DHSC', 'C6IRED', 'FSCG1'] | problem rows caught 0 missed 15 | healthy rows wrongly warned 24, not warned 9
+dmax 0.6 threshold 1.2: warned profiles ['C5DHSC', 'C6DHSC', 'C6IRED', 'FSCG1'] | problem rows caught 0 missed 15 | healthy rows wrongly warned 24, not warned 9
+dmax 0.6 threshold 1.5: warned profiles ['FSCG1'] | problem rows caught 0 missed 15 | healthy rows wrongly warned 6, not warned 27
+dmax 0.7 threshold 0.8: warned profiles ['C5DHSC', 'C6DHSC', 'C6IRED', 'FSCG1', 'QICA'] | problem rows caught 3 missed 12 | healthy rows wrongly warned 27, not warned 6
+dmax 0.7 threshold 1.0: warned profiles ['C5DHSC', 'C6DHSC', 'C6IRED', 'FSCG1'] | problem rows caught 0 missed 15 | healthy rows wrongly warned 24, not warned 9
+dmax 0.7 threshold 1.2: warned profiles ['C5DHSC', 'C6DHSC', 'C6IRED', 'FSCG1'] | problem rows caught 0 missed 15 | healthy rows wrongly warned 24, not warned 9
+dmax 0.7 threshold 1.5: warned profiles ['C5DHSC', 'C6DHSC', 'C6IRED', 'FSCG1'] | problem rows caught 0 missed 15 | healthy rows wrongly warned 24, not warned 9
+
+problem rows:
+   C10RPL_v0_22000 no end 30.001
+   C10RPL_v0_33000 no end 30.030
+   QICA_v0_33000 no end 26.878
+   C10RPL_v1_22000 no end 30.062
+   QICA_v1_22000 no end 26.020
+   C10COOL60_v1_33000 cone 0.36 17.409
+   C10COOL150_v1_33000 cone 0.36 17.409
+   C10RPL_v1_33000 no end 30.146
+   QICA_v1_33000 no end 28.454
+   C10COOL60_v2_22000 cone 1.03 19.347
+   C10COOL150_v2_22000 cone 0.62 18.962
+   C10RPL_v2_22000 no end 33.335
+   C10COOL60_v2_33000 cone 1.11 20.996
+   C10COOL150_v2_33000 cone 0.65 20.471
+   C10RPL_v2_33000 no end 35.326

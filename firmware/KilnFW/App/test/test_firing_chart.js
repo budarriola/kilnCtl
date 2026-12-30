@@ -128,7 +128,9 @@ function runColorGuard(src) {
 // series per enabled zone, disabled/faulted zones omitted, ASYMMETRIC
 // fixture so a transposed or off-by-one zone index fails rather than passes.
 // ---------------------------------------------------------------------------
-const ZONE_SAMPLING_SRC = extractRange(
+// WEBGRAPH review 2: the series go by zone through its thermo_mask (zoneActualC); the owner-identity mapping (zone N on channel N) keeps this fixture's meaning.
+const ZONE_MAP_STUB = 'var HISTORY_ZONE_COUNT = 3; var zonesCache = { zones: [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }] }; function zoneLagC() { return 0; }\n';
+const ZONE_SAMPLING_SRC = ZONE_MAP_STUB + extractRange(
   'var CLIENT_ZONE_SAMPLE_MIN_INTERVAL_S = 5;', // pulls through pushCappedPoint's closing brace too
   '}'
 ) + '\n' + extractRange(
@@ -143,6 +145,9 @@ const ZONE_SAMPLING_SRC = extractRange(
 ) + '\n' + extractRange(
   'var firingZoneSeries = {};',
   'var wasFiringActive = false;'
+) + '\n' + extractRange(
+  'function zoneActualC(zi, st, data) {',
+  '}'
 ) + '\n' + extractRange(
   'function sampleFiringZoneTemps(data, st) {',
   '}'
@@ -185,7 +190,7 @@ function loadZoneSampler() {
   const st = {
     state: 'running',
     zone_mask: 0x07, // zones 0,1,2
-    total_elapsed_s: 42,
+    elapsed_s: 42,
     zones: [
       { zone: 0, duty: 0.55 },
       { zone: 1, duty: 0.10 },
@@ -232,7 +237,7 @@ function loadZoneSampler() {
   const st = {
     state: 'running',
     zone_mask: 0x07, // zones 0,1,2 -- 3 zones
-    total_elapsed_s: 10,
+    elapsed_s: 10,
     zones: [ // only zone 0 and 1 report this tick
       { zone: 0, duty: 0.90 },
       { zone: 1, duty: 0.30 },
@@ -254,7 +259,7 @@ function loadZoneSampler() {
     thermo_ready: true,
     channels: [{ channel: 1, valid: true, spi_failed: false, temp_c: 100 + t }],
   });
-  const stAt = (t) => ({ state: 'running', zone_mask: 0x03, total_elapsed_s: t, zones: [{ zone: 0, duty: 0.1 }] });
+  const stAt = (t) => ({ state: 'running', zone_mask: 0x03, elapsed_s: t, zones: [{ zone: 0, duty: 0.1 }] });
   ctx.sampleFiringZoneTemps(mk(0), stAt(0));
   ctx.sampleFiringZoneTemps(mk(1), stAt(1)); // 1s later, inside the 5s gate
   assert(ctx.firingZoneSeries[1].length === 1, 'a sample inside the decimation window is dropped');
@@ -273,7 +278,7 @@ function loadZoneSampler() {
   // this file's mask tests now cover went uncaught.
   ctx.sampleFiringZoneTemps(
     { thermo_ready: true, channels: [{ channel: 1, valid: true, spi_failed: false, temp_c: 50 }] },
-    { state: 'idle', zone_mask: 0x00, total_elapsed_s: 5, zones: [] }
+    { state: 'idle', zone_mask: 0x00, elapsed_s: 5, zones: [] }
   );
   assert(Object.keys(ctx.firingZoneSeries).length === 0, 'no state, no run: nothing is collected');
 })();
@@ -334,6 +339,27 @@ function loadMaskFns() {
     'a pre-change row with no zone_mask column falls back to 0, not NaN/undefined (got ' +
     (rows[0] && rows[0].zoneMask) + ')');
 })();
+
+// histlead: history.csv's z<N>_actual_c is the MEASURED temperature and the lag lead trails zone_mask; the graph series
+// (zoneActual) is the measured column, the lead is carried separately, an old CSV without lead columns yields NaN leads.
+(function testParseHistoryCsvMeasuredAndLead() {
+  const ctx = loadMaskFns();
+  const csv = 'elapsed_s,desired_c,z0_actual_c,z0_duty,z0_guard,z1_actual_c,z1_duty,z1_guard,' +
+    'z2_actual_c,z2_duty,z2_guard,zone_mask,z0_lead_c,z1_lead_c,z2_lead_c\n' +
+    '30,100.00,100.00,0.500,0,90.50,0.1,0,,,0,3,4.25,-1.50,\n';
+  const rows = ctx.parseHistoryCsv(csv);
+  assert(rows.length === 1 && rows[0].zoneActual[0] === 100 && rows[0].zoneActual[1] === 90.5,
+    'zoneActual (the plotted series) is the measured column, lead not added');
+  assert(rows[0].zoneMask === 3, 'zone_mask is still read at its old position with lead columns present');
+  assert(rows[0].zoneLead[0] === 4.25 && rows[0].zoneLead[1] === -1.5 && isNaN(rows[0].zoneLead[2]),
+    'lead columns parsed from the end of the row (empty -> NaN)');
+  const old = ctx.parseHistoryCsv('h\n30,100.00,101.00,0.500,0,,,0,,,0,1\n');
+  assert(old.length === 1 && old[0].zoneMask === 1 && isNaN(old[0].zoneLead[0]),
+    'a CSV from older firmware (no lead columns) still parses; lead NaN');
+})();
+
+// Firing quality headline is labelled as the controller value (histlead).
+assert(SRC.indexOf('(of the controller value: measured + lag lead)') !== -1, 'run quality headline says it is the controller value');
 
 // The regression itself: an idle executor's zone_mask is 0
 // (profile_executor_status.c), but a history row recorded DURING a run

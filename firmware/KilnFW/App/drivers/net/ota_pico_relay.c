@@ -62,29 +62,36 @@
 #include "freertos/task.h"
 
 #include "dram_watch.h"
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "esp_log.h"
 #include "hal_time.h" // hal_time_now_us() -- ota_record_t's uptime_s, same source ota_http.c uses
 
+#include "kilnlink/kilnlink_reboot_result.h"
 #include "kilnlink/kilnlink_version.h"
+#include "kilnlink/saftyfw_image_identity.h"
+#include "pico_image_source.h" // pico_image_source_staged_caps()
 
 #include "ota_state.h"
 #include "ota_record.h"
+#include "stack_margin.h"
+#include "relay_authority.h" // relay_authority_heat_run_active(): no-firing gate for the post-update Pico reboot
 #include "uart_task_ids.h"
+#include "kilnlink/kilnlink_update.h"
 
 static const char *TAG = "ota_pico_relay";
 
 // --- UPDATE_BEGIN wire constants (see this file's header comment) ---------
-#define UPDATE_IMAGE_HEADER_MAGIC     0x53414655u // "SAFU"
-#define UPDATE_IMAGE_TARGET_RP2040    1u
-#define UPDATE_IMAGE_HEADER_VERSION   1u
-#define UPDATE_IMAGE_HEADER_WIRE_LEN  36u
-#define UPDATE_IMAGE_VERSION_LEN      16u
+#define UPDATE_IMAGE_HEADER_MAGIC     KILNLINK_UPDATE_IMAGE_MAGIC // "SAFU"
+#define UPDATE_IMAGE_TARGET_RP2040    KILNLINK_UPDATE_IMAGE_TARGET_RP2040
+#define UPDATE_IMAGE_HEADER_VERSION   KILNLINK_UPDATE_IMAGE_VERSION
+#define UPDATE_IMAGE_HEADER_WIRE_LEN  KILNLINK_UPDATE_BEGIN_HEADER_LEN
+#define UPDATE_IMAGE_VERSION_LEN      KILNLINK_UPDATE_VERSION_LEN
 
 // UPDATE_DATA's per-frame image payload -- UPDATE_PROTOCOL.md section 4:
 // "UART_PROTO_MAX_PAYLOAD is 253, so 248 bytes of image per frame after the
 // 4-byte offset". Confirmed against SaftyFW's src/update/received_ranges.h
 // UPDATE_CHUNK_LEN, same value.
-#define UPDATE_CHUNK_LEN 248u
+#define UPDATE_CHUNK_LEN KILNLINK_UPDATE_CHUNK_LEN
 
 // No real build identity is available for a Pico image relayed through a
 // raw (non-multipart) HTTP body -- there is no filename, and this code does
@@ -100,7 +107,11 @@ static const char *TAG = "ota_pico_relay";
 _Static_assert(sizeof(OTA_PICO_RELAY_DEFAULT_VERSION) - 1u == UPDATE_IMAGE_VERSION_LEN,
                "OTA_PICO_RELAY_DEFAULT_VERSION must be exactly 16 bytes");
 
-#define OTA_PICO_RELAY_TASK_STACK    6144
+// 8192 (was 6144): the post-COMPLETE reboot step calls safety_link_send_reboot(), whose safety_drain_inbox()
+// dispatch (safety_apply_*) runs on THIS task's stack -- the deep-dispatch-on-caller's-task shape behind the
+// 2026-09-10 panic -- so it gets the same 8192 B budget safety_poll_task has. Registered with stack_margin so
+// the real high-water mark is reported.
+#define OTA_PICO_RELAY_TASK_STACK    8192
 #define OTA_PICO_RELAY_TASK_PRIORITY 4 // below SAFETY_POLL_TASK_PRIORITY (5) -- the link's own
                                         // poll/health task must never be starved by this one
 
@@ -168,8 +179,12 @@ const esp_partition_t *ota_pico_img_partition(void)
 // before any relay has ever started.
 static portMUX_TYPE s_status_mux = portMUX_INITIALIZER_UNLOCKED;
 static ota_pico_relay_phase_t s_phase = OTA_PICO_RELAY_PHASE_IDLE;
+static uint32_t s_run_seq; // guarded by s_status_mux; see ota_pico_relay_status_t.run_seq
 static uint8_t s_percent = 0;
 static char s_last_error[OTA_PICO_RELAY_ERROR_MAX] = "";
+static bool s_begin_accepted = false; // guarded by s_status_mux; see ota_pico_relay_status_t.begin_accepted
+static volatile ota_pico_relay_begin_hook_t s_begin_hook = NULL; // set under the update claim, cleared when the run ends
+static bool s_deferred = false; // guarded by s_status_mux; see ota_pico_relay_status_t.deferred
 static bool s_relay_running = false;
 static TaskHandle_t s_relay_task = NULL;
 
@@ -192,6 +207,25 @@ static void relay_set_percent(uint8_t percent)
 {
     taskENTER_CRITICAL(&s_status_mux);
     s_percent = percent;
+    taskEXIT_CRITICAL(&s_status_mux);
+}
+
+void ota_pico_relay_set_begin_hook(ota_pico_relay_begin_hook_t hook)
+{
+    s_begin_hook = hook;
+}
+
+static void relay_set_begin_accepted(void)
+{
+    taskENTER_CRITICAL(&s_status_mux);
+    s_begin_accepted = true;
+    taskEXIT_CRITICAL(&s_status_mux);
+}
+
+static void relay_set_deferred(bool deferred)
+{
+    taskENTER_CRITICAL(&s_status_mux);
+    s_deferred = deferred;
     taskEXIT_CRITICAL(&s_status_mux);
 }
 
@@ -229,7 +263,10 @@ void ota_pico_relay_get_status(ota_pico_relay_status_t *out)
     }
     taskENTER_CRITICAL(&s_status_mux);
     out->phase = s_phase;
+    out->run_seq = s_run_seq;
     out->percent = s_percent;
+    out->deferred = s_deferred;
+    out->begin_accepted = s_begin_accepted;
     strncpy(out->last_error, s_last_error, sizeof(out->last_error) - 1);
     out->last_error[sizeof(out->last_error) - 1] = '\0';
     taskEXIT_CRITICAL(&s_status_mux);
@@ -313,8 +350,13 @@ static void format_update_error(uint8_t err, char *out, size_t cap)
 // Returns true iff a matching frame was observed before the deadline
 // (`*out` is filled; caller inspects out->state to see which case fired).
 // Returns false on timeout (`*out` is NOT touched).
-static bool relay_wait_for_states(SafetyLinkClass *link, uint32_t since_ms, uint32_t timeout_ms,
-                                   uint32_t accept_state_mask, safety_link_update_status_t *out)
+typedef void (*relay_status_cb_t)(const safety_link_update_status_t *st);
+
+// Same as relay_wait_for_states(), plus `on_fresh`: called with every FRESH (post-since_ms) status that does NOT end
+// the wait, so a long phase (the Pico's erase) can report its progress while it is waited out.
+static bool relay_wait_for_states_ex(SafetyLinkClass *link, uint32_t since_ms, uint32_t timeout_ms,
+                                      uint32_t accept_state_mask, safety_link_update_status_t *out,
+                                      relay_status_cb_t on_fresh)
 {
     for (;;) {
         safety_link_update_status_t st;
@@ -327,10 +369,14 @@ static bool relay_wait_for_states(SafetyLinkClass *link, uint32_t since_ms, uint
                                  (st.state == SAFETY_LINK_UPDATE_STATE_FAILED) ||
                                  (st.state == SAFETY_LINK_UPDATE_STATE_ABORTED) ||
                                  (st.state == SAFETY_LINK_UPDATE_STATE_REJECTED_SLOT_LINKAGE) ||
-                                 (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP);
+                                 (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP) ||
+                                 (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_CONFIRM_PENDING);
                 if ((bit & accept_state_mask) || terminal) {
                     *out = st;
                     return true;
+                }
+                if (on_fresh != NULL) {
+                    on_fresh(&st);
                 }
             }
         }
@@ -340,6 +386,24 @@ static bool relay_wait_for_states(SafetyLinkClass *link, uint32_t since_ms, uint
             return false;
         }
         vTaskDelay(pdMS_TO_TICKS(RELAY_STATUS_POLL_MS));
+    }
+}
+
+static bool relay_wait_for_states(SafetyLinkClass *link, uint32_t since_ms, uint32_t timeout_ms,
+                                   uint32_t accept_state_mask, safety_link_update_status_t *out)
+{
+    return relay_wait_for_states_ex(link, since_ms, timeout_ms, accept_state_mask, out, NULL);
+}
+
+// Erase progress (OTA review L2): the Pico reports sectors done/total in the ERASING status's received/total
+// fields. Maps to 0..RELAY_ERASE_PCT_END so the bar moves during the erase instead of sitting at 0 %. An older
+// Pico reports total 0: nothing to show, the bar just stays where it was.
+#define RELAY_ERASE_PCT_END 10u
+static void relay_erase_progress_cb(const safety_link_update_status_t *st)
+{
+    if (st->state == SAFETY_LINK_UPDATE_STATE_ERASING && st->total_chunks > 0u &&
+        st->received_chunks <= st->total_chunks) {
+        relay_set_percent((uint8_t)(((uint64_t)st->received_chunks * RELAY_ERASE_PCT_END) / st->total_chunks));
     }
 }
 
@@ -392,6 +456,248 @@ static void relay_send_abort(SafetyLinkClass *link)
     uint8_t frame[1] = { SAFETY_CMD_UPDATE_ABORT };
     (void)safety_link_send_update_frame(link, frame, sizeof(frame));
 }
+
+// --- Post-COMPLETE: reboot the Pico into the new slot and wait for it -------
+//
+// Owner requirement 2026-11-29: "I should be able to do an update and when it loads it is ready to use
+// again." SaftyFW's update_task_process_end() deliberately does NOT reboot (it only marks the slot
+// PENDING_VERIFY and flips active_slot), so without this step the new image sat unused until someone sent
+// a reboot by hand. The ESP side sends the existing SAFETY_CMD_REBOOT (0x29) because it can apply the
+// owner's "no firing, relays off" gate (the Pico independently refuses while ARMED, S9-latched or
+// mid-transfer, update_task_reboot_policy_decide()). On the new slot the Pico's own
+// update_task_confirm_tick() marks PENDING_VERIFY -> VALID once its checklist passes; a slot that fails
+// to boot is rolled back by the bootloader's attempt budget, which shows up here as "came back on the
+// OLD slot" / "never came back" and is reported as a failure.
+//
+// The caller still holds the cross-processor update mutex (UP-01), so no firing can start for the whole
+// reboot + wait. The S6a that a Pico restart can latch while the ESP link is quiet is released by the same
+// bounded, S6a-only (mask exactly 0x0020) mechanism the ESP boot path uses, armed here only around the
+// reboot this function itself initiated and disarmed before returning.
+#define RELAY_REBOOT_RETURN_TIMEOUT_MS 60000u
+#define RELAY_REBOOT_POLL_MS           250u
+#define RELAY_TRIP_CLEAR_SETTLE_MS     35000u // > the 30 s update clear window that starts when the Pico is seen back
+
+// What the ESP can and cannot see of the new slot (2026-11-29 review finding 5): the link carries the Pico's
+// running bootloader slot (pico_active_slot_is_b, read from real flash at ITS boot, so it reflects the slot
+// actually running; the reboot note forgets it until the new boot's Frame A) but NOT the slot's
+// VALID/PENDING_VERIFY state, which the ESP cannot read. "Confirmed" is therefore approximated by: new
+// reboot_seq, slot flipped, then RELAY_READY_MIN_SAMPLES consecutive non-TRIPPED samples spanning
+// >= RELAY_READY_MIN_SPAN_MS (covers the Pico's ~200 ms S6a release debounce) before the window is disarmed.
+#define RELAY_READY_MIN_SAMPLES 3u
+#define RELAY_READY_MIN_SPAN_MS 1000u
+#define RELAY_S6A_ONLY_MASK     0x0020u
+#define RELAY_S7_ONLY_MASK      0x0080u // E-stop pressed (owner 2026-11-29: an update completes with it pressed)
+
+// Pico trip masks an update may run over: none, S6a alone (the update's own reboot leftover) or S7 alone (the Pico
+// persists the S7 latch across its deliberate reboot and restores it whatever the live E-stop level, so it neither
+// blocks the update nor is erased by it; OTA review M5, 2026-12-18). The Pico sends a single-bit mask from one trip reason, so S7|S6a is DEFENSIVE tolerance only,
+// not a reachable scenario. Any other bit is a real trip a reboot would erase.
+static bool relay_trip_mask_updatable(uint16_t mask)
+{
+    return mask == 0u || mask == RELAY_S6A_ONLY_MASK ||
+           ((mask & RELAY_S7_ONLY_MASK) != 0u && (mask & ~(uint32_t)(RELAY_S7_ONLY_MASK | RELAY_S6A_ONLY_MASK)) == 0u);
+}
+
+bool ota_pico_relay_trip_mask_allows_begin(uint16_t trip_mask)
+{
+    return trip_mask == 0u || (trip_mask != RELAY_S6A_ONLY_MASK && relay_trip_mask_updatable(trip_mask));
+}
+
+// S7 capability (owner 2026-11-29: an update must never be blocked by the S7 latch and must end ready to use):
+// true iff the staged Pico image in pico_img (the one just installed) carries SAFTYFW_IMAGE_CAP_S7_PERSIST in its
+// record_version 3 identity record AND a valid v2 record in the same image agrees with it (commit, dirty, config
+// and link fields; review L1), i.e. the new image restores a latched S7 across the reboot whatever the live E-stop
+// level. A v2-only (older) image, an unreadable partition or a missing/mismatched record answers false, which keeps
+// the deferral. The scan lives in pico_image_source.c (static PSRAM buffers, shared with the boot-time describe;
+// the update claim this relay holds keeps the two from running at once), so this task's stack takes only the call.
+static bool relay_staged_image_s7_persist(void)
+{
+    return (pico_image_source_staged_caps(s_relay_args.image_length) & SAFTYFW_IMAGE_CAP_S7_PERSIST) != 0u;
+}
+
+static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *reason, size_t cap)
+{
+    bool profile_running = false;
+    bool autotune_running = false;
+    relay_authority_heat_run_active(&profile_running, &autotune_running);
+    if (profile_running || autotune_running) {
+        *ok = false;
+        relay_set_deferred(true); // the install is done; only the reboot waits for idle (re-evaluated, no budget)
+        format_reason(reason, cap,
+                      "image installed but the Pico was NOT rebooted (a firing or autotune is active); the "
+                      "update is not finished: retry when idle");
+        return;
+    }
+
+    // Static, not stack: ~250 B each and this runs on the relay task under the update mutex (one relay at a
+    // time), so no concurrent user exists. Keeps the deep safety_link_send_reboot() chain's headroom intact.
+    static EXT_RAM_BSS_ATTR safety_link_status_t before; /* PSRAM: relay task only, DRAM bss budget */
+    static EXT_RAM_BSS_ATTR safety_link_status_t st;
+    memset(&before, 0, sizeof(before));
+    bool read_ok = (safety_link_get_status(link, &before) == ESP_OK);
+    bool have_before = read_ok && before.link_up;
+
+    // A Pico reboot clears every trip latch, so never reboot over a real trip: only the S6a (exactly 0x0020)
+    // the update itself may leave behind is tolerated here.
+    if (read_ok && before.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED &&
+        !relay_trip_mask_updatable(before.diag_trip_mask)) {
+        *ok = false;
+        format_reason(reason, cap,
+                      "image installed but the Pico was NOT rebooted: a trip is latched (reason %u, mask "
+                      "0x%04X) and a reboot would erase it; clear it deliberately, then reboot the Pico",
+                      (unsigned)before.diag_trip_reason, (unsigned)before.diag_trip_mask);
+        return;
+    }
+
+    // S7 latched with the E-stop released: a Pico running the pre-capability firmware refuses the REBOOT (the next
+    // image may not restore the latch). That is a deferral, not a failure: no REBOOT is sent, the install stays
+    // done, and the retry runs on the deferral backoff. The reason leads with the instruction (the readiness text
+    // keeps only ~50 chars). When the image being installed declares SAFTYFW_IMAGE_CAP_S7_PERSIST (identity
+    // record v3) it restores the latch itself, so the REBOOT is sent; a Pico that still answers ESTOP_RELEASED
+    // (old firmware gate) stays a deferral via the refusal handling below.
+    const bool s7_latched = read_ok && before.link_up && (before.diag_trip_mask & RELAY_S7_ONLY_MASK) != 0u;
+    if (s7_latched && (before.flags & SAFETY_FLAG_ESTOP) == 0u && !relay_staged_image_s7_persist()) {
+        *ok = false;
+        relay_set_deferred(true);
+        format_reason(reason, cap,
+                      "Reboot waits: press the E-stop or clear its trip (image installed, Pico not rebooted)");
+        return;
+    }
+
+    relay_set_percent(95);
+    safety_link_arm_update_trip_clear(link);
+    safety_link_reboot_outcome_t outcome = SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY;
+    uint8_t refusal = 0;
+    esp_err_t err = safety_link_send_reboot(link, &outcome, &refusal, NULL, NULL);
+    // NO_REPLY is "unknown": the Pico often really rebooted and only the reply was lost, so keep the window
+    // armed and watch reboot_seq for the full wait below before deciding.
+    bool maybe_rebooted = (err == ESP_OK) && (outcome == SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED ||
+                                              outcome == SAFETY_LINK_REBOOT_OUTCOME_CONFIRMED_BY_BOOT_ID ||
+                                              outcome == SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY);
+    if (!maybe_rebooted) {
+        safety_link_disarm_update_trip_clear();
+        *ok = false;
+        // The Pico's own S7 gate (a race with the live E-stop level, or an older Pico that answers UNKNOWN while
+        // S7 is latched) is a deferral too.
+        if (err == ESP_OK && outcome == SAFETY_LINK_REBOOT_OUTCOME_REFUSED &&
+            (refusal == KILNLINK_REBOOT_RESULT_REASON_ESTOP_RELEASED ||
+             (refusal == KILNLINK_REBOOT_RESULT_REASON_UNKNOWN && s7_latched))) {
+            relay_set_deferred(true);
+            format_reason(reason, cap,
+                          "Reboot waits: press the E-stop or clear its trip (image installed, Pico not rebooted)");
+            return;
+        }
+        format_reason(reason, cap,
+                      "image installed but the Pico was NOT rebooted (reboot request outcome %d, reason code "
+                      "%u); the update is not finished: retry when idle",
+                      (int)outcome, (unsigned)refusal);
+        return;
+    }
+    bool unconfirmed = (outcome == SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY);
+
+    relay_set_percent(97);
+    bool back = false;
+    bool slot_flipped = false;
+    memset(&st, 0, sizeof(st));
+    uint32_t t0 = now_ms();
+    while ((uint32_t)(now_ms() - t0) < RELAY_REBOOT_RETURN_TIMEOUT_MS) {
+        vTaskDelay(pdMS_TO_TICKS(RELAY_REBOOT_POLL_MS));
+        if (safety_link_get_status(link, &st) != ESP_OK || !st.link_up || !st.diag_since_reboot) {
+            continue;
+        }
+        // Without a baseline an unconfirmed (NO_REPLY) request proves nothing, so it can never count as back.
+        bool rebooted = have_before ? (st.pico_reboot_seq != before.pico_reboot_seq) : !unconfirmed;
+        if (!rebooted) {
+            continue;
+        }
+        if (have_before && before.pico_active_slot_known) {
+            if (!st.pico_active_slot_known) {
+                continue; // the slot byte rides the V3 Frame A that follows ANNOUNCE; keep waiting
+            }
+            slot_flipped = (st.pico_active_slot_is_b != before.pico_active_slot_is_b);
+        } else {
+            slot_flipped = true; // no baseline to compare against: a completed reboot is all that is checkable
+        }
+        back = true;
+        break;
+    }
+
+    bool stable = false;
+    if (back) {
+        // Give the bounded S6a release a chance to land before the window closes, and require a short run of
+        // consecutive non-TRIPPED samples (the S6a debounce can latch just after the Pico is first seen back).
+        // Stop waiting as soon as any trip other than exactly S6a shows: it is real and never auto-cleared.
+        uint32_t t1 = now_ms();
+        uint32_t streak = 0;
+        uint32_t streak_t0 = 0;
+        while ((uint32_t)(now_ms() - t1) < RELAY_TRIP_CLEAR_SETTLE_MS) {
+            bool tripped = (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED);
+            if (tripped && st.diag_trip_mask != RELAY_S6A_ONLY_MASK && st.diag_trip_mask != RELAY_S7_ONLY_MASK) {
+                break;
+            }
+            // S7 alone (E-stop pressed) is a settled state, never auto-cleared and never waited out.
+            if ((!tripped || st.diag_trip_mask == RELAY_S7_ONLY_MASK) && st.link_up) {
+                if (streak == 0) {
+                    streak_t0 = now_ms();
+                }
+                streak++;
+                if (streak >= RELAY_READY_MIN_SAMPLES &&
+                    (uint32_t)(now_ms() - streak_t0) >= RELAY_READY_MIN_SPAN_MS) {
+                    stable = true;
+                    break;
+                }
+            } else {
+                streak = 0;
+            }
+            vTaskDelay(pdMS_TO_TICKS(RELAY_REBOOT_POLL_MS));
+            (void)safety_link_get_status(link, &st);
+        }
+    }
+    safety_link_disarm_update_trip_clear();
+
+    if (!back) {
+        *ok = false;
+        format_reason(reason, cap,
+                      unconfirmed
+                          ? "reboot request got no reply and the Pico reported no new boot within %u s; it was "
+                            "probably not rebooted: retry when idle"
+                          : "Pico accepted the reboot but did not report back within %u s; the bootloader rolls "
+                            "back a slot that fails to boot",
+                      (unsigned)(RELAY_REBOOT_RETURN_TIMEOUT_MS / 1000u));
+    } else if (!slot_flipped) {
+        *ok = false;
+        format_reason(reason, cap,
+                      "Pico rebooted but is still on its previous slot (%c): the new image was not booted "
+                      "or was rolled back",
+                      st.pico_active_slot_is_b ? 'B' : 'A');
+    } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED && st.diag_trip_mask == RELAY_S6A_ONLY_MASK) {
+        // The S6a the reboot latched was not released (not attributable, window closed, or the Pico refused):
+        // never report the update as ready.
+        *ok = false;
+        format_reason(reason, cap,
+                      "Pico updated and rebooted into the new slot but is NOT ready: the main-controller-fault "
+                      "trip (S6a, mask 0x0020) is still latched; clear it, then the kiln is ready");
+    } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED && st.diag_trip_mask != RELAY_S7_ONLY_MASK) {
+        *ok = false;
+        format_reason(reason, cap,
+                      "Pico rebooted into the new slot but is NOT ready: a trip (reason %u, mask 0x%04X) is "
+                      "latched and is not auto-cleared",
+                      (unsigned)st.diag_trip_reason, (unsigned)st.diag_trip_mask);
+    } else if (!stable) {
+        *ok = false;
+        format_reason(reason, cap,
+                      "Pico rebooted into the new slot but did not settle (link not steadily up and untripped) "
+                      "within %u s; not reported ready",
+                      (unsigned)(RELAY_TRIP_CLEAR_SETTLE_MS / 1000u));
+    } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED) {
+        // Mask is exactly S7 here (every other trip failed above). Success: the update finished; S7 stays latched.
+        format_reason(reason, cap,
+                      "ok: Pico updated; S7 E-stop latch still set (release the E-stop and clear it)");
+    } else {
+        format_reason(reason, cap, "ok: Pico rebooted into the new slot and is ready");
+    }
+}
+
 
 static void relay_task_fn(void *arg)
 {
@@ -458,13 +764,40 @@ static void relay_task_fn(void *arg)
                      (unsigned)RELAY_BEGIN_REPLY_TIMEOUT_MS);
             goto abort_and_fail;
         }
+        if (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP && st.last_error == 0) {
+            // The Pico marks "a complete new image is already staged PENDING_VERIFY in the other slot; only the
+            // reboot is missing" (ESP restarted between UPDATE_END and the reboot) with last_error 0; a real
+            // flat-image refusal carries ERR_INTERNAL. Nothing to push: request the same gated reboot as after
+            // COMPLETE (no firing/autotune, update mutex still held by this task).
+            ok = true;
+            format_reason(reason, sizeof(reason), "ok: new image already staged on the Pico");
+            relay_reboot_into_new_slot(args.link, &ok, reason, sizeof(reason));
+            if (ok) {
+                relay_set_percent(100);
+            }
+            goto done;
+        }
         if (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP) {
             format_reason(reason, sizeof(reason),
                      "Pico refused: update would overwrite its running flat image; reflash via SWD");
             goto abort_and_fail;
         }
+        if (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_CONFIRM_PENDING) {
+            // OTA review L5: the Pico's running slot is not confirmed yet. A deferral: retry later, no budget.
+            relay_set_deferred(true);
+            format_reason(reason, sizeof(reason),
+                          "Pico deferred UPDATE_BEGIN: its running image is not confirmed yet (retry later)");
+            goto abort_and_fail;
+        }
         if (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED) {
             format_update_error(st.last_error, err_str, sizeof(err_str));
+            // Relay closed / trip pending alone: the kiln is not idle (or a trip is latched), not the update's fault.
+            // TOO_HOT is legacy: an old-gate Pico (before 2026-12-18) still refuses on temperature; that is "not now" too.
+            const uint8_t deferral_bits = SAFETY_LINK_UPDATE_ERR_RELAY_CLOSED | SAFETY_LINK_UPDATE_ERR_TRIP_PENDING |
+                                          SAFETY_LINK_UPDATE_ERR_TOO_HOT;
+            if (st.last_error != 0u && (st.last_error & (uint8_t)~deferral_bits) == 0u) {
+                relay_set_deferred(true);
+            }
             format_reason(reason, sizeof(reason), "Pico refused UPDATE_BEGIN: %s", err_str);
             goto abort_and_fail;
         }
@@ -475,10 +808,20 @@ static void relay_task_fn(void *arg)
             goto abort_and_fail;
         }
 
+        relay_set_begin_accepted(); // ERASING or RECEIVING: the Pico took the BEGIN, a real attempt is under way
+        {
+            ota_pico_relay_begin_hook_t hook = s_begin_hook;
+            if (hook != NULL && !hook()) {
+                format_reason(reason, sizeof(reason),
+                              "Pico accepted UPDATE_BEGIN but the attempt could not be recorded; stopped");
+                goto abort_and_fail;
+            }
+        }
         if (st.state == SAFETY_LINK_UPDATE_STATE_ERASING) {
             relay_set_phase(OTA_PICO_RELAY_PHASE_ERASING);
-            bool got_recv = relay_wait_for_states(args.link, t0, RELAY_ERASE_TIMEOUT_MS,
-                                                    (1u << SAFETY_LINK_UPDATE_STATE_RECEIVING), &st);
+            bool got_recv = relay_wait_for_states_ex(args.link, t0, RELAY_ERASE_TIMEOUT_MS,
+                                                       (1u << SAFETY_LINK_UPDATE_STATE_RECEIVING), &st,
+                                                       relay_erase_progress_cb);
             if (!got_recv) {
                 format_reason(reason, sizeof(reason), "Pico did not confirm RECEIVING within %u ms of erase",
                          (unsigned)RELAY_ERASE_TIMEOUT_MS);
@@ -533,7 +876,8 @@ static void relay_task_fn(void *arg)
             // verification/finalization below -- the first pass alone is
             // not "done", so it should not report 100%.
             if ((idx % 32u) == 0u || idx + 1u == total_chunks) {
-                relay_set_percent((uint8_t)(((uint64_t)(idx + 1u) * 60u) / total_chunks));
+                relay_set_percent((uint8_t)(RELAY_ERASE_PCT_END +
+                                            ((uint64_t)(idx + 1u) * (60u - RELAY_ERASE_PCT_END)) / total_chunks));
             }
         }
     }
@@ -635,7 +979,7 @@ static void relay_task_fn(void *arg)
         if (st.state == SAFETY_LINK_UPDATE_STATE_COMPLETE) {
             ok = true;
             format_reason(reason, sizeof(reason), "ok");
-            relay_set_percent(100);
+            // not 100 here: the reboot step below reports 95 -> 97 -> 100, and progress must stay monotonic.
         } else if (st.state == SAFETY_LINK_UPDATE_STATE_REJECTED_SLOT_LINKAGE) {
             format_reason(reason, sizeof(reason),
                      "Pico rejected the image: vector table not linked for the slot it was written into");
@@ -655,6 +999,12 @@ static void relay_task_fn(void *arg)
         }
     }
 
+    if (ok) {
+        relay_reboot_into_new_slot(args.link, &ok, reason, sizeof(reason));
+        if (ok) {
+            relay_set_percent(100);
+        }
+    }
     goto done;
 
 abort_and_fail:
@@ -665,6 +1015,7 @@ done:
     // the point of this flag is that it never outlives the relay it
     // describes, success or failure alike.
     (void)safety_link_set_update_in_progress(args.link, false);
+    s_begin_hook = NULL;
 
     relay_set_error(ok ? OTA_PICO_RELAY_PHASE_DONE : OTA_PICO_RELAY_PHASE_FAILED, "%s", reason);
     if (ok) {
@@ -698,7 +1049,15 @@ done:
         ota_record_t rec;
         ota_record_fill(&rec, (uint32_t)(hal_time_now_us() / 1000000), "pico", "", "", ok, reason,
                          sha_hex);
-        ota_record_append(&rec); // best-effort, logs its own failure -- see ota_record.h
+        // A repeated deferral (no real attempt in this pass: BEGIN not accepted) must not overwrite the last real
+        // update record every retry; only a state change is recorded.
+        bool repeat_deferral;
+        taskENTER_CRITICAL(&s_status_mux);
+        repeat_deferral = s_deferred && !s_begin_accepted;
+        taskEXIT_CRITICAL(&s_status_mux);
+        if (!repeat_deferral) {
+            ota_record_append(&rec); // best-effort, logs its own failure -- see ota_record.h
+        }
     }
 
     taskENTER_CRITICAL(&s_status_mux);
@@ -753,6 +1112,9 @@ bool ota_pico_relay_start(SafetyLinkClass *link, uint32_t image_length, uint32_t
     relay_set_phase(OTA_PICO_RELAY_PHASE_BEGIN);
     relay_set_percent(0);
     taskENTER_CRITICAL(&s_status_mux);
+    s_run_seq++;
+    s_deferred = false;
+    s_begin_accepted = false;
     s_last_error[0] = '\0';
     taskEXIT_CRITICAL(&s_status_mux);
 
@@ -768,6 +1130,7 @@ bool ota_pico_relay_start(SafetyLinkClass *link, uint32_t image_length, uint32_t
         return false;
     }
 
+    stack_margin_register("ota_pico_relay", &s_relay_task, OTA_PICO_RELAY_TASK_STACK);
     ESP_LOGI(TAG, "Pico relay started: %u bytes, crc32=0x%08X", (unsigned)image_length,
              (unsigned)image_crc32);
     return true;

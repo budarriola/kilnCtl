@@ -65,6 +65,16 @@ bool zones_config_get_relay_mask(uint8_t zi, uint8_t *out)
     return true;
 }
 
+/* aux POST asks whether a followed zone has a thermocouple: every zone does here. */
+bool zones_config_get_thermo_mask(uint8_t zi, uint8_t *out)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT) {
+        return false;
+    }
+    *out = 0x01;
+    return true;
+}
+
 static int f_relay_calls;
 static uint8_t f_relay_last;
 static bool f_relay_last_on;

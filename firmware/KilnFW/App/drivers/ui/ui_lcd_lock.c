@@ -160,6 +160,8 @@ static void tick_timer_cb(lv_timer_t *t)
 {
     (void)t;
 
+    ui_lcd_keypad_poll_pin_result(); // the PIN worker's result is handed over by a flag, not by lv_async_call()
+
     // Consume any pending ui_lcd_lock_force_lock() request from the httpd
     // task here, on the LVGL task, so lcd_lock_force_lock(&s_lock) is only
     // ever called from this one place. The actual close_prompt()/keypad

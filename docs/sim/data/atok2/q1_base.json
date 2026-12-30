@@ -1,0 +1,1874 @@
+[
+{
+"state": "DONE",
+"flags": "0x0080E",
+"hours": 12.63,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@18141s CLIMB@21734s SETTLE@31073s; checkpoint tick 21731, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 31080,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.45,
+"end_off": -0.83,
+"min": -2.61,
+"max": 1.59,
+"duty_end": 0.83
+},
+"mid": {
+"out_h": 3.92,
+"end_off": 1.92,
+"min": 1.43,
+"max": 5.35,
+"duty_end": 0.305
+},
+"top": {
+"out_h": 1.06,
+"end_off": -0.53,
+"min": -1.51,
+"max": 2.44,
+"duty_end": 0.803
+},
+"first_all_in_h": null
+},
+"job": [
+"nom",
+"default",
+"v0"
+]
+},
+{
+"state": "DONE",
+"flags": "0x0080E",
+"hours": 12.73,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@18201s CLIMB@21794s SETTLE@31425s; checkpoint tick 21791, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 31440,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.25,
+"end_off": -0.96,
+"min": -3.47,
+"max": 1.29,
+"duty_end": 0.842
+},
+"mid": {
+"out_h": 3.91,
+"end_off": 1.89,
+"min": 0.79,
+"max": 4.99,
+"duty_end": 0.318
+},
+"top": {
+"out_h": 0.91,
+"end_off": -0.66,
+"min": -2.29,
+"max": 2.02,
+"duty_end": 0.819
+},
+"first_all_in_h": null
+},
+"job": [
+"nom",
+"default",
+"p98"
+]
+},
+{
+"state": "DONE",
+"flags": "0x0080E",
+"hours": 12.45,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@17951s CLIMB@21544s SETTLE@30412s; checkpoint tick 21541, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 30420,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.8,
+"end_off": -0.84,
+"min": -1.81,
+"max": 2.04,
+"duty_end": 0.807
+},
+"mid": {
+"out_h": 3.91,
+"end_off": 2.02,
+"min": 1.86,
+"max": 5.72,
+"duty_end": 0.291
+},
+"top": {
+"out_h": 1.18,
+"end_off": -0.42,
+"min": -0.65,
+"max": 2.74,
+"duty_end": 0.794
+},
+"first_all_in_h": null
+},
+"job": [
+"nom",
+"default",
+"p102"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 13.1,
+"ttest": 982.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@26301s CLIMB@29174s SETTLE@32761s; checkpoint tick 29171, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 32790,
+"len_h": 3.9916666666666667,
+"target": 981.6,
+"bot": {
+"out_h": 0.68,
+"end_off": -0.9,
+"min": -1.79,
+"max": -0.82,
+"duty_end": 0.848
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 1.99,
+"min": 1.91,
+"max": 2.95,
+"duty_end": 0.365
+},
+"top": {
+"out_h": 0.0,
+"end_off": -0.78,
+"min": -1.42,
+"max": -0.5,
+"duty_end": 0.839
+},
+"first_all_in_h": null
+},
+"job": [
+"nom",
+"cone6",
+"v0"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 13.13,
+"ttest": 981.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@26701s CLIMB@29274s SETTLE@32861s; checkpoint tick 29271, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 32880,
+"len_h": 3.9916666666666667,
+"target": 980.7,
+"bot": {
+"out_h": 0.81,
+"end_off": -1.03,
+"min": -1.9,
+"max": -0.59,
+"duty_end": 0.865
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 1.91,
+"min": 1.83,
+"max": 3.34,
+"duty_end": 0.372
+},
+"top": {
+"out_h": 0.1,
+"end_off": -0.94,
+"min": -1.54,
+"max": -0.22,
+"duty_end": 0.862
+},
+"first_all_in_h": null
+},
+"job": [
+"nom",
+"cone6",
+"p98"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 12.85,
+"ttest": 984.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@25711s CLIMB@28284s SETTLE@31871s; checkpoint tick 28281, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 31890,
+"len_h": 3.9916666666666667,
+"target": 983.6,
+"bot": {
+"out_h": 0.0,
+"end_off": -0.89,
+"min": -1.47,
+"max": -0.11,
+"duty_end": 0.835
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 1.91,
+"min": 1.83,
+"max": 3.67,
+"duty_end": 0.346
+},
+"top": {
+"out_h": 0.07,
+"end_off": -0.72,
+"min": -1.06,
+"max": 0.2,
+"duty_end": 0.837
+},
+"first_all_in_h": null
+},
+"job": [
+"nom",
+"cone6",
+"p102"
+]
+},
+{
+"state": "DONE",
+"flags": "0x0080E",
+"hours": 12.63,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@18141s CLIMB@21734s SETTLE@31073s; checkpoint tick 21731, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 31080,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.47,
+"end_off": -0.86,
+"min": -2.61,
+"max": 1.61,
+"duty_end": 0.829
+},
+"mid": {
+"out_h": 3.92,
+"end_off": 1.92,
+"min": 1.43,
+"max": 5.37,
+"duty_end": 0.305
+},
+"top": {
+"out_h": 1.07,
+"end_off": -0.55,
+"min": -1.51,
+"max": 2.47,
+"duty_end": 0.802
+},
+"first_all_in_h": null
+},
+"job": [
+"low",
+"default",
+"v0"
+]
+},
+{
+"state": "DONE",
+"flags": "0x0080E",
+"hours": 12.73,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@18201s CLIMB@21794s SETTLE@31425s; checkpoint tick 21791, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 31440,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.25,
+"end_off": -0.96,
+"min": -3.47,
+"max": 1.33,
+"duty_end": 0.844
+},
+"mid": {
+"out_h": 3.91,
+"end_off": 1.9,
+"min": 0.79,
+"max": 5.03,
+"duty_end": 0.318
+},
+"top": {
+"out_h": 0.93,
+"end_off": -0.65,
+"min": -2.29,
+"max": 2.05,
+"duty_end": 0.818
+},
+"first_all_in_h": null
+},
+"job": [
+"low",
+"default",
+"p98"
+]
+},
+{
+"state": "DONE",
+"flags": "0x0080E",
+"hours": 12.45,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@17951s CLIMB@21544s SETTLE@30412s; checkpoint tick 21541, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 30420,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.82,
+"end_off": -0.85,
+"min": -1.81,
+"max": 2.08,
+"duty_end": 0.808
+},
+"mid": {
+"out_h": 3.91,
+"end_off": 2.01,
+"min": 1.85,
+"max": 5.77,
+"duty_end": 0.291
+},
+"top": {
+"out_h": 1.18,
+"end_off": -0.43,
+"min": -0.65,
+"max": 2.81,
+"duty_end": 0.794
+},
+"first_all_in_h": null
+},
+"job": [
+"low",
+"default",
+"p102"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 13.1,
+"ttest": 982.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@26301s CLIMB@29174s SETTLE@32761s; checkpoint tick 29171, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 32790,
+"len_h": 3.9916666666666667,
+"target": 982.4,
+"bot": {
+"out_h": 0.0,
+"end_off": -0.96,
+"min": -1.48,
+"max": -0.67,
+"duty_end": 0.839
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 1.85,
+"min": 1.84,
+"max": 3.16,
+"duty_end": 0.358
+},
+"top": {
+"out_h": 0.01,
+"end_off": -0.86,
+"min": -1.03,
+"max": -0.18,
+"duty_end": 0.826
+},
+"first_all_in_h": null
+},
+"job": [
+"low",
+"cone6",
+"v0"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 13.13,
+"ttest": 981.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@26701s CLIMB@29274s SETTLE@32861s; checkpoint tick 29271, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 32880,
+"len_h": 3.9916666666666667,
+"target": 981.3,
+"bot": {
+"out_h": 0.08,
+"end_off": -1.06,
+"min": -1.55,
+"max": -0.26,
+"duty_end": 0.856
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 1.83,
+"min": 1.82,
+"max": 3.62,
+"duty_end": 0.364
+},
+"top": {
+"out_h": 0.07,
+"end_off": -0.89,
+"min": -1.09,
+"max": 0.19,
+"duty_end": 0.848
+},
+"first_all_in_h": null
+},
+"job": [
+"low",
+"cone6",
+"p98"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 12.85,
+"ttest": 984.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@25711s CLIMB@28284s SETTLE@31871s; checkpoint tick 28281, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 31890,
+"len_h": 3.9916666666666667,
+"target": 984.4,
+"bot": {
+"out_h": 0.0,
+"end_off": -0.95,
+"min": -1.1,
+"max": 0.19,
+"duty_end": 0.824
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 1.83,
+"min": 1.83,
+"max": 3.94,
+"duty_end": 0.337
+},
+"top": {
+"out_h": 0.08,
+"end_off": -0.7,
+"min": -0.86,
+"max": 0.61,
+"duty_end": 0.822
+},
+"first_all_in_h": null
+},
+"job": [
+"low",
+"cone6",
+"p102"
+]
+},
+{
+"state": "DONE",
+"flags": "0x0080E",
+"hours": 12.63,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@18141s CLIMB@21734s SETTLE@31073s; checkpoint tick 21731, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 31080,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.44,
+"end_off": -0.85,
+"min": -2.61,
+"max": 1.58,
+"duty_end": 0.829
+},
+"mid": {
+"out_h": 3.92,
+"end_off": 1.94,
+"min": 1.43,
+"max": 5.34,
+"duty_end": 0.304
+},
+"top": {
+"out_h": 1.06,
+"end_off": -0.52,
+"min": -1.51,
+"max": 2.43,
+"duty_end": 0.803
+},
+"first_all_in_h": null
+},
+"job": [
+"high",
+"default",
+"v0"
+]
+},
+{
+"state": "DONE",
+"flags": "0x0080E",
+"hours": 12.73,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@18201s CLIMB@21794s SETTLE@31425s; checkpoint tick 21791, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 31440,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.25,
+"end_off": -0.96,
+"min": -3.47,
+"max": 1.27,
+"duty_end": 0.842
+},
+"mid": {
+"out_h": 3.91,
+"end_off": 1.89,
+"min": 0.79,
+"max": 4.99,
+"duty_end": 0.318
+},
+"top": {
+"out_h": 0.89,
+"end_off": -0.66,
+"min": -2.29,
+"max": 2.01,
+"duty_end": 0.819
+},
+"first_all_in_h": null
+},
+"job": [
+"high",
+"default",
+"p98"
+]
+},
+{
+"state": "DONE",
+"flags": "0x0080E",
+"hours": 12.45,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@17951s CLIMB@21544s SETTLE@30412s; checkpoint tick 21541, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 30420,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.81,
+"end_off": -0.83,
+"min": -1.81,
+"max": 2.04,
+"duty_end": 0.807
+},
+"mid": {
+"out_h": 3.91,
+"end_off": 2.03,
+"min": 1.88,
+"max": 5.7,
+"duty_end": 0.291
+},
+"top": {
+"out_h": 1.17,
+"end_off": -0.41,
+"min": -0.65,
+"max": 2.7,
+"duty_end": 0.795
+},
+"first_all_in_h": null
+},
+"job": [
+"high",
+"default",
+"p102"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 13.1,
+"ttest": 981.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@26301s CLIMB@29174s SETTLE@32761s; checkpoint tick 29171, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 32790,
+"len_h": 3.9916666666666667,
+"target": 981.1,
+"bot": {
+"out_h": 0.91,
+"end_off": -0.86,
+"min": -1.99,
+"max": -0.78,
+"duty_end": 0.856
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 2.0,
+"min": 1.74,
+"max": 2.79,
+"duty_end": 0.372
+},
+"top": {
+"out_h": 0.46,
+"end_off": -0.83,
+"min": -1.76,
+"max": -0.68,
+"duty_end": 0.851
+},
+"first_all_in_h": null
+},
+"job": [
+"high",
+"cone6",
+"v0"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 13.13,
+"ttest": 980.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@26701s CLIMB@29274s SETTLE@32861s; checkpoint tick 29271, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 32880,
+"len_h": 3.9916666666666667,
+"target": 980.1,
+"bot": {
+"out_h": 1.12,
+"end_off": -1.02,
+"min": -2.13,
+"max": -0.72,
+"duty_end": 0.872
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 1.92,
+"min": 1.75,
+"max": 3.21,
+"duty_end": 0.379
+},
+"top": {
+"out_h": 0.56,
+"end_off": -0.97,
+"min": -1.73,
+"max": -0.39,
+"duty_end": 0.873
+},
+"first_all_in_h": null
+},
+"job": [
+"high",
+"cone6",
+"p98"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 12.85,
+"ttest": 983.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@25711s CLIMB@28284s SETTLE@31871s; checkpoint tick 28281, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 31890,
+"len_h": 3.9916666666666667,
+"target": 983.1,
+"bot": {
+"out_h": 0.5,
+"end_off": -1.06,
+"min": -1.72,
+"max": -0.32,
+"duty_end": 0.846
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 1.79,
+"min": 1.79,
+"max": 3.5,
+"duty_end": 0.355
+},
+"top": {
+"out_h": 0.03,
+"end_off": -0.91,
+"min": -1.45,
+"max": -0.04,
+"duty_end": 0.851
+},
+"first_all_in_h": null
+},
+"job": [
+"high",
+"cone6",
+"p102"
+]
+},
+{
+"state": "DONE",
+"flags": "0x0080E",
+"hours": 12.51,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@17721s CLIMB@21314s SETTLE@30634s; checkpoint tick 21311, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 30660,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.23,
+"end_off": -1.06,
+"min": -2.79,
+"max": 1.45,
+"duty_end": 0.827
+},
+"mid": {
+"out_h": 3.91,
+"end_off": 1.9,
+"min": 1.05,
+"max": 5.34,
+"duty_end": 0.317
+},
+"top": {
+"out_h": 1.26,
+"end_off": -0.47,
+"min": -1.71,
+"max": 2.61,
+"duty_end": 0.803
+},
+"first_all_in_h": null
+},
+"job": [
+"asrun",
+"default",
+"v0"
+]
+},
+{
+"state": "DONE",
+"flags": "0x0080C",
+"hours": 12.57,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@17931s CLIMB@21404s SETTLE@30858s; checkpoint tick 21401, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 30870,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.27,
+"end_off": -0.89,
+"min": -3.63,
+"max": 1.13,
+"duty_end": 0.826
+},
+"mid": {
+"out_h": 3.9,
+"end_off": 2.08,
+"min": 0.38,
+"max": 5.08,
+"duty_end": 0.335
+},
+"top": {
+"out_h": 1.1,
+"end_off": -0.32,
+"min": -2.5,
+"max": 2.31,
+"duty_end": 0.803
+},
+"first_all_in_h": null
+},
+"job": [
+"asrun",
+"default",
+"p98"
+]
+},
+{
+"state": "DONE",
+"flags": "0x0080E",
+"hours": 12.32,
+"ttest": 948.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@17351s CLIMB@20944s SETTLE@29971s; checkpoint tick 20941, relay ticks 0; the engine's own estimate at the start 12.1 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 30000,
+"len_h": 3.9916666666666667,
+"target": 948.5,
+"bot": {
+"out_h": 0.82,
+"end_off": -0.7,
+"min": -1.39,
+"max": 2.13,
+"duty_end": 0.809
+},
+"mid": {
+"out_h": 3.91,
+"end_off": 2.02,
+"min": 1.87,
+"max": 5.93,
+"duty_end": 0.299
+},
+"top": {
+"out_h": 1.36,
+"end_off": -0.35,
+"min": -0.43,
+"max": 3.13,
+"duty_end": 0.793
+},
+"first_all_in_h": null
+},
+"job": [
+"asrun",
+"default",
+"p102"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 12.94,
+"ttest": 981.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@25731s CLIMB@28604s SETTLE@32191s; checkpoint tick 28601, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 32220,
+"len_h": 3.9916666666666667,
+"target": 981.1,
+"bot": {
+"out_h": 0.76,
+"end_off": -0.81,
+"min": -2.07,
+"max": -0.81,
+"duty_end": 0.844
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 2.11,
+"min": 1.82,
+"max": 3.09,
+"duty_end": 0.367
+},
+"top": {
+"out_h": 0.0,
+"end_off": -0.52,
+"min": -1.31,
+"max": -0.19,
+"duty_end": 0.845
+},
+"first_all_in_h": null
+},
+"job": [
+"asrun",
+"cone6",
+"v0"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 12.92,
+"ttest": 981.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@26201s CLIMB@28534s SETTLE@32121s; checkpoint tick 28531, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 32130,
+"len_h": 3.9916666666666667,
+"target": 980.6,
+"bot": {
+"out_h": 1.02,
+"end_off": -1.11,
+"min": -2.04,
+"max": -0.78,
+"duty_end": 0.849
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 1.92,
+"min": 1.86,
+"max": 3.43,
+"duty_end": 0.393
+},
+"top": {
+"out_h": 0.0,
+"end_off": -0.72,
+"min": -1.26,
+"max": 0.05,
+"duty_end": 0.853
+},
+"first_all_in_h": null
+},
+"job": [
+"asrun",
+"cone6",
+"p98"
+]
+},
+{
+"state": "DONE",
+"flags": "0x00844",
+"hours": 12.64,
+"ttest": 983.0,
+"dwell_s": 0,
+"reason": "the zones did not settle within 4 h of the hold at T_test: no dwell result",
+"phases": "RAMP@1s HOLD@25071s CLIMB@27524s SETTLE@31111s; checkpoint tick 27521, relay ticks 0; the engine's own estimate at the start 14.3 h (cap 16 h), at the end of th",
+"zones": [
+[
+"0",
+"bottom",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"1",
+"middle",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+],
+[
+"2",
+"top",
+"4",
+"0x00400",
+"nan",
+"nan",
+"nan",
+"nan",
+"nan"
+]
+],
+"gains": "none (a result was withheld or has no gains) kinds 4/4/4",
+"trips": "0",
+"settle": {
+"t0": 31140,
+"len_h": 3.9916666666666667,
+"target": 983.3,
+"bot": {
+"out_h": 0.07,
+"end_off": -0.98,
+"min": -1.53,
+"max": -0.73,
+"duty_end": 0.838
+},
+"mid": {
+"out_h": 4.0,
+"end_off": 1.84,
+"min": 1.78,
+"max": 3.21,
+"duty_end": 0.352
+},
+"top": {
+"out_h": 0.0,
+"end_off": -0.72,
+"min": -0.88,
+"max": 0.0,
+"duty_end": 0.838
+},
+"first_all_in_h": null
+},
+"job": [
+"asrun",
+"cone6",
+"p102"
+]
+}
+]

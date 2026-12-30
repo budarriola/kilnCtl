@@ -71,6 +71,10 @@ typedef struct {
     bool    valid;
     uint8_t fault_status;
     bool    spi_failed;
+    /* No zone's thermo_mask names this channel (owner 2026-11-27: a channel is in use only by being
+     * assigned to a zone). Its faults are not a problem; the UIs show it neutral. Serialized only when
+     * true ("unassigned":true) to keep /api/status small. */
+    bool    unassigned;
     /* USER-FACING staleness: true only when age_ms exceeds
      * KILN_TEMP_STALE_AGE_MS (MAX31856.h). This is deliberately NOT the
      * driver's MAX31856Reading::stale, which means "no new conversion since
@@ -277,6 +281,10 @@ typedef struct {
     bool     safety_relay_known;
     bool     safety_relay_energized;
     bool     safety_heating_enabled;
+    /* A trip is latched NOW: relay_authority_pico_tripped() on the same cached status, the exact definition
+     * relay_authority_start_blocked() refuses a start on. Unlike trip_reason/trip_event_age_ms (the LAST trip
+     * record, which outlives the trip), this drops when the trip is cleared. false when the link never answered. */
+    bool     safety_tripped;
     /* The ESP's own heat-block bitmask (safety_link_get_fault_sources(), a
      * bitwise OR of safety_fault_source_t). Reported because until now NO
      * interface -- web, LCD or serial -- could answer "why did nothing turn
@@ -307,6 +315,11 @@ typedef struct {
     bool     link_version_compatible;
     uint16_t peer_protocol_version;
     uint16_t peer_min_compatible;
+    /* j7drop: read-only check of the J7 ride-through preconditions. drdy_provider = the thermo bus has the DRDY provider
+     * (installed at boot only when the expander is ready); j7_ride_ready = profile_executor_j7_ride_ready() for the
+     * dashboard's own safety link and bus pointers (the same predicate the executor uses). */
+    bool     drdy_provider;
+    bool     j7_ride_ready;
 
     /* ROADMAP.md M5's Pico -> ESP telemetry: SAFETY_CMD_DIAG (Frame B) and
      * SAFETY_CMD_TRIP_EVENT (Frame D) now have a decode path in safety_link.c
@@ -615,6 +628,10 @@ bool dashboard_http_estop_asserted(void);
  * seconds (0 while IDLE). */
 void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_total_planned_s,
                                 uint32_t *out_elapsed_s, int64_t *out_remaining_s, bool *out_remaining_is_estimate);
+/* The same fields for the LCD progress bar: in the all-zones autotune's hold the remaining time is the LATEST end (the hold's limit plus the testing, clamped to the 16 h cap), not the engine's
+ * earliest-end estimate that /api/profile_exec reports as remaining_s, so the bar only falls and never grows when the hold goes on. Identical to dashboard_plan_exec_fields() otherwise. */
+void dashboard_plan_exec_fields_bar(const profile_exec_status_t *st, int64_t *out_total_planned_s,
+                                    uint32_t *out_elapsed_s, int64_t *out_remaining_s, bool *out_remaining_is_estimate);
 
 /* Outcome of dashboard_set_relay() below -- one variant per distinct refusal
  * reason its HTTP-facing callers' status codes distinguish (diagnostics_http.c's
@@ -733,6 +750,10 @@ void dashboard_http_get_hw_ready(bool *out_io_ready, bool *out_thermo_ready, boo
  * dashboard_http_start() was never reached (link_up reads false, trip_mask
  * reads 0). */
 void dashboard_http_get_safety_trip(bool *out_link_up, uint16_t *out_diag_trip_mask);
+
+/* OTA review L7: live link state and whether ANY safety status has arrived since boot (false if no safety link
+ * is registered). Either out pointer may be NULL. */
+void dashboard_http_get_safety_link_heard(bool *out_link_up, bool *out_ever_heard);
 
 /* Read-only accessor for readiness_http.c's "Safety link command delivery"
  * item (2026-09-08, the fourth blind spot in that pass): a Pico that keeps

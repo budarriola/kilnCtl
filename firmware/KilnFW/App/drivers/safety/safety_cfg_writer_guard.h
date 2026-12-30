@@ -59,6 +59,7 @@ typedef enum {
     SAFETY_CFG_WRITER_SWAP,
     SAFETY_CFG_WRITER_RECONCILE,
     SAFETY_CFG_WRITER_HTTP_SYNC,
+    SAFETY_CFG_WRITER_CT_GCAL, /* ct_guided_cal_http.c, the guided CT calibration run */
 } safety_cfg_writer_t;
 
 /* Atomic test-and-set. True and `who` now owns the guard; false if ANY

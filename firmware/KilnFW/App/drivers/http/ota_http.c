@@ -1,6 +1,7 @@
 #include "persist_scratch.h" /* RAM-02: status structs from PSRAM, internal fallback */
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR -- s_refusal_drain_buf */
 #include "ota_http.h"
+#include "safety_ceiling_policy.h" /* SAFETY_CEILING_LIVE_MARGIN_C */
 #include "http_auth_http.h" // kiln_http_register() -- WEB_AUTH_PLAN.md section 5
 #include "ota_http_internal.h"
 #include "ota_http_util.h"
@@ -38,17 +39,24 @@ static bool (*s_fetch_busy_probe)(void); // set by update_fetch (RW-02: also rea
 #include "kiln_io.h"
 #include "kiln_io_owner.h" /* kiln_io_owner_command_read() -- see the pre-OTA interlock snapshot below */
 #include "MAX31856.h"
+#include "ct_guided_cal_http.h" /* ct_guided_cal_http_is_active() */
+#include "safety_cfg_writer_guard.h" /* CFGOWN: ota_http_update_try_begin() refuses while a config writer is active */
+#include "backup_restore_state.h" /* backup_import_restore_in_flight() */
+#include "relay_authority.h" /* relay_authority_reset_in_flight() */
 #include "ota_pico_relay.h"
 #include "ota_record.h"
 #include "profile_executor.h" /* PROFILE_EXEC_* enum only, not its live state -- see below */
 #include "run_state.h"
 #include "stack_margin.h"
+#include "zones_thermo_mask.h"
 #include "thermo_owner.h" /* thermo_owner_command_read_all() -- see the pre-OTA interlock snapshot below */
 #include "web_encoding.h"
 #include "sim_backend.h"
 #include "wifi_prov.h"
 #include "wifi_provision_http.h"
 #include "zones_config_accessors.h"
+#include "thermo_channel_read.h" /* thermo_zone_raw_with_j7() -- A6 mask-keyed zone temperature */
+#include "unit_pref.h" /* the refusal sentence is in the selected unit */
 
 const char *OTA_HTTP_TAG = "ota_http";
 
@@ -264,9 +272,35 @@ esp_err_t ota_http_send_json_clamped(httpd_req_t *req, const char *buf, int n, s
 // here is gone with them; ota_http_context_t itself (ota_state.h) is still
 // used by the update-claim mutex below.
 
+static bool config_change_in_progress(void)
+{
+    return safety_cfg_writer_owner() != SAFETY_CFG_WRITER_NONE || backup_import_restore_in_flight() ||
+           relay_authority_reset_in_flight();
+}
+
+const char *ota_http_update_refusal_text(void)
+{
+    return config_change_in_progress() ? "the settings are being changed (restore, kiln change, reset or current check); try again when that has finished"
+                                       : "an update is already in progress";
+}
+
+const char *ota_http_update_refusal_name(void)
+{
+    return config_change_in_progress() ? "settings_change_in_progress" : "update_in_progress";
+}
+
 bool ota_http_update_try_begin(ota_http_context_t ctx)
 {
     ota_update_claim_t want = (ctx == OTA_HTTP_CONTEXT_ESP) ? OTA_UPDATE_ESP : OTA_UPDATE_PICO;
+
+    /* CFGOWN (owner_judge C): an update reboots the board; one that starts while a restore, kiln swap, reset or any
+     * other safety-config writer is mid-way would leave a half-written configuration. The other direction (those
+     * refuse while an update runs) already exists. The caller retries or tells the user to try again. */
+    if (config_change_in_progress()) {
+        ESP_LOGW(OTA_HTTP_TAG, "OTA update claim(%s): refused, a restore, kiln change or reset is in progress",
+                 ctx == OTA_HTTP_CONTEXT_ESP ? "esp" : "pico");
+        return false;
+    }
 
     if (xSemaphoreTake(s_ota_lock, pdMS_TO_TICKS(50)) != pdTRUE) {
         // Cannot safely check/mutate the claim -- refuse rather than risk
@@ -282,6 +316,11 @@ bool ota_http_update_try_begin(ota_http_context_t ctx)
     }
     xSemaphoreGive(s_ota_lock);
 
+    if (won && config_change_in_progress()) { /* one started between the test above and the claim; from here on they see the claim */
+        ota_http_update_end();
+        ESP_LOGW(OTA_HTTP_TAG, "OTA update claim(%s): given back, a settings change started", ctx == OTA_HTTP_CONTEXT_ESP ? "esp" : "pico");
+        return false;
+    }
     if (won) {
         ESP_LOGI(OTA_HTTP_TAG, "OTA update claim(%s): acquired", ctx == OTA_HTTP_CONTEXT_ESP ? "esp" : "pico");
     } else {
@@ -393,8 +432,28 @@ esp_err_t ota_http_send_interlock_refusal(httpd_req_t *req, ota_interlock_result
     return httpd_resp_send(req, reason, HTTPD_RESP_USE_STRLEN);
 }
 
-ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
-                                                 size_t reason_cap)
+/* Any relay on refuses every caller. An UNREADABLE relay state counts as on too, except for software reset and factory
+ * reset on a board with no zones configured: a never-configured board with a dead I/O expander must still be
+ * resettable from the web (it has no zone relay a reset could drop). A relay that reads ON still refuses them. */
+static bool relay_gate_energized(bool reset_caller)
+{
+    if (reset_caller && zones_config_get_thermo_count() == 0) {
+        kiln_io_state_t io_state;
+        memset(&io_state, 0, sizeof(io_state));
+        if (!s_io || kiln_io_owner_command_read(&io_state) != ESP_OK) {
+            return false;
+        }
+        return (io_state.relay_shadow & 0x0F) != 0;
+    }
+    return ota_http_any_relay_energized();
+}
+
+/* held_ctx: NULL for an ordinary caller (every claim counts as "an update is
+ * already in progress"), or the context the CALLER already holds the claim
+ * as -- see ota_http_check_update_interlocks_claim_held(). */
+static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor, bool reset_caller,
+                                                    const ota_http_context_t *held_ctx, char *reason_out,
+                                                    size_t reason_cap)
 {
     /* B2 (opus review, 2026-08-27): a zone current sweep (zones_http.c) is
      * a relay writer too, and mid-update is one of the worse times for a
@@ -412,9 +471,19 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
         }
         return OTA_INTERLOCK_REFUSED;
     }
+    /* The guided CT calibration energizes a zone relay and closes K4 like a sweep does; an update must not race it. */
+    if (ct_guided_cal_http_is_active()) {
+        if (reason_out && reason_cap > 0) {
+            snprintf(reason_out, reason_cap, "a guided CT calibration is running");
+        }
+        return OTA_INTERLOCK_REFUSED;
+    }
 
     ota_interlock_snapshot_t snap = { 0 };
     snap.operator_ack_no_safety_processor = ack_no_safety_processor;
+    /* Owner 2026-12-26: no temperature rule for any caller (updates, settings writes, backup restore, factory
+     * reset, kiln config apply). Idle = no run/autotune/sweep/calibration/update and every relay off. */
+    snap.any_relay_energized = relay_gate_energized(reset_caller);
 
     // Profile executor state -- one-for-one map onto ota_interlock.h's own
     // enum (see that header's comment on why it can't just reuse
@@ -424,7 +493,7 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
     // pstat.zones[] itself is the WRONG source for temperature/heater-
     // commanded data.
     /* Heap, not a stack local: this runs on the httpd task (8192-byte
-     * stack, wifi_provision_http.c), and profile_exec_status_t is 1512
+     * stack, wifi_provision_http.c), and profile_exec_status_t is 1752
      * bytes -- same reasoning and pattern as safety_cfg_http.c's reads.
      * Freed right after the switch below; nothing past this point needs
      * more than the enum it already copied out. */
@@ -467,36 +536,31 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
 
     // RW-02: an update check does not claim the update lock but holds ~21.5 KB internal heap for TLS; count it
     // as an update in progress so an ESP OTA upload is refused beside it.
-    snap.other_update_in_progress = ota_http_update_in_progress(NULL) || (s_fetch_busy_probe != NULL && s_fetch_busy_probe());
+    bool claim_busy = true;
+    if (held_ctx == NULL) {
+        claim_busy = ota_http_update_in_progress(NULL);
+    } else {
+        /* The caller says it holds the claim as *held_ctx: its own claim is not "another" update, but the
+         * claim must really be held, by that context's side (ESP vs Pico); anything else still refuses. */
+        bool want_esp = (*held_ctx == OTA_HTTP_CONTEXT_ESP);
+        /* Seed `cur` with the OTHER side: ota_http_update_in_progress() returns true without writing it
+         * when the lock is missing or times out, and that must read as "someone else's claim" (refuse). */
+        ota_http_context_t cur = want_esp ? OTA_HTTP_CONTEXT_PICO : OTA_HTTP_CONTEXT_ESP;
+        if (ota_http_update_in_progress(&cur)) {
+            claim_busy = ((cur == OTA_HTTP_CONTEXT_ESP) != want_esp);
+        }
+    }
+    snap.other_update_in_progress = claim_busy || (s_fetch_busy_probe != NULL && s_fetch_busy_probe());
 
-    snap.temp_ceiling_c = OTA_INTERLOCK_TEMP_CEILING_C;
-
-    // Per-zone temperature and relay-commanded state, read the SAME way
-    // dashboard_http.c's /api/status does -- directly from the thermo bus
-    // and kiln_io, NOT from profile_executor_get_status()'s zones[] array.
-    // profile_exec_zone_status_t.active only means "this zone participated
-    // in the last/current RUN" (see profile_executor.h's own doc comment);
-    // when the executor is IDLE (the exact case this interlock exists to
-    // catch -- "a cooling kiln is still a hot kiln" even with nothing
-    // running), every zones[i].active there is false and this loop would
-    // silently check NOTHING. Reading zones_config_get_thermo_count()/
-    // thermo_owner_command_read_all()/kiln_io_owner_command_read() instead
-    // means the ceiling and heater-commanded checks below see the kiln's actual current state
-    // regardless of whether a profile happens to be running.
+    // Per-zone relay-commanded state, read directly from kiln_io (NOT from
+    // profile_executor_get_status()'s zones[], whose .active only means "took
+    // part in the last run" and is false for every zone while IDLE).
     ota_interlock_zone_snapshot_t zones[MAX31856_CHANNEL_COUNT];
     memset(zones, 0, sizeof(zones));
 
     uint8_t thermo_count = zones_config_get_thermo_count();
     if (thermo_count > MAX31856_CHANNEL_COUNT) {
         thermo_count = MAX31856_CHANNEL_COUNT; /* defensive; zones_http.c already validates this */
-    }
-
-    MAX31856Reading readings[MAX31856_CHANNEL_COUNT];
-    size_t reading_count = 0;
-    if (sim_backend_enabled()) {
-        sim_backend_read_all(readings, MAX31856_CHANNEL_COUNT, &reading_count);
-    } else if (s_thermo_bus && s_thermo_bus->initialized) {
-        thermo_owner_command_read_all(readings, MAX31856_CHANNEL_COUNT, &reading_count);
     }
 
     kiln_io_state_t io_state;
@@ -509,28 +573,9 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
     for (uint8_t i = 0; i < thermo_count; i++) {
         zones[i].active = true;
 
-        // Find channel i's reading, if it answered this poll -- readings[]
-        // is not guaranteed to be dense/in-order once a channel is absent,
-        // same reasoning as dashboard_http.c's own loop.
-        const MAX31856Reading *r = NULL;
-        for (size_t j = 0; j < reading_count; j++) {
-            if (readings[j].channel == i) {
-                r = &readings[j];
-                break;
-            }
-        }
-        if (r && !r->spi_failed && !isnan(r->tc_temperature_c)) {
-            zones[i].actual_valid = true;
-            zones[i].actual_c = zones_config_apply_cal(i, r->tc_temperature_c);
-        } else {
-            zones[i].actual_valid = false;
-        }
-
         // heater_commanded: any relay this zone owns is currently on. NOT
         // io_read_ok (no io this boot / read failed) is treated as
-        // "commanded" too -- an unreadable relay state cannot be assumed
-        // off, same "no valid data -> refuse" rule the temperature check
-        // above follows.
+        // "commanded" too -- an unreadable relay state cannot be assumed off.
         if (!io_read_ok) {
             zones[i].heater_commanded = true;
             continue;
@@ -546,6 +591,33 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
     return ota_interlock_check(&snap, zones, thermo_count, reason_out, reason_cap);
 }
 
+ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
+                                                 size_t reason_cap)
+{
+    return check_interlocks_impl(ack_no_safety_processor, false, NULL, reason_out, reason_cap);
+}
+
+
+
+ota_interlock_result_t ota_http_check_reset_interlocks(bool ack_no_safety_processor, char *reason_out,
+                                                       size_t reason_cap)
+{
+    return check_interlocks_impl(ack_no_safety_processor, true, NULL, reason_out, reason_cap);
+}
+
+ota_interlock_result_t ota_http_check_update_interlocks(bool ack_no_safety_processor, char *reason_out,
+                                                        size_t reason_cap)
+{
+    return check_interlocks_impl(ack_no_safety_processor, false, NULL, reason_out, reason_cap);
+}
+
+ota_interlock_result_t ota_http_check_update_interlocks_claim_held(ota_http_context_t held_ctx,
+                                                                   bool ack_no_safety_processor,
+                                                                   char *reason_out, size_t reason_cap)
+{
+    return check_interlocks_impl(ack_no_safety_processor, false, &held_ctx, reason_out, reason_cap);
+}
+
 // True when ANY relay (all four, not just the ones a configured zone owns)
 // is commanded on, or when the relay state cannot be read -- an unreadable
 // relay is never assumed off, same "no valid data -> refuse" rule the
@@ -559,6 +631,50 @@ bool ota_http_any_relay_energized(void)
         return true;
     }
     return (io_state.relay_shadow & 0x0F) != 0;
+}
+
+// Owner 2026-12-26: hottest VALID raw reading among the thermocouples the Pico compares for S1 -- each active zone's
+// forwarded reading (the zone's own thermo mask, raw, no calibration, as safety_link_frames.c sends it) and its own
+// J7. A missing, faulted or stale reading is simply not counted; false when none counts. Registered with
+// safety_ceiling_sync_set_live_reading_source() so a max temperature saved below the live reading is refused.
+bool ota_http_live_hottest_for_ceiling(float *hot_c, char *text, size_t cap)
+{
+    MAX31856Reading readings[MAX31856_CHANNEL_COUNT];
+    size_t reading_count = 0;
+    if (sim_backend_enabled()) {
+        sim_backend_read_all(readings, MAX31856_CHANNEL_COUNT, &reading_count);
+    } else if (s_thermo_bus && s_thermo_bus->initialized) {
+        thermo_owner_command_read_all(readings, MAX31856_CHANNEL_COUNT, &reading_count);
+    }
+    bool any = false;
+    float hot = 0.0f;
+    /* The hottest of ALL working channels plus J7, whatever the current wiring says: the zone assignment being saved
+     * (a factory-reset board, an added or remapped zone) decides later which of them the Pico compares for S1. A
+     * channel with nothing connected, open, faulted, over-range or stale is not valid and not counted. */
+    for (uint8_t i = 0; i <= MAX31856_CHANNEL_COUNT; i++) {
+        const uint8_t mask = (i < MAX31856_CHANNEL_COUNT) ? (uint8_t)(1u << i) : (uint8_t)THERMO_MASK_SAFETY_TC; /* the last pass is the Pico's own J7 */
+        bool valid = false;
+        const float raw = thermo_zone_raw_with_j7(readings, reading_count, mask, &valid);
+        if (valid && isfinite(raw) && (!any || raw > hot)) {
+            hot = raw;
+            any = true;
+        }
+    }
+    if (!any) {
+        return false;
+    }
+    if (hot_c) {
+        *hot_c = hot;
+    }
+    if (text && cap > 0) {
+        /* The lowest value that saves is the reading plus the margin, rounded UP in the selected unit. */
+        const float lowest = ceilf(unit_pref_convert(hot + SAFETY_CEILING_LIVE_MARGIN_C, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE));
+        snprintf(text, cap,
+                 "The kiln is at %.0f %s now. Set the maximum temperature to %.0f %s or more, or save it after the kiln cools.",
+                 (double)unit_pref_convert(hot, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(unit_pref_get()),
+                 (double)lowest, unit_pref_suffix(unit_pref_get()));
+    }
+    return true;
 }
 
 // See ota_http.h's doc comment above this function. The mirror-image glue

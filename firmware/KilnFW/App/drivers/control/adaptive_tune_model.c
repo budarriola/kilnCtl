@@ -33,7 +33,7 @@
 
 // Returns true only on the happy path where zones_config_set_model()/
 // set_pid() actually ran -- i.e. Kp/Ki/Kd were just rewritten this run from
-// the SIMC recompute. adaptive_tune_run_end() uses this to decide whether
+// the gain rescale. adaptive_tune_run_end() uses this to decide whether
 // adaptive_tune_refine_ki_locked() may run this same run -- see that call site's own
 // comment (D5).
 //
@@ -73,6 +73,28 @@ bool adaptive_tune_plan_zone_locked(uint8_t zi, uint8_t profile_id, adaptive_tun
         adaptive_tune_set_refusal(z, "observations too clustered (duty spread %.3f < %.3f)", (double)(umax - umin),
                     (double)ADAPTIVE_TUNE_MIN_DUTY_SPREAD);
         return false;
+    }
+
+    // C3 (docs/AUTOTUNE_ALL_ZONES.md sec 5): dwell harvests happen at different temperatures, and a single
+    // effective K is temperature dependent, so rise/duty at 900 C and at 500 C are not the same gain. With a loss
+    // model each observation's rise is carried to the stored model's reference temperature (its fit temperature)
+    // by the shape ratio S(T_ref)/S(T_i), S(T) = (T - T_amb)/u_hold(T). The fit then measures the gain at T_ref,
+    // the same quantity model_k_dc holds, so the K_old/K_new gain rescale below stays like for like. Observations
+    // above t_hi follow the model's extrapolation (up to the zone's max_temp_c); without a loss model nothing changes.
+    {
+        uint8_t ls = ZONE_LOSS_SOURCE_NONE;
+        float la = 0.0f, lb = 0.0f, lta = 0.0f, ltl = 0.0f, lth = 0.0f, t_ref = 0.0f, t_ref_amb = 0.0f, s_ref = 0.0f;
+        if (zones_config_get_loss_model(zi, &ls, &la, &lb, &lta, &ltl, &lth) && ls != ZONE_LOSS_SOURCE_NONE &&
+            zones_config_get_model_fit_context(zi, &t_ref, &t_ref_amb) && zone_loss_fit_temp_ok(ls, lta, lth, t_ref) &&
+            zone_loss_k_at(ls, la, lb, lta, lth, t_ref, &s_ref)) {
+            const float t_cap = zone_loss_eval_cap(lth, zones_config_peek_slot_max_temp_c(zi));
+            for (uint32_t i = 0; i < z->ring_count; i++) {
+                float s_i = 0.0f;
+                if (zone_loss_k_at(ls, la, lb, lta, t_cap, lta + rise[i], &s_i)) {
+                    rise[i] *= s_ref / s_i;
+                }
+            }
+        }
     }
 
     float k_fit;
@@ -133,6 +155,16 @@ bool adaptive_tune_plan_zone_locked(uint8_t zi, uint8_t profile_id, adaptive_tun
         plan->baseline_k_dc = baseline_k_dc;
     }
 
+    // ELEMENT_AGING C6: freeze on weak elements. The live learned K_dc this far under the last full
+    // autotune's K_dc means the plant has aged, not that the learner should keep tracking it down.
+    // Reads the live k_dc against the stored baseline (a just-bootstrapped baseline equals k_dc, ratio 1).
+    if (k_dc / baseline_k_dc < ADAPTIVE_TUNE_K_RATIO_FREEZE) {
+        adaptive_tune_set_refusal(z, "learned K_dc %.4f is %.0f%% of its autotune baseline %.4f (< %.0f%%) -- learning frozen, re-autotune this zone",
+                    (double)k_dc, (double)(100.0f * k_dc / baseline_k_dc), (double)baseline_k_dc,
+                    (double)(ADAPTIVE_TUNE_K_RATIO_FREEZE * 100.0f));
+        return false;
+    }
+
     // THE fix: the plausibility ratio test is anchored to baseline_k_dc (a
     // FIXED reference, never moved by this function), not to the live k_dc
     // this function itself writes. This is what turns the +-5x guard from a
@@ -177,12 +209,19 @@ bool adaptive_tune_plan_zone_locked(uint8_t zi, uint8_t profile_id, adaptive_tun
         adaptive_tune_set_refusal(z, "blended gain %.4f is not positive", (double)k_blended);
         return false;
     }
-    // Absolute physical ceiling -- see ADAPTIVE_TUNE_K_DC_ABS_MAX's own
-    // comment. Independent of, and checked in addition to, the
-    // baseline-relative envelope just above: that envelope bounds DRIFT from
-    // this zone's own history, this bound catches a baseline itself that was
-    // bootstrapped from (or an autotune Accept that wrote) an implausible
-    // measurement in the first place.
+    // EA-13: the freeze also covers an update whose RESULT would fall under the freeze ratio.
+    if (k_blended / baseline_k_dc < ADAPTIVE_TUNE_K_RATIO_FREEZE) {
+        adaptive_tune_set_refusal(z, "update to K_dc %.4f would be %.0f%% of its autotune baseline %.4f (< %.0f%%) -- learning frozen, re-autotune this zone",
+                    (double)k_blended, (double)(100.0f * k_blended / baseline_k_dc), (double)baseline_k_dc,
+                    (double)(ADAPTIVE_TUNE_K_RATIO_FREEZE * 100.0f));
+        return false;
+    }
+    // Absolute garbage-filter ceiling (K is an extrapolated rise, not a reachable
+    // temperature) -- see ADAPTIVE_TUNE_K_DC_ABS_MAX's own comment. Independent of, and
+    // checked in addition to, the baseline-relative envelope just above: that
+    // envelope bounds DRIFT from this zone's own history, this bound catches a
+    // baseline itself that was bootstrapped from (or an autotune Accept that wrote)
+    // an implausible measurement in the first place.
     if (k_blended > ADAPTIVE_TUNE_K_DC_ABS_MAX) {
         adaptive_tune_set_refusal(z, "blended gain %.4f exceeds the absolute K_dc ceiling %.1f", (double)k_blended,
                     (double)ADAPTIVE_TUNE_K_DC_ABS_MAX);
@@ -202,38 +241,43 @@ bool adaptive_tune_plan_zone_locked(uint8_t zi, uint8_t profile_id, adaptive_tun
         return false;
     }
 
-    // Recompute PID gains through the SAME rule autotune's Accept path
-    // uses (pid_autotune.c's pid_autotune_tune_from_fopdt(), SIMC, default
-    // lambda) -- never a second, looser tuning formula. tau_s/dead_time_s
-    // are carried over UNCHANGED: dwell data cannot inform dynamics (see
-    // adaptive_tune.h's scope note), only the gain.
-    fopdt_model_t model = {
-        .k_gain_c_per_duty = k_blended,
-        .tau_s = tau_s,
-        .dead_time_s = dead_time_s,
-        .valid = true,
-        .settled = true,
-        .tau_consistent_with_gain = true,
-        .extrapolation_converged = true,
-    };
-    autotune_gains_t gains = pid_autotune_tune_from_fopdt(&model, AUTOTUNE_RULE_SIMC, 0.0f);
-    if (gains.refusal != AUTOTUNE_REFUSAL_OK) {
-        adaptive_tune_set_refusal(z, "SIMC refused the refined model: %s", gains.refusal_reason);
+    // C2: keep the accepted tuning rule. Kp goes as 1/K under every rule and Ti/Td are
+    // unchanged, so Kp, Ki = Kp/Ti and Kd = Kp*Td all scale by r = k_old / k_blended.
+    // tau_s/dead_time_s are carried over UNCHANGED (dwell data cannot inform dynamics).
+    // M5: the gains are read ONCE; the same values are the rescale input and the stale-prior snapshot
+    // handed to the setter, so an Accept landing after this read is caught by its STALE_PRIOR check
+    // instead of being rescaled from one read and compared against another.
+    float cur_kp = 0.0f, cur_ki = 0.0f, cur_kd = 0.0f;
+    if (!zones_config_get_pid(zi, &cur_kp, &cur_ki, &cur_kd)) {
+        adaptive_tune_set_refusal(z, "current PID gains unreadable; cannot rescale them");
+        return false;
+    }
+    if (!isfinite(cur_kp) || !(cur_kp > 0.0f) || !isfinite(cur_ki) || !isfinite(cur_kd)) {
+        adaptive_tune_set_refusal(z, "current Kp %.4f is not a positive finite gain; cannot rescale", (double)cur_kp);
+        return false;
+    }
+    const float rescale = k_dc / k_blended;
+    struct { float kp, ki, kd; } gains = {cur_kp * rescale, cur_ki * rescale, cur_kd * rescale};
+    if (!isfinite(gains.kp) || !(gains.kp > 0.0f) || !isfinite(gains.ki) || !isfinite(gains.kd)) {
+        adaptive_tune_set_refusal(z, "rescaled gains are not finite");
         return false;
     }
 
     // U1: snapshot exactly what is about to be overwritten -- the PRE-change
-    // Kp/Ki/Kd (fetched fresh; nothing above this point has read them yet),
+    // Kp/Ki/Kd (the single read made for the rescale above),
     // the prior K_dc/tau/dead_time already in hand as k_dc/tau_s/dead_time_s,
     // and the current ki_baseline state (still whatever it was before THIS
     // call's own re-latch below) -- see adaptive_tune_capture_revert_
     // locked()'s own comment for why this exact instant is the right one.
-    float prior_kp = 0.0f, prior_ki = 0.0f, prior_kd = 0.0f;
-    zones_config_get_pid(zi, &prior_kp, &prior_ki, &prior_kd); // best-effort -- an unreadable prior PID
-                                                                // just leaves the revert snapshot at 0s,
-                                                                // no worse than not having one
-    const bool have_prior = zones_config_get_pid(zi, &prior_kp, &prior_ki, &prior_kd);
+    const float prior_kp = cur_kp, prior_ki = cur_ki, prior_kd = cur_kd; // the read above (it succeeded)
+    const bool have_prior = true;
     adaptive_tune_capture_revert_locked(z, prior_kp, prior_ki, prior_kd, k_dc, tau_s, dead_time_s);
+    // C1: a revert restores the prior model, so it must restore the prior provenance with it.
+    uint8_t prior_source = ZONE_MODEL_SOURCE_ISOLATED;
+    if (!zones_config_get_model_source(zi, &prior_source)) {
+        prior_source = ZONE_MODEL_SOURCE_ISOLATED;
+    }
+    z->revert_model_source = prior_source;
     plan->have_prior = have_prior;
     plan->prior_kp = prior_kp;
     plan->prior_ki = prior_ki;
@@ -265,7 +309,7 @@ void adaptive_tune_apply_zone_plan(uint8_t zi, adaptive_tune_zone_plan_t *plan)
     const float expect[3] = {plan->prior_kp, plan->prior_ki, plan->prior_kd};
     zones_set_result_t r = zones_config_set_model_and_pid_checked(
         zi, plan->k_blended, plan->tau_s, plan->dead_time_s, plan->kp, plan->ki, plan->kd,
-        plan->have_prior ? expect : NULL);
+        plan->have_prior ? expect : NULL, ZONE_MODEL_SOURCE_EFFECTIVE /* C1: adaptive fits are effective gains */);
     switch (r) {
     case ZONES_SET_OK:
         plan->model_ok = plan->pid_ok = true;
@@ -366,7 +410,7 @@ bool adaptive_tune_commit_zone_locked(uint8_t zi, const adaptive_tune_zone_plan_
     z->last_applied_unix_s = (uint32_t)time(NULL);
 
     // Q4: re-latch the Ki-diagnosis baseline (adaptive_tune_ki.c) to the Ki
-    // this SIMC recompute just wrote -- see adaptive_tune_refine_ki_locked()'s own
+    // this k_old/k_new gain rescale just wrote -- see adaptive_tune_refine_ki_locked()'s own
     // comment on ki_baseline for the full "which layer is the more
     // authoritative reference" reasoning. This is the ONLY setter this
     // module writes gains.ki through, so this is the one place a fresh SIMC

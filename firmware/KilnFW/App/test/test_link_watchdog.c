@@ -23,6 +23,8 @@
 // ownership -- so what's proven is the actual ownership lookup the board
 // runs, per this repo's "idealized test input" and "binding a mirror to C"
 // standing cautions.
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int g_test_failures = 0;
@@ -31,6 +33,8 @@ int g_test_count = 0;
 #include "test_common.h"
 
 #include "link_watchdog_decide.h"
+#include "gpio_probe_gate.h"
+#include "uart_bridge_safety_writer.h"
 #include "relay_authority.h"
 
 // relay_authority.c also defines relay_authority_on_blocked(), which this
@@ -151,6 +155,26 @@ static void test_never_seen_counts_as_down(void)
                                             /*timeout_ticks=*/200);
 
     TEST_CHECK(!up, "ever_seen=false is down regardless of the tick math");
+}
+
+// Forced interleaving: a frame arrives right after the clock was read. The link is alive, so it must read up.
+static volatile uint32_t g_sample_stamp;
+static uint32_t g_sample_clock;
+static uint32_t sample_clock_then_frame_arrives(void)
+{
+    const uint32_t t = g_sample_clock;
+    g_sample_stamp = t + 1u; /* the receive path stamps one tick after the value returned here */
+    return t;
+}
+
+static void test_frame_between_clock_and_stamp_read_keeps_link_up(void)
+{
+    TEST_SECTION("link_watchdog_sample_link_up -- a frame landing right after the clock read does not drop the link");
+    g_sample_stamp = 1000u;
+    g_sample_clock = 1100u;
+    const bool up = link_watchdog_sample_link_up(&g_sample_stamp, true, sample_clock_then_frame_arrives, 200u);
+    TEST_CHECK(g_sample_stamp == 1101u, "the forced interleaving really happened");
+    TEST_CHECK(up, "stamp read before the clock: age 100 ticks < 200, link up (clock first would wrap to ~49 days)");
 }
 
 static void test_traffic_resets_the_timer(void)
@@ -332,6 +356,68 @@ static void test_heat_sweep_active_follows_the_sweep_claim(void)
     TEST_CHECK(!relay_authority_heat_sweep_active(), "released claim reads inactive");
 }
 
+// gpio_probe_gate.h: the raw GPIO probe is refused whenever anything may heat. Real relay_authority.c claims.
+static void test_gpio_probe_refused_whenever_anything_may_heat(void)
+{
+    TEST_SECTION("gpio_probe_refused -- allowed only with no run, no sweep and every relay off");
+    char reason[SYSTEM_MODE_GATE_REASON_MAX];
+    TEST_CHECK(!gpio_probe_refused(false, reason, sizeof(reason)), "idle, relays off: the probe is allowed");
+
+    reason[0] = '\0';
+    TEST_CHECK(gpio_probe_refused(true, reason, sizeof(reason)) && reason[0] != '\0',
+               "a relay on (or unreadable): refused with a reason");
+
+    TEST_CHECK(relay_authority_heat_zone_claim_begin(RELAY_HEAT_ZONE_CLAIM_PROFILE), "profile claim taken");
+    TEST_CHECK(gpio_probe_refused(false, NULL, 0), "a firing (profile claim): refused");
+    relay_authority_heat_zone_claim_end(RELAY_HEAT_ZONE_CLAIM_PROFILE);
+
+    TEST_CHECK(relay_authority_heat_zone_claim_begin(RELAY_HEAT_ZONE_CLAIM_AUTOTUNE), "autotune claim taken");
+    TEST_CHECK(gpio_probe_refused(false, NULL, 0), "an autotune: refused");
+    relay_authority_heat_zone_claim_end(RELAY_HEAT_ZONE_CLAIM_AUTOTUNE);
+
+    TEST_CHECK(relay_authority_heat_sweep_claim_begin() == RELAY_HEAT_SWEEP_CLAIM_OK, "sweep claim taken");
+    TEST_CHECK(gpio_probe_refused(false, NULL, 0), "a current sweep or guided CT calibration: refused");
+    relay_authority_heat_sweep_claim_end();
+
+    TEST_CHECK(!gpio_probe_refused(false, NULL, 0), "claims released: allowed again");
+}
+
+// uart_bridge_safety_writer.h: PC-link SET_CONFIG / SET_CT_CAL take the shared settings-writer claim.
+static void test_pc_link_safety_writes_take_the_writer_claim(void)
+{
+    TEST_SECTION("bridge_safety_write_refused -- a PC-link settings write is refused while another writer holds the claim");
+    TEST_CHECK(safety_cfg_writer_try_claim(SAFETY_CFG_WRITER_ASYNC_JOB), "a restore (async job) holds the claim");
+    TEST_CHECK(bridge_safety_write_refused(), "SET_CONFIG / SET_CT_CAL refused while a restore holds the claim");
+    TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_ASYNC_JOB, "the refused write did not take the claim");
+    TEST_CHECK(safety_cfg_writer_release(SAFETY_CFG_WRITER_ASYNC_JOB), "restore releases the claim");
+
+    TEST_CHECK(!bridge_safety_write_refused(), "no other writer: the write is allowed and holds the claim");
+    TEST_CHECK(safety_cfg_writer_owner() != SAFETY_CFG_WRITER_NONE, "while it sends, another writer is locked out");
+    TEST_CHECK(!safety_cfg_writer_try_claim(SAFETY_CFG_WRITER_SWEEP), "a sweep cannot start mid-write");
+    bridge_safety_write_end();
+    TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_NONE, "the write releases the claim when done");
+
+    // The two bridge cases really take it before they send (the task loop itself is not hostable).
+    char *path = test_resolve_from_here(__FILE__, "../drivers/bridge/uart_bridge_safety.c");
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    TEST_CHECK(f != NULL, "could not open uart_bridge_safety.c");
+    if (f) {
+        static char buf[96 * 1024];
+        size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[n] = '\0';
+        fclose(f);
+        const char *a = strstr(buf, "case SAFETY_CMD_SET_CONFIG:");
+        const char *b = a ? strstr(a, "err = safety_link_send_set_config(") : NULL;
+        const char *g = a ? strstr(a, "bridge_safety_write_refused()") : NULL;
+        TEST_CHECK(g != NULL && b != NULL && g < b, "SET_CONFIG takes the claim before it sends");
+        const char *c = strstr(buf, "case SAFETY_CMD_SET_CT_CAL:");
+        const char *d = c ? strstr(c, "err = safety_link_send_set_ct_cal(") : NULL;
+        const char *h = c ? strstr(c, "bridge_safety_write_refused()") : NULL;
+        TEST_CHECK(h != NULL && d != NULL && h < d, "SET_CT_CAL takes the claim before it sends");
+    }
+    free(path);
+}
+
 int main(void)
 {
     test_all_unowned_relays_are_in_the_mask();
@@ -343,6 +429,9 @@ int main(void)
     test_link_down_after_timeout();
     test_never_seen_counts_as_down();
     test_traffic_resets_the_timer();
+    test_gpio_probe_refused_whenever_anything_may_heat();
+    test_pc_link_safety_writes_take_the_writer_claim();
+    test_frame_between_clock_and_stamp_read_keeps_link_up();
     test_zone_claim_arbitrates_profile_vs_autotune_per_zone();
     test_kiln_nvs_fence_only_when_scope_erases_it();
     test_reset_refuses_writer_exempts_reset_job_task();

@@ -248,16 +248,6 @@ const builtin_profile_t *profiles_builtin_entry(uint8_t id)
     return &g_builtin_profiles[idx];
 }
 
-const char *profiles_builtin_firing_type_label(profile_firing_type_t type)
-{
-    switch (type) {
-    case PROFILE_FIRING_BISQUE: return "Bisque";
-    case PROFILE_FIRING_GLAZE:  return "Glaze";
-    case PROFILE_FIRING_OTHER:  return "Other";
-    default:                    return "?";
-    }
-}
-
 void profiles_builtin_cone_label(int8_t cone, char *buf, size_t buf_len)
 {
     if (!buf || buf_len == 0) {

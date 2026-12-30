@@ -63,9 +63,15 @@ NVS_KEY_LEN_CHECK(NVS_KEY_STATIC_GW);
 NVS_KEY_LEN_CHECK(NVS_KEY_STATIC_DNS);
 NVS_KEY_LEN_CHECK(NVS_KEY_STATIC_DNS2);
 
+/* AUDIT5FIX-R2: per saved network "failed since it last worked" plus the last network that worked. A separate blob,
+ * so the saved_nets record keeps its version and firmware from before this key still reads its settings after a
+ * downgrade (it never looks at this key). Written only when its content changes. */
+#define NVS_KEY_NET_HIST "net_hist"
+NVS_KEY_LEN_CHECK(NVS_KEY_NET_HIST);
+
 #define WIFI_PROV_NVS_ALL_KEYS_INIT                                                                       \
     { NVS_KEY_SSID, NVS_KEY_PASS, NVS_KEY_HAS_CREDS, NVS_KEY_SAVED_NETS, NVS_KEY_MODE, NVS_KEY_LOCAL_ONLY, \
       NVS_KEY_AP_SSID, NVS_KEY_HAS_AP_SSID, NVS_KEY_AP_PASS, NVS_KEY_HAS_AP_PASS, NVS_KEY_IP_MODE,         \
-      NVS_KEY_STATIC_IP, NVS_KEY_STATIC_NETMASK, NVS_KEY_STATIC_GW, NVS_KEY_STATIC_DNS, NVS_KEY_STATIC_DNS2 }
+      NVS_KEY_STATIC_IP, NVS_KEY_STATIC_NETMASK, NVS_KEY_STATIC_GW, NVS_KEY_STATIC_DNS, NVS_KEY_STATIC_DNS2, NVS_KEY_NET_HIST }
 
 #endif // WIFI_PROV_NVS_KEYS_H

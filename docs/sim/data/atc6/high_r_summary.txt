@@ -1,0 +1,19 @@
+ATC6 CHECKPOINT converged 0 u_plan 0.777 0.300 0.851 u_cp 0.777 0.300 0.851 run_est 53706 s cap 57600 plan.stop 0 worst_zone 2 t_cp 918.8 t_test_before 1222.2
+ATC6 CHECKPOINT_DECIDED cp_stop 0 flags 0x6 t_test 1222.2 t_plan 0.0
+ATC6 CLIMB_GONE zone 2 reading 931.1 t_test 1222.2
+ATC6 DWELL_FINISH soaked 0 dwell_n 1440 t_test 931.1 why dwell ended at the 4 h maximum without settling: flagged not soaked
+ATC6   zone 0 dz_ok 1 dz_soaked 1 dz_conv 0 u_inf 0.8084
+ATC6   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.2095
+ATC6   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.9229
+  u_cp = 0.777 0.300 0.851 at 30142 s
+  owner: ticks=52282 (14.5 h) state=5 flags=0x10346 cp_tick=30141 peak=939 tau_climb=42929 s est_cp=27857 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/26549/30142/31339/38179/0/52282 reason="dwell ended at the 4 h maximum without settling: flagged not soaked"
+autotune: state 5 (DONE) flags 0x10346, ended at 52282 s (14.52 h), T_test 931 C, dwell 14400 s, peak 939 C, reason "dwell ended at the 4 h maximum without settling: flagged not soaked"
+  phases: RAMP@1s HOLD@26551s CLIMB@30144s SETTLE@31341s DWELL@38181s; checkpoint tick 30141, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 3600 s remaining
+  result zone 0 (bottom): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 189) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 178) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

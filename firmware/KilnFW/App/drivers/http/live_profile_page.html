@@ -98,6 +98,7 @@
   <div class="decide-row">
     <button id="discardBtn" type="button">Discard working copy</button>
   </div>
+  <p id="endPromptLine" class="empty" style="display:none;"></p>
   <div id="decideMsg"></div>
 </div>
 
@@ -111,6 +112,8 @@
 <div id="editorCard" class="card" style="display:none;">
   <h2>Working copy: <span id="workingName"></span></h2>
   <div id="segments"></div>
+  <div id="trimsRow" class="empty" style="display:none;"><span id="trimsText"></span>
+    <button id="clearTrimsBtn" type="button" class="small">Clear trims</button></div>
   <button id="saveBtn" type="button">Save changes</button>
   <button id="reloadBtn" type="button" class="small">Reload from board</button>
   <div id="saveMsg"></div>
@@ -165,6 +168,44 @@ function escapeHtml(s) {
 // copy yet) makes every row 'future' -- there is no running index to freeze
 // against.
 // ---------------------------------------------------------------------------
+// A bound temperature input's value in C for the POST ('' when empty/invalid,
+// as the raw .value was); untouched boxes return the stored C exactly.
+// WP10: the per-zone peak trims (profile v5 zone_trim_c, deg C deltas) as read-only text in the selected unit; '' when there are none.
+// One decimal while |delta| < 1 in that unit, never "+0". Same text on the live-edit page and the profile editor.
+// WP10b: names (optional) are the zone names by index; a zone is printed by its name ("Top +6 C"), "Zone N" when the name is not known, never a bare 0-based index.
+function trimsText(p, names) {
+  var t = p && Array.isArray(p.zone_trim_c) ? p.zone_trim_c : [];
+  var parts = [];
+  for (var i = 0; i < t.length && i < 3; i++) {
+    var v = Number(t[i]);
+    if (!isFinite(v) || Math.abs(v) < 0.05) continue;
+    var shown = window.kcUnit.toDisplay(v, 'delta');
+    var s = window.kcUnit.fmt(v, (shown !== null && Math.abs(shown) < 1) ? 1 : 0, 'delta');
+    var zn = names && names[i] ? String(names[i]) : 'Zone ' + (i + 1);
+    parts.push(zn + ' ' + (v > 0 && s.charAt(0) !== '-' ? '+' : '') + s);
+  }
+  if (!parts.length) return '';
+  var seg = p && typeof p.trim_seg === 'number' && p.trim_seg >= 0 && p.trim_seg < 255 ? ' at the peak (segment ' + (p.trim_seg + 1) + ')' : '';
+  return parts.join(', ') + seg;
+}
+
+// The end-of-firing line: what the cone checks changed in this firing, from the witness net hold change (min) and the working copy's trims.
+// '' when nothing was corrected. net_min comes from /api/profile_exec witness; anything that is not a finite number counts as 0.
+function endPromptLine(netMin, p) {
+  var parts = [];
+  var n = Number(netMin);
+  if (isFinite(n) && n !== 0) parts.push('peak hold ' + (n > 0 ? '+' : '-') + window.kcDurMin(Math.abs(Math.round(n))));
+  var t = p && Array.isArray(p.zone_trim_c) ? p.zone_trim_c : [];
+  var tt = trimsText({ zone_trim_c: t }, typeof zoneNamesCache !== 'undefined' ? zoneNamesCache : null);
+  if (tt) parts.push(tt.replace(/, /g, ', '));
+  return parts.length ? 'Includes cone corrections: ' + parts.join(', ') : '';
+}
+
+function cInputVal(el, kind) {
+  var v = window.kcUnit.readInput(el, kind);
+  return isNaN(v) ? '' : Math.round(v * 1000) / 1000;
+}
+
 function segmentEditableState(index, editableFromSegment) {
   if (typeof editableFromSegment !== 'number' || editableFromSegment < 0) return 'future';
   if (index < editableFromSegment) return 'frozen';
@@ -174,10 +215,13 @@ function segmentEditableState(index, editableFromSegment) {
 
 function segFieldsHtml(seg, editable) {
   var dis = editable ? '' : ' disabled';
-  return '<div><label>Target &deg;C</label><input type="number" step="1" class="s-target" value="' +
-    (Number(seg.target_c) || 0) + '"' + dis + '></div>' +
-    '<div><label>Ramp &deg;C/hr (0=none)</label><input type="number" step="1" class="s-ramp" value="' +
-    (Number(seg.ramp_c_per_hr) || 0) + '"' + dis + '></div>' +
+  // Selected C/F unit (owner decision 2026-12-05): Target is an 'abs' input,
+  // Ramp a 'rate' input; the POST reads them back in C via readInput().
+  // .kc-ul labels are rewritten on kcunitchange (bottom of the script).
+  return '<div><label>Target <span class="kc-ul" data-ukind="abs">' + window.kcUnit.label() + '</span></label><input type="number" step="1" class="s-target"' +
+    window.kcUnit.inputAttrs(Number(seg.target_c) || 0, 'abs') + dis + '></div>' +
+    '<div><label>Ramp <span class="kc-ul" data-ukind="rate">' + window.kcUnit.label() + '/hr</span> (0=none)</label><input type="number" step="1" class="s-ramp"' +
+    window.kcUnit.inputAttrs(Number(seg.ramp_c_per_hr) || 0, 'rate') + dis + '></div>' +
     '<div><label>Dwell min</label><input type="number" step="1" class="s-dwell" value="' +
     (Number(seg.dwell_min) || 0) + '"' + dis + '></div>';
 }
@@ -247,8 +291,8 @@ function collectSegmentParams(originalSegments) {
     var targetEl = row.querySelector('.s-target');
     var rampEl = row.querySelector('.s-ramp');
     var dwellEl = row.querySelector('.s-dwell');
-    params.push('seg' + i + '_target=' + (targetEl ? targetEl.value : (orig.target_c || 0)));
-    params.push('seg' + i + '_ramp=' + (rampEl ? rampEl.value : (orig.ramp_c_per_hr || 0)));
+    params.push('seg' + i + '_target=' + (targetEl ? cInputVal(targetEl, 'abs') : (orig.target_c || 0)));
+    params.push('seg' + i + '_ramp=' + (rampEl ? cInputVal(rampEl, 'rate') : (orig.ramp_c_per_hr || 0)));
     params.push('seg' + i + '_dwell=' + (dwellEl ? dwellEl.value : (orig.dwell_min || 0)));
   });
   return params;
@@ -271,6 +315,11 @@ function readJsonResult(r) {
 // working copy is (re)loaded, saved, or decided.
 var dirty = false;
 var editSeq = 0; // bumped by every real edit; a save only clears edits made before it was sent
+window.addEventListener('kcunitchange', function () {
+  document.querySelectorAll('.kc-ul').forEach(function (el) {
+    el.textContent = window.kcUnit.label() + (el.getAttribute('data-ukind') === 'rate' ? '/hr' : '');
+  });
+});
 document.getElementById('segments').addEventListener('input', function () { dirty = true; editSeq++; });
 window.addEventListener('beforeunload', function (e) {
   if (!dirty) return undefined;
@@ -280,6 +329,26 @@ window.addEventListener('beforeunload', function (e) {
 });
 
 var currentWorking = null; // last-fetched /api/profile?id=working_id response
+
+var endPromptAsked = false; // the end-prompt line is fetched once per pending decision
+var zoneNamesCache = null; // WP10b: /api/zones names by zone index, loaded once for the trims text
+function loadZoneNamesOnce() {
+  if (zoneNamesCache !== null) return;
+  zoneNamesCache = [];
+  fetch('/api/zones').then(function (r) { return r.json(); }).then(function (d) {
+    zoneNamesCache = ((d && d.zones) || []).map(function (z) { return z && z.name ? String(z.name) : ''; });
+    if (currentWorking) renderTrims(currentWorking);
+  }).catch(function () { zoneNamesCache = null; });
+}
+
+function renderTrims(p) {
+  var txt = trimsText(p, typeof zoneNamesCache !== 'undefined' ? zoneNamesCache : null);
+  document.getElementById('trimsRow').style.display = txt ? '' : 'none';
+  document.getElementById('trimsText').textContent = txt ? 'Cone-check trims (read only): ' + txt + '. ' : '';
+  // Clearing is an admin write: no button for anyone else (the board refuses it anyway).
+  document.getElementById('clearTrimsBtn').style.display = window.kcSessionRole === 'admin' ? '' : 'none';
+}
+window.addEventListener('kc-admin-role', function () { if (currentWorking) renderTrims(currentWorking); });
 
 function loadWorkingCopy(workingId, editableFromSegment, gen) {
   // Review fix (landing pass): the working copy is NOT in the ordinary
@@ -304,6 +373,7 @@ function loadWorkingCopy(workingId, editableFromSegment, gen) {
     document.getElementById('saveBtn').dataset.name = p.name;
     document.getElementById('saveBtn').dataset.id = workingId;
     renderSegments(p.segments, editableFromSegment);
+    renderTrims(p);
     dirty = false;
     document.getElementById('saveMsg').textContent = '';
     document.getElementById('editorCard').style.display = '';
@@ -354,8 +424,10 @@ function showRefusal(text) {
 // working_id actually changes, so an operator mid-edit is never clobbered
 // by the 2s poll (plan: "poll /api/profile/live every 2 s").
 function refreshLive() {
+  loadZoneNamesOnce();
   return fetch('/api/profile/live').then(function (r) { return r.json(); }).then(function (live) {
     setStatusText(live);
+    if (currentWorking) renderTrims(currentWorking); // the session role may have arrived since the working copy loaded
     // last_refusal is an object {generation,result,message} or null -- show
     // its message, never the object itself.
     showRefusal(live.last_refusal ? live.last_refusal.message : null);
@@ -368,6 +440,21 @@ function refreshLive() {
 
     if (live.pending_decision) {
       decisionCard.style.display = '';
+      // WP10: say what the cone checks changed (best effort: the line just stays hidden when the status read fails).
+      // Once per pending decision (not on every poll); the working copy is read along with it so the line never depends on the editor having loaded.
+      if (!endPromptAsked) {
+        endPromptAsked = true;
+        Promise.all([
+          fetch('/api/profile_exec').then(function (r) { return r.json(); }),
+          fetch('/api/profile/live?content=1').then(function (r) { return r.json(); }),
+        ]).then(function (res) {
+          var ex = res[0], work = res[1] || currentWorking;
+          var line = endPromptLine(ex && ex.witness ? ex.witness.net_min : 0, work);
+          var el = document.getElementById('endPromptLine');
+          el.textContent = line;
+          el.style.display = line ? '' : 'none';
+        }).catch(function () { endPromptAsked = false; /* no line; try again at the next poll */ });
+      }
       // Section 6: the browser hiding the button is cosmetic, the server
       // enforces the real refusal -- but there is no reason to show a
       // control that can only ever come back 403.
@@ -375,6 +462,7 @@ function refreshLive() {
       overwriteConfirm.parentElement.style.display = live.origin_is_builtin ? 'none' : '';
     } else {
       decisionCard.style.display = 'none';
+      endPromptAsked = false;
     }
 
     var hasWorking = live.working_id !== null && live.working_id !== undefined && live.working_id >= 0;
@@ -428,7 +516,17 @@ document.getElementById('forkBtn').addEventListener('click', function () {
     });
 });
 
-document.getElementById('saveBtn').addEventListener('click', function () {
+document.getElementById('saveBtn').addEventListener('click', function () { saveWorking([]); });
+
+document.getElementById('clearTrimsBtn').addEventListener('click', function () {
+  var msg = document.getElementById('saveMsg');
+  if (dirty) { msg.innerHTML = '<span class="err">Save or reload your edits first, then clear the trims.</span>'; return; }
+  kcConfirm('Clear the cone-check trims? Every zone runs the schedule target again.').then(function (ok) {
+    if (ok) saveWorking(['clear_trims=1']);
+  });
+});
+
+function saveWorking(extra) {
   var msg = document.getElementById('saveMsg');
   var btn = document.getElementById('saveBtn');
   if (lastGen === null || lastGen === undefined) {
@@ -440,6 +538,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
   var params = ['id=' + btn.dataset.id, 'name=' + encodeURIComponent(btn.dataset.name || ''),
     'zone_mask=' + (btn.dataset.zoneMask || '0')];
   params = params.concat(collectSegmentParams(currentWorking ? currentWorking.segments : []));
+  params = params.concat(extra || []);
   var savedSeq = editSeq;
   msg.textContent = 'Saving...';
   fetch('/api/profile/live' + genQuery(), {
@@ -458,6 +557,9 @@ document.getElementById('saveBtn').addEventListener('click', function () {
       // new generation (L1/L2: no reload means no misleading banner and no
       // re-render that could overwrite edits typed during the save).
       if (res.data.generation !== undefined) lastGen = res.data.generation; else lastGen = null;
+      if (currentWorking && ((extra || []).indexOf('clear_trims=1') !== -1 || res.data.trims_cleared === true)) {
+        currentWorking.zone_trim_c = [0, 0, 0]; currentWorking.trim_seg = 255; renderTrims(currentWorking);
+      }
       if (editSeq === savedSeq) {
         dirty = false;
         msg.textContent = 'Saved.';
@@ -469,7 +571,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
       if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(authErr)) { msg.textContent = 'Sign-in cancelled'; return; }
       msg.innerHTML = '<span class="err">Save failed -- could not reach the board.</span>';
     });
-});
+}
 
 document.getElementById('reloadBtn').addEventListener('click', function () {
   dirty = false; // explicit reload = discard edits
@@ -532,8 +634,10 @@ document.getElementById('discardBtn').addEventListener('click', function () {
   });
 });
 
-refreshLive();
-pollTimer = setInterval(refreshLive, 2000);
+/* Deferred: app.js is <script defer>, so window.kc* helpers do not exist while this inline script runs. */
+function bootPage() { refreshLive(); pollTimer = setInterval(refreshLive, 2000); }
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPage);
+else bootPage();
 </script>
 </body>
 </html>

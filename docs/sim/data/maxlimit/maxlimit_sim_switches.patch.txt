@@ -1,0 +1,32 @@
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 227f3c991..cfceef1a0 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -388,8 +388,10 @@ static bool rx_ls_step(double t, bool injected, double inj_t)
+ }
+ 
+ /* one Pico tick from this second's plant and executor state; returns true on a Pico trip (reason in s_pico_st.reason) */
++static float s_maxrd[3] = {-1e9f, -1e9f, -1e9f}; /* maxlimit study: highest raw reading the Pico saw per zone */
+ static bool rx_pico_tick(double t, const float *meas, const float *duty, int nz)
+ {
++    for (int mz = 0; mz < nz && mz < 3; mz++) if (isfinite(meas[mz]) && meas[mz] > s_maxrd[mz]) s_maxrd[mz] = meas[mz];
+     safety_guard_input_t pi;
+     memset(&pi, 0, sizeof(pi));
+     const int j7 = nz >= 2 ? 1 : 0;
+@@ -692,7 +694,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+     s_exec.safety = (SafetyLinkClass *)&g_stub_safety_link_dummy;
+     s_exec.thermo_bus = getenv("RX_NODRDY") ? &g_stub_nodrdy_bus : &g_stub_drdy_bus;
+     /* the kiln's own limit: as the hand mirror, a plan at or above 1295 C is run with the zone ceiling above its peak */
+-    rx_configure_zones(nz, peak >= 1295.0f ? peak + 30.0f : (getenv("RX_KILN_MAX") ? (float)atof(getenv("RX_KILN_MAX")) : 1300.0f)); /* RX_KILN_MAX (kilnmodel round 6a, default unset = 1300): the owner device max_temp_c 1355 */
++    rx_configure_zones(nz, (peak >= 1295.0f && !getenv("RX_KILN_MAX_FORCE")) ? peak + 30.0f : (getenv("RX_KILN_MAX") ? (float)atof(getenv("RX_KILN_MAX")) : 1300.0f)); /* RX_KILN_MAX (kilnmodel round 6a, default unset = 1300): the owner device max_temp_c 1355 */
+     if (getenv("RX_NORAMP") == NULL && !ramp_assist_cfg_enabled()) { printf("RAMP ASSIST OFF without RX_NORAMP: the harness binary is broken, refused\n"); return false; } /* CONE04-UNDER: a binary with the ramp assist off silently gave under-fire rows (an unclosed comment swallowed its enable line) */
+     if (getenv("RX_TRUTH_COUPLING")) { /* COUPLING-G4 (study switch, default off): the plant's own coupling, printed and the firing goes on. c_ij = (reading_i - amb) / (reading_j - amb) with only zone j heated (steady state) so that zone j reads the level: the fraction of zone j's own rise zone i gets, the unit of RX_COUPLING. */
+         static const float lv[3] = {400.0f, 900.0f, 1200.0f};
+@@ -1254,6 +1256,7 @@ static void rx_report(const rx_row_t *row, const rx_out_t *o)
+     for (int z = 0; z < 3; z++) printf("HWSTAT zone %d ons %.0f on_s %.0f mean_pulse_s %.1f max_pulse_s %.0f cmd_duty_s %.0f delivered_s %.0f ripple_rms_S %.3f max_S %.2f ripple_rms_E %.3f max_E %.2f run_s %.0f hold_rms_S %.3f hold_max_S %.2f hold_rms_E %.3f hold_n %.0f\n", z, s_hw[z].n_on, s_hw[z].on_s, s_hw[z].n_on > 0 ? s_hw[z].on_s / s_hw[z].n_on : 0.0, s_hw[z].pulse_max, s_hw[z].cmd_s, s_hw[z].del_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_s / s_hw[z].n_v) : 0.0, s_hw[z].dmax_s, s_hw[z].n_v > 0 ? sqrt(s_hw[z].v_e / s_hw[z].n_v) : 0.0, s_hw[z].dmax_e, s_hw[z].runs_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_s / s_hw[z].nh) : 0.0, s_hw[z].dmh_s, s_hw[z].nh > 0 ? sqrt(s_hw[z].vh_e / s_hw[z].nh) : 0.0, s_hw[z].nh);
+     printf("G1PROBE %s starts %d\n", row->name, g1_probe_starts);
+     printf("FSTOLD %s run %d quiet %d told %d zones %u shortfall %.1f\n", row->name, (int)s_exec.finish_short_run, (int)s_exec.finish_short_quiet, (int)(s_exec.finish_short_run && !s_exec.finish_short_quiet), (unsigned)s_exec.finish_short_zones, (double)s_exec.target_shortfall_c); /* WEB-FIELDS round 3: what the user is told */
++    printf("MAXRD %.1f %.1f %.1f\n", (double)s_maxrd[0], (double)s_maxrd[1], (double)s_maxrd[2]);
+     printf("RESULT %s hours %.3f cone_bot_mid_top %+.2f %+.2f %+.2f peakS %.0f %.0f %.0f trips %d\n", row->name, o->t_hold_end_s / 3600.0, o->off_end[0], o->off_end[1], o->off_end[2], (double)o->peak_s[0], (double)o->peak_s[1], (double)o->peak_s[2], s_ntrip);
+     if (s_fh_c > 0.0f) printf("FH hold %.0f max_over %.1f over5_s %.0f over10_s %.0f over20_s %.0f\n", (double)s_fh_c, (double)s_fh_max, s_fh_over5_s, s_fh_over10_s, s_fh_over20_s);
+     printf("G4FOLLOW_COUNTS calls %d hits %d\n", g4follow_calls, g4follow_hits); /* INTBAND: the call-site counters, to choose self-check rows by what they reach */

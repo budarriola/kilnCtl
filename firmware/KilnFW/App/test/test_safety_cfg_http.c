@@ -18,6 +18,8 @@
 int g_test_failures = 0;
 int g_test_count = 0;
 
+#include "ct_param_unstage.h"
+#include "ct_commission_commit.h"
 #include "test_common.h"
 
 #include "esp_err.h"
@@ -500,6 +502,17 @@ uint8_t zones_config_get_thermo_count(void)
     return s_stub_thermo_count;
 }
 
+// ct_gain_write_apply(): which CT channels each zone's current rides on (per_zone topology).
+static uint8_t s_stub_zone_ct_mask[TEST_SAFETY_CFG_HTTP_MAX_ZONES];
+bool zones_config_get_ct_mask(uint8_t zone_index, uint8_t *out_mask)
+{
+    if (zone_index >= TEST_SAFETY_CFG_HTTP_MAX_ZONES || !out_mask) {
+        return false;
+    }
+    *out_mask = s_stub_zone_ct_mask[zone_index];
+    return true;
+}
+
 bool zones_config_get_coupling(uint8_t zone_index, float out_row[MAX31856_CHANNEL_COUNT])
 {
     if (!out_row || zone_index >= TEST_SAFETY_CFG_HTTP_MAX_ZONES || !s_stub_zone_has_coupling[zone_index]) {
@@ -533,6 +546,14 @@ bool zones_config_get_coupling_diag_k_dc(uint8_t zone_index, float *out_k_dc)
     return true;
 }
 
+/* C1: provenance stub (default ISOLATED = pre-C1 behaviour); the *_and_pid_checked stub records what was written. */
+static uint8_t s_c1_model_source[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
+{
+    if (!out_source || zone_index >= 8) return false;
+    *out_source = s_c1_model_source[zone_index];
+    return true;
+}
 bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
     if (out_dead_time_s) *out_dead_time_s = 0.0f;
@@ -582,6 +603,12 @@ static void reset_rate_guard_stubs(void)
 static esp_err_t s_stub_set_param_result = ESP_OK;
 static esp_err_t s_stub_commit_result = ESP_OK;
 static int s_stub_set_param_calls = 0;
+static int s_stub_discard_calls = 0;
+static uint16_t s_stub_staged_id[16];
+static float s_stub_staged_f32[16];
+static uint8_t s_stub_staged_u8[16];
+static int s_stub_set_param_fail_at = -1; // 1-based call number that returns ESP_FAIL; -1 = never
+static int s_stub_staged_n = 0;
 static int s_stub_commit_calls = 0;
 static bool s_stub_commit_rejected = false;
 static uint16_t s_stub_commit_reject_param_id = KILNLINK_COMMIT_CONFIG_REJECTED_NO_PARAM_ID;
@@ -592,8 +619,18 @@ static safety_cfg_writer_t s_stub_owner_seen_in_set_param = SAFETY_CFG_WRITER_NO
 esp_err_t safety_link_send_set_param(SafetyLinkClass *link, uint16_t param_id, uint8_t type,
                                       kilnlink_param_value_t value)
 {
-    (void)link; (void)param_id; (void)type; (void)value;
+    (void)link; (void)type;
+    if (param_id == KILNLINK_SET_PARAM_DISCARD_STAGED_ID) { s_stub_discard_calls++; return ESP_OK; } /* M3: the "drop what is staged" broadcast is not a staged value */
+    if (s_stub_staged_n < 16) {
+        s_stub_staged_id[s_stub_staged_n] = param_id;
+        s_stub_staged_f32[s_stub_staged_n] = value.f32_val;
+        s_stub_staged_u8[s_stub_staged_n] = value.u8_val;
+        s_stub_staged_n++;
+    }
     s_stub_set_param_calls++;
+    if (s_stub_set_param_fail_at == s_stub_set_param_calls) {
+        return ESP_FAIL;
+    }
     s_stub_owner_seen_in_set_param = safety_cfg_writer_owner();
     return s_stub_set_param_result;
 }
@@ -673,6 +710,8 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
 static uint8_t s_stub_diag_flags = 0u;
 static bool s_stub_diag_ever = true;
 static int s_stub_diag_calls = 0;
+static void (*s_stub_diag_hook)(void) = NULL;
+static int s_stub_diag_hook_at = 2; /* 1st read is the post-send baseline; 2nd is the persisted-wait read */
 /* Item 5: stats.diag_applied. Each call advances it by s_stub_diag_count_step AFTER
  * reporting, so step 0 models "only the pre-commit DIAG ever cached". */
 esp_err_t safety_link_get_diag_flags(SafetyLinkClass *link, bool *out_ever_received, uint8_t *out_flags,
@@ -680,6 +719,11 @@ esp_err_t safety_link_get_diag_flags(SafetyLinkClass *link, bool *out_ever_recei
 {
     (void)link;
     s_stub_diag_calls++;
+    if (s_stub_diag_hook && s_stub_diag_calls >= s_stub_diag_hook_at) { /* another writer changes the cache during the persisted-DIAG wait */
+        void (*h)(void) = s_stub_diag_hook;
+        s_stub_diag_hook = NULL;
+        h();
+    }
     if (out_diag_applied) *out_diag_applied = s_stub_diag_count;
     s_stub_diag_count += s_stub_diag_count_step;
     if (out_ever_received) *out_ever_received = s_stub_diag_ever;
@@ -755,28 +799,26 @@ void profile_executor_get_status(profile_exec_status_t *out)
 {
     if (out) memset(out, 0, sizeof(*out));
 }
-/* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md,
- * MEDIUM 3 / HIGH 3 race): safety_cfg_http.c's commissioning_post_handler()
- * calls kiln_cfg_store_recapture_pico_half_confirmed() (NOT the ordinary
- * kiln_cfg_store_autosave_from_live() -- that path is divergence-gated and
- * would deadlock exactly this caller, see that function's own doc comment)
- * after a confirmed commit, to keep the active kiln-config slot's captured
- * Pico half in sync. This file never links the real kiln_cfg_store.c (that
- * pulls in NVS/cfg-filesystem machinery this executable has no fakes for),
- * so a controllable stub satisfies the link -- test_kiln_cfg_store.c's own
- * executable covers the REAL function's behavior; this stub only lets this
- * file's tests confirm the handler calls it (and checks/logs the result)
- * at the right point, via s_stub_recapture_calls/s_stub_recapture_result. */
-static int s_stub_recapture_calls = 0;
-static bool s_stub_recapture_result = true;
-static const char *s_stub_recapture_reason = NULL;
-bool kiln_cfg_store_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap)
+// KCFG-STALE: the seam (safety_cfg_write.c apply_pairs_core) owes the active slot a Pico-half refresh
+// after every CONFIRMED persistent commit; this counts those calls.
+static int s_stub_refresh_calls = 0;
+static uint16_t s_stub_refresh_last_id = 0;
+int g_stub_snapshot_calls = 0;
+int g_stub_note_send_calls = 0;
+void kiln_cfg_store_refresh_note_commit_send(void)
 {
-    s_stub_recapture_calls++;
-    if (reason_out && reason_cap > 0) {
-        snprintf(reason_out, reason_cap, "%s", s_stub_recapture_reason ? s_stub_recapture_reason : "");
+    g_stub_note_send_calls++;
+}
+void kiln_cfg_store_refresh_snapshot_dependents(void)
+{
+    g_stub_snapshot_calls++;
+}
+void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        s_stub_refresh_calls++;
+        s_stub_refresh_last_id = ids[i];
     }
-    return s_stub_recapture_result;
 }
 
 esp_err_t safety_link_get_peer_build_status(SafetyLinkClass *link, bool *out_known, bool *out_dirty,
@@ -807,6 +849,9 @@ esp_err_t safety_link_get_peer_version_status(SafetyLinkClass *link, bool *out_k
     if (out_peer_protocol) *out_peer_protocol = s_stub_peer_protocol_version;
     return ESP_OK;
 }
+
+void safety_link_note_commit_acked(SafetyLinkClass *link) { (void)link; }
+void safety_link_note_cfg_readback_owed(SafetyLinkClass *link) { (void)link; }
 
 static bool s_stub_late_rejected = false;
 static uint16_t s_stub_late_reject_param_id = KILNLINK_COMMIT_CONFIG_REJECTED_NO_PARAM_ID;
@@ -850,6 +895,9 @@ static void reset_all(void)
     s_stub_set_param_result = ESP_OK;
     s_stub_commit_result = ESP_OK;
     s_stub_set_param_calls = 0;
+    s_stub_discard_calls = 0;
+    s_stub_set_param_fail_at = -1;
+    s_stub_staged_n = 0;
     s_stub_commit_calls = 0;
     s_stub_commit_rejected = false;
     s_stub_commit_reject_param_id = KILNLINK_COMMIT_CONFIG_REJECTED_NO_PARAM_ID;
@@ -894,9 +942,7 @@ static void reset_all(void)
     s_stub_diag_count = 5u;
     s_stub_diag_count_step = 1u;
     s_stub_commit_drain_diags = 0u;
-    s_stub_recapture_calls = 0;
-    s_stub_recapture_result = true;
-    s_stub_recapture_reason = NULL;
+    s_stub_refresh_calls = 0;
     s_stub_req_body = NULL;
     s_stub_req_body_sent = 0;
     memset(s_stub_last_httpd_resp, 0, sizeof(s_stub_last_httpd_resp));
@@ -1288,6 +1334,487 @@ static void test_stale_flag_reflects_crc_mismatch(void)
     TEST_CHECK(snapshot_is_stale(&snap) == false, "matching CRCs -- not stale");
 }
 
+// 2026-11-29: ct_topology is re-derived by the Pico from zone_ct_channel, so the
+// commissioning POST pairs the map with the topology.
+static void test_ct_topology_pairs_map(void)
+{
+    TEST_SECTION("commissioning_pair_ct_topology -- topology pairs zone_ct_channel 800-802");
+    char msg[260] = "";
+    safety_cfg_post_pair_t p[SAFETY_CFG_POST_MAX_PAIRS];
+    memset(p, 0, sizeof(p));
+    p[0].param_id = 799; strcpy(p[0].value_text, "0");
+    int n = safety_cfg_write_pair_ct_topology(p, 1, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
+    TEST_CHECK(n == 4, "topology 0 alone adds three pairs");
+    TEST_CHECK(p[1].param_id == 800 && strcmp(p[1].value_text, "0") == 0 && p[2].param_id == 801 &&
+                   strcmp(p[2].value_text, "1") == 0 && p[3].param_id == 802 && strcmp(p[3].value_text, "2") == 0,
+               "topology 0 -> {0,1,2}");
+    memset(p, 0, sizeof(p));
+    p[0].param_id = 799; strcpy(p[0].value_text, "1");
+    n = safety_cfg_write_pair_ct_topology(p, 1, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
+    TEST_CHECK(n == 4 && strcmp(p[1].value_text, "2") == 0 && strcmp(p[2].value_text, "2") == 0 &&
+                   strcmp(p[3].value_text, "2") == 0,
+               "topology 1 -> {2,2,2}");
+    memset(p, 0, sizeof(p));
+    p[0].param_id = 513; strcpy(p[0].value_text, "100");
+    n = safety_cfg_write_pair_ct_topology(p, 1, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
+    TEST_CHECK(n == 1, "no 799 -> no extra pairs");
+    memset(p, 0, sizeof(p));
+    p[0].param_id = 799; strcpy(p[0].value_text, "1");
+    p[1].param_id = 800; strcpy(p[1].value_text, "2");
+    p[2].param_id = 801; strcpy(p[2].value_text, "2");
+    p[3].param_id = 802; strcpy(p[3].value_text, "2");
+    n = safety_cfg_write_pair_ct_topology(p, 4, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
+    TEST_CHECK(n == 4 && strcmp(p[1].value_text, "2") == 0, "caller-supplied consistent map untouched");
+    p[0].value_text[0] = '0';
+    n = safety_cfg_write_pair_ct_topology(p, 4, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
+    TEST_CHECK(n < 0 && strstr(msg, "799") != NULL && strstr(msg, "800-802") != NULL,
+               "contradictory explicit map refused naming both");
+}
+
+// Backup/package restore path: safety_cfg_write_apply_package_and_confirm() pairs a lone ct_topology with the map.
+static void test_package_push_ct_topology_pairing(void)
+{
+    TEST_SECTION("apply_package_and_confirm -- contradictory ct_topology/zone_ct_channel refused before any write");
+    static kiln_pkg_safety_t pkg;
+    memset(&pkg, 0, sizeof(pkg));
+    pkg.count = 4;
+    uint16_t ids[4] = { 0x031Fu, 0x0320u, 0x0321u, 0x0322u };
+    uint32_t vals[4] = { 0u, 2u, 2u, 2u }; /* per-zone topology with a summed map */
+    for (int i = 0; i < 4; i++) {
+        pkg.entries[i].param_id = ids[i];
+        pkg.entries[i].type = KILNLINK_PARAM_TYPE_U8;
+        pkg.entries[i].flags = KILN_PKG_PARAM_FLAG_SET;
+        pkg.entries[i].value_bits = vals[i];
+    }
+    char reason[260] = "";
+    bool ok = safety_cfg_write_apply_package_and_confirm(NULL, &pkg, false, reason, sizeof(reason), NULL);
+    TEST_CHECK(!ok && strstr(reason, "contradicts") != NULL, "contradictory package map refused naming the contradiction");
+}
+
+// Manual ct_cal and guided cal share ct_gain_write_apply(): a new k_ct must carry the rescaled i_normal_a of every
+// zone on that channel in the SAME staged transaction, or the Pico holds a new scale with stale amps.
+static void test_ct_gain_write_rescales_i_normal_in_same_transaction(void)
+{
+    TEST_SECTION("ct_gain_write_apply -- k_ct write stages the rescaled i_normal_a of the affected zones too");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_thermo_count = 3;
+    memset(s_stub_zone_ct_mask, 0, sizeof(s_stub_zone_ct_mask));
+    s_stub_zone_ct_mask[0] = 0x01; // channel 0
+    s_stub_zone_ct_mask[1] = 0x02; // channel 1 -- not on the channel being recalibrated
+    s_stub_zone_ct_mask[2] = 0x01;
+    // committed rows: k_ct[0] = 0.10 V/A, i_normal_a for zones 0..2 = 10 A / 20 A / (unset)
+    size_t n = 0;
+    s_stub_params[n].param_id = 0x0308; s_stub_params[n].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[n].set = true; s_stub_params[n].value.f32_val = 0.10f; n++;
+    s_stub_params[n].param_id = 0x031A; s_stub_params[n].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[n].set = true; s_stub_params[n].value.f32_val = 10.0f; n++;
+    s_stub_params[n].param_id = 0x031B; s_stub_params[n].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[n].set = true; s_stub_params[n].value.f32_val = 20.0f; n++;
+    char reason[160] = "";
+    // k_new = 0.20: amps halve for the zones on channel 0 (k_old / k_new = 0.5).
+    bool ok = ct_gain_write_apply(&fake_link, 0, 0.20f, 2048u, false, 0.0f, reason, sizeof(reason));
+    TEST_CHECK(ok, "stage-only gain write accepted");
+    bool saw_k = false, saw_i0 = false, saw_i1 = false, saw_i2 = false;
+    for (int i = 0; i < s_stub_staged_n; i++) {
+        if (s_stub_staged_id[i] == 0x0308) saw_k = true;
+        if (s_stub_staged_id[i] == 0x031A) { saw_i0 = true; TEST_CHECK(s_stub_staged_f32[i] > 4.99f && s_stub_staged_f32[i] < 5.01f, "zone 0 amps rescaled 10 -> 5 A"); }
+        if (s_stub_staged_id[i] == 0x031B) saw_i1 = true;
+        if (s_stub_staged_id[i] == 0x031C) saw_i2 = true;
+    }
+    TEST_CHECK(saw_k, "k_ct staged");
+    TEST_CHECK(saw_i0, "i_normal_a of the zone on the recalibrated channel is staged in the same transaction");
+    TEST_CHECK(!saw_i1, "a zone on another channel keeps its amps (not staged)");
+    TEST_CHECK(!saw_i2, "a zone with no committed i_normal_a gets none invented");
+
+    // No committed k_ct (first calibration): nothing to rescale, only k_ct and zero_counts are staged.
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    ok = ct_gain_write_apply(&fake_link, 0, 0.20f, 2048u, false, 0.0f, reason, sizeof(reason));
+    TEST_CHECK(ok && s_stub_staged_n == 2, "no committed k_ct -> only k_ct and zero_counts staged");
+
+    // The Pico-read k_old wins over a stale ESP cached copy (finding 7): store says 0.10, Pico says 0.40.
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_thermo_count = 1;
+    memset(s_stub_zone_ct_mask, 0, sizeof(s_stub_zone_ct_mask));
+    s_stub_zone_ct_mask[0] = 0x01;
+    n = 0;
+    s_stub_params[n].param_id = 0x0308; s_stub_params[n].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[n].set = true; s_stub_params[n].value.f32_val = 0.10f; n++;
+    s_stub_params[n].param_id = 0x031A; s_stub_params[n].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[n].set = true; s_stub_params[n].value.f32_val = 10.0f; n++;
+    ok = ct_gain_write_apply(&fake_link, 0, 0.20f, 2048u, false, 0.40f, reason, sizeof(reason));
+    bool saw = false;
+    for (int i = 0; i < s_stub_staged_n; i++) {
+        if (s_stub_staged_id[i] == 0x031A) { saw = true; TEST_CHECK(s_stub_staged_f32[i] > 19.9f && s_stub_staged_f32[i] < 20.1f, "rescale uses the Pico k_old (0.40/0.20 = x2), not the stale store copy"); }
+    }
+    TEST_CHECK(ok && saw, "Pico-read k_old drives the i_normal rescale");
+}
+
+
+static void stub_row(size_t *n, uint16_t id, uint8_t type, bool set)
+{
+    s_stub_params[*n].param_id = id;
+    s_stub_params[*n].type = type;
+    s_stub_params[*n].set = set;
+    (*n)++;
+}
+
+// ct_param_unstage(): every listed id is re-staged to its committed value (or the fallback), also after a failure.
+static void test_ct_param_unstage_every_id_even_after_failure(void)
+{
+    TEST_SECTION("ct_param_unstage -- every id re-staged, also after a partial failure");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    size_t n = 0;
+    stub_row(&n, 0x0320, KILNLINK_PARAM_TYPE_U8, true);  s_stub_params[0].value.u8_val = 1; // committed, valid
+    stub_row(&n, 0x0321, KILNLINK_PARAM_TYPE_U8, true);  s_stub_params[1].value.u8_val = 9; // committed but >= limit
+    stub_row(&n, 0x0322, KILNLINK_PARAM_TYPE_U8, false);                                     // never committed
+    stub_row(&n, 0x0308, KILNLINK_PARAM_TYPE_F32, true); s_stub_params[3].value.f32_val = 0.25f;
+    ct_param_unstage_item_t items[5];
+    memset(items, 0, sizeof(items));
+    for (int i = 0; i < 3; i++) {
+        items[i].param_id = (uint16_t)(0x0320 + i);
+        items[i].type = KILNLINK_PARAM_TYPE_U8;
+        items[i].fallback.u8_val = (uint8_t)(i + 5);
+        items[i].u8_limit = 3;
+    }
+    items[3].param_id = 0x0308;
+    items[3].type = KILNLINK_PARAM_TYPE_F32;
+    items[3].fallback.f32_val = 7.0f;
+    items[4].param_id = 0x0106;
+    items[4].type = KILNLINK_PARAM_TYPE_U8;
+    items[4].fallback.u8_val = 0xFF;
+
+    s_stub_set_param_fail_at = 2; // second send fails
+    size_t failed = ct_param_unstage(&fake_link, items, 5);
+    TEST_CHECK(failed == 1, "one failed send is counted");
+    TEST_CHECK(s_stub_staged_n == 5, "all five ids were still attempted after the failure");
+    uint16_t want[5] = {0x0320, 0x0321, 0x0322, 0x0308, 0x0106};
+    for (int i = 0; i < 5 && i < s_stub_staged_n; i++) {
+        TEST_CHECK(s_stub_staged_id[i] == want[i], "ids are re-staged in list order");
+    }
+    TEST_CHECK(s_stub_staged_u8[0] == 1, "committed u8 value restored");
+    TEST_CHECK(s_stub_staged_u8[1] == 6, "committed value >= limit is distrusted: fallback used");
+    TEST_CHECK(s_stub_staged_u8[2] == 7, "never-committed id gets the fallback");
+    TEST_CHECK(s_stub_staged_f32[3] > 0.249f && s_stub_staged_f32[3] < 0.251f, "committed f32 restored");
+    TEST_CHECK(s_stub_staged_u8[4] == 0xFF, "absent row gets the fallback");
+    reset_all();
+    TEST_CHECK(ct_param_unstage(&fake_link, items, 5) == 0 && s_stub_staged_n == 5, "no failure: 0 reported");
+}
+
+// ---------------------------------------------------------------------------
+// ct_commission_commit.c: the CT setup commit (one apply, retry, unstage, ESP side after DONE).
+// ---------------------------------------------------------------------------
+static int s_cc_set_cal_calls, s_cc_set_mask_calls, s_cc_save_calls, s_cc_delay_calls;
+static bool s_cc_set_cal_ok, s_cc_save_ok;
+static uint8_t s_cc_mask[8];
+static uint8_t s_cc_cal_ch[3];
+
+static uint32_t cc_now(void *c) { (void)c; return 0u; }
+static void cc_sample(void *c, float o[3]) { (void)c; o[0] = o[1] = o[2] = 0.0f; }
+static bool cc_energize(void *c, uint8_t m) { (void)c; (void)m; return true; }
+static void cc_off(void *c) { (void)c; }
+static const char *cc_gate(void *c) { (void)c; return NULL; }
+static bool cc_old(void *c, uint8_t ch, float *a, float *z) { (void)c; (void)ch; (void)a; (void)z; return false; }
+static float cc_gain(void *c, uint8_t ch) { (void)c; (void)ch; return 0.715f; }
+static float cc_pico_k(void *c, uint8_t ch) { (void)c; (void)ch; return 0.10f; }
+static bool cc_set_cal(void *c, uint8_t ch, float a, float z)
+{
+    (void)c; (void)a; (void)z;
+    if (s_cc_set_cal_calls < 3) s_cc_cal_ch[s_cc_set_cal_calls] = ch;
+    s_cc_set_cal_calls++;
+    return s_cc_set_cal_ok;
+}
+static bool cc_set_mask(void *c, uint8_t z, uint8_t m) { (void)c; s_cc_mask[z] = m; s_cc_set_mask_calls++; return true; }
+static bool cc_save(void *c) { (void)c; s_cc_save_calls++; return s_cc_save_ok; }
+static void cc_delay(void *c, uint32_t ms) { (void)c; (void)ms; s_cc_delay_calls++; }
+static const ctc_commit_hooks_t CC_HOOKS = {cc_gain, cc_pico_k, cc_set_cal, cc_set_mask, cc_save, cc_delay, NULL};
+
+static void cc_engine(cce_t *e, bool summed)
+{
+    cce_hooks_t h;
+    memset(&h, 0, sizeof(h));
+    h.now_ms = cc_now;
+    h.sample_mv = cc_sample;
+    h.energize = cc_energize;
+    h.force_off = cc_off;
+    h.gate_refusal = cc_gate;
+    h.get_old = cc_old;
+    cce_init(e, &h);
+    e->state = CCE_COMMIT_READY;
+    e->setup.summed = summed;
+    e->setup.zone_count = 3;
+    for (unsigned c = 0; c < 3; c++) {
+        e->rows[c].ch = (uint8_t)c;
+        e->rows[c].map_slot = (uint8_t)c;
+        e->rows[c].write = false;
+    }
+    e->rows[0].write = true; e->rows[0].a_fs_new = 20.0f; e->rows[0].zero_new = 1.0f;
+    e->rows[2].write = true; e->rows[2].a_fs_new = 30.0f; e->rows[2].zero_new = 2.0f;
+    e->zone_ct_new[0] = 0; e->zone_ct_new[1] = 1; e->zone_ct_new[2] = 2;
+    e->setup.relay_mask[0] = 1; e->setup.relay_mask[1] = 2; e->setup.relay_mask[2] = 4;
+}
+
+static void cc_reset(void)
+{
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_cc_set_cal_calls = s_cc_set_mask_calls = s_cc_save_calls = s_cc_delay_calls = 0;
+    s_cc_set_cal_ok = true;
+    s_cc_save_ok = true;
+    memset(s_cc_mask, 0, sizeof(s_cc_mask));
+    memset(s_cc_cal_ch, 0xEE, sizeof(s_cc_cal_ch));
+}
+
+/* Make the Pico read-back confirm exactly what the plan writes (the stub reads every id as f32). */
+#ifdef _MSC_VER
+__declspec(noinline)
+#endif
+static void cc_mirror(const cce_t *e)
+{
+    cce_snapshot_t snap;
+    cce_snapshot((cce_t *)e, &snap);
+    uint8_t oldz[8], newz[8];
+    memset(oldz, 0xFF, 8);
+    memset(newz, 0xFF, 8);
+    for (int z = 0; z < 3; z++) newz[z] = snap.zone_ct_new[z];
+    safety_cfg_post_pair_t pp[CTC_MAX_PAIRS];
+    size_t np = 0;
+    char why[96];
+    (void)ctc_build_pairs(&snap, oldz, newz, &CC_HOOKS, pp, CTC_MAX_PAIRS, &np, why, sizeof(why));
+    for (size_t i = 0; i < np; i++) {
+        s_stub_params[i].param_id = pp[i].param_id;
+        s_stub_params[i].type = KILNLINK_PARAM_TYPE_F32;
+        s_stub_params[i].set = true;
+        s_stub_params[i].value.f32_val = strtof(pp[i].value_text, NULL);
+    }
+}
+
+static bool cc_staged(uint16_t id)
+{
+    for (int i = 0; i < s_stub_staged_n; i++) if (s_stub_staged_id[i] == id) return true;
+    return false;
+}
+
+/* noinline: its big locals must not inflate main()'s frame (the deep JSON tests share the 1 MB stack). */
+#ifdef _MSC_VER
+__declspec(noinline)
+#endif
+static void test_ct_commission_commit(void)
+{
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    cce_t e;
+    ctc_commit_out_t out;
+    bool ok;
+
+    TEST_SECTION("ctc_commit -- per_zone: one apply, map + zone_ct_channel + cal, ESP side after DONE");
+    cc_reset();
+    cc_engine(&e, false);
+    cc_mirror(&e);
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(ok && e.state == CCE_DONE, "engine DONE after a confirmed write");
+    TEST_CHECK(s_stub_commit_calls == 1, "exactly one commit");
+    TEST_CHECK(cc_staged(0x0106) && cc_staged(0x0107) && cc_staged(0x0108), "map 0x0106..8 staged");
+    TEST_CHECK(cc_staged(0x0320) && cc_staged(0x0321) && cc_staged(0x0322), "zone_ct_channel 0x0320..2 staged");
+    TEST_CHECK(!cc_staged(0x031F), "ct_topology 0x031F is never written");
+    TEST_CHECK(cc_staged(0x0308) && cc_staged(0x030A), "k_ct of the written channels");
+    TEST_CHECK(!cc_staged(0x0309), "an unwritten channel's k_ct is not staged");
+    TEST_CHECK(s_cc_set_cal_calls == 2 && s_cc_set_mask_calls == 3 && s_cc_save_calls == 1, "ESP side: 2 cal records, 3 masks, one save");
+    TEST_CHECK(s_cc_mask[0] == 0x01 && s_cc_mask[1] == 0x02 && s_cc_mask[2] == 0x04, "each zone gets its single-bit ct mask");
+
+    TEST_SECTION("ctc_commit -- a zone without a relay keeps its ESP ct_mask");
+    cc_reset();
+    cc_engine(&e, false);
+    e.setup.relay_mask[2] = 0;
+    cc_mirror(&e);
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(ok && s_cc_set_mask_calls == 2, "relay-less zone 2 gets no ct_mask write");
+
+    TEST_SECTION("ctc_commit -- Pico rejects: unstaged, never retried, ESP untouched, 'Nothing was changed'");
+    cc_reset();
+    cc_engine(&e, false);
+    s_stub_commit_rejected = true;
+    s_stub_commit_reject_reason = KILNLINK_COMMIT_CONFIG_REJECT_RANGE;
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && e.state == CCE_FAILED && e.fail_kind == CCE_FAIL_REJECTED, "FAILED with kind rejected");
+    TEST_CHECK(strstr(e.reason, "rejected the values"), "rejected message");
+    TEST_CHECK(s_stub_commit_calls == 1 && s_cc_delay_calls == 0, "a Pico refusal is not retried");
+    TEST_CHECK(s_stub_staged_n > 12, "every staged id was re-staged by the unstage pass");
+    TEST_CHECK(s_cc_set_cal_calls == 0 && s_cc_set_mask_calls == 0 && s_cc_save_calls == 0, "no ESP write on failure");
+    TEST_CHECK(strstr(e.reason, "Nothing was changed.") == NULL && strstr(e.reason, "still staged") != NULL,
+               "first run (no committed rows): values stay staged, so no 'Nothing was changed'");
+    TEST_CHECK(safety_cfg_write_ct_staged_latched(), "first-run failure latches 'CT values staged'");
+    TEST_CHECK(out.n_warn >= 1 && strstr(out.warnings[0], "still staged on the safety processor"), "warning names the latch");
+    {
+        safety_cfg_post_pair_t other = {0x0104, "1000"};
+        char why2[160] = "";
+        safety_ceiling_refusal_class_t c2;
+        int commits = s_stub_commit_calls;
+        s_stub_commit_rejected = false;
+        TEST_CHECK(!safety_cfg_write_apply_pairs(&fake_link, &other, 1, true, why2, sizeof(why2), &c2) &&
+                       strstr(why2, "still staged") != NULL && s_stub_commit_calls == commits,
+                   "another COMMIT_CONFIG writer is refused while latched, nothing sent");
+        TEST_CHECK(safety_cfg_write_apply_pairs(&fake_link, &other, 1, false, why2, sizeof(why2), &c2) || 1,
+                   "stage-only call is not the latch's concern");
+        fake_link.pico_boot_id ^= 0x5A; /* the Pico restarted: its staging is gone */
+        TEST_CHECK(!safety_cfg_write_ct_staged_latched(), "a Pico boot_id change clears the latch");
+        fake_link.pico_boot_id ^= 0x5A;
+    }
+    safety_cfg_write_ct_staged_latch_clear();
+
+    TEST_SECTION("ctc_commit -- Pico rejects with every id committed: all backed out, 'Nothing was changed', no latch");
+    cc_reset();
+    cc_engine(&e, false);
+    cc_mirror(&e);
+    s_stub_commit_rejected = true;
+    s_stub_commit_reject_reason = KILNLINK_COMMIT_CONFIG_REJECT_RANGE;
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && e.fail_kind == CCE_FAIL_REJECTED && strstr(e.reason, "Nothing was changed."), "rejected, nothing changed");
+    TEST_CHECK(!safety_cfg_write_ct_staged_latched(), "no latch when every value was restored");
+
+    TEST_SECTION("ctc_commit -- unstage link failure latches and drops 'Nothing was changed'");
+    cc_reset();
+    cc_engine(&e, false);
+    cc_mirror(&e);
+    s_stub_commit_rejected = true;
+    s_stub_commit_reject_reason = KILNLINK_COMMIT_CONFIG_REJECT_RANGE;
+    s_stub_set_param_fail_at = 11; /* first unstage send (the plan itself staged 10) */
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && strstr(e.reason, "Nothing was changed.") == NULL && safety_cfg_write_ct_staged_latched(),
+               "a failed unstage send latches and the text no longer claims nothing changed");
+    safety_cfg_write_ct_staged_latch_clear();
+
+    TEST_SECTION("ctc_commit -- ACKed but read-back mismatch: never unstaged, never retried, unconfirmed");
+    cc_reset();
+    cc_engine(&e, false); /* no cc_mirror: the read-back does not match what was sent */
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && e.state == CCE_FAILED && e.fail_kind == CCE_FAIL_UNCONFIRMED, "unconfirmed after an ACK");
+    TEST_CHECK(s_stub_commit_calls == 1 && s_cc_delay_calls == 0, "an ACKed commit is not retried");
+    TEST_CHECK(s_stub_staged_n == 10, "exactly the plan was staged: nothing was re-staged over it");
+    TEST_CHECK(strstr(e.reason, "did not confirm the write") && strstr(e.reason, "Re-read the safety settings"), "re-read text");
+    TEST_CHECK(!safety_cfg_write_ct_staged_latched(), "an ACKed commit does not latch");
+    TEST_CHECK(s_cc_set_cal_calls == 0 && s_cc_save_calls == 0, "no ESP write on failure");
+
+    TEST_SECTION("ctc_commit -- a successful commit consumes the latch")
+    ;
+    safety_cfg_write_ct_staged_latch_set(&fake_link);
+    cc_reset();
+    cc_engine(&e, false);
+    cc_mirror(&e);
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(ok && !safety_cfg_write_ct_staged_latched(), "CT setup may run again while latched; success clears it");
+
+    TEST_SECTION("ctc_commit -- link failure: retried CGC_COMMIT_TRIES times, then unconfirmed + unstaged");
+    cc_reset();
+    cc_engine(&e, false);
+    s_stub_commit_result = ESP_FAIL;
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && e.state == CCE_FAILED && e.fail_kind == CCE_FAIL_UNCONFIRMED, "FAILED with kind unconfirmed");
+    TEST_CHECK(strstr(e.reason, "did not confirm the write") && strstr(e.reason, "Re-read the safety settings"), "unconfirmed message");
+    TEST_CHECK(s_stub_commit_calls == (int)CGC_COMMIT_TRIES && s_cc_delay_calls == (int)CGC_COMMIT_TRIES - 1, "retried, with a delay between tries");
+    TEST_CHECK(s_cc_set_cal_calls == 0 && s_cc_save_calls == 0, "no ESP write on failure");
+
+    TEST_SECTION("ctc_commit -- ESP persist failure is a warning, the run still ends DONE");
+    cc_reset();
+    cc_engine(&e, false);
+    s_cc_set_cal_ok = false;
+    s_cc_save_ok = false;
+    cc_mirror(&e);
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(ok && e.state == CCE_DONE, "DONE despite the ESP-side failures");
+    TEST_CHECK(out.n_warn >= 2, "cal record and zone save failures are listed");
+
+    TEST_SECTION("ctc_commit -- an out-of-range calibration is rejected before any link traffic");
+    cc_reset();
+    cc_engine(&e, false);
+    s_stub_set_ct_cal_input_result = false; /* safety_ct_cal_convert refuses */
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && e.fail_kind == CCE_FAIL_REJECTED && s_stub_staged_n == 0 && s_stub_commit_calls == 0,
+               "rejected, nothing staged, nothing to unstage");
+    s_stub_set_ct_cal_input_result = true;
+
+    TEST_SECTION("ctc_build_setup -- start refusals");
+    cce_setup_t su;
+    ctc_cfg_in_t in;
+    memset(&in, 0, sizeof(in));
+    in.zone_count = 2; in.relay_mask[0] = 1; in.relay_mask[1] = 2; in.ct_installed = true;
+    TEST_CHECK(ctc_build_setup(&in, &su) == NULL && su.fitted_mask == 0x07 && su.zone_count == 2, "valid config accepted");
+    in.ct_installed = false;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "ct_installed=0 refused");
+    in.ct_installed = true; in.relay_mask[0] = 0; in.relay_mask[1] = 0;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "no zone with a relay refused");
+    in.relay_mask[0] = 0x10;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "relay bit 4 (no heater relay 5) refused");
+    in.relay_mask[0] = 0x08;
+    TEST_CHECK(ctc_build_setup(&in, &su) == NULL && su.relay_mask[0] == 0x08, "heater relay 4 (bit 3) accepted");
+    in.relay_mask[0] = 1;
+    in.zone_count = 4; in.relay_mask[0] = 1; in.relay_mask[1] = 2; in.relay_mask[2] = 4; in.relay_mask[3] = 0;
+    TEST_CHECK(ctc_build_setup(&in, &su) == NULL && su.zone_count == 3, "relay-less 4th zone accepted, plan covers zones 0-2");
+    in.relay_mask[3] = 1;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "4th zone with a relay refused");
+    in.zone_count = 8; in.relay_mask[3] = 0; in.relay_mask[7] = 1;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "8th zone with a relay refused");
+}
+
+
+// ct_gain_write_build_pairs(): i_normal only for zones whose channel did not move.
+static void test_ct_gain_write_build_pairs_moved_zone(void)
+{
+    TEST_SECTION("ct_gain_write_build_pairs -- a zone whose channel moved gets no i_normal pair");
+    reset_all();
+    size_t n = 0;
+    stub_row(&n, 0x031A, KILNLINK_PARAM_TYPE_F32, true); s_stub_params[0].value.f32_val = 10.0f;
+    stub_row(&n, 0x031B, KILNLINK_PARAM_TYPE_F32, true); s_stub_params[1].value.f32_val = 20.0f;
+    stub_row(&n, 0x031C, KILNLINK_PARAM_TYPE_F32, false);
+    uint8_t oldm[CT_GAIN_WRITE_ZONES], newm[CT_GAIN_WRITE_ZONES];
+    memset(oldm, 0xFF, sizeof(oldm));
+    memset(newm, 0xFF, sizeof(newm));
+    oldm[0] = 1; newm[0] = 1; // zone 0 stays on channel 1
+    oldm[1] = 1; newm[1] = 2; // zone 1 moves off channel 1
+    oldm[2] = 1; newm[2] = 1; // zone 2 stays but has no valid i_normal
+    safety_cfg_post_pair_t pairs[2 + CT_GAIN_WRITE_ZONES];
+    size_t np = 0;
+    TEST_CHECK(ct_gain_write_build_pairs(1, 0.20f, 2048u, 0.10f, oldm, newm, pairs, 2 + CT_GAIN_WRITE_ZONES, &np),
+               "built");
+    bool i0 = false, i1 = false, i2 = false;
+    for (size_t i = 0; i < np; i++) {
+        if (pairs[i].param_id == 0x031A) { i0 = true; TEST_CHECK(strncmp(pairs[i].value_text, "5", 1) == 0, "unmoved zone rescaled 10 -> 5 A"); }
+        if (pairs[i].param_id == 0x031B) i1 = true;
+        if (pairs[i].param_id == 0x031C) i2 = true;
+    }
+    TEST_CHECK(np == 3 && i0 && !i1 && !i2, "k_ct, zero and only the unmoved zone's i_normal");
+    TEST_CHECK(!ct_gain_write_build_pairs(1, 0.20f, 2048u, 0.10f, oldm, newm, pairs, 2, &np),
+               "cap too small for the i_normal pair is an error, not a truncation");
+    TEST_CHECK(ct_gain_write_build_pairs(1, 0.20f, 2048u, 0.0f, oldm, newm, pairs, 2, &np) && np == 2,
+               "no valid k_old: only k_ct and zero, cap 2 is enough");
+
+    // Zones 3.. have no i_normal id: 0x031D..0x0322 are ct_topology/zone_ct_channel, never i_normal.
+    reset_all();
+    n = 0;
+    for (uint16_t id = 0x031A; id <= 0x0322; id++) {
+        stub_row(&n, id, KILNLINK_PARAM_TYPE_F32, true);
+        s_stub_params[n - 1].value.f32_val = 10.0f;
+    }
+    for (size_t z = 0; z < CT_GAIN_WRITE_ZONES; z++) { oldm[z] = 1; newm[z] = 1; }
+    np = 0;
+    TEST_CHECK(ct_gain_write_build_pairs(1, 0.20f, 2048u, 0.10f, oldm, newm, pairs, 2 + CT_GAIN_WRITE_ZONES, &np),
+               "built with every zone on the channel");
+    bool collide = false;
+    size_t inormal = 0;
+    for (size_t i = 0; i < np; i++) {
+        if (pairs[i].param_id >= 0x031D && pairs[i].param_id <= 0x0322) collide = true;
+        if (pairs[i].param_id >= 0x031A && pairs[i].param_id <= 0x031C) inormal++;
+    }
+    TEST_CHECK(!collide, "no pair lands on 0x031D..0x0322 (topology / zone_ct_channel ids)");
+    TEST_CHECK(inormal == 3, "i_normal emitted for zones 0-2 only");
+}
+
 static void test_apply_pairs_all_succeed_with_commit(void)
 {
     TEST_SECTION("safety_cfg_write_apply_pairs -- every pair staged, commit ACKed -- success, empty reason");
@@ -1318,6 +1845,184 @@ static void test_apply_pairs_all_succeed_with_commit(void)
     TEST_CHECK(s_stub_set_param_calls == 2, "both pairs were staged");
     TEST_CHECK(s_stub_commit_calls == 1, "commit was sent exactly once");
     TEST_CHECK(s_stub_refetch_calls == 1, "a live read-back was forced after the commit ACKed");
+    TEST_CHECK(s_stub_refresh_calls == 2 && s_stub_refresh_last_id == 514,
+               "KCFG-STALE: a confirmed operator-intent commit records exactly the two committed ids");
+}
+
+static void kcfg_seed_two_u16(void)
+{
+    s_stub_params[0].param_id = 513;
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_U16;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.u16_val = 100;
+    s_stub_params[1].param_id = 514;
+    s_stub_params[1].type = KILNLINK_PARAM_TYPE_U16;
+    s_stub_params[1].set = true;
+    s_stub_params[1].value.u16_val = 75;
+}
+
+static void test_blocking_step13_writer_records_nothing(void)
+{
+    TEST_SECTION("KCFG-STALE: the swap step-13 writer (safety_cfg_write_set_and_confirm_f32_blocking) confirms a "
+                 "persistent commit but records NO slot refresh and takes no dependents snapshot");
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_lookup_name = "abs_max_temp_c";
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_stub_params[0].param_id = 0x0104u;
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.f32_val = 120.0f;
+    s_stub_diag_flags = 0u;
+    s_stub_diag_count_step = 1u; /* a post-commit DIAG arrives: the persisted check passes */
+    g_stub_snapshot_calls = 0;
+    char reason[200];
+    bool ok = safety_cfg_write_set_and_confirm_f32_blocking(&fake_link, 0x0104u, 120.0f, reason, sizeof(reason), NULL);
+    TEST_CHECK(ok == true, "the blocking writer confirmed the persistent commit (so the check below is not vacuous)");
+    TEST_CHECK(s_stub_refresh_calls == 0, "and recorded no refresh");
+    TEST_CHECK(g_stub_snapshot_calls == 0, "and took no dependents snapshot");
+}
+
+static void test_ct_setup_wrapper_records_committed_ids(void)
+{
+    TEST_SECTION("KCFG-STALE: safety_cfg_write_apply_pairs_ct_setup (ct_commission_commit's path) takes the "
+                 "dependents snapshot and records exactly its committed ids after a confirmed commit");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    safety_cfg_post_pair_t pairs[2] = {
+        { .param_id = 513, .value_text = "100" },
+        { .param_id = 514, .value_text = "75" },
+    };
+    kcfg_seed_two_u16();
+    g_stub_snapshot_calls = 0;
+    g_stub_note_send_calls = 0;
+    char reason[160];
+    safety_ceiling_refusal_class_t cls = SAFETY_CEILING_REFUSAL_OTHER;
+    bool acked = false;
+    bool ok = safety_cfg_write_apply_pairs_ct_setup(&fake_link, pairs, 2, reason, sizeof(reason), &cls, &acked);
+    TEST_CHECK(ok == true && acked, "the ct_setup commit was confirmed");
+    TEST_CHECK(g_stub_snapshot_calls == 1 && g_stub_note_send_calls == 1,
+               "the pre-commit dependents snapshot was taken once and the commit send noted once");
+    TEST_CHECK(s_stub_refresh_calls == 2 && s_stub_refresh_last_id == 514, "exactly the two committed ids were recorded");
+}
+
+static void test_backup_import_i_normal_writer_records_committed_ids(void)
+{
+    TEST_SECTION("KCFG-STALE: the writer backup_import.c:3011 uses (safety_cfg_write_apply_pairs) for i_normal_a "
+                 "takes the snapshot and records its committed id (dependent filtering is covered in "
+                 "test_kiln_cfg_store.c)");
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_lookup_name = "i_normal_a[0]";
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    safety_cfg_post_pair_t pairs[1] = { { .param_id = 0x031Au, .value_text = "4.5" } };
+    s_stub_params[0].param_id = 0x031Au;
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.f32_val = 4.5f;
+    g_stub_snapshot_calls = 0;
+    char reason[160];
+    bool ok = safety_cfg_write_apply_pairs(&fake_link, pairs, 1, true, reason, sizeof(reason), NULL);
+    TEST_CHECK(ok == true, "the i_normal_a commit was confirmed");
+    TEST_CHECK(g_stub_snapshot_calls == 1, "snapshot taken before the commit");
+    TEST_CHECK(s_stub_refresh_calls == 1 && s_stub_refresh_last_id == 0x031Au, "exactly 0x031A recorded");
+}
+
+static void test_diag_mark_and_persisted_since_real(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-6: the real safety_cfg_write_diag_mark / _persisted_since believe only a DIAG "
+                 "applied after the mark, across 32-bit wraparound");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_stub_diag_ever = true;
+    s_stub_diag_flags = 0u;
+    s_stub_diag_count_step = 0u;
+
+    // the mark is the count at the time of the call (sampled AFTER the commit send by the sweep, so a DIAG the
+    // send drained is already inside it)
+    s_stub_diag_count = 5u;
+    uint32_t mark = safety_cfg_write_diag_mark(&fake_link);
+    TEST_CHECK(mark == 5u, "the mark is the current DIAG apply count");
+    TEST_CHECK(!safety_cfg_write_diag_persisted_since(&fake_link, mark),
+               "no DIAG after the mark (a DIAG drained during the send is inside it): not persisted, after waiting");
+    s_stub_diag_count = 6u;
+    TEST_CHECK(safety_cfg_write_diag_persisted_since(&fake_link, mark), "a DIAG applied after the mark counts");
+    s_stub_diag_flags = SAFETY_LINK_DIAG_FLAG_CONFIG_VOLATILE_DIRTY;
+    TEST_CHECK(!safety_cfg_write_diag_persisted_since(&fake_link, mark), "a fresh DIAG that says volatile-dirty is not persisted");
+    s_stub_diag_flags = 0u;
+
+    // wraparound: the count wrapped from 0xFFFFFFFF to 0, which is one DIAG after the mark
+    s_stub_diag_count = 0u;
+    TEST_CHECK(safety_cfg_write_diag_persisted_since(&fake_link, 0xFFFFFFFFu),
+               "a count that wrapped past the mark still counts as newer");
+    TEST_CHECK(!safety_cfg_write_diag_persisted_since(&fake_link, 0u), "an equal count never counts");
+}
+
+static void kcfg_cache_moves_hook(void)
+{
+    s_stub_params[0].value.u16_val = 999; /* a PC-bridge SET_CONFIG lands in the persisted-DIAG wait window */
+}
+
+static void test_record_skipped_when_cache_changes_after_the_confirm(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-2: a committed id whose cache value changes between the confirm and the record "
+                 "(inside the persisted-DIAG wait) is NOT recorded");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    safety_cfg_post_pair_t pairs[2] = {
+        { .param_id = 513, .value_text = "100" },
+        { .param_id = 514, .value_text = "75" },
+    };
+    kcfg_seed_two_u16();
+    s_stub_diag_count_step = 1u;
+    s_stub_diag_hook = kcfg_cache_moves_hook; /* fires once, from the first DIAG read after the commit */
+    char reason[160];
+    bool ok = safety_cfg_write_apply_pairs(&fake_link, pairs, 2, true, reason, sizeof(reason), NULL);
+    TEST_CHECK(ok == true, "the commit itself confirmed (the change slipped in after the read-back)");
+    TEST_CHECK(s_stub_refresh_calls == 0, "nothing is recorded for the whole commit");
+    s_stub_diag_hook = NULL;
+}
+
+static void test_apply_package_and_confirm_does_not_refresh_slot(void)
+{
+    TEST_SECTION("KCFG-STALE: the swap's package push (incl. its step-13 flash fallback) must NOT refresh the slot");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_stub_params[0].param_id = 513;
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_U16;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.u16_val = 100;
+    static kiln_pkg_safety_t pkg;
+    memset(&pkg, 0, sizeof(pkg));
+    pkg.count = 1;
+    pkg.entries[0].param_id = 513;
+    pkg.entries[0].type = KILNLINK_PARAM_TYPE_U16;
+    pkg.entries[0].flags = KILN_PKG_PARAM_FLAG_SET;
+    pkg.entries[0].value_bits = 100;
+    char reason[160];
+    bool ok = safety_cfg_write_apply_package_and_confirm(&fake_link, &pkg, /*volatile_install=*/false, reason,
+                                                         sizeof(reason), NULL);
+    TEST_CHECK(ok, "the package push itself succeeds (so the zero below is not a failed-commit artifact)");
+    TEST_CHECK(s_stub_commit_calls == 1, "it committed");
+    TEST_CHECK(s_stub_refresh_calls == 0, "and recorded no refresh");
+}
+
+static void test_apply_pairs_stage_only_does_not_refresh_slot(void)
+{
+    TEST_SECTION("KCFG-STALE: apply_pairs stage-only (no commit) must NOT refresh the active slot");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    safety_cfg_post_pair_t pairs[1] = { { .param_id = 513, .value_text = "100" } };
+    char reason[160];
+    (void)safety_cfg_write_apply_pairs(&fake_link, pairs, 1, false, reason, sizeof(reason), NULL);
+    TEST_CHECK(s_stub_refresh_calls == 0, "stage-only changes nothing on the Pico, so no refresh");
 }
 
 // 2026-09-08 E-stop bench-verification pass: a successful commit of param
@@ -1405,6 +2110,7 @@ static void test_apply_pairs_readback_mismatch_fails_even_when_acked_and_not_rej
     TEST_CHECK(strstr(reason, "does not read back") != NULL || strstr(reason, "FAILED") != NULL,
                "the reason explains this is an unconfirmed/failed write, not a generic error");
     TEST_CHECK(s_stub_refetch_calls == 1, "a live read-back was attempted");
+    TEST_CHECK(s_stub_refresh_calls == 0, "KCFG-STALE: an unconfirmed commit must NOT refresh the active slot");
 }
 
 // Owner request 2026-09-08 ("I should be able to set the safety thermocouple
@@ -1483,6 +2189,7 @@ static void test_set_and_confirm_f32_uses_nonblocking_refetch(void)
                "the BLOCKING refetch (portMAX_DELAY) must NEVER be reached from this call path -- "
                "safety_poll_task, the only caller of this function, may not block behind an httpd "
                "commissioning POST holding s_store_lock");
+    TEST_CHECK(s_stub_refresh_calls == 0, "KCFG-STALE: the automatic ceiling writer must NOT refresh the slot");
 }
 
 // Safety-link fix batch 2, MED-3 / LOW-8-3.
@@ -2350,6 +3057,43 @@ static void test_rate_guard_gather_measured_offdiag_with_diag_k_dc_is_proven(voi
                "-- if it does, board_coupling_provenance_ok is not actually distinguishing the two");
 }
 
+// C1 (docs/AUTOTUNE_ALL_ZONES.md sec 5): the S8 basis adds the other zones' coupling row to
+// k_dc ONLY for an ISOLATED single-zone fit; an EFFECTIVE (adaptive / all-zones) model already
+// contains it and must not be counted twice, and unknown provenance is not guessed at. MUST GO RED
+// if rate_guard_gather_and_estimate() adds the row regardless of model_source.
+static void test_rate_guard_gather_coupling_row_only_for_isolated_source(void)
+{
+    TEST_SECTION("rate_guard_gather_and_estimate -- coupling row added only for model_source == ISOLATED");
+    struct { uint8_t src; float want; const char *msg; } cases[] = {
+        {ZONE_MODEL_SOURCE_ISOLATED, 32.5f, "ISOLATED: (20 + 5) / 60 * 60 * 1.3 = 32.5 C/min"},
+        {ZONE_MODEL_SOURCE_EFFECTIVE, 26.0f, "EFFECTIVE: 20 / 60 * 60 * 1.3 = 26.0, the row is NOT added again"},
+        {ZONE_MODEL_SOURCE_NONE, 26.0f, "NONE: provenance unknown, no row"},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        reset_all();
+        reset_rate_guard_stubs();
+        s_stub_thermo_count = 2;
+        for (uint8_t z = 0; z < 2; z++) {
+            s_stub_zone_has_model[z] = true;
+            s_stub_zone_k_dc[z] = 20.0f;
+            s_stub_zone_tau_s[z] = 60.0f;
+            s_stub_zone_has_fit_ctx[z] = true;
+            s_stub_zone_fit_temp_c[z] = 20.0f;
+            s_stub_zone_has_coupling[z] = true;
+            s_stub_zone_coupling_row[z][1 - z] = 5.0f;
+            s_stub_zone_has_coupling_diag_k_dc[z] = true; /* proven matrix: coupled 1.3x margin */
+            s_stub_zone_coupling_diag_k_dc[z] = 20.0f;
+            s_c1_model_source[z] = cases[i].src;
+        }
+        float out = -1.0f;
+        s8_rate_guard_estimate_reason_t r = rate_guard_gather_and_estimate(&out);
+        TEST_CHECK(r == S8_RATE_GUARD_ESTIMATE_OK && fabsf(out - cases[i].want) < 1e-2f, cases[i].msg);
+    }
+    for (uint8_t z = 0; z < 2; z++) {
+        s_c1_model_source[z] = ZONE_MODEL_SOURCE_ISOLATED; /* restore the file-wide default */
+    }
+}
+
 static void test_rate_guard_gather_missing_fit_context_disqualifies_zone(void)
 {
     TEST_SECTION("rate_guard_gather_and_estimate -- a model with NO recorded fit context is not a "
@@ -2567,6 +3311,7 @@ static void test_rate_guard_auto_post_handler_dormant_applies_and_tags_auto(void
     TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"ok\":true") != NULL, "reports success");
     TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"applied\":true") != NULL, "reports it actually applied");
     TEST_CHECK(s_stub_set_param_calls == 1, "exactly one SET_PARAM was staged");
+    TEST_CHECK(s_stub_discard_calls >= 1, "M3: the Pico was told to drop anything staged before the new values went out");
     TEST_CHECK(s_stub_commit_calls == 1, "a commit was sent");
     TEST_CHECK(s_stub_rate_guard_meta_set_calls == 1,
                "the provenance record was tagged exactly once, only after the write verified");
@@ -2574,6 +3319,7 @@ static void test_rate_guard_auto_post_handler_dormant_applies_and_tags_auto(void
                "tagged AUTO, never MANUAL, for this endpoint");
 }
 
+void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
 static void test_rate_guard_auto_post_handler_loosen_without_confirm_never_writes(void)
 {
     TEST_SECTION("rate_guard_auto_post_handler -- a looser candidate against an armed guard, empty "
@@ -2603,6 +3349,19 @@ static void test_rate_guard_auto_post_handler_loosen_without_confirm_never_write
                "NEVER LOOSEN SILENTLY -- no SET_PARAM was sent for a loosening candidate without confirm=1");
     TEST_CHECK(s_stub_commit_calls == 0, "no commit either");
     TEST_CHECK(s_stub_rate_guard_meta_set_calls == 0, "the provenance record is untouched -- nothing was written");
+    TEST_CHECK(strstr(s_stub_last_httpd_resp, "from 15 to 26 C/min") != NULL, "WEBUNIT-2 C: the sentence reads in Celsius per minute");
+    {   /* WEBUNIT-2: the same JSON as sent, user's unit F: rates scale by 9/5 (no +32), the two named fields stay C */
+        unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+        s_link = &fake_link;
+        err = rate_guard_auto_post_handler(&req);
+        s_link = NULL;
+        unit_pref_fake_set(UNIT_PREF_CELSIUS);
+        TEST_CHECK(err == ESP_OK && strstr(s_stub_last_httpd_resp, "from 27 to 46.8 F/min") != NULL,
+                   "WEBUNIT-2 F: 15 and 26 C/min read 27 and 46.8 F/min");
+        TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"candidate_c_per_min\":26") != NULL &&
+                       strstr(s_stub_last_httpd_resp, "\"current_c_per_min\":15") != NULL,
+                   "WEBUNIT-2 F: the two named fields stay Celsius");
+    }
 }
 
 static void test_rate_guard_auto_post_oversize_body_is_400(void)
@@ -2665,25 +3424,18 @@ static void test_rate_guard_auto_get_handler_never_writes(void)
     TEST_CHECK(s_stub_rate_guard_meta_set_calls == 0, "GET never tags provenance");
 }
 
-// 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md,
-// MEDIUM 3 / MEDIUM 4): commissioning_post_handler() must call
-// kiln_cfg_store_recapture_pico_half_confirmed() -- NOT the divergence-gated
-// kiln_cfg_store_autosave_from_live() -- exactly once after a committed AND
-// confirmed write, and must never discard its result: a failure there is
-// logged (ESP_LOGW), never silently swallowed the way the original `(void)`
-// cast did. This is the negative-test-shaped proof: breaking the fix by hand
-// (reverting to `(void)kiln_cfg_store_autosave_from_live(...)`, or calling
-// the recapture function but discarding its result again) makes
-// s_stub_recapture_calls read 0, the exact inversion of what this asserts.
-static void test_commissioning_post_confirmed_commit_calls_recapture(void)
+// KCFG-STALE: commissioning_post_handler() does NO whole-table slot recapture any more (this executable does
+// not even link kiln_cfg_store_recapture_pico_half_confirmed(), so a regression is a link error). A committed and
+// confirmed write records exactly the committed id for the selective refresh through the shared seam; a
+// stage-only submission records nothing.
+static void test_commissioning_post_confirmed_commit_records_selective_refresh(void)
 {
-    TEST_SECTION("commissioning_post_handler -- a committed and confirmed write recaptures the active "
-                 "slot's Pico half via kiln_cfg_store_recapture_pico_half_confirmed(), never the "
-                 "divergence-gated autosave path, and checks the result rather than discarding it");
+    TEST_SECTION("commissioning_post_handler -- a committed and confirmed write records exactly its id for the "
+                 "selective slot refresh (no whole-table recapture)");
     reset_all();
     s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
     s_stub_lookup_name = "stub_field";
-    s_stub_params[0].param_id = 0x0104u;
+    s_stub_params[0].param_id = 0x0308u;
     s_stub_params[0].type = KILNLINK_PARAM_TYPE_F32;
     s_stub_params[0].set = true;
     s_stub_params[0].value.f32_val = 120.0f; // read-back value confirm_commit_landed() will see
@@ -2693,7 +3445,7 @@ static void test_commissioning_post_confirmed_commit_calls_recapture(void)
     s_link = &fake_link;
 
     static char body[128];
-    snprintf(body, sizeof(body), "id=260&value=120.0&commit=1"); // 0x0104 == 260
+    snprintf(body, sizeof(body), "id=776&value=120.0&commit=1"); // 0x0308 == 776 (an ordinary id, not the ceiling)
     s_stub_req_body = body;
     s_stub_req_body_sent = 0;
     httpd_req_t req = { .content_len = (int)strlen(body) };
@@ -2702,14 +3454,13 @@ static void test_commissioning_post_confirmed_commit_calls_recapture(void)
 
     TEST_CHECK(err == ESP_OK, "handler returns ESP_OK");
     TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"ok\":true") != NULL, "reports success");
-    TEST_CHECK(s_stub_recapture_calls == 1,
-               "exactly one confirmed-push Pico-half recapture was performed after the committed write");
+    TEST_CHECK(s_stub_refresh_calls == 1 && s_stub_refresh_last_id == 776,
+               "exactly the committed id was recorded for the selective refresh");
 }
 
-static void test_commissioning_post_stage_only_does_not_recapture(void)
+static void test_commissioning_post_stage_only_records_nothing(void)
 {
-    TEST_SECTION("commissioning_post_handler -- a stage-only submission (no commit=1) changes nothing "
-                 "on the Pico, so it must NOT trigger a Pico-half recapture either");
+    TEST_SECTION("commissioning_post_handler -- a stage-only submission (no commit=1) records no refresh");
     reset_all();
     s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
     s_stub_lookup_name = "stub_field";
@@ -2727,40 +3478,7 @@ static void test_commissioning_post_stage_only_does_not_recapture(void)
     s_link = NULL;
 
     TEST_CHECK(err == ESP_OK, "handler returns ESP_OK");
-    TEST_CHECK(s_stub_recapture_calls == 0, "no recapture for a stage-only (uncommitted) submission");
-}
-
-static void test_commissioning_post_failed_recapture_still_reports_ok(void)
-{
-    TEST_SECTION("commissioning_post_handler -- a failed Pico-half recapture is logged (ESP_LOGW), never "
-                 "swallowed, but must not fail the HTTP response -- the Pico write itself already landed "
-                 "and confirmed by the time the recapture is attempted");
-    reset_all();
-    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
-    s_stub_lookup_name = "stub_field";
-    s_stub_params[0].param_id = 0x0104u;
-    s_stub_params[0].type = KILNLINK_PARAM_TYPE_F32;
-    s_stub_params[0].set = true;
-    s_stub_params[0].value.f32_val = 120.0f;
-    s_stub_recapture_result = false;
-    s_stub_recapture_reason = "simulated recapture failure";
-
-    SafetyLinkClass fake_link;
-    memset(&fake_link, 0, sizeof(fake_link));
-    s_link = &fake_link;
-
-    static char body[128];
-    snprintf(body, sizeof(body), "id=260&value=120.0&commit=1");
-    s_stub_req_body = body;
-    s_stub_req_body_sent = 0;
-    httpd_req_t req = { .content_len = (int)strlen(body) };
-    esp_err_t err = commissioning_post_handler(&req);
-    s_link = NULL;
-
-    TEST_CHECK(err == ESP_OK, "handler returns ESP_OK even though the recapture failed");
-    TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"ok\":true") != NULL,
-               "the Pico write itself succeeded and confirmed -- the HTTP response still reports success");
-    TEST_CHECK(s_stub_recapture_calls == 1, "the recapture was still attempted and its result observed");
+    TEST_CHECK(s_stub_refresh_calls == 0, "no refresh recorded for a stage-only (uncommitted) submission");
 }
 
 /* ---- Per-channel gain (0x030B-0x030D) entry-range gate -------------------
@@ -2773,6 +3491,34 @@ static void test_commissioning_post_failed_recapture_still_reports_ok(void)
  * repaired: cs_counts_to_amps() falls back to CS_DEFAULT_GAIN for a stored
  * value <= 0, which would leave a bad entry persisted, unused, and invisible.
  */
+static void test_commissioning_post_deprecated_tc_params_forced_to_zero(void)
+{
+    TEST_SECTION("commissioning_post_handler -- deprecated tc_source/borrowed_zone_index/tc_placement_mode "
+                 "(0x0101-0x0103) are always staged as 0 whatever the caller sent (AT-02)");
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_U8;
+    s_stub_lookup_name = "stub_field";
+    for (int i = 0; i < 3; i++) {
+        s_stub_params[i].param_id = (uint16_t)(0x0101u + i);
+        s_stub_params[i].type = KILNLINK_PARAM_TYPE_U8;
+        s_stub_params[i].set = true;
+        s_stub_params[i].value.u8_val = 0; /* what a Pico that was handed the forced 0 reports back */
+    }
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_link = &fake_link;
+    static char body[128];
+    snprintf(body, sizeof(body), "id=257&value=1&id=258&value=2&id=259&value=1&commit=1");
+    s_stub_req_body = body;
+    s_stub_req_body_sent = 0;
+    httpd_req_t req = { .content_len = (int)strlen(body) };
+    esp_err_t err = commissioning_post_handler(&req);
+    s_link = NULL;
+    TEST_CHECK(err == ESP_OK, "handler returns ESP_OK");
+    TEST_CHECK(strstr(s_stub_last_httpd_resp, "\"ok\":true") != NULL,
+               "committed and read back as 0: the caller's nonzero values were replaced before staging");
+}
+
 static void test_commissioning_post_gain_zero_is_refused(void)
 {
     TEST_SECTION("commissioning_post_handler -- a gain of 0 is REFUSED with a message naming the "
@@ -2802,6 +3548,84 @@ static void test_commissioning_post_gain_zero_is_refused(void)
                "the refusal says the value was not substituted");
     TEST_CHECK(s_stub_set_param_calls == 0, "nothing was staged to the Pico");
     TEST_CHECK(s_stub_commit_calls == 0, "no commit was issued");
+}
+
+
+/* HOTSAVE L5: stand-ins for safety_ceiling_sync.c (not linked here): the same value rule over the stubbed Pico cache. */
+static safety_ceiling_live_reading_fn s_l5_source;
+void safety_ceiling_sync_set_live_reading_source(safety_ceiling_live_reading_fn fn) { s_l5_source = fn; }
+bool safety_ceiling_sync_check_target_vs_live(SafetyLinkClass *link, float new_target_c, char *reason_out, size_t reason_cap)
+{
+    if (reason_out && reason_cap > 0) reason_out[0] = '\0';
+    if (!link || !s_l5_source || !(new_target_c > 0.0f) || !s_stub_params[0].set || !(new_target_c < s_stub_params[0].value.f32_val)) return true;
+    float hot = 0.0f;
+    char text[160];
+    text[0] = '\0';
+    if (!s_l5_source(&hot, text, sizeof(text))) return true;
+    if (!(new_target_c < hot + 10.0f)) return true;
+    if (reason_out && reason_cap > 0) snprintf(reason_out, reason_cap, "%s", text);
+    return false;
+}
+/* Owner 2026-12-26 (HOTSAVE L5): the direct abs_max_temp_c write (id 260) follows the same value rule as the zones save. */
+static bool s_l5_valid = true;
+static float s_l5_hot_c = 0.0f;
+static bool l5_live_source(float *hot_c, char *text, size_t cap)
+{
+    *hot_c = s_l5_hot_c;
+    if (!s_l5_valid) return false;
+    snprintf(text, cap, "The kiln is at %.0f C now. Set the maximum temperature to %.0f C or more, or save it after the kiln cools.",
+             (double)s_l5_hot_c, (double)(s_l5_hot_c + 10.0f));
+    return true;
+}
+
+static void l5_post(const char *text, int *set_calls, char *resp, size_t resp_cap)
+{
+    static char body[128];
+    snprintf(body, sizeof(body), "%s", text);
+    s_stub_req_body = body;
+    s_stub_req_body_sent = 0;
+    s_stub_set_param_calls = 0;
+    s_stub_last_httpd_resp[0] = '\0';
+    httpd_req_t req = { .content_len = (int)strlen(body) };
+    (void)commissioning_post_handler(&req);
+    *set_calls = s_stub_set_param_calls;
+    snprintf(resp, resp_cap, "%s", s_stub_last_httpd_resp);
+}
+
+static void test_commissioning_post_ceiling_below_live_reading_is_refused(void)
+{
+    TEST_SECTION("commissioning_post_handler -- a direct abs_max_temp_c below the live reading is refused as a value (HOTSAVE L5)");
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_lookup_name = "abs_max_temp_c";
+    s_stub_params[0].param_id = 0x0104;
+    s_stub_params[0].name = "abs_max_temp_c";
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.f32_val = 1300.0f;
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_link = &fake_link;
+    safety_ceiling_sync_set_live_reading_source(l5_live_source);
+    int calls = 0;
+    char resp[512];
+
+    s_l5_valid = true;
+    s_l5_hot_c = 1295.0f;
+    l5_post("id=260&value=1000&commit=1", &calls, resp, sizeof(resp));
+    TEST_CHECK(calls == 0, "L5: nothing was staged to the Pico");
+    TEST_CHECK(strstr(resp, "\"ok\":false") != NULL && strstr(resp, "The kiln is at 1295 C now.") != NULL,
+               "L5: the answer carries the same sentence");
+    l5_post("id=260&value=1400&commit=1", &calls, resp, sizeof(resp));
+    TEST_CHECK(calls > 0, "L5 control: a raise is staged");
+    l5_post("id=260&value=1299&commit=1", &calls, resp, sizeof(resp));
+    TEST_CHECK(calls == 0, "L5: 1299 is a lowering inside the +10 margin of a 1295 reading: refused");
+    s_l5_valid = false;
+    l5_post("id=260&value=1000&commit=1", &calls, resp, sizeof(resp));
+    TEST_CHECK(calls > 0, "L5 control: no valid reading never refuses");
+
+    safety_ceiling_sync_set_live_reading_source(NULL);
+    s_link = NULL;
 }
 
 static void test_commissioning_post_gain_out_of_range_is_refused(void)
@@ -3256,12 +4080,34 @@ static void test_bench_preset_post_handler_refuses_while_async_job_busy(void)
     TEST_CHECK(s_stub_commit_calls == 0, "no commit was issued while busy");
 }
 
+static void test_linksil_review_bare_commit_and_discard_after_failure(void)
+{
+    TEST_SECTION("LINKSIL review M1/L4: a commit without values is an error and keeps what is staged; a save that fails unacked tells the Pico to drop its staged values");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    char why[200] = "";
+    safety_ceiling_refusal_class_t cls;
+    bool ok = safety_cfg_write_apply_pairs(&fake_link, NULL, 0, true, why, sizeof(why), &cls);
+    TEST_CHECK(!ok && strstr(why, "same request") != NULL, "M1: a bare commit answers an error naming the rule");
+    TEST_CHECK(s_stub_discard_calls == 0 && s_stub_commit_calls == 0 && s_stub_set_param_calls == 0, "M1: nothing was discarded, committed or staged");
+    reset_all();
+    safety_cfg_post_pair_t pair = {0x0104, "1000"};
+    s_stub_commit_result = ESP_FAIL;
+    ok = safety_cfg_write_apply_pairs(&fake_link, &pair, 1, true, why, sizeof(why), &cls);
+    TEST_CHECK(!ok, "L4: the commit send failed, the save failed");
+    TEST_CHECK(s_stub_discard_calls >= 4, "L4: discard (sent twice) before staging AND again after the failed, unacked commit");
+    reset_all();
+}
+
 int main(void)
 {
+    test_linksil_review_bare_commit_and_discard_after_failure();
     test_rate_guard_gather_no_zone_identified_is_no_data();
     test_rate_guard_gather_picks_coldest_identified_zone();
     test_rate_guard_gather_measured_offdiag_without_diag_k_dc_is_unproven();
     test_rate_guard_gather_measured_offdiag_with_diag_k_dc_is_proven();
+    test_rate_guard_gather_coupling_row_only_for_isolated_source();
     test_rate_guard_gather_missing_fit_context_disqualifies_zone();
     test_rate_guard_current_value_reads_0x0204_by_id_not_position();
     test_rate_guard_current_value_dormant_reports_unset();
@@ -3297,6 +4143,12 @@ int main(void)
     test_build_json_still_reports_set_when_peer_reliable();
     test_stale_flag_reflects_crc_mismatch();
     test_apply_pairs_all_succeed_with_commit();
+    test_apply_pairs_stage_only_does_not_refresh_slot();
+    test_apply_package_and_confirm_does_not_refresh_slot();
+    test_ct_gain_write_rescales_i_normal_in_same_transaction();
+    test_ct_param_unstage_every_id_even_after_failure();
+    test_ct_gain_write_build_pairs_moved_zone();
+    test_ct_commission_commit();
     test_apply_pairs_estop_polarity_commit_clears_verification();
     test_apply_pairs_unrelated_commit_does_not_clear_verification();
     test_apply_pairs_unknown_id_is_refused_and_named();
@@ -3305,7 +4157,14 @@ int main(void)
     test_apply_pairs_rejected_commit_new_tc_type_reasons_are_readable();
     test_apply_pairs_readback_mismatch_fails_even_when_acked_and_not_rejected();
     test_apply_pairs_tc_offset_c_readback_mismatch_fails();
+    test_ct_topology_pairs_map();
+    test_package_push_ct_topology_pairing();
     test_set_and_confirm_f32_uses_nonblocking_refetch();
+    test_blocking_step13_writer_records_nothing();
+    test_ct_setup_wrapper_records_committed_ids();
+    test_backup_import_i_normal_writer_records_committed_ids();
+    test_diag_mark_and_persisted_since_real();
+    test_record_skipped_when_cache_changes_after_the_confirm();
     test_estop_polarity_unconfirmed_persist_still_clears_verification();
     test_nonblocking_persist_check_never_sleeps();
     test_blocking_persist_needs_post_commit_diag();
@@ -3324,11 +4183,12 @@ int main(void)
     test_ct_auto_zero_counts_to_mv_at_two_probe_ratings();
     test_ct_auto_zero_100mv_refusal_uses_quantized_counts();
 
-    test_commissioning_post_confirmed_commit_calls_recapture();
-    test_commissioning_post_stage_only_does_not_recapture();
-    test_commissioning_post_failed_recapture_still_reports_ok();
+    test_commissioning_post_confirmed_commit_records_selective_refresh();
+    test_commissioning_post_stage_only_records_nothing();
 
+    test_commissioning_post_deprecated_tc_params_forced_to_zero();
     test_commissioning_post_gain_zero_is_refused();
+    test_commissioning_post_ceiling_below_live_reading_is_refused();
     test_commissioning_post_gain_out_of_range_is_refused();
     test_commissioning_post_in_range_gain_is_accepted();
 

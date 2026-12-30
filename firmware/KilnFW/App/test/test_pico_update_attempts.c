@@ -19,8 +19,31 @@ static void reset_store(void)
 
 static void test_crc32_reference_vector(void)
 {
-    uint32_t crc = crc32_compute("123456789", 9);
-    TEST_CHECK(crc == 0xCBF43926u, "crc32_compute reference vector (same algorithm as boot_guard.c)");
+    uint32_t crc = kiln_crc32_le(0, (const uint8_t *)"123456789", 9);
+    TEST_CHECK(crc == 0xCBF43926u, "CRC-32 reference vector");
+}
+
+static void test_pair_hash_old_stored_value_unchanged(void)
+{
+    // 0x254CD790 = zlib CRC-32 of 09 "expectedA" FF 06 "abc123", what the former local CRC-32 produced.
+    uint8_t obs[] = "abc123";
+    TEST_CHECK(pico_update_attempts_pair_hash("expectedA", obs, 6) == 0x254CD790u,
+               "pair hash keeps the value an old build stored");
+}
+
+static void test_record_crc_old_stored_value_still_verifies(void)
+{
+    // 0x94FB33DF = zlib CRC-32 of the 20 record bytes below, i.e. what the
+    // former local CRC-32 stored.
+    pico_update_attempts_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.version = PUA_RECORD_VERSION;
+    rec.pair_hash = 0x1234u;
+    rec.attempt_count = 2;
+    rec.failed = 1;
+    rec.last_slot = 1;
+    rec.crc32 = 0x94FB33DFu;
+    TEST_CHECK(record_is_valid(&rec), "stored attempts record from an old build verifies");
 }
 
 static void test_record_crc_detects_corruption(void)
@@ -331,6 +354,8 @@ static void test_next_slot_disagreement_wire_wins_and_guess_updated(void)
 void run_test_pico_update_attempts(void)
 {
     test_crc32_reference_vector();
+    test_pair_hash_old_stored_value_unchanged();
+    test_record_crc_old_stored_value_still_verifies();
     test_record_crc_detects_corruption();
     test_pair_hash_distinguishes_expected_and_observed();
     test_fresh_pair_has_no_record();

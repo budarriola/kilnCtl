@@ -2,6 +2,7 @@
 #include "zones_http.h"
 #include "http_auth_http.h" // kiln_http_register() -- WEB_AUTH_PLAN.md section 5
 #include "zones_http_internal.h"
+#include "esp_attr.h"
 #include "zones_config_json.h" /* the HTTP-free core -- zone_cfg_t/zones_cfg_t/
                                 * zone_timing_profile_t, the versioned-blob decode/
                                 * validate/CRC logic, and the field parsers this file
@@ -334,20 +335,6 @@ extern const uint8_t zones_page_html_gz_end[] asm("_binary_zones_page_html_gz_en
 extern const uint8_t safety_config_page_html_gz_start[] asm("_binary_safety_config_page_html_gz_start");
 extern const uint8_t safety_config_page_html_gz_end[] asm("_binary_safety_config_page_html_gz_end");
 
-/* Tuning-method recommendation evidence artifact (OWNER REQUEST 2026-09-02
- * part 2/2). Embedded PLAIN, not gzipped -- see App/drivers/CMakeLists.txt's
- * KILNCTL_TUNING_REC_SRC comment: it is a few hundred bytes to a few KB, and
- * a JSON-only endpoint this small does not carry its own weight as a second
- * gzip content-negotiation path. Staged at configure time from
- * tools/PcTools/config_presets/tuning_recommendations.json when the
- * simulation campaign has produced one, or from this component's own
- * tuning_recommendations_fallback.json (schema_version 1, empty
- * recommendations list) when it has not -- either way this symbol always
- * exists and is always valid JSON zones_page.html's tuningRecArtifactUsable()
- * can parse. */
-extern const uint8_t tuning_recommendations_json_start[] asm("_binary_tuning_recommendations_json_start");
-extern const uint8_t tuning_recommendations_json_end[] asm("_binary_tuning_recommendations_json_end");
-
 /* One zone per configured thermocouple channel -- see zones_http.h. Bounded
  * by the hardware, not by anything a client can grow. */
 /* Field order below is deliberately NOT declaration order/POST-form order:
@@ -607,7 +594,9 @@ static esp_err_t ct_channel_map_get_handler(httpd_req_t *req)
              * committed_zone[ZONE_CT_CHANNEL_COUNT], and the two counts are
              * not guaranteed equal -- MAX31856_CHANNEL_COUNT bounds a
              * different axis (physical thermocouple channels) entirely. */
-            if (row.set && row.value.u8_val < ZONE_CT_CHANNEL_COUNT) {
+            /* M1: the committed value is a RELAY index (0..KILN_IO_RELAY_COUNT-1), and with any-relay-any-zone
+             * relay 3 (K1/J3) is a legal value. Bounding it by ZONE_CT_CHANNEL_COUNT (3) hid a committed 3. */
+            if (row.set && row.value.u8_val < KILN_IO_RELAY_COUNT) {
                 raw_zone[c] = row.value.u8_val;
                 rows_set = (uint8_t)(rows_set | (1u << c));
             }
@@ -649,6 +638,23 @@ static esp_err_t ct_channel_map_get_handler(httpd_req_t *req)
         o += snprintf(json + o, sizeof(json) - (size_t)o, "%s%u", c == 0 ? "" : ",",
                       (unsigned)committed_zone[c]);
     }
+    /* Since B2 zone[]/committed_zone[] hold RELAY indices (0..3), not zone
+     * indices. The old keys stay for compatibility; relay[]/committed_relay[]
+     * carry the same values under the honest name. */
+    if (o > 0 && (size_t)o < sizeof(json)) {
+        o += snprintf(json + o, sizeof(json) - (size_t)o, "],\"relay\":[");
+    }
+    for (unsigned c = 0; c < ZONE_CT_CHANNEL_COUNT && o > 0 && (size_t)o < sizeof(json); c++) {
+        o += snprintf(json + o, sizeof(json) - (size_t)o, "%s%u", c == 0 ? "" : ",",
+                      (unsigned)zone_for_ch[c]);
+    }
+    if (o > 0 && (size_t)o < sizeof(json)) {
+        o += snprintf(json + o, sizeof(json) - (size_t)o, "],\"committed_relay\":[");
+    }
+    for (unsigned c = 0; c < ZONE_CT_CHANNEL_COUNT && o > 0 && (size_t)o < sizeof(json); c++) {
+        o += snprintf(json + o, sizeof(json) - (size_t)o, "%s%u", c == 0 ? "" : ",",
+                      (unsigned)committed_zone[c]);
+    }
     if (o > 0 && (size_t)o < sizeof(json)) {
         o += snprintf(json + o, sizeof(json) - (size_t)o, "],\"k_mask\":%u,\"k\":[",
                       (unsigned)k_mask);
@@ -668,54 +674,140 @@ static esp_err_t ct_channel_map_get_handler(httpd_req_t *req)
     return httpd_resp_send(req, json, (o > 0 && (size_t)o < sizeof(json)) ? (size_t)o : 0);
 }
 
-/* GET /api/tuning_recommendations -- serves the embedded evidence artifact
- * (real or fallback, see the extern symbols' comment above) as-is. Not
- * gzip-negotiated (see that comment); web_set_asset_cache_headers() is
- * deliberately NOT applied here, unlike the *_page.html handlers -- this
- * body changes across firmware builds as the campaign's artifact is
- * updated, and a stale cached copy would silently show old recommendations
- * after a flash that carries new evidence. */
-/* REVIEW 2026-09-02 (Opus round 4): -1 for the NUL. EMBED_TXTFILES appends a
- * null byte and places the _end symbol AFTER it (see the generated
- * build/tuning_recommendations.json.S: the byte run ends
- * "... 0x7d, 0x0d, 0x0a, 0x00" and the file's own
- * tuning_recommendations_json_length symbol is 4152 while _end - _start is
- * 4153). The sibling *_page_html_gz handlers use the bare difference and get
- * away with it because a gzip decoder stops at the end of the deflate
- * stream and ignores the trailing byte -- but JSON.parse() does not: a body
- * with a trailing NUL throws SyntaxError, zones_page.html's
- * fetch().then(r => r.json()) catch sets tuningRecArtifact = null, and the
- * panel reports "no tuning recommendation data on this board yet" for every
- * request, even with the real campaign artifact embedded. Send the file's
- * own length, not the file plus the terminator IDF added for C-string use.
- *
- * Pulled out of tuning_rec_get_handler() as its own pure function (2026-09-02,
- * host-link fix for commit 333dd4e) so the host test suite can prove this
- * arithmetic directly: tuning_recommendations_json_start/_end are ESP-IDF
- * EMBED_FILES symbols with no host-toolchain equivalent, so
- * test_zones_http.c can only supply 1-byte placeholder stand-ins for THOSE
- * two names (same convention as every other *_page_html_gz pair in this
- * file) -- not a real adjacent start/end pair whose difference means
- * anything. This helper takes start/end as plain arguments instead, so the
- * test can hand it a real, deliberately-adjacent synthetic buffer and
- * verify the "-1 for the trailing NUL, floor at 0" logic itself, independent
- * of how the real symbols are laid out in flash. */
-static size_t tuning_rec_body_len(const uint8_t *start, const uint8_t *end)
+/* Last tc_type successfully programmed per channel, +1 (0 = unknown / never programmed this boot).
+ * PSRAM: the internal DRAM bss budget has no room for new statics. */
+EXT_RAM_BSS_ATTR static uint8_t s_prog_tc_plus1[MAX31856_CHANNEL_COUNT];
+/* Serialises compute/send/record in zones_config_apply_channel_tc_types() (two committers, e.g. a POST
+ * and a kiln-config swap, must not interleave their sends and cache writes). The handle is a heap
+ * mutex created at the top of zones_http_start(), before the boot apply and before any config
+ * is valid (every apply returns early until s_zones_config_valid), so no apply can precede it; only the pointer lives in (PSRAM) bss. */
+EXT_RAM_BSS_ATTR static SemaphoreHandle_t s_tc_apply_lock;
+/* A committer sets this BEFORE waiting for the lock; whoever holds the lock re-applies (fresh
+ * snapshot, at most two passes) before giving it, so the committed change is applied by the holder
+ * instead of waiting for the next commit. Set before the wait so a request landing after the holder's
+ * last check is still seen. Cross-task, hence volatile. PSRAM: no internal bss. */
+EXT_RAM_BSS_ATTR static volatile uint8_t s_tc_apply_pending;
+#define TC_APPLY_LOCK_WAIT_MS 5000
+#define TC_INVALIDATE_LOCK_WAIT_MS 100
+
+/* A PC tool reprogrammed channel `ch` behind this module's back (uart_bridge CONFIG_CHANNEL /
+ * WRITE_REG): forget what we last programmed so the next zones commit resends it. */
+void zones_config_tc_cache_invalidate(uint8_t ch)
 {
-    const size_t raw = (size_t)(end - start);
-    return raw > 0 ? raw - 1 : 0;
+    if (ch >= MAX31856_CHANNEL_COUNT) {
+        return;
+    }
+    /* Short wait so an in-flight apply's cache write cannot land after this; on timeout still zero it. */
+    bool held = s_tc_apply_lock != NULL &&
+                xSemaphoreTake(s_tc_apply_lock, pdMS_TO_TICKS(TC_INVALIDATE_LOCK_WAIT_MS)) == pdTRUE;
+    s_prog_tc_plus1[ch] = 0;
+    if (held) {
+        xSemaphoreGive(s_tc_apply_lock);
+    }
 }
 
-static esp_err_t tuning_rec_get_handler(httpd_req_t *req)
+/* Derive each MAX31856 channel's thermocouple type from the zones config (A6: keyed on the channel a
+ * zone's non-J7 thermo_mask names; an unowned channel is Type K) and push every channel whose type
+ * differs from what was last programmed through the thermo owner command path (never a register
+ * write from this task: the owner applies the ZR-52..58 config-change/discard-window rules). Boot,
+ * every live config commit (POST /api/zones, backup restore, kiln-config import/swap, aux restore,
+ * LCD tc_type) share this one derivation.
+ * Gated on s_zones_config_valid: a zeroed config reads tc_type 0 = Type B, not this kiln's Type K. */
+static void tc_apply_pass(void);
+
+void zones_config_apply_channel_tc_types(void)
 {
-    httpd_resp_set_type(req, "application/json");
-    const size_t tuning_rec_len =
-        tuning_rec_body_len(tuning_recommendations_json_start, tuning_recommendations_json_end);
-    return httpd_resp_send(req, (const char *)tuning_recommendations_json_start, tuning_rec_len);
+    if (!s_zones_config_valid) {
+        return;
+    }
+    if (s_tc_apply_lock == NULL) {
+        tc_apply_pass(); /* no lock: one unserialised pass */
+        return;
+    }
+    s_tc_apply_pending = 1; /* before the wait: the holder sees it even if we time out */
+    if (xSemaphoreTake(s_tc_apply_lock, pdMS_TO_TICKS(TC_APPLY_LOCK_WAIT_MS)) != pdTRUE) {
+        /* The committed change was not sent: forget what we programmed so the next commit resends;
+         * the pending flag asks the current lock holder to re-apply with a fresh snapshot. */
+        memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+        ESP_LOGW(ZONES_HTTP_TAG, "tc_type apply: lock wait timed out -- deferred to the holder, cache reset");
+        return;
+    }
+    for (int n = 0; n < 2 && s_tc_apply_pending; n++) {
+        s_tc_apply_pending = 0;
+        tc_apply_pass();
+    }
+    xSemaphoreGive(s_tc_apply_lock);
+    /* A waiter that set pending during pass 2 and timed out would otherwise be dropped: one bounded
+     * retry (non-blocking take). If the take fails, a holder in its main loop re-checks the flag and
+     * applies it; zones_config_tc_cache_invalidate or an apply inside its own retry does not, so the
+     * update waits for the next commit (the timed-out waiter already reset the cache, so that commit
+     * resends). */
+    if (s_tc_apply_pending && xSemaphoreTake(s_tc_apply_lock, 0) == pdTRUE) {
+        s_tc_apply_pending = 0;
+        tc_apply_pass();
+        xSemaphoreGive(s_tc_apply_lock);
+    }
+}
+
+static void tc_apply_pass(void)
+{
+    uint8_t masks[MAX31856_CHANNEL_COUNT];
+    uint8_t types[MAX31856_CHANNEL_COUNT];
+    uint8_t count;
+    zones_cfg_lock(); /* bytes only: no producer call under the lock */
+    count = s_zones.cfg.thermo_count;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        masks[zi] = (zi < count) ? s_zones.cfg.zones[zi].thermo_mask : 0;
+        types[zi] = (zi < count) ? s_zones.cfg.zones[zi].tc_type : 0;
+    }
+    zones_cfg_unlock();
+    uint8_t want[MAX31856_CHANNEL_COUNT];
+    for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+        want[i] = THERMO_TC_K;
+        for (uint8_t zi = 0; zi < count && zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (!zones_thermo_mask_is_safety_tc(masks[zi]) && (masks[zi] & (1u << i)) != 0) {
+                want[i] = types[zi];
+                break;
+            }
+        }
+    }
+    MAX31856Config default_cfg;
+    MAX31856_config_default(&default_cfg); /* avg_mode/filter_50hz/auto_convert only */
+    for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+        uint8_t tc_type = want[i];
+        if (tc_type > ZONE_TC_TYPE_MAX_REAL) {
+            /* Defensive: a corrupted blob. Leave the channel's hardware config unchanged. */
+            ESP_LOGE(ZONES_HTTP_TAG, "ch%u: stored tc_type=%u is not a real thermocouple type -- leaving "
+                          "this channel's hardware config unchanged", i, (unsigned)tc_type);
+            continue;
+        }
+        if (s_prog_tc_plus1[i] == (uint8_t)(tc_type + 1u)) {
+            continue; /* already programmed */
+        }
+        esp_err_t tc_err = thermo_owner_command_config_channel(
+            i, tc_type, default_cfg.avg_mode, default_cfg.filter_50hz, default_cfg.auto_convert);
+        if (tc_err != ESP_OK) {
+            /* ESP_ERR_NOT_FOUND: channel not populated (expected). A timeout may still have been
+             * applied by the owner, so the cache goes back to "unknown" (not the previous value) and
+             * the next apply resends. */
+            s_prog_tc_plus1[i] = 0;
+            ESP_LOGW(ZONES_HTTP_TAG, "ch%u: could not apply tc_type=%u: %s", i, (unsigned)tc_type,
+                     esp_err_to_name(tc_err));
+        } else {
+            s_prog_tc_plus1[i] = (uint8_t)(tc_type + 1u);
+            ESP_LOGI(ZONES_HTTP_TAG, "ch%u: applied thermocouple type %u", i, (unsigned)tc_type);
+        }
+    }
 }
 
 esp_err_t zones_http_start(void)
 {
+    if (s_tc_apply_lock == NULL) {
+        s_tc_apply_lock = xSemaphoreCreateMutex();
+        if (s_tc_apply_lock == NULL) {
+            ESP_LOGE(ZONES_HTTP_TAG, "tc_type apply lock create failed -- applies run unserialised");
+        }
+    }
     /* Review web7 LOW-4: the generation is RAM-only and restarts every boot; a random boot seed keeps a pre-reboot
      * page's expected_generation from matching a post-reboot count. Never 0 (a zero-initialised cache must differ). */
     s_config_generation = (hal_sysinfo_random_u32() & 0x3fffffffu) | 1u;
@@ -783,6 +875,17 @@ esp_err_t zones_http_start(void)
         ESP_LOGW(ZONES_HTTP_TAG, "zones config did NOT load cleanly -- zone commanding is refused until a valid "
                       "config is loaded or saved (TODO.md 8.2 'Tie it to the guards')");
     }
+    /* A store with no usable content (new board, factory reset, refused too-old or corrupt blob) starts with the one
+     * "Default" timing profile the version migration also creates (WIZDRIVE H1): GET /api/zones then lists it, and the
+     * pages' whole-page POST (which must carry tp0_name) works on a blank board. RAM only, nothing is written here. */
+    zones_cfg_load_fault_t seed_fault;
+    bool newer_store = zones_config_get_load_fault(&seed_fault) && seed_fault.kind == ZONES_CFG_LOAD_FAULT_NEWER;
+    /* A store written by a NEWER firmware (a downgrade) is never seeded: the web pages' save then keeps being refused for the
+     * missing timing profile, exactly as before, so nothing can overwrite the newer data. */
+    if (s_zones.cfg.timing_profile_count == 0 && !newer_store) {
+        s_zones.cfg.timing_profile_count = 1;
+        snprintf(s_zones.cfg.timing_profiles[0].name, sizeof(s_zones.cfg.timing_profiles[0].name), "Default");
+    }
     /* A load replaces the whole config, not one field, so it counts as a
      * change even on the very first boot -- both branches above land here.
      * In the normal start-up order nothing is running yet and nobody has
@@ -816,41 +919,9 @@ esp_err_t zones_http_start(void)
      * for anyone who never touches this setting" outcome the migration
      * above exists to guarantee for a config that WAS successfully loaded;
      * this is the mirror-image guarantee for a config that was not. */
-    if (s_zones_config_valid) {
-        MAX31856Config default_cfg;
-        MAX31856_config_default(&default_cfg); /* avg_mode/filter_50hz/auto_convert only --
-                                                 * tc_type below is overridden per channel. */
-        for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-            uint8_t tc_type = s_zones.cfg.zones[i].tc_type;
-            if (tc_type > ZONE_TC_TYPE_MAX_REAL) {
-                /* Defensive only: parse_zone_fields()/the migration above both
-                 * bound this to 0-7 before it can ever reach flash, so this
-                 * should be unreachable outside a corrupted blob that still
-                 * happened to pass the version/size checks. Fail safe by
-                 * leaving this channel at whatever MAX31856_start_all()
-                 * already configured (Type K) rather than writing a
-                 * voltage-input mode into a thermocouple channel's register. */
-                ESP_LOGE(ZONES_HTTP_TAG, "ch%u: stored tc_type=%u is not a real thermocouple type -- leaving "
-                              "this channel's hardware config unchanged",
-                         i, (unsigned)tc_type);
-                continue;
-            }
-            esp_err_t tc_err = thermo_owner_command_config_channel(
-                i, tc_type, default_cfg.avg_mode, default_cfg.filter_50hz, default_cfg.auto_convert);
-            if (tc_err != ESP_OK) {
-                /* ESP_ERR_NOT_FOUND is the expected, unremarkable case for a
-                 * channel that isn't physically populated (this bench has 3
-                 * of MAX31856_CHANNEL_COUNT fitted) -- logged at the same
-                 * WARN level as MAX31856_start_all()'s own per-channel
-                 * bring-up failures, not ERROR, for the same reason. */
-                ESP_LOGW(ZONES_HTTP_TAG, "ch%u: could not apply persisted tc_type=%u at boot: %s", i,
-                         (unsigned)tc_type, esp_err_to_name(tc_err));
-            } else {
-                ESP_LOGI(ZONES_HTTP_TAG, "ch%u: applied persisted thermocouple type %u from NVS", i,
-                         (unsigned)tc_type);
-            }
-        }
-    }
+    s_tc_apply_pending = 0;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1)); /* boot: nothing programmed yet */
+    zones_config_apply_channel_tc_types();
 
     httpd_handle_t server = wifi_provision_http_get_server();
     if (!server) {
@@ -887,9 +958,6 @@ esp_err_t zones_http_start(void)
     };
     static const httpd_uri_t ct_map_uri = {
         .uri = "/api/zones/ct_channel_map", .method = HTTP_GET, .handler = ct_channel_map_get_handler,
-    };
-    static const httpd_uri_t tuning_rec_uri = {
-        .uri = "/api/tuning_recommendations", .method = HTTP_GET, .handler = tuning_rec_get_handler,
     };
     err = kiln_http_register(server, &page_uri);
     if (err != ESP_OK) {
@@ -939,11 +1007,6 @@ esp_err_t zones_http_start(void)
     err = kiln_http_register(server, &ct_map_uri);
     if (err != ESP_OK) {
         ESP_LOGE(ZONES_HTTP_TAG, "httpd_register_uri_handler(GET ct_channel_map) failed: %s", esp_err_to_name(err));
-        return err;
-    }
-    err = kiln_http_register(server, &tuning_rec_uri);
-    if (err != ESP_OK) {
-        ESP_LOGE(ZONES_HTTP_TAG, "httpd_register_uri_handler(GET tuning_recommendations) failed: %s", esp_err_to_name(err));
         return err;
     }
 

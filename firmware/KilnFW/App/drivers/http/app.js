@@ -138,7 +138,7 @@
     2: 'temperature moving the wrong direction', 3: 'runaway heating (welded contact / shorted SSR?)',
     4: 'drifted from setpoint after settling', 5: 'over absolute max temperature',
     6: 'under absolute min temperature', 7: 'sensor reading invalid',
-    8: 'reading frozen while duty > 0', 9: 'cross-zone plausibility check failed',
+    8: 'reading frozen while the element is on', 9: 'cross-zone plausibility check failed',
     10: 'relay autotune: no oscillation seen (element may be dead)'
   };
   window.thermalGuardWords = function (guard) { return THERMAL_GUARD_WORDS[guard] || ('guard ' + guard); };
@@ -303,8 +303,478 @@
   // failure. Exported the same way kcConfirm/kcEscapeHtml are so every page
   // checks the SAME name rather than each re-deriving `err.name ===
   // 'AuthCancelled'` by hand.
+  // KCDUR_BEGIN
+  // One formatter for every duration or remaining-time estimate the pages show (owner 2026-12-24: "dont show estimates in only minuts if it is longer
+  // than an hour"). Under 1 minute "N s", under 10 minutes "M min S s", under 1 hour "N min", from 1 hour "H h MM min" ("H h" on the hour); no value of 60
+  // minutes or more is ever shown in minutes only, and rounding to whole minutes happens BEFORE the split so "1 h 60 min" cannot appear. null,
+  // NaN, negative or non-numeric gives ''.
+  window.kcDur = function (s) {
+    if (s === null || s === undefined || s === '' || typeof s === 'boolean') return '';
+    s = Number(s);
+    if (!isFinite(s) || s < 0) return '';
+    s = Math.round(s);
+    if (s < 60) return s + ' s';
+    if (s < 600) return Math.floor(s / 60) + ' min' + (s % 60 ? ' ' + (s % 60) + ' s' : '');
+    var m = Math.round(s / 60);
+    if (m < 60) return m + ' min';
+    var h = Math.floor(m / 60), mm = m % 60;
+    return h + ' h' + (mm ? ' ' + mm + ' min' : '');
+  };
+  // The same for a count of minutes (peak hold, profile hold, one-sample-per-minute traces): 90 -> "1 h 30 min", 780 -> "13 h".
+  window.kcDurMin = function (m) {
+    if (m === null || m === undefined || m === '' || typeof m === 'boolean') return '';
+    if (Number(m) === 0) return '0 min'; // not "0 s" (a hold-0 firing, an empty trace)
+    return window.kcDur(Number(m) * 60);
+  };
+  // 12-hour clock text for a minute of the day (0 to 1439; 1440 reads as 0): 0 -> "12:00 AM", 960 -> "4:00 PM". One formatter for kcDoneAround and the rates page.
+  window.kcClock12 = function (minuteOfDay) {
+    var v = ((Math.round(Number(minuteOfDay)) % 1440) + 1440) % 1440, h = Math.floor(v / 60), mi = v % 60;
+    return (h % 12 === 0 ? 12 : h % 12) + ':' + (mi < 10 ? '0' : '') + mi + ' ' + (h < 12 ? 'AM' : 'PM');
+  };
+  // Estimated completion time as a viewer-local 12-hour clock ("7:35 AM"), with the weekday ("Fri 1:10 AM") when it falls on another local day than
+  // `nowMs` (default now). The browser's own time zone, never the kiln's setting. '' for an unknown or negative remaining time.
+  window.kcDoneAround = function (remainingS, nowMs) {
+    if (remainingS === null || remainingS === undefined || remainingS === '' || typeof remainingS === 'boolean') return '';
+    var r = Number(remainingS);
+    if (!isFinite(r) || r < 0) return '';
+    var now = new Date(nowMs === undefined ? Date.now() : nowMs);
+    var d = new Date(now.getTime() + Math.round(r) * 1000);
+    var clock = window.kcClock12(d.getHours() * 60 + d.getMinutes());
+    var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    var far = d.getTime() - now.getTime() > 5 * 86400000; // from 6 days on a weekday alone is ambiguous: add the date
+    var day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + (far ? ' ' + d.getDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()] : '');
+    return (sameDay ? '' : day + ' ') + clock;
+  };
+  // "13 h 24 min left, done around 7:35 AM" (the caller marks it as an estimate). '' when the remaining time is unknown.
+  // mayEndSooner (ATCANDLE-L5): the autotune's warm-up hold may end early, so the time can drop by up to that hold. It is still no upper bound for the whole run: the later phases
+  // (settling, the hold at the test temperature) are counted at their expected, not their longest, length. "1 h 5 min left, done around 7:35 AM, maybe sooner (the warm-up hold can end early)".
+  // about (G4SAG-R1 M6): the time is counted from the kiln's measured climb to its peak while the firing is put off ("about 13 h 24 min left, done around 7:35 AM").
+  window.kcLeftText = function (remainingS, nowMs, mayEndSooner, about) {
+    var t = window.kcDur(remainingS);
+    if (t === '') return '';
+    return (about === true ? 'about ' : '') + t + ' left, done around ' + window.kcDoneAround(remainingS, nowMs) + (mayEndSooner ? ', maybe sooner (the warm-up hold can end early)' : '');
+  };
+  // ATDWELL-A (owner 2026-12-26: "it keeps adding time"): the sentence for an all-zones autotune that is in its hold (the dwell). at = the /api/autotune document: est_remaining_s = the testing
+  // time the engine predicts plus the wait to the next possible acceptance, az_dwell_max_left_s = the latest end of the hold (the 4 h limit, or the 16 h cap if that comes first),
+  // az_relay_need_s = the testing time alone. The finish time is one clock when the earliest and the latest differ by 15 min or less, else a range. '' when the hold figures are not there.
+  window.kcAtHoldText = function (at, nowMs) {
+    if (!at) return '';
+    var est = Number(at.est_remaining_s), mx = Number(at.az_dwell_max_left_s), rl = Number(at.az_relay_need_s);
+    if (!(mx > 0) || !isFinite(mx) || !(est > 0) || !isFinite(est)) return '';
+    if (!(rl > 0) || !isFinite(rl)) rl = est;
+    // Both ends are clamped to the 16 hour run cap (57600 s minus the elapsed time): no clock past it is promised.
+    var capLeft = Number(at.elapsed_s) > 0 ? Math.max(0, 57600 - Number(at.elapsed_s)) : 57600;
+    var fits = mx + rl <= capLeft;
+    var late = Math.min(mx + rl, capLeft), early = Math.min(est, capLeft, late); /* the earliest end is never shown after the latest one */
+    mx = Math.min(mx, capLeft);
+    var text = 'Holding until the heat settles. The hold ends by about ' + window.kcDoneAround(mx, nowMs) + ' at the latest' + (fits ? ', then about ' + window.kcDur(rl) + ' of testing.' : '.');
+    text += late - early > 900 ? ' The run finishes between ' + window.kcDoneAround(early, nowMs) + ' and ' + window.kcDoneAround(late, nowMs) + '.' : ' The run finishes around ' + window.kcDoneAround(late, nowMs) + '.';
+    if (!fits) text += ' The testing is skipped when it does not fit before the 16 hour limit.';
+    return text;
+  };
+  // ATDWELL-A: the same fields from the PUBLIC GET /api/profile_exec document of the autotune pseudo-profile (id 255), so a logged-out viewer reads the same sentence as the
+  // admin (GET /api/autotune is admin only). est_remaining_s = remaining_s (the engine's display estimate), the hold figures are at_hold_max_left_s and at_relay_need_s.
+  // null when the document is not a running autotune hold (the two hold figures are 0 outside the hold).
+  window.kcAtHoldFields = function (ex) {
+    if (!ex || Number(ex.profile_id) !== 255 || ex.state !== 'running') return null;
+    var mx = Number(ex.at_hold_max_left_s);
+    if (!(mx > 0) || !isFinite(mx)) return null;
+    return { est_remaining_s: Number(ex.remaining_s), az_dwell_max_left_s: mx, az_relay_need_s: Number(ex.at_relay_need_s), elapsed_s: Number(ex.elapsed_s) };
+  };
+  // KCDUR_END
+  // KCAZREF_BEGIN
+  // atcard: what a FINISHED all-zones autotune did or did not produce, in plain words, shared by the dashboard run card (main_page.html) and the Zones page
+  // (zones_page.html) so the two never disagree. Pure: takes the GET /api/autotune status, returns text; the pages show it through textContent.
+  // A zone has a result when its az_result kind is full, quick or skipped; kind refused, none or no row at all means no result. The REASON is the one that
+  // caused the refusal: the zone's own refused_* flag first, then the run's flags (not_soaked ahead of the relay_* flags), never the relay_skipped that only
+  // follows from it.
+  var KC_AZ_USABLE = ['full', 'quick', 'skipped'];
+  var KC_AZ_TODO_AGAIN = 'Run the autotune again at a lower test temperature.';
+  var KC_AZ_TODO_TC = 'Before you run it again, let the kiln cool, switch its breaker off, and check each thermocouple: the tip and tube in place and not touching an element, and every wire tight. A loose or disturbed thermocouple can keep the readings from settling. Then run the autotune again.';
+  var KC_AZ_REASONS = {
+    not_soaked: { frag: 'did not settle at the test temperature within {limit}, so its heating values could not be worked out', todo: KC_AZ_TODO_TC },
+    loop_weak: { frag: 'responded too weakly for the hold measurement alone to give safe heating values, and the relay step did not run to give better ones', todo: 'Run the autotune again.' },
+    aborted: { frag: 'was stopped by a safety or fault stop before its result was worked out', todo: 'Check the Safety page for the cause, then run the autotune again.' },
+    reach_stop: { frag: 'did not reach the test temperature, so its heating values could not be worked out', todo: 'Check that every element heats (kiln cold and breaker off for any wiring check), then run the autotune again.' },
+    test_stop: { frag: 'could not reach or hold the test temperature (it stayed at full power or kept falling), possibly a weak or dead element', todo: 'With the kiln cold and its breaker off, check the elements and their wiring, then run the autotune again.' },
+    dwell_none: { frag: 'did not get all zones steady at the test temperature, so the hold could not be measured', todo: KC_AZ_TODO_TC },
+    hold_refused: { frag: 'could not be held at the test temperature because the controller refused the hold again and again', todo: 'Run the autotune again; if it repeats, check the Safety page.' },
+    pinned_low: { frag: 'had a zone that stayed hotter than the test temperature with its heater off for 30 minutes, because the other zones kept it hot, so it could not be measured', todo: 'Check that zone\'s thermocouple when the kiln is cold and its breaker is off, then run the autotune again.' },
+    cp_stop: { frag: 'was stopped at the checkpoint, so no result was worked out', todo: KC_AZ_TODO_AGAIN },
+    stopped: { frag: 'was stopped by the operator before its result was worked out', todo: 'Run the autotune again and let it finish.' },
+    relay: { frag: 'could not be tuned: the relay step did not run and the hold measurement alone did not give a usable result', todo: KC_AZ_TODO_AGAIN },
+    no_l: { frag: 'had no usable dead time measured, so its heating values were not worked out', todo: 'Run the autotune again.' },
+    bounds: { frag: 'gave heating values outside the allowed range, so none were stored', todo: 'Run the autotune again.' },
+    no_kprime: { frag: 'heated in a way that did not let its response speed be measured, so its heating values could not be worked out', todo: 'Run the autotune again.' },
+    unknown: { frag: 'did not produce a result and the board gave no reason', todo: 'Run the autotune again.' }
+  };
+  var KC_AZ_ZONE_FLAG_KEY = [['refused_aborted', 'aborted'], ['refused_not_soaked', 'not_soaked'], ['refused_loop_weak', 'loop_weak'], ['refused_reach_stop', 'reach_stop'],
+    ['refused_test_stop', 'test_stop'], ['refused_dwell_none', 'dwell_none'], ['refused_hold_refused', 'hold_refused'], ['no_kprime', 'no_kprime'], ['no_l', 'no_l'], ['gains_out_of_bounds', 'bounds']];
+  var KC_AZ_RUN_FLAG_KEY = [['not_soaked', 'not_soaked'], ['pinned_low', 'pinned_low'], ['test_stop', 'test_stop'], ['reach_stop', 'reach_stop'], ['hold_refused', 'hold_refused'],
+    ['dwell_none', 'dwell_none'], ['cp_stop', 'cp_stop'], ['operator_stop', 'stopped'], ['relay_blocked', 'relay'], ['relay_short', 'relay'], ['relay_limit', 'relay'],
+    ['relay_window', 'relay'], ['relay_time', 'relay'], ['t_test_budget', 'relay'], ['relay_skipped', 'relay']];
+  // The one reason for a zone with no result: zoneFlags (its az_result flag_names) first, then runFlags (the status az_flag_names); abortReason only words the time limit.
+  window.kcAzReason = function (zoneFlags, runFlags, abortReason) {
+    var zf = Array.isArray(zoneFlags) ? zoneFlags : [], rf = Array.isArray(runFlags) ? runFlags : [], key = 'unknown', i;
+    for (i = 0; i < KC_AZ_ZONE_FLAG_KEY.length; i++) { if (zf.indexOf(KC_AZ_ZONE_FLAG_KEY[i][0]) >= 0) { key = KC_AZ_ZONE_FLAG_KEY[i][1]; break; } }
+    if (key === 'unknown') { for (i = 0; i < KC_AZ_RUN_FLAG_KEY.length; i++) { if (rf.indexOf(KC_AZ_RUN_FLAG_KEY[i][0]) >= 0) { key = KC_AZ_RUN_FLAG_KEY[i][1]; break; } } }
+    var ar = abortReason ? String(abortReason) : '';
+    var limit = /16 ?h/.test(ar) ? 'the 16 hour limit' : /4 ?h/.test(ar) ? '4 hours' : 'the time allowed';
+    var r = KC_AZ_REASONS[key];
+    var todo = r.todo;
+    if (key === 'loop_weak') todo = rf.indexOf('relay_time') >= 0 ? 'Run the autotune again at a lower test temperature, so enough time is left for the relay step.' : (rf.indexOf('relay_window') >= 0 || zf.indexOf('relay_window') >= 0) ? 'Run the autotune again. If it repeats, the heater window on the zones page does not suit the relay test of this kiln (a 60 s window with a 10 s shortest on-time is the one that was tested most).' : 'Run the autotune again.';
+    if (key === 'reach_stop' && /16 ?h|no longer fits/.test(ar)) todo = 'Run the autotune again at a lower test temperature.';
+    return { key: key, frag: r.frag.replace('{limit}', limit), todo: todo };
+  };
+  // s: the all-zones status (state done). tcZones: the 1-based zones whose thermocouple was disturbed (or none). Returns
+  // { noResult: no tuned zone has a result, missing: [{zone (1-based, 0 = the run), key, frag, todo}], text: '' unless something is missing }.
+  window.kcAzOutcome = function (s, tcZones) {
+    var tz = Array.isArray(s && s.az_tuned_zones) ? s.az_tuned_zones : [];
+    var haveBlock = Array.isArray(s && s.az_tuned_zones) && Array.isArray(s && s.az_result); /* a status that lost its result block (it did not fit) is not "no result" */
+    var names = Array.isArray(s && s.az_flag_names) ? s.az_flag_names.map(String) : [];
+    var res = {};
+    (Array.isArray(s && s.az_result) ? s.az_result : []).forEach(function (r) { if (r && r.zone !== null && r.zone !== undefined && !isNaN(r.zone)) res[Number(r.zone)] = r; });
+    var missing = [], have = 0;
+    tz.forEach(function (z) {
+      var r = res[Number(z)];
+      if (r && KC_AZ_USABLE.indexOf(r.kind) >= 0) { have++; return; }
+      var why = window.kcAzReason(r && r.flag_names, names, s.abort_reason);
+      missing.push({ zone: Number(z) + 1, key: why.key, frag: why.frag, todo: why.todo });
+    });
+    if (!tz.length) { var w0 = window.kcAzReason(null, names, s && s.abort_reason); missing.push({ zone: 0, key: w0.key, frag: w0.frag, todo: w0.todo }); }
+    var out = { noResult: have === 0 && haveBlock, missing: missing, text: '' };
+    if (!missing.length) return out;
+    var keys = {}, todos = [];
+    missing.forEach(function (m) { keys[m.key] = true; if (todos.indexOf(m.todo) < 0) todos.push(m.todo); });
+    var same = out.noResult && Object.keys(keys).length === 1;
+    var cause = same ? 'The kiln ' + missing[0].frag + '.' : missing.map(function (m) { return (m.zone ? 'Zone ' + m.zone : 'The kiln') + ' ' + m.frag + '.'; }).join(' ');
+    var reported = '';
+    if (s && s.abort_reason && missing.some(function (m) { return m.key === 'test_stop' || m.key === 'reach_stop' || m.key === 'pinned_low' || m.key === 'dwell_none'; }) && !/\d ?(C|F|\u00b0)\b|\u00b0/.test(String(s.abort_reason))) {
+      reported = ' The controller reported: "' + String(s.abort_reason) + '".';
+    }
+    if (out.noResult) {
+      var zl = Array.isArray(tcZones) ? tcZones : [];
+      var tcs = zl.length === 1 ? ' The thermocouple of zone ' + zl[0] + ' was disturbed: its reading jumped when its heater switched. This is the likely cause.'
+        : zl.length > 1 ? ' The thermocouples of zones ' + zl.slice(0, -1).join(', ') + ' and ' + zl[zl.length - 1] + ' were disturbed: their readings jumped when their heaters switched. This is the likely cause.' : '';
+      out.text = 'The autotune finished without a result. ' + cause + reported + tcs + ' There is nothing to save, and your heating settings are unchanged. ' + todos.join(' ');
+    } else {
+      out.text = 'Some zones have no result, so nothing can be saved: Accept needs a result for every tuned zone and saves them together. ' + cause + reported + ' ' + todos.join(' ');
+    }
+    return out;
+  };
+  // KCAZREF_END
+  // KCRATE_BEGIN
+  // The electricity-rate matching rule of docs/ENERGY_RATES.md, in the browser's LOCAL time. schedule is the GET /api/rates shape ({default_price, entries:[{months,
+  // days, start_min, end_min, price}]}); date is a Date (default now). The FIRST entry in list order whose month bit, day bit and [start_min, end_min) window all
+  // match wins, else default_price. Month bit 0 = January; day bit 0 = Monday (getDay() is 0 = Sunday, hence (getDay() + 6) % 7). Returns {price, index}: price in
+  // the schedule's integer unit, index the matching entry or -1 for the default (0 price = "not set"). A number or an invalid Date answers the default price.
+  window.kcRatePriceAt = function (schedule, date) {
+    var d = date === undefined ? new Date() : date;
+    var def = schedule && Number(schedule.default_price) > 0 ? Number(schedule.default_price) : 0;
+    if (!(d instanceof Date) || isNaN(d.getTime())) return { price: def, index: -1 };
+    return window.kcRatePriceFields(schedule, d.getMonth(), (d.getDay() + 6) % 7, d.getHours() * 60 + d.getMinutes());
+  };
+  // The same rule on already-split fields: month 0-11, weekday 0 = Monday, minute of day.
+  window.kcRatePriceFields = function (schedule, month, wd, minute) {
+    var entries = schedule && Array.isArray(schedule.entries) ? schedule.entries : [];
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      if (((e.months >> month) & 1) && ((e.days >> wd) & 1) && minute >= e.start_min && minute < e.end_min) return { price: e.price, index: i };
+    }
+    return { price: schedule && Number(schedule.default_price) > 0 ? Number(schedule.default_price) : 0, index: -1 };
+  };
+  // The span [t0ms, t1ms) split wherever the price rule can change: [{fromMs, toMs, price, index}] (index -1 = the default price), adjacent equal pieces merged.
+  // Boundaries are each period's start and end on every local day plus local midnights, built with new Date(y, m, d, 0, minute) so daylight saving is right, and
+  // the instant of a UTC-offset change itself. A zero-length, reversed or non-numeric span gives [].
+  window.kcRateSegments = function (schedule, t0ms, t1ms) {
+    var t0 = Number(t0ms), t1 = Number(t1ms);
+    if (!isFinite(t0) || !isFinite(t1) || t1 <= t0) return [];
+    var entries = schedule && Array.isArray(schedule.entries) ? schedule.entries : [];
+    var pts = [t0, t1], d0 = new Date(t0);
+    var y = d0.getFullYear(), m = d0.getMonth(), dd = d0.getDate();
+    for (var guard = 0; guard < 400; guard++, dd++) {
+      var ds = new Date(y, m, dd, 0, 0).getTime();
+      if (ds >= t1) break;
+      var next = new Date(y, m, dd + 1, 0, 0).getTime();
+      pts.push(ds);
+      for (var i = 0; i < entries.length; i++) {
+        pts.push(new Date(y, m, dd, 0, Number(entries[i].start_min)).getTime());
+        pts.push(new Date(y, m, dd, 0, Number(entries[i].end_min)).getTime());
+      }
+      var off = new Date(ds).getTimezoneOffset();
+      if (new Date(next).getTimezoneOffset() !== off) {
+        var lo = ds, hi = next;
+        while (hi - lo > 1) { var mid = Math.floor((lo + hi) / 2); if (new Date(mid).getTimezoneOffset() === off) lo = mid; else hi = mid; }
+        pts.push(hi);
+      }
+    }
+    pts = pts.filter(function (t) { return isFinite(t) && t >= t0 && t <= t1; }).sort(function (a, b) { return a - b; });
+    var out = [];
+    for (var k = 0; k + 1 < pts.length; k++) {
+      if (pts[k + 1] <= pts[k]) continue;
+      var r = window.kcRatePriceAt(schedule, new Date(pts[k]));
+      var last = out[out.length - 1];
+      if (last && last.index === r.index && last.price === r.price) last.toMs = pts[k + 1];
+      else out.push({ fromMs: pts[k], toMs: pts[k + 1], price: r.price, index: r.index });
+    }
+    return out;
+  };
+  // KCRATE_END
+  // KCCOST_BEGIN
+  // COST d1 (docs/ENERGY_RATES.md "Dashboard cost card"): pure arithmetic, no DOM.
+  var kcTzMemo = { s: null, v: null };
+  var kcTzRe = /^(?:<[^>]+>|[A-Za-z]{3,})([+-]?)(\d{1,2})(?::(\d{2}))?(?:(<[^>]+>|[A-Za-z]{3,})(?:([+-]?)(\d{1,2})(?::(\d{2}))?)?(?:,M(\d{1,2})\.([1-5])\.([0-6])(?:\/(\d{1,2})(?::(\d{2}))?(?::\d{2})?)?,M(\d{1,2})\.([1-5])\.([0-6])(?:\/(\d{1,2})(?::(\d{2}))?(?::\d{2})?)?)?)?$/;
+  // POSIX TZ (fixed offset, or DST with Mm.w.d[/h] rules) -> spec, parsed once per string. null: unusable, or exactly "UTC0" (the device default = not set).
+  function kcTzParse(tz) {
+    if (kcTzMemo.s === tz) return kcTzMemo.v;
+    var m = typeof tz === 'string' && tz.trim() !== 'UTC0' ? kcTzRe.exec(tz.trim()) : null, v = null;
+    if (m && !(m[8] && (m[8] < 1 || m[8] > 12 || m[13] < 1 || m[13] > 12))) {
+      var west = (m[1] === '-' ? -1 : 1) * (m[2] * 60 + Number(m[3] || 0)), r = function (k, h) { return { m: m[k] - 1, w: +m[k + 1], d: +m[k + 2], t: (m[k + 3] === undefined ? h : +m[k + 3]) * 60 + Number(m[k + 4] || 0) }; };
+      v = { west: west, dst: null };
+      if (m[4]) v.dst = { west: m[6] === undefined ? west - 60 : (m[5] === '-' ? -1 : 1) * (m[6] * 60 + Number(m[7] || 0)), a: m[8] ? r(8, 2) : { m: 2, w: 2, d: 0, t: 120 }, b: m[8] ? r(13, 2) : { m: 10, w: 1, d: 0, t: 120 } };
+    }
+    kcTzMemo.s = tz; kcTzMemo.v = v;
+    return v;
+  }
+  // Wall clock of the device zone at a UTC instant: {month 0-11, wd 0=Mon, minute, off (minutes west)}; null when tz is unusable or not set.
+  window.kcTzWall = function (tz, utcMs) {
+    var sp = kcTzParse(tz);
+    if (!sp) return null;
+    var off = sp.west;
+    if (sp.dst) {
+      var y = new Date(utcMs - sp.west * 60000).getUTCFullYear();
+      var at = function (r, w) {
+        var first = new Date(Date.UTC(y, r.m, 1)).getUTCDay();
+        var dom = 1 + ((r.d - first + 7) % 7) + (r.w - 1) * 7;
+        if (dom > new Date(Date.UTC(y, r.m + 1, 0)).getUTCDate()) dom -= 7;
+        return Date.UTC(y, r.m, dom) + (r.t + w) * 60000;
+      };
+      var s0 = at(sp.dst.a, sp.west), s1 = at(sp.dst.b, sp.dst.west);
+      if (s0 < s1 ? (utcMs >= s0 && utcMs < s1) : (utcMs >= s0 || utcMs < s1)) off = sp.dst.west;
+    }
+    var d = new Date(utcMs - off * 60000);
+    return { month: d.getUTCMonth(), wd: (d.getUTCDay() + 6) % 7, minute: d.getUTCHours() * 60 + d.getUTCMinutes(), off: off };
+  };
+  // [t0, t1) split into pieces of one price [{fromMs, toMs, price}]. Device zone: whole-minute steps on its wall clock; else kcRateSegments (browser zone).
+  // null when the span needs more than 20000 steps (never a silent undercount).
+  window.kcCostSegments = function (schedule, t0, t1, tz) {
+    t0 = Number(t0); t1 = Number(t1);
+    if (!isFinite(t0) || !isFinite(t1) || t1 <= t0) return [];
+    if (!window.kcTzWall(tz, t0)) return window.kcRateSegments(schedule, t0, t1);
+    var out = [], t = t0, n = 0;
+    while (t < t1) {
+      if (n++ >= 20000) return null;
+      var next = Math.min(t1, (Math.floor(t / 60000) + 1) * 60000), w = window.kcTzWall(tz, t), price = window.kcRatePriceFields(schedule, w.month, w.wd, w.minute).price;
+      var last = out[out.length - 1];
+      if (last && last.price === price) last.toMs = next; else out.push({ fromMs: t, toMs: next, price: price });
+      t = next;
+    }
+    return out;
+  };
+  // Cost (price-integer x kWh) of wh spread evenly over [t0, t1); an empty or reversed span counts as 1 s from t0. null when any piece has price 0 or on overrun.
+  function kcCostOf(schedule, wh, t0, t1, tz) {
+    if (!(wh > 0)) return 0;
+    t1 = Math.max(t1, t0 + 1000);
+    var segs = window.kcCostSegments(schedule, t0, t1, tz), c = 0;
+    if (!segs || !segs.length) return null;
+    for (var i = 0; i < segs.length; i++) {
+      if (!(segs[i].price > 0)) return null;
+      c += wh / 1000 * ((segs[i].toMs - segs[i].fromMs) / (t1 - t0)) * segs[i].price;
+    }
+    return c;
+  }
+  // run: /api/run_energy body; schedule: /api/rates body or null; nowMs: clock at the fetch; remainingS: dashboard remaining-time estimate or null.
+  // Result cost/estTotal are in currency units or null; zoneNote is true when the device zone's offset differs from the browser's.
+  window.kcRunCost = function (run, schedule, nowMs, remainingS, tz) {
+    var out = { state: 'none', kwh: 0, cost: null, estTotal: null, source: 'none', belowNameplate: false, endedAgoS: 0, elapsedS: 0, currency: '$', hasRates: false, zoneNote: false, nameplateMissing: false, zeroEnergy: false };
+    if (!run || typeof run !== 'object' || (run.state !== 'none' && run.state !== 'running' && run.state !== 'ended')) return null;
+    out.state = run.state;
+    if (run.state === 'none') return out;
+    var unit = schedule && Number(schedule.price_unit) > 0 ? Number(schedule.price_unit) : 0.0001;
+    out.hasRates = !!(schedule && typeof schedule === 'object' && Array.isArray(schedule.entries) && schedule.entries.every(function (e) { return e && typeof e === 'object'; }));
+    if (out.hasRates && typeof schedule.currency === 'string' && schedule.currency) out.currency = schedule.currency;
+    out.source = run.source; out.belowNameplate = !!run.measured_below_nameplate;
+    var elapsed = Math.max(0, Number(run.elapsed_s) || 0), ago = Math.max(0, Number(run.ended_ago_s) || 0);
+    out.elapsedS = elapsed; out.endedAgoS = ago;
+    out.kwh = (Number(run.total_wh) || 0) / 1000;
+    var zw = window.kcTzWall(tz, nowMs);
+    out.zoneNote = !!zw && zw.off !== new Date(nowMs).getTimezoneOffset();
+    out.nameplateMissing = !!run.nameplate_missing; out.zeroEnergy = !(Number(run.total_wh) > 0);
+    if (!out.hasRates || out.nameplateMissing || out.zeroEnergy) return out;
+    var endMs = nowMs - ago * 1000, startMs = endMs - elapsed * 1000;
+    var bs = Number(run.bucket_s) > 0 ? Number(run.bucket_s) : 900;
+    var buckets = Array.isArray(run.buckets) ? run.buckets : [], total = 0, c;
+    for (var i = 0; i < buckets.length; i++) {
+      var b0 = startMs + i * bs * 1000;
+      c = kcCostOf(schedule, Number(buckets[i]) || 0, b0, Math.min(b0 + bs * 1000, endMs), tz);
+      if (c === null) return out;
+      total += c;
+    }
+    if (Number(run.overflow_wh) > 0) {
+      c = kcCostOf(schedule, Number(run.overflow_wh), startMs + buckets.length * bs * 1000, endMs, tz);
+      if (c === null) return out;
+      total += c;
+    }
+    out.cost = total * unit;
+    if (run.state === 'running' && remainingS !== null && remainingS !== undefined && remainingS !== '' && typeof remainingS !== 'boolean' && Number(remainingS) > 0 && isFinite(Number(remainingS)) && elapsed > 0) {
+      var done = Math.floor(elapsed / bs), watts, rem = Number(remainingS);
+      if (done >= 2 && buckets.length >= done) watts = (Number(buckets[done - 1]) + Number(buckets[done - 2])) * 3600 / (2 * bs);
+      else watts = (Number(run.total_wh) || 0) * 3600 / elapsed;
+      c = watts > 0 ? kcCostOf(schedule, watts * rem / 3600, nowMs, nowMs + rem * 1000, tz) : null;
+      if (c !== null) out.estTotal = (total + c) * unit;
+    }
+    return out;
+  };
+  // Card text from kcRunCost's result: {lines, link, note}. kcDur (never minutes-only from an hour).
+  window.kcRunCostText = function (r) {
+    if (!r) return { lines: ['Cost not available.'], link: false, note: '' };
+    if (r.state === 'none') return { lines: ['No firing recorded since the controller started.'], link: false, note: '' };
+    var money = function (v) { return r.currency + v.toFixed(2); };
+    var kwh = r.kwh.toFixed(1) + ' kWh', lines = [];
+    if (r.state === 'running') {
+      lines.push('So far: ' + kwh + (r.cost !== null ? ', ' + money(r.cost) : '') + ' (' + window.kcDur(r.elapsedS) + ')');
+      if (r.estTotal !== null) lines.push('Estimated total: about ' + money(r.estTotal) + ' (rough)');
+    } else {
+      lines.push('Last run: ' + kwh + (r.cost !== null ? ', ' + money(r.cost) : '') + ', ended ' + (r.endedAgoS < 60 ? 'just now' : window.kcDur(r.endedAgoS) + ' ago') + ' (ran ' + window.kcDur(r.elapsedS) + ')');
+    }
+    var src = r.source === 'measured' ? 'From the current sensors.' : r.source === 'estimated' ? 'Estimated from heater on-time and rated power.' : r.source === 'mixed' ? 'Partly from the current sensors, partly estimated.' : '';
+    if (src) lines.push(src);
+    if (r.zoneNote && r.cost !== null) lines.push("Prices use the kiln's time zone.");
+    return { lines: lines, link: !r.nameplateMissing && !r.zeroEnergy && (!r.hasRates || r.cost === null), note: r.nameplateMissing ? 'Element power is not set, so energy cannot be estimated.' : r.belowNameplate && !(r.elapsedS < 900) ? 'The current sensors read well below the rated power of the elements.' : '' };
+  };
+  // KCCOST_END
+
+  // KCELEM_BEGIN
+  // AGEFW-2: the dashboard's "Elements" card. el = the "elements" object of /api/dashboard_public ({state, zone, percent, counted, needed, stage}), names = the
+  // user's zone names (index = zone). Returns {lines, warn, again}: the plain sentences of docs/sim/AGEWATCH_STUDY.md "Texts", written for a potter. The
+  // percent is shown rounded to 5. Every result ends with the line that says it is a measurement of the heater current. warn is true only for one zone
+  // weaker, a step in one zone and wiring changed (the only states that take the warning colour); again says whether "Measure again" makes sense.
+  // el.last_use (none, used, fault, short, setup, other) says whether the last finished firing was used; when not, the card says the result comes from an earlier
+  // firing and why (after a fault with a normal result only that sentence: no reassuring text).
+  // A state this function does not know gives null (no card). The lines are plain text: the caller sets textContent, never innerHTML.
+  var EW_START_MIN_PERCENT = 15, EW_START_TOP_FRAC = 0.75; // AGEFW-3: shown loss and program top against the stated maximum (see kcElementsStartNote)
+  window.kcElementsText = function (el, names) {
+    if (!el || typeof el.state !== 'string') return null;
+    var r5 = function (v) { v = Number(v); return v > 0 ? Math.max(5, Math.round(v / 5) * 5) : 0; };
+    var pct = r5(el.percent);
+    var zi = Math.max(0, Math.round(Number(el.zone) || 0));
+    var nm = names && typeof names[zi] === 'string' ? names[zi].trim() : '';
+    var zoneThe = nm ? 'The "' + nm + '" zone' : 'Zone ' + (zi + 1);
+    // Several zones can be named at once (bit mask "zones"): "The top and middle zones", "Zones 1 and 3". A missing mask means the one zone.
+    var mask = Math.round(Number(el.zones) || 0), zl = [];
+    for (var b = 0; b < 8; b++) { if (mask & (1 << b)) zl.push(b); }
+    if (!zl.length) zl = [zi];
+    var plural = zl.length > 1;
+    if (!plural) { zi = zl[0]; nm = names && typeof names[zi] === 'string' ? names[zi].trim() : ''; zoneThe = nm ? 'The "' + nm + '" zone' : 'Zone ' + (zi + 1); }
+    if (plural) {
+      var parts = zl.map(function (i) { var s = names && typeof names[i] === 'string' ? names[i].trim() : ''; return s ? '"' + s + '"' : String(i + 1); });
+      var allNamed = zl.every(function (i) { return names && typeof names[i] === 'string' && names[i].trim() !== ''; });
+      var joined = parts.length === 2 ? parts[0] + ' and ' + parts[1] : parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1];
+      zoneThe = allNamed ? 'The ' + joined + ' zones' : 'Zones ' + joined;
+    }
+    var heats = plural ? ' heat ' : ' heats ', drew = plural ? ' drew ' : ' drew ', itsEl = plural ? 'Their elements' : 'One of its elements';
+    var about = function (what) { return pct > 0 ? 'about ' + pct + ' percent ' + what : what; };
+    var lines = [], warn = false, again = true;
+    // The last firing was not used for the measurement: one plain sentence why (none when it was used or nothing finished yet).
+    var whyOf = { fault: 'The last finished firing ended with a fault, so it was not used for the measurement.', short: 'The last finished firing was too short or not hot enough to be used for the measurement.', setup: 'The current sensor settings were changed during the last finished firing, so it was not used for the measurement.', other: 'The last finished firing could not be used for the measurement.' };
+    var why = typeof el.last_use === 'string' && Object.prototype.hasOwnProperty.call(whyOf, el.last_use) ? whyOf[el.last_use] : '';
+    switch (el.state) {
+      case 'measuring': {
+        var n = Math.max(1, Math.round(Number(el.needed) || 3)), c = Math.max(0, Math.min(n, Math.round(Number(el.counted) || 0)));
+        // Two rounds of n firings: the first measures (stage 0), the second is compared with it (stage 1). Counted as one row, or the card went from "2 of 3" back to "0 of 3".
+        lines.push('Measuring your elements: ' + ((Number(el.stage) > 0 ? n : 0) + c) + ' of ' + (2 * n) + ' firings done. The first result comes after ' + (2 * n) + ' firings.');
+        again = false;
+        break;
+      }
+      case 'normal':
+        // After a firing that was not used the old result is not repeated as good news (a fault: only the one sentence why).
+        if (why && el.last_use === 'fault') return { lines: [why], warn: false, again: again };
+        else if (why) lines.push('The elements were last measured in an earlier firing.');
+        else lines.push('Elements heat as when they were measured.');
+        break;
+      case 'weaker':
+        lines.push('Your elements draw ' + about('less') + ' current than when they were measured, so they heat ' + about('less') + '. That usually means they are wearing out. A low mains voltage can account for up to 5 percent of it. A changed mains supply or a moved kiln can also do this: if so, press Measure again.');
+        break;
+      case 'stronger':
+        lines.push('Your elements heat ' + about('more') + ' than when they were measured. New elements? Press Measure again to start from here.');
+        break;
+      case 'zone_weaker':
+        lines.push(zoneThe + heats + about('less') + (names && names.length === 2 ? ' than the other zone. ' : ' than the others. ') + itsEl + ' may be worn or broken. Check ' + (plural ? 'them' : 'it') + ' before the next firing.');
+        warn = true;
+        break;
+      case 'step':
+        // The percent is the worst zone's (el.zone). With several zones only that one is known to be dead; the others are said to have dropped.
+        if (pct >= 100 && plural) {
+          var wz = Math.max(0, Math.round(Number(el.zone) || 0)), rest = zl.filter(function (i) { return i !== wz; });
+          var one = function (i) { var s = names && typeof names[i] === 'string' ? names[i].trim() : ''; return s ? 'the "' + s + '" zone' : 'zone ' + (i + 1); };
+          var w1 = one(wz);
+          lines.push(w1.charAt(0).toUpperCase() + w1.slice(1) + ' drew no current in the last firing, and ' + rest.map(one).join(' and ') + ' drew less than before. ' + itsEl + ' may have failed, or a wire or sensor was changed. A changed mains supply or a moved kiln can also do this. If so, or if the first firings were measured too high, press Measure again.');
+        } else if (pct >= 100) lines.push(zoneThe + ' drew no current in the last firing. ' + itsEl + ' may have failed, or a wire or sensor was changed. A changed mains supply or a moved kiln can also do this. If so, or if the first firings were measured too high, press Measure again.');
+        else lines.push(zoneThe + drew + about('less') + ' current in the last firing than before. ' + itsEl + ' may have failed, or a wire or sensor was changed. A changed mains supply or a moved kiln can also do this. If so, or if the first firings were measured too high, press Measure again.');
+        warn = true;
+        break;
+      case 'wiring':
+        lines.push('Two current sensors changed in opposite directions. They may have been swapped. If so, press Measure again.');
+        warn = true;
+        break;
+      case 'no_result':
+        lines.push(zoneThe + ': no measurement in the last firing.');
+        break;
+      default:
+        return null;
+    }
+    if (why) {
+      if (el.state !== 'normal' && el.state !== 'measuring') lines.push('The result above comes from an earlier firing.');
+      lines.push(why);
+    }
+    lines.push('This is a measurement of the heater current.');
+    return { lines: lines, warn: warn, again: again };
+  };
+  // AGEFW-3: the notice next to the program choice. DISPLAY ONLY: no start is refused, nothing asks for a confirmation, no decision of the kiln reads it. el = the "elements" object,
+  // prog = { topC: the highest target of the chosen program (C), limitC: the highest stated maximum of its heating zones (C, 0 = unknown), zones: bit mask of the zones that heat in
+  // it }, topText = the program's top in the user's unit ("1222 °C"), names = the user's zone names. The rule of element_watch_start_note() (persist/element_watch_text.c): every zone
+  // weaker, one zone weaker, or a step, by 15 percent or more, in a zone that heats in this program, and a top above 75 percent of the maximum ("may not reach"). A zone that drew no
+  // current at all gives no heat, so there the top does not matter ("will probably not reach").
+  window.kcElementsStartNote = function (el, prog, topText, names) {
+    if (!el || !prog || !(Number(prog.topC) > 0)) return null;
+    var heat = Number(prog.zones) & 255, pct = Math.round(Number(el.percent) / 5) * 5, wz = Math.max(0, Math.round(Number(el.zone) || 0));
+    var step = el.state === 'step', weak = 0;
+    if (el.state === 'weaker') weak = heat;
+    else if (step || el.state === 'zone_weaker') weak = (Math.round(Number(el.zones) || 0) || (1 << wz)) & heat;
+    if (!weak || !(pct >= EW_START_MIN_PERCENT)) return null;
+    var dead = step && pct >= 100 && (weak & (1 << wz)) !== 0;
+    if (dead) weak = 1 << wz; // the percent is the worst zone's: only that one is known to be dead
+    else if (!(Number(prog.limitC) > 0) || !(Number(prog.topC) > EW_START_TOP_FRAC * Number(prog.limitC))) return null;
+    var zl = [], nameOf = function (i) { return names && typeof names[i] === 'string' ? names[i].trim() : ''; };
+    for (var b = 0; b < 8; b++) { if (weak & (1 << b)) zl.push(b); }
+    var many = zl.length > 1, all = weak === heat && (many || el.state === 'weaker' || !names || names.length < 2);
+    var allNamed = zl.every(function (i) { return nameOf(i) !== ''; });
+    var parts = zl.map(function (i) { return allNamed ? '"' + nameOf(i) + '"' : String(i + 1); });
+    var joined = many ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0];
+    var who = all ? 'Your elements' : 'The elements of ' + (allNamed ? 'the ' + joined + (many ? ' zones' : ' zone') : (many ? 'zones ' : 'zone ') + joined);
+    var top = topText ? topText : 'its top temperature';
+    if (dead) return who + ' drew no current when they were last measured. This program will probably not reach ' + top + '.';
+    // Several zones dropped: the percent is the worst one's ("up to"), and it is not given when that zone does not heat in this program.
+    var much = step && !(weak & (1 << wz)) ? 'clearly' : (step && many ? 'up to ' : 'about ') + pct + ' percent';
+    var than = el.state === 'weaker' ? ' weaker than when measured.' : step ? ' weaker than before.' : ' weaker than those of the other zone' + (names && names.length === 2 ? '.' : 's.');
+    return who + ' are ' + much + than + ' This program may not reach ' + top + ', or may take longer.';
+  };
+  // KCELEM_END
+
   window.kcIsAuthCancelled = function (err) {
     return !!(err && err.name === 'AuthCancelled');
+  };
+
+  // A heating run (autotune, current sweep) started from any page other than the dashboard
+  // continues on the dashboard, where its status, Abort and result save live. A start warning
+  // is kept for the dashboard (shown once); nav is injectable for tests.
+  // kind ('autotune' or 'sweep') and its time let the dashboard treat a run started less than 60 s ago as seen; the warning is dropped after 60 s.
+  window.kcRunStarted = function (warning, nav, kind) {
+    try {
+      if (warning) { window.sessionStorage.setItem('kcRunNotice', String(warning)); window.sessionStorage.setItem('kcRunNoticeAt', String(Date.now())); }
+      if (kind) { window.sessionStorage.setItem('kcRunKind', String(kind)); window.sessionStorage.setItem('kcRunAt', String(Date.now())); }
+    } catch (e) { /* storage off */ }
+    (nav || function () { window.location.href = '/'; })();
   };
 
   // ---- Login-escalation modal + global 401/403 handling -----------------
@@ -1058,7 +1528,7 @@
   //   - a modal is already open (the request just joins that login); or
   //   - the caller passed `__kcUserAction: true` in init: a read the
   //     operator's own action issues outside the gesture's synchronous
-  //     dispatch (the dashboard's long-press PID popup fires from a
+  //     dispatch (a PID popup opened from a timer would fire from a
   //     setTimeout, so no click/keydown is on the stack when it fetches).
   // Every other refusal rejects quietly with AuthCancelled (prompted:
   // false), so the page's own kcIsAuthCancelled() check keeps it silent.
@@ -1351,7 +1821,7 @@
   // The board answers such a request with 428 Precondition Required (see
   // ota_interlock.h's OTA_INTERLOCK_REFUSED_NEEDS_ACK) instead of the plain
   // 409 it uses for refusals that cannot be argued with -- a running firing,
-  // a hot zone, another update already going. So the rule here is narrow and
+  // a relay that is on, another update already going. So the rule here is narrow and
   // mechanical: 428 and only 428 gets a warning and a retry. A 409 is passed
   // straight back to the caller to report, exactly as before.
   //
@@ -1436,13 +1906,27 @@
   // lives, and a page here reflects it rather than keeping its own
   // independent copy.
   //
-  // Conversion is display-only by construction: kcUnit.fmt()/toDisplay() take
-  // a Celsius number and hand back a STRING or NUMBER for reading, never
-  // something written into a form field's `value` or a POST body. Every
-  // input across every page (zones_page.html's maxtemp/mintemp, profiles
-  // segment targets, autotune setpoints, ...) still holds and sends whatever
-  // raw °C number it always did -- a setpoint posted in the wrong unit is a
-  // real hazard on a kiln, so this toggle touches rendered text only.
+  // Owner decision 2026-12-05: the selected unit is used EVERYWHERE, inputs
+  // included (it used to be display-only, with every input left in raw °C;
+  // an owner typing a 2 °C offset into a box on an °F kiln saw 3.6 °F).
+  // The board, its JSON API, backups and every POST body stay in °C: the
+  // conversion happens only between a page and the person using it.
+  //
+  // Three kinds of temperature number, the same three unit_pref.h's
+  // unit_pref_convert() uses for the LCD:
+  //   'abs'   a real temperature (reading, setpoint, limit): C*9/5+32
+  //   'delta' a difference (cal offset, margin, band, hysteresis): C*9/5
+  //   'rate'  a delta per time (°/hr, °/min): C*9/5
+  // A delta or rate converted with 'abs' gains a bogus +32, so a caller must
+  // always say which kind a number is.
+  //
+  // Inputs: render with inputAttrs(c, kind), read back with readInput(el).
+  // An input remembers the unit it was rendered in (data-tunit) and its raw
+  // °C value (data-raw): an untouched field posts the stored °C exactly (no
+  // C->F->C rounding drift), an edited one is converted from the unit it
+  // was SHOWN in -- never from whatever the unit is by the time Save is
+  // pressed. On a unit change, every such input on the page is converted in
+  // place (see the kcunitchange listener after this module).
   window.kcUnit = (function () {
     // In-memory cache of the device's last-known answer -- 'c' until the
     // first successful read, matching unit_pref.c's own shipped-default
@@ -1500,26 +1984,258 @@
         revert(prev);
       });
     }
-    // Celsius in, a plain number in the selected unit out. null/undefined/NaN
-    // pass through as null so callers can keep their own "n/a" handling.
-    function toDisplay(c) {
-      if (c === null || c === undefined || isNaN(c)) return null;
-      return get() === 'f' ? (c * 9 / 5 + 32) : c;
+    function isMissing(v) { return v === null || v === undefined || v === '' || isNaN(v); }
+    // Celsius -> `unit` ('c'/'f', default the selected one), by kind
+    // ('abs' default, 'delta', 'rate'). null/undefined/NaN pass through as
+    // null so callers can keep their own "n/a" handling.
+    function convert(c, kind, unit) {
+      if (isMissing(c)) return null;
+      c = Number(c);
+      if ((unit || get()) !== 'f') return c;
+      return kind === 'delta' || kind === 'rate' ? c * 9 / 5 : c * 9 / 5 + 32;
+    }
+    function toDisplay(c, kind) { return convert(c, kind); }
+    // Inverse: a number in `unit` (default the selected one) -> Celsius.
+    function fromDisplay(v, kind, unit) {
+      if (isMissing(v)) return NaN;
+      v = Number(v);
+      if ((unit || get()) !== 'f') return v;
+      return kind === 'delta' || kind === 'rate' ? v * 5 / 9 : (v - 32) * 5 / 9;
     }
     function label() { return get() === 'f' ? '°F' : '°C'; }
     // Format a Celsius value as a display string, e.g. "212.0 °F". Mirrors
     // the ".toFixed(1) + ' °C'" pattern every page used inline before this,
-    // so call sites are a near-mechanical swap.
-    function fmt(c, decimals) {
-      if (c === null || c === undefined || isNaN(c)) return 'n/a';
+    // so call sites are a near-mechanical swap. `kind` as convert().
+    function fmt(c, decimals, kind) {
+      if (isMissing(c)) return 'n/a';
       if (decimals === undefined) decimals = 1;
-      return toDisplay(c).toFixed(decimals) + ' ' + label();
+      return convert(c, kind).toFixed(decimals) + ' ' + label();
+    }
+    // The number an input box shows: 6 significant digits, trailing zeros
+    // dropped (same rule as the pages' kgR6), so -1 °C shows "-1.8" and
+    // 1060 °C shows "1940", not "1939.9999999".
+    function inputText(c, kind, unit) {
+      var d = convert(c, kind, unit);
+      return d === null ? '' : String(parseFloat(d.toPrecision(6)));
+    }
+    function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+    // Attribute string for an <input type="number"> holding a Celsius value
+    // `c` of `kind`: ' value=".." data-tkind=".." data-tunit=".." data-raw=".."
+    // data-disp=".."'. A missing `c` renders an empty box (no data-raw).
+    function inputAttrs(c, kind, unit) {
+      kind = kind || 'abs';
+      unit = unit || get();
+      var t = inputText(c, kind, unit);
+      var s = ' value="' + escAttr(t) + '" data-tkind="' + kind + '" data-tunit="' + unit + '"';
+      if (!isMissing(c)) s += ' data-raw="' + escAttr(String(Number(c))) + '" data-disp="' + escAttr(t) + '"';
+      return s;
+    }
+    // Same as inputAttrs() for an element built with the DOM API.
+    function bindInput(el, c, kind, unit) {
+      kind = kind || 'abs';
+      unit = unit || get();
+      var t = inputText(c, kind, unit);
+      el.value = t;
+      el.setAttribute('data-tkind', kind);
+      el.setAttribute('data-tunit', unit);
+      if (isMissing(c)) {
+        el.removeAttribute('data-raw');
+        el.removeAttribute('data-disp');
+      } else {
+        el.setAttribute('data-raw', String(Number(c)));
+        el.setAttribute('data-disp', t);
+      }
+    }
+    // An input's value in Celsius. Untouched (still shows data-disp): the
+    // stored raw °C, exactly. Edited: converted from the unit the box was
+    // rendered in (data-tunit), never from whatever the unit is by the time
+    // Save is pressed. Empty or not a number: NaN, so the caller's own
+    // required/range check decides. `kind` overrides data-tkind.
+    function readInput(el, kind) {
+      if (!el) return NaN;
+      var raw = el.getAttribute('data-raw');
+      var v = String(el.value).trim();
+      if (raw !== null && v === el.getAttribute('data-disp')) return Number(raw);
+      if (v === '' || !isFinite(Number(v))) return NaN;
+      return fromDisplay(Number(v), kind || el.getAttribute('data-tkind') || 'abs',
+                         el.getAttribute('data-tunit') || 'c');
+    }
+    // Re-express every bound input under `root` (default document) in the
+    // selected unit, keeping what each one means in °C: an untouched box
+    // keeps its raw °C, an edited one carries its typed value across. An
+    // empty or invalid box only has its unit tag updated.
+    function convertInputs(root) {
+      root = root || (typeof document !== 'undefined' ? document : null);
+      if (!root || !root.querySelectorAll) return;
+      var els = root.querySelectorAll('input[data-tkind]');
+      var unit = get();
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if ((el.getAttribute('data-tunit') || 'c') === unit) continue;
+        var kind = el.getAttribute('data-tkind') || 'abs';
+        var raw = el.getAttribute('data-raw');
+        var untouched = raw !== null && String(el.value).trim() === el.getAttribute('data-disp');
+        var c = readInput(el);
+        if (isNaN(c)) { el.setAttribute('data-tunit', unit); continue; }
+        if (untouched) {
+          bindInput(el, Number(raw), kind, unit);
+        } else {
+          el.value = inputText(c, kind, unit);
+          el.setAttribute('data-tunit', unit);
+          el.removeAttribute('data-raw');
+          el.removeAttribute('data-disp');
+        }
+      }
+    }
+    // "min to max <unit>" for a range check's message; both ends in Celsius.
+    function fmtRange(minC, maxC, kind) {
+      return inputText(minC, kind) + ' to ' + inputText(maxC, kind) + ' ' + label();
     }
     return {
-      get: get, set: set, toDisplay: toDisplay, label: label, fmt: fmt,
+      get: get, set: set, toDisplay: toDisplay, fromDisplay: fromDisplay, label: label, fmt: fmt,
+      inputText: inputText, inputAttrs: inputAttrs, bindInput: bindInput, readInput: readInput,
+      convertInputs: convertInputs, fmtRange: fmtRange,
       updateFromStatus: updateFromStatus,
     };
   })();
+  // Kiln size (setup wizard step 2, zones page): lengths follow the selected temperature unit the way temperatures do (F: inches and
+  // cubic feet, C: centimeters and liters). The board stores and speaks liters only (kiln_volume_l, 0 = not entered); these helpers are
+  // pure apart from reading the selected unit, and test_kiln_size.js pins them.
+  window.kcKiln = (function () {
+    var CM_PER_IN = 2.54, L_PER_CUFT = 28.316846592;
+    var MIN_L = 1, MAX_L = 5000;
+    function isF() { return window.kcUnit && window.kcUnit.get() === 'f'; }
+    function lengthLabel() { return isF() ? 'in' : 'cm'; }
+    function volumeLabel() { return isF() ? 'cubic feet' : 'liters'; }
+    function posNum(x) { return typeof x === 'number' && isFinite(x) && x > 0; }
+    // Inside size in the shown length unit -> liters. shape 'round' (round or many-sided, width = across the inside) or 'rect' (width x depth).
+    function toLiters(shape, w, d, h) {
+      var f = isF() ? CM_PER_IN : 1;
+      if (!posNum(w) || !posNum(h) || (shape === 'rect' && !posNum(d))) return NaN;
+      var cm3 = shape === 'rect' ? (w * f) * (d * f) * (h * f) : Math.PI / 4 * (w * f) * (w * f) * (h * f);
+      return cm3 / 1000;
+    }
+    // A volume typed in the shown volume unit -> liters.
+    function volumeToLiters(v) { return posNum(v) ? (isF() ? v * L_PER_CUFT : v) : NaN; }
+    function litersToVolume(l) { return isF() ? l / L_PER_CUFT : l; }
+    // '' when l is acceptable (0 = not entered), else plain words.
+    function check(l) {
+      if (l === 0) return '';
+      if (typeof l !== 'number' || !isFinite(l) || l < MIN_L || l > MAX_L) {
+        return 'That size does not look right. Measure the inside of the kiln, wall to wall, and enter ' +
+          (isF() ? 'inches' : 'centimeters') + '. The volume must be between 1 and 5000 liters (0.04 to 177 cubic feet).';
+      }
+      return '';
+    }
+    function describe(l) {
+      if (!posNum(l)) return 'not entered';
+      var liters = Math.round(l * 10) / 10;
+      var cuft = (Math.round(l / L_PER_CUFT * 10) / 10).toFixed(1);
+      var lt = (liters >= 100 ? String(Math.round(liters)) : String(liters));
+      return isF() ? 'about ' + cuft + ' cubic feet (' + lt + ' liters)' : 'about ' + lt + ' liters (' + cuft + ' cubic feet)';
+    }
+    // The value POSTed: liters with one decimal (what the board stores, tenths of a liter).
+    function postValue(l) { return (Math.round(l * 10) / 10).toFixed(1); }
+    var api = { toLiters: toLiters, volumeToLiters: volumeToLiters, litersToVolume: litersToVolume, check: check, describe: describe,
+             postValue: postValue, lengthLabel: lengthLabel, volumeLabel: volumeLabel, MIN_L: MIN_L, MAX_L: MAX_L };
+    // The "Kiln size (optional)" section shared by setup wizard step 2 and the zones page (ids ks*).
+    function sectionHtml(curL) {
+      var K = api;
+      return '<div class="wfield" id="ksBox"><h4>Kiln size (optional)</h4>' +
+        '<p class="hint">How big is the inside of your kiln? The controller uses this at the very start of the first autotune, before it has seen how fast ' +
+        'your kiln heats, to avoid pushing too much heat in. You can skip it; autotune then uses its standard start.</p>' +
+        '<p><label><input type="radio" name="ksShape" value="round" checked> Round or many-sided, loaded from the top</label><br>' +
+        '<label><input type="radio" name="ksShape" value="rect"> Square or rectangular, loaded from the front</label></p>' +
+        '<label for="ksW" id="ksWLabel">Width across the inside, wall to wall (<span class="ksLen">' + K.lengthLabel() + '</span>)</label>' +
+        '<input type="number" id="ksW" min="0" step="any" inputmode="decimal">' +
+        '<div id="ksDWrap" style="display:none"><label for="ksD">Depth, front to back (<span class="ksLen">' + K.lengthLabel() + '</span>)</label>' +
+        '<input type="number" id="ksD" min="0" step="any" inputmode="decimal"></div>' +
+        '<label for="ksH">Height inside (<span class="ksLen">' + K.lengthLabel() + '</span>)</label>' +
+        '<input type="number" id="ksH" min="0" step="any" inputmode="decimal">' +
+        '<p><label><input type="checkbox" id="ksVolChk"> I know the volume</label> ' +
+        '<input type="number" id="ksVol" min="0" step="any" inputmode="decimal" disabled> <span class="ksVolU">' + K.volumeLabel() + '</span></p>' +
+        '<p class="hint" id="ksOut" aria-live="polite">' + (curL > 0 ? 'Saved: ' + K.describe(curL) + '.' : 'Not entered.') + '</p>' +
+        '<p class="hint" id="ksPower"></p>' +
+        '<button type="button" id="ksClear">I do not know</button></div>';
+    }
+    /* What the operator typed -> { error: [text], extra: ['kiln_volume_l=..'] | [], liters, cleared }. nothing typed and not cleared = unchanged (omit). */
+    function read(f) {
+      var K = api;
+      if (f.cleared) return { error: [], extra: ['kiln_volume_l=0'], liters: 0, cleared: true };
+      var l;
+      if (f.useVolume) {
+        if (f.vol === '' || f.vol === null) return { error: [], extra: [], liters: null };
+        l = K.volumeToLiters(Number(f.vol));
+      } else {
+        if (f.w === '' && f.h === '' && (f.shape !== 'rect' || f.d === '')) return { error: [], extra: [], liters: null };
+        l = K.toLiters(f.shape, f.w === '' ? NaN : Number(f.w), f.d === '' ? NaN : Number(f.d), f.h === '' ? NaN : Number(f.h));
+      }
+      var msg = (typeof l === 'number' && isFinite(l)) ? K.check(l) : K.check(NaN);
+      if (msg) return { error: [msg], extra: [], liters: l };
+      return { error: [], extra: ['kiln_volume_l=' + K.postValue(l)], liters: l };
+    }
+    function wireUp(zones) {
+      var K = api;
+      var st = { cleared: false };
+      function val(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+      function fields() {
+        var shapeEl = document.querySelector('input[name="ksShape"]:checked');
+        var chk = document.getElementById('ksVolChk');
+        return { shape: shapeEl ? shapeEl.value : 'round', w: val('ksW'), d: val('ksD'), h: val('ksH'),
+                 useVolume: !!(chk && chk.checked), vol: val('ksVol'), cleared: st.cleared };
+      }
+      function refresh() {
+        if (!document.getElementById('ksOut')) return; /* the section was re-rendered away */
+        var f = fields(), out = document.getElementById('ksOut');
+        document.getElementById('ksDWrap').style.display = (f.shape === 'rect' && !f.useVolume) ? '' : 'none';
+        ['ksW', 'ksH', 'ksD'].forEach(function (id) { var e = document.getElementById(id); if (e) e.disabled = f.useVolume; });
+        document.getElementById('ksVol').disabled = !f.useVolume;
+        var r = read(f);
+        if (r.error.length) out.textContent = r.error[0];
+        else if (r.liters) out.textContent = 'That is ' + K.describe(r.liters) + '.';
+        else if (st.cleared) out.textContent = 'Will be cleared when you save.';
+        var unitSp = document.getElementsByClassName('ksLen'); for (var i = 0; i < unitSp.length; i++) unitSp[i].textContent = K.lengthLabel();
+        var vu = document.getElementsByClassName('ksVolU'); for (var j = 0; j < vu.length; j++) vu[j].textContent = K.volumeLabel();
+      }
+      var pw = document.getElementById('ksPower');
+      var sumW = 0, all = (zones || []).length > 0;
+      (zones || []).forEach(function (z) { if (z && z.coil_power_w > 0) sumW += z.coil_power_w; else all = false; });
+      pw.textContent = all ? 'Heater power: ' + (Math.round(sumW / 100) / 10) + ' kW (from your zone settings).'
+        : 'Heater power is not set per zone here. The kiln size is used when each zone\'s heater power is entered on the Zones page, or when the whole kiln\'s power is set on the Safety commissioning page (the controller uses whichever it finds).';
+      ['ksW', 'ksD', 'ksH', 'ksVol', 'ksVolChk'].forEach(function (id) {
+        var e = document.getElementById(id); if (e) { e.addEventListener('input', function () { st.cleared = false; refresh(); }); e.addEventListener('change', function () { st.cleared = false; refresh(); }); }
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('input[name="ksShape"]'), function (e) { e.addEventListener('change', refresh); });
+      document.getElementById('ksClear').addEventListener('click', function () {
+        st.cleared = true;
+        ['ksW', 'ksD', 'ksH', 'ksVol'].forEach(function (id) { document.getElementById(id).value = ''; });
+        refresh();
+      });
+      // A unit flip relabels the boxes; the typed numbers must follow (inches <-> cm, cubic feet <-> liters) or the volume changes 16x / 28x.
+      var lastF = (window.kcUnit && window.kcUnit.get() === 'f');
+      function convertTyped() {
+        var nowF = (window.kcUnit && window.kcUnit.get() === 'f');
+        if (nowF === lastF) return;
+        lastF = nowF;
+        function conv(id, factor) {
+          var e = document.getElementById(id); if (!e || e.value === '') return;
+          var v = Number(e.value); if (!isFinite(v)) return;
+          e.value = String(Math.round(v * factor * 1000) / 1000);
+        }
+        ['ksW', 'ksD', 'ksH'].forEach(function (id) { conv(id, nowF ? 1 / 2.54 : 2.54); });
+        conv('ksVol', nowF ? 1 / L_PER_CUFT : L_PER_CUFT);
+      }
+      window.addEventListener('kcunitchange', function () { convertTyped(); refresh(); });
+      return function () { return fields(); };
+    }
+    api.sectionHtml = sectionHtml; api.read = read; api.wireUp = wireUp;
+    return api;
+  })();
+  // A unit change (the settings toggle, a status poll, or the first
+  // /api/status read landing after a page already rendered its inputs in
+  // the °C default) converts every bound input in place, so what a box
+  // shows always matches the unit label beside it.
+  window.addEventListener('kcunitchange', function () { window.kcUnit.convertInputs(); });
 
   // The °C/°F toggle. Injected rather than written into twelve *_page.html
   // files -- same "app.js injects its own chrome" pattern used for the
@@ -1611,7 +2327,12 @@
   var lastGoodMs = null; // Date.now() of the last successful heartbeat
   var heartbeatTimer = null;
   var bannerTickTimer = null;
+  var lastExecIsAutotune = false; // the polled /api/profile_exec run is the all-zones autotune (profile_name "autotune", a built-in the executor runs)
   var lastExecState = null; // 'idle' | 'running' | 'paused' | 'faulted' | 'done' | null (unknown)
+  // An all-zones autotune is active in any phase, also the relay phase where the executor is idle: GET /api/profile_exec carries it as
+  // autotune_active (public, no login). Both values below are the LAST GOOD status; a failed read leaves them as they were.
+  var lastAutotuneActive = false;
+  var lastExecProfileId = null; // the polled run's profile_id, null until a status was read
 
   var bannerEl = null;
   function buildBanner() {
@@ -1872,7 +2593,7 @@
       })
       .then(function (body) {
         var items = (body && body.items) || [];
-        var incomplete = items.some(function (it) { return it && it.status === 'not_done'; });
+        var incomplete = items.some(function (it) { return it && it.status === 'not_done' && it.class !== 'runtime'; });
         setSetupBanner(incomplete);
       })
       .catch(function () {
@@ -1952,14 +2673,32 @@
 
   // L-1: POST a firing control and tell the operator when it did not go through.
   // AuthCancelled (declined sign-in) stays quiet; every other failure is shown.
+  // 60 s limit so a dropped Wi-Fi cannot leave the button disabled for good. The timer is stopped while the sign-in dialog of a 401 is
+  // open (__kcOnAuthPrompt) and re-armed for the retry after the login (__kcAuthSignal). A timeout is an unknown result: the request may
+  // have reached the board, so the message does not claim it was not sent.
+  var KC_EXEC_POST_MS = 60000;
   function kcExecPost(path, btn, what) {
-    return fetch(path, { method: 'POST' }).then(function (r) {
+    var ac = null, to = null, timedOut = false;
+    function stop() { if (to) clearTimeout(to); to = null; }
+    function arm() {
+      stop();
+      ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      to = setTimeout(function () { to = null; timedOut = true; if (ac) ac.abort(); }, KC_EXEC_POST_MS);
+      return ac ? ac.signal : undefined;
+    }
+    var init = { method: 'POST', __kcOnAuthPrompt: stop, __kcAuthSignal: arm };
+    var sig = arm();
+    if (sig) init.signal = sig;
+    return fetch(path, init).then(function (r) {
+      stop();
       btn.disabled = false;
       if (!r.ok) window.kcAlert(what + ' was NOT sent (HTTP ' + r.status + '). Check the board.');
     }).catch(function (err) {
+      stop();
       btn.disabled = false;
       if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return;
-      window.kcAlert(what + ' was NOT sent (network error). Check the board.');
+      if (timedOut) { window.kcAlert('No answer from the board. Check the run state.'); return; }
+      window.kcAlert('No answer from the board. Check the run state.');
     });
   }
 
@@ -1993,9 +2732,33 @@
     btn.textContent = 'STOP FIRING';
     btn.setAttribute('hidden', '');
     btn.addEventListener('click', function () {
-      kcConfirm('Stop this firing now? This aborts the run in progress and cannot be resumed.').then(function (ok) {
+      // Read at click time: the text must match the run being stopped. A live executor decides first (its profile id; 255 = the autotune bring-up): the
+      // engine flag can still read active while a user firing that started in the engine's ending window runs, and that firing is named as a firing.
+      var liveNow = lastExecState === 'running' || lastExecState === 'paused';
+      var isAt = (liveNow && lastExecProfileId !== null) ? lastExecProfileId === 255 : lastAutotuneActive;
+      var stopMsg = isAt
+        ? 'Stop this autotune now? The heaters turn off, and everything measured so far is lost. It cannot be resumed.'
+        : 'Stop this firing now? This aborts the run in progress and cannot be resumed.';
+      kcConfirm(stopMsg, isAt ? { title: 'Stop autotune', okLabel: 'Stop autotune' } : undefined).then(function (ok) {
         if (!ok) return;
+        // A confirmed stop is always sent. It is held back only on positive evidence in the last good status that a DIFFERENT run is active: an
+        // autotune dialog against a running or paused user firing, a firing dialog against an autotune. Unknown or older state means send.
+        var live = lastExecState === 'running' || lastExecState === 'paused';
+        var liveId = live && lastExecProfileId !== null;
+        var otherRun = isAt ? (liveId && lastExecProfileId !== 255)
+                            : (liveId ? lastExecProfileId === 255 : lastAutotuneActive);
+        // LOW-2: a fault or a finished run in the last good status is acknowledged by its own named button, never by this Stop. Heat could still be on
+        // only while the engine is active (autotune_active: its relays); then the stop goes out, and the server (not this stale poll) keeps a faulted executor's fault when only the engine is live (L4: ack=1 is the explicit clear).
+        if (!live && !lastAutotuneActive && (lastExecState === 'faulted' || lastExecState === 'done')) {
+          window.kcAlert('The run has ended. Nothing was stopped.');
+          return;
+        }
+        if (otherRun) {
+          window.kcAlert('The run changed while the question was open. Nothing was stopped. Check the run state.');
+          return;
+        }
         btn.disabled = true;
+        // One route for every phase: the executor halt ends a firing, and in an all-zones autotune it also ends the engine run (also with the executor idle).
         kcExecPost('/api/profile_exec/stop', btn, 'Stop');
       });
     });
@@ -2021,7 +2784,8 @@
       kcConfirm(msg).then(function (ok) {
         if (!ok) return;
         ackBtn.disabled = true;
-        kcExecPost('/api/profile_exec/stop', ackBtn, 'Clear');
+        // L4: the explicit acknowledge flag; a bare /stop never clears a fault while the all-zones engine is still active (the server decides).
+        kcExecPost('/api/profile_exec/stop?ack=1', ackBtn, 'Clear');
       });
     });
     ackBtnEl = ackBtn;
@@ -2092,7 +2856,7 @@
   function setStopOrAckState(state) {
     var stopBtn = stopBarEl ? stopBarEl.querySelector('.kc-stop-btn') : null;
     if (stopBtn) {
-      if (STOPPABLE_STATES[state]) stopBtn.removeAttribute('hidden');
+      if (STOPPABLE_STATES[state] || (lastAutotuneActive && !ACK_STATES[state])) stopBtn.removeAttribute('hidden');
       else stopBtn.setAttribute('hidden', '');
     }
     if (!ackBtnEl) return;
@@ -2204,7 +2968,10 @@
         lastGoodMs = Date.now();
         hideBanner();
         lastExecState = st && st.state;
-        setStopBarVisible(!!(lastExecState && (STOPPABLE_STATES[lastExecState] || ACK_STATES[lastExecState])));
+        lastExecIsAutotune = !!(st && Number(st.profile_id) === 255); /* profile_id 255 = PROFILE_EXEC_AT_PROFILE_ID; a user profile may carry any name */
+        lastExecProfileId = st && st.profile_id != null ? Number(st.profile_id) : null;
+        lastAutotuneActive = !!(st && st.autotune_active === true);
+        setStopBarVisible(!!(lastExecState && (STOPPABLE_STATES[lastExecState] || ACK_STATES[lastExecState])) || lastAutotuneActive);
         setPauseResumeState(lastExecState);
         setStopOrAckState(lastExecState);
         setEditFiringVisible(lastExecState);
@@ -2561,4 +3328,158 @@
   } else {
     document.addEventListener('DOMContentLoaded', init);
   }
+})();
+
+/* WIZDRIVE L1: one helper for every number field on every page that loads this file. A browser with a point locale reads a
+ * typed or pasted comma as a thousands separator ("1,5" became 15, silently). The comma is turned into a decimal point as it
+ * is typed or pasted, so what the user sees is what is sent. Text that cannot be read one way only is refused (nothing is
+ * inserted), never guessed: a second decimal sign, "1,234,5", and a lone "1,234" (decimal or thousands?). A paste with both
+ * signs is read with the LAST one as the decimal sign: "1,234.5" and "1.234,5" both give 1234.5.
+ * kcNumberComma.fix(text, fieldHasPoint) returns the text to insert, or null to refuse. */
+window.kcNumberComma = (function () {
+  function fix(d, fieldHasPoint) {
+    if (typeof d !== 'string' || d.indexOf(',') < 0) return d;
+    d = d.replace(/^[^\d.,+-]+/, '').replace(/[^\d.,]+$/, '');   /* "2,300 \u00b0F", "$1,234", a trailing newline */
+    var commas = d.split(',').length - 1, dots = d.split('.').length - 1;
+    if (commas && dots) {
+      var dec = d.lastIndexOf(',') > d.lastIndexOf('.') ? ',' : '.';
+      var grp = dec === ',' ? '.' : ',';
+      if (d.split(dec).length > 2) return null;
+      var re = new RegExp('^[+-]?\\d{1,3}(\\' + grp + '\\d{3})+(\\' + dec + '\\d*)?$');
+      if (!re.test(d)) return null;
+      return d.split(grp).join('').replace(dec, '.');
+    }
+    if (commas > 1) return null;
+    if (/^[+-]?[1-9]\d{0,2},\d{3}$/.test(d)) return null;
+    var out = d.replace(',', '.');
+    if (fieldHasPoint && out.indexOf('.') >= 0) return null;
+    return out;
+  }
+  return { fix: fix };
+})();
+(function () {
+  /* A number whose separator can be read two ways ("10,800": 10800 or 10.8) is never guessed. A typed comma becomes a point,
+   * and when the field then reads 1 to 3 digits (not 0), a point and exactly three digits, it is marked. On leaving the field
+   * it returns to the value it had when it was entered (empty stays empty) and the note stays: "Not changed. Write 10800 or
+   * 10.8." A paste of that shape (comma or point, units and spaces around it allowed) is refused. A field that is empty with a
+   * note showing is "pending": kcNumberComma.pending() names it, and every save of every page refuses while there is one. */
+  var AMBIG = /^[+-]?[1-9]\d{0,2}\.\d{3}$/;
+  var own = false;
+  function advice(txt) {
+    var m = /^[+-]?([1-9]\d{0,2})[.,](\d{3})$/.exec(String(txt));
+    if (!m) return 'Write the number with one decimal point, for example 1234.5.';
+    var dec = (m[1] + '.' + m[2]).replace(/0+$/, '').replace(/\.$/, '');
+    return 'Write ' + m[1] + m[2] + ' or ' + dec + '.';
+  }
+  function setVal(t, v) { own = true; try { t.value = v; } finally { own = false; } }
+  function note(t, msg, restored) {
+    var n = t.nextElementSibling;
+    if (n && n.className === 'kc-comma-note') { if (!msg) n.remove(); }
+    else if (msg) {
+      n = document.createElement('span');
+      n.className = 'kc-comma-note'; n.setAttribute('role', 'alert'); n.style.color = '#b00020';
+      t.insertAdjacentElement('afterend', n);
+    }
+    if (msg) {
+      var two = /^Write \d+ or /.test(msg);
+      n.textContent = ' ' + (restored ? 'Not changed. ' : (two ? 'That number can be read two ways. ' : '')) + msg;
+      t.setAttribute('aria-invalid', 'true'); t.style.outline = '2px solid #b00020'; if (t.setCustomValidity) t.setCustomValidity(msg);
+    } else { t.removeAttribute('aria-invalid'); t.style.outline = ''; if (t.setCustomValidity) t.setCustomValidity(''); }
+  }
+  /* L3: a value the page itself puts into the box ends the note. */
+  try {
+    var desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    if (desc && desc.set) {
+      Object.defineProperty(HTMLInputElement.prototype, 'value', {
+        configurable: true, enumerable: desc.enumerable, get: desc.get,
+        set: function (v) {
+          desc.set.call(this, v);
+          if (!own && this.type === 'number') { this.removeAttribute('data-kc-comma'); if (this.getAttribute('aria-invalid') === 'true') note(this, ''); }
+        }
+      });
+    }
+  } catch (x0) { /* old engine: the note then ends on the next typed input */ }
+  function label(t) {
+    var s = t.getAttribute('aria-label') || '';
+    if (!s && t.id) { var l = document.querySelector('label[for="' + t.id + '"]'); if (l) s = l.textContent; }
+    if (!s && t.closest) { var c = t.closest('label'); if (c) s = c.textContent; }
+    if (!s && t.parentElement) { var p = t.parentElement.querySelector('label'); if (p) s = p.textContent; }
+    s = String(s || t.name || t.id || 'a number field').replace(/\s+/g, ' ').replace(/[:*]+\s*$/, '').trim();
+    return s.length > 60 ? s.slice(0, 60) : s;
+  }
+  /* The first number field that is empty with the "read two ways" note showing, or null. */
+  window.kcNumberComma.pending = function () {
+    var all = document.querySelectorAll('input[type="number"][aria-invalid="true"]');
+    for (var i = 0; i < all.length; i++) {
+      var n = all[i].nextElementSibling;
+      if (all[i].value === '' && n && n.className === 'kc-comma-note') return all[i];
+    }
+    return null;
+  };
+  /* A plain sentence for the first pending field, or '' when there is none. */
+  window.kcNumberComma.pendingText = function () {
+    var t = window.kcNumberComma.pending();
+    return t ? 'Not saved: the number in "' + label(t) + '" was not understood. ' + advice('') : '';
+  };
+  window.kcNumberComma.label = label;
+  document.addEventListener('focusin', function (e) {
+    var t = e.target;
+    if (t && t.type === 'number') t._kcEntry = t.value;
+  }, true);
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t || t.type !== 'number') return;
+    var mk = t.getAttribute('data-kc-comma');
+    if (mk && AMBIG.test(t.value)) note(t, advice(t.value));
+    else if (t.value) note(t, '');
+  }, true);
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t || t.type !== 'number' || !t.getAttribute('data-kc-comma')) return;
+    var two = t.getAttribute('data-kc-comma') === '2';
+    var msg = advice(t.value);
+    var bad = two || AMBIG.test(t.value);
+    t.removeAttribute('data-kc-comma');
+    if (bad) {
+      var back = t._kcEntry == null ? '' : t._kcEntry;
+      setVal(t, back);
+      t.dispatchEvent(new Event('input', { bubbles: true }));
+      note(t, two ? advice('') : msg, back !== '');
+    }
+  }, true);
+  document.addEventListener('beforeinput', function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== 'INPUT' || t.type !== 'number') return;
+    var d = e.data;
+    if (typeof d !== 'string' && e.dataTransfer) { try { d = e.dataTransfer.getData('text'); } catch (x) { d = null; } }
+    if (typeof d !== 'string') return;
+    var pasted = d.length > 1 || (e.inputType && /paste|drop/i.test(e.inputType));
+    if (pasted) {
+      var core = d.replace(/^[^\d.,+-]+/, '').replace(/[^\d.,]+$/, '');
+      if (/^[+-]?[1-9]\d{0,2}[.,]\d{3}$/.test(core)) { e.preventDefault(); note(t, advice(core)); return; }
+    }
+    if (d === '.' && t.getAttribute('data-kc-comma')) {
+      if (AMBIG.test(t.value)) t.setAttribute('data-kc-comma', '2');   /* "1,234.5": the comma was a thousands sign */
+      else t.removeAttribute('data-kc-comma');                        /* L10: the user types the point themself */
+    }
+    if (d.indexOf(',') < 0) return;
+    var sel = '';
+    try { sel = String(window.getSelection ? window.getSelection() : ''); } catch (x2) { sel = ''; }
+    var hasPoint = String(t.value || '').indexOf('.') >= 0 && sel.indexOf('.') < 0;
+    var fixed = window.kcNumberComma.fix(d, hasPoint);
+    e.preventDefault();
+    if (fixed === null) {
+      if (d === ',' && AMBIG.test(t.value)) t.setAttribute('data-kc-comma', '2');   /* L1: a second separator; typing goes on, the number is not kept */
+      note(t, advice(d.replace(/^[^\d.,+-]+/, '').replace(/[^\d.,]+$/, ''))); return;
+    }
+    if (d === ',') t.setAttribute('data-kc-comma', '1');
+    if (!(document.execCommand && document.execCommand('insertText', false, fixed))) {
+      /* L4: a number field gives no caret, and "1." reads as empty: without execCommand only a complete number into an empty
+       * field is taken; anything else is refused so the point never lands at the end of other text. */
+      if (String(t.value || '') === '' && /^[+-]?\d*\.?\d+$/.test(fixed)) {
+        setVal(t, fixed);
+        t.dispatchEvent(new Event('input', { bubbles: true }));
+      } else { note(t, 'Type a decimal point instead of a comma.'); }
+    }
+  }, true);
 })();

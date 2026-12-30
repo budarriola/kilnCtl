@@ -1,0 +1,46 @@
+### main grid (126 rows)
+| class | before | after |
+|---|---|---|
+| A accepted at the stated level | 69 | 69 |
+| L accepted, taken lower | 8 | 10 |
+| V saveable on request | 7 | 7 |
+| B finished, blocked by a flag | 19 | 19 |
+| S checkpoint stop (no result) | 5 | 3 |
+| N not done | 0 | 0 |
+| R refused at the start | 18 | 18 |
+| accepted total (A + L) | 77 | 79 |
+| displayable total (A + L + V) | 84 | 86 |
+
+class changes: S to L: 2
+rows finished on the base (DONE, no checkpoint stop): 103, identical after in class, taken level, flags, end time, gains, model and firing cones: 103
+rows refused / not done / stopped on the base and still so after: 21, same flags and end time: 21
+longest run (end h): before 16.00 after 16.00; runs over 16 h: before 0 after 0
+autotune guard trips: rows with trips before 2 after 2
+
+changed rows (plant | stated | before | after: class, taken, end h | flags | cone 6 / cone 10 (3 zones) | control 910 cone 6 / cone 10 | worse than control c6, c10):
+slow 33000 stock | 1220 | S | L 1053 13.77h | CP_NO_CURVE|CLIMB_DONE|DWELL_DONE|RELAY_DONE|T_TEST_PLANNED | +0.30 / +1.33 / +0.28 | +1.59 / +2.13 / -0.06 | +0.30 / +1.33 / +0.28 | +1.59 / +2.13 / -0.06 | +0.00 +0.00
+slow 33000 stock | 1250 | S | L 1033 13.47h | CP_NO_CURVE|CLIMB_DONE|DWELL_DONE|RELAY_DONE|T_TEST_PLANNED | +0.30 / +1.33 / +0.28 | +1.59 / +2.13 / -0.06 | +0.30 / +1.33 / +0.28 | +1.59 / +2.13 / -0.06 | +0.00 +0.00
+accepted rows after: 79; largest worsening against the 910 control: cone 6 +0.21, cone 10 +0.01; rows over 0.25: 0
+
+### x2/x3 grid (56 rows)
+| class | before | after |
+|---|---|---|
+| A accepted at the stated level | 1 | 1 |
+| L accepted, taken lower | 0 | 0 |
+| V saveable on request | 1 | 1 |
+| B finished, blocked by a flag | 21 | 21 |
+| S checkpoint stop (no result) | 25 | 25 |
+| N not done | 0 | 0 |
+| R refused at the start | 8 | 8 |
+| accepted total (A + L) | 1 | 1 |
+| displayable total (A + L + V) | 2 | 2 |
+
+class changes: none
+rows finished on the base (DONE, no checkpoint stop): 23, identical after in class, taken level, flags, end time, gains, model and firing cones: 23
+rows refused / not done / stopped on the base and still so after: 33, same flags and end time: 33
+longest run (end h): before 16.00 after 16.00; runs over 16 h: before 0 after 0
+autotune guard trips: rows with trips before 0 after 0
+
+changed rows (plant | stated | before | after: class, taken, end h | flags | cone 6 / cone 10 (3 zones) | control 910 cone 6 / cone 10 | worse than control c6, c10):
+accepted rows after: 1; largest worsening against the 910 control: cone 6 +0.00, cone 10 +0.00; rows over 0.25: 0
+

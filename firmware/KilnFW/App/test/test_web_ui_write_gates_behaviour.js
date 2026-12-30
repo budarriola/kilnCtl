@@ -78,7 +78,12 @@ function wizard(responder) {
   const calls = [];
   const win = { kcEscapeHtml: esc, location: { hash: '', pathname: '/' }, addEventListener() {}, kcIsAuthCancelled: () => false };
   win.document = doc;
+  win.dispatchEvent = () => {};
+  const appSrc = rd('app.js');
+  const ks = appSrc.indexOf('window.kcUnit = (function () {');
+  const ke = appSrc.indexOf('\n  })();', ks) + '\n  })();'.length;
   const sandbox = {
+    Event: function (t) { this.type = t; },
     document: doc, window: win, location: win.location, console: { log() {}, warn() {}, error() {} },
     localStorage: { getItem: () => null, setItem() {} },
     setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {},
@@ -86,6 +91,7 @@ function wizard(responder) {
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
+  vm.runInContext(appSrc.slice(ks, ke), sandbox);
   const html = rd('setup_wizard_page.html').replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '));
   const re = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
   let m, best = null;
@@ -97,13 +103,16 @@ function wizard(responder) {
 async function wizStep7(zonesSecondOk) {
   let zonesCalls = 0;
   const w = wizard((url) => {
-    if (url === '/api/safety/commissioning') return jsonResp(200, { params: [], link_up: true });
+    if (url === '/api/safety/commissioning') return jsonResp(200, { params: [], link_up: true, unset_reporting_reliable: true, stale: false });
     if (url === '/api/zones') { zonesCalls++; return (zonesCalls === 1 || zonesSecondOk) ? jsonResp(200, { thermo_count: 1, zones: [{ max_temp_c: 1000 }] }) : jsonResp(500, {}); }
     return jsonResp(200, {});
   });
   await w.sandbox.renderStep7();
   w.doc.getElementById('s7TcType').value = '1';
   w.doc.getElementById('s7AbsMax').value = '1300';
+  w.doc.getElementById('s7Mains').value = '240';
+  w.doc.getElementById('s7MaxRate').value = '0';
+  w.doc.getElementById('s7Power').value = '10000';
   w.doc.getElementById('s7TcSheath').value = 'bare';
   w.doc.getElementById('s7CtInstalled').value = '0';
   const before = w.calls.length;
@@ -117,14 +126,14 @@ async function wizStep11(user, pass, adminUser, enable) {
     if (url === '/api/auth/config') return jsonResp(200, { web_enabled: false, admin_password_set: true, admin_username: adminUser });
     return jsonResp(200, { ok: true });
   });
-  await w.sandbox.renderStep11();
-  w.doc.getElementById('s11User').value = user;
-  w.doc.getElementById('s11Pass').value = pass;
-  w.doc.getElementById('step11Enable').checked = !!enable;
+  await w.sandbox.renderStep10();
+  w.doc.getElementById('s10User').value = user;
+  w.doc.getElementById('s10Pass').value = pass;
+  w.doc.getElementById('step10Enable').checked = !!enable;
   const before = w.calls.length;
-  w.doc.getElementById('step11Save').fire('click');
+  w.doc.getElementById('step10Save').fire('click');
   await flush();
-  return { err: w.doc.getElementById('step11Err').innerHTML, posts: w.calls.slice(before).filter((c) => c.init && c.init.method === 'POST') };
+  return { err: w.doc.getElementById('step10Err').innerHTML, posts: w.calls.slice(before).filter((c) => c.init && c.init.method === 'POST') };
 }
 
 (async () => {

@@ -146,6 +146,29 @@ static void test_deadline_boundaries(void)
     }
 }
 
+static void tick_then_check_in_link(void)
+{
+    th_advance_tick(1u);
+    watchdog_task_checkin(WATCHDOG_CHECKIN_LINK_TASK);
+}
+
+// Clock/stamp order: the link task (30 ms deadline) checks in one tick after the clock was read. It is alive,
+// so the feed must not be withheld; with the clock read first its age wrapped to ~49 days.
+static void test_checkin_between_clock_and_stamp(void)
+{
+    TEST_SECTION("watchdog_task -- a check-in landing right after the clock read does not withhold the feed");
+    fresh(7000u);
+    checkin_all_except(-1, -1);
+    th_set_tick(7000u + 20u);
+    checkin_all_except(WATCHDOG_CHECKIN_LINK_TASK, -1);
+    uint32_t feeds = fake_wdt_get_feed_count();
+    th_set_after_tick_read(tick_then_check_in_link);
+    const bool fed = watchdog_task_feed_if_all_within_deadline();
+    TEST_CHECK(th_get_tick() == 7000u + 21u, "the forced interleaving really happened");
+    TEST_CHECK(fed && fake_wdt_get_feed_count() == feeds + 1u, "a task that just checked in does not hold back the hardware feed");
+    TEST_CHECK(!watchdog_overdue_diag_read().magic_ok, "no overdue latch is written");
+}
+
 static void test_never_started_task(void)
 {
     TEST_SECTION("watchdog_task -- a task that never checks in after boot");
@@ -346,6 +369,7 @@ void run_test_watchdog_task_loop(void)
     test_all_checked_in_mask();
     test_deadline_boundaries();
     test_never_started_task();
+    test_checkin_between_clock_and_stamp();
     test_diag_worst_clamp_recovery();
     test_healthy_loop();
     test_stopped_task_resets_chip();

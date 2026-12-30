@@ -1,4 +1,5 @@
 #include "unit_pref.h"
+#include "../common/json_escape_ctl.h" /* kiln_json_fahrenheit: the web exit renders unit markers in this unit */
 
 #include "cfg_fs_status.h"
 #include "esp_log.h"
@@ -63,6 +64,7 @@ static bool unit_pref_validate(const void *bytes, size_t len)
 esp_err_t unit_pref_start(void)
 {
     s_unit_pref = UNIT_PREF_CELSIUS;
+    kiln_json_fahrenheit = 0;
     s_unit_pref_rev = 0;
 
     hal_status_t part_err = nvs_partition_init(KILN_NVS_PARTITION);
@@ -128,6 +130,7 @@ esp_err_t unit_pref_start(void)
     }
 
     s_unit_pref = (unit_pref_t)resolved_raw;
+    kiln_json_fahrenheit = (s_unit_pref == UNIT_PREF_FAHRENHEIT);
     s_unit_pref_rev = resolved_rev;
     ESP_LOGI(TAG, "unit preference: %s (source=%s, rev=%lu)",
              s_unit_pref == UNIT_PREF_FAHRENHEIT ? "Fahrenheit" : "Celsius", used_file ? "file" : "NVS",
@@ -175,6 +178,7 @@ esp_err_t unit_pref_set_ex(unit_pref_t pref, bool *out_adopted)
     esp_err_t err = pref_cfg_fs_commit(UNIT_PREF_FILE_PATH, &raw, sizeof(raw), new_rev, "unit preference");
     if (err == ESP_OK) {
         s_unit_pref = pref;
+        kiln_json_fahrenheit = (pref == UNIT_PREF_FAHRENHEIT);
         s_unit_pref_rev = new_rev;
     } else {
         // Review LOW: the write may have landed (rename done) while its read-back failed, so the
@@ -188,6 +192,7 @@ esp_err_t unit_pref_set_ex(unit_pref_t pref, bool *out_adopted)
         pref_cfg_fs_load_raw(UNIT_PREF_FILE_PATH, sizeof(f_raw), unit_pref_validate, &f_raw, &f_rev, &f_valid);
         if (f_valid && f_rev == new_rev) {
             s_unit_pref = (unit_pref_t)f_raw;
+            kiln_json_fahrenheit = (s_unit_pref == UNIT_PREF_FAHRENHEIT);
             s_unit_pref_rev = f_rev;
             if (out_adopted) {
                 *out_adopted = true;

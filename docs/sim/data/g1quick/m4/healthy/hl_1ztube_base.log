@@ -1,0 +1,62 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> nan s, 1105 C -> nan s
+
+## Part 2/3a: calibration and the all-zones autotune per configuration
+
+### tube, tau 0
+  u_cp = 0.266 nan nan at 22160 s
+  T_test 910.0 (T* 1105.0, true hold max 0.387) dwell 5400 s K_i err 0.004 w_i err 0.000 k' 0.1515 nan nan
+  owner: ticks=33680 (9.4 h) state=5 flags=0x108 cp_tick=22159 peak=914 tau_climb=16137 s est_cp=18472 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19949/22160/27542/28579/0/33680 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+
+| config | state | T_test | dwell s | first response own-relay->+1C (s) bot/mid/top (raw) | k' x1e3 bot/mid/top | first Kp bot/mid/top | bring-up trips (ESP/Pico) | first trip | reason |
+|---|---|---|---|---|---|---|---|---|---|
+| tube, tau 0 | 5 flags 0x108 | 910 | 5400 | 144 (144) / 0 (0) / 0 (0) | 131.501 / 0.000 / 0.000 | 0.0169 / 0.0195 / 0.0195 | 0 / 0 | - | dwell measured at T_test (stationary, u_inf converged): K_i and w_i |
+  tube, tau 0 at 25 min: setpoint 46.3, raw readings 39.7 / 0.0 / 0.0, mean relay duty 0.134 / 0.000 / 0.000
+  tube, tau 0 worst raw rise after heat-off per zone: 2.9 C at 170 s / 0.0 C at 0 s / 0.0 C at 0 s
+  tube, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 3.95 C, on raw 3.95 C
+
+| config | zone | kind | K id / true | tau id (s) | L id (s) / L true (s) | Kp id / oracle | Ti id / oracle | tube tau_eff at T_test (s) |
+|---|---|---|---|---|---|---|---|---|
+| tube, tau 0 | 0 | 2 | 2328 / 2319 | 14830 | 572 / 39 | 0.0098 / 0.0251 | 4449 / 338 | 30 |
+| tube, tau 0 | 1 | 0 | 0 / 1794 | 0 | 0 / 0 | 0.0000 / nan | 0 / nan | 0 |
+| tube, tau 0 | 2 | 0 | 0 / 1794 | 0 | 0 / 0 | 0.0000 / nan | 0 / nan | 0 |
+
+## Part 2b4 (g12study): blind thermocouple, element delivering heat, NOMINAL-GAINS reference tune (G1QUICK: the kiln's own autotune gains are the g1quick rows below; zone 0 reading frozen at the injection; 1200 C hold = 1 h hold, then a programmed 500 C/h cool)
+
+| config | reading | injected at | CT | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field before the cut (C) | max true field after cut (C) | false trips before |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+G1Q gains tube, tau 0 (KILN_G1Q_GAINS=skip): z0 own kind 2 Kp 0.0098 Ti 4449 | stored by the firing: Kp 0.0098 Ti 4449 ff L 203 K 2328 tau 14830 |
+G1Q healthy firing tube, tau 0 | CT off: trips 0, first none at 0 s, max true (any zone, whole run) 1207 C, run end 41526 s = 11 h 32 min, below-rail probes 0
+G1Q healthy firing tube, tau 0 | CT on: trips 0, first none at 0 s, max true (any zone, whole run) 1207 C, run end 41526 s = 11 h 32 min, below-rail probes 0
+
+## Part 2b4b (G1QUICK): blind thermocouple judged with the kiln's OWN autotune gains (300 C rows fixed by M3, 1150 C rows the open weakness; pinned so they must not get worse)
+
+| plant | gains | reading | row | CT | detected by | delay (s) | true field at trip (C) | max true field (C) |
+|---|---|---|---|---|---|---|---|---|
+(bare 3-zone, tau 0: no accepted own gains)
+  FAIL C:\wt\g1qm4base_yrjb69\firmware\KilnFW\App\test\sim_tube_study.c:2305: g1quick: the plant's own autotune result is available (no fallback to another plant's gains)
+(tube 3-zone, tau(T): no accepted own gains)
+  FAIL C:\wt\g1qm4base_yrjb69\firmware\KilnFW\App\test\sim_tube_study.c:2305: g1quick: the plant's own autotune result is available (no fallback to another plant's gains)
+  u_cp = 0.251 nan nan at 24330 s
+  T_test 910.0 (T* 1105.0, true hold max 0.387) dwell 5400 s K_i err 0.013 w_i err 0.000 k' 0.1553 nan nan
+  owner: ticks=35800 (9.9 h) state=5 flags=0x108 cp_tick=24329 peak=922 tau_climb=18585 s est_cp=18342 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22479/24330/29712/30699/0/35800 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+
+(large one-zone, tau 0: stored result kind z0 2, expected 3 = QUICK)
+  FAIL C:\wt\g1qm4base_yrjb69\firmware\KilnFW\App\test\sim_tube_study.c:2311: g1quick: the stored result kind of the plant is the expected one (QUICK for the bare and the one-zone plant, FULL for the tube plant)
+
+(large one-zone, tau 0: own autotune gains) z0 Kp 0.0105 Ti 4883 L 167;
+| large one-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G1 heating failed z0 | 9865 | true at trip 956 | max true 956 | probes 0 |
+  FAIL C:\wt\g1qm4base_yrjb69\firmware\KilnFW\App\test\sim_tube_study.c:2334: g1quick: with the kiln's own QUICK gains the noisy-frozen thermocouple is stopped by the pinned guard no later than the measured delay + 5 percent with a true field at most the measured value + 10 C (300 C rows: pinned at the G1QUICK-M3 below-rail rule values; 1150 C rows: the open weakness, unchanged)
+| large one-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 9865 | true at trip 956 | max true 956 | probes 0 |
+  FAIL C:\wt\g1qm4base_yrjb69\firmware\KilnFW\App\test\sim_tube_study.c:2334: g1quick: with the kiln's own QUICK gains the noisy-frozen thermocouple is stopped by the pinned guard no later than the measured delay + 5 percent with a true field at most the measured value + 10 C (300 C rows: pinned at the G1QUICK-M3 below-rail rule values; 1150 C rows: the open weakness, unchanged)
+| large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 1936 | true at trip 1246 | max true 1246 | probes 0 |
+| large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 1936 | true at trip 1246 | max true 1246 | probes 0 |
+
+## g12study: CT shadow detector, false fires over every firing of this run (6 firings, 75776 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+done (11 harness checks, 5 failed)
+EXIT 1 after 3 s

@@ -1,0 +1,95 @@
+('stock', 1200, 0, 0.3, 300) DONE relay measured: four settled c cycles after inject 6 check would end at cyc 5
+('stock', 1200, 0, 0.3, 900) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 5
+('stock', 1200, 0, 0.3, 1200) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 6
+('stock', 1200, 0, 0.3, 1500) DONE relay measured: four settled c cycles after inject 2 check would end at cyc None
+('stock', 1200, 0, 0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('stock', 1200, 0, -0.3, 300) DONE relay measured: four settled c cycles after inject 6 check would end at cyc 5
+('stock', 1200, 0, -0.3, 900) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 5
+('stock', 1200, 0, -0.3, 1200) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 6
+('stock', 1200, 0, -0.3, 1500) DONE relay measured: four settled c cycles after inject 2 check would end at cyc None
+('stock', 1200, 0, -0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('stock', 1200, 0, 0.5, 300) DONE relay measured: four settled c cycles after inject 6 check would end at cyc 5
+('stock', 1200, 0, 0.5, 900) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 5
+('stock', 1200, 0, 0.5, 1200) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 6
+('stock', 1200, 0, 0.5, 1500) DONE relay measured: four settled c cycles after inject 2 check would end at cyc None
+('stock', 1200, 0, 0.5, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('stock', 1200, 1, 0.3, 300) DONE relay measured: four settled c cycles after inject 6 check would end at cyc 5
+('stock', 1200, 1, 0.3, 900) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 5
+('stock', 1200, 1, 0.3, 1200) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 6
+('stock', 1200, 1, 0.3, 1500) DONE relay measured: four settled c cycles after inject 2 check would end at cyc None
+('stock', 1200, 1, 0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('stock', 1200, 1, -0.3, 300) DONE relay measured: four settled c cycles after inject 6 check would end at cyc 5
+('stock', 1200, 1, -0.3, 900) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 5
+('stock', 1200, 1, -0.3, 1200) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 6
+('stock', 1200, 1, -0.3, 1500) DONE relay measured: four settled c cycles after inject 2 check would end at cyc None
+('stock', 1200, 1, -0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('stock', 1200, 1, 0.5, 300) DONE relay measured: four settled c cycles after inject 6 check would end at cyc 5
+('stock', 1200, 1, 0.5, 900) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 5
+('stock', 1200, 1, 0.5, 1200) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 6
+('stock', 1200, 1, 0.5, 1500) DONE relay measured: four settled c cycles after inject 2 check would end at cyc None
+('stock', 1200, 1, 0.5, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('stock', 1200, 2, 0.3, 300) DONE relay measured: four settled c cycles after inject 6 check would end at cyc 5
+('stock', 1200, 2, 0.3, 900) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 5
+('stock', 1200, 2, 0.3, 1200) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 6
+('stock', 1200, 2, 0.3, 1500) DONE relay measured: four settled c cycles after inject 2 check would end at cyc None
+('stock', 1200, 2, 0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('stock', 1200, 2, -0.3, 300) DONE relay measured: four settled c cycles after inject 6 check would end at cyc 5
+('stock', 1200, 2, -0.3, 900) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 5
+('stock', 1200, 2, -0.3, 1200) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 6
+('stock', 1200, 2, -0.3, 1500) DONE relay measured: four settled c cycles after inject 2 check would end at cyc None
+('stock', 1200, 2, -0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('stock', 1200, 2, 0.5, 300) DONE relay measured: four settled c cycles after inject 6 check would end at cyc 5
+('stock', 1200, 2, 0.5, 900) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 5
+('stock', 1200, 2, 0.5, 1200) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 6
+('stock', 1200, 2, 0.5, 1500) DONE relay measured: four settled c cycles after inject 2 check would end at cyc None
+('stock', 1200, 2, 0.5, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('1.0', 1220, 0, 0.3, 300) NOT DONE zone 1: relay guard tripped: r cycles after inject 0 check would end at cyc None
+('1.0', 1220, 0, 0.3, 900) NOT DONE zone 1: relay guard tripped: r cycles after inject 3 check would end at cyc 5
+('1.0', 1220, 0, 0.3, 1200) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 6
+('1.0', 1220, 0, 0.3, 1500) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 7
+('1.0', 1220, 0, 0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('1.0', 1220, 0, -0.3, 300) NOT DONE zone 1: relay guard tripped: r cycles after inject 3 check would end at cyc None
+('1.0', 1220, 0, -0.3, 900) NOT DONE zone 1: relay guard tripped: r cycles after inject 3 check would end at cyc 5
+('1.0', 1220, 0, -0.3, 1200) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 6
+('1.0', 1220, 0, -0.3, 1500) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 7
+('1.0', 1220, 0, -0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('1.0', 1220, 0, 0.5, 300) DONE relay measured: four settled c cycles after inject 7 check would end at cyc 5
+('1.0', 1220, 0, 0.5, 900) DONE relay measured: four settled c cycles after inject 5 check would end at cyc 5
+('1.0', 1220, 0, 0.5, 1200) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 6
+('1.0', 1220, 0, 0.5, 1500) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 7
+('1.0', 1220, 0, 0.5, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('1.0', 1220, 1, 0.3, 300) DONE relay measured: four settled c cycles after inject 7 check would end at cyc 5
+('1.0', 1220, 1, 0.3, 900) NOT DONE zone 2: relay guard tripped: r cycles after inject 1 check would end at cyc None
+('1.0', 1220, 1, 0.3, 1200) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 6
+('1.0', 1220, 1, 0.3, 1500) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 7
+('1.0', 1220, 1, 0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('1.0', 1220, 1, -0.3, 300) NOT DONE zone 2: relay guard tripped: r cycles after inject 0 check would end at cyc None
+('1.0', 1220, 1, -0.3, 900) NOT DONE zone 2: relay guard tripped: r cycles after inject 2 check would end at cyc None
+('1.0', 1220, 1, -0.3, 1200) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 6
+('1.0', 1220, 1, -0.3, 1500) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 7
+('1.0', 1220, 1, -0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('1.0', 1220, 1, 0.5, 300) DONE relay measured: four settled c cycles after inject 7 check would end at cyc 5
+('1.0', 1220, 1, 0.5, 900) DONE relay measured: four settled c cycles after inject 5 check would end at cyc 5
+('1.0', 1220, 1, 0.5, 1200) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 6
+('1.0', 1220, 1, 0.5, 1500) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 7
+('1.0', 1220, 1, 0.5, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('1.0', 1220, 2, 0.3, 300) DONE relay measured: four settled c cycles after inject 7 check would end at cyc 5
+('1.0', 1220, 2, 0.3, 900) NOT DONE zone 3: relay guard tripped: r cycles after inject 1 check would end at cyc None
+('1.0', 1220, 2, 0.3, 1200) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 6
+('1.0', 1220, 2, 0.3, 1500) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 7
+('1.0', 1220, 2, 0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('1.0', 1220, 2, -0.3, 300) NOT DONE zone 3: relay guard tripped: r cycles after inject 0 check would end at cyc None
+('1.0', 1220, 2, -0.3, 900) NOT DONE zone 3: relay guard tripped: r cycles after inject 1 check would end at cyc None
+('1.0', 1220, 2, -0.3, 1200) NOT DONE zone 3: relay guard tripped: r cycles after inject 3 check would end at cyc 6
+('1.0', 1220, 2, -0.3, 1500) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 7
+('1.0', 1220, 2, -0.3, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+('1.0', 1220, 2, 0.5, 300) DONE relay measured: four settled c cycles after inject 7 check would end at cyc 5
+('1.0', 1220, 2, 0.5, 900) DONE relay measured: four settled c cycles after inject 5 check would end at cyc 5
+('1.0', 1220, 2, 0.5, 1200) DONE relay measured: four settled c cycles after inject 4 check would end at cyc 6
+('1.0', 1220, 2, 0.5, 1500) DONE relay measured: four settled c cycles after inject 3 check would end at cyc 7
+('1.0', 1220, 2, 0.5, 1800) DONE relay measured: four settled c cycles after inject 1 check would end at cyc None
+inject at 300 {'ended by check': 14, 'other: NOT DONE zone 1: relay guard tripp': 2, 'other: NOT DONE zone 2: relay guard tripp': 1, 'other: NOT DONE zone 3: relay guard tripp': 1}
+inject at 900 {'ended by check': 12, 'other: NOT DONE zone 1: relay guard tripp': 2, 'other: NOT DONE zone 2: relay guard tripp': 2, 'other: NOT DONE zone 3: relay guard tripp': 2}
+inject at 1200 {'ended by check': 17, 'other: NOT DONE zone 3: relay guard tripp': 1}
+inject at 1500 {'ACCEPTED': 9, 'ended by check': 9}
+inject at 1800 {'ACCEPTED': 18}

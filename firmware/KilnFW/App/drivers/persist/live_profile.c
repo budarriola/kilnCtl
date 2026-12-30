@@ -1,6 +1,7 @@
 /* live_profile.c -- see live_profile.h for the design. */
 
 #include "live_profile.h"
+#include "profile_trims.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
@@ -84,8 +85,12 @@ typedef struct {
  * here is exactly the kind of cross-task counter this codebase already uses
  * _Atomic for (see wifi_provision_http.c's s_httpd_open_sockets). */
 static _Atomic uint32_t s_live_profile_generation;
+/* WP10: a change counter for edits that do NOT go through the working copy (a profile delete). The witness status cache includes it in its key. */
+static _Atomic uint32_t s_live_profile_change_epoch;
+void live_profile_note_change(void) { atomic_fetch_add(&s_live_profile_change_epoch, 1u); }
+uint32_t live_profile_change_epoch(void) { return atomic_load(&s_live_profile_change_epoch); }
 
-/* A1 (REVIEW_WEB4_TESTS): the web request (profiles_live_http.c) and the LCD task (ui_edit_firing_apply.c) both
+/* A1 (REVIEW_WEB4_TESTS): the web request (profiles_live_http.c) and the LCD task (live_edit_apply.c) both
  * write the working copy. This lock makes "generation check + verified save + generation bump" one section
  * (live_profile_save_working_if_gen) and serialises clear's bump with it. The generation is RAM-only: it restarts
  * from a random seed on reboot (live_profile_start), so a client holding a pre-reboot value almost never matches. */
@@ -356,6 +361,30 @@ bool live_edit_check_window(const profile_t *running, const profile_t *candidate
             if (err) snprintf(err, err_cap, "segment %u's kind cannot change while it is running",
                               segment_index + 1);
             return true;
+        }
+    }
+    /* WP5a (docs/WITNESS_CONE.md sec 4.8): per-zone peak trims may change only while the running profile's
+     * peak segment is running or still to come. Once it is behind us they are frozen like every other finished
+     * segment (the peak segment itself is already frozen above, so the running peak index is stable). */
+    {
+        int peak = profile_peak_segment_index(running);
+        if (peak >= 0 && (int)segment_index > peak) {
+            /* Clearing is always safe: all-zero trims, or trim_seg NONE, is accepted (WP5a review M2a). Anything
+             * else must equal the running trims element for element by VALUE (-0.0 == 0.0, L4; never memcmp). */
+            bool clearing = !profile_has_trims(candidate) || candidate->trim_seg == PROFILE_TRIM_SEG_NONE;
+            bool same = true;
+            for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+                if (running->zone_trim_c[z] != candidate->zone_trim_c[z]) {
+                    same = false;
+                }
+            }
+            if (profile_has_trims(running) && running->trim_seg != candidate->trim_seg) {
+                same = false;
+            }
+            if (!clearing && !same) {
+                if (err) snprintf(err, err_cap, "the peak segment has already run and its zone trims cannot change");
+                return true;
+            }
         }
     }
     /* On/off rules at or before the running segment are frozen too -- future

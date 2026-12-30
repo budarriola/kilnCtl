@@ -56,6 +56,7 @@ extern "C" {
 /* One float per active MAX31856 channel, same channel count/order as
  * MAX31856_read_all()'s own readings[] -- see MAX31856.h. */
 typedef struct {
+    uint32_t cpu_mhz;                          /* running CPU clock, MHz (hal_sysinfo_cpu_mhz()); 240 expected */
     bool esp32_valid;                          /* false if the internal sensor
                                                   * never came up (board_temps_start()
                                                   * failed, or was never called) */

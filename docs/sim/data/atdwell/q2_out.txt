@@ -1,0 +1,35 @@
+ref z0 hb40 0.7447 (k 0.5x..1.5x: 0.7411..0.7458)  mean20 0.7482 mean30 0.7482
+ref z1 hb40 0.3233 (k 0.5x..1.5x: 0.3224..0.3262)  mean20 0.3196 mean30 0.3203
+ref z2 hb40 0.8344 (k 0.5x..1.5x: 0.8317..0.8353)  mean20 0.8366 mean30 0.8367
+reference used (mid of mean20-robust and hb40): {0: np.float64(0.7464), 1: np.float64(0.3215), 2: np.float64(0.8355)}  range {0: (np.float64(0.7411), np.float64(0.7482)), 1: (np.float64(0.3196), np.float64(0.3262)), 2: (np.float64(0.8317), np.float64(0.8367))}
+first time (min since arrival 10:24 PM; clock) after which estimator stays within tol of reference to end of log
+top today ['250(02:49)', '240(02:38)', '230(02:28)']
+top todayA ['never', '150(01:03)', '30']
+top mean20 ['220(02:17)', '210(02:06)', '80(23:48)']
+top mean30 ['230(02:28)', '220(02:17)', '30']
+top rmean20 ['220(02:17)', '100(00:10)', '100(00:10)']
+top rmean30 ['220(02:17)', '100(00:10)', '70(23:38)']
+top hb20 ['220(02:17)', '210(02:06)', '210(02:06)']
+top hb30 ['220(02:17)', '210(02:06)', '210(02:06)']
+top rfit ['140(00:52)', '110(00:20)', '70(23:38)']
+middle today ['never', 'never', 'never']
+middle todayA ['never', '220(02:17)', '70(23:38)']
+middle mean20 ['200(01:56)', '190(01:45)', '70(23:38)']
+middle mean30 ['200(01:56)', '190(01:45)', '80(23:48)']
+middle rmean20 ['200(01:56)', '190(01:45)', '70(23:38)']
+middle rmean30 ['200(01:56)', '190(01:45)', '80(23:48)']
+middle hb20 ['250(02:49)', '220(02:17)', '160(01:13)']
+middle hb30 ['250(02:49)', '230(02:28)', '170(01:24)']
+middle rfit ['never', '220(02:17)', '70(23:38)']
+bottom today ['180(01:35)', '160(01:13)', '160(01:13)']
+bottom todayA ['120(00:31)', '30', '30']
+bottom mean20 ['100(00:10)', '30', '30']
+bottom mean30 ['100(00:10)', '30', '30']
+bottom rmean20 ['100(00:10)', '30', '30']
+bottom rmean30 ['100(00:10)', '30', '30']
+bottom hb20 ['210(02:06)', '210(02:06)', '60(23:27)']
+bottom hb30 ['220(02:17)', '210(02:06)', '60(23:27)']
+bottom rfit ['120(00:31)', '30', '30']
+today acc zone 0 first acc at [130] accepted at last row True
+today acc zone 1 first acc at [130] accepted at last row False
+today acc zone 2 first acc at [160] accepted at last row True

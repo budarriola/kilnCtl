@@ -1,0 +1,14 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+index 69974da7b..d0446ed54 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+@@ -1343,7 +1343,8 @@ static AZ_NOINLINE void az_res_bound(az_ws_t *w, uint8_t k)
+ {
+     az_result_t *r = &w->rs[k];
+     const double span = (double)w->t_test_c - (double)w->t_amb_c;
+-    if (az_res_gains_ok((double)r->kp, (double)r->ti_s, (double)r->l_s, span)) return;
++    /* PROTOTYPE (phase 3, not production): a cold-start tangent L (TANGENT_L) is the tube lag at ambient, not the dead time at the test temperature: do not hold Ti against it */
++    if (az_res_gains_ok((double)r->kp, (double)r->ti_s, (r->flags & AUTOTUNE_AZ_RF_TANGENT_L) ? (double)NAN : (double)r->l_s, span)) return;
+     r->flags |= AUTOTUNE_AZ_RF_BOUNDS;
+     r->kind = AUTOTUNE_AZ_RES_REFUSED;
+     r->kp = r->ti_s = NAN;

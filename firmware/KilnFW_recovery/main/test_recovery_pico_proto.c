@@ -292,6 +292,9 @@ static void test_status(void)
     CHECK(strstr(t, "failed") && strstr(t, "CRC"), "failed text names the CRC error");
     rpp_describe_state(RPP_STATE_REJECTED_SLOT_LINKAGE, 0, t, sizeof(t));
     CHECK(strstr(t, "slot"), "slot linkage rejection text");
+    rpp_describe_state(RPP_STATE_REFUSED_CONFIRM_PENDING, 0, t, sizeof(t));
+    CHECK(strstr(t, "not confirmed") && !strstr(t, "reported state"), "LOW-3: state 10 has its own message, not the generic one");
+    CHECK(RPP_STATE_REFUSED_CONFIRM_PENDING == 10, "LOW-3: state 10 matches the SaftyFW wire enum");
     rpp_format_err_bits(0, t, sizeof(t));
     CHECK(strcmp(t, "none") == 0, "no err bits reads none");
     rpp_format_err_bits(0xFF, t, 24);
@@ -929,7 +932,8 @@ static void paced_send(fake_rx_t *r, uint32_t idx, int64_t *next_send_us, uint32
 static bool state_is_terminal(uint8_t s)
 {
     return s == RPP_STATE_FAILED || s == RPP_STATE_ABORTED || s == RPP_STATE_REFUSED ||
-           s == RPP_STATE_REJECTED_SLOT_LINKAGE || s == RPP_STATE_REFUSED_RUNNING_IMAGE_OVERLAP;
+           s == RPP_STATE_REJECTED_SLOT_LINKAGE || s == RPP_STATE_REFUSED_RUNNING_IMAGE_OVERLAP ||
+           s == RPP_STATE_REFUSED_CONFIRM_PENDING;
 }
 
 static bool g_stop_complete; // with stop mode 1: the stop coincides with a fresh COMPLETE

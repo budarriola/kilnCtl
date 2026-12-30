@@ -1,4 +1,5 @@
 #include "factory_reset.h"
+#include "zones_config_accessors.h" /* CFGOWN: zones_config_batch_begin()/_end() */
 #include "http_auth_http.h" // kiln_http_register() -- WEB_AUTH_PLAN.md section 5
 
 #include <string.h>
@@ -35,22 +36,15 @@
 #include "relay_authority.h" /* relay_authority_heat_run_active() -- system_mode_gate below */
 #include "profiles_http.h" /* profiles_http_convert_busy() -- reset_other_writer_refuses() */
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- reset_other_writer_refuses() */
+#include "live_profile.h" /* live_profile_note_change() -- WP10 follow-up: the profiles erase invalidates cone offers */
 #include "system_mode_gate.h" /* SYS_ACTION_FACTORY_RESET -- owner decision Q3, 2026-09-25 */
 #include "system_mode_gate_http.h" /* system_mode_gate_http_send_refusal() */
 #include "wifi_provision_http.h"
+#include "flash_worker.h"
 
 static const char *TAG = "factory_reset";
 
-/* Hand-declared rather than #include "uart_bridge.h"/"flash_worker.h" -- same
- * reasoning as relay_cycles.c's/safety_cfg_store.c's identical block: that
- * header pulls in hardware-bridge task declarations this file needs none of,
- * and which are not part of this module's host-test stub surface. Keep in
- * sync with uart_bridge.h/flash_worker.h by hand if either signature ever
- * changes. Used by execute_scope() (see below) so the NVS erase runs on
- * bx_flash_worker's own stack, not the caller's (system_uart_bridge or
- * httpd_worker). */
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
-bool uart_bridge_ext_is_on_flash_worker(void);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 /* TODO.md 8.1: "reset kiln config" is a per-partition operation now that
  * wifi_nvs/kiln_nvs/profiles_nvs are split -- the whole point of the split
@@ -233,6 +227,7 @@ static void execute_scope_job(void *arg)
     /* The mark is set by now and every other cfg writer is refused; this task is the one exception
      * (profiles_builtin_restore_all() below saves through the fenced path). */
     relay_authority_reset_job_enter();
+    const bool zones_batch = zones_config_batch_begin(); /* CFGOWN: the setters refuse every other task too, not only the saves */
     ESP_LOGW(TAG, "factory_reset: scope '%s' requested -- erasing", scope->name);
 
     /* Before the erase, not after: nvs_flash_erase_partition() de-initializes
@@ -317,6 +312,14 @@ static void execute_scope_job(void *arg)
             }
         } else {
             ESP_LOGW(TAG, "erased NVS partition '%s'", part);
+        }
+    }
+
+    /* WP10 follow-up: a scope that erased profiles_nvs replaced the profile store without profiles_http_delete(),
+     * so move the change epoch the cached cone offer is keyed on (a reboot follows, this covers the window). */
+    for (size_t i = 0; scope->partitions[i] != NULL; i++) {
+        if (strcmp(scope->partitions[i], PROFILES_NVS_PARTITION) == 0) {
+            live_profile_note_change();
         }
     }
 
@@ -451,6 +454,9 @@ static void execute_scope_job(void *arg)
         }
     }
 
+    if (zones_batch) {
+        zones_config_batch_end();
+    }
     relay_authority_reset_job_exit();
     ctx->err = first_err;
 }
@@ -677,7 +683,7 @@ static esp_err_t reset_post_handler(httpd_req_t *req)
      * for the same reason: a factory reset is part of how an uncommissioned
      * board gets commissioned. Every other precondition still refuses. */
     char interlock_reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req),
+    ota_interlock_result_t gate = ota_http_check_reset_interlocks(ota_http_req_ack_no_safety(req),
                                                              interlock_reason,
                                                              sizeof(interlock_reason));
     if (gate != OTA_INTERLOCK_OK) {

@@ -1,0 +1,97 @@
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 4cd29c1b3..362e8a531 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -3,6 +3,7 @@
+ #include "ident_floor.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits carry (A0b); leaf header, no autotune dependency */
+ 
+ #include <math.h>
++#include <stdlib.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -252,6 +253,31 @@ static float g4_tail_rise(const thermal_guard_state_t *state, float now_c)
+     return now_c - state->cool_start_c;
+ }
+ 
++/* G1MEAN study prototype (docs/sim/TCFILT_STUDY.md section 7), host sims only, DEFAULT OFF (env KILN_G1MEAN=1): guard 1's window rise as the difference of two 60 s MEANS (the start mean = first 60 s of the window, the end mean = a trailing mean with a 30 s time constant = a 60 s boxcar's lag), scaled to the whole window, instead of two single readings. */
++static bool g1m_on(void)
++{
++#ifdef KILNCTL_HEAT_ENABLE_TEST_HOOK
++    static int v = -1;
++    if (v < 0) { const char *e = getenv("KILN_G1MEAN"); v = (e && *e && *e != '0') ? 1 : 0; }
++    return v == 1;
++#else
++    return false;
++#endif
++}
++static void g1m_reset(thermal_guard_state_t *state, float m) { state->g1m_s0_sum = m; state->g1m_s0_t = 1.0f; state->g1m_ema = m; }
++static void g1m_tick(thermal_guard_state_t *state, float m, float dt_s)
++{
++    if (state->g1m_s0_t < 60.0f) { state->g1m_s0_sum += m * dt_s; state->g1m_s0_t += dt_s; }
++    state->g1m_ema += (1.0f - expf(-dt_s / 30.0f)) * (m - state->g1m_ema);
++}
++/* the window rise: the instantaneous one unless the prototype is on and the window is long enough (>= 150 s) for the two means to be apart */
++static float g1m_delta(const thermal_guard_state_t *state, float now_c, float elapsed_s)
++{
++    const float inst = now_c - state->progress_window_start_c;
++    if (!g1m_on() || elapsed_s < 150.0f || !(state->g1m_s0_t >= 59.0f)) return inst;
++    return (state->g1m_ema - state->g1m_s0_sum / state->g1m_s0_t) * elapsed_s / (elapsed_s - 60.0f);
++}
++
+ /* g1ct G-F: the window's slope sums restart with the window (see g1ct_tick below). */
+ static void g1ct_slope_reset(thermal_guard_state_t *state)
+ {
+@@ -827,6 +853,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+             state->progress_window_active = true;
+             state->progress_window_start_c = in->measurement_c;
+             state->progress_window_start_lead_c = lead_c;
++            g1m_reset(state, in->measurement_c);
+             state->progress_window_elapsed_s = 0.0f;
+             state->progress_window_min_c = in->measurement_c;
+             state->progress_window_max_c = in->measurement_c;
+@@ -841,6 +868,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+             state->g2_armed = false;
+         } else {
+             state->progress_window_elapsed_s += in->dt_s;
++            g1m_tick(state, in->measurement_c, in->dt_s);
+             state->progress_window_duty_s += g1_win_duty_frac(in) * in->dt_s;
+             state->progress_window_cmd_duty_s += g12_duty_frac(in) * in->dt_s;
+             g1ct_tick(state, in);
+@@ -907,6 +935,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     state->progress_window_start_c = in->measurement_c;
+                     state->progress_window_start_sp_c = in->setpoint_c;
+                     state->progress_window_start_lead_c = lead_c;
++            g1m_reset(state, in->measurement_c);
+                     state->progress_window_elapsed_s = 0.0f;
+                     state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;
+                     state->progress_window_ct_s = 0.0f;
+@@ -1027,7 +1056,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     window_s = CLIMB_WINDOW_FLOOR_MIN_S;
+                 }
+                 if (state->progress_window_elapsed_s >= window_s) {
+-                    float delta = in->measurement_c - state->progress_window_start_c;
++                    float delta = g1m_delta(state, in->measurement_c, state->progress_window_elapsed_s);
+                     /* Sheath lead: the same window seen on the compensated
+                      * reading. Guards 1 and 2 both trip on too little rise,
+                      * so take the smaller of the two deltas -- never later
+@@ -1133,6 +1162,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     state->progress_window_start_c = in->measurement_c;
+                     state->progress_window_start_sp_c = in->setpoint_c;
+                     state->progress_window_start_lead_c = lead_c;
++            g1m_reset(state, in->measurement_c);
+                     state->progress_window_elapsed_s = 0.0f;
+                     state->progress_window_min_duty = g1_win_duty(in);
+                     state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 4eabb1db8..cde257fc9 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -523,6 +523,7 @@ typedef struct {
+     bool  progress_window_active;
+     float progress_window_start_c;
+     float progress_window_start_lead_c; /* lead_c when progress_window_start_c was taken */
++    float g1m_s0_sum, g1m_s0_t, g1m_ema; /* G1MEAN study prototype (host, env KILN_G1MEAN): mean of the first 60 s of the window, trailing mean (30 s time constant) of the reading */
+     float progress_window_elapsed_s;
+     /* Relay-cycling discriminator's own running extremes across the SAME
+      * window as the fields above -- see thermal_guard_input_t.relay_min_swing_c.

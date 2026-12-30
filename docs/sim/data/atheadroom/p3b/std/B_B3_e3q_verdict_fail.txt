@@ -1,0 +1,7 @@
+E3Q verdict: FAIL (4436/4441 checks passed)
+EXITED 1 after 524 s
+  FAIL sim_autotune_e3q.c:1091: big_underpowered_top false_trigger: 1.0000 within its gate 0.0000 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1394: size_3h_3z_pwr0p7: exactly 2 fired runs Accept would refuse (got 1)
+  FAIL sim_autotune_e3q.c:1550: the number of presets with gated firings is the pinned coverage (an ungated preset is not coverage)
+  FAIL sim_autotune_e3q.c:1371: size_3h_3z_pwr0p7@fitfail: exactly 2 fired runs Accept would refuse (got 1)
+  FAIL sim_autotune_e3q.c:1648: k_shift big_underpowered_top@fitfail e3y_over_worst has a hit (not resolved-but-listed: remove the entry)

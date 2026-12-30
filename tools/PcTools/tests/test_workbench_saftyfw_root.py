@@ -9,6 +9,7 @@ ninja, or SDK path resolution actually runs.
 import os
 
 import mcpkit.workbench as workbench
+from _workbench_cmake_helpers import GOOD, _write_state
 
 
 def test_relative_saftyfw_root_is_rejected(tmp_path, monkeypatch):
@@ -60,11 +61,13 @@ def test_valid_absolute_root_with_cmakelists_reaches_cmake_build(tmp_path, monke
 def test_configure_cmake_not_found_does_not_proceed_to_build(tmp_path, monkeypatch):
     build_dir = tmp_path / "build"
 
+    def _fake_run(tag, argv, **kwargs):
+        return "saftyfw-configure: error: cmake not found on PATH"
+
     def _fake_run_locked(tag, resource_key, argv, **kwargs):
-        if tag.endswith("-configure"):
-            return "saftyfw-configure: error: cmake not found on PATH"
         raise AssertionError("must not reach the build step after a failed configure")
 
+    monkeypatch.setattr(workbench, "_run", _fake_run)
     monkeypatch.setattr(workbench, "_run_locked", _fake_run_locked)
     monkeypatch.setattr(
         "mcpkit.pico_sdk.resolve_pico_sdk_path", lambda: str(tmp_path / "pico-sdk"))
@@ -77,10 +80,15 @@ def test_configure_ok_proceeds_to_build(tmp_path, monkeypatch):
     build_dir = tmp_path / "build"
     calls = []
 
+    def _fake_run(tag, argv, **kwargs):
+        calls.append(tag)
+        _write_state(build_dir, GOOD, "ok")
+        return "saftyfw-configure: OK in 3.0s (2 log lines)\nfull log: -\n--\n(no output)"
+
+    monkeypatch.setattr(workbench, "_run", _fake_run)
+
     def _fake_run_locked(tag, resource_key, argv, **kwargs):
         calls.append(tag)
-        if tag.endswith("-configure"):
-            return "saftyfw-configure: OK in 3.0s (2 log lines)\nfull log: -\n--\n(no output)"
         return "saftyfw: OK in 5.0s (4 log lines)\nfull log: -\n--\n(no output)"
 
     monkeypatch.setattr(workbench, "_run_locked", _fake_run_locked)

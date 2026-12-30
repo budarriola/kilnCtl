@@ -1,0 +1,51 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## weaktop study (owner_real, wizard settings autotune gains, ramp assist + dwell lock on; wzr = the executor's WP-WZ weak-zone release)
+
+### 7. two variants on every phase 1 row (offset of the TRUE field S, bottom / mid / top, in cones against the PLANNED heat work; end of hold in h, * = the heating was ended by the rule)
+| case | plan vs chart (cone-10 units) | label / firing ln F per cone (x, info) | off: bot / mid / top (firing-cone local cones, true field; tail = both sides through the tail to peak-150 C, hold = both sides cut at the end of the hold) | h | A zero-excess: tail ; hold | h | B equal-miss + cap 0.30: tail ; hold | h | trips off / A / B (total, before the end of the hold) | lead back-off engagements | B in the label cone (old unit) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+  E3p truth: Ku 0.09436 (run 0.10941) Tu 143 s (run 115) L_own 40 35 36 s (run 34 23 23)
+  u_cp = 0.233 0.243 0.288 at 25922 s
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 5400 s K_i err 0.006 w_i err 0.003 k' 0.0736 0.1572 0.1109
+  owner: ticks=48212 (13.4 h) state=5 flags=0x4010A cp_tick=25921 peak=927 tau_climb=39204 s est_cp=19944 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22329/25922/32847/41069/46171/48212 reason="relay measured: four settled cycles (cap suppressed 0)"
+  [autotune variant 0 top ratio 0.00: state 5, 13.39 h, flags 0x4010A, Kp 0.0226 / 0.0227 / 0.0263, Ti 253 / 253 / 253 s]
+TL2 t 16.67 h sp 1249.8 rd 1241.9/1249.7/1223.0 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 355
+TL2 t 16.83 h sp 1256.0 rd 1248.9/1256.3/1228.4 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 955
+TL2 t 17.00 h sp 1261.2 rd 1255.8/1261.9/1233.3 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 1555
+TL2 t 17.17 h sp 1265.5 rd 1261.7/1266.4/1237.7 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 2155
+TL2 t 17.33 h sp 1269.5 rd 1267.4/1270.0/1241.6 boff 0.0/0.0/0.0 cand 4 E 0.000 S 0.000 ok 0 held 2755
+TL2 t 16.67 h sp 1248.7 rd 1233.8/1234.5/1221.6 boff -17.1/-17.1/0.0 cand 4 E -3.680 S 5.210 ok 1 held 355
+TL2 t 16.83 h sp 1252.9 rd 1233.7/1236.1/1225.6 boff -17.3/-17.3/0.0 cand 4 E -3.413 S 4.736 ok 1 held 955
+TL2 t 17.00 h sp 1256.9 rd 1239.0/1241.2/1229.4 boff -17.5/-17.5/0.0 cand 4 E -3.025 S 4.291 ok 1 held 1555
+TL2 t 17.17 h sp 1260.6 rd 1243.3/1244.4/1232.8 boff -17.9/-17.9/0.0 cand 4 E -2.692 S 3.890 ok 1 held 2155
+TL2 t 17.33 h sp 1263.7 rd 1245.9/1247.4/1235.9 boff -17.9/-17.9/0.0 cand 4 E -2.377 S 3.509 ok 1 held 2755
+TL2 t 17.50 h sp 1266.5 rd 1249.4/1250.3/1238.7 boff -18.0/-18.0/0.0 cand 4 E -2.067 S 3.159 ok 1 held 3355
+TL2 t 17.67 h sp 1269.0 rd 1250.6/1252.4/1241.0 boff -18.0/-18.0/0.0 cand 4 E -1.777 S 2.839 ok 1 held 3955
+TL2 t 17.83 h sp 1271.4 rd 1253.5/1254.7/1243.5 boff -18.0/-18.0/0.0 cand 4 E -1.481 S 2.543 ok 1 held 4555
+TL2 t 18.00 h sp 1273.5 rd 1256.2/1257.1/1245.5 boff -18.0/-18.0/0.0 cand 4 E -1.233 S 2.259 ok 1 held 5155
+TL2 t 18.17 h sp 1275.4 rd 1258.2/1259.2/1247.3 boff -18.1/-18.1/0.0 cand 4 E -0.990 S 2.004 ok 1 held 5755
+TL2 t 18.33 h sp 1277.1 rd 1260.1/1260.9/1249.1 boff -18.0/-18.0/0.0 cand 4 E -0.765 S 1.762 ok 1 held 6355
+TL2 t 18.50 h sp 1278.7 rd 1261.5/1262.3/1250.9 boff -18.1/-18.1/0.0 cand 4 E -0.559 S 1.530 ok 1 held 6955
+TL2 t 18.67 h sp 1280.2 rd 1262.8/1263.9/1252.0 boff -18.2/-18.2/0.0 cand 4 E -0.349 S 1.318 ok 1 held 7555
+TL2 t 18.83 h sp 1281.5 rd 1263.2/1264.3/1253.4 boff -18.1/-18.1/0.0 cand 4 E -0.151 S 1.120 ok 1 held 8155
+TL2 t 19.00 h sp 1282.7 rd 1264.9/1266.2/1254.9 boff -17.9/-17.9/0.0 cand 4 E 0.035 S 0.926 ok 1 held 8755
+TL2 t 19.17 h sp 1283.8 rd 1265.5/1266.8/1255.9 boff -18.1/-18.1/0.0 cand 4 E 0.198 S 0.752 ok 1 held 9355
+WZRFIN t 69306 s seg 1 sp 1284.3 dwelling 1 reason 2 E 0.300 S 0.650 held 9661
+  (C10COOL heating end: setpoint after the end 1266.1 C, lowest reading 1256.2 C, schedule setpoint 1284.3 C)
+  FAIL C:\wt\endrule2_l94ayn\firmware\KilnFW\App\test\sim_tube_study.c:3887: wtop C10COOL: the heating end puts the setpoint within 5 C of the lowest reading and never commands a rise
+DBG slow C10COOL: finish at 19.252 h, end 19.252 h, reading-based (n=1) +1.42 / +1.44 / +0.57, node (n=2) +1.56 / +1.06 / -0.09, load (n=3) +0.74 / +0.28 / -0.47, true S +1.43 / +1.45 / +0.58
+| slow C10COOL | +0.04 | 0.82 | tail +1.51 / +1.56 / -0.35 ; hold +2.13 / +2.18 / -0.12 | 18.58 | tail -1.02 / -0.81 / -3.13 ; hold -0.27 / +0.03 / -2.28 | 17.50* | tail +0.25 / +0.27 / -0.54 ; hold +0.92 / +0.94 / +0.04 | 19.25* | 1 (0) / 0 (0) / 1 (0) | engagements A / B 0 / 11 | B label-cone local (old unit) +1.13 / +1.15 / +0.44 |
+COAST slow C10COOL A forecast +0.062 / +0.029 / +0.030 actual +0.125 / +0.049 / +0.020 local cone
+COAST slow C10COOL B forecast +0.164 / +0.177 / +0.158 actual +0.232 / +0.229 / +0.309 local cone
+unit: plain cone 10 plan: the rule's cone = firing cone 33 to 34, ln F per cone 0.517
+unit: C10RPL plan: the rule's cone = firing cone 35 to 36, ln F per cone 1.293
+
+done (3 harness checks, 1 failed)

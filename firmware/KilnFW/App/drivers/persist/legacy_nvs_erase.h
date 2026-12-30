@@ -1,7 +1,7 @@
 #pragma once
 /* persfx3 MED-3: one-shot retirement of a frozen legacy NVS copy.
  *
- * The five control stores (aux_outputs, ramp_assist, ki_baseline, iter_tune, ct_verify) are cfg-file-only since
+ * The four control stores (aux_outputs, ramp_assist, ki_baseline, ct_verify) are cfg-file-only since
  * the 2026-10-06 dual-write close; their NVS keys stopped being written and are frozen at that moment. Once the
  * file is the adopted source for a boot, the frozen copy can only do harm (an operator-disabled aux rule that
  * a later file loss would resurrect), so it is erased here. Header-only so it adds no source to any build list. */
@@ -59,7 +59,7 @@ static inline esp_err_t legacy_nvs_erase_keys(const char *tag, const char *parti
     }
     hal_kv_close(&h);
     if (dirty && result == ESP_OK) {
-        ESP_LOGI(tag, "legacy NVS %s: frozen copy erased (cfg file is authoritative)", ns);
+        ESP_LOGI(tag, "legacy NVS %s: frozen copy erased", ns);
     }
     return result;
 }

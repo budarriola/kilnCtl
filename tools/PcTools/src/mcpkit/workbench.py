@@ -32,6 +32,7 @@ diagnostic, and writes the complete log to the scratch directory.
 
 from __future__ import annotations
 
+import glob
 import os
 import re
 import shutil
@@ -420,23 +421,164 @@ def build_saftyfw(jobs: int = 0, saftyfw_root: Optional[str] = None) -> str:
     return _cmake_build("saftyfw", build_dir, jobs, source_dir=root)
 
 
-def _cmake_build(tag: str, build_dir: str, jobs: int, source_dir: str) -> str:
-    configure_note = ""
-    if not os.path.isdir(build_dir) or not os.path.isfile(os.path.join(build_dir, "CMakeCache.txt")):
-        src = source_dir
-        from mcpkit.pico_sdk import PicoSdkNotFoundError, resolve_pico_sdk_path
+#: Fresh-configure attempts before giving up on a CMake compiler-probe timeout.
+_CONFIGURE_PROBE_ATTEMPTS = 3
+
+
+def _configure_probe_timed_out(build_dir: str) -> bool:
+    """True when the configure log mentions a 10 s probe timeout (wording only:
+    the log is appended across configures, so it is never the verdict)."""
+    log = os.path.join(build_dir, "CMakeFiles", "CMakeConfigureLog.yaml")
+    try:
+        with open(log, encoding="utf-8", errors="replace") as fh:
+            return "due to timeout" in fh.read()
+    except OSError:
+        return False
+
+
+_COMPILER_ID_RE = re.compile(r'set\(\s*CMAKE_(?:ASM|C|CXX)_COMPILER_ID\s+"([^"]+)"')
+
+
+def _cmake_cache_version(build_dir: str) -> Optional[str]:
+    """CMake ``MAJOR.MINOR.PATCH`` recorded in CMakeCache.txt, else None."""
+    vals = {}
+    try:
+        with open(os.path.join(build_dir, "CMakeCache.txt"), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                m = re.match(r"CMAKE_CACHE_(MAJOR|MINOR|PATCH)_VERSION:[A-Z]+=(\d+)\s*$", line)
+                if m:
+                    vals[m.group(1)] = m.group(2)
+    except OSError:
+        return None
+    if len(vals) != 3:
+        return None
+    return f"{vals['MAJOR']}.{vals['MINOR']}.{vals['PATCH']}"
+
+
+def _cmake_version_dir(build_dir: str, ver: str) -> "tuple[Optional[str], Optional[str]]":
+    """(path, problem) for CMakeFiles/<ver>; CMAKE_VERSION may carry a suffix
+    ("4.5.0-rc1") the cache keys never include: exact dir first, else the one
+    dir named "<ver>-*"."""
+    root = os.path.join(build_dir, "CMakeFiles")
+    exact = os.path.join(root, ver)
+    if os.path.isdir(exact):
+        return exact, None
+    try:
+        names = sorted(n for n in os.listdir(root)
+                       if n.startswith(ver + "-") and os.path.isdir(os.path.join(root, n)))
+    except OSError:
+        names = []
+    if len(names) == 1:
+        return os.path.join(root, names[0]), None
+    if not names:
+        return None, f"CMakeFiles/{ver} (no such version dir)"
+    return None, f"CMakeFiles/{ver}-* (ambiguous: {', '.join(names)})"
+
+
+def _compiler_id_problem(build_dir: str) -> Optional[str]:
+    """Name of a compiler config whose COMPILER_ID is empty/missing, else None.
+
+    A CMake probe timeout leaves ``set(CMAKE_ASM_COMPILER_ID "")`` in
+    ``CMakeFiles/<ver>/CMake{ASM,C,CXX}Compiler.cmake``. All three files must
+    exist (SaftyFW, the only _cmake_build caller, enables C, CXX and ASM) in
+    CMakeFiles/<ver>[-suffix]/, where <ver> comes from CMakeCache.txt; an
+    unreadable version, or a missing/ambiguous version dir, is a problem.
+    """
+    ver = _cmake_cache_version(build_dir)
+    if ver is None:
+        return "CMakeCache.txt (CMake version unreadable)"
+    vdir, problem = _cmake_version_dir(build_dir, ver)
+    if vdir is None:
+        return problem
+    for name in ("CMakeASMCompiler.cmake", "CMakeCCompiler.cmake", "CMakeCXXCompiler.cmake"):
+        path = os.path.join(vdir, name)
+        if not os.path.isfile(path):
+            return f"{name} (missing)"
         try:
-            sdk_path = resolve_pico_sdk_path()
-        except PicoSdkNotFoundError as exc:
-            return f"{tag}: error: {exc}"
-        configure_env = _clean_env()
-        configure_env["PICO_SDK_PATH"] = sdk_path
-        configure_argv = ["cmake", "-S", src, "-B", build_dir, "-G", "Ninja"]
-        result = _run_locked(f"{tag}-configure", build_dir, configure_argv, cwd=src, env=configure_env)
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            return f"{name} (unreadable)"
+        if not _COMPILER_ID_RE.search(text):
+            return name
+    return None
+
+
+def _remove_poisoned_cache(build_dir: str) -> Optional[str]:
+    """Remove CMakeCache.txt and CMakeFiles/ only; error text if they persist."""
+    cache = os.path.join(build_dir, "CMakeCache.txt")
+    files = os.path.join(build_dir, "CMakeFiles")
+    try:
+        if os.path.isfile(cache):
+            os.remove(cache)
+    except OSError:
+        pass
+    shutil.rmtree(files, ignore_errors=True)
+    left = [p for p in (cache, files) if os.path.exists(p)]
+    if left:
+        return f"could not remove {', '.join(left)} (locked by OneDrive/AV?)"
+    return None
+
+
+def _configure_locked(tag: str, build_dir: str, source_dir: str, cache: str) -> "tuple[Optional[str], str]":
+    """Configure (retrying a poisoned probe) while the build lock is held.
+
+    Returns ``(error_or_None, configure_note)``.
+    """
+    # Re-check inside the lock: another build may have configured meanwhile.
+    if os.path.isfile(cache) and not _compiler_id_problem(build_dir):
+        return None, ""
+    from mcpkit.pico_sdk import PicoSdkNotFoundError, resolve_pico_sdk_path
+    try:
+        sdk_path = resolve_pico_sdk_path()
+    except PicoSdkNotFoundError as exc:
+        return f"{tag}: error: {exc}", ""
+    configure_env = _clean_env()
+    configure_env["PICO_SDK_PATH"] = sdk_path
+    configure_argv = ["cmake", "-S", source_dir, "-B", build_dir, "-G", "Ninja"]
+    for attempt in range(1, _CONFIGURE_PROBE_ATTEMPTS + 1):
+        if (os.path.exists(cache) or os.path.exists(os.path.join(build_dir, "CMakeFiles"))) \
+                and _compiler_id_problem(build_dir):
+            rm_err = _remove_poisoned_cache(build_dir)
+            if rm_err:
+                return f"{tag}: error: poisoned CMake cache: {rm_err}", ""
+        result = _run(f"{tag}-configure", configure_argv, cwd=source_dir, env=configure_env)
         first_line = result.splitlines()[0] if result else ""
         if not first_line.startswith(f"{tag}-configure: OK"):
-            return result
-        configure_note = f" (configured from scratch, PICO_SDK_PATH={sdk_path})\n"
+            return result, ""
+        problem = _compiler_id_problem(build_dir)
+        if not problem:
+            return None, f" (configured from scratch, PICO_SDK_PATH={sdk_path})\n"
+        # CMake probes the compiler with a hard 10 s timeout; on a loaded PC
+        # the probe times out, COMPILER_ID stays empty, and pico-sdk's LINKER:
+        # options then reach gcc bare. Discard cache + CMakeFiles and retry.
+        timed_out = _configure_probe_timed_out(build_dir)
+        rm_err = _remove_poisoned_cache(build_dir)
+        if rm_err:
+            return f"{tag}: error: poisoned CMake cache: {rm_err}", ""
+        if attempt == _CONFIGURE_PROBE_ATTEMPTS:
+            why = ("CMake compiler probe timed out (10 s); the PC is too loaded to identify the compiler"
+                   if timed_out else f"CMake compiler ID empty in {problem}")
+            return (f"{tag}: error: {why} on all {_CONFIGURE_PROBE_ATTEMPTS} configure "
+                    f"attempts. Retry when the load drops."), ""
+    return f"{tag}: error: CMake configure loop ended without a verified configure", ""
+
+
+def _cmake_build(tag: str, build_dir: str, jobs: int, source_dir: str) -> str:
+    configure_note = ""
+    cache = os.path.join(build_dir, "CMakeCache.txt")
+    if (not os.path.isfile(cache)) or _compiler_id_problem(build_dir):
+        # Whole configure/check/remove loop under the build lock, so a
+        # concurrent build never sees the dir mid-delete. _run directly: the
+        # lock is a non-reentrant O_EXCL file. The later `cmake --build`
+        # step takes the lock itself, after this block releases it.
+        try:
+            with build_lock(build_dir, wait_timeout=990.0):
+                err, configure_note = _configure_locked(tag, build_dir, source_dir, cache)
+        except BuildLockTimeout as exc:
+            return (f"{tag}: FAILED (lock contention) -- {exc}")
+        if err:
+            return err
     argv = ["cmake", "--build", build_dir]
     if jobs > 0:
         argv += ["--parallel", str(jobs)]
@@ -856,16 +998,40 @@ def build_kilnfw_start(target: str = "build", jobs: int = 0, skip_saftyfw: bool 
             f"running if you stop polling.")
 
 
-def build_job_status(job_id: str, wait_s: float = 0.0) -> str:
+_COMPACT_KEEP = re.compile(
+    r"^(build-job \S+ \(|artifacts:|  \S.*: (\d+ bytes|missing)|\S[^:]*: (OK|FAILED)\b|full log:|"
+    r"\(gate waited|.*\bFAILED\b|.*\berror\b|Warning:|  - Part )", re.IGNORECASE)
+
+
+def _compact_build_report(text: str) -> str:
+    """Keep the verdict, artifact, step-result, log-path and warning lines of a finished OK report.
+
+    Anything that is not a clean OK (FAILED, INTERRUPTED, unknown, RUNNING) is returned whole, so a failure
+    always shows its full context.
+    """
+    head = text.split("\n", 1)[0]
+    if ": OK after " not in head or "FAILED" in text:
+        return text
+    kept = [line for line in text.splitlines() if _COMPACT_KEEP.match(line)]
+    kept.append("(compact summary; build_job_status(job_id, verbose=True) or the full log paths above "
+                "give the whole report)")
+    return "\n".join(kept)
+
+
+def build_job_status(job_id: str, wait_s: float = 0.0, verbose: bool = False) -> str:
     """Report a background build started by ``build_kilnfw_start``.
 
     Returns RUNNING / OK / FAILED, artifact sizes and ages, and (once
-    finished) the full build report. ``wait_s`` blocks up to that many seconds
-    (capped at 120, under the client idle watchdog) for completion. Results
-    survive a server restart via a file under the temp ``kilnctl-builds``
-    directory; a job that was still running at restart reports unknown.
+    finished) the build report. A clean OK is compacted to its verdict,
+    artifact, per-step result, log-path and warning lines unless ``verbose``;
+    anything else (FAILED, INTERRUPTED, unknown) is always returned whole.
+    ``wait_s`` blocks up to that many seconds (capped at 120, under the
+    client idle watchdog) for completion. Results survive a server restart
+    via a file under the temp ``kilnctl-builds`` directory; a job that was
+    still running at restart reports unknown.
     """
-    return build_jobs.job_status(job_id, wait_s)
+    text = build_jobs.job_status(job_id, wait_s)
+    return text if verbose else _compact_build_report(text)
 
 
 def _stat_snapshot(path: str) -> Optional[tuple]:

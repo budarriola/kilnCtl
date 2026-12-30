@@ -43,6 +43,7 @@
 #include <stddef.h>
 
 #include "zones_config_query.h"
+#include "zones_thermo_mask.h" /* A1: J7 mask rule for every accessor caller */
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -74,6 +75,18 @@ extern "C" {
  * thermal process on this board is slower than this" bound. */
 #define ZONE_MODEL_K_MAX 5000.0f
 #define ZONE_MODEL_TIME_MAX_S 86400.0f
+/* MIDCURVE-3: a measured all-zones result above the store bounds above is stored SCALED (autotune_az_store_scale_inl: K and tau times s = min(1, K_MAX/K, TIME_MAX/tau), so
+ * the early slope K / tau is kept). Only a result above these (garbage) ceilings is refused. */
+#define ZONE_AUTOTUNE_RESULT_K_MAX 20000.0f
+#define ZONE_AUTOTUNE_RESULT_TAU_MAX_S 172800.0f
+
+/* zone_cfg_t::model_source (ZONES_CFG_VERSION 27->28, docs/AUTOTUNE_ALL_ZONES.md C1): who produced
+ * model_k_dc/tau/dead_time. Consumers add the coupling row to k_dc only for ISOLATED. */
+#define ZONE_MODEL_SOURCE_NONE 0u      /* no model / unknown */
+#define ZONE_MODEL_SOURCE_ISOLATED 1u  /* single-zone step test: coupling row NOT included */
+#define ZONE_MODEL_SOURCE_EFFECTIVE 2u /* adaptive_tune / all-zones fit: coupling already included */
+
+#include "zone_loss_model.h" /* ZONE_LOSS_SOURCE_*, zone_loss_params_valid(), zone_loss_k_at() (C3) */
 
 /* Sentinel for zone_cfg_t::model_fit_temp_c/model_fit_ambient_c (ZONES_CFG_
  * VERSION 23->24, docs/audits/high_temperature_transfer_analysis_2026-09-08.md):
@@ -241,37 +254,33 @@ typedef enum {
 #define ZONE_MIN_TEMP_C_MAX 200.0f
 
 /* zone_cfg_t::autotune_baseline_k_dc (ZONES_CFG_VERSION 25->26, docs/audits/
- * adaptive_tune_vs_owner_requirements_2026-09-11.md) -- an ABSOLUTE ceiling
- * on a zone's static gain, unlike ZONE_MODEL_K_MAX just above (which that
- * constant's own comment already documents as "a typo/garbage filter, not
- * physics": 5000 is an order of magnitude past anything a real fit produces,
- * chosen only to catch a decimal-point slip). This one is derived from an
- * actual physical limit, not a margin-of-convenience: model_k_dc is defined
- * as the predicted steady-state temperature RISE above ambient at 100% duty
- * (zone_cfg_t::model_k_dc's own comment). ZONE_MAX_TEMP_C_MAX just above is
- * this same codebase's own considered answer to "what is the hottest
- * temperature this system is designed to ever legitimately report" --
- * 2500C, ~485C of headroom above cone 42, the top of the standard
- * pyrometric cone table. A fitted or blended K_dc predicting a steady-state
- * rise beyond that ceiling is not describing a real, reachable operating
- * point of THIS kiln; it is describing a temperature nothing in this
- * system's own safety envelope (guard 5, profile run-start refusal, every
- * MAX31856's own configured range) will ever let it actually reach or
- * report. Reusing ZONE_MAX_TEMP_C_MAX directly, rather than inventing a
- * second, separately-justified number, keeps this bound anchored to a
- * decision the codebase has already made about physical plausibility.
- *
- * This is the "absolute bound on K_dc, analogous to
- * ZONE_COUPLING_COEFF_MAX" adaptive_tune_model.c's blend/plausibility path
- * enforces before ever writing a new autotune_baseline_k_dc or blended
- * model_k_dc -- see ADAPTIVE_TUNE_K_DC_ABS_MAX (adaptive_tune_internal.h),
- * which is literally this constant, not a re-derivation of it, so the two
- * can never drift apart. */
-#define ZONE_AUTOTUNE_K_DC_MAX ZONE_MAX_TEMP_C_MAX
+ * adaptive_tune_vs_owner_requirements_2026-09-11.md) -- the absolute ceiling
+ * on a zone's static gain K_dc, the extrapolated steady-state temperature
+ * rise above ambient at 100% duty. It is EXTRAPOLATED, not reachable: an
+ * overpowered small kiln legitimately has K above ZONE_MAX_TEMP_C_MAX (it
+ * would climb past every safety limit if held at 100%), and the owner
+ * decision of 2026-12-14 ("autotune all kiln sizes, no size refusal") means
+ * such a kiln must still be tunable and storable. So this is only a
+ * typo/garbage filter, the same as ZONE_MODEL_K_MAX, and equals it (an
+ * earlier value of ZONE_MAX_TEMP_C_MAX, 2500, refused those kilns).
+ * adaptive_tune_model.c enforces it before writing a new
+ * autotune_baseline_k_dc or blended model_k_dc -- see
+ * ADAPTIVE_TUNE_K_DC_ABS_MAX (adaptive_tune_internal.h), which is literally
+ * this constant. Raising it only loosens a load/accept bound, so no stored
+ * config becomes invalid. */
+#define ZONE_AUTOTUNE_K_DC_MAX ZONE_MODEL_K_MAX
 
 /* zone_cfg_t::heater_window_ms/heater_min_on_ms/heater_min_off_ms -- 0 = not
  * configured (caller substitutes PROFILE_EXECUTOR_DEFAULT_*_MS). */
-#define ZONE_HEATER_WINDOW_MS_MAX 600000.0f
+/* Two limits (HWINDOW-G3, candidate B). LOAD limit: what a STORED config
+ * (NVS load, backup restore) may hold; kept at 10 min so an older stored
+ * config with a longer window still loads (lowering it makes the load
+ * validator reject the whole stored config). USE limit: the largest window
+ * the firmware accepts from a write (HTTP, wizard, setter) and ever uses --
+ * zones_config_get_heater_cfg() clamps to it. Windows above 60 s make a
+ * healthy kiln fault (docs/sim/HWINDOW_STUDY.md section 7). */
+#define ZONE_HEATER_WINDOW_MS_LOAD_MAX 600000.0f
+#define ZONE_HEATER_WINDOW_MS_USE_MAX 60000.0f
 #define ZONE_HEATER_MIN_ON_OFF_MS_MAX 60000.0f
 
 /* zone_cfg_t::fuzzy_strength_pct (PID_EXPANSION_PLAN.md Phase 2/section
@@ -387,7 +396,7 @@ typedef enum {
  *
  *     ZONE_HEATER_WINDOW_MIN_MULTIPLE * max(heater_min_on_ms, floor)
  *
- * up to ZONE_HEATER_WINDOW_MS_MAX. Unlike every other bound in this file
+ * up to ZONE_HEATER_WINDOW_MS_USE_MAX (writes; a stored value up to the load limit loads and is clamped at use). Unlike every other bound in this file
  * this one is not a constant: it depends on the SAME zone's
  * heater_min_on_ms, because what it protects is the relationship between
  * the two, not either number on its own.
@@ -415,6 +424,29 @@ static inline float zone_required_window_ms(float min_on_ms)
 {
     float effective = (min_on_ms > ZONE_HEATER_MIN_ON_MS_FLOOR) ? min_on_ms : ZONE_HEATER_MIN_ON_MS_FLOOR;
     return effective * ZONE_HEATER_WINDOW_MIN_MULTIPLE;
+}
+
+/* HWINDOW-G3 candidate B: clamp at use (the one place the rule lives; zones_config_get_heater_cfg() calls it
+ * and the host sim stub calls it too). A stored window above the use limit (older config, load limit 600 s)
+ * is used as 60 s. The rule window >= 3 x max(min_on, floor) must keep holding, so when the clamp fires
+ * min_on and min_off are cut to window/3 (20 s at 60 s, never below the 10 s floor: a pulse of one third of
+ * the window renders, but heater_output.c drops a pulse shorter than min on: at 60 s / 20 s a duty below
+ * one third does not fire in that window; a kiln stored at 180 s / 30 s goes from a smallest firing duty of
+ * 0.167 to 0.333; a stored min on above 20 s, for example one chosen to protect a contactor, becomes 20 s).
+ * 0 = not configured stays 0 (the
+ * caller substitutes the 60 s default). Nothing changes when the window is at or below the use limit. */
+static inline void zone_heater_cfg_clamp_for_use(float *window_ms, float *min_on_ms, float *min_off_ms)
+{
+    if (*window_ms > ZONE_HEATER_WINDOW_MS_USE_MAX) {
+        *window_ms = ZONE_HEATER_WINDOW_MS_USE_MAX;
+        const float third = *window_ms / ZONE_HEATER_WINDOW_MIN_MULTIPLE;
+        if (*min_on_ms > third) {
+            *min_on_ms = third;
+        }
+        if (*min_off_ms > third) {
+            *min_off_ms = third;
+        }
+    }
 }
 
 /* zone_cfg_t's 8 named guard-threshold overrides (TODO.md 6A.3) -- 0
@@ -510,6 +542,10 @@ uint8_t zones_config_get_max_simultaneous_relays(void);
  * zones_cfg_t::continue_on_zone_trip's comment. */
 bool zones_config_get_continue_on_zone_trip(void);
 
+/* Restore: set all three board-wide settings (max simultaneous relays, continue on zone trip, PC link silence ms) in RAM, no save. */
+bool zones_config_set_load_policy_no_save(uint8_t max_simultaneous_relays, bool continue_on_zone_trip,
+                                          float pc_link_abort_silence_ms);
+
 /* TODO.md owner-report item 3 (2026-08-21): the RP2040 safety processor's
  * OWN, physically independent thermocouple type, as last saved on the
  * Thermocouples & Zones page. Consumed by safety_link.c to mirror this
@@ -540,6 +576,8 @@ bool zones_config_get_safety_tc_type(uint8_t *out_tc_type);
  * effect on the next boot only, today). */
 bool zones_config_get_tc_type(uint8_t zone_index, uint8_t *out_tc_type);
 bool zones_config_set_tc_type(uint8_t zone_index, uint8_t tc_type);
+/* Forget the cached programmed type of one channel (a PC tool reprogrammed it): next apply resends. */
+void zones_config_tc_cache_invalidate(uint8_t ch);
 
 bool zones_config_set_tc_type_no_save(uint8_t zone_index, uint8_t tc_type);
 
@@ -603,6 +641,10 @@ bool zones_config_get_load_fault(zones_cfg_load_fault_t *out);
 /* Clears the latched load fault. Called after a successful POST /api/zones committed a trusted
  * config (review 11 LOW-3), and when a legacy copy is adopted after the latch. */
 void zones_config_load_fault_clear(void);
+
+/* L13: a zones config that a batch import (backup restore) validated and committed to RAM and flash is the board's config: mark it valid and drop the "storage was
+ * reset / failed to load" latch, as zones_post_handler() does for a page save. Without it Readiness keeps "storage was reset ... restore a backup" until a restart. */
+void zones_config_note_batch_committed(void);
 
 /* M13 ("every fault says what was detected and what to do", ROADMAP.md,
  * standing rule): the single-migration-step hazard fix (2026-09-16,
@@ -685,6 +727,8 @@ bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask);
 bool zones_config_set_thermo_mask(uint8_t zone_index, uint8_t thermo_mask);
 
 bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask);
+/* OT-01, backup restore only: like the above but accepts a legacy mask (0 or several channels). */
+bool zones_config_restore_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask);
 
 /* 2026-08-27: bit N-1 = SaftyFW current-sense channel N feeds this zone's
  * live-current display, N in 1..ZONE_CT_CHANNEL_COUNT (a fixed hardware
@@ -799,6 +843,10 @@ bool zones_config_set_adaptive_tune_enabled_no_save(uint8_t zone_index, bool ena
 
 bool zones_config_get_pid(uint8_t zone_index, float *out_kp, float *out_ki, float *out_kd);
 
+/* Decision 71: true when the zone has PID constants: user-set or autotune-accepted. A fresh or erased zone is memset to 0/0/0 (no shipped
+ * defaults), so "set" is a finite kp > 0 (ki 0 is allowed; kd alone is not enough). False for a zone beyond thermo_count. */
+bool zones_config_pid_is_set(uint8_t zone_index);
+
 /* Writer for pid_autotune's results-acceptance flow (TODO.md 6A.4:
  * "results are proposed, never auto-applied... only then does it get
  * written through zones_http's config, which stays the one owner of zone
@@ -811,6 +859,13 @@ bool zones_config_set_pid(uint8_t zone_index, float kp, float ki, float kd);
 /* true while this boot could not decide the stored zones config (every save is refused until a clean reload).
  * Also declared in zones_http_internal.h; HTTP writers use it to pick the zones-store remedy over a bare 500. */
 bool zones_config_is_undecided(void);
+/* CFGOWN: batch owner of the zones config. begin/end bracket a restore, kiln swap, factory reset or accept on ONE task;
+ * while held, every other task's setters return their refusal value and nvs_save() returns ESP_ERR_INVALID_STATE. begin
+ * returns false (take nothing, end nothing) when another task holds it. 15 min lease so a dead task cannot lock it. */
+bool zones_config_batch_begin(void);
+void zones_config_batch_end(void);
+bool zones_config_batch_refuses_writer(void); /* true for a task that is NOT the owner while a batch is held */
+bool zones_config_writes_refused(void);       /* undecided || batch_refuses_writer(): the setters' guard */
 
 bool zones_config_set_pid_no_save(uint8_t zone_index, float kp, float ki, float kd);
 
@@ -825,11 +880,13 @@ typedef enum {
     ZONES_SET_STALE_PRIOR   /* expected prior gains no longer live, nothing written */
 } zones_set_result_t;
 zones_set_result_t zones_config_set_pid_checked(uint8_t zone_index, float kp, float ki, float kd);
-/* Model + gains in one lock section, one claim check (all-or-nothing). expect_prior_pid (nullable,
+/* model_source (ZONE_MODEL_SOURCE_*, C1): provenance written atomically with the model; coerced to
+ * NONE when k_dc == 0, REJECTED when above ZONE_MODEL_SOURCE_EFFECTIVE.
+ * Model + gains in one lock section, one claim check (all-or-nothing). expect_prior_pid (nullable,
  * {kp,ki,kd}) makes the live-gains-unchanged check atomic with the write -> ZONES_SET_STALE_PRIOR. */
 zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, float k_dc, float tau_s,
                                                           float dead_time_s, float kp, float ki, float kd,
-                                                          const float *expect_prior_pid);
+                                                          const float *expect_prior_pid, uint8_t model_source);
 /* Adaptive tuner's coupling-cell write: refuses (false) while a profile/autotune claim is held. */
 bool zones_config_set_coupling_cell_if_idle(uint8_t zone_index, uint8_t neighbor_index, float coeff, float tau_s,
                                             float dead_time_s);
@@ -893,6 +950,27 @@ bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_
 bool zones_config_set_model(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s);
 
 bool zones_config_set_model_no_save(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s);
+/* C1 model provenance (zone_cfg_t::model_source, ZONE_MODEL_SOURCE_*). The set_model* setters above
+ * default it to ISOLATED (k > 0) / NONE (cleared); this overrides it afterwards (backup import).
+ * Refused for an unknown code or a nonzero source on a zone without a model. */
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source);
+bool zones_config_set_model_source_no_save(uint8_t zone_index, uint8_t source);
+/* The single "re-send of the stored model" rule shared by the setter and the zones POST parse. */
+bool zones_config_model_triple_unchanged(float cur_k_dc, float cur_tau_s, float cur_dead_time_s, uint8_t cur_source,
+                                         float k_dc, float tau_s, float dead_time_s);
+
+/* C3 two-term loss model (zone_cfg_t::loss_*, ZONES_CFG_VERSION 28->29; math in zone_loss_model.h).
+ * get: false for a bad index / NULL; source NONE (all zeros) when no loss model is stored.
+ * set: validation only, no producer (checkpoint / dwell fits that write it are plan packages E3/E5).
+ * source NONE with all-zero parameters clears it. Refused (false, nothing written) for invalid
+ * parameters (zone_loss_params_valid), while the config is undecided, or while a run holds the heat
+ * claim. set_* saves to NVS; set_*_no_save is the batch (backup import) form. */
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c);
+bool zones_config_set_loss_model_no_save(uint8_t zone_index, uint8_t source, float alpha, float beta, float t_amb_c,
+                                         float t_lo_c, float t_hi_c);
+bool zones_config_set_loss_model(uint8_t zone_index, uint8_t source, float alpha, float beta, float t_amb_c,
+                                 float t_lo_c, float t_hi_c);
 
 /* model_fit_temp_c/model_fit_ambient_c getter/setter (ZONES_CFG_VERSION
  * 23->24) -- the operating point a model was fitted at, deliberately kept
@@ -944,18 +1022,24 @@ bool zones_config_set_autotune_baseline_k_dc(uint8_t zone_index, float k_dc);
 
 bool zones_config_set_autotune_baseline_k_dc_no_save(uint8_t zone_index, float k_dc);
 
-/* zone_model_at()/coupling_at() -- HIGH_TEMPERATURE_TRANSFER_ANALYSIS's
- * "cheap seam" (item 2): every control-path reader of a zone's plant model
- * or coupling row goes through here instead of calling zones_config_get_
- * model()/zones_config_get_coupling() directly. Today T_c is accepted and
- * ignored -- these are exact passthroughs to today's constant reads, bit-
- * identical to calling the underlying getter directly -- so a later
- * temperature-dependent implementation (the gain schedule the analysis
- * argues ki, not Kp, will need) touches this one function instead of every
- * call site that reads a model or coupling row. Deliberately NOT
- * implemented as a schedule this pass -- see that doc's own conclusion:
- * scheduling now, on the single unrecorded operating point every existing
- * fit was taken at, would be fitting noise. */
+/* zone_model_at()/coupling_at() -- HIGH_TEMPERATURE_TRANSFER_ANALYSIS's "cheap seam" (item 2): every
+ * control-path reader of a zone's plant model or coupling row goes through here instead of calling
+ * zones_config_get_model()/zones_config_get_coupling() directly.
+ *
+ * zone_model_at() with C3: a zone WITHOUT a loss model (loss_source NONE, every board before v29) is an
+ * exact passthrough, bit-identical to zones_config_get_model(), T_c ignored. A zone WITH one returns,
+ * for a finite T_c (clamped into [ambient + 5, the zone's max_temp_c]; above the fitted loss_t_hi_c it
+ * EXTRAPOLATES the two-term law, never falls back to the single K):
+ *   k_dc = model_k_dc * S(T_c) / S(model_fit_temp_c),  S(T) = (T - T_amb) / u_hold(T)
+ *          model_k_dc is the effective gain at its fit temperature; the loss model gives the shape
+ *          (zone_loss_scaled_k), so adaptive_tune moving model_k_dc rescales the whole curve.
+ *   tau  = model_tau_s * k_dc / model_k_dc   (tau = K / k', and the climb rate k' does not move with
+ *                                            temperature, so tau scales with K)
+ *   dead_time unchanged.
+ * For a non-finite T_c, or when the fit temperature is unknown / outside [ambient + 5, loss_t_hi_c] (a loss
+ * model with such a fit temperature is refused by the setter and the validator), it returns the stored
+ * single-K model (the pre-v29 answer). Callers pass the temperature the gain is wanted AT:
+ * feedforward the commanded setpoint, feasibility the segment target. */
 bool zone_model_at(uint8_t zone_index, float T_c, float *out_k_dc, float *out_tau_s, float *out_dead_time_s);
 bool coupling_at(uint8_t zone_index, float T_c, float out_row[MAX31856_CHANNEL_COUNT]);
 
@@ -1001,7 +1085,7 @@ typedef struct {
  * zone_tuning_quality_t's own doc comment. */
 bool zones_config_get_tuning_quality(uint8_t zone_index, zone_tuning_quality_t *out);
 
-/* Setter -- called by autotune_engine.c's autotune_engine_accept() once a
+/* Setter -- called by autotune_engine.c's former one-zone accept once a
  * STEP-method run's gains AND plant model are both already persisted (never
  * before either, and never for a RELAY-method run, which measures no FOPDT
  * model to attach a quality record to). q->valid must be true (a caller
@@ -1120,7 +1204,7 @@ bool zones_config_set_coupling(uint8_t zone_index, const float row[MAX31856_CHAN
  *
  * ZONES_CFG_VERSION 11->12: widened to also take this cell's fitted tau_s/
  * dead_time_s (finalize_fit() fits all three -- K, tau, L -- for every peer
- * in the same pid_autotune_fit_fopdt() call, so this is the one place that
+ * in the same the removed one-zone FOPDT fit call, so this is the one place that
  * ever writes a coupling cell and the natural place to carry the other two
  * through). Same all-or-nothing rule as the coeff bound: tau_s/dead_time_s
  * must each be finite and in 0..ZONE_MODEL_TIME_MAX_S (or exactly 0 on the
@@ -1187,6 +1271,10 @@ bool zones_config_set_settings_source_unchecked(uint8_t zone_index, uint8_t grou
  * survive a reboot. */
 bool zones_config_set_settings_source_unchecked_no_save(uint8_t zone_index, uint8_t group, uint8_t settings_source);
 
+/* OT-01: normalise the tc-group link of every live zone (J7 zone or J7 target -> CUSTOM), RAM only, no save.
+ * Returns true when anything changed. Used by the backup restore after its zone writes. */
+bool zones_config_normalize_tc_j7_no_save(void);
+
 /* Persists whatever is currently live in s_zones.cfg -- the batch-commit
  * counterpart to the individual setters above, which each save on their own.
  * Callers using the _no_save() setter (or any other no-save mutation) MUST
@@ -1208,13 +1296,19 @@ bool zones_config_save_now(void);
  * the same import). Returns false (no cycle) with *out_cycle_zone untouched
  * if out_cycle_zone is NULL or no cycle exists; otherwise returns true and,
  * if out_cycle_zone is non-NULL, names one zone that sits on a cycle.
- * Read-only -- never writes to the live config; callers still run their
- * commit loop (calling zones_config_set_settings_source() per entry) only
+ * `thermo_count` is the EFFECTIVE zone count to walk (the backup's topology
+ * when it is applied, else the live count; clamped to MAX31856_CHANNEL_COUNT),
+ * NOT the live count: that is 0 on a factory board and would skip the walk.
+ * Live slots at or above the LIVE count (not yet opened, raw 0 on a factory
+ * board) are treated as Custom unless the caller overrides them.
+ * Read-only -- never writes to the live config; callers then run their commit
+ * loop (zones_config_set_settings_source_unchecked_no_save(), the import's
+ * commit variant, since this probe already validated the whole set) only
  * after this returns false, for every group they are importing. */
 bool zones_config_settings_source_import_has_cycle(uint8_t group,
                                                     const bool has_override[MAX31856_CHANNEL_COUNT],
                                                     const uint8_t override_source[MAX31856_CHANNEL_COUNT],
-                                                    uint8_t *out_cycle_zone);
+                                                    uint8_t thermo_count, uint8_t *out_cycle_zone);
 
 /* Direction/rate sanity monitor threshold (TODO.md section 6's "reasonable
  * rate ... I will determine later" item) -- degC/minute a zone's actual
@@ -1285,6 +1379,12 @@ bool zones_config_set_cal_offset_no_save(uint8_t zone_index, float cal_offset_c)
 bool zones_config_get_tc_sheath_tau(uint8_t zone_index, float *out_tau_s);
 bool zones_config_set_tc_sheath_tau(uint8_t zone_index, float tau_s);
 bool zones_config_set_tc_sheath_tau_no_save(uint8_t zone_index, float tau_s);
+
+/* The kiln's inside volume, tenths of a liter (ZONES_CFG_VERSION 29->30; 0 = not entered). Set refuses a value that is
+ * neither 0 nor within KILN_VOLUME_DL_MIN..MAX. Used only to estimate the first-heat rate of an all-zones autotune. */
+uint16_t zones_config_get_kiln_volume_dl(void);
+bool zones_config_set_kiln_volume_dl(uint16_t dl);
+bool zones_config_set_kiln_volume_dl_no_save(uint16_t dl);
 
 /* TODO.md 6A.1's control modes. OFF: never commands heat (safe default, and
  * what a zone the board supports but the kiln doesn't use should be set to).
@@ -1366,6 +1466,11 @@ bool zone_is_monitor_only(uint8_t zone_index);
  * mis-evaluating an invalid index must never accidentally relax a safety
  * check. */
 bool zone_needs_ceiling(uint8_t zone_index);
+
+/* True only for a readable ZONE_TYPE_ON_OFF zone with a readable thermo_mask of 0 (no TC: nothing to
+ * supervise). Fail-closed: a heater, an unreadable type/mask or an out-of-range index returns false, so a
+ * "skip temperature supervision" caller keeps watching. */
+bool zones_config_zone_is_tc_less_onoff(uint8_t zone_index);
 
 /* docs/ON_OFF_ZONE.md sec 5's per-zone fail-safe state: 0 = OFF
  * (migration/zero-init default), nonzero = ON. First real reader is
@@ -1492,7 +1597,7 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
 /* Setter for the getter above, bundled for the same "no half-updated group"
  * reason zones_config_set_temp_limits() is. Checked: parse_zone_fields()
  * validates z%u_window/z%u_minon/z%u_minoff each against their OWN
- * independent range (ZONE_HEATER_WINDOW_MS_MAX / ZONE_HEATER_MIN_ON_OFF_MS_MAX)
+ * independent range (ZONE_HEATER_WINDOW_MS_USE_MAX / ZONE_HEATER_MIN_ON_OFF_MS_MAX)
  * and does NOT check min_on_ms/min_off_ms against window_ms -- no "min_on_ms
  * + min_off_ms <= window_ms" or similar exists in that path. This setter
  * matches that exactly, on purpose (see zones_config_set_temp_limits()'s
@@ -1763,7 +1868,11 @@ float zones_config_apply_cal(uint8_t zone_index, float raw_c);
  * kiln_cfg_store.c entries already on a board's flash keep their old
  * (smaller) blob size until re-saved, same discipline as every prior
  * ZONES_CFG_VERSION migration. */
-#define ZONES_CONFIG_BLOB_MAX_SIZE 896
+/* 896 -> 1152 (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES.md C3): the per-zone loss model
+ * (five floats + one byte, 24 bytes with alignment) appended to zone_cfg_t adds 24 bytes per zone across
+ * MAX31856_CHANNEL_COUNT (3) zones = 72 bytes -> 968 bytes; the cap is 1152 (owner/coordinator 2026-12-14) to leave headroom for E3/E5. Existing
+ * kiln_cfg_store.c entries on a board's flash keep their old (smaller) blob size until re-saved. */
+#define ZONES_CONFIG_BLOB_MAX_SIZE 1152
 
 /* Runtime size of the internal zones_cfg_t struct THIS firmware build
  * stores -- what zones_config_export_blob() below actually writes, and the
@@ -1778,6 +1887,12 @@ size_t zones_config_blob_size(void);
  * Returns false (nothing copied) if out is NULL or out_cap is smaller than
  * zones_config_blob_size(). */
 bool zones_config_export_blob(void *out, size_t out_cap);
+
+/* OT-01: normalise a saved blob in place the way import does (decode/migrate any readable version, J7 tc link ->
+ * CUSTOM, version and CRC restamped) so it can be memcmp'd against zones_config_export_blob() after an import. `cap`
+ * must be >= zones_config_blob_size() (the blob is rewritten at that size). Returns the new length; a blob that does
+ * not decode (or a too-small cap) is left untouched and `len` is returned. */
+size_t zones_config_blob_normalize_for_compare(void *blob, size_t len, size_t cap);
 
 /* Validates and, only if the WHOLE blob is valid, applies `blob` (len bytes)
  * as the new live zones config -- kiln_cfg_store.c's "apply this saved kiln
@@ -1806,6 +1921,11 @@ bool zones_config_export_blob(void *out, size_t out_cap);
  * non-zero-length) is filled with a specific, human-readable refusal reason,
  * and nothing was changed. */
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap);
+/* Same, but tolerates a cross-zone conflict (relay overlap) in the blob, as a load does. ONLY for restoring state this
+ * board already held: the boot-time active kiln-config apply and the kiln_cfg_swap rollback. */
+bool zones_config_import_blob_tolerant(const void *blob, size_t len, char *reason_out, size_t reason_cap);
+/* Live config's load-tolerated conflict (relay overlap): true and copies the message into buf. A firing start refuses. */
+bool zones_config_get_live_conflict(char *buf, size_t cap);
 
 /* The reason zones_config_import_blob() reports when it refused ONLY because a profile or autotune run holds the
  * claim. The blob itself was not judged invalid, so a caller that would otherwise treat a refusal as "bad data"
@@ -1883,6 +2003,18 @@ bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap
 /* Same as above but in the pre-v27 canonical form (no tc_sheath_tau_s per zone), which is what
  * a package exported before ZONES_CFG_VERSION 27 hashed (BW-06 follow-up). Verification only. */
 bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
+/* Same, in the pre-v28 canonical form (no model_source per zone). Verification only. */
+bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
+/* Same, in the pre-v29 canonical form (no loss model per zone). Verification only. */
+bool zones_config_export_canonical_pre_v29(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
+/* Same, in the pre-v30 canonical form (no kiln_volume_dl). Verification only. */
+bool zones_config_export_canonical_pre_v30(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
+
+/* The canonical form older firmware hashed this config in (see the definition for the form numbering): `decoded` =
+ * zones_config_json_decode_blob() of `raw_blob`, whose byte 0 is the writing version. form 0 first, form 1 only for
+ * v26 blobs. False when no such form exists (v30+, form >= 2) or on out-of-memory. */
+bool zones_config_export_canonical_older_firmware(const void *decoded, const void *raw_blob, size_t raw_len,
+                                                  unsigned form, uint8_t *out, size_t out_cap, size_t *out_len);
 
 /* Inverse of the above. `out` is memset(0) FIRST, unconditionally, before any
  * field is written -- H1's "zero-fill on reconstruction" requirement, so a
@@ -1952,12 +2084,22 @@ typedef enum {
     /* A factory reset is in flight (relay_authority_reset_in_flight()): read after the sweep claim is
      * published, so the reset's late check and this start cannot both proceed. */
     ZONE_SWEEP_REFUSE_FACTORY_RESET,
+    /* M-C: the loaded zone config has two zones on one relay (legal before B1, so it loads). A sweep would energize
+     * "a zone's relays" that another zone shares, and its attribution would be meaningless. */
+    ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
+    /* Danger mode is open (leaving it commands all relays off, in the middle of a sampling window) or a firmware
+     * update is running. Read after the sweep claim is published, like the two rules above. */
+    ZONE_SWEEP_REFUSE_DANGER_MODE,
+    ZONE_SWEEP_REFUSE_UPDATE,
 } zone_sweep_refusal_t;
 
 /* Human-readable reason for a zone_sweep_refusal_t -- used by the HTTP
  * handler and safe to call with any enumerator, including
  * ZONE_SWEEP_REFUSE_OK (returns "ok"). */
 const char *zone_sweep_refusal_str(zone_sweep_refusal_t r);
+/* Sets the text zone_sweep_refusal_str(ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP) returns (the live conflict message,
+ * <= 95 chars); NULL or "" restores the generic same-relay text. */
+void zone_sweep_refusal_set_conflict_detail(const char *detail);
 
 typedef enum {
     /* Initial value only, before zones_current_sweep_start() has ever been
@@ -2103,14 +2245,14 @@ bool zones_config_get_normal_current(uint8_t zone_index, float *out_amps, bool *
  * Persisted alongside the measured normals (same NVS blob, v2) so it
  * survives the reboot between running the sweep on the zones page and
  * looking at the commissioning page. *out_derived_mask has bit c set iff
- * out_zone_for_ch[c] is a zone index this board derived from a completed
+ * out_zone_for_ch[c] is a RELAY index (0..3, since B2) this board derived from a completed
  * sweep under COMMISSIONING_UX.md sec 1.2's unambiguity condition -- a clear
  * bit means "never derived here", NOT "channel unused", and says nothing
  * about whether the safety processor's own ct_channel_map[c] is set: an
  * operator may always have typed it in by hand instead, and this record has
  * no way to see that. out_zone_for_ch must have room for
  * ZONE_CT_CHANNEL_COUNT bytes; entries whose mask bit is clear are
- * meaningless, never a real zone index. */
+ * meaningless, never a real relay index. */
 void zones_ct_channel_map_derived(uint8_t *out_derived_mask, uint8_t *out_zone_for_ch);
 
 /* ---- M12b: the CT volts-per-amp scale the sweep calibrated ----------------
@@ -2197,6 +2339,10 @@ void zones_get_safety_wiring(zone_safety_wiring_t *out);
  * (out_tc_type left at 0) if the Pico has never reported the param yet. */
 bool zones_get_safety_pico_tc_type(uint8_t *out_tc_type);
 
+/* Same shape for the Pico's tc_offset_c (param 0x010A, F32). False until the Pico reported it (WP8b H1: part of a J7
+ * zone's learned-offset meaning stamp). */
+bool zones_get_safety_pico_tc_offset_c(float *out_c);
+
 /* Live read-back of the Pico's own S14/S15 arming baseline for channel `zi`,
  * via safety_cfg_store's mirror (param_id 0x031A + zi, "i_normal_a[zi]") --
  * 2026-09-16 config-backup round-trip gap closure. Returns false (out_a left
@@ -2204,6 +2350,16 @@ bool zones_get_safety_pico_tc_type(uint8_t *out_tc_type);
  * reported a value for (fresh board, or never swept) -- never fabricates a
  * false 0.0 A baseline. See zones_current_sweep_task.c's definition. */
 bool zones_get_safety_pico_i_normal_a(uint8_t zi, float *out_a);
+
+/* Declared here (not in zones_config_json.h / zones_http_internal.h) so the control tier can include them without
+ * the zone blob layouts. Documented at their definitions: zones_config_accessors.c, zones_config_store.c. */
+#define ZONE_EASE_OFF_WINDOW_MULT_DEFAULT 2.0f /* the default, and what the 0 sentinel resolves to */
+bool zones_config_get_ease_off_window_mult(uint8_t zone_index, float *out_mult);
+bool zones_config_get_approach_rate_cap_c_per_hr(uint8_t zone_index, float *out_cap_c_per_hr);
+/* true = the zones blob re-read from the cfg file right now equals the in-RAM config byte for byte. For a
+ * caller that must know a write really landed (a RAM-only read-back cannot see a failed save). */
+bool zones_config_persisted_equals_ram(void);
+bool zone_normals_invalidate_mask(uint8_t zone_mask);
 
 #ifdef __cplusplus
 }

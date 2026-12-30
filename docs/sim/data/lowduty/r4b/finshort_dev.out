@@ -1,0 +1,16 @@
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 1 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+  zone 2 pid_cfg kp 0.02000 ki 0.0000222 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 0
+selfcheck brtf6slow: end 34525 s hold end 9.590 h finished 1 faulted 0 cone -0.94 -1.00 -1.06 trips 0
+  ok   executor reads exactly the published reading every second (no delay, zones 0 and 2)
+  first relay-on seconds 121 100 140
+  ok   window stagger: zone 1 first on-edge phase vs zone 0 (s mod 60) got 39.000 want 39.000 +- 1.500
+  ok   window stagger: zone 2 first on-edge phase vs zone 0 (s mod 60) got 19.000 want 19.000 +- 1.500
+  ok   CT feed in the loop (guard 3 CT evidence installed, fresh, on-current latched)
+  ok   Pico model ticked once per simulated second
+  ok   finshort: ends DONE (finished, not faulted), reason drift_end, no trip recorded, no run fault, heat off
+  ok   finshort: end second (the same second dev ends it as a guard 4 fault) got 34525.000 want 34525.000 +- 20.000
+  ok   finshort: the run-state breadcrumb on the end tick says DONE, not FAULTED (done_now read under the lock)
+  ok   finshort: the tripping zone is the top zone

@@ -1,0 +1,26 @@
+arrival abs 31163.0 06:24Z
+
+== engine reading, all 3 zones entry 07:08Z (43 min after arrival)
+  today          no acceptance within the data/limits
+  roll90         accepts at store 220 min -> 10:43Z, 4.3 h after arrival; u [0.7774 0.3376 0.8324]  vs ref [-2.7 -0.2 -0.8] %  K [1188. 2736. 1109.]  end clock roll
+  second 120/60  accepts at store 220 min -> 10:43Z, 4.3 h after arrival; u [0.7932 0.3391 0.84  ]  vs ref [-0.7  0.2  0.1] %  K [1164. 2723. 1099.]  end clock second
+
+== top as window means (engine), all 3 entry 07:19Z (54 min after arrival)
+  today          no acceptance within the data/limits
+  roll90         accepts at store 210 min -> 10:44Z, 4.3 h after arrival; u [0.7783 0.3379 0.8324]  vs ref [-2.6 -0.2 -0.8] %  K [1187. 2733. 1109.]  end clock roll
+  second 120/60  accepts at store 210 min -> 10:44Z, 4.3 h after arrival; u [0.7925 0.3394 0.839 ]  vs ref [-0.8  0.3  0. ] %  K [1165. 2721. 1101.]  end clock second
+
+== top raw ch2, all 3 (and window mean raw) entry 07:33Z (68 min after arrival)
+  today          no acceptance within the data/limits
+  roll90         accepts at store 200 min -> 10:48Z, 4.4 h after arrival; u [0.7795 0.3378 0.8329]  vs ref [-2.4 -0.2 -0.7] %  K [1185. 2734. 1109.]  end clock roll
+  second 120/60  accepts at store 180 min -> 10:28Z, 4.1 h after arrival; u [0.7918 0.3384 0.8396]  vs ref [-0.9 -0.   0.1] %  K [1166. 2729. 1100.]  end clock second
+
+== middle+bottom only entry 07:07Z (42 min after arrival)
+  today          no acceptance within the data/limits
+  roll90         accepts at store 230 min -> 10:52Z, 4.5 h after arrival; u [0.78   0.3376 0.8332]  vs ref [-2.4 -0.2 -0.7] %  K [1184. 2736. 1108.]  end clock roll
+  second 120/60  accepts at store 210 min -> 10:32Z, 4.1 h after arrival; u [0.7933 0.3385 0.8414]  vs ref [-0.7  0.   0.3] %  K [1164. 2728. 1098.]  end clock second
+
+== real (today, 1.5 C band) entry 08:23Z (118 min after arrival)
+  today          no acceptance within the data/limits
+  roll90         accepts at store 150 min -> 10:48Z, 4.4 h after arrival; u [0.7795 0.3378 0.8329]  vs ref [-2.4 -0.2 -0.7] %  K [1185. 2734. 1109.]  end clock roll
+  second 120/60  accepts at store 130 min -> 10:28Z, 4.1 h after arrival; u [0.7988 0.3384 0.839 ]  vs ref [-0. -0. -0.] %  K [1156. 2729. 1101.]  end clock second

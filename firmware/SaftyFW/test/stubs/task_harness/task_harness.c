@@ -11,6 +11,7 @@
 static TaskFunction_t      s_task_fn;
 static jmp_buf             s_jmp;
 static TickType_t          s_tick;
+static void (*s_after_tick_read)(void);
 static uint32_t            s_pending;
 static th_wait_hook_t      s_wait_hook;
 static th_delay_hook_t     s_delay_hook;
@@ -30,6 +31,7 @@ void th_reset(void)
     s_task_fn = NULL;
     s_running = false;
     s_tick = 0;
+    s_after_tick_read = NULL;
     s_pending = 0;
     s_wait_hook = NULL;
     s_delay_hook = NULL;
@@ -119,7 +121,19 @@ void vTaskCoreAffinitySet(TaskHandle_t task, UBaseType_t mask)
     (void)mask;
 }
 
-TickType_t xTaskGetTickCount(void) { return s_tick; }
+// Forced interleaving: the hook runs once, right after the clock value was taken and before it is returned
+// ("the reader was switched out here"). The caller still gets the value from BEFORE the hook ran.
+void th_set_after_tick_read(void (*fn)(void)) { s_after_tick_read = fn; }
+TickType_t xTaskGetTickCount(void)
+{
+    const TickType_t t = s_tick;
+    if (s_after_tick_read) {
+        void (*const fn)(void) = s_after_tick_read;
+        s_after_tick_read = NULL;
+        fn();
+    }
+    return t;
+}
 
 void vTaskDelayUntil(TickType_t *previous_wake_time, TickType_t time_increment)
 {

@@ -18,13 +18,13 @@ const EVIL = '<img src=x onerror=1>';
 /* every querySelector on a fake element answers "absent" (null): these tests only call pure render helpers */
 const detailsEl = makeEl('details', {});
 const anySel = new Proxy({}, { get: (t, k) => (k === 'details' ? detailsEl : null), getOwnPropertyDescriptor: () => ({ value: null, enumerable: true, configurable: true, writable: true }) });
-const kcUnit = { toDisplay: (x) => x, label: () => 'C', fmt: (x) => String(x), fromDisplay: (x) => x };
+const kcUnit = require('./_kcunit_loader.js').loadKcUnit();
 
 async function profilesPage() {
   const { sandbox, els } = runPageScript(rd('profiles_page.html'), {
     selectors: anySel,
     extra: {
-      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcConfirm: () => Promise.resolve(true),
+      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcDur: require('./_kcdur_loader.js').loadKcDur({}).kcDur, kcDurMin: require('./_kcdur_loader.js').loadKcDur({}).kcDurMin, kcConfirm: () => Promise.resolve(true),
       kcIsAuthCancelled: () => false, fetch: () => Promise.resolve(jsonResp({})),
     },
   });
@@ -37,7 +37,7 @@ async function zonesPage() {
   const { els, sandbox } = runPageScript(rd('zones_page.html'), {
     selectors: anySel,
     extra: {
-      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcConfirm: () => Promise.resolve(true),
+      setInterval: () => 0, kcEscapeHtml: esc, escapeHtml: esc, kcUnit, kcDur: require('./_kcdur_loader.js').loadKcDur({}).kcDur, kcDurMin: require('./_kcdur_loader.js').loadKcDur({}).kcDurMin, kcConfirm: () => Promise.resolve(true),
       kcIsAuthCancelled: () => false, fetch: () => Promise.resolve(jsonResp({})),
     },
   });
@@ -66,21 +66,7 @@ async function zonesPage() {
   /* segment table dwell */
   const tbl = p.segmentTableHtml([{ ramp_c_per_hr: 100, target_c: 500, dwell_min: EVIL }]);
   ok(tbl.indexOf('<img') < 0, 'W2: segmentTableHtml escapes dwell_min');
-  ok(/<td>7<\/td><\/tr>/.test(p.segmentTableHtml([{ ramp_c_per_hr: 100, target_c: 500, dwell_min: 7 }])), 'W2: good dwell still shown');
-
-  /* zones autotune status line */
-  const z = await zonesPage();
-  const s = {
-    state: 'done', method: 'relay', relay_valid: true, zone: EVIL, elapsed_s: EVIL, sample_count: EVIL,
-    relay_cycles_used: EVIL, rule: EVIL, relay_ku: 1, relay_tu_s: 60, relay_amplitude_c: 1,
-    proposed_kp: 1, proposed_ki: 1, proposed_kd: 1, actual_valid: false, model_valid: false,
-  };
-  z.sandbox.fetch = () => Promise.resolve(jsonResp(s));
-  z.sandbox.pollAutotune();
-  await flush(10);
-  const at = z.els.atStatus.innerHTML;
-  ok(at.indexOf('Measured Ku') >= 0, 'W1: the relay-done autotune line rendered (harness reaches the code)');
-  ok(at.indexOf('<img') < 0, 'W1: zone/elapsed_s/sample_count/relay_cycles_used/rule cannot inject an element');
+  ok(/<td>7 min<\/td><\/tr>/.test(p.segmentTableHtml([{ ramp_c_per_hr: 100, target_c: 500, dwell_min: 7 }])), 'W2: good dwell still shown');
 
   console.log(failed ? failed + ' FAILED' : 'all passed');
   process.exit(failed ? 1 : 0);

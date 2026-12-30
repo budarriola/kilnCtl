@@ -1,0 +1,20 @@
+-| bare, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 620 | 1289 | 1305 | 1288 | 1289 | 1305 | 0 | 139 | 640 |
++| bare, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 680 | 1292 | 1308 | 1291 | 1292 | 1308 | 0 | 139 | 700 |
+-| tube, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 678 | 1292 | 1307 | 1290 | 1292 | 1307 | 0 | 130 | 698 |
++| tube, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 738 | 1295 | 1310 | 1293 | 1295 | 1310 | 0 | 130 | 758 |
+-| tube, tau 60 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 670 | 1292 | 1308 | 1290 | 1292 | 1308 | 0 | 134 | 690 |
++| tube, tau 60 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 730 | 1295 | 1311 | 1293 | 1295 | 1311 | 0 | 134 | 750 |
+-| tube, tau(T) | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 669 | 1292 | 1308 | 1290 | 1292 | 1308 | 0 | 135 | 689 |
++| tube, tau(T) | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 729 | 1295 | 1311 | 1293 | 1295 | 1311 | 0 | 135 | 749 |
+-| fixed60 plant, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 841 | 1302 | 1320 | 1295 | 1302 | 1320 | 0 | 260 | 861 |
++| fixed60 plant, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 901 | 1305 | 1323 | 1299 | 1305 | 1323 | 0 | 260 | 921 |
+-| bare, tau 0 | 1250 C | 1.0 | off | ESP G3 runaway z0 | 240 | 1272 | 1288 | 1271 | 1273 | 0 |
++| bare, tau 0 | 1250 C | 1.0 | off | ESP G3 runaway z0 | 295 | 1275 | 1291 | 1274 | 1275 | 0 |
+-| tube, tau 0 | 1.0 | 304 / 300 / 300 | 0 | 0 | 461 / 114 (G3 runaway, margin) | 244 / 642 (G3 runaway, margin) | 678 / 1292 (G3 runaway, rate) | 157 / 1302 (G5 max temp) |
++| tube, tau 0 | 1.0 | 304 / 300 / 300 | 0 | 0 | 461 / 114 (G3 runaway, margin) | 244 / 642 (G3 runaway, margin) | 738 / 1295 (G3 runaway, rate) | 157 / 1302 (G5 max temp) |
+-| tube, tau 60 | 1.0 | 300 / 300 / 300 | 0 | 0 | 396 / 104 (G3 runaway, margin) | 202 / 637 (G3 runaway, margin) | 670 / 1292 (G3 runaway, rate) | 141 / 1301 (G5 max temp) |
++| tube, tau 60 | 1.0 | 300 / 300 / 300 | 0 | 0 | 396 / 104 (G3 runaway, margin) | 202 / 637 (G3 runaway, margin) | 730 / 1295 (G3 runaway, rate) | 141 / 1301 (G5 max temp) |
+-| tube, tau(T) | 1.0 | 300 / 300 / 300 | 0 | 0 | 352 / 97 (G3 runaway, margin) | 207 / 637 (G3 runaway, margin) | 669 / 1292 (G3 runaway, rate) | 141 / 1301 (G5 max temp) |
++| tube, tau(T) | 1.0 | 300 / 300 / 300 | 0 | 0 | 352 / 97 (G3 runaway, margin) | 207 / 637 (G3 runaway, margin) | 729 / 1295 (G3 runaway, rate) | 141 / 1301 (G5 max temp) |
+-## g12study: CT shadow detector, false fires over every firing of this run (266 firings, 9022364 zone-seconds of usable on-time)
++## g12study: CT shadow detector, false fires over every firing of this run (266 firings, 9023020 zone-seconds of usable on-time)

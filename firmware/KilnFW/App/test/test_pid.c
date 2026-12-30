@@ -4,6 +4,14 @@
 #include <math.h>
 #include <stdio.h>
 
+/* E3z-F3: run n one-second ticks with the measurement rising m_rate C/min from m0 and the setpoint rising sp_rate C/min from sp0 (the caller advances its own start values). */
+static void f3_ticks(pid_state_t *s, const pid_cfg_t *cfg, float sp0, float sp_rate, float m0, float m_rate, int n, bool hold, float floor_rate)
+{
+    for (int k = 0; k < n; k++) {
+        pid_update_terms_ex(s, cfg, sp0 + sp_rate * (float)k / 60.0f, m0 + m_rate * (float)k / 60.0f, 1.0f, 0.3f, 0.5f, NULL, hold, floor_rate);
+    }
+}
+
 void run_test_pid(void)
 {
     TEST_SECTION("pid");
@@ -78,6 +86,56 @@ void run_test_pid(void)
         TEST_CHECK_NEAR(s.d_filtered, 0.0f, 1e-6, "CL-04: D filter cleared with it (paired state)");
         float u = pid_update(&s, &cfg, 600.0f, 610.0f, 1.0f, 0.0f, 0.0f); /* re-enter, 10C hot */
         TEST_CHECK(u <= 0.0f + 1e-6f, "CL-04: re-entry does not overdrive from a stale integral");
+    }
+
+    /* INTBAND: keep_integral (a zone without a heating model). More than pid_range_c below the setpoint the output is full as before, the integral is not
+     * cleared; within PID_KEEP_FOLLOW_BAND_C of the edge it follows the full output, farther below it stands still; above the setpoint it is cleared (CL-04). */
+    {
+        pid_cfg_t cfg = {.kp = 0.02f, .ki = 0.02f / 900.0f, .kd = 0.0f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 25.0f, .keep_integral = true};
+        pid_state_t s;
+        pid_reset(&s);
+        for (int i = 0; i < 1000; i++) (void)pid_update(&s, &cfg, 1000.0f, 990.0f, 1.0f, 0.0f, 0.0f);
+        const float built = s.integral;
+        TEST_CHECK_NEAR(pid_update(&s, &cfg, 1000.0f, 900.0f, 1.0f, 0.0f, 0.0f), 1.0f, 1e-6, "INTBAND: 100 C below is full on");
+        for (int i = 0; i < 20000; i++) (void)pid_update(&s, &cfg, 1000.0f, 900.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK(s.integral == built, "INTBAND: far below the range the integral stands still (kept, no wind-up on a long climb)");
+        TEST_CHECK_NEAR(pid_update(&s, &cfg, 1000.0f, 970.0f, 1.0f, 0.0f, 0.0f), 1.0f, 1e-6, "INTBAND: 30 C below is full on");
+        TEST_CHECK(s.integral > built, "INTBAND: at the range edge the integral follows the full output");
+        for (int i = 0; i < 20000; i++) (void)pid_update(&s, &cfg, 1000.0f, 970.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(cfg.ki * s.integral, 0.5f, 1e-3, "INTBAND: and stops where P + I is full output at the edge (1 - 0.02 x 25), never more");
+        (void)pid_update(&s, &cfg, 1000.0f, 1030.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(s.integral, 0.0f, 1e-6, "INTBAND: 30 C above the setpoint clears it (CL-04, a cooling segment)");
+        /* A low hold (candling, 120 C) after a fast climb: neither the integral wound up in range nor the follow may carry climb power into the hold. */
+        for (int i = 0; i < 20000; i++) (void)pid_update(&s, &cfg, 140.0f, 120.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK(cfg.ki * s.integral > 0.3f, "INTBAND: the climb wound the integral up in range");
+        (void)pid_update(&s, &cfg, 150.0f, 120.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(cfg.ki * s.integral, 0.0225f, 1e-3, "INTBAND: at 120 C the kept integral is at most (120/800)^2 of full output");
+        pid_reset(&s);
+        for (int i = 0; i < 20000; i++) (void)pid_update(&s, &cfg, 150.0f, 120.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(cfg.ki * s.integral, 0.01125f, 1e-4, "INTBAND: and the follow at 120 C stops at (120/800)^2 of its edge value");
+        /* The limit is a continuous function of the reading (a pause cools the zone, a borrowed reading moves it): cooling from 800 to 600 C, the kept integral falls by at most
+         * 0.5 C worth of the (T / 800)^2 curve per step and never rises. */
+        pid_reset(&s);
+        for (int i = 0; i < 20000; i++) (void)pid_update(&s, &cfg, 810.0f, 800.0f, 1.0f, 0.0f, 0.0f); /* wound up in range */
+        (void)pid_update(&s, &cfg, 880.0f, 800.0f, 1.0f, 0.0f, 0.0f);
+        float prev = cfg.ki * s.integral;
+        bool smooth = prev > 0.7f; /* in range the loop holds P + I at most full output */
+        for (float T = 799.5f; T >= 600.0f; T -= 0.5f) {
+            (void)pid_update(&s, &cfg, T + 80.0f, T, 1.0f, 0.0f, 0.0f);
+            const float cur = cfg.ki * s.integral;
+            if (!(cur <= prev + 1e-6f && prev - cur < 0.0030f)) smooth = false;
+            prev = cur;
+        }
+        TEST_CHECK(smooth, "INTBAND: cooling from 800 to 600 C the kept integral is limited to (T / 800)^2 in steps under 0.003 of full output, never up");
+        TEST_CHECK_NEAR(prev, 0.5625f, 2e-3, "INTBAND: and ends at (600/800)^2 of full output");
+        cfg.kp = 0.05f; /* P alone is over full output at the edge */
+        pid_reset(&s);
+        for (int i = 0; i < 1000; i++) (void)pid_update(&s, &cfg, 1000.0f, 970.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(s.integral, 0.0f, 1e-6, "INTBAND: P at full output at the edge: nothing to follow, never negative");
+        cfg.kp = 0.02f, cfg.keep_integral = false;
+        for (int i = 0; i < 100; i++) (void)pid_update(&s, &cfg, 1000.0f, 990.0f, 1.0f, 0.0f, 0.0f);
+        (void)pid_update(&s, &cfg, 1000.0f, 970.0f, 1.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(s.integral, 0.0f, 1e-6, "INTBAND: keep_integral false (a model zone, an autotune run) clears on both sides as before");
     }
 
     /* Conditional-integration anti-windup: saturating error should not let
@@ -543,7 +601,7 @@ void run_test_pid(void)
          * floor-clamp code path in pid_update_terms(). */
         s.integral = -2000000.0f;
         pid_update_terms(&s, &cfg, setpoint, setpoint + 1.0f, 1.0f, ff_hold, ff_hold, NULL);
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(cfg.ki * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard: a tiny ki with a moderate ff_hold must not push raw state->integral past the guard's bound");
     }
     {
@@ -562,7 +620,7 @@ void run_test_pid(void)
         pid_update_terms(&s, &cfg, setpoint, setpoint, 1.0f, 0.0f, 0.0f, NULL);
         s.integral = 2000000.0f;
         pid_update_terms(&s, &cfg, setpoint, setpoint - 1.0f, 1.0f, 0.0f, 0.0f, NULL);
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(cfg.ki * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard (positive side): a tiny ki must not push raw state->integral past the guard's bound on the i_term>1.0f branch either");
     }
 
@@ -714,7 +772,7 @@ void run_test_pid(void)
         pid_state_t s;
         pid_reset(&s);
         pid_seed_bumpless(&s, &cfg, setpoint, measurement, /*u_desired=*/0.0f, ff_u, ff_hold);
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(cfg.ki * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard (seed path, negative side): pid_seed_bumpless() must not seed a raw integral past the guard's bound");
     }
     {
@@ -728,7 +786,7 @@ void run_test_pid(void)
         pid_state_t s;
         pid_reset(&s);
         pid_seed_bumpless(&s, &cfg, setpoint, measurement, /*u_desired=*/2.0f, /*ff_u=*/0.0f, /*ff_hold=*/0.0f);
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(cfg.ki * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard (seed path, positive side): pid_seed_bumpless() must not seed a raw integral past the guard's bound on the positive side either");
     }
 
@@ -742,7 +800,7 @@ void run_test_pid(void)
         pid_reset(&s);
         s.integral = 90000.0f; /* already near the bound, but legally so */
         pid_rescale_integral_for_new_ki(&s, /*old_ki=*/1e-3f, /*new_ki=*/1e-6f); /* 1000x rescale */
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(1e-6f * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard (rescale path, positive side): pid_rescale_integral_for_new_ki() must clamp a compounding rescale to the guard's bound");
     }
     {
@@ -750,8 +808,62 @@ void run_test_pid(void)
         pid_reset(&s);
         s.integral = -90000.0f;
         pid_rescale_integral_for_new_ki(&s, /*old_ki=*/1e-3f, /*new_ki=*/1e-6f);
-        TEST_CHECK(fabsf(s.integral) < 100000.0f + 1.0f,
+        TEST_CHECK(fabsf(1e-6f * s.integral) <= 1.0f + 1e-4f,
                    "ki-blowup guard (rescale path, negative side): pid_rescale_integral_for_new_ki() must clamp a compounding rescale to the guard's bound on the negative side too");
+    }
+    /* TCGAP (2026-12-27): the bound is on ki*integral (the output range), not on the raw integral: a slow zone
+     * (ki 1.07e-6) re-seeded at u_desired 0.354 keeps its I term; a raw 1e5 cap cut it to 0.107. */
+    {
+        pid_cfg_t cfg = {.kp = 0.0f, .ki = 1.07e-6f, .kd = 0.0f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 1000.0f};
+        pid_state_t s;
+        pid_reset(&s);
+        pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/0.354f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(cfg.ki * s.integral, 0.354f, 1e-4f, "slow zone: the seed keeps ki*integral = 0.354 (a raw 1e5 clip gave 0.107)");
+        pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/3.0f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(cfg.ki * s.integral, 1.0f, 1e-4f, "a seed above the output range is limited to ki*integral = 1");
+        pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/-3.0f, 0.0f, 0.0f);
+        TEST_CHECK(cfg.ki * s.integral >= -1.0f - 1e-4f && cfg.ki * s.integral <= 1e-6f, "a negative seed is limited too, and never positive");
+        pid_cfg_t zero = cfg; zero.ki = 0.0f;
+        pid_seed_bumpless(&s, &zero, 60.0f, 60.0f, 0.5f, 0.0f, 0.0f);
+        TEST_CHECK(s.integral == 0.0f, "ki = 0: the seed leaves the integral at 0");
+        pid_cfg_t tiny = cfg; tiny.ki = 1e-20f;
+        pid_seed_bumpless(&s, &tiny, 60.0f, 60.0f, 0.5f, 0.0f, 0.0f);
+        TEST_CHECK(isfinite(s.integral) && fabsf(s.integral) <= 1.0e12f + 1.0f, "a practically zero ki: finite, held by the float-range backstop");
+        pid_reset(&s);
+        s.integral = 330000.0f; /* ki 1.07e-6: I = 0.353 */
+        pid_rescale_integral_for_new_ki(&s, 1.07e-6f, 2.14e-6f);
+        TEST_CHECK_NEAR(s.integral, 165000.0f, 1.0f, "rescale keeps ki*integral: ki doubles, integral halves");
+        pid_rescale_integral_for_new_ki(&s, 2.14e-6f, 1.07e-7f);
+        TEST_CHECK_NEAR(1.07e-7f * s.integral, 0.353f, 1e-3f, "rescale to a ten times smaller ki: the raw integral grows past 1e6 and I is kept");
+        float before = s.integral;
+        pid_rescale_integral_for_new_ki(&s, 1.07e-7f, 0.0f);
+        TEST_CHECK(s.integral == before, "rescale onto ki = 0: unchanged");
+        pid_rescale_integral_for_new_ki(&s, 0.0f, 1e-6f);
+        TEST_CHECK(s.integral == before, "rescale from ki = 0: unchanged");
+    }
+    /* TCGAP-BF H2: the NEGATIVE side keeps the old raw 1e5 limit (it is also the -hold floor, and a resume seeds at duty 0: a floor of -hold/ki took a slow zone hours to integrate away; measured: a 60 s
+     * pause at 1000 C ended a firing 6 cones short). The positive side keeps the duty-space bound (1/ki, above 1e5 for ki under 1e-5). */
+    {
+        pid_cfg_t cfg = {.kp = 0.0f, .ki = 1.0e-6f, .kd = 0.0f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 1000.0f};
+        pid_state_t s;
+        pid_reset(&s);
+        pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/0.0f, /*ff_u=*/0.8f, /*ff_hold=*/0.5f); /* needed -0.8 / 1e-6, floored at -0.5 / 1e-6 = -500000 */
+        TEST_CHECK_NEAR(s.integral, -100000.0f, 1.0f, "negative seed: the -hold floor is cut at the raw 1e5, not at the duty-space -hold / ki");
+        pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/0.9f, 0.0f, 0.0f);
+        TEST_CHECK_NEAR(s.integral, 900000.0f, 1.0f, "positive seed: 0.9 / ki = 900000 is kept (above 1e5)");
+        pid_reset(&s);
+        s.integral = -90000.0f;
+        pid_rescale_integral_for_new_ki(&s, 1.0e-3f, 1.0e-6f);
+        TEST_CHECK_NEAR(s.integral, -100000.0f, 1.0f, "negative rescale: limited to the raw 1e5");
+        pid_reset(&s);
+        s.integral = 900.0f;
+        pid_rescale_integral_for_new_ki(&s, 1.0e-3f, 1.0e-6f);
+        TEST_CHECK_NEAR(s.integral, 900000.0f, 1.0f, "positive rescale: 900000 is kept (ki x integral 0.9)");
+        pid_reset(&s);
+        pid_update_terms(&s, &cfg, 60.0f, 60.0f, 1.0f, 0.5f, 0.5f, NULL); /* initialises the state */
+        s.integral = -2000000.0f;
+        pid_update_terms(&s, &cfg, 60.0f, 61.0f, 1.0f, 0.5f, 0.5f, NULL); /* the update's floor path, ff_hold 0.5 */
+        TEST_CHECK(s.integral >= -100000.0f - 1.0f && s.integral <= -100000.0f + 2.0f, "update: the integral floor never goes below the raw 1e5");
     }
     /* AUDIT_CONTROL_EXECUTOR MED-3: a NEGATIVE feedforward hold (coupling
      * correction larger than the zone's own hold) must never become a
@@ -774,5 +886,106 @@ void run_test_pid(void)
         pid_reset(&s);
         pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/0.0f, /*ff_u=*/0.0f, /*ff_hold=*/-0.28f);
         TEST_CHECK(s.integral <= 1e-6f, "MED-3: pid_seed_bumpless with negative hold seeds no positive integral floor");
+    }
+    /* E3z-F3: pid_update_terms_ex(hold_schedule): the freeze is driven by the estimator itself (no injected close_rate_f): measurement and setpoint ramps are fed tick by tick. Floor 0.5 C/min: enter at 0.75, exit at 0.625 C/min. */
+    {
+        pid_cfg_t cfg = {.kp = 0.01f, .ki = 0.00001f, .kd = 0.0f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 1000.0f};
+        pid_state_t s;
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, 100.0f, 0.0f, 80.0f, 0.0f, 1, true, 0.5f); /* initialise */
+        /* closing +1.0 C/min (2x the floor, above ENTER): frozen once the 60 s filter has warmed (error stays 17..20 C) */
+        float sp = 105.0f, m = 80.0f;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 1.0f, 200, true, 0.5f); m += 200.0f / 60.0f;
+        float i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 1.0f, 100, true, 0.5f); m += 100.0f / 60.0f;
+        TEST_CHECK(s.freeze_latched, "F3: closing +1.0 C/min (2x floor) held: latched");
+        TEST_CHECK_NEAR(s.integral, i0, 1e-6f, "F3: closing +1.0 C/min (2x floor) held: integral frozen, not cleared");
+        TEST_CHECK(s.integral > 1.0f, "F3: frozen integral is kept, not cleared");
+        /* hysteresis band: closing drops to +0.7 C/min (between exit 0.625 and enter 0.75): stays frozen */
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.7f, 250, true, 0.5f); m += 250.0f * 0.7f / 60.0f;
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.7f, 50, true, 0.5f); m += 50.0f * 0.7f / 60.0f;
+        TEST_CHECK_NEAR(s.integral, i0, 1e-6f, "F3: hysteresis: latched, closing 0.7 C/min (between exit 0.625 and enter 0.75): stays frozen");
+        /* closing drops to +0.56 C/min (1.12x floor: between exit 1.0x and exit 1.25x): released and integrating */
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.56f, 300, true, 0.5f); m += 300.0f * 0.56f / 60.0f;
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.56f, 50, true, 0.5f); m += 50.0f * 0.56f / 60.0f;
+        TEST_CHECK(!s.freeze_latched && s.integral > i0 + 0.1f, "F3: hysteresis: closing 0.56 C/min (1.12x floor, below exit 1.25x): released, integrating");
+        /* closing drops to +0.3 C/min (0.6x floor): released and integrating */
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.3f, 300, true, 0.5f); m += 300.0f * 0.3f / 60.0f;
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.3f, 100, true, 0.5f); m += 100.0f * 0.3f / 60.0f;
+        TEST_CHECK(!s.freeze_latched, "F3: closing +0.3 C/min (0.6x floor): released");
+        TEST_CHECK(s.integral > i0 + 1.0f, "F3: closing +0.3 C/min (0.6x floor): integrating");
+        /* back at 0.7 C/min: released, so it stays released (needs 0.75 to re-enter) */
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.7f, 300, true, 0.5f); m += 300.0f * 0.7f / 60.0f;
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.7f, 50, true, 0.5f); m += 50.0f * 0.7f / 60.0f;
+        TEST_CHECK(s.integral > i0 + 0.1f, "F3: hysteresis: released, closing 0.7 C/min (below enter 0.75): stays released, integrating");
+        /* gap opening (measurement falling 0.5 C/min): integrating */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 0.0f, 1, true, 0.5f);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, -0.5f, 300, true, 0.5f);
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f - 300.0f * 0.5f / 60.0f, -0.5f, 100, true, 0.5f);
+        TEST_CHECK(!s.freeze_latched && s.integral > i0 + 1.0f, "F3: gap opening: integrating");
+        /* flat measurement (stalled): integrating */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 0.0f, 400, true, 0.5f);
+        TEST_CHECK(!s.freeze_latched && s.integral > 100.0f, "F3: stalled gap: integrating (a model shortfall needs the integral)");
+        /* moving setpoint, constant lag: both rise 1 C/min, gap constant, closing 0: integrating */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, 100.0f, 1.0f, 80.0f, 1.0f, 1, true, 0.5f);
+        f3_ticks(&s, &cfg, 100.0f, 1.0f, 80.0f, 1.0f, 300, true, 0.5f);
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, 100.0f + 300.0f / 60.0f, 1.0f, 80.0f + 300.0f / 60.0f, 1.0f, 100, true, 0.5f);
+        TEST_CHECK(!s.freeze_latched && s.integral > i0 + 1.0f, "F3: setpoint rising 1 C/min, measurement rising 1 C/min (constant lag): integrating, not 'closing'");
+        /* moving setpoint, measurement faster: setpoint +1, measurement +2 = closing 1 C/min: frozen */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, 100.0f, 1.0f, 70.0f, 2.0f, 1, true, 0.5f);
+        f3_ticks(&s, &cfg, 100.0f, 1.0f, 70.0f, 2.0f, 200, true, 0.5f);
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, 100.0f + 200.0f / 60.0f, 1.0f, 70.0f + 400.0f / 60.0f, 2.0f, 100, true, 0.5f);
+        TEST_CHECK_NEAR(s.integral, i0, 1e-6f, "F3: setpoint +1 C/min, measurement +2 C/min (closing 1 C/min): frozen");
+        /* the floor is the caller's guard rate: closing 0.7 C/min is 1.4x a 0.5 floor (below enter) yet frozen-eligible... a 0.4 floor needs 0.6 to enter */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 0.7f, 1, true, 0.4f);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 0.7f, 300, true, 0.4f);
+        TEST_CHECK(s.freeze_latched, "F3: the floor follows the passed guard rate: 0.7 C/min is 1.75x a 0.4 floor: latched");
+        /* not held: integrates whatever the closing rate, and drops the latch */
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f + 300.0f * 0.7f / 60.0f, 0.7f, 50, false, 0.4f);
+        TEST_CHECK(!s.freeze_latched && s.integral > i0 + 0.1f, "F3: closing but schedule not held: integrates (freeze needs hold_schedule), latch dropped");
+        /* negative error (above target) while held: integrates */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, 100.0f, 0.0f, 105.0f, 1.0f, 300, true, 0.5f);
+        TEST_CHECK(s.integral < -10.0f && !s.freeze_latched, "F3: held + negative error: integrates normally");
+        /* LOW: derivative reseed / bumpless seed zero the estimator and the latch with d_filtered */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 1.0f, 300, true, 0.5f);
+        TEST_CHECK(s.freeze_latched && s.close_rate_f > 0.0f, "F3: reseed setup: latched with a warm estimator");
+        pid_reseed_derivative(&s, 90.0f);
+        TEST_CHECK(s.close_rate_f == 0.0f && !s.freeze_latched && s.d_filtered == 0.0f, "F3: pid_reseed_derivative zeroes close_rate_f and the latch with d_filtered");
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 1.0f, 300, true, 0.5f);
+        pid_seed_bumpless(&s, &cfg, sp, 90.0f, 0.3f, 0.3f, 0.3f);
+        TEST_CHECK(s.close_rate_f == 0.0f && !s.freeze_latched, "F3: pid_seed_bumpless zeroes close_rate_f and the latch");
+        /* NaN measurement / setpoint never freezes and never poisons the filter */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 1.0f, 300, true, 0.5f);
+        pid_update_terms_ex(&s, &cfg, sp, NAN, 1.0f, 0.3f, 0.5f, NULL, true, 0.5f);
+        TEST_CHECK(isfinite(s.close_rate_f), "F3: a NaN measurement leaves close_rate_f finite");
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 1.0f, 300, true, 0.5f);
+        pid_update_terms_ex(&s, &cfg, NAN, 80.0f, 1.0f, 0.3f, 0.5f, NULL, true, 0.5f);
+        TEST_CHECK(isfinite(s.close_rate_f), "F3: a NaN setpoint leaves close_rate_f finite");
+    }
+    {   /* a duty limit below 1.0 is not involved: the freeze depends on the schedule state, not the output saturation; saturated-high still freezes via the existing rule */
+        pid_cfg_t cfg = {.kp = 0.5f, .ki = 0.01f, .kd = 0.0f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 1000.0f};
+        pid_state_t s;
+        pid_reset(&s);
+        pid_update_terms_ex(&s, &cfg, 100.0f, 100.0f, 1.0f, 0.3f, 0.3f, NULL, false, 0.1f);
+        s.integral = 2.0f;
+        for (int k = 0; k < 4; k++) pid_update_terms_ex(&s, &cfg, 100.0f, 50.0f, 1.0f, 0.3f, 0.3f, NULL, false, 0.1f); /* p = 25: saturated high, positive error */
+        TEST_CHECK_NEAR(s.integral, 2.0f, 1e-6f, "F3: output saturated high + positive error still freezes the integral (existing anti-windup, unchanged)");
     }
 }

@@ -7,8 +7,10 @@
  * page's overall design history. */
 #include "persist_scratch.h" /* RAM-02: status structs from PSRAM, internal fallback */
 #include "ui_page_home_internal.h"
+#include "autotune_engine.h" /* autotune_engine_allzones_active(): the Stop dialog names an all-zones autotune run */
 #include "ui_lcd_lock.h"
 #include "readiness_gate.h" /* READINESS_GATE_MSG_CAP */
+#include "readiness_http.h" /* readiness_off_zones_text(): one wording for a heater zone that is switched off */
 #include "ui_page_edit_firing.h" /* owner request 2026-09-28 -- Edit-firing button */
 #include "ui_page_live_decide.h" /* "Keep?" -- end-of-run Discard/Save as/Overwrite */
 #include "profiles_live_http.h" /* profiles_live_decide_status() */
@@ -78,7 +80,7 @@ bool ui_home_profile_name_for_id(uint8_t id, char *out, size_t out_cap)
 static bool ui_home_resolve_start_profile_id(uint8_t *out_id)
 {
     /* Runs on the LVGL task (button press callback) -- heap-allocate rather
-     * than add a 1512-byte profile_exec_status_t stack local (see
+     * than add a 1752-byte profile_exec_status_t stack local (see
      * ui_page_home_refresh.c's own comment on this task's measured stack
      * ceiling for why it is treated as tight, not generous). Needs the full
      * struct's .state and .profile_id, so the narrow
@@ -203,10 +205,118 @@ static void ui_home_confirm_start_yes_cb(void *user_data)
     ui_home_do_start();
 }
 
+/* A one-button notice (the "Cannot Start" pattern): said instead of silence when a tap did nothing. */
+static void ui_home_notice(const char *title, const char *body)
+{
+    ui_confirm_params_t p = {
+        .title = title,
+        .body = body,
+        .confirm_label = "OK",
+        .confirm_color = UI_THEME_COLOR_CARD,
+        .on_confirm = NULL,
+        .user_data = NULL,
+    };
+    ui_confirm_show(&p);
+}
+
 static void ui_home_confirm_stop_yes_cb(void *user_data)
 {
-    (void)user_data;
-    ui_home_do_stop();
+    /* user_data is what the dialog named (non-NULL: autotune). The decision is ui_page_home_stop_action() (host-tested): the confirmed Stop is sent
+     * unless a re-read shows a DIFFERENT run is active or none is. Sent means profile_executor_halt(), for the autotune too, in every phase: in the
+     * executor phases it cuts the relays and asks the engine to end; in the relay phase (executor IDLE) it asks the engine to end as an operator Stop
+     * (the engine task ends the run through its exit funnel, relays off, within a tick). No second engine abort is made on top of it.
+     * Lock order: each call takes its own lock alone (executor, then engine inside halt) -- the LVGL task holds neither across them. */
+    uint8_t id = 0;
+    const bool active = profile_executor_get_active_id(&id);
+    switch (ui_page_home_stop_action(user_data != NULL, autotune_engine_allzones_active(), active, id == PROFILE_EXEC_AT_PROFILE_ID, profile_executor_state_is_faulted())) {
+    case UI_HOME_STOP_HALT: ui_home_do_stop(); break;
+    case UI_HOME_STOP_ENGINE_ONLY: autotune_engine_abort_operator("stopped by the operator"); break; /* the executor's trip reason stays */
+    case UI_HOME_STOP_RUN_CHANGED: ui_home_notice("Run Changed", "The run changed. Nothing was stopped."); break;
+    default: ui_home_notice("Run Ended", "The run has ended. Nothing was stopped."); break;
+    }
+}
+
+/* ATLOWLVL-START: the lowest stored fit temperature among the profile's heating zones that have a stored model, when the profile's peak is far above it (ui_page_home_lowlevel_gap). Same zones as the web
+ * advice: a relay-driven heater zone in PID / PID_FUZZY with a complete model and no stored loss curve; an unknown fit temperature is not judged, nor a firing with one heating zone. Never a refusal. */
+static bool ui_home_lowlevel_advice(const profile_t *prof, float *fit_c, float *peak_c)
+{
+    float peak = -1.0e9f, lowest = 1.0e9f;
+    unsigned heaters = 0;
+    for (uint8_t si = 0; si < prof->segment_count && si < PROFILE_MAX_SEGMENTS; si++) {
+        if (prof->segments[si].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && prof->segments[si].target_c > peak) {
+            peak = prof->segments[si].target_c;
+        }
+    }
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (!(prof->zone_mask & (1u << zi))) {
+            continue;
+        }
+        zone_type_t type;
+        uint8_t relay_mask = 0;
+        zone_control_mode_t mode;
+        float k = 0, tau = 0, dead = 0, fit = 0, amb = 0;
+        if (!zones_config_get_zone_type(zi, &type) || type != ZONE_TYPE_HEATER || !zones_config_get_relay_mask(zi, &relay_mask) || relay_mask == 0) {
+            continue;
+        }
+        heaters++;
+        uint8_t loss_src = ZONE_LOSS_SOURCE_NONE;
+        float la, lb, lta, lhi, lamb;
+        if (zones_config_get_loss_model(zi, &loss_src, &la, &lb, &lta, &lhi, &lamb) && loss_src != ZONE_LOSS_SOURCE_NONE) {
+            continue; /* the settings follow the temperature */
+        }
+        if (!zones_config_get_control_mode(zi, &mode) || (mode != ZONE_CONTROL_MODE_PID && mode != ZONE_CONTROL_MODE_PID_FUZZY) ||
+            !zones_config_get_model(zi, &k, &tau, &dead) || !(k > 0 && tau > 0 && dead > 0) || !zones_config_get_model_fit_context(zi, &fit, &amb)) {
+            continue;
+        }
+        if (ui_page_home_lowlevel_gap(fit, peak) && fit < lowest) {
+            lowest = fit;
+        }
+    }
+    if (heaters < 2 || lowest > 1.0e8f) {
+        return false;
+    }
+    *fit_c = lowest;
+    *peak_c = peak;
+    return true;
+}
+
+/* WIZ2-R2 M4: "Zone 3 is switched off and will not heat." for the heater zones of `prof` (relay assigned) at control mode Off;
+ * false when none is. Same words as the readiness item and the dashboard start confirmation. */
+bool ui_page_home_off_zone_line(const profile_t *prof, char *out, size_t cap)
+{
+    uint8_t mask = 0;
+    for (uint8_t zi = 0; prof && zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        if (prof->zone_mask != 0 && !(prof->zone_mask & (1u << zi))) {
+            continue;
+        }
+        zone_type_t zt = ZONE_TYPE_HEATER;
+        zone_control_mode_t m = ZONE_CONTROL_MODE_OFF;
+        uint8_t rmask = 0;
+        (void)zones_config_get_zone_type(zi, &zt);
+        (void)zones_config_get_relay_mask(zi, &rmask);
+        if (zt == ZONE_TYPE_HEATER && rmask != 0u && zones_config_get_control_mode(zi, &m) && m == ZONE_CONTROL_MODE_OFF) {
+            mask |= (uint8_t)(1u << zi);
+        }
+    }
+    char text[96];
+    if (readiness_off_zones_text(text, sizeof(text), mask) == 0) {
+        return false;
+    }
+    snprintf(out, cap, "%s.", text);
+    return true;
+}
+
+bool ui_page_home_start_advice_body(const profile_t *prof, const char *zones, char *body, size_t cap)
+{
+    float ll_fit = 0, ll_peak = 0;
+    if (!ui_home_lowlevel_advice(prof, &ll_fit, &ll_peak)) {
+        return false;
+    }
+    const unit_pref_t pref = unit_pref_get();
+    char adv[160];
+    ui_page_home_lowlevel_text((int)lroundf(unit_pref_convert(ll_fit, pref, UNIT_PREF_KIND_ABSOLUTE)), (int)lroundf(unit_pref_convert(ll_peak, pref, UNIT_PREF_KIND_ABSOLUTE)), unit_pref_suffix(pref), adv, sizeof(adv));
+    snprintf(body, cap, "Start \"%s\" now? This will energise %s.\n%s", prof->name, zones, adv);
+    return true;
 }
 
 static void ui_home_show_start_confirm(void)
@@ -220,7 +330,7 @@ static void ui_home_show_start_confirm(void)
     profile_t prof;
     bool have_prof = have_id && profiles_http_get(id, &prof);
 
-    char body[256];
+    char body[400];
     if (have_prof) {
         /* Zones this profile drives -- cheap here (profiles_http_get() is a
          * plain NVS-backed struct copy, same call profile_executor.c itself
@@ -240,7 +350,7 @@ static void ui_home_show_start_confirm(void)
             if (zname) {
                 snprintf(piece, sizeof(piece), "%s%s", zlen ? ", " : "", zname);
             } else {
-                snprintf(piece, sizeof(piece), "%sZone %u", zlen ? ", " : "", (unsigned)zi);
+                snprintf(piece, sizeof(piece), "%sZone %u", zlen ? ", " : "", (unsigned)zi + 1u);
             }
             size_t piece_len = strlen(piece);
             if (zlen + piece_len < sizeof(zones_buf)) {
@@ -251,6 +361,14 @@ static void ui_home_show_start_confirm(void)
         snprintf(body, sizeof(body), "Start \"%s\" now? This will energise %s for the duration of the "
                                       "firing, which can be hours.",
                  prof.name, zones_buf[0] ? zones_buf : "no zones");
+        /* the 320 px high dialog must not scroll: the advice replaces the "can be hours" sentence. WIZ2-R2 M4: a switched-off heater
+         * zone is named in the same place (instead of that sentence); when the advice is shown there is no room for both, so the
+         * web dashboard's confirmation and the readiness item carry the line then. */
+        char off_line[96];
+        if (!ui_page_home_start_advice_body(&prof, zones_buf[0] ? zones_buf : "no zones", body, sizeof(body)) &&
+            ui_page_home_off_zone_line(&prof, off_line, sizeof(off_line))) {
+            snprintf(body, sizeof(body), "Start \"%s\" now? This will energise %s.\n%s", prof.name, zones_buf[0] ? zones_buf : "no zones", off_line);
+        }
     } else if (have_id) {
         /* Have an id but profiles_http_get() failed (slot no longer stored,
          * e.g. deleted between boot and now) -- name what we can rather than
@@ -279,14 +397,25 @@ static void ui_home_show_start_confirm(void)
 
 static void ui_home_show_stop_confirm(void)
 {
+    /* An all-zones autotune runs as an executor run (its bring-up profile), so this same Stop ends it. Name it in the dialog:
+     * autotune_engine_allzones_active() is the test the halt path uses (profile_executor_status.c): a single-zone
+     * autotune beside a firing on other zones makes autotune_engine_is_active() true too, and this Stop would then end the FIRING, not the autotune.
+     * Same two-line length as the firing text, so it fits the 400 px dialog. */
+    /* MEDIUM-1: a live executor decides first (id of the autotune bring-up run => autotune, any other id => a firing): the engine flag can still read
+     * active while a user firing that started in the engine's ending window runs, and that firing is named and stopped as a firing. */
+    uint8_t live_id = 0;
+    const bool live = profile_executor_get_active_id(&live_id);
+    const bool at = live ? (live_id == PROFILE_EXEC_AT_PROFILE_ID) : autotune_engine_allzones_active();
     ui_confirm_params_t params = {
         .title = "Confirm Stop",
-        .body = "Stop this firing now? This aborts the run in progress -- it cannot "
-                "be resumed, and the load will not finish firing.",
+        .body = at ? "Stop this autotune now? The heaters turn off and everything measured so far "
+                     "is lost. It cannot be resumed."
+                   : "Stop this firing now? This aborts the run in progress -- it cannot "
+                     "be resumed, and the load will not finish firing.",
         .confirm_label = "Stop",
         .confirm_color = UI_THEME_ACCENT_5, /* stop-red, matches the fire button */
         .on_confirm = ui_home_confirm_stop_yes_cb,
-        .user_data = NULL,
+        .user_data = at ? (void *)(uintptr_t)1u : NULL, /* what the dialog names, checked again at the confirm */
     };
     ui_confirm_show(&params);
 }
@@ -301,12 +430,24 @@ static void ui_home_show_stop_confirm(void)
 static void ui_home_show_start_confirm_gated_cb(void *user_data)
 {
     (void)user_data;
+    uint8_t id = 0;
+    if (autotune_engine_allzones_active() || profile_executor_get_active_id(&id)) {
+        /* a run began while the keypad was open: Start is never offered while one is active */
+        ui_home_notice("Run Active", "A run is active now. Nothing was started.");
+        return;
+    }
     ui_home_show_start_confirm();
 }
 
 static void ui_home_show_stop_confirm_gated_cb(void *user_data)
 {
     (void)user_data;
+    uint8_t id = 0;
+    if (!autotune_engine_allzones_active() && !profile_executor_get_active_id(&id)) {
+        /* the run ended while the keypad was open: no Stop dialog (a halt would dismiss a fault or a finished run that no dialog named) */
+        ui_home_notice("Run Ended", "The run has ended. Nothing was stopped.");
+        return;
+    }
     ui_home_show_stop_confirm();
 }
 
@@ -314,12 +455,12 @@ void ui_home_fire_btn_cb(lv_event_t *e)
 {
     (void)e;
     /* Only "is a firing active" is needed here, not which fields -- use the
-     * narrow accessor profile_executor.h recommends over a 1512-byte
+     * narrow accessor profile_executor.h recommends over a 1752-byte
      * profile_exec_status_t stack local (this runs on the lvgl task, whose
      * own 2026-09-04 stack-corruption panic is exactly why this file's
      * budget is tracked by check_all_task_stack_budgets.py). */
     uint8_t active_id = 0;
-    if (profile_executor_get_active_id(&active_id)) {
+    if (ui_page_home_stop_offered(profile_executor_get_active_id(&active_id), autotune_engine_allzones_active_unlocked())) {
         /* Owner decision, 2026-09-28 (reverses the old "Stop is never
          * gated" rule that used to sit here): Stop now requires the same PIN
          * as Start. The owner's own words: "stop needs login. there is an
@@ -346,7 +487,7 @@ static void ui_home_pause_resume_gated_cb(void *user_data)
 {
     (void)user_data;
     /* Runs on the LVGL task -- heap-allocate rather than add another
-     * 1512-byte profile_exec_status_t stack local; needs the full struct's
+     * 1752-byte profile_exec_status_t stack local; needs the full struct's
      * .state to distinguish RUNNING from PAUSED, which the narrow
      * profile_executor_get_active_id() accessor cannot report (it collapses
      * both into a single "active" bool). */
@@ -355,10 +496,21 @@ static void ui_home_pause_resume_gated_cb(void *user_data)
         return; /* out of memory -- skip this tap, next one tries again */
     }
     profile_executor_get_status(st);
+    /* LCDFIX 6: a refused pause or resume says why, in the same notice a refused Start uses (the web shows the reason; the LCD used to drop the answer and the kiln just cooled). */
+    char why[READINESS_GATE_MSG_CAP];
+    why[0] = '\0';
     if (st->state == PROFILE_EXEC_RUNNING) {
-        profile_executor_pause();
+        if (!profile_executor_pause()) {
+            if (!profile_executor_resume_refusal(why, sizeof(why))) why[0] = '\0';
+            (void)ui_page_home_pause_resume_refusal_text(false, why, sizeof(why));
+            ui_home_notice("Cannot Pause", why);
+        }
     } else if (st->state == PROFILE_EXEC_PAUSED) {
-        profile_executor_resume();
+        if (!profile_executor_resume()) {
+            if (!profile_executor_resume_refusal(why, sizeof(why))) why[0] = '\0';
+            (void)ui_page_home_pause_resume_refusal_text(true, why, sizeof(why));
+            ui_home_notice("Cannot Resume", why);
+        }
     }
     free(st);
 }
@@ -597,7 +749,7 @@ void ui_home_auth_reset_corner_tap_cb(lv_event_t *e)
 
     bool estop_asserted = dashboard_http_estop_asserted();
     /* Only "is a firing active" is needed here -- narrow accessor instead of
-     * a 1512-byte profile_exec_status_t stack local (this runs on the lvgl
+     * a 1752-byte profile_exec_status_t stack local (this runs on the lvgl
      * task; see this file's own header comment on that task's stack
      * history). */
     uint8_t active_id = 0;

@@ -816,6 +816,7 @@ document.getElementById('stageUploadBtn').addEventListener('click', function () 
                  down: document.getElementById('stageDown').checked,
                  typed: document.getElementById('stageTyped').value.trim() };
       return stageXhrUpload(bytes, false, false, ov).then(function () {
+        lastStageOv = ov;
         msg.textContent = 'Upload finished; verifying on the board…';
         return loadStageStatus();
       }).then(function () { msg.textContent = 'Upload finished. See the status card for the verified state.'; });
@@ -921,6 +922,17 @@ function ghCheckQuery(opts) {
  * ticked are sent; the typed confirm goes with a downgrade or with force (a
  * board whose running version is unknown needs it for force too). The tag
  * alone never allows a downgrade: the board ANDs it with allow_downgrade=1. */
+/* The form body for POST /api/update/install. The board re-runs the whole update policy at install time (OTA review
+ * M6), so the overrides the stage needed (force, allow older version, typed confirm) are sent again; a plain stage
+ * sends just confirm=1. */
+function installBody(ov) {
+  var b = 'confirm=1';
+  if (ov && ov.force) b += '&force=1';
+  if (ov && ov.down) b += '&allow_downgrade=1';
+  if (ov && ov.typed && (ov.down || ov.force)) b += '&confirm_downgrade=' + encodeURIComponent(ov.typed);
+  return b;
+}
+
 function ghDownloadQuery(opts) {
   var q = [];
   if (opts.pre) q.push('allow_prerelease=1');
@@ -966,6 +978,12 @@ function stageWedgeNote(s) {
 
 var ghPoll = null;
 var ghLast = null;
+/* The overrides the most recent stage / download used; sent again by Install (see installBody). */
+var lastStageOv = null;
+function stageFormOv() {
+  return { force: document.getElementById('stageForce').checked, down: document.getElementById('stageDown').checked,
+           typed: document.getElementById('stageTyped').value.trim() };
+}
 
 function ghOpts() {
   return {
@@ -1074,6 +1092,7 @@ document.getElementById('ghDownloadBtn').addEventListener('click', function () {
   window.kcConfirm('Download ' + s.tag + ' (' + s.app_size + ' bytes) into the stage? ' +
     'Any previously staged image is erased. Nothing is installed.').then(function (ok) {
     if (!ok) return;
+    lastStageOv = { force: opts.force, down: opts.down, typed: opts.typed };
     return ghStart('/api/update/download' + ghDownloadQuery(opts), 'Starting download…');
   });
 });
@@ -1093,6 +1112,14 @@ document.getElementById('ghCancelBtn').addEventListener('click', function () {
   document.getElementById(id).addEventListener('change', function () { if (ghLast) renderGh(ghLast); });
 });
 
+/* F4: the board re-runs the update policy at install time. After a page reload the remembered stage overrides are gone and
+ * Install falls back to the upload form's boxes: when the board refuses on policy, say so. */
+function installOverrideHint(text) {
+  return /re-check refused|needs_force|downgrade/.test(String(text || ''))
+    ? ' If this stage needed an override, tick the same boxes in the upload form (Force / Allow an older version, and type the image version), then press Install again.'
+    : '';
+}
+
 /* Install: POST /api/update/install (ADMIN, confirm=1, mode gate). The board writes a
  * one-shot request, reboots into recovery, applies the verified stage unattended and
  * boots the new app. No Wi-Fi joining. The outcome shows in GET /api/update/status. */
@@ -1104,7 +1131,8 @@ document.getElementById('stageInstallBtn').addEventListener('click', function ()
     if (!ok) throw { __kcHandled: true };
     msg.textContent = 'Requesting install\u2026';
     return window.kcOtaAuthedFetch('/api/update/install', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'confirm=1'
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: installBody(lastStageOv || stageFormOv())
     });
   }).then(function (r) {
     return r.text().then(function (text) {
@@ -1114,7 +1142,7 @@ document.getElementById('stageInstallBtn').addEventListener('click', function ()
   }).catch(function (e) {
     if (e && e.__kcHandled) return;
     if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(e)) return;
-    msg.textContent = 'Install refused: ' + e.message;
+    msg.textContent = 'Install refused: ' + e.message + installOverrideHint(e.message);
   });
 });
 

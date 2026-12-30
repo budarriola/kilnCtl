@@ -50,7 +50,7 @@
  * identical (the CJ sits 1.6-2.0 C below chamber per
  * autotune_engine_step_identify.c:920) and, critically, baseline_c is the
  * SAME reference frame k_dc was fitted relative to
- * (autotune_finalize_fit()/pid_autotune_fit_fopdt(): raw_rise_c = final_c -
+ * (autotune_finalize_fit()/the removed one-zone FOPDT fit: raw_rise_c = final_c -
  * baseline_c). Using step_ambient_c here would silently mix two different
  * zero points into "T_amb + k_dc" and skew the ceiling by that 1.6-2.0 C gap.
  * A self-heated live cold-junction reading is rejected for the same reason
@@ -183,8 +183,17 @@ static profile_seg_verdict_t segment_verdict(uint8_t zone_index, uint8_t zone_ma
  * (zones_config_get_coupling_tau()) describes how fast a neighbour's heat
  * arrives, which shifts the transient, while this module's only question is
  * the sustained rate a segment needs. Same reasoning as dead_time_s below. */
+#define EFFECTIVE_K_FLOOR_FRACTION 0.5f
 static float effective_k_dc(uint8_t zone_index, uint8_t zone_mask, float k_dc, float t_c)
 {
+    /* C1 (docs/AUTOTUNE_ALL_ZONES.md sec 5): only an ISOLATED single-zone fit needs the
+     * neighbours' coupling row added. An EFFECTIVE model (adaptive_tune, all-zones autotune)
+     * already contains it, and an unknown provenance is not guessed at: no row, k_dc as stored. */
+    uint8_t model_source = ZONE_MODEL_SOURCE_NONE;
+    if (!zones_config_get_model_source(zone_index, &model_source) ||
+        (model_source != ZONE_MODEL_SOURCE_ISOLATED && model_source != ZONE_MODEL_SOURCE_EFFECTIVE)) {
+        return k_dc;
+    }
     float row[MAX31856_CHANNEL_COUNT];
     /* coupling_at() seam (docs/audits/high_temperature_transfer_analysis_
      * 2026-09-08.md item 2) -- passthrough to zones_config_get_coupling()
@@ -192,6 +201,34 @@ static float effective_k_dc(uint8_t zone_index, uint8_t zone_mask, float k_dc, f
      * and is unused. */
     if (!coupling_at(zone_index, t_c, row)) {
         return k_dc;
+    }
+    if (model_source == ZONE_MODEL_SOURCE_EFFECTIVE) {
+        /* An EFFECTIVE gain was fitted with EVERY zone driven, so it already contains every neighbour's
+         * row share. When this run drives only some zones, take back the contribution of the zones outside
+         * the mask (otherwise a one-zone profile is promised heat from neighbours that stay off):
+         *
+         *   k_eff = k_dc - sum over j not in mask, j != i, of max(c[i][j], 0)
+         *
+         * Only configured zones count (j < thermo_count: cells left over from a shrunk config are stale).
+         * With no usable coupling cells (getter failed above, or every cell <= 0/non-finite) the
+         * subtraction is zero and k_dc is returned as stored: the same optimistic behaviour as before,
+         * not a guess.
+         *
+         * The result is floored at EFFECTIVE_K_FLOOR_FRACTION of k_dc. The effective gain is a blend
+         * (adaptive's k_blended is mostly the isolated value after one run) and a fitting firing may have
+         * driven only some zones, so the cells need not add up to what the gain contains; an unfloored
+         * subtraction would swing from ~0 to the full k_dc on small cell changes. The floor keeps the
+         * verdict continuous in the cells: a solo run is judged on at least half the stored gain. */
+        const uint8_t zones_n = zones_config_get_thermo_count();
+        float k_solo_run = k_dc;
+        for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT && j < zones_n; j++) {
+            if (j == zone_index || (zone_mask & (1u << j)) || !isfinite(row[j]) || row[j] <= 0.0f) {
+                continue;
+            }
+            k_solo_run -= row[j];
+        }
+        const float k_floor = k_dc * EFFECTIVE_K_FLOOR_FRACTION;
+        return k_solo_run > k_floor ? k_solo_run : k_floor;
     }
     float k_eff = k_dc;
     for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
@@ -243,11 +280,11 @@ static profile_seg_verdict_t segment_verdict(uint8_t zone_index, uint8_t zone_ma
     }
 
     float k_dc = 0.0f, tau_s = 0.0f, dead_time_s = 0.0f;
-    /* zone_model_at() seam -- see effective_k_dc()'s own comment below;
-     * passthrough to zones_config_get_model() today, bit-identical, start_c
-     * (this segment's own starting temperature, not the setpoint) is a
-     * placeholder for a future gain schedule and is unused. */
-    if (!zone_model_at(zone_index, start_c, &k_dc, &tau_s, &dead_time_s)) {
+    /* zone_model_at() seam -- see effective_k_dc()'s own comment below. C3: the temperature the gain is wanted AT
+     * is the segment's TARGET, the worst point of the segment (see the physics block below): for a zone with a
+     * loss model K(target) makes both the ceiling test (u_hold(target) < 1) and the rate headroom exact; without
+     * one zone_model_at() ignores the temperature and answers the stored single K, bit-identical to before. */
+    if (!zone_model_at(zone_index, seg->target_c, &k_dc, &tau_s, &dead_time_s)) {
         return PROFILE_SEG_UNKNOWN; /* getter could not answer at all */
     }
     /* zones_http.c documents all-zeros as the "no model identified" encoding,
@@ -300,7 +337,7 @@ static profile_seg_verdict_t segment_verdict(uint8_t zone_index, uint8_t zone_ma
      * the physics; 0 means "never configured", which the existing code
      * already treats as "every nonzero rate is over the ceiling". */
     float max_ramp = 0.0f;
-    if (zones_config_get_max_ramp(zone_index, &max_ramp) && rate > max_ramp) {
+    if (profile_seg_rises(start_c, target) && zones_config_get_max_ramp(zone_index, &max_ramp) && rate > max_ramp) {
         return PROFILE_SEG_TOO_FAST;
     }
 
@@ -392,6 +429,12 @@ int64_t profile_feasibility_plan_curve(const profile_segment_t *segments, uint8_
         cur_c = target;
         ADD_POINT(t, cur_c);
 
+        if (seg->dwell_min >= PROFILE_EXEC_AT_OPEN_DWELL_MIN) {
+            /* Open-ended autotune dwell ("the engine ends it"): its length is unknown, same honesty rule as a
+             * zero-rate ramp. No hold point (a 2^32 s plateau would wreck the graph), total becomes -1. */
+            unknown = true;
+            break; /* nothing after an open dwell has a known start time: no further plan points */
+        }
         uint32_t dwell_s = seg->dwell_min * 60u;
         if (dwell_s > 0) {
             t += (float)dwell_s;
@@ -439,7 +482,7 @@ profile_seg_verdict_t profile_feasibility_profile_in_mask(uint8_t zone_index, ui
             out_segments[i] = v;
         }
         rollup = worse(rollup, v);
-        start_c = p->segments[i].target_c;
+        if (p->segments[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) start_c = p->segments[i].target_c; /* a relay/IO segment has no target */
     }
     return rollup;
 }

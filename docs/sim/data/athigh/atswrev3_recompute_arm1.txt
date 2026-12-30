@@ -1,0 +1,19 @@
+ARM 1
+noise 0.3
+  main grid: 79 rows with cycles, 1266 cycles, smallest A/h 0.440 (T1250_v1_c22000_topstock zone 0 cyc 5)
+  lag sweep: 349 rows, 5637 cycles, smallest A/h 0.163 (v2_c33000_T1100_b0.06,0.7161,0.9502 zone 0 cyc 5, slowest over middle 2.66, T 1100)
+    at slowest over middle <= 1.7: 0.434 (4083 cycles)
+    at slowest over middle <= 2.0: 0.304 (4917 cycles)
+    at slowest over middle <= 2.5: 0.191 (5400 cycles)
+  main + lag smallest 0.163; main + lag at T > 1000: 0.163
+  drift cycles after the injection: 869, largest 0.042 (topstock_T1000_z1_r-0.6_at300); largest at T > 1000: 0.028
+  healthy smallest / threshold 0.07 = 2.32; threshold / largest armed drift = 2.52
+noise 1.0
+  main grid: 73 rows with cycles, 1200 cycles, smallest A/h 0.483 (T1250_v1_c22000_topstock zone 0 cyc 4)
+  lag sweep: 384 rows, 6234 cycles, smallest A/h 0.143 (v2_c22000_T1200_b0.06,0.7161,0.9502 zone 0 cyc 2, slowest over middle 2.48, T 1200)
+    at slowest over middle <= 1.7: 0.397 (4491 cycles)
+    at slowest over middle <= 2.0: 0.312 (5244 cycles)
+    at slowest over middle <= 2.5: 0.143 (6084 cycles)
+  main + lag smallest 0.143; main + lag at T > 1000: 0.143
+  drift cycles after the injection: 1050, largest 0.114 (topstock_T1000_z2_r-0.5_at300); largest at T > 1000: 0.096
+  healthy smallest / threshold 0.07 = 2.04; threshold / largest armed drift = 0.73

@@ -1,0 +1,15 @@
+key,exe,plant,cone,kind,dur,per,when,dead,zone,state,trip,trip_dt,end_h,cones,peak,inj_t
+ok3_3z_c300_none_0_0_none_0_z0,dev,ok3_3z,c300,none,0,0,none,0,0,FINISHED,,,21.983,-0.68/-0.28/-1.23,1176/1184/1167,
+ok3_3z_c300_none_0_0_none_0_z0,fixed,ok3_3z,c300,none,0,0,none,0,0,FINISHED,,,21.983,-0.68/-0.28/-1.23,1176/1184/1167,
+ok3_3z_c300_flick_30_200_peak_0_z0,dev,ok3_3z,c300,flick,30,200,peak,0,0,FINISHED,,,21.956,-0.68/-0.28/-1.23,1176/1184/1167,74900
+ok3_3z_c300_flick_30_200_peak_0_z0,fixed,ok3_3z,c300,flick,30,200,peak,0,0,FINISHED,,,21.956,-0.68/-0.28/-1.23,1176/1184/1167,74900
+ok3_3z_c300_flick_60_600_peak_0_z0,dev,ok3_3z,c300,flick,60,600,peak,0,0,FINISHED,,,21.956,-0.68/-0.28/-1.23,1176/1184/1167,74900
+ok3_3z_c300_flick_60_600_peak_0_z0,fixed,ok3_3z,c300,flick,60,600,peak,0,0,FINISHED,,,21.956,-0.68/-0.28/-1.23,1176/1184/1167,74900
+ok3_3z_c300_flick_30_200_peak_0_z1,dev,ok3_3z,c300,flick,30,200,peak,0,1,FINISHED,,,21.925,-0.68/-0.28/-1.23,1176/1184/1167,74900
+ok3_3z_c300_flick_30_200_peak_0_z1,fixed,ok3_3z,c300,flick,30,200,peak,0,1,FINISHED,,,21.925,-0.68/-0.28/-1.23,1176/1184/1167,74900
+ok3_3z_c300_flick_60_600_peak_0_z1,dev,ok3_3z,c300,flick,60,600,peak,0,1,FINISHED,,,21.925,-0.68/-0.28/-1.23,1176/1184/1167,74900
+ok3_3z_c300_flick_60_600_peak_0_z1,fixed,ok3_3z,c300,flick,60,600,peak,0,1,FINISHED,,,21.925,-0.68/-0.28/-1.23,1176/1184/1167,74900
+ok3_3z_c300_flick_30_200_peak_0_z2,dev,ok3_3z,c300,flick,30,200,peak,0,2,FINISHED,,,21.983,-0.68/-0.28/-1.23,1176/1184/1167,74900
+ok3_3z_c300_flick_30_200_peak_0_z2,fixed,ok3_3z,c300,flick,30,200,peak,0,2,FINISHED,,,21.983,-0.68/-0.28/-1.23,1176/1184/1167,74900
+ok3_3z_c300_flick_60_600_peak_0_z2,dev,ok3_3z,c300,flick,60,600,peak,0,2,FINISHED,,,21.983,-0.68/-0.28/-1.23,1176/1184/1167,74900
+ok3_3z_c300_flick_60_600_peak_0_z2,fixed,ok3_3z,c300,flick,60,600,peak,0,2,FINISHED,,,21.983,-0.68/-0.28/-1.23,1176/1184/1167,74900

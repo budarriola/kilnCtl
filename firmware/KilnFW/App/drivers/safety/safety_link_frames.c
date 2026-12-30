@@ -34,6 +34,7 @@
 #include "time_sync.h"
 #include "hal_time.h"
 #include "safety_pico_relay_mask.h"
+#include "profile_executor.h" /* profile_executor_step_relay_pub_mask() */
 
 #include <inttypes.h>
 #include <math.h>
@@ -101,7 +102,9 @@
 #include "thermo_owner.h"
 #include "thermo_channel_read.h"      /* thermo_zone_raw_from_readings() (AUDIT_THERMOCOUPLE LOW-1) */
 #include "zones_config_accessors.h" /* zones_config_get_thermo_mask() */
+#include "zones_config_json.h"      /* THERMO_MASK_SAFETY_TC */
 #include "heat_enable.h"
+#include "s2_cool_floor.h"
 #include "danger_mode.h"
 #include "heat_owner_active_decide.h"
 
@@ -274,8 +277,15 @@ void safety_link_send_announce_version_burst(SafetyLinkClass *link)
  * DATA: a trip reported just before the reboot is still the most recent
  * thing that actually happened, and blanking it would erase evidence rather
  * than refresh it. */
+static void safety_update_clear_note_reboot(void); /* defined with the s_boot_clean statics below */
 static void safety_note_pico_reboot_locked(SafetyLinkClass *link)
 {
+    safety_update_clear_note_reboot();
+    /* The slot byte describes the OLD boot too (it rides the new boot's Frame A, not its DIAG): forget it so a
+     * DIAG that lands before that Frame A cannot be compared against a stale cached slot (ota_pico_relay.c's
+     * post-update "did the slot flip" wait). Reset-one-side pair with pico_reboot_seq. */
+    link->cached.pico_active_slot_known = false;
+    link->cached.pico_active_slot_is_b = false;
     link->cached.trip_event_ever_received = false;
     link->cached.trip_event_after_diag = false; /* SAFETYFX10 MED-1: paired with trip_event_ever_received */
     link->cached.trip_last_seq = 0u;
@@ -401,6 +411,7 @@ void safety_apply_fw_version(SafetyLinkClass *link, const uart_proto_message_t *
         return;
     }
     link->peer_version_known = true;
+    link->fw_version_rx_count++; /* M3 (LINKSIL review): the poll repeats a version request until one of these arrives */
     link->peer_version_compatible = compatible;
     link->peer_protocol_version = peer_protocol;
     link->peer_min_compatible = peer_min_compatible;
@@ -545,13 +556,16 @@ void safety_build_and_send_context(SafetyLinkClass *link)
      * (the recent-mask bookkeeping below must never see an aux transition). Live
      * read of the aux config every tick -- never a boot snapshot. */
     uint8_t relay_now_mask = io ? safety_pico_relay_mask(kiln_io_get_relay_shadow(io)) : 0u;
+    /* RELAYSTEP M3: a relay held ON by a profile relay step (vent) is not heat: strip it the same way, from the
+     * lock-free published byte (never the executor lock from this task). Never contains a zone's relay. */
+    relay_now_mask = (uint8_t)(relay_now_mask & (uint8_t)~profile_executor_step_relay_pub_mask());
     uint8_t relay_recent_mask = safety_context_update_relay_recent(link, relay_now_mask);
 
     /* Runs on safety_poll_task every poll iteration (safety_link_poll.c),
      * whose stack is only SAFETY_POLL_TASK_STACK = 8192 B and lives in
      * PSRAM (safety_link.c:1636-1638's own comment on why nothing here can
      * risk a stack overflow with the flash cache disabled) -- heap-allocate
-     * rather than materialize a 1512-byte profile_exec_status_t on that
+     * rather than materialize a 1752-byte profile_exec_status_t on that
      * stack, same pattern as safety_cfg_http.c/dashboard_exec_http.c. Every
      * field below is read, not just the active-firing bool, so the narrow
      * profile_executor_get_active_id() accessor does not fit here. */
@@ -592,8 +606,18 @@ void safety_build_and_send_context(SafetyLinkClass *link)
 
     bool any_zone_faulted = (pstat->state == PROFILE_EXEC_FAULTED);
     bool heat_requested = false;
+    /* S2-COOL: the readings of the ACTIVE zones feed s2_cool_floor (a J7 zone through the J7 value the ESP already reads). This
+     * is not exactly what the Pico's S2 judges: the Pico also counts inactive working zones and its own J7 when J7 is not a
+     * zone. The difference can only cause a false S2 trip if an INACTIVE zone (or such a J7) is the hottest and climbs 70 C or
+     * more over the floor during a cool; the floor never lowers the threshold for anything else. */
+    s2_cool_floor_begin_frame();
 
-    uint8_t zone_count = thermo_bus ? (uint8_t)MAX31856_CHANNEL_COUNT : 0u;
+    /* LOW-1: without a thermo bus there is still a zone config; send its zones (MEASURED_VALID clear) so a v19 Pico
+     * keeps the per-zone RELAY_ON it needs for S14/S15. */
+    const uint8_t cfg_thermo_count = zones_config_get_thermo_count();
+    uint8_t zone_count = thermo_bus ? (uint8_t)MAX31856_CHANNEL_COUNT
+                                    : (cfg_thermo_count < MAX31856_CHANNEL_COUNT ? cfg_thermo_count
+                                                                                 : (uint8_t)MAX31856_CHANNEL_COUNT);
     if (zone_count > KILNLINK_CONTEXT_MAX_ZONES) {
         zone_count = KILNLINK_CONTEXT_MAX_ZONES; /* defensive; the two constants agree today */
     }
@@ -603,57 +627,150 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         kilnlink_zone_context_t *z = &ctx.zones[i];
         z->zone_index = i;
 
-        const MAX31856Reading *reading = NULL; /* channel i: tc_type, fault bits, sample freshness */
-        for (size_t r = 0; r < reading_count; r++) {
-            if (readings[r].channel == i) {
-                reading = &readings[r];
-                break;
+        /* A4/A6: the zone's own thermo_mask names its channels (tc_type / fault / freshness); never channel i.
+         * LOW-2: a zone at or beyond thermo_count has NO channel and NO relay (masks 0), never the identity mask. */
+        uint8_t zone_tmask = 0u;
+        if (i < cfg_thermo_count) {
+            zone_tmask = (uint8_t)(1u << i);
+            (void)zones_config_get_thermo_mask(i, &zone_tmask);
+        }
+        const bool zone_safety_tc = (zone_tmask == THERMO_MASK_SAFETY_TC);
+        /* Representative channel (tc_type): the first mask channel that has a reading, else the first mask channel
+         * (separate have_fallback flag so a later channel never displaces the first set bit; LOW-4). tc_fault is
+         * the OR over every mask channel; the counter advances only when EVERY mask channel is present and age-fresh/ok (LOW-3, F1). */
+        uint8_t rep_ch = i;
+        bool have_rep = false, have_fallback = false, all_fresh = (zone_tmask != 0u) && !zone_safety_tc;
+        uint8_t fault_or = 0u;
+        float ok_sum = 0.0f; /* ZR-11: per-channel mean of the OK channels */
+        uint8_t ok_n = 0u;
+        if (!zone_safety_tc) {
+            for (uint8_t b = 0; b < MAX31856_CHANNEL_COUNT; b++) {
+                if (!(zone_tmask & (1u << b))) {
+                    continue;
+                }
+                if (!have_fallback) {
+                    rep_ch = b;
+                    have_fallback = true;
+                }
+                const MAX31856Reading *rd = NULL;
+                for (size_t r = 0; r < reading_count; r++) {
+                    if (readings[r].channel == b) {
+                        rd = &readings[r];
+                        break;
+                    }
+                }
+                if (rd == NULL) {
+                    all_fresh = false;
+                    continue;
+                }
+                fault_or |= rd->fault_status;
+                /* F1: freshness is the reading's AGE (thermo_reading_ok), never rd->stale, which only means "no new
+                 * conversion since the previous read by ANY reader" (shared DRDY) and fires on a healthy zone. */
+                if (!thermo_reading_ok(rd)) {
+                    all_fresh = false;
+                }
+                /* ZR-05/ZR-11: a one-shot channel has no age rule in thermo_reading_ok, so for it .stale is the
+                 * only freshness. Judged per channel: a stale one-shot drops out of the mean and holds the counter
+                 * but does not take a stale sibling's value away. An OPEN/fault-bit channel still drops the whole zone via tc_fault (KNOWN_ISSUES ZR-28). */
+                bool ch_ok = thermo_reading_ok(rd) && (rd->continuous || !rd->stale);
+                if (!ch_ok) {
+                    all_fresh = false;
+                } else {
+                    ok_sum += rd->tc_temperature_c;
+                    ok_n++;
+                }
+                if (!have_rep) {
+                    rep_ch = b;
+                    have_rep = true;
+                }
             }
         }
-        /* AUDIT_THERMOCOUPLE LOW-1: the temperature sent for zone i is the mean
-         * over the zone's own thermo_mask (what the executor controls on, raw
-         * i.e. before the ESP-side calibration offset so the Pico stays an
-         * independent cross-check), not blindly channel i. Identity mask ==
-         * channel i's own reading. */
-        uint8_t zone_tmask = (uint8_t)(1u << i);
-        (void)zones_config_get_thermo_mask(i, &zone_tmask);
+        if (rep_ch >= KILNLINK_CONTEXT_MAX_ZONES) {
+            rep_ch = i;
+        }
         bool zone_meas_valid = false;
-        float zone_meas_c = thermo_zone_raw_from_readings(readings, reading_count, zone_tmask, &zone_meas_valid);
+        float zone_meas_c = NAN;
+        if (!zone_safety_tc && zone_tmask != 0u && ok_n > 0u) {
+            zone_meas_valid = true;
+            zone_meas_c = ok_sum / (float)ok_n; /* same "mean of the OK channels" as thermo_combine */
+        }
 
         MAX31856Config cfg;
         memset(&cfg, 0, sizeof(cfg));
-        /* Direct call, deliberately not routed through thermo_owner: per
-         * MAX31856_get_config()'s implementation it only reads
-         * ch->cr0_shadow/ch->cr1_shadow under ch->lock -- no SPI transfer at
-         * all -- so a task hop here would add latency for no correctness
-         * benefit (thermo_owner.h's top comment). */
-        MAX31856Class *ch = MAX31856_bus_channel(thermo_bus, i);
+        MAX31856Class *ch = (zone_safety_tc || zone_tmask == 0u) ? NULL : MAX31856_bus_channel(thermo_bus, rep_ch);
         if (ch) {
             (void)MAX31856_get_config(ch, &cfg);
         }
         z->tc_type = cfg.tc_type;
+        if (zone_safety_tc) {
+            /* LOW-5: a J7 zone carries the safety processor's own thermocouple type and a constant counter (it
+             * never depends on whichever channel index happens to equal the zone index). */
+            uint8_t stype = 0u;
+            if (zones_config_get_safety_tc_type(&stype)) {
+                z->tc_type = stype;
+            }
+        }
 
+        /* ZR-11/ZR-12: MEASURED_VALID = at least one mask channel is ok (thermo_reading_ok, and for a one-shot
+         * also !stale); measured_c is the mean of the ok channels. The sample counter advances only when EVERY
+         * mask channel is ok (F1), so the Pico S13 stall check (context_borrowed_sample_counter_advancing) still
+         * sees a stalled channel even while a sibling keeps the zone valid. */
         bool measured_valid = zone_meas_valid;
         z->measured_c = measured_valid ? zone_meas_c : NAN;
-        z->tc_fault = reading ? reading->fault_status : 0u;
-        /* LINK_PROTOCOL.md sec 4: increment only at the point a fresh
-         * conversion is actually consumed -- reading->stale is exactly that
-         * signal (MAX31856Reading's own "no new conversion since the
-         * previous read" flag), never the mere act of building this frame. */
-        if (reading && !reading->stale) {
+        z->tc_fault = fault_or;
+        if (all_fresh) {
             link->context_sample_counter[i]++;
         }
-        z->sample_counter = link->context_sample_counter[i];
+        z->sample_counter = zone_safety_tc ? 0u : link->context_sample_counter[i];
+        /* j7ride (protocol 20): the zone's true conversion counter = the representative channel's DRDY-based count
+         * (the driver never advances it without a DRDY provider, so such a board stays "never proven" on the Pico).
+         * A J7 zone carries 0; a pre-20 Pico ignores the byte. */
+        z->conv_counter = 0u;
+        if (!zone_safety_tc && have_rep) {
+            for (size_t r = 0; r < reading_count; r++) {
+                if (readings[r].channel == rep_ch) {
+                    z->conv_counter = readings[r].conv_count;
+                    break;
+                }
+            }
+        }
+        if (zone_safety_tc) {
+            z->flags |= KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC;
+        }
 
         bool zone_active = pstat->zones[i].active;
-        bool zone_relay_on = pstat->zones[i].relay_commanded_on;
+        /* B4: RELAY_ON from the Pico-visible relay mask (the one choke point)
+         * against the zone's relay_mask, not the executor's commanded flag. */
+        uint8_t zone_rmask = 0u; /* LOW-2: beyond thermo_count there is no relay either */
+        if (i < cfg_thermo_count) {
+            zone_rmask = (uint8_t)(1u << i);
+            (void)zones_config_get_relay_mask(i, &zone_rmask);
+        }
+        bool zone_relay_on = (relay_now_mask & zone_rmask) != 0u;
         bool zone_faulted = pstat->zones[i].faulted;
         /* profile_executor.c: "each active zone runs its own independent
-         * PID/guard/relay against one shared setpoint" -- there is no
-         * per-zone setpoint to report, so every currently-active zone
-         * reports the one shared target; an inactive zone has no setpoint,
+         * PID/guard/relay against one shared setpoint" -- WP6b: plus the
+         * zone's own applied witness trim (max of its commanded setpoint and shared + trim;
+         * the shared target for a zero trim), so Pico S2 (max of zone setpoints)
+         * sees a trimmed-up zone; an inactive zone has no setpoint,
          * same NaN-for-invalid convention as measured_c above. */
-        z->setpoint_c = zone_active ? pstat->target_c : NAN;
+        if (zone_active) {
+            /* S2 safe direction: never below shared + trim, even when an approach-capped zone's commanded setpoint is lower. */
+            const float floor_c = pstat->target_c + pstat->zones[i].trim_applied_c;
+            const float own_c = pstat->zones[i].own_setpoint_c;
+            z->setpoint_c = (own_c > floor_c) ? own_c : floor_c;
+            if (measured_valid) {
+                s2_cool_floor_note(i, z->measured_c);
+            } else if (zone_safety_tc) {
+                bool j7_ok = false;
+                const float j7_c = thermo_zone_raw_with_j7(readings, reading_count, THERMO_MASK_SAFETY_TC, &j7_ok);
+                if (j7_ok) {
+                    s2_cool_floor_note(i, j7_c);
+                }
+            }
+        } else {
+            z->setpoint_c = NAN;
+        }
 
         if (measured_valid) {
             z->flags |= KILNLINK_ZONE_FLAG_MEASURED_VALID;
@@ -668,6 +785,30 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         if (zone_faulted) {
             z->flags |= KILNLINK_ZONE_FLAG_GUARD_TRIPPED;
             any_zone_faulted = true;
+        }
+    }
+
+    /* S2-COOL (s2_cool_floor.h): while the live target fell far below the hottest reading (a free cool, or a zone lagging a
+     * programmed cool) the Pico's S2 would read the fall of the target as an overshoot. Raise the sent setpoint to the trailing
+     * minimum of the zones' readings, so S2 only fires on a real RISE above it. Capped at the zone's own ceiling. Touches only
+     * ctx.zones[].setpoint_c, never the executor or guard setpoints. */
+    {
+        const bool s2_run = (pstat->state == PROFILE_EXEC_RUNNING || pstat->state == PROFILE_EXEC_PAUSED);
+        const float s2_floor = s2_cool_floor_update(s2_run, pstat->total_elapsed_s, pstat->target_c, ZONE_MAX_TEMP_C_MAX, S2_COOL_RISE_DROP_C);
+        if (isfinite(s2_floor)) {
+            for (uint8_t i = 0; i < zone_count; i++) {
+                if (!pstat->zones[i].active) {
+                    continue;
+                }
+                float cap_c = zones_config_peek_slot_max_temp_c(i);
+                if (!(cap_c > 0.0f)) {
+                    cap_c = ZONE_MAX_TEMP_C_MAX;
+                }
+                const float f = (s2_floor < cap_c) ? s2_floor : cap_c;
+                if (f > ctx.zones[i].setpoint_c) {
+                    ctx.zones[i].setpoint_c = f;
+                }
+            }
         }
     }
 
@@ -687,6 +828,7 @@ void safety_build_and_send_context(SafetyLinkClass *link)
      * separate cadence from its own heat_requested bookkeeping. */
     if (heat_owner_active_decide(pstat->state, heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE),
                                   heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE),
+                                  heat_enable_test_claimant_held(),
                                   danger_mode_active())) {
         ctx.flags |= KILNLINK_CONTEXT_FLAG_HEAT_OWNER_ACTIVE;
     }
@@ -941,8 +1083,8 @@ bool safety_apply_status(SafetyLinkClass *link, const uart_proto_message_t *msg)
  *   bytes7..30   3 x (i_conducting_a f32 LE, conduction_fraction f32 LE), 8 bytes each
  *   bytes31..42  3 x p_avg_w, f32 LE
  *   bytes43..46  p_total_w, f32 LE
- *   bytes47..54  energy_wh, f64 LE (accumulated since Pico boot -- not cached
- *                here; nothing in this build displays it yet)
+ *   bytes47..54  energy_wh, f64 LE (accumulated since Pico boot -- kept in
+ *                SafetyLinkClass::power_energy_wh, cost-e1)
  *   bytes55..60  3 x counts_avg, u16 LE (V2 only, 2026-09-06 -- raw ADC
  *                counts per channel, valid only when flags bit3 is set)
  * Mirrors kilnlink_power_decode() in firmware/CommonFW/src/kilnlink_power.c
@@ -983,8 +1125,14 @@ bool safety_apply_power(SafetyLinkClass *link, const uart_proto_message_t *msg)
         link->cached.power_channel_w[ch] = safety_read_f32_le(&p[31u + (size_t)ch * 4u]);
     }
     link->cached.power_total_w = safety_read_f32_le(&p[43]);
-    /* bytes47..54 (energy_wh) intentionally not cached -- nothing in this
-     * build's dashboard/LCD reads it yet; add a field here when it does. */
+    /* bytes47..54 energy_wh (f64 LE, Wh since the Pico booted): cost-e1 keeps it outside `cached` (see SafetyLinkClass::power_energy_wh). */
+    {
+        double energy_wh;
+        memcpy(&energy_wh, &p[47], sizeof(energy_wh)); /* the frame is little-endian, as is every target of this driver */
+        link->power_energy_wh = energy_wh;
+        link->power_energy_rx_ms = msg->rx_ms;
+        link->power_energy_known = true;
+    }
     bool counts_valid = (msg->length == SAFETY_LINK_POWER_FRAME_LEN_V2) &&
                          ((flags & SAFETY_LINK_POWER_FLAG_COUNTS_VALID) != 0u);
     link->cached.power_counts_valid = counts_valid;
@@ -1025,6 +1173,10 @@ bool safety_apply_power(SafetyLinkClass *link, const uart_proto_message_t *msg)
  * fed by this board's own isolated fault-out line (GPIO6), see
  * safety_link_mark_boot_clean()'s doc comment (safety_link.h). */
 #define SAFETY_LINK_TRIP_REASON_MAIN_FAULT 6u
+/* trip_mask == 1 << (reason - 1) (link_frame_trip_mask_for_reason()): S6a alone is 0x0020. The boot-clean and
+ * update-clean mechanisms below clear ONLY a DIAG whose mask is exactly this, so an S6a that arrives together
+ * with any other latched guard (S1/S2/S8/S9/S12 ...) is never released by them. */
+#define SAFETY_LINK_S6A_TRIP_MASK ((uint16_t)(1u << (SAFETY_LINK_TRIP_REASON_MAIN_FAULT - 1u)))
 
 /* Set once by safety_link_mark_boot_clean(), consumed by safety_apply_diag()
  * below -- see both functions' doc comments. Single ESP-side safety link
@@ -1096,6 +1248,31 @@ static bool s_boot_clean = false;
 static uint8_t s_boot_clear_attempts = 0;
 static uint32_t s_boot_clear_last_attempt_tick_ms = 0;
 static uint32_t s_boot_clean_deadline_ms = 0;
+/* Update-reboot mode (arm_update_trip_clear). Stricter than the boot window: only an S6a that is attributable to
+ * the update's own Pico reboot may be released. Attributable means (a) the Pico reboot was seen after arm (the
+ * window's 30 s and the attempt budget start THEN, so a slow return still gets its full window) and (b) none of
+ * this board's own fault sources rose at any time since arm (a fault that rose and fell inside the window is a
+ * genuine, separate S6a cause and stays latched). */
+#define SAFETY_LINK_UPDATE_CLEAN_ARM_WINDOW_MS (90u * 1000u) /* covers the relay's 60 s return wait + margin */
+static bool s_update_mode = false;
+static bool s_update_reboot_seen = false;
+static uint32_t s_update_arm_ms = 0;
+/* The Pico is "seen back" once its reboot was noted AND its FW_VERSION is known again. Until then the link going
+ * stale (SAFETY_FAULT_SRC_SAFETY_LINK, which the update's own reboot raises) is expected and must not close the
+ * window; a SAFETY_LINK rise after that point still does. s_update_back_ms stamps the moment it was seen. */
+static bool s_update_back = false;
+static uint32_t s_update_back_ms = 0;
+
+static void safety_update_clear_note_reboot(void)
+{
+    if (s_boot_clean && s_update_mode && !s_update_reboot_seen) {
+        uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+        s_update_reboot_seen = true;
+        s_boot_clear_attempts = 0;
+        s_boot_clear_last_attempt_tick_ms = 0;
+        s_boot_clean_deadline_ms = now + SAFETY_LINK_BOOT_CLEAN_WINDOW_MS;
+    }
+}
 
 /* True if any of this board's own fault-source bits had a rising edge at or
  * after since_ms (safety_record_fault_edge_locked()'s per-bit timestamps,
@@ -1112,13 +1289,75 @@ static bool safety_boot_clear_fault_rose_since_locked(const SafetyLinkClass *lin
     return false;
 }
 
+/* Update-window variant: any source rise since arm closes the window, EXCEPT the SAFETY_LINK source's own rise
+ * before the Pico was seen back (the update's own reboot drops the link). Caller holds state_lock. */
+static bool safety_update_fault_rose_since_arm_locked(const SafetyLinkClass *link)
+{
+    for (uint8_t b = 0; b < SAFETY_LINK_FAULT_SRC_BIT_COUNT; b++) {
+        if (!link->fault_edge_last_rising_valid[b]) {
+            continue;
+        }
+        uint32_t since = s_update_arm_ms;
+        if (((1u << b) & (uint32_t)SAFETY_FAULT_SRC_SAFETY_LINK) != 0u) {
+            if (!s_update_back) {
+                continue; /* expected: the Pico is rebooting */
+            }
+            since = s_update_back_ms;
+        }
+        if ((int32_t)(link->fault_edge_last_rising_uptime_ms[b] - since) >= 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void safety_link_mark_boot_clean(void)
 {
     s_boot_clean = true;
+    s_update_mode = false;
+    s_update_reboot_seen = false;
+    s_update_back = false;
     s_boot_clear_attempts = 0;
     s_boot_clear_last_attempt_tick_ms = 0;
     s_boot_clean_deadline_ms =
         (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) + SAFETY_LINK_BOOT_CLEAN_WINDOW_MS;
+}
+
+/* Update-reboot clear window (owner 2026-11-29: an update must leave the kiln ready). Re-arms the SAME bounded
+ * S6a-only mechanism safety_link_mark_boot_clean() uses (30 s window, 3 spaced attempts, S6a mask exactly
+ * 0x0020, own fault sources zero, stops once the board's own fault source rises) for a trip that the Pico
+ * reboot this code is about to initiate may leave latched (the ESP link goes quiet while the Pico restarts).
+ * ota_pico_relay.c arms it immediately before SAFETY_CMD_REBOOT, only after its no-firing/relays-off gate, and
+ * disarms it before releasing the cross-processor update mutex, so the window never outlives the update. */
+void safety_link_arm_update_trip_clear(SafetyLinkClass *link)
+{
+    /* Atomic w.r.t. the other core: every field is written under state_lock and s_boot_clean (the gate every
+     * reader checks first) is set LAST, so a reader never sees the window open without update mode. */
+    uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    bool locked = link && link->state_lock && safety_lock(link);
+    s_update_mode = true;
+    s_update_reboot_seen = false;
+    s_update_back = false;
+    s_update_arm_ms = now;
+    s_boot_clear_attempts = 0;
+    s_boot_clear_last_attempt_tick_ms = 0;
+    s_boot_clean_deadline_ms = now + SAFETY_LINK_UPDATE_CLEAN_ARM_WINDOW_MS;
+    s_boot_clean = true;
+    if (locked) {
+        safety_unlock(link);
+    }
+}
+
+void safety_link_disarm_update_trip_clear(void)
+{
+    s_boot_clean = false;
+    s_update_mode = false;
+    s_update_reboot_seen = false;
+}
+
+bool safety_link_update_trip_clear_armed(void)
+{
+    return s_boot_clean;
 }
 
 bool safety_apply_diag(SafetyLinkClass *link, const uart_proto_message_t *msg)
@@ -1217,15 +1456,24 @@ bool safety_apply_diag(SafetyLinkClass *link, const uart_proto_message_t *msg)
     bool want_boot_clear = false;
     if (s_boot_clean) {
         uint32_t now = (uint32_t)(xTaskGetTickCount() * (TickType_t)portTICK_PERIOD_MS);
+        if (s_update_mode && s_update_reboot_seen && !s_update_back && link->peer_version_known) {
+            s_update_back = true; /* Pico seen back: SAFETY_LINK rises before this instant are the reboot's own */
+            s_update_back_ms = now;
+        }
         if ((int32_t)(s_boot_clean_deadline_ms - now) <= 0) {
             /* Window has passed -- never eligible again this boot, whether
              * or not an attempt ever succeeded. See s_boot_clean's own doc
              * comment above for the "hours later" real-trip scenario this
              * closes. */
             s_boot_clean = false;
+        } else if (s_update_mode && safety_update_fault_rose_since_arm_locked(link)) {
+            /* Update window: this board's own fault source rose since arm, so any S6a now is not (only) the
+             * update reboot's. Close for good; a real trip must never auto-clear. */
+            s_boot_clean = false;
         } else if (s_boot_clear_attempts > 0u &&
                    (link->cached.diag_state != SAFETY_LINK_DIAG_STATE_TRIPPED ||
                     link->cached.diag_trip_reason != SAFETY_LINK_TRIP_REASON_MAIN_FAULT ||
+                    link->cached.diag_trip_mask != SAFETY_LINK_S6A_TRIP_MASK ||
                     safety_boot_clear_fault_rose_since_locked(link, s_boot_clear_last_attempt_tick_ms))) {
             /* 2026-09-28 review fix: the retry budget exists ONLY to re-offer
              * the SAME stale S6a a refused clear left latched. Once a clear
@@ -1242,6 +1490,7 @@ bool safety_apply_diag(SafetyLinkClass *link, const uart_proto_message_t *msg)
              * retry slot. */
             s_boot_clean = false;
         } else if (s_boot_clear_attempts < SAFETY_LINK_BOOT_CLEAR_MAX_ATTEMPTS &&
+                   (!s_update_mode || s_update_reboot_seen) &&
                    (s_boot_clear_attempts == 0u ||
                     (now - s_boot_clear_last_attempt_tick_ms) >= SAFETY_LINK_BOOT_CLEAR_RETRY_GAP_MS) &&
                    link->fault_sources == 0u &&
@@ -1258,7 +1507,8 @@ bool safety_apply_diag(SafetyLinkClass *link, const uart_proto_message_t *msg)
                      ((link->peer_protocol_version >= 17u && !link->cached.diag_trip_seq_known) ||
                       (link->peer_protocol_version >= 18u && !link->cached.diag_boot_id_known))) &&
                    link->cached.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED &&
-                   link->cached.diag_trip_reason == SAFETY_LINK_TRIP_REASON_MAIN_FAULT) {
+                   link->cached.diag_trip_reason == SAFETY_LINK_TRIP_REASON_MAIN_FAULT &&
+                   link->cached.diag_trip_mask == SAFETY_LINK_S6A_TRIP_MASK) {
             want_boot_clear = true;
             /* s_boot_clear_attempts is NOT incremented here -- only on
              * ESP_OK from the actual send, in safety_link_service_boot_

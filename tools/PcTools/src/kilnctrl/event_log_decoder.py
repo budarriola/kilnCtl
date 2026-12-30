@@ -44,6 +44,7 @@ __all__ = [
     "Severity",
     "Source",
     "FiringCode",
+    "decode_witness_arg",
     "AutotuneCode",
     "EventLogFormatError",
     "EventRecord",
@@ -94,6 +95,15 @@ class FiringCode(IntEnum):
     RESUMED = 2
     DONE = 3
     FAULTED = 4
+    RAMP_LAG_STARTED = 5
+    RAMP_LAG_CLEARED = 6
+    # WP7b (docs/WITNESS_CONE.md sec 7): cone witness. arg: WITNESS = (new_dwell_min << 16) | old_dwell_min; WITNESS_LEARN =
+    # new learned offset in 0.1 C; WITNESS_TRIM = new trim in 0.1 C (see decode_witness_arg).
+    WITNESS = 7
+    WITNESS_LEARN = 8
+    WITNESS_TRIM = 9
+    LEADBACK_DEFER = 11  # LEADBACK round 3: a finish-short verdict was deferred (lead back-off off for the run); zone = the zone of the verdict, note "lb off z2" (or "creep z2": the zone still creeps toward its peak, PLATEAU-KNIFE)
+    G4_FOLLOW = 10  # g4follow: guard 4 handed a zone that stopped climbing to a peer; zone = that zone, note "g4 stall z2>z1"
 
 
 class AutotuneCode(IntEnum):
@@ -107,6 +117,11 @@ class SystemCode(IntEnum):
     TIME_SYNC = 32
     # FQ-01: first record of each boot, arg = boot_history seq.
     BOOT = 33
+    # AUDIT5 LOW-6: marker record. The board appends one after the last record when it left unreadable records out
+    # of a download; decode_stream() inserts one in place of every run of slots it could not decode. arg = count.
+    LOG_SKIPPED = 34
+    # AGEFW-2: the element ageing result changed to (WARN) or back from (INFO) a warning state; zone = the zone named, arg = percent, note "step z2 -40%".
+    ELEMENTS = 35
 
 
 class EventLogFormatError(ValueError):
@@ -155,21 +170,75 @@ def decode_record(data: bytes) -> EventRecord:
 def decode_stream(data: bytes) -> list[EventRecord]:
     """Decodes a back-to-back stream of records (exactly what GET
     /api/logs/firing or /api/logs/autotune returns -- log_http.c streams
-    RECORD_SIZE-byte chunks with no delimiter). Raises EventLogFormatError
-    if the stream length is not a whole multiple of RECORD_SIZE (a
-    truncated final record) or if any individual record fails to decode."""
-    if len(data) % RECORD_SIZE != 0:
+    RECORD_SIZE-byte chunks with no delimiter).
+
+    AUDIT5 LOW-6: one bad record no longer refuses the whole log. A slot that does not decode (bad magic/version,
+    or a short final record) is skipped and MARKED: a SYSTEM/LOG_SKIPPED record (arg = how many consecutive slots,
+    note says so) takes its place, carrying the previous good record's uptime so boot-segment logic is not
+    disturbed. The rest of the log stays readable. (decode_record() still raises for a single bad record, and a
+    stream in which NO record decodes -- an old text-format log -- is still refused as a whole.)"""
+    out: list[EventRecord] = []
+    bad_run = 0
+    last_uptime = 0
+
+    def flush() -> None:
+        nonlocal bad_run
+        if bad_run:
+            out.append(
+                EventRecord(
+                    severity=Severity.WARN,
+                    source=Source.SYSTEM,
+                    code=SystemCode.LOG_SKIPPED,
+                    zone=ZONE_NONE,
+                    uptime_s=last_uptime,
+                    arg=bad_run,
+                    note="unreadable record(s) skipped",
+                )
+            )
+            bad_run = 0
+
+    for i in range(0, len(data), RECORD_SIZE):
+        chunk = data[i : i + RECORD_SIZE]
+        try:
+            rec = decode_record(chunk)
+        except EventLogFormatError:
+            bad_run += 1
+            continue
+        flush()
+        out.append(rec)
+        last_uptime = rec.uptime_s
+    flush()
+    if data and not any(r.code != SystemCode.LOG_SKIPPED or r.source != Source.SYSTEM for r in out):
+        # Nothing in the stream decodes: this is not an event log of this build at all (an old text-format log,
+        # the wrong file). Refuse it loudly instead of returning a list of "skipped" markers.
         raise EventLogFormatError(
-            f"stream length {len(data)} is not a multiple of RECORD_SIZE ({RECORD_SIZE}) -- "
-            "truncated final record"
+            "no record in the stream decodes as this build's event_log format (old text-format log, or not an "
+            "event log) -- refusing to guess"
         )
-    return [decode_record(data[i : i + RECORD_SIZE]) for i in range(0, len(data), RECORD_SIZE)]
+    return out
 
 
 _SEVERITY_NAMES = {Severity.INFO: "INFO", Severity.WARN: "WARN", Severity.ERROR: "ERROR"}
 _SOURCE_NAMES = {Source.FIRING: "FIRING", Source.AUTOTUNE: "AUTOTUNE", Source.SYSTEM: "SYSTEM"}
 _FIRING_CODE_NAMES = {c.value: c.name for c in FiringCode}
 _AUTOTUNE_CODE_NAMES = {c.value: c.name for c in AutotuneCode}
+
+
+def decode_witness_arg(rec: EventRecord):
+    """WP7b: the structured meaning of a FIRING witness record's arg, else None.
+
+    WITNESS (7): {"new_dwell_min", "old_dwell_min"} from (new << 16) | old (unsigned 16-bit halves).
+    WITNESS_LEARN (8): {"offset_c"} (arg is 0.1 C). WITNESS_TRIM (9): {"trim_c"} (arg is 0.1 C)."""
+    if rec.source != Source.FIRING:
+        return None
+    if rec.code == FiringCode.WITNESS:
+        raw = rec.arg & 0xFFFFFFFF
+        return {"new_dwell_min": (raw >> 16) & 0xFFFF, "old_dwell_min": raw & 0xFFFF}
+    if rec.code == FiringCode.WITNESS_LEARN:
+        return {"offset_c": rec.arg / 10.0}
+    if rec.code == FiringCode.WITNESS_TRIM:
+        return {"trim_c": rec.arg / 10.0}
+    return None
 
 
 def format_record(rec: EventRecord) -> str:
@@ -186,10 +255,17 @@ def format_record(rec: EventRecord) -> str:
         code = "TIME_SYNC"
     elif rec.source == Source.SYSTEM and rec.code == SystemCode.BOOT:
         code = "BOOT"
+    elif rec.source == Source.SYSTEM and rec.code == SystemCode.LOG_SKIPPED:
+        code = "LOG_SKIPPED"
+    elif rec.source == Source.SYSTEM and rec.code == SystemCode.ELEMENTS:
+        code = "ELEMENTS"
     else:
         code = f"CODE{rec.code}"
     zone = "-" if rec.zone == ZONE_NONE else str(rec.zone)
     note = f" note={rec.note!r}" if rec.note else ""
+    wa = decode_witness_arg(rec)
+    if wa is not None:
+        note += " " + " ".join(f"{k}={v}" for k, v in wa.items())
     return f"[{rec.uptime_s:>8}s] {sev:<5} {src:<8} {code:<12} zone={zone} arg={rec.arg}{note}"
 
 

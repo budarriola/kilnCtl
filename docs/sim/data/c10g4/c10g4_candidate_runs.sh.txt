@@ -1,0 +1,14 @@
+#!/bin/bash
+cd /c/wt/c10g4_scratch
+R=/c/wt/c10g4_zumoan/docs/sim/data/c10g4/c10g4_run.py
+GC=/c/wt/c10g4_zumoan/docs/sim/data/g4climb/g4climb_rows.py
+E=bld6/kilnctl_host_tests_sim_realexec.exe
+FL="RX_FAULT=dead,RX_FAULT_AT=600;RX_FAULT=dead,RX_FAULT_AT=850;RX_FAULT=k4,RX_FAULT_AT=600;RX_FAULT=k4,RX_FAULT_AT=850;RX_FAULT=pulled,RX_FAULT_AT=600;RX_FAULT=pulled,RX_FAULT_AT=850;RX_FAULT=detached,RX_FAULT_AT=600;RX_FAULT=detached,RX_FAULT_AT=850;RX_FAULT=frozen,RX_FAULT_AT=600;RX_FAULT=frozen,RX_FAULT_AT=850;RX_FAULT=nstuck,RX_FAULT_AT=600;RX_FAULT=nstuck,RX_FAULT_AT=850"
+python $R $E gg/g repro_c.csv --set repro --workers 4 --env C10G4_MODE=3 > c1.log 2>&1
+for z in 0 1 2; do for rate in 0.05 0.1 0.15 0.3; do for m in 0 3; do
+  python $R $E gg/g sl_z${z}_${rate}_m$m.csv --set faults --workers 4 --faults slide --plants ok2,ok3 --env C10G4_MODE=$m --env RX_SLIDE_CPM=$rate --env RX_FAULT_ZONE=$z > s.log 2>&1
+done; done; done
+python $R $E gg/g faults_c.csv --set faults --workers 4 --env C10G4_MODE=3 > c2.log 2>&1
+python $GC bld6 --out gc_flt_c.csv --jobs 4 --plants z3_nom,z1_nom --strengths 1.0,0.8 --cones 6 --ramps med --cts 1,0 --faults "$FL" --tag c --extra-env C10G4_MODE=3 > c3.log 2>&1
+python $R $E gg/g width_c.csv --set width --workers 4 --env C10G4_MODE=3 > c4.log 2>&1
+echo ALLDONE > run3.done

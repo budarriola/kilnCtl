@@ -7,6 +7,7 @@
 
 #include "MAX31856.h"
 #include "dashboard_http.h"
+#include "persist_scratch.h" /* the status snapshot of the refresh lives in PSRAM */
 #include "kiln_io.h"
 #include "safety_trip_words.h" /* safety_fault_source_words() -- decode the safety fault-source
                                  * mask instead of showing the operator a bare hex value
@@ -15,6 +16,7 @@
 #include "ui_page_temperature_safety.h" /* UI_PLAN.md 6.3: the K4 safety-relay label text, pure
                                           * and host-testable -- see that file's header comment. */
 #include "ui_theme.h"
+#include "ui_label_util.h"
 #include "ui_topbar.h"
 #include "zones_config_accessors.h"
 
@@ -78,8 +80,7 @@
 // UI_PAGE_TEMPERATURE_WORST_CASE_HEIGHT_PX.
 //
 // Known gaps, documented rather than silently missing:
-// - **Zone names.** zones_http.h exposes no public getter for a zone's
-//   configured name, so each zone row shows "Zone N".
+// - **Zone names.** (LCDFIX) each zone row shows the name from the settings (zones_config_get_name()), "Zone N" while it is empty.
 //
 // 2026-08-27+1 owner request ("the user should be able to assign names to
 // relays not assigned to zones as well"): non-zone-owned relay buttons now
@@ -163,6 +164,7 @@ _Static_assert(UI_PAGE_TEMPERATURE_WORST_CASE_HEIGHT_PX <= UI_THEME_PAGE_CONTENT
 
 typedef struct {
     lv_obj_t *temp_label;
+    lv_obj_t *name_label; /* LCDFIX: the zone's name from the settings, "Zone n" while it is empty; rewritten every refresh (the page is built once) */
 } zone_widgets_t;
 
 /* Ties a relay toggle button's LV_EVENT_CLICKED callback back to which
@@ -223,44 +225,79 @@ static void refresh_cb(lv_timer_t *timer)
 
     /* Same plain-C getter dashboard_http.c's GET /api/status handler and
      * ui_page_home.c's refresh both call -- TODO.md 10.1a. */
-    dashboard_status_t ds;
-    dashboard_get_status(&ds);
+    /* PSRAM, not this frame: dashboard_status_t is 1136 B and the LVGL task's deepest stack path runs through this callback (check_all_task_stack_budgets). */
+    dashboard_status_t *ds = persist_scratch_alloc(sizeof(*ds));
+    if (ds == NULL) {
+        return; /* out of memory: skip this tick, the next one tries again */
+    }
+    dashboard_get_status(ds);
 
     for (uint8_t zi = 0; zi < s_zone_count; zi++) {
         char buf[24];
         const dashboard_channel_status_t *ch = NULL;
-        for (size_t i = 0; i < ds.channel_count; i++) {
-            /* Legacy zone_index == MAX31856 channel mapping, same as
-             * ui_page_home.c / dashboard_http.c. */
-            if (ds.channels[i].channel == zi) {
-                ch = &ds.channels[i];
+        /* A6: the channel shown is the one the zone's thermo_mask names (lowest set bit), not the
+         * zone index; a zone with no mask falls back to the legacy zone == channel mapping. */
+        uint8_t want_ch = zi;
+        bool no_sensor = false; /* readable mask 0: TC-less ON/OFF zone shows "--", no legacy channel fallback */
+        {
+            uint8_t m = 0;
+            if (zones_config_get_thermo_mask(zi, &m) && m == 0) {
+                no_sensor = true;
+            } else if (m != 0 && !zones_thermo_mask_is_safety_tc(m)) {
+                want_ch = 0;
+                while (!((m >> want_ch) & 1u)) {
+                    want_ch++;
+                }
+            }
+        }
+        for (size_t i = 0; !no_sensor && i < ds->channel_count; i++) {
+            if (ds->channels[i].channel == want_ch) {
+                ch = &ds->channels[i];
                 break;
             }
         }
         /* ch->stale is the shared user-facing rule (older than
          * KILN_TEMP_STALE_AGE_MS), not the driver's per-poll flag -- see
          * dashboard_http.h. "--" is the honest answer for a stale reading. */
-        if (ch && ch->valid && !ch->stale) {
+        uint8_t zone_tmask = 0;
+        if (zones_config_get_thermo_mask(zi, &zone_tmask) && zones_thermo_mask_is_safety_tc(zone_tmask)) {
+            /* A5: this zone's sensor is the safety processor's J7 thermocouple, not channel zi
+             * (the legacy zone==channel mapping above would show an unrelated, unused channel). */
+            if (ds->safety_temp_valid) {
+                snprintf(buf, sizeof(buf), "J7 %.1f %s",
+                         (double)unit_pref_convert(ds->safety_temp_c, ds->temp_unit, UNIT_PREF_KIND_ABSOLUTE),
+                         unit_pref_suffix(ds->temp_unit));
+            } else {
+                snprintf(buf, sizeof(buf), "J7 -- %s", unit_pref_suffix(ds->temp_unit));
+            }
+        } else if (ch && ch->valid && !ch->stale) {
             snprintf(buf, sizeof(buf), "%.1f %s",
-                     (double)unit_pref_convert(ch->temp_c, ds.temp_unit, UNIT_PREF_KIND_ABSOLUTE),
-                     unit_pref_suffix(ds.temp_unit));
+                     (double)unit_pref_convert(ch->temp_c, ds->temp_unit, UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(ds->temp_unit));
         } else {
-            snprintf(buf, sizeof(buf), "-- %s", unit_pref_suffix(ds.temp_unit));
+            snprintf(buf, sizeof(buf), "-- %s", unit_pref_suffix(ds->temp_unit));
         }
-        lv_label_set_text(s_zone[zi].temp_label, buf);
+        ui_label_set_text_if_changed(s_zone[zi].temp_label, buf);
+        if (s_zone[zi].name_label != NULL) {
+            char zname[24];
+            if (!(zones_config_get_name(zi, zname, sizeof(zname)) && zname[0] != '\0')) {
+                snprintf(zname, sizeof(zname), "Zone %u", (unsigned)zi + 1u);
+            }
+            ui_label_set_text_if_changed(s_zone[zi].name_label, zname);
+        }
     }
 
     for (uint8_t r = 0; r < KILN_IO_RELAY_COUNT; r++) {
         if (!s_relay_btn[r]) {
             continue;
         }
-        bool on = ds.io_ready && ds.relay_on[r];
+        bool on = ds->io_ready && ds->relay_on[r];
         /* Recomputed every tick -- see relay_is_zone_owned()'s own comment
          * on why this can never be a build-time-only check. */
         bool zone_owned = relay_is_zone_owned((uint8_t)(r + 1));
 
         char label_buf[48];
-        if (!ds.io_ready) {
+        if (!ds->io_ready) {
             snprintf(label_buf, sizeof(label_buf), "Relay %u\nno board", (unsigned)r);
         } else if (zone_owned) {
             /* Legible reason, not a control that silently does nothing --
@@ -287,7 +324,7 @@ static void refresh_cb(lv_timer_t *timer)
                 snprintf(label_buf, sizeof(label_buf), "Relay %u\n%s", (unsigned)r, on ? "ON" : "OFF");
             }
         }
-        lv_label_set_text(s_relay_label[r], label_buf);
+        ui_label_set_text_if_changed(s_relay_label[r], label_buf);
 
         if (zone_owned) {
             /* LV_STATE_DISABLED -- LVGL does not deliver LV_EVENT_CLICKED to
@@ -312,15 +349,16 @@ static void refresh_cb(lv_timer_t *timer)
      * why that flag means ARMED, not "relay energized"). */
     if (s_safety_label) {
         char safety_buf[24];
-        ui_page_temperature_safety_text(ds.safety_relay_known, ds.safety_relay_energized, safety_buf,
+        ui_page_temperature_safety_text(ds->safety_relay_known, ds->safety_relay_energized, safety_buf,
                                          sizeof(safety_buf));
-        lv_label_set_text(s_safety_label, safety_buf);
+        ui_label_set_text_if_changed(s_safety_label, safety_buf);
         lv_obj_set_style_text_color(s_safety_label,
-                                     (ds.safety_relay_known && ds.safety_relay_energized)
+                                     (ds->safety_relay_known && ds->safety_relay_energized)
                                          ? UI_THEME_ACCENT_4
                                          : UI_THEME_COLOR_TEXT_SECONDARY,
                                      0);
     }
+    free(ds);
 }
 
 static void relay_toggle_apply(void *user_data)
@@ -461,12 +499,17 @@ static void build_zone_temp_row(lv_obj_t *parent, uint8_t zone_index)
     char name_buf[16];
     /* Same "no zone-name getter" gap as ui_page_home.c -- see this file's
      * header comment. */
-    snprintf(name_buf, sizeof(name_buf), "Zone %u", (unsigned)zone_index);
+    snprintf(name_buf, sizeof(name_buf), "Zone %u", (unsigned)zone_index + 1u);
     lv_label_set_text(name, name_buf);
+    s_zone[zone_index].name_label = name;
 
     lv_obj_t *temp = lv_label_create(row);
     lv_obj_set_style_text_color(temp, UI_THEME_COLOR_TEXT_PRIMARY, 0);
-    lv_label_set_text(temp, "-- C");
+    /* Placeholder until the first refresh_cb() tick, in the selected unit
+     * (owner 2026-12-05: the selected unit is used everywhere). */
+    char temp_buf[12];
+    snprintf(temp_buf, sizeof(temp_buf), "-- %s", unit_pref_suffix(unit_pref_get()));
+    lv_label_set_text(temp, temp_buf);
     s_zone[zone_index].temp_label = temp;
 }
 

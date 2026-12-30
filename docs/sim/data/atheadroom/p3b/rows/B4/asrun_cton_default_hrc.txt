@@ -1,0 +1,9 @@
+  detail zone HRC B4 el 23020 est 20808 sum 43828 cap 57600
+  detail zone HRC B4 el 23620 est 20288 sum 43908 cap 57600
+  detail zone HRC B4 el 24220 est 19792 sum 44012 cap 57600
+  detail zone HRC B4 el 24820 est 20450 sum 45270 cap 57600
+  detail zone HRC B4 el 25420 est 20542 sum 45962 cap 57600
+  detail zone HRC B4 el 26020 est 19994 sum 46014 cap 57600
+  detail zone HRC FIRE n=2624 zone 2 level 793.0 P 0.875 thr 0.85 multi
+autotune: state 6 (NOT DONE) flags 0x00046, ended at 48700 s (13.53 h), T_test 793 C, dwell 0 s, peak 813 C, reason "zone 3 or a neighbour: element weak or dead, or TC out of place"
+  phases: RAMP@1s HOLD@18231s CLIMB@21824s SETTLE@26241s DWELL@39421s; checkpoint tick 21821, relay ticks 0; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 3600 s remaining

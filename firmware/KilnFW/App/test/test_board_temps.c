@@ -248,6 +248,10 @@ static void test_start_success_flows_into_get(void)
     TEST_CHECK(err == ESP_OK, "board_temps_get() returns ESP_OK after a successful start");
     TEST_CHECK(out.esp32_valid == true, "esp32_valid is true after board_temps_start() succeeded");
     TEST_CHECK_NEAR(out.esp32_c, 57.25, 0.001, "esp32_c reads the value fake_sysinfo_set_temp_celsius() armed");
+    TEST_CHECK(out.cpu_mhz == 240u, "cpu_mhz reports hal_sysinfo_cpu_mhz() (240 MHz pinned in sdkconfig.defaults)");
+    fake_sysinfo_set_cpu_mhz(160u);
+    board_temps_get(&out, NULL, 0);
+    TEST_CHECK(out.cpu_mhz == 160u, "cpu_mhz follows the scripted clock, not a constant");
 }
 
 static void test_start_failure_propagates_and_get_stays_invalid(void)

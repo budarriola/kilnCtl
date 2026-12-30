@@ -1,0 +1,1 @@
+[{"name": "guard 2 arm not relieved", "file": "firmware/KilnFW/App/drivers/control/thermal_guard.c", "find": "&& !g1ct_post_drop_relief(state, cfg, in)) {", "replace": ") {"}]

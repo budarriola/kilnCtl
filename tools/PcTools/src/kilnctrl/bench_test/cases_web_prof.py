@@ -811,7 +811,7 @@ def _case_zone05(ctx: dict) -> CaseResult:
     return verdict
 
 
-#: autotune_state_name() emits idle/settling/stepping/relay_approach/relay_cycling/done/aborted/unknown;
+#: autotune_state_name() emits idle/allzones/done/aborted/unknown;
 #: anything outside the terminal set is treated as active (same convention as cases_web_dash).
 _AT_NOT_ACTIVE = ("idle", "done", "aborted")
 
@@ -830,7 +830,7 @@ def _short_zones(z: dict, tc: int) -> Optional[CaseResult]:
 
 def _case_zone06(ctx: dict) -> CaseResult:
     miss = _missing_tokens(_html(ctx, "/settings/zones"), [
-        "atStartBtn", "atAbortBtn", "atAcceptBtn", "atAckUnsettled",
+        "azStartBtn", "azAbortBtn", "azAcceptBtn",
         "/api/autotune/start", "/api/autotune/abort", "/api/autotune/accept"])
     if miss:
         return CaseResult(Verdict.FAIL, reason=f"served /settings/zones HTML missing {miss}")
@@ -853,61 +853,14 @@ def _case_zone06(ctx: dict) -> CaseResult:
 
 
 def _case_zone07(ctx: dict) -> CaseResult:
-    s, b = _GET(ctx, "/api/tuning_recommendations")
-    if s != 200 or not isinstance(b, dict):
-        return CaseResult(Verdict.FAIL, reason=f"GET /api/tuning_recommendations non-JSON or failed (status={s})")
-    if b.get("schema_version") != 1:
-        return CaseResult(Verdict.FAIL, reason=f"schema_version {b.get('schema_version')!r} != 1")
-    recs = b.get("recommendations")
-    if not isinstance(recs, list):
-        return CaseResult(Verdict.FAIL, reason="recommendations missing or not a list")
-    miss = _missing_tokens(_html(ctx, "/settings/zones"), ["tuningRecPanel", "tuningRecResult"])
-    if miss:
-        return CaseResult(Verdict.FAIL, reason=f"served /settings/zones HTML missing {miss}")
-    if not recs:
-        return CaseResult(Verdict.INCONCLUSIVE, reason="recommendations is empty (fallback artifact baked in)")
-    if not any(isinstance(r, dict) and isinstance(r.get("method"), str) and r["method"] for r in recs):
-        return CaseResult(Verdict.FAIL, reason="no recommendation row carries a non-empty method")
-    return CaseResult(Verdict.PASS, observed={"rows": len(recs)})
+    """GET /api/tuning_recommendations and the page panel were removed with the one-zone autotune (OLDTUNE-D); nothing to observe."""
+    return CaseResult(Verdict.SKIP, reason="the tuning recommendation route and page panel were removed with the one-zone autotune")
 
 
 def _case_zone08(ctx: dict) -> CaseResult:
-    at05 = _host_result(ctx, "AT-05")
-    if at05 is None:
-        return CaseResult(Verdict.NOT_RUN, reason="AT-05 did not run in this invocation")
-    s, b = _GET(ctx, "/api/autotune/matrix")
-    if s != 200 or not isinstance(b, dict):
-        return CaseResult(Verdict.FAIL, reason=f"GET /api/autotune/matrix failed (status={s})")
-    n, cells = b.get("zone_count"), b.get("cells")
-    if not isinstance(n, int) or not isinstance(cells, list) or len(cells) != n * n:
-        return CaseResult(Verdict.FAIL, reason=f"cells has {len(cells) if isinstance(cells, list) else cells!r} entries, expected zone_count^2 = {n!r}**2")
-    seen = set()
-    for c in cells:
-        if not isinstance(c, dict) or not (isinstance(c.get("i"), int) and isinstance(c.get("j"), int)):
-            return CaseResult(Verdict.FAIL, reason=f"malformed cell {c}")
-        seen.add((c["i"], c["j"]))
-        if c.get("valid") and not all(isinstance(c.get(k), (int, float)) for k in ("k", "tau_s", "dead_time_s")):
-            return CaseResult(Verdict.FAIL, reason=f"valid cell {(c['i'], c['j'])} lacks numeric k/tau_s/dead_time_s")
-    if len(seen) != n * n:
-        return CaseResult(Verdict.FAIL, reason="cells do not cover each (i,j) exactly once")
-    rga = b.get("rga")
-    if not isinstance(rga, dict):
-        return CaseResult(Verdict.FAIL, reason="rga object missing")
-    if rga.get("available"):
-        rn, zl, lam = rga.get("n"), rga.get("zones"), rga.get("lambda")
-        if (not isinstance(rn, int) or rn < 2 or not isinstance(zl, list) or len(zl) != rn
-                or not isinstance(lam, list) or len(lam) != rn
-                or not all(isinstance(r, list) and len(r) == rn and all(isinstance(x, (int, float)) for x in r) for r in lam)
-                or not isinstance(rga.get("det"), (int, float))):
-            return CaseResult(Verdict.FAIL, reason=f"rga available but malformed: {rga}")
-    elif not (isinstance(rga.get("reason"), str) and rga["reason"]):
-        return CaseResult(Verdict.FAIL, reason="rga unavailable without a reason string")
-    miss = _missing_tokens(_html(ctx, "/settings/zones"), ["couplingMatrix", "rgaMatrix"])
-    if miss:
-        return CaseResult(Verdict.FAIL, reason=f"served /settings/zones HTML missing {miss}")
-    if at05.verdict == Verdict.PASS and n and not any(c.get("valid") for c in cells):
-        return CaseResult(Verdict.FAIL, reason="AT-05 PASSed but every matrix cell is valid:false")
-    return CaseResult(Verdict.PASS, observed={"zone_count": n})
+    """The coupling matrix and Relative Gain Array on the zones page were filled by one-zone step tests; both are
+    removed with them (OLDTUNE), so there is nothing to observe."""
+    return CaseResult(Verdict.SKIP, reason="the coupling matrix route and page section were removed with the one-zone autotune")
 
 
 def _case_zone09(ctx: dict) -> CaseResult:

@@ -24,6 +24,30 @@
 #include "touch_dev.h"
 #include "ui_theme.h"
 
+/* Set when a panel flush fails (any task); serviced by lvgl_port_task before
+ * lv_timer_handler() (never from the flush callback, which must not call lv_*
+ * mutators): the failed region is stale on the glass now that identical
+ * redraws are skipped, so the whole screen and overlay layers are
+ * invalidated once. Whole-screen rather than the failed area because the
+ * async completion callback does not know the area and a single bool is
+ * race-free across the two writer tasks. */
+static volatile bool s_flush_failed;
+
+/* Failure WARNs and the redraw heal are each limited to about 1 per second so a
+ * persistent fast failure cannot flood the log or spin lvgl_port_task (when
+ * frames exceed 33 ms lv_timer_handler returns ~0 and the task would never block). */
+#define LVGL_PORT_FLUSH_FAIL_RATE_MS 1000u
+static uint32_t s_flush_warn_ms;
+static bool flush_warn_ok(void)
+{
+    uint32_t now = (uint32_t)((int64_t)hal_time_now_us() / 1000);
+    if (s_flush_warn_ms != 0 && (uint32_t)(now - s_flush_warn_ms) < LVGL_PORT_FLUSH_FAIL_RATE_MS) {
+        return false;
+    }
+    s_flush_warn_ms = now ? now : 1;
+    return true;
+}
+
 static const char *TAG = "lvgl_port";
 
 /* LVGL is not thread-safe: every lv_* call below (flush callback, indev
@@ -133,8 +157,7 @@ static void lv_tick_timer_cb(void *arg)
 /* DISPLAY_ST7796_PLAN.md 9.1: the measurement the plan asks for before any
  * DMA/async work is trusted, made reportable rather than requiring a bench
  * session with a scope. Written only from ili9488_flush_cb() (lvgl_port_task,
- * this file's own single-writer convention -- e.g. s_timer_handler_calls
- * below), read by lvgl_port_get_flush_stats() from any task, same pattern.
+ * this file's own single-writer convention), read by lvgl_port_get_flush_stats() from any task, same pattern.
  * s_max_flush_us is a running high-water mark since boot, never reset --
  * exactly what "worst chunked flush this board has actually pushed" needs to
  * mean for a decision like 9.2/9.6's. */
@@ -213,7 +236,8 @@ static void ili9488_flush_async_done(void *ctx, esp_err_t result)
     async_flush_ctx_t *actx = (async_flush_ctx_t *)ctx;
 
     if (result != ESP_OK) {
-        ESP_LOGW(TAG, "async flush failed: %s", esp_err_to_name(result));
+        if (flush_warn_ok()) ESP_LOGW(TAG, "async flush failed: %s", esp_err_to_name(result));
+        s_flush_failed = true;
     }
 
     uint32_t flush_us = (uint32_t)((int64_t)hal_time_now_us() - actx->flush_start_us);
@@ -293,7 +317,8 @@ static void ili9488_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t 
             err = ILI9488_blit_data_async(p->display, px_map, (size_t)w * (size_t)h * bytes_per_pixel,
                                            ili9488_flush_async_done, &s_async_flush_ctx);
             if (err != ESP_OK) {
-                ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+                if (flush_warn_ok()) ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+                s_flush_failed = true;
             }
             /* ili9488_flush_async_done() -- called either just now,
              * synchronously, or later from the owner task -- owns both the
@@ -305,7 +330,8 @@ static void ili9488_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t 
          * never called, so nothing will invoke ili9488_flush_async_done()
          * for this flush -- finish the bookkeeping and flush_ready here,
          * exactly as the synchronous path below does on any failure. */
-        ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+        if (flush_warn_ok()) ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+        s_flush_failed = true;
         uint32_t flush_us = (uint32_t)((int64_t)hal_time_now_us() - flush_start_us);
         flush_stats_record(flush_us);
         lv_display_flush_ready(disp);
@@ -326,7 +352,8 @@ static void ili9488_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t 
             if (err == ESP_OK) err = end_err;
         }
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+            if (flush_warn_ok()) ESP_LOGW(TAG, "flush [%u,%u %ux%u] failed: %s", x, y, w, h, esp_err_to_name(err));
+            s_flush_failed = true;
         }
 
         uint32_t flush_us = (uint32_t)((int64_t)hal_time_now_us() - flush_start_us);
@@ -820,20 +847,6 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
  * sleep before the next call is needed -- honoured directly rather than a
  * fixed poll period, same idea as every other "sleep until there's real
  * work" task in this codebase. */
-/* ONE-OFF root-cause probe (2026-08-21): touch_read_cb_count staying at 0
- * forever with the indev confirmed to exist (lvgl_port_indev_exists()) means
- * either lv_timer_handler() itself is never being called (this task never
- * runs, or is stuck before its first iteration) or it runs but skips the
- * indev's read timer specifically. This counter settles the first half:
- * incremented on every loop iteration, read back the same way as the other
- * touch diagnostics. */
-static volatile uint32_t s_timer_handler_calls;
-
-void lvgl_port_get_timer_handler_calls(uint32_t *calls)
-{
-    if (calls) *calls = s_timer_handler_calls;
-}
-
 /* screen_idle_task (screen_idle.c) requests a blank purely by flipping its
  * own screen_on flag to false -- it does not touch the display. This is the
  * other half of that handoff: on the on->off edge, this (the sole legal
@@ -913,6 +926,23 @@ static void lvgl_port_service_idle_wake(void)
         if (sys) lv_obj_invalidate(sys);
         s_port.last_screen_on = true;
     }
+}
+
+static uint32_t s_flush_heal_ms;
+
+static void lvgl_port_service_flush_failed(void)
+{
+    if (!s_flush_failed) return;
+    uint32_t now = (uint32_t)((int64_t)hal_time_now_us() / 1000);
+    if (s_flush_heal_ms != 0 && (uint32_t)(now - s_flush_heal_ms) < LVGL_PORT_FLUSH_FAIL_RATE_MS) return;
+    s_flush_failed = false;
+    s_flush_heal_ms = now ? now : 1;
+    ESP_LOGW(TAG, "a flush failed -- forcing a full redraw");
+    lv_obj_invalidate(lv_screen_active());
+    lv_obj_t *top = lv_layer_top();
+    if (top) lv_obj_invalidate(top);
+    lv_obj_t *sys = lv_layer_sys();
+    if (sys) lv_obj_invalidate(sys);
 }
 
 /* Set by lvgl_port_request_tap_dump() (any task), cleared here once
@@ -1123,6 +1153,7 @@ static void lvgl_port_task(void *arg)
     while (true) {
         lvgl_port_service_idle_blank();
         lvgl_port_service_idle_wake();
+        lvgl_port_service_flush_failed();
         if (s_tap_dump_requested) {
             /* Cleared BEFORE the call, not after: a second request arriving
              * while the dump is running is picked up on the NEXT loop
@@ -1158,11 +1189,14 @@ static void lvgl_port_task(void *arg)
                 xSemaphoreGive(s_ui_walk.done);
             }
         }
-        s_timer_handler_calls++;
         uint32_t sleep_ms = lv_timer_handler();
         if (sleep_ms == LV_NO_TIMER_READY) sleep_ms = 50;
         if (sleep_ms < 1) sleep_ms = 1;
-        vTaskDelay(pdMS_TO_TICKS(sleep_ms));
+        /* FWSLOT-L5: this task must always yield at least one tick. At CONFIG_FREERTOS_HZ=100 pdMS_TO_TICKS(1..9) is 0, and
+         * vTaskDelay(0) does not block, so a short lv_timer_handler() hint would spin the LVGL task and starve lower priorities. */
+        TickType_t delay_ticks = pdMS_TO_TICKS(sleep_ms);
+        if (delay_ticks < 1) delay_ticks = 1;
+        vTaskDelay(delay_ticks);
     }
 }
 
@@ -1303,7 +1337,7 @@ esp_err_t lvgl_port_start(ILI9488Class *display, const touch_dev_t *touch_dev, s
      *
      * "~17KB, comfortably more than the 8KB needed" turned out not to hold:
      * confirmed live on the bench 2026-08-21 (this file's new
-     * touch_read_cb_count / lvgl_port_get_timer_handler_calls() counters,
+     * touch_read_cb_count and a since-removed timer-call counter,
      * added for the "all touch is dead" investigation, both stayed at
      * EXACTLY ZERO forever -- proving lvgl_port_task never ran a single
      * lv_timer_handler() call, not merely that touch itself was
@@ -1487,18 +1521,6 @@ bool lvgl_port_get_inject_verdict(uint32_t seq, bool *out_swallowed)
     return found;
 }
 
-/* ONE-OFF root-cause probe (2026-08-21): is s_port.lv_indev even non-NULL?
- * touch_read_cb_count staying at 0 forever (proven on the bench: it does not
- * move even across several seconds of idling with no injection at all) is
- * consistent with either (a) lv_indev_create() itself failing, in which case
- * touch_read_cb was never registered as anyone's read callback, or (b) the
- * indev existing but its internal read_timer never firing. This resolves
- * which. */
-bool lvgl_port_indev_exists(void)
-{
-    return s_port.lv_indev != NULL;
-}
-
 /* Exposes the touch indev so a caller can attach its own lv_indev_add_event_cb()
  * -- added for ui_lcd_lock.c's inactivity-lock activity hook
  * (docs/WEB_AUTH_PLAN.md section 8: "any touch event delivered to LVGL,
@@ -1506,7 +1528,7 @@ bool lvgl_port_indev_exists(void)
  * an indev-level LV_EVENT_PRESSED callback sees every press regardless of
  * which widget, if any, ends up handling it, unlike a callback attached to
  * one specific widget). Returns NULL before lvgl_port_start() has created
- * the indev, same as lvgl_port_indev_exists() reports false in that window. */
+ * the indev. */
 lv_indev_t *lvgl_port_get_indev(void)
 {
     return s_port.lv_indev;

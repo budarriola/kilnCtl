@@ -1,0 +1,59 @@
+case | rule fired | base: state flags end_s T_test | new: same | new reason / last sample of the aborting zone
+asrun_def_t80 | - | ('DONE', '0x10346', '49042', '716') | ('DONE', '0x10346', '49042', '716') | dwell ended at the 4 h maximum without settling: flagged not 
+asrun_def_t90 | - | ('NOT DONE', '0x00000', '20908', 'nan') | ('NOT DONE', '0x00000', '20908', 'nan') |  
+asrun_t100 | - | ('DONE', '0x04000', '35930', '887') | ('DONE', '0x04000', '35930', '887') | zone 3: element weak or dead, or too slow for the 16 h limit 
+asrun_t70 | - | ('DONE', '0x04000', '26560', '726') | ('DONE', '0x04000', '26560', '726') | zone 3: element weak or dead, or too slow for the 16 h limit 
+asrun_t75 | - | ('DONE', '0x04000', '28210', '756') | ('DONE', '0x04000', '28210', '756') | zone 3: element weak or dead, or too slow for the 16 h limit 
+asrun_t78 | - | ('DONE', '0x04000', '28090', '766') | ('DONE', '0x04000', '28090', '766') | zone 3: element weak or dead, or too slow for the 16 h limit 
+asrun_t80 | - | ('DONE', '0x04000', '28400', '773') | ('DONE', '0x04000', '28400', '773') | zone 3: element weak or dead, or too slow for the 16 h limit 
+asrun_t82 | - | ('DONE', '0x04000', '30310', '818') | ('DONE', '0x04000', '30310', '818') | zone 2: element weak or dead, or too slow for the 16 h limit 
+asrun_t85 | - | ('DONE', '0x04000', '30420', '800') | ('DONE', '0x04000', '30420', '800') | zone 3: element weak or dead, or too slow for the 16 h limit 
+asrun_t90 | - | ('DONE', '0x04000', '30390', '817') | ('DONE', '0x04000', '30390', '817') | zone 3: element weak or dead, or too slow for the 16 h limit 
+asrun_t95 | - | ('DONE', '0x04000', '32800', '840') | ('DONE', '0x04000', '32800', '840') | zone 3: element weak or dead, or too slow for the 16 h limit 
+high_def_t80 | RULE | ('DONE', '0x0008E', '42180', '948') | ('DONE', '0x10346', '51252', '766') | dwell ended at the 4 h maximum without settling: flagged not 
+high_def_t90 | RULE | ('DONE', '0x0008E', '38230', '948') | ('DONE', '0x10146', '51612', '805') | dwell ended at the 4 h maximum, stationary but u_inf not con 
+high_pwr085 | - | ('DONE', '0x00027', '35613', 'nan') | ('DONE', '0x00027', '35613', 'nan') | checkpoint stop: no headroom measured (or the run estimate i 
+high_pwr120_t80 | - | ('DONE', '0x10146', '45872', '926') | ('DONE', '0x10146', '45872', '926') | dwell measured at T_test (stationary, u_inf converged): K_i  
+high_ramp150 | RULE | ('DONE', '0x4010146', '55662', '990') | ('NOT DONE', '0x4000046', '49670', '958') | zone 3 or a neighbour: element weak or dead, or TC out of pl  ph/z/uc/lag/slope/fall=('4', '2', '0.950', '0.59', '-0.0034', '0')
+high_ramp600 | RULE | ('DONE', '0x000C6', '43540', '1007') | ('DONE', '0x00846', '44530', '983') | the zones did not settle within 4 h of the hold at T_test: n 
+high_ramp900 | RULE | ('DONE', '0x000C6', '43540', '1007') | ('DONE', '0x00846', '44530', '983') | the zones did not settle within 4 h of the hold at T_test: n 
+high_t100 | - | ('DONE', '0x10346', '52542', '931') | ('DONE', '0x10346', '52542', '931') | dwell ended at the 4 h maximum without settling: flagged not 
+high_t70 | - | ('DONE', '0x04000', '40400', '890') | ('DONE', '0x04000', '40400', '890') | zone 3: element weak or dead, or at its reachable maximum (f 
+high_t75 | - | ('DONE', '0x00015', '35123', 'nan') | ('DONE', '0x00015', '35123', 'nan') | checkpoint stop: no headroom measured (or the run estimate i 
+high_t78 | - | ('DONE', '0x00015', '35193', 'nan') | ('DONE', '0x00015', '35193', 'nan') | checkpoint stop: no headroom measured (or the run estimate i 
+high_t80 | - | ('DONE', '0x00027', '34983', 'nan') | ('DONE', '0x00027', '34983', 'nan') | checkpoint stop: no headroom measured (or the run estimate i 
+high_t82 | - | ('DONE', '0x00035', '34063', 'nan') | ('DONE', '0x00035', '34063', 'nan') | checkpoint stop: no headroom measured (or the run estimate i 
+high_t85 | - | ('DONE', '0x00015', '33213', 'nan') | ('DONE', '0x00015', '33213', 'nan') | checkpoint stop: no headroom measured (or the run estimate i 
+high_t85_ramp150 | - | ('DONE', '0x00027', '36043', 'nan') | ('DONE', '0x00027', '36043', 'nan') | checkpoint stop: no headroom measured (or the run estimate i 
+high_t85_ramp600 | - | ('DONE', '0x000C6', '35190', '918') | ('DONE', '0x000C6', '35190', '918') | zone 3: element weak or dead, or at its reachable maximum, o 
+high_t85_ramp900 | - | ('DONE', '0x000C6', '35190', '918') | ('DONE', '0x000C6', '35190', '918') | zone 3: element weak or dead, or at its reachable maximum, o 
+high_t90 | - | ('DONE', '0x000C6', '37240', '920') | ('DONE', '0x000C6', '37240', '920') | zone 3: element weak or dead, or at its reachable maximum, o 
+high_t95 | - | ('DONE', '0x10146', '56312', '923') | ('DONE', '0x10146', '56312', '923') | dwell ended at the 4 h maximum, stationary but u_inf not con 
+low_t100 | RULE | ('DONE', '0x80400C', '52200', '1220') | ('DONE', '0x10344', '57602', '1012') | whole-run limit of 16 h reached in the dwell: flagged dwell  
+low_t70 | - | ('DONE', '0x00015', '33683', 'nan') | ('DONE', '0x00015', '33683', 'nan') | checkpoint stop: no headroom measured (or the run estimate i 
+low_t75 | - | ('DONE', '0x00015', '33013', 'nan') | ('DONE', '0x00015', '33013', 'nan') | checkpoint stop: no headroom measured (or the run estimate i 
+low_t78 | RULE | ('NOT DONE', '0x80000E', '51262', '1123') | ('DONE', '0x000C6', '42680', '955') | zone 3: element weak or dead, or at its reachable maximum, o 
+low_t80 | RULE | ('NOT DONE', '0x80000E', '51284', '1139') | ('DONE', '0x000C6', '44110', '958') | zone 3: element weak or dead, or at its reachable maximum, o 
+low_t82 | RULE | ('NOT DONE', '0x80000E', '51293', '1152') | ('DONE', '0x000C6', '46600', '960') | zone 3: element weak or dead, or at its reachable maximum, o 
+low_t85 | RULE | ('NOT DONE', '0x80000E', '51242', '1171') | ('DONE', '0x10146', '55252', '963') | dwell measured at T_test (stationary, u_inf converged): K_i  
+low_t90 | RULE | ('NOT DONE', '0x80000E', '50921', '1202') | ('NOT DONE', '0x00046', '57570', '968') | zone 3 or a neighbour: element weak or dead, or TC out of pl  ph/z/uc/lag/slope/fall=('4', '2', '0.950', '0.31', '-0.0107', '0')
+low_t95 | - | ('DONE', '0x10144', '43972', '933') | ('DONE', '0x10144', '43972', '933') | dwell measured at T_test (stationary, u_inf converged): K_i  
+nom_def_t80 | RULE | ('DONE', '0x0008E', '40160', '948') | ('NOT DONE', '0x00046', '49760', '835') | zone 3 or a neighbour: element weak or dead, or TC out of pl  ph/z/uc/lag/slope/fall=('4', '2', '0.950', '0.60', '-0.0022', '0')
+nom_def_t90 | - | ('DONE', '0x0080E', '47330', '948') | ('DONE', '0x0080E', '47330', '948') | the zones did not settle within 4 h of the hold at T_test: n 
+nom_pwr085 | - | ('DONE', '0x00027', '35223', 'nan') | ('DONE', '0x00027', '35223', 'nan') | checkpoint stop: no headroom measured (or the run estimate i 
+nom_pwr120_t80 | RULE | ('NOT DONE', '0x00046', '43821', '1164') | ('DONE', '0x10146', '54862', '977') | dwell measured at T_test (stationary, u_inf converged): K_i  
+nom_ramp150 | - | ('DONE', '0x40344', '55992', '936') | ('DONE', '0x40344', '55992', '936') | relay measured: four settled cycles (cap suppressed 0) 
+nom_ramp600 | RULE | ('DONE', '0x0008E', '45300', '1222') | ('DONE', '0x00846', '44340', '1003') | the zones did not settle within 4 h of the hold at T_test: n 
+nom_ramp900 | RULE | ('DONE', '0x0008E', '45300', '1222') | ('DONE', '0x00846', '44340', '1003') | the zones did not settle within 4 h of the hold at T_test: n 
+nom_t100 | RULE | ('DONE', '0x80008C', '51990', '1210') | ('DONE', '0x10144', '49112', '976') | dwell measured at T_test (stationary, u_inf converged): K_i  
+nom_t70 | - | ('DONE', '0x000C6', '42870', '908') | ('DONE', '0x000C6', '42870', '908') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_t75 | - | ('NOT DONE', '0x00046', '36581', '916') | ('NOT DONE', '0x00046', '36581', '916') |  
+nom_t78 | - | ('DONE', '0x000C6', '38070', '918') | ('DONE', '0x000C6', '38070', '918') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_t80 | RULE | ('NOT DONE', '0x00046', '42341', '995') | ('NOT DONE', '0x00046', '38790', '947') | zone 3 or a neighbour: element weak or dead, or TC out of pl  ph/z/uc/lag/slope/fall=('3', '2', '0.950', '8.19', '-0.0791', '1')
+nom_t82 | RULE | ('NOT DONE', '0x00046', '43971', '1021') | ('DONE', '0x000C6', '40090', '950') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_t85 | RULE | ('DONE', '0x000C6', '49350', '1093') | ('DONE', '0x000C6', '41260', '954') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_t85_ramp150 | - | ('DONE', '0x40000C6', '46470', '921') | ('DONE', '0x40000C6', '46470', '921') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_t85_ramp600 | RULE | ('DONE', '0x000C6', '40770', '1018') | ('DONE', '0x000C6', '39710', '959') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_t85_ramp900 | RULE | ('DONE', '0x000C6', '40770', '1018') | ('DONE', '0x000C6', '39710', '959') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_t90 | RULE | ('NOT DONE', '0x80000E', '50941', '1133') | ('DONE', '0x000C6', '46270', '960') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_t95 | - | ('DONE', '0x10346', '53302', '929') | ('DONE', '0x10346', '53302', '929') | dwell ended at the 4 h maximum without settling: flagged not 

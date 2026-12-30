@@ -1,0 +1,75 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index 8cfad3f31..b4672a0db 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -99,7 +99,7 @@ static void az_sched(az_sched_t *s, float start_c, float t_test_c, float max_ram
+ {
+     s->rate = autotune_az_ramp_rate_c_per_hr(max_ramp_c_per_hr);
+     s->candle_rate = s->rate < AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR ? s->rate : AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR;
+-    s->candle = start_c < AUTOTUNE_AZ_CANDLE_TARGET_C;
++    s->candle = start_c < AUTOTUNE_AZ_CANDLE_TARGET_C && !getenv("KILN_AC_SKIP");
+     s->t_cp = start_c + AUTOTUNE_AZ_CP_FRACTION * (t_test_c - start_c);
+     float base = s->candle ? AUTOTUNE_AZ_CANDLE_TARGET_C : start_c;
+     s->cp = (s->t_cp - base) >= AUTOTUNE_AZ_CP_SKIP_MARGIN_C;
+@@ -1222,7 +1222,29 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
+         w->ph = AZ_P_HOLD; /* the T_cp hold has begun: the k' window of ramp 1 is frozen here */
+         w->win_frozen = true;
+     }
+-    if (w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand && sn->dwelling) w->dwell_ticks += AZ_SAMPLE_TICKS;
++    if (w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand && sn->dwelling) {
++        w->dwell_ticks += AZ_SAMPLE_TICKS;
++        { /* ATCANDLE H1 scratch: KILN_AC_SETTLE="band_c,slope_c_per_min,window_min,min_hold_min" ends the candle hold when every zone is settled */
++            static float hh[8][720]; static int hn; static bool done;
++            const char *e = getenv("KILN_AC_SETTLE");
++            if (e && *e) {
++                float bx = 2.0f, sy = 0.2f, zw = 5.0f, mn = 10.0f;
++                sscanf(e, "%f,%f,%f,%f", &bx, &sy, &zw, &mn);
++                if (w->dwell_ticks == AZ_SAMPLE_TICKS) { hn = 0; done = false; }
++                if (hn < 720) { for (uint8_t k = 0; k < w->nz && k < 8; k++) hh[k][hn] = w->last_good_c[k]; hn++; }
++                const int nwin = (int)(zw * 6.0f);
++                if (getenv("KILN_AC_DBG") && hn % 30 == 0) fprintf(stderr, "ACDBG hn %d t %.2f %.2f %.2f\n", hn, (double)w->last_good_c[0], (double)w->last_good_c[1], (double)w->last_good_c[2]);
++                if (!done && hn >= nwin && hn * 10 >= (int)(mn * 60.0f)) {
++                    bool ok = true;
++                    for (uint8_t k = 0; k < w->nz && k < 8 && ok; k++) {
++                        for (int i = hn - nwin; i < hn; i++) if (fabsf(hh[k][i] - AUTOTUNE_AZ_CANDLE_TARGET_C) > bx) ok = false;
++                        if (fabsf(hh[k][hn - 1] - hh[k][hn - nwin]) / zw > sy) ok = false;
++                    }
++                    if (ok) { done = true; profile_executor_at_end_hold(); }
++                }
++            }
++        }
++    }
+     az_ws_sample(w, w->ph == AZ_P_RAMP && in_cp_seg && !sn->dwelling);
+     az_trace_sample(w, sn->segment_index);
+     if (w->ph == AZ_P_SETTLE) return az_settle_sample(w);
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index 0a6a6a150..9a9055bdc 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -550,7 +550,7 @@ bool az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap)
+     memset(&w->cfg, 0, sizeof(w->cfg));
+     snprintf(w->prof.name, sizeof(w->prof.name), "autotune");
+     w->prof.zone_mask = tuned_mask;
+-    const bool candle = w->start_c < AUTOTUNE_AZ_CANDLE_TARGET_C;
++    const bool candle = w->start_c < AUTOTUNE_AZ_CANDLE_TARGET_C && !getenv("KILN_AC_SKIP");
+     const float base = candle ? AUTOTUNE_AZ_CANDLE_TARGET_C : w->start_c;
+     const bool cp = (w->t_cp_c - base) >= AUTOTUNE_AZ_CP_SKIP_MARGIN_C;
+     uint8_t n = 0;
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+index f56a530ac..e12184b6c 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+@@ -1125,9 +1125,10 @@ bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err
+ 
+ /* ---- all-zones skeleton (autotune_engine_allzones.c), E3f -------------------------------------------------
+  * The bring-up schedule the start estimate and feasibility check are built on (plan section 2.1). */
+-#define AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR 80.0f
+-#define AUTOTUNE_AZ_CANDLE_TARGET_C 120.0f
+-#define AUTOTUNE_AZ_CANDLE_HOLD_S 3600.0f
++static inline float ac_env_f(const char *n, float d) { const char *e = getenv(n); return (e && *e) ? (float)atof(e) : d; } /* ATCANDLE scratch */
++#define AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR ac_env_f("KILN_AC_RATE", 80.0f)
++#define AUTOTUNE_AZ_CANDLE_TARGET_C ac_env_f("KILN_AC_TARGET", 120.0f)
++#define AUTOTUNE_AZ_CANDLE_HOLD_S ac_env_f("KILN_AC_HOLD_S", 3600.0f)
+ #define AUTOTUNE_AZ_RAMP_RATE_C_PER_HR 150.0f   /* FALLBACK ramp rate: used when no tuned zone has a plausible wizard max_ramp (the rate is otherwise the smallest tuned zone max_ramp, up to AUTOTUNE_AZ_RAMP_RATE_MAX_C_PER_HR) */
+ #define AUTOTUNE_AZ_RAMP_RATE_MAX_C_PER_HR 600.0f /* the autotune never ramps faster than this: a wizard max_ramp above it is clamped to it (up to the implausible limit below) */
+ #define AUTOTUNE_AZ_RAMP_RATE_IMPLAUSIBLE_C_PER_HR 1000.0f /* a wizard max_ramp above this is implausible (a unit slip): the fallback applies; between MAX and this it is clamped to MAX */

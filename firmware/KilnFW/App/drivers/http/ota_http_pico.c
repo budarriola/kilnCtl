@@ -32,7 +32,6 @@
 #include "kilnlink/kilnlink_version.h" /* KILNLINK_PROTOCOL_VERSION -- TODO.md 9.4's protocol-version-mismatch warning */
 #include "kiln_io.h"
 #include "MAX31856.h"
-#include "ota_auth.h"
 #include "ota_image_crc.h" /* ota_image_crc32_update() -- the staging CRC32, in the one
                             * parameterization SaftyFW's bootloader_crc32() agrees with */
 #include "ota_pico_relay.h"
@@ -417,7 +416,7 @@ esp_err_t ota_pico_post_handler(httpd_req_t *req)
     ota_http_get_client_ip(req, ip, sizeof(ip)); /* logging only -- ADMIN tier (route_tier_table.h) is the only gate, AP-password HMAC retired 2026-09-29 */
 
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason,
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(OTA_HTTP_TAG, "OTA pico update from %s: refused by interlock: %s", ip, reason);
@@ -429,7 +428,7 @@ esp_err_t ota_pico_post_handler(httpd_req_t *req)
         ESP_LOGW(OTA_HTTP_TAG, "OTA pico update from %s: refused, an update is already in progress", ip);
         httpd_resp_set_status(req, "409 Conflict");
         httpd_resp_set_type(req, "text/plain");
-        httpd_resp_send(req, "an update is already in progress", HTTPD_RESP_USE_STRLEN);
+        httpd_resp_send(req, ota_http_update_refusal_text(), HTTPD_RESP_USE_STRLEN);
         return ota_http_refusal_drain(req);
     }
 
@@ -574,7 +573,7 @@ esp_err_t ota_pico_rollback_post_handler(httpd_req_t *req)
     // itself is down, which a rollback request obviously cannot survive
     // either.
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason,
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(OTA_HTTP_TAG, "OTA pico rollback from %s: refused by interlock: %s", ip, reason);
@@ -588,7 +587,7 @@ esp_err_t ota_pico_rollback_post_handler(httpd_req_t *req)
         ESP_LOGW(OTA_HTTP_TAG, "OTA pico rollback from %s: refused, an update is already in progress", ip);
         httpd_resp_set_status(req, "409 Conflict");
         httpd_resp_set_type(req, "text/plain");
-        httpd_resp_send(req, "an update is already in progress", HTTPD_RESP_USE_STRLEN);
+        httpd_resp_send(req, ota_http_update_refusal_text(), HTTPD_RESP_USE_STRLEN);
         return ESP_OK;
     }
 

@@ -30,7 +30,9 @@
 // if pass 1 fully succeeded, and commits every candidate via the same
 // profiles_http_save()/zones_config_set_*() calls the UI's own pages use.
 
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR -- s_restore_warn_link_closed */
 #include "cfg_fs_refusal_http.h"
+#include "autotune_engine.h" /* autotune_engine_az_dismiss() */
 #include "backup_http.h"
 #include "backup_http_internal.h"
 #include "backup_json.h"
@@ -53,6 +55,8 @@
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h" /* vTaskDelay(): the validation passes yield, see backup_import_yield() */
 #include "esp_log.h"
 
 #include "MAX31856.h"
@@ -64,6 +68,7 @@
 #include "ota_http.h" /* ota_http_check_interlocks() -- see backup_http.h's header comment */
 #include "ota_http_internal.h" /* RS-02: ota_http_refusal_drain() */
 #include "persist_scratch.h" /* persist_scratch_alloc() -- pass-1 validation scratch */
+#include "profile_trims_json.h"
 #include "profiles_http.h"
 #include "relay_authority.h" /* relay_authority_heat_run_active() -- see the system_mode_gate check below */
 #include "system_mode_gate.h" /* SYS_ACTION_WRITE_ZONES_CONFIG -- owner decision Q2, 2026-09-25 */
@@ -79,12 +84,18 @@
                                 * bare ACK -- see the push immediately after the ceiling guard below. */
 #include "update_settings.h" /* WP9: top-level "update_repo" */
 #include "relay_cycles.h" /* top-level "relay_cycles" wear counters */
+#include "tc_suspect_store.h" /* top-level "tc_suspect" suspect-thermocouple latch (decision 70) */
+#include "witness_offsets_store.h" /* top-level "witness_offsets" learned cone offsets */
 #include "aux_outputs_cfg.h" /* top-level "aux_outputs" (spare-relay on/off outputs) */
+#include "cooling_cfg.h" /* top-level "cooling_safe_open_dc" */
 #include "display_power_cfg.h" /* top-level "display_power" */
 #include "profiles_builtin.h" /* top-level "hidden_builtin_profiles" */
+#include "profiles_favorites.h" /* top-level "favorite_profiles" */
 #include "ramp_assist_cfg.h" /* top-level "ramp_assist" */
 #include "time_sync.h" /* top-level "tz" */
+#include "energy_rates_cfg.h" /* top-level "energy_rates" rate schedule (ROADMAP COST r1) */
 #include "unit_pref.h" /* top-level "unit" */
+#include "../common/unit_text.h" /* the refusal text's temperatures, in the user's unit */
 #include "zones_config_accessors.h"
 #include "zones_config_json.h" /* relay_type/ease_off_window_mult/approach_rate_cap/
                                  * error_band_c/rate_band_c_per_s setters --
@@ -188,7 +199,7 @@ static const char *import_board_name_at(void *ctx_v, uint8_t id)
      * comment it replaces already said as much ("single-threaded import
      * path; no reentrancy"), which remains the correct and necessary
      * reasoning. */
-    static profile_t scratch;
+    static EXT_RAM_BSS_ATTR profile_t scratch; /* PSRAM: profile_t grew (WP5a trims), no internal-RAM growth */
     if (!profiles_http_get(id, &scratch)) { return NULL; }
     return scratch.name;
 }
@@ -333,6 +344,12 @@ typedef struct {
     float coil_power_w;
     bool has_autotune_baseline_k_dc;
     float autotune_baseline_k_dc;
+    bool has_model_source; /* C1 (zones v28): absent in older backups */
+    uint8_t model_source;
+    /* C3 (zones v29) two-term loss model: a bundle, all six keys together or none (older backups). */
+    bool has_loss_model;
+    uint8_t loss_source;
+    float loss_alpha, loss_beta, loss_t_amb_c, loss_t_lo_c, loss_t_hi_c;
     bool has_adaptive_tune_enabled;
     bool adaptive_tune_enabled;
     /* tuning_* provenance family -- bundled as a whole (mirrors
@@ -418,19 +435,29 @@ typedef enum {
     KILN_CFG_RESTORE_MIRROR = 1,
 } kiln_cfg_restore_mode_t;
 
-/* 144, not 128: WP9's dry-run line "update_repo <old> -> <new>" is at most
+/* 256 (L13); it was 144, not 128: WP9's dry-run line "update_repo <old> -> <new>" is at most
  * 12 + 62 + 4 + 62 = 140 characters. */
-#define KILN_CFG_PLAN_LINE_MAX 144
-/* 64 (was 32): 30 kiln_configs lines in the worst MIRROR case plus the topology, update_repo,
- * relay_cycles, prefs and aux lines later producers added. A line still past the cap is counted
+#define KILN_CFG_PLAN_LINE_MAX 256 /* the "was the active kiln config" plan line is about 190 characters plus the name */
+/* 64 (was 32): worst case about 58 lines: 30 kiln_configs lines (3 per slot, MIRROR) plus topology, update_repo,
+ * relay_cycles, prefs and aux lines (~8), up to 8 live zone warnings, one skipped-slot warning and up to 10
+ * per-slot warnings (asserted below). A line still past the cap is counted
  * in `dropped` and the rendered plan ends "... N more lines not shown" (backup-import LOW-2). */
-#define KILN_CFG_PLAN_MAX_LINES 64
+#define BACKUP_RESTORE_NOTE_SHOW 6 /* profiles named per kind in the restore plan */
+#define KILN_CFG_PLAN_MAX_LINES 80
+#define KILN_CFG_PLAN_ZONE_WARN_MAX 8 /* zone-warning loop bound in backup_import_plan_add_warnings() */
+/* The pass-1 zone-warning bitmask (s_restore_warn_zone_mask) must hold one bit per warned zone, and every
+ * thermocouple channel must be coverable by the warning loop. */
+_Static_assert(MAX31856_CHANNEL_COUNT <= KILN_CFG_PLAN_ZONE_WARN_MAX, "zone-warning bound must cover every thermocouple channel");
 
 typedef struct {
     char lines[KILN_CFG_PLAN_MAX_LINES][KILN_CFG_PLAN_LINE_MAX];
     size_t count;
     size_t dropped; /* lines refused past KILN_CFG_PLAN_MAX_LINES */
 } kiln_cfg_plan_t;
+
+/* Other lines: topology 1 + update_repo 1 + relay_cycles + prefs 1 + aux 1; warnings: zones, skipped slots 1, missing settings 1, per-slot. */
+_Static_assert(KILN_CFG_PLAN_MAX_LINES >= 3 * KILN_CFG_MAX_COUNT + (1 + 1 + RELAY_CYCLES_COUNT + 1 + 1) + KILN_CFG_PLAN_ZONE_WARN_MAX + 1 + 1 + KILN_CFG_MAX_COUNT + 2 * (BACKUP_RESTORE_NOTE_SHOW + 1),
+               "plan line budget covers the worst case");
 
 /* Room for every line, the "more lines" footer and the NUL. */
 #define KILN_CFG_PLAN_RENDER_CAP ((KILN_CFG_PLAN_MAX_LINES + 1) * (KILN_CFG_PLAN_LINE_MAX + 1) + 1)
@@ -466,21 +493,29 @@ static void kiln_cfg_plan_add(kiln_cfg_plan_t *plan, const char *fmt, ...)
     }
     if (!plan) {
         return; /* plan is informational for the confirm dialog -- silently
-                  * capping it is acceptable; KILN_CFG_PLAN_MAX_LINES (32)
-                  * still exactly covers the worst case, refreshed for the
+                  * capping it is acceptable; KILN_CFG_PLAN_MAX_LINES (64)
+                  * covers the worst case (see the budget above), refreshed for the
                   * HIGH 2 "keep active" line (bkfinish review): at most one
                   * line per board slot (a MIRROR "delete" or "keep active",
                   * never both) plus at most TWO per file entry (its own
                   * create/rename/no-op-active line, plus a separate
                   * "was the active kiln config" informational line when
                   * is_active is set) -- 3 * KILN_CFG_MAX_COUNT (10) = 30,
-                  * still <= 32. */
+                  * still <= 64. */
     }
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(plan->lines[plan->count], KILN_CFG_PLAN_LINE_MAX, fmt, ap);
     va_end(ap);
     plan->count++;
+}
+
+/* v points into raw JSON, so the literal is followed by a delimiter, never more
+ * identifier characters ("trueXYZ" is not true). */
+static bool backup_prefs_literal(const char *v, const char *lit)
+{
+    size_t n = strlen(lit);
+    return strncmp(v, lit, n) == 0 && !isalnum((unsigned char)v[n]) && v[n] != '_';
 }
 
 static bool kiln_cfg_json_field_bool(const char *obj, const char *key, bool *out)
@@ -490,11 +525,11 @@ static bool kiln_cfg_json_field_bool(const char *obj, const char *key, bool *out
         return false;
     }
     v = backup_json_skip_ws(v);
-    if (strncmp(v, "true", 4) == 0) {
+    if (backup_prefs_literal(v, "true")) {
         *out = true;
         return true;
     }
-    if (strncmp(v, "false", 5) == 0) {
+    if (backup_prefs_literal(v, "false")) {
         *out = false;
         return true;
     }
@@ -509,6 +544,7 @@ typedef struct {
     uint16_t pkg_schema;
     uint32_t pkg_hash;
     const char *package_json; // pointer into `body`, valid only when has_package
+    bool skipped_no_zones;    // OT-01: package had thermo_count 0 -- skipped; name/pkg_schema/pkg_hash still name its slot
 } kiln_cfg_file_entry_t;
 
 /* True when the file's tuning-quality record already equals the live one on
@@ -641,6 +677,150 @@ static void kiln_cfg_unique_name(const char *base, int32_t exclude_id, char clai
 // Always false on entry to a commit=true call and never touched at all when
 // commit is false (pass-1 validation writes nothing). Callers that don't
 // care may pass NULL.
+/* OT-01 restore warnings (owner 2026-11-28): a backup restores prior state, so a legacy zone thermo_mask (0 or several
+ * channels) and a kiln slot with thermo_count 0 do not refuse the restore. They are reported instead: bit i of
+ * s_restore_warn_zone_mask is zone index i = zc->index (pass 1), s_restore_warn_slots_skipped counts skipped slot packages.
+ * Reset by backup_import_apply(); one restore runs at a time (s_backup_restore_in_flight). */
+/* The restore job runs at idle + 5 and the 5 s task watchdog watches the idle tasks. A big file (the limit is 512 KiB) is validated
+ * in one go before the first write, so every loop that grows with the file gives the CPU back once for each entry. No lock is held
+ * at any call site (pass 1 only reads; the commit loops call this between store writes, never inside one). */
+static void backup_import_yield(void)
+{
+    vTaskDelay(1);
+}
+
+/* Profiles a restore keeps although they no longer fit this kiln, or skips because the entry cannot be read (BACKUP-GAPS F1).
+ * One entry per file ordinal (bit set = noted), the first BACKUP_RESTORE_NOTE_SHOW named in the plan, the rest only counted.
+ * Reset by backup_import_apply(); one restore runs at a time. PSRAM: DRAM .bss budget. */
+#define BACKUP_RESTORE_ENTRY_MAX 256
+#define BACKUP_RESTORE_KEPT_RAMP 1
+#define BACKUP_RESTORE_KEPT_ZONES 2
+#define BACKUP_RESTORE_KEPT_RULES 3
+#define BACKUP_RESTORE_KEPT_MAXTEMP 4
+/* What a write failure in the middle of the commit has to say: everything later in the order was not written. */
+#define BACKUP_NOT_RESTORED_TAIL " Settings after it, including the profiles, were not restored. Run the restore again."
+typedef struct {
+    uint32_t skip_bits[BACKUP_RESTORE_ENTRY_MAX / 32];
+    uint32_t kept_bits[BACKUP_RESTORE_ENTRY_MAX / 32];
+    uint16_t skip_total, kept_total;
+    uint8_t skip_shown, kept_shown;
+    uint16_t skip_ord[BACKUP_RESTORE_NOTE_SHOW];
+    char skip_name[BACKUP_RESTORE_NOTE_SHOW][PROFILE_NAME_MAX_LEN + 1];
+    char skip_why[BACKUP_RESTORE_NOTE_SHOW][96];
+    uint8_t kept_kind[BACKUP_RESTORE_NOTE_SHOW];
+    uint16_t kept_ord[BACKUP_RESTORE_NOTE_SHOW];
+    char kept_name[BACKUP_RESTORE_NOTE_SHOW][PROFILE_NAME_MAX_LEN + 1];
+    /* Favourite marks the restore leaves out (BACKUP-GAPS review): ids this firmware does not know (pass 1), user slots with no
+     * profile after the restore (commit), and a failed write of the marks (commit; the rest of the restore stands). */
+    uint16_t fav_unknown_total, fav_noprofile_total;
+    uint8_t fav_unknown_id[4], fav_noprofile_id[4];
+    bool fav_write_failed;
+} backup_restore_notes_t;
+EXT_RAM_BSS_ATTR static backup_restore_notes_t s_rn;
+
+static bool backup_restore_bit_test(const uint32_t *bits, size_t ord)
+{
+    return ord < BACKUP_RESTORE_ENTRY_MAX && (bits[ord / 32] & (1u << (ord % 32))) != 0;
+}
+
+static bool backup_restore_bit_set(uint32_t *bits, size_t ord)
+{
+    if (ord >= BACKUP_RESTORE_ENTRY_MAX || (bits[ord / 32] & (1u << (ord % 32))) != 0) {
+        return false; /* already noted (the pass runs more than once) */
+    }
+    bits[ord / 32] |= (1u << (ord % 32));
+    return true;
+}
+
+/* The reasons the parse gives start with their own entry number ("profile entry 3: ..." or "profile entry 3, segment 2: ...").
+ * The warning already names the profile or its number once, so the second number is dropped. */
+static const char *backup_restore_reason_text(const char *why)
+{
+    static const char k_prefix[] = "profile entry ";
+    if (why == NULL) {
+        return "";
+    }
+    if (strncmp(why, k_prefix, sizeof(k_prefix) - 1u) != 0) {
+        return why;
+    }
+    const char *q = why + sizeof(k_prefix) - 1u;
+    while (*q >= '0' && *q <= '9') {
+        q++;
+    }
+    if (q[0] == ',' && q[1] == ' ') {
+        return q + 2; /* "segment 2: ..." */
+    }
+    if (q[0] == ':' && q[1] == ' ') {
+        return q + 2;
+    }
+    return why;
+}
+
+static void backup_restore_note_skipped(size_t ord, const char *entry_json, const char *why)
+{
+    if (!backup_restore_bit_set(s_rn.skip_bits, ord)) {
+        return;
+    }
+    s_rn.skip_total++;
+    if (backup_restore_bit_test(s_rn.kept_bits, ord)) { /* found kept by the pre-check, damaged in the parse: it is only skipped */
+        s_rn.kept_bits[ord / 32] &= ~(1u << (ord % 32));
+        s_rn.kept_total--;
+        for (uint8_t k = 0; k < s_rn.kept_shown; k++) {
+            if (s_rn.kept_ord[k] == ord) {
+                for (uint8_t j = k; (uint8_t)(j + 1u) < s_rn.kept_shown; j++) {
+                    s_rn.kept_ord[j] = s_rn.kept_ord[j + 1u];
+                    s_rn.kept_kind[j] = s_rn.kept_kind[j + 1u];
+                    memcpy(s_rn.kept_name[j], s_rn.kept_name[j + 1u], sizeof(s_rn.kept_name[j]));
+                }
+                s_rn.kept_shown--;
+                break;
+            }
+        }
+    }
+    if (s_rn.skip_shown < BACKUP_RESTORE_NOTE_SHOW) {
+        uint8_t k = s_rn.skip_shown++;
+        s_rn.skip_ord[k] = (uint16_t)ord;
+        s_rn.skip_name[k][0] = '\0';
+        char nm[PROFILE_NAME_MAX_LEN + 2];
+        if (entry_json != NULL && backup_json_field_str(entry_json, "name", nm, sizeof(nm)) && strlen(nm) <= PROFILE_NAME_MAX_LEN) {
+            memcpy(s_rn.skip_name[k], nm, strlen(nm) + 1);
+        }
+        snprintf(s_rn.skip_why[k], sizeof(s_rn.skip_why[k]), "%s", backup_restore_reason_text(why));
+    }
+}
+
+static void backup_restore_note_kept(size_t ord, const char *name, uint8_t kind)
+{
+    if (!backup_restore_bit_set(s_rn.kept_bits, ord)) {
+        return;
+    }
+    s_rn.kept_total++;
+    if (s_rn.kept_shown < BACKUP_RESTORE_NOTE_SHOW) {
+        uint8_t k = s_rn.kept_shown++;
+        s_rn.kept_kind[k] = kind;
+        s_rn.kept_ord[k] = (uint16_t)ord;
+        snprintf(s_rn.kept_name[k], sizeof(s_rn.kept_name[k]), "%s", name != NULL ? name : "");
+    }
+}
+
+static uint8_t s_restore_warn_zone_mask;
+_Static_assert(KILN_CFG_PLAN_ZONE_WARN_MAX <= 8 * sizeof(s_restore_warn_zone_mask), "zone-warning mask too narrow: widen it (and the cast in the pass-1 zone loop) before raising the bound");
+static uint8_t s_restore_warn_slots_skipped;
+/* L13: the slot a backup marked active (KILN_CFG_NO_ACTIVE_ID = none), set by the kiln_configs commit and applied by backup_import_apply() once the zones of the same backup have landed. */
+static int32_t s_restore_active_id = KILN_CFG_NO_ACTIVE_ID;
+static bool s_restore_zones_committed; /* L13: this restore wrote live zones (not just kiln configs, profiles or nothing) */
+/* F2: bit0 max_simultaneous_relays, bit1 continue_on_zone_trip, bit2 pc_link_abort_silence_ms were NOT in the backup. */
+static uint8_t s_restore_missing_policy;
+/* Per zone index z (zc->index), bit (z * SRC_GROUP_COUNT + group): that tuning-group link pointed at a closed slot
+ * (thermo_count <= link < MAX31856_CHANNEL_COUNT) and was collapsed to Custom. PSRAM: DRAM .bss budget. Reset with the
+ * masks above. */
+EXT_RAM_BSS_ATTR static uint16_t s_restore_warn_link_closed;
+_Static_assert(MAX31856_CHANNEL_COUNT * SRC_GROUP_COUNT <= 16, "link-warning mask packs one bit per zone group in 16 bits");
+/* Bit z: LIVE zone z (not named by the backup) had its tc-group link rewritten to Custom by the J7 normalise (it is, or
+ * links to, a zone that is J7 after the restore). Reset with the masks above; EXT_RAM_BSS keeps DRAM .bss flat. */
+EXT_RAM_BSS_ATTR static uint8_t s_restore_warn_j7_rewritten;
+_Static_assert(MAX31856_CHANNEL_COUNT <= 8, "j7-rewrite mask packs one bit per zone in 8 bits");
+
 static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t mode, bool commit,
                                         int32_t ack_delete_count, bool ack_no_safety_processor,
                                         kiln_cfg_plan_t *plan, bool *wrote_out, char *err_msg, size_t err_cap)
@@ -648,8 +828,6 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
     if (commit && wrote_out) {
         *wrote_out = false;
     }
-    plan->count = 0;
-    plan->dropped = 0;
     const char *arr = backup_json_obj_find(body, "kiln_configs");
     if (!arr) {
         return true; /* pre-item-17 backup -- untouched, either mode */
@@ -657,6 +835,7 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
 
     kiln_cfg_file_entry_t files[KILN_CFG_MAX_COUNT];
     size_t file_n = 0;
+    uint8_t slots_skipped = 0;
     const char *elem = backup_json_arr_first(arr);
     while (elem) {
         if (file_n >= KILN_CFG_MAX_COUNT) {
@@ -674,10 +853,40 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             f->has_package = true;
             f->package_json = pkg;
             char reason[128];
-            if (!kiln_cfg_store_validate_package_json(pkg, f->name, sizeof(f->name), &f->pkg_schema, &f->pkg_hash,
-                                                      reason, sizeof(reason))) {
+            uint8_t legacy_zones = 0;
+            backup_import_yield();
+            if (!kiln_cfg_store_validate_package_json_ex(pkg, f->name, sizeof(f->name), &f->pkg_schema, &f->pkg_hash,
+                                                         &legacy_zones, reason, sizeof(reason))) {
+                if (strcmp(reason, KILN_CFG_REASON_NO_ZONES) == 0) {
+                    /* OT-01: a slot with thermo_count 0 (verified intact: the refusal comes after the hash check) is
+                     * skipped (warned), the rest of the restore proceeds. Its identity stays in the entry so MIRROR
+                     * does not queue the board's matching slot for deletion. */
+                    f->has_package = false;
+                    f->package_json = NULL;
+                    f->skipped_no_zones = true;
+                    slots_skipped++;
+                    file_n++;
+                    elem = backup_json_arr_next(elem);
+                    continue;
+                }
                 snprintf(err_msg, err_cap, "kiln_configs[%u]: %s", (unsigned)file_n, reason);
                 return false;
+            }
+            if (legacy_zones != 0) {
+                /* One line per slot ("zones 1, 3"); the end-of-restore ordering puts it after the live warnings. */
+                char zl[40];
+                size_t zn = 0;
+                unsigned zcount = 0;
+                for (uint8_t zb = 0; zb < 8; zb++) {
+                    if (legacy_zones & (1u << zb)) {
+                        zn += (size_t)snprintf(zl + zn, sizeof(zl) - zn, zcount ? ", %u" : "%u", (unsigned)zb + 1u);
+                        zcount++;
+                    }
+                }
+                kiln_cfg_plan_add(plan,
+                                  "WARNING: kiln slot %s: zone%s %s must use exactly one thermocouple -- fix it before "
+                                  "applying the slot",
+                                  f->name, zcount > 1 ? "s" : "", zl);
             }
         } else {
             f->has_package = false; /* "omitted" legacy entry -- carries no identity;
@@ -688,10 +897,13 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
         elem = backup_json_arr_next(elem);
     }
 
+    s_restore_warn_slots_skipped = slots_skipped;
+
     // ---- Match file entries against the board's current slots -----------
     kiln_cfg_summary_t board[KILN_CFG_MAX_COUNT];
     uint8_t board_n = kiln_cfg_store_list(board, KILN_CFG_MAX_COUNT);
     bool board_matched[KILN_CFG_MAX_COUNT] = {0};
+    int32_t active_candidate = KILN_CFG_NO_ACTIVE_ID; /* L13: the slot the backup marked active, once it exists on this board */
     uint16_t board_schema[KILN_CFG_MAX_COUNT];
     uint32_t board_hash[KILN_CFG_MAX_COUNT];
     bool board_has_identity[KILN_CFG_MAX_COUNT];
@@ -745,9 +957,9 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             if (backup_names_equal_ci(board[idx_identity].name, f->name)) {
                 // Case 1: same identity, same name -- no-op.
                 if (f->is_active) {
+                    active_candidate = board[idx_identity].id;
                     kiln_cfg_plan_add(plan,
-                                     "\"%s\" was the active kiln config in the backup (informational only -- "
-                                     "re-apply from Kiln configs after restore)",
+                                     "\"%s\" was the active kiln config in the backup. It becomes active when the restore brings the zones, with the restored currents and cone offsets kept; selecting another kiln clears them.",
                                      board[idx_identity].name);
                 }
                 continue;
@@ -761,8 +973,7 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             kiln_cfg_plan_add(plan, "rename \"%s\" -> \"%s\"", board[idx_identity].name, action_name[i]);
             if (f->is_active) {
                 kiln_cfg_plan_add(plan,
-                                 "\"%s\" was the active kiln config in the backup (informational only -- "
-                                 "re-apply from Kiln configs after restore)",
+                                 "\"%s\" was the active kiln config in the backup. It becomes active when the restore brings the zones, with the restored currents and cone offsets kept; selecting another kiln clears them.",
                                  action_name[i]);
             }
             continue;
@@ -779,6 +990,19 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
                 break;
             }
         }
+        /* F8: the board's own slot with this name already holds the same settings (only the tuning counter an autosave bumps
+         * differs): restoring onto the board that made the backup must not add a "(2)" copy of it. A different content under
+         * the same name still gets the copy below. */
+        if (idx_name >= 0 && !board_matched[idx_name] &&
+            kiln_cfg_store_package_same_content_as_slot(f->package_json, board[idx_name].id)) {
+            board_matched[idx_name] = true;
+            if (f->is_active) {
+                kiln_cfg_plan_add(plan,
+                                 "\"%s\" was the active kiln config in the backup. It becomes active when the restore brings the zones, with the restored currents and cone offsets kept; selecting another kiln clears them.",
+                                 board[idx_name].name);
+            }
+            continue;
+        }
         action[i] = ACT_CREATE;
         kiln_cfg_unique_name(f->name, KILN_CFG_NO_ACTIVE_ID, claimed, claimed_n, action_name[i],
                              sizeof(action_name[i]));
@@ -794,8 +1018,7 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
         // function's `action_name`/mapped-active comment above.
         if (f->is_active) {
             kiln_cfg_plan_add(plan,
-                             "\"%s\" was the active kiln config in the backup (informational only -- "
-                             "re-apply from Kiln configs after restore)",
+                             "\"%s\" was the active kiln config in the backup. It becomes active when the restore brings the zones, with the restored currents and cone offsets kept; selecting another kiln clears them.",
                              action_name[i]);
         }
     }
@@ -804,6 +1027,37 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
     // ---- deleting anything (owner requirement: never delete silently). ---
     bool board_delete[KILN_CFG_MAX_COUNT] = {0};
     if (mode == KILN_CFG_RESTORE_MIRROR) {
+        /* OT-01: each skipped (zero-zone) package keeps exactly ONE board slot -- name match preferred, then the
+         * first unclaimed identity match -- so two identical board slots with one backup copy delete the other. */
+        bool board_skip_keep[KILN_CFG_MAX_COUNT] = {0};
+        /* Two passes so a nameless (identity-only) skipped entry cannot claim a slot a later entry names, nor the
+         * active slot a later entry names: pass 0 claims by name, pass 1 by identity on the ACTIVE slot (kept
+         * anyway, so one skipped entry keeps exactly one board slot), pass 2 by identity on non-active slots. */
+        bool entry_done[KILN_CFG_MAX_COUNT] = {0};
+        for (int pass = 0; pass < 3; pass++) {
+            for (size_t si = 0; si < file_n; si++) {
+                if (!files[si].skipped_no_zones || entry_done[si]) {
+                    continue;
+                }
+                int pick = -1;
+                for (uint8_t b = 0; b < board_n; b++) {
+                    if (board_matched[b] || board_skip_keep[b] || !board_has_identity[b] ||
+                        files[si].pkg_schema != board_schema[b] || files[si].pkg_hash != board_hash[b]) {
+                        continue;
+                    }
+                    if (pass == 0   ? backup_names_equal_ci(board[b].name, files[si].name)
+                        : pass == 1 ? board[b].is_active
+                                    : !board[b].is_active) {
+                        pick = b;
+                        break;
+                    }
+                }
+                if (pick >= 0) {
+                    board_skip_keep[pick] = true;
+                    entry_done[si] = true;
+                }
+            }
+        }
         for (uint8_t b = 0; b < board_n; b++) {
             if (!board_matched[b]) {
                 /* HIGH 2 (bkfinish review): kiln_cfg_store_delete() refuses
@@ -816,6 +1070,11 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
                  * mirror mode. */
                 if (board[b].is_active) {
                     kiln_cfg_plan_add(plan, "keep active \"%s\" (active slot is never deleted)", board[b].name);
+                    continue;
+                }
+                if (board_skip_keep[b]) {
+                    kiln_cfg_plan_add(plan, "keep \"%s\" (its backup copy was skipped, so it is not deleted)",
+                                      board[b].name);
                     continue;
                 }
                 board_delete[b] = true;
@@ -866,6 +1125,9 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             if (wrote_out) {
                 *wrote_out = true;
             }
+            if (files[i].is_active) {
+                active_candidate = action_board_id[i];
+            }
         }
     }
     for (size_t i = 0; i < file_n; i++) {
@@ -880,6 +1142,9 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             }
             if (wrote_out) {
                 *wrote_out = true;
+            }
+            if (files[i].is_active) {
+                active_candidate = new_id;
             }
         }
     }
@@ -907,6 +1172,7 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             }
         }
     }
+    s_restore_active_id = active_candidate;
     return true;
 }
 
@@ -939,6 +1205,161 @@ typedef struct {
  * ZONE_RAMP with all io_* zero. Shared by the profile parse in backup_import_apply_two_pass() and the pass-1
  * candidate-state check backup_import_profiles_precheck(), so both read the same fields the same way.
  * `entry` and `seg_i` are 0-based and only feed the error text. */
+/* 0 = ordinary plan line, 1 = live WARNING, 2 = per-slot "WARNING: kiln slot" line. */
+static int backup_import_plan_line_class(const char *line)
+{
+    if (strncmp(line, "WARNING: ", 9) != 0) {
+        return 0;
+    }
+    return strncmp(line, "WARNING: kiln slot ", 19) == 0 ? 2 : 1;
+}
+
+/* OT-01 restore warnings, rendered straight into the plan (NOINLINE; one KILN_CFG_PLAN_LINE_MAX swap line on the
+ * stack, no larger buffer: the caller sits at the top of
+ * the deep apply chain on the 10240 B http_async_job stack). Zones first, then the skipped-slot count. */
+static BACKUP_IMPORT_NOINLINE void backup_import_plan_add_warnings(kiln_cfg_plan_t *plan)
+{
+    for (unsigned z = 0; z < KILN_CFG_PLAN_ZONE_WARN_MAX; z++) {
+        if (s_restore_warn_zone_mask & (1u << z)) {
+            kiln_cfg_plan_add(plan, "WARNING: zone %u must use exactly one thermocouple -- fix it on the zones page "
+                                    "before firing", z + 1u);
+        }
+    }
+    for (unsigned z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        static const char *const k_group_labels[SRC_GROUP_COUNT] = {"Limits", "Relay timing", "Control", "Guards",
+                                                                    "TC type"};
+        const unsigned gmask = ((unsigned)s_restore_warn_link_closed >> (z * SRC_GROUP_COUNT)) & ((1u << SRC_GROUP_COUNT) - 1u);
+        if (gmask == 0) {
+            continue;
+        }
+        /* Worst case (4 groups) "Relay timing, Control, Guards and TC type" = 41 chars + NUL; with the 17 B
+         * "WARNING: zone N: " prefix and 76 B tail the line is 134 B <= KILN_CFG_PLAN_LINE_MAX. */
+        char names[48];
+        names[0] = '\0';
+        unsigned ngroups = 0;
+        for (unsigned g = 0; g < SRC_GROUP_COUNT; g++) {
+            ngroups += (gmask >> g) & 1u;
+        }
+        if (ngroups == SRC_GROUP_COUNT) {
+            snprintf(names, sizeof(names), "all tuning");
+        } else {
+            size_t used = 0;
+            unsigned seen = 0;
+            for (unsigned g = 0; g < SRC_GROUP_COUNT; g++) {
+                if (!(gmask & (1u << g))) {
+                    continue;
+                }
+                seen++;
+                const char *sep = seen == 1 ? "" : (seen == ngroups ? " and " : ", ");
+                int n = snprintf(names + used, sizeof(names) - used, "%s%s", sep, k_group_labels[g]);
+                if (n > 0 && used + (size_t)n < sizeof(names)) {
+                    used += (size_t)n;
+                }
+            }
+        }
+        kiln_cfg_plan_add(plan, "WARNING: zone %u: %s settings were linked to a zone this board does not open; "
+                                "changed to Custom", z + 1u, names);
+    }
+    for (unsigned z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        if (s_restore_warn_j7_rewritten & (1u << z)) { /* 17 B prefix + 85 B tail = 102 B <= KILN_CFG_PLAN_LINE_MAX */
+            kiln_cfg_plan_add(plan, "WARNING: zone %u: TC type settings were linked to the safety thermocouple (J7) "
+                                    "zone; changed to Custom", z + 1u);
+        }
+    }
+    for (unsigned k = 0; k < s_rn.skip_shown; k++) {
+        if (s_rn.skip_name[k][0] != '\0') {
+            kiln_cfg_plan_add(plan, "WARNING: Profile '%s' in the file could not be read and was not restored (%s).", s_rn.skip_name[k], s_rn.skip_why[k]);
+        } else {
+            kiln_cfg_plan_add(plan, "WARNING: Profile entry %u in the file could not be read and was not restored (%s).", (unsigned)s_rn.skip_ord[k] + 1u, s_rn.skip_why[k]);
+        }
+    }
+    if (s_rn.skip_total > s_rn.skip_shown) {
+        kiln_cfg_plan_add(plan, "WARNING: %u more profile(s) in the file could not be read and were not restored.", (unsigned)(s_rn.skip_total - s_rn.skip_shown));
+    }
+    for (unsigned k = 0; k < s_rn.kept_shown; k++) {
+        const char *why, *fix;
+        switch (s_rn.kept_kind[k]) {
+        case BACKUP_RESTORE_KEPT_RAMP:
+            why = "it is faster than this kiln's maximum ramp";
+            fix = "the profile's ramp or the kiln's maximum ramp";
+            break;
+        case BACKUP_RESTORE_KEPT_ZONES:
+            why = "it uses a zone this kiln does not have";
+            fix = "the profile's zones or the number of zones";
+            break;
+        case BACKUP_RESTORE_KEPT_MAXTEMP:
+            why = "a target is above this kiln's maximum temperature for its zone";
+            fix = "the profile's target or the zone's maximum temperature";
+            break;
+        default:
+            why = "an on/off rule or relay step does not match the current zone and relay settings";
+            fix = "the rule or step, or the zone and relay settings";
+            break;
+        }
+        kiln_cfg_plan_add(plan, "WARNING: Profile '%s' is saved, but %s. It cannot be started until you change %s.", s_rn.kept_name[k], why, fix);
+    }
+    if (s_rn.kept_total > s_rn.kept_shown) {
+        kiln_cfg_plan_add(plan, "WARNING: %u more saved profile(s) do not fit this kiln's settings and cannot be started until you change them.", (unsigned)(s_rn.kept_total - s_rn.kept_shown));
+    }
+    for (unsigned w = 0; w < 2; w++) {
+        const uint16_t total = w == 0 ? s_rn.fav_unknown_total : s_rn.fav_noprofile_total;
+        const uint8_t *ids = w == 0 ? s_rn.fav_unknown_id : s_rn.fav_noprofile_id;
+        if (total == 0) {
+            continue;
+        }
+        char list[40];
+        size_t used = 0;
+        list[0] = '\0';
+        for (unsigned k = 0; k < total && k < sizeof(s_rn.fav_unknown_id); k++) {
+            int n = snprintf(list + used, sizeof(list) - used, "%s%u", used ? ", " : "", (unsigned)ids[k]);
+            if (n > 0 && used + (size_t)n < sizeof(list)) {
+                used += (size_t)n;
+            }
+        }
+        kiln_cfg_plan_add(plan, w == 0 ? "WARNING: %u favourite mark(s) in the file were left out: this firmware has no profile with id %s%s."
+                                       : "WARNING: %u favourite mark(s) in the file were left out: the profile with id %s%s is not on this board.",
+                          (unsigned)total, list, total > sizeof(s_rn.fav_unknown_id) ? " and others" : "");
+    }
+    if (s_rn.fav_write_failed) {
+        kiln_cfg_plan_add(plan, "WARNING: the favourite marks could not be saved. Everything else in the restore was written.");
+    }
+    if (s_restore_missing_policy != 0) {
+        /* F2: an older backup. One line naming what the file lacked; those settings keep the board's present value. */
+        char what[96];
+        size_t used = 0;
+        what[0] = '\0';
+        static const char *const k_names[3] = {"max simultaneous relays", "continue on zone trip", "PC link silence time"};
+        for (unsigned b = 0; b < 3; b++) {
+            if (s_restore_missing_policy & (1u << b)) {
+                int n = snprintf(what + used, sizeof(what) - used, "%s%s", used ? ", " : "", k_names[b]);
+                if (n > 0 && used + (size_t)n < sizeof(what)) {
+                    used += (size_t)n;
+                }
+            }
+        }
+        kiln_cfg_plan_add(plan, "WARNING: the file does not contain %s; the board keeps its present value", what);
+    }
+    if (s_restore_warn_slots_skipped > 0) {
+        kiln_cfg_plan_add(plan, "WARNING: %u saved kiln config(s) in the backup have no zones (thermo_count 0) and were "
+                                "skipped", (unsigned)s_restore_warn_slots_skipped);
+    }
+    /* Stable partition (insertion sort on a 3-way class, adjacent swaps): non-warning lines first in their original
+     * order, then live warnings, then the per-slot legacy-mask warnings, so a truncated warnings list keeps the live
+     * ones and dry-run text never interleaves warnings with kiln_configs lines. */
+    for (size_t i = 1; i < plan->count; i++) {
+        for (size_t j = i; j > 0; j--) {
+            if (backup_import_plan_line_class(plan->lines[j - 1]) <= backup_import_plan_line_class(plan->lines[j])) {
+                break;
+            }
+            for (size_t b = 0; b < KILN_CFG_PLAN_LINE_MAX; b++) { /* swap in place: no line-sized temporary on the async job's stack */
+                char t = plan->lines[j - 1][b];
+                plan->lines[j - 1][b] = plan->lines[j][b];
+                plan->lines[j][b] = t;
+            }
+        }
+    }
+}
+
 static BACKUP_IMPORT_NOINLINE bool backup_import_parse_seg_kind_io(const char *se, size_t entry, uint8_t seg_i,
                                                                    profile_segment_t *sg, char *err_msg,
                                                                    size_t err_cap)
@@ -946,28 +1367,28 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_parse_seg_kind_io(const char *s
     double dkind = 0.0, dio = 0.0;
     bool has_kind = false, hv = false;
     if (!backup_json_field_opt_num(se, "seg_kind", 0, 1, &dkind, &has_kind, "seg_kind", NULL, 0, seg_i)) {
-        snprintf(err_msg, err_cap, "profile entry %u, segment %u: seg_kind out of range", (unsigned)entry,
+        snprintf(err_msg, err_cap, "profile entry %u, segment %u: seg_kind out of range", (unsigned)entry + 1u,
                  (unsigned)(seg_i + 1));
         return false;
     }
     sg->seg_kind = has_kind ? (uint8_t)dkind : PROFILE_SEG_KIND_ZONE_RAMP;
     sg->io_target = sg->io_state = sg->io_blocking = sg->io_leave_on_at_end = 0;
     if (!backup_json_field_opt_num(se, "io_target", 0, 255, &dio, &hv, "io_target", NULL, 0, seg_i)) {
-        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_target out of range", (unsigned)entry,
+        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_target out of range", (unsigned)entry + 1u,
                  (unsigned)(seg_i + 1));
         return false;
     }
     if (hv) sg->io_target = (uint8_t)dio;
     hv = false;
     if (!backup_json_field_opt_num(se, "io_state", 0, 1, &dio, &hv, "io_state", NULL, 0, seg_i)) {
-        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_state out of range", (unsigned)entry,
+        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_state out of range", (unsigned)entry + 1u,
                  (unsigned)(seg_i + 1));
         return false;
     }
     if (hv) sg->io_state = (uint8_t)dio;
     hv = false;
     if (!backup_json_field_opt_num(se, "io_blocking", 0, 1, &dio, &hv, "io_blocking", NULL, 0, seg_i)) {
-        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_blocking out of range", (unsigned)entry,
+        snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_blocking out of range", (unsigned)entry + 1u,
                  (unsigned)(seg_i + 1));
         return false;
     }
@@ -976,12 +1397,14 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_parse_seg_kind_io(const char *s
     if (!backup_json_field_opt_num(se, "io_leave_on_at_end", 0, 1, &dio, &hv, "io_leave_on_at_end", NULL, 0,
                                    seg_i)) {
         snprintf(err_msg, err_cap, "profile entry %u, segment %u: io_leave_on_at_end out of range",
-                 (unsigned)entry, (unsigned)(seg_i + 1));
+                 (unsigned)entry + 1u, (unsigned)(seg_i + 1));
         return false;
     }
     if (hv) sg->io_leave_on_at_end = (uint8_t)dio;
     return true;
 }
+
+static void backup_import_prefix_entry(char *err_msg, size_t err_cap, unsigned entry);
 
 /* One on_off_rules[] entry. Same fields/ranges as profiles_export_http.c's importer; the target/segment/aux
  * checks are validate_on_off_rules_in_state()'s job. Shared with backup_import_profiles_precheck(). */
@@ -992,7 +1415,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_parse_rule(const char *re, size
     bool hv = false;
     if (!backup_json_field_num(re, "zone", &dz) || dz < 0 || dz > 255 ||
         !backup_json_field_num(re, "segment", &dsg) || dsg < 0 || dsg > 255) {
-        snprintf(err_msg, err_cap, "profile entry %u, rule %u: zone/segment missing or invalid", (unsigned)entry,
+        snprintf(err_msg, err_cap, "profile entry %u, rule %u: zone/segment missing or invalid", (unsigned)entry + 1u,
                  (unsigned)(rule_i + 1));
         return false;
     }
@@ -1003,7 +1426,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_parse_rule(const char *re, size
         dst = 0;                                                                                               \
         hv = false;                                                                                            \
         if (!backup_json_field_opt_num(re, key, lo, hi, &dv, &hv, key, NULL, 0, rule_i)) {                     \
-            snprintf(err_msg, err_cap, "profile entry %u, rule %u: " key " out of range", (unsigned)entry,     \
+            snprintf(err_msg, err_cap, "profile entry %u, rule %u: " key " out of range", (unsigned)entry + 1u,     \
                     (unsigned)(rule_i + 1));                                                                   \
             return false;                                                                                      \
         }                                                                                                      \
@@ -1030,6 +1453,11 @@ static bool backup_import_relay_cycles(const char *body, bool commit, kiln_cfg_p
                                        size_t err_cap);
 static bool backup_import_prefs(const char *body, bool commit, kiln_cfg_plan_t *plan, char *err_msg,
                                size_t err_cap);
+static bool backup_import_energy_rates(const char *body, bool commit, kiln_cfg_plan_t *plan, char *err_msg,
+                                       size_t err_cap);
+static bool backup_import_favorites(const char *body, bool commit, char *err_msg, size_t err_cap);
+static bool backup_import_witness_offsets(const char *body, bool commit, char *err_msg, size_t err_cap);
+static bool backup_import_tc_suspect(const char *body, bool commit, char *err_msg, size_t err_cap);
 static bool backup_import_aux_outputs_commit(const char *body, bool enable_phase, bool *wrote, char *err_msg,
                                              size_t err_cap);
 
@@ -1051,10 +1479,29 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_resolve_topology(const char *bo
     out->relay = zones_config_get_relay_count();
     out->apply = false;
     double dt = 0.0, dr = 0.0;
+    /* Presence is the key existing, not parsing as a number: a wrong-typed count is refused, never "absent". */
+    bool key_t = backup_json_obj_find(body, "thermo_count") != NULL;
+    bool key_r = backup_json_obj_find(body, "relay_count") != NULL;
     bool has_t = backup_json_field_num(body, "thermo_count", &dt);
     bool has_r = backup_json_field_num(body, "relay_count", &dr);
+    if ((key_t && !has_t) || (key_r && !has_r)) {
+        snprintf(err_msg, err_cap, "backup %s must be a number. Nothing was written.",
+                 (key_t && !has_t) ? "thermo_count" : "relay_count");
+        return false;
+    }
     if (!has_t && !has_r) {
-        return true; /* older backup: keep the live counts (and the zone-count refusal in the precheck) */
+        /* Keyless backup (v6 or older, or a cfg_convert.py upgrade): keep the live counts (and the zone-count
+         * refusal in the precheck). With no zone entries on a configured board there is nothing to judge the
+         * topology by: same refusal as a topology mismatch. */
+        const char *za = backup_json_obj_find(body, "zones");
+        if (out->thermo != 0 && (za == NULL || backup_json_arr_first(za) == NULL)) {
+            snprintf(err_msg, err_cap,
+                     "backup board topology (no thermo_count/relay_count, no zones) differs from this board's "
+                     "(thermo_count %u, relay_count %u). Nothing was written.",
+                     (unsigned)out->thermo, (unsigned)out->relay);
+            return false;
+        }
+        return true;
     }
     if (!has_t || !has_r || dt < 0 || dt > MAX31856_CHANNEL_COUNT || dt != (double)(int)dt || dr < 0 ||
         dr > KILN_IO_RELAY_COUNT || dr != (double)(int)dr) {
@@ -1065,6 +1512,22 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_resolve_topology(const char *bo
         return false;
     }
     uint8_t bt = (uint8_t)dt, br = (uint8_t)dr;
+    if (bt == 0) {
+        /* OT-01: at least one zone is required (owner 2026-11-28) -- but a backup of a never-configured board
+         * (Wi-Fi/users only, no zone entries) must still restore, so only a backup that ALSO carries zone
+         * entries is refused. With no entries the zone section is skipped (nothing to apply). */
+        const char *zarr = backup_json_obj_find(body, "zones");
+        if (zarr != NULL && backup_json_arr_first(zarr) != NULL) {
+            snprintf(err_msg, err_cap, "at least one zone is required. Nothing was written.");
+            return false;
+        }
+        /* No zone entries: only a never-configured live board (thermo_count 0) accepts it (Wi-Fi/users from a
+         * never-configured board restore). A configured board keeps the "topology differs" refusal below, so a
+         * zero-topology backup cannot blank relay names/aux outputs or mirror-delete kiln slots. */
+        if (out->thermo == 0) {
+            return true;
+        }
+    }
     if (out->thermo == 0) {
         if (bt > 0) {
             out->thermo = bt;
@@ -1073,12 +1536,82 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_resolve_topology(const char *bo
         }
         return true;
     }
-    if (bt != out->thermo || br != out->relay) {
+    /* relay_count is informational since 2026-11-29 (any relay for any zone): never a mismatch. */
+    (void)br;
+    if (bt != out->thermo) {
         snprintf(err_msg, err_cap,
                  "backup board topology (thermo_count %u, relay_count %u) differs from this board's "
                  "(thermo_count %u, relay_count %u). Nothing was written.",
                  (unsigned)bt, (unsigned)br, (unsigned)out->thermo, (unsigned)out->relay);
         return false;
+    }
+    return true;
+}
+
+/* A link into a closed slot (thermo_count <= src < MAX31856_CHANNEL_COUNT) restores as Custom (one-file restore must
+ * work: a shrink leaves open zones linking to the now-closed slot, and export writes the raw byte). Records every
+ * such group per zone for the plan warning. Returns the value to store. */
+static uint8_t backup_import_collapse_closed_link(uint8_t zone, uint8_t group, uint8_t src, uint8_t thermo_count)
+{
+    if (src == ZONE_SETTINGS_SOURCE_CUSTOM || src < thermo_count) {
+        return src;
+    }
+    if (zone < MAX31856_CHANNEL_COUNT && group < SRC_GROUP_COUNT) {
+        s_restore_warn_link_closed = (uint16_t)(s_restore_warn_link_closed | (1u << (zone * SRC_GROUP_COUNT + group)));
+    }
+    return ZONE_SETTINGS_SOURCE_CUSTOM;
+}
+
+/* Merged per-zone thermo_mask: live, overlaid by the backup's zone entries. */
+static void backup_import_merged_thermo_mask(const zone_candidate_t *zone_candidates, size_t zone_candidate_count,
+                                             uint8_t thermo_count, uint8_t mmask[MAX31856_CHANNEL_COUNT])
+{
+    memset(mmask, 0, MAX31856_CHANNEL_COUNT);
+    for (uint8_t zi = 0; zi < thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
+        (void)zones_config_get_thermo_mask(zi, &mmask[zi]);
+    }
+    for (size_t ci = 0; ci < zone_candidate_count; ci++) {
+        if (zone_candidates[ci].has_thermo_mask && zone_candidates[ci].index < MAX31856_CHANNEL_COUNT) {
+            mmask[zone_candidates[ci].index] = zone_candidates[ci].thermo_mask;
+        }
+    }
+}
+
+/* Records (s_restore_warn_j7_rewritten) each LIVE zone the backup does not name whose tc-group link the J7 normalise
+ * will rewrite to Custom (the shared zones_config_json_tc_link_needs_j7_rewrite rule) in the merged view. A closed-slot
+ * collapse warning is only ever set for named zones, which are skipped here. Called from pass 1 (dry-run and commit). */
+static BACKUP_IMPORT_NOINLINE void backup_import_note_j7_rewrites(const zone_candidate_t *zone_candidates,
+                                                                  size_t zone_candidate_count, uint8_t thermo_count)
+{
+    uint8_t mmask[MAX31856_CHANNEL_COUNT];
+    backup_import_merged_thermo_mask(zone_candidates, zone_candidate_count, thermo_count, mmask);
+    for (uint8_t z = 0; z < thermo_count && z < MAX31856_CHANNEL_COUNT; z++) {
+        bool named = false;
+        for (size_t ci = 0; ci < zone_candidate_count; ci++) {
+            named = named || zone_candidates[ci].index == z;
+        }
+        uint8_t src = 0;
+        if (named || !zones_config_get_settings_source(z, SRC_GROUP_TC, &src)) {
+            continue;
+        }
+        if (zones_config_json_tc_link_needs_j7_rewrite(src, mmask[z], src < MAX31856_CHANNEL_COUNT ? mmask[src] : 0,
+                                                       thermo_count)) {
+            s_restore_warn_j7_rewritten = (uint8_t)(s_restore_warn_j7_rewritten | (1u << z));
+        }
+    }
+}
+
+/* CFGOWN K, STACK32: the post-commit write of the measured zone normals, out of line and straight from the validated candidates
+ * (static, still held; file order) so the apply function carries no local copy of them. */
+static BACKUP_IMPORT_NOINLINE bool backup_import_save_zone_normals(const zone_candidate_t *zone_candidates, size_t n,
+                                                                    char *err_msg, size_t err_cap)
+{
+    for (size_t zi = 0; zi < n; zi++) {
+        const zone_candidate_t *zn = &zone_candidates[zi];
+        if (zn->has_normal_current_a && !zone_normals_set(zn->index, zn->normal_current_a)) {
+            snprintf(err_msg, err_cap, "zone %u: the measured normal current could not be saved", (unsigned)zn->index + 1u);
+            return false;
+        }
     }
     return true;
 }
@@ -1090,19 +1623,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                                         const backup_topology_t *resolved_topo)
 {
     *zones_landed_out = false;
-    double dver;
-    char kind[24];
-    if (!backup_json_field_str(body, "kind", kind, sizeof(kind)) || strcmp(kind, "kilnctl_backup") != 0) {
-        snprintf(err_msg, err_cap, "not a kilnCtl backup file (missing/wrong \"kind\")");
-        return false;
-    }
-    /* LOW-1: compare the double itself and require an integer; (int)7.9 == 7 and (int)1e300 is UB. */
-    if (!backup_json_field_num(body, "version", &dver) || dver != floor(dver) || dver < BACKUP_FORMAT_VERSION_MIN ||
-        dver > BACKUP_FORMAT_VERSION) {
-        snprintf(err_msg, err_cap, "unsupported backup version (this firmware understands versions %d-%d)",
-                BACKUP_FORMAT_VERSION_MIN, BACKUP_FORMAT_VERSION);
-        return false;
-    }
+    /* kind/version are judged once by backup_import_apply() via backup_import_check_kind_version(). */
 
     float bound_target_min, bound_target_max, bound_ramp_min, bound_ramp_max;
     uint32_t bound_dwell_max;
@@ -1118,21 +1639,30 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     size_t candidate_count = 0;
 
     const char *profiles_arr = backup_json_obj_find(body, "profiles");
-    for (const char *pe = backup_json_arr_first(profiles_arr); pe; pe = backup_json_arr_next(pe)) {
+    size_t entry_ord = 0;
+    for (const char *pe = backup_json_arr_first(profiles_arr); pe; pe = backup_json_arr_next(pe), entry_ord++) {
+        backup_import_yield();
+        if (entry_ord >= BACKUP_RESTORE_ENTRY_MAX) {
+            snprintf(err_msg, err_cap, "backup has more than %u profile entries", (unsigned)BACKUP_RESTORE_ENTRY_MAX);
+            return false;
+        }
         if (candidate_count >= PROFILES_MAX_COUNT) {
             snprintf(err_msg, err_cap, "backup has more than %u profiles", (unsigned)PROFILES_MAX_COUNT);
             return false;
         }
         profile_candidate_t *c = &candidates[candidate_count];
         memset(c, 0, sizeof(*c));
+        if (backup_restore_bit_test(s_rn.skip_bits, entry_ord)) {
+            continue; /* the pre-check already found this entry unreadable */
+        }
 
         double did;
         c->has_id = backup_json_field_num(pe, "id", &did);
         if (c->has_id) {
             if (did < 0 || did >= PROFILES_MAX_COUNT) {
                 snprintf(err_msg, err_cap, "profile entry %u: id out of range (0-%u)",
-                        (unsigned)candidate_count, (unsigned)(PROFILES_MAX_COUNT - 1));
-                return false;
+                        (unsigned)entry_ord + 1u, (unsigned)(PROFILES_MAX_COUNT - 1));
+                goto profile_damaged;
             }
             c->id = (uint8_t)did;
         }
@@ -1156,55 +1686,56 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         char name[PROFILE_NAME_MAX_LEN + 2];
         if (backup_json_field_str(pe, "name", name, sizeof(name))) {
             if (strlen(name) > PROFILE_NAME_MAX_LEN) {
-                snprintf(err_msg, err_cap, "profile entry %u: name too long", (unsigned)candidate_count);
-                return false;
+                snprintf(err_msg, err_cap, "profile entry %u: name too long", (unsigned)entry_ord + 1u);
+                goto profile_damaged;
             }
             strncpy(c->p.name, name, PROFILE_NAME_MAX_LEN);
             c->p.name[PROFILE_NAME_MAX_LEN] = '\0';
         } else if (backup_json_obj_find(pe, "name") != NULL) {
             /* K10-01: backup_json_field_str() now FAILS on a present-but-unusable string (over-long for the
              * buffer, unterminated, bad escape) instead of truncating it. */
-            snprintf(err_msg, err_cap, "profile entry %u: name too long or malformed", (unsigned)candidate_count);
-            return false;
+            snprintf(err_msg, err_cap, "profile entry %u: name too long or malformed", (unsigned)entry_ord + 1u);
+            goto profile_damaged;
         }
 
         double dmask;
         if (!backup_json_field_num(pe, "zone_mask", &dmask) || dmask < 0 || dmask > 255) {
-            snprintf(err_msg, err_cap, "profile entry %u: zone_mask missing or out of range", (unsigned)candidate_count);
-            return false;
+            snprintf(err_msg, err_cap, "profile entry %u: zone_mask missing or out of range", (unsigned)entry_ord + 1u);
+            goto profile_damaged;
         }
         c->p.zone_mask = (uint8_t)dmask;
-        if (c->p.zone_mask == 0 || (c->p.zone_mask & (uint8_t)~valid_zone_bits) != 0) {
-            snprintf(err_msg, err_cap,
-                    "profile entry %u: zone_mask must select at least one configured zone", (unsigned)candidate_count);
-            return false;
+        if (c->p.zone_mask == 0) {
+            snprintf(err_msg, err_cap, "no zone is selected");
+            goto profile_damaged;
         }
+        /* A zone this kiln does not have is not damage: the profile is kept and named (the start of a firing refuses it). */
+        const bool mask_has_missing_zone = (c->p.zone_mask & (uint8_t)~valid_zone_bits) != 0;
 
         const char *segs_arr = backup_json_obj_find(pe, "segments");
         uint8_t seg_i = 0;
         for (const char *se = backup_json_arr_first(segs_arr); se; se = backup_json_arr_next(se)) {
             if (seg_i >= PROFILE_MAX_SEGMENTS) {
-                snprintf(err_msg, err_cap, "profile entry %u: more than %u segments", (unsigned)candidate_count,
+                snprintf(err_msg, err_cap, "profile entry %u: more than %u segments", (unsigned)entry_ord + 1u,
                         (unsigned)PROFILE_MAX_SEGMENTS);
-                return false;
+                goto profile_damaged;
             }
             double dt = 0.0, dr = 0.0, dd;
             profile_segment_t *sg = &c->p.segments[seg_i];
             if (!backup_import_parse_seg_kind_io(se, candidate_count, seg_i, sg, err_msg, err_cap)) {
-                return false;
+                goto profile_damaged;
             }
             uint8_t kind = sg->seg_kind;
             if (kind == PROFILE_SEG_KIND_ZONE_RAMP &&
                 (!backup_json_field_num(se, "target_c", &dt) || dt < bound_target_min || dt > bound_target_max)) {
-                snprintf(err_msg, err_cap, "profile entry %u, segment %u: target_c missing or out of range",
-                        (unsigned)candidate_count, (unsigned)(seg_i + 1));
-                return false;
+                snprintf(err_msg, err_cap, "profile entry %u, segment %u: target temperature is missing or out of range",
+                        (unsigned)entry_ord + 1u, (unsigned)(seg_i + 1));
+                goto profile_damaged;
             }
             if (kind == PROFILE_SEG_KIND_ZONE_RAMP &&
                 (!backup_json_field_num(se, "ramp_c_per_hr", &dr) || dr < bound_ramp_min || dr > bound_ramp_max)) {
-                snprintf(err_msg, err_cap, "profile entry %u, segment %u: ramp_c_per_hr missing or out of range",
-                        (unsigned)candidate_count, (unsigned)(seg_i + 1));
-                return false;
+                snprintf(err_msg, err_cap, "profile entry %u, segment %u: ramp rate is missing or out of range",
+                        (unsigned)entry_ord + 1u, (unsigned)(seg_i + 1));
+                goto profile_damaged;
             }
             if (kind == PROFILE_SEG_KIND_RELAY_IO) {
                 /* Not meaningful for this kind, but profiles_export_http.c keeps whatever the slot holds, so
@@ -1219,9 +1750,9 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 }
             }
             if (!backup_json_field_num(se, "dwell_min", &dd) || dd < 0 || dd > bound_dwell_max) {
-                snprintf(err_msg, err_cap, "profile entry %u, segment %u: dwell_min missing or out of range",
-                        (unsigned)candidate_count, (unsigned)(seg_i + 1));
-                return false;
+                snprintf(err_msg, err_cap, "profile entry %u, segment %u: hold time is missing or out of range",
+                        (unsigned)entry_ord + 1u, (unsigned)(seg_i + 1));
+                goto profile_damaged;
             }
             c->p.segments[seg_i].target_c = (float)dt;
             c->p.segments[seg_i].ramp_c_per_hr = (float)dr;
@@ -1229,10 +1760,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             seg_i++;
         }
         if (seg_i == 0) {
-            snprintf(err_msg, err_cap, "profile entry %u: no segments", (unsigned)candidate_count);
-            return false;
+            snprintf(err_msg, err_cap, "profile entry %u: no segments", (unsigned)entry_ord + 1u);
+            goto profile_damaged;
         }
         c->p.segment_count = seg_i;
+        if (!profile_trims_json_parse(pe, &c->p, err_msg, err_cap)) { /* v5 trims; absent = none (WP5c) */
+            backup_import_prefix_entry(err_msg, err_cap, (unsigned)entry_ord + 1u);
+            goto profile_damaged;
+        }
 
         /* on_off_rules (absent key = zero rules, today's behavior). Same fields/ranges as
          * profiles_export_http.c's importer; profiles_http_save() validates targets later. */
@@ -1241,12 +1776,12 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             uint8_t rule_i = 0;
             for (const char *re = backup_json_arr_first(rules_arr); re; re = backup_json_arr_next(re)) {
                 if (rule_i >= PROFILE_MAX_ON_OFF_RULES) {
-                    snprintf(err_msg, err_cap, "profile entry %u: too many on_off_rules", (unsigned)candidate_count);
-                    return false;
+                    snprintf(err_msg, err_cap, "profile entry %u: too many on_off_rules", (unsigned)entry_ord + 1u);
+                    goto profile_damaged;
                 }
                 if (!backup_import_parse_rule(re, candidate_count, rule_i, &c->p.on_off_rules[rule_i], err_msg,
                                               err_cap)) {
-                    return false;
+                    goto profile_damaged;
                 }
                 rule_i++;
             }
@@ -1278,9 +1813,11 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             }
         }
 
-        /* Same feasibility rule profiles_http_save() enforces -- duplicated
-         * here so it is caught in validation, before any profile in this
-         * import has been written. */
+        /* The ramp ceiling a profile is saved against can be lower than the profile (a ramp limit lowered later): not
+         * damage. Kept and named; the start of a firing refuses it (profile_executor_run.c). */
+        if (mask_has_missing_zone) {
+            backup_restore_note_kept(entry_ord, c->p.name, BACKUP_RESTORE_KEPT_ZONES);
+        }
         for (uint8_t i = 0; i < c->p.segment_count; i++) {
             float rate = c->p.segments[i].ramp_c_per_hr;
             if (c->p.segments[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP || rate <= 0.0f) {
@@ -1290,17 +1827,51 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 if (!(c->p.zone_mask & (1u << zi))) {
                     continue;
                 }
-                float ceiling = post_import_ramp_ceiling[zi];
-                if (rate > ceiling) {
-                    snprintf(err_msg, err_cap,
-                            "profile entry %u, segment %u: ramp rate %.1f C/hr exceeds zone %u's %.1f C/hr ceiling",
-                            (unsigned)candidate_count, (unsigned)(i + 1), (double)rate, zi, (double)ceiling);
-                    return false;
+                if (rate > post_import_ramp_ceiling[zi] && (valid_zone_bits & (1u << zi)) != 0) {
+                    backup_restore_note_kept(entry_ord, c->p.name, BACKUP_RESTORE_KEPT_RAMP);
+                }
+            }
+        }
+
+        /* A target above the zone's maximum temperature (resolved the same way as the ramp ceiling above) cannot be started either. */
+        {
+            float post_import_max_temp[MAX31856_CHANNEL_COUNT];
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+                float cur_max = 0.0f, cur_min = 0.0f;
+                if (topo.apply && zi < topo.thermo) {
+                    cur_max = zones_config_peek_slot_max_temp_c(zi);
+                } else if (!zones_config_get_temp_limits(zi, &cur_max, &cur_min)) {
+                    cur_max = 0.0f;
+                }
+                post_import_max_temp[zi] = cur_max;
+            }
+            const char *zarr2 = backup_json_obj_find(body, "zones");
+            for (const char *ze = backup_json_arr_first(zarr2); ze; ze = backup_json_arr_next(ze)) {
+                double zidx, zmax;
+                if (backup_json_field_num(ze, "index", &zidx) && zidx >= 0 && zidx < MAX31856_CHANNEL_COUNT &&
+                    backup_json_field_num(ze, "max_temp_c", &zmax) && zmax > 0) {
+                    post_import_max_temp[(uint8_t)zidx] = (float)zmax;
+                }
+            }
+            for (uint8_t i = 0; i < c->p.segment_count; i++) {
+                if (c->p.segments[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) {
+                    continue;
+                }
+                for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+                    if ((c->p.zone_mask & (1u << zi)) && (valid_zone_bits & (1u << zi)) != 0 && post_import_max_temp[zi] > 0.0f &&
+                        c->p.segments[i].target_c > post_import_max_temp[zi]) {
+                        backup_restore_note_kept(entry_ord, c->p.name, BACKUP_RESTORE_KEPT_MAXTEMP);
+                    }
                 }
             }
         }
 
         candidate_count++;
+        continue;
+    profile_damaged:
+        /* Unreadable entry: skipped and named, the rest of the file is restored. */
+        backup_restore_note_skipped(entry_ord, pe, err_msg);
+        err_msg[0] = '\0';
     }
 
     /* ---- Pass 1a-dup: refuse a duplicate/colliding profile name BEFORE any
@@ -1440,13 +2011,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                  * gets inlined/constant-propagated at its callers, which is
                  * what surfaced this previously-quiet truncation risk. */
                 snprintf(err_msg, err_cap, "profile entry %u: duplicate name within this import (%.80s)",
-                        (unsigned)i, coll_err);
+                        (unsigned)i + 1u, coll_err);
                 free(scratch);
                 return false;
             }
             if (live_edit_name_collides_ex(candidates[i].p.name, import_board_name_at, &board_ctx, 0xFF, false,
                                             coll_err, sizeof(scratch->coll_err))) {
-                snprintf(err_msg, err_cap, "profile entry %u: %.80s", (unsigned)i, coll_err);
+                snprintf(err_msg, err_cap, "profile entry %u: %.80s", (unsigned)i + 1u, coll_err);
                 free(scratch);
                 return false;
             }
@@ -1479,7 +2050,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double didx;
         if (!backup_json_field_num(ze, "index", &didx) || didx < 0 || didx >= MAX31856_CHANNEL_COUNT) {
             snprintf(err_msg, err_cap, "zone tuning entry %u: index missing or out of range",
-                    (unsigned)zone_candidate_count);
+                    (unsigned)zone_candidate_count + 1u);
             return false;
         }
         zc->index = (uint8_t)didx;
@@ -1488,15 +2059,15 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         for (size_t j = 0; j < zone_candidate_count; j++) {
             if (zone_candidates[j].index == zc->index) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: duplicate index %u",
-                         (unsigned)zone_candidate_count, zc->index);
+                         (unsigned)zone_candidate_count + 1u, zc->index);
                 return false;
             }
         }
         if (zc->index >= thermo_count) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u: channel %u is not a configured zone on this board (Thermocouples & "
+                    "zone tuning entry %u: zone %u is not a configured zone on this board (Thermocouples & "
                     "Zones settings)",
-                    (unsigned)zone_candidate_count, zc->index);
+                    (unsigned)zone_candidate_count + 1u, (unsigned)zc->index + 1u);
             return false;
         }
 
@@ -1504,7 +2075,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (!backup_json_field_num(ze, "pid_kp", &dkp) || !backup_json_field_num(ze, "pid_ki", &dki) ||
             !backup_json_field_num(ze, "pid_kd", &dkd) || dkp < 0 || dki < 0 || dkd < 0) {
             snprintf(err_msg, err_cap, "zone tuning entry %u: pid_kp/pid_ki/pid_kd missing, negative, or malformed",
-                    (unsigned)zone_candidate_count);
+                    (unsigned)zone_candidate_count + 1u);
             return false;
         }
         /* Mirror zones_config_set_pid_no_save(): finite float, <= ZONE_PID_GAIN_MAX, so
@@ -1512,7 +2083,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (!isfinite(dkp) || !isfinite(dki) || !isfinite(dkd) || dkp > (double)ZONE_PID_GAIN_MAX ||
             dki > (double)ZONE_PID_GAIN_MAX || dkd > (double)ZONE_PID_GAIN_MAX) {
             snprintf(err_msg, err_cap, "zone tuning entry %u: pid_kp/pid_ki/pid_kd exceed the gain ceiling",
-                    (unsigned)zone_candidate_count);
+                    (unsigned)zone_candidate_count + 1u);
             return false;
         }
         zc->kp = (float)dkp;
@@ -1528,7 +2099,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: model_k_dc/model_tau_s/model_dead_time_s must all be present "
                         "together and non-negative",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             /* Same ceilings zones_config_set_model() enforces at commit time
@@ -1540,7 +2111,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: model_k_dc/model_tau_s/model_dead_time_s exceeds this firmware's "
                         "sanity bounds (K<=%.0f, tau/dead_time<=%.0fs)",
-                        (unsigned)zone_candidate_count, (double)ZONE_MODEL_K_MAX, (double)ZONE_MODEL_TIME_MAX_S);
+                        (unsigned)zone_candidate_count + 1u, (double)ZONE_MODEL_K_MAX, (double)ZONE_MODEL_TIME_MAX_S);
                 return false;
             }
             zc->has_model = true;
@@ -1553,7 +2124,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (backup_json_field_num(ze, "tc_type", &dtc)) {
             if (dtc < 0 || dtc > 7) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: tc_type out of range (0-7)",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_tc = true;
@@ -1567,20 +2138,20 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * see zc->name's own comment for why the buffer is sized one
              * byte over the limit, which is what makes this reachable. */
             if (strlen(zc->name) > ZONE_NAME_MAX_LEN) {
-                snprintf(err_msg, err_cap, "zone tuning entry %u: name too long", (unsigned)zone_candidate_count);
+                snprintf(err_msg, err_cap, "zone tuning entry %u: name too long", (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_name = true;
         } else if (backup_json_obj_find(ze, "name") != NULL) {
             /* K10-01: present-but-unusable name (over-long, unterminated, bad escape) is a rejection. */
             snprintf(err_msg, err_cap, "zone tuning entry %u: name too long or malformed",
-                     (unsigned)zone_candidate_count);
+                     (unsigned)zone_candidate_count + 1u);
             return false;
         }
 
         double drelay;
         if (backup_json_field_opt_num(ze, "relay_mask", 0, 255, &drelay, &zc->has_relay_mask, "relay_mask", err_msg,
-                               err_cap, (unsigned)zone_candidate_count) == false) {
+                               err_cap, (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_relay_mask) {
@@ -1593,18 +2164,19 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * exactly this check), same as thermo_count already was for the
              * zone_mask/thermo_mask checks elsewhere in this function. */
             uint8_t relay_count = topo.relay;
-            uint8_t valid_relay_bits = relay_count >= 8 ? 0xFFu : (uint8_t)((1u << relay_count) - 1u);
+            (void)relay_count;
+            uint8_t valid_relay_bits = (uint8_t)((1u << KILN_IO_RELAY_COUNT) - 1u);
             if ((zc->relay_mask & ~valid_relay_bits) != 0) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: relay_mask references an unconfigured relay",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
         }
 
         double dthermo;
         if (backup_json_field_opt_num(ze, "thermo_mask", 0, 255, &dthermo, &zc->has_thermo_mask, "thermo_mask", err_msg,
-                               err_cap, (unsigned)zone_candidate_count) == false) {
+                               err_cap, (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_thermo_mask) {
@@ -1614,17 +2186,30 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * computed above from thermo_count for the profile zone_mask
              * check, and is the identical bound here (both are "which
              * MAX31856 channels are configured on this board"). */
-            if ((zc->thermo_mask & ~valid_zone_bits) != 0) {
+            /* OT-01: a restore accepts the loose pre-OT-01 rule (mask 0 / several channels) and warns; the
+             * live conflict then blocks firing. Stray bits and J7 mixed with channels stay refused. */
+            if (!zones_thermo_mask_valid(zc->thermo_mask, thermo_count)) {
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u: thermo_mask references an unconfigured thermocouple channel",
-                        (unsigned)zone_candidate_count);
+                        "zone tuning entry %u: %s", (unsigned)zone_candidate_count + 1u,
+                        zones_thermo_mask_refusal_text(zc->thermo_mask));
                 return false;
+            }
+            /* Owner 2026-11-29: an on/off zone with mask 0 is legal (no thermocouple), not a legacy warning. */
+            double dzt_probe = 0.0;
+            bool zt_present = false;
+            bool zone_on_off = backup_json_field_opt_num(ze, "zone_type", 0, (double)ZONE_TYPE_ON_OFF, &dzt_probe,
+                                                         &zt_present, "zone_type", NULL, 0,
+                                                         (unsigned)zone_candidate_count + 1u) &&
+                               zt_present && (uint8_t)dzt_probe == (uint8_t)ZONE_TYPE_ON_OFF;
+            if (!zones_thermo_mask_valid_single_for_type(zone_on_off, zc->thermo_mask) &&
+                zc->index < KILN_CFG_PLAN_ZONE_WARN_MAX) {
+                s_restore_warn_zone_mask |= (uint8_t)(1u << zc->index); /* cast width tied to the mask by the _Static_assert at its definition */
             }
         }
 
         double dct;
         if (backup_json_field_opt_num(ze, "ct_mask", 0, 255, &dct, &zc->has_ct_mask, "ct_mask", err_msg,
-                               err_cap, (unsigned)zone_candidate_count) == false) {
+                               err_cap, (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_ct_mask) {
@@ -1635,7 +2220,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if ((zc->ct_mask & ~valid_ct_bits) != 0) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: ct_mask references an unconfigured current-sense channel",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
         }
@@ -1643,11 +2228,45 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dcal;
         if (backup_json_field_opt_num(ze, "cal_offset_c", (double)ZONE_CAL_OFFSET_MIN_C, (double)ZONE_CAL_OFFSET_MAX_C,
                                &dcal, &zc->has_cal, "cal_offset_c", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_cal) {
             zc->cal_offset_c = (float)dcal;
+        }
+        if (zc->has_thermo_mask) {
+            /* A6: no two zones share a thermocouple channel (J7 = channel 3). */
+            for (size_t j = 0; j < zone_candidate_count; j++) {
+                uint8_t both = zone_candidates[j].has_thermo_mask
+                                   ? (uint8_t)(zone_candidates[j].thermo_mask & zc->thermo_mask & 0x0Fu)
+                                   : 0u;
+                if (both) {
+                    unsigned ch = 0;
+                    while (!((both >> ch) & 1u)) {
+                        ch++;
+                    }
+                    static const char *const tc_names[4] = {"TC0", "TC1", "TC2", "the safety thermocouple (J7)"};
+                    snprintf(err_msg, err_cap, "%s is assigned to zone %u and zone %u", tc_names[ch & 3u],
+                             (unsigned)zone_candidates[j].index + 1u, (unsigned)zc->index + 1u);
+                    return false;
+                }
+            }
+        }
+        if (zc->has_thermo_mask && zones_thermo_mask_is_safety_tc(zc->thermo_mask)) {
+            /* A1/A3: one J7 zone at most, with no ESP-side calibration offset. */
+            if (zc->has_cal && zc->cal_offset_c != 0.0f) {
+                snprintf(err_msg, err_cap,
+                        "zone tuning entry %u: cal_offset_c must be 0 on a safety thermocouple (J7) zone (calibrate it on the safety processor)",
+                        (unsigned)zone_candidate_count + 1u);
+                return false;
+            }
+            for (size_t j = 0; j < zone_candidate_count; j++) {
+                if (zone_candidates[j].has_thermo_mask && zones_thermo_mask_is_safety_tc(zone_candidates[j].thermo_mask)) {
+                    snprintf(err_msg, err_cap, "zone tuning entry %u: only one zone may use the safety thermocouple (J7)",
+                            (unsigned)zone_candidate_count + 1u);
+                    return false;
+                }
+            }
         }
 
         /* ZONES_CFG_VERSION 26->27: protection-tube tau, optional (a backup
@@ -1655,7 +2274,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dsheath;
         if (backup_json_field_opt_num(ze, "tc_sheath_tau_s", (double)ZONE_TC_SHEATH_TAU_MIN_S,
                                (double)ZONE_TC_SHEATH_TAU_MAX_S, &dsheath, &zc->has_sheath_tau, "tc_sheath_tau_s",
-                               err_msg, err_cap, (unsigned)zone_candidate_count) == false) {
+                               err_msg, err_cap, (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_sheath_tau) {
@@ -1665,7 +2284,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dramp;
         if (backup_json_field_opt_num(ze, "max_ramp_c_per_hr", 0, (double)ZONE_MAX_RAMP_C_PER_HR_MAX, &dramp,
                                &zc->has_ramp, "max_ramp_c_per_hr", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_ramp) {
@@ -1675,7 +2294,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dsanity;
         if (backup_json_field_opt_num(ze, "sanity_rate_c_per_min", 0, (double)ZONE_SANITY_RATE_MAX_C_PER_MIN, &dsanity,
                                &zc->has_sanity, "sanity_rate_c_per_min", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_sanity) {
@@ -1690,7 +2309,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
          * in this file is written against (see this file's own header
          * comment). */
         if (backup_json_field_opt_num(ze, "control_mode", 0, (double)ZONE_CONTROL_MODE_PID_FUZZY, &dmode, &zc->has_mode,
-                               "control_mode", err_msg, err_cap, (unsigned)zone_candidate_count) == false) {
+                               "control_mode", err_msg, err_cap, (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_mode) {
@@ -1703,14 +2322,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (has_maxt || has_mint) {
             if (!(has_maxt && has_mint)) {
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u: max_temp_c/min_temp_c must both be present together",
-                        (unsigned)zone_candidate_count);
+                        "zone tuning entry %u: Max temp and Min temp must both be given",
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             if (dmaxt < 0 || dmaxt > (double)ZONE_MAX_TEMP_C_MAX || dmint < (double)ZONE_MIN_TEMP_C_MIN ||
                 dmint > (double)ZONE_MIN_TEMP_C_MAX) {
-                snprintf(err_msg, err_cap, "zone tuning entry %u: max_temp_c/min_temp_c out of range",
-                        (unsigned)zone_candidate_count);
+                snprintf(err_msg, err_cap, "zone tuning entry %u: Max temp or Min temp is out of range",
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_temp_limits = true;
@@ -1727,14 +2346,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: heater_window_ms/heater_min_on_ms/heater_min_off_ms must all be "
                         "present together",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
-            if (dwin < 0 || dwin > (double)ZONE_HEATER_WINDOW_MS_MAX || don < 0 ||
+            if (dwin < 0 || dwin > (double)ZONE_HEATER_WINDOW_MS_LOAD_MAX || don < 0 ||
                 don > (double)ZONE_HEATER_MIN_ON_OFF_MS_MAX || doff < 0 ||
                 doff > (double)ZONE_HEATER_MIN_ON_OFF_MS_MAX) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: heater timing out of range",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_heater_cfg = true;
@@ -1758,7 +2377,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 if (!(h1 && h2 && h3 && h4 && h5 && h6 && h7 && h8)) {
                     snprintf(err_msg, err_cap,
                             "zone tuning entry %u: all 8 guard threshold overrides must be present together",
-                            (unsigned)zone_candidate_count);
+                            (unsigned)zone_candidate_count + 1u);
                     return false;
                 }
                 if (d1 < 0 || d1 > (double)ZONE_GUARD_TIME_S_MAX || d2 < 0 ||
@@ -1768,7 +2387,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                     d7 < 0 || d7 > (double)ZONE_GUARD_DEBOUNCE_TICKS_MAX || d8 < 0 ||
                     d8 > (double)ZONE_GUARD_TIME_S_MAX) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: a guard threshold override is out of range",
-                            (unsigned)zone_candidate_count);
+                            (unsigned)zone_candidate_count + 1u);
                     return false;
                 }
                 zc->has_guard = true;
@@ -1786,7 +2405,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dxzone;
         if (backup_json_field_opt_num(ze, "cross_zone_max_delta_c", 0, (double)ZONE_CROSS_ZONE_DELTA_C_MAX, &dxzone,
                                &zc->has_cross_zone, "cross_zone_max_delta_c", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_cross_zone) {
@@ -1797,7 +2416,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dfuzzy;
         if (backup_json_field_opt_num(ze, "fuzzy_strength_pct", 0, (double)ZONE_FUZZY_STRENGTH_PCT_MAX, &dfuzzy,
                                &zc->has_fuzzy_strength, "fuzzy_strength_pct", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_fuzzy_strength) {
@@ -1816,7 +2435,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             float max = (j == zc->index) ? 0.0f : (float)ZONE_COUPLING_COEFF_MAX;
             bool has_cell = false;
             if (!backup_json_field_opt_num(ze, ckey, 0, (double)max, &dcell, &has_cell, ckey, err_msg, err_cap,
-                                           (unsigned)zone_candidate_count)) {
+                                           (unsigned)zone_candidate_count + 1u)) {
                 return false;
             }
             if (has_cell) {
@@ -1837,7 +2456,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             float tmax = (j == zc->index) ? 0.0f : ZONE_MODEL_TIME_MAX_S;
             bool has_tau = false;
             if (!backup_json_field_opt_num(ze, ckey, 0, (double)tmax, &dtau, &has_tau, ckey, err_msg, err_cap,
-                                           (unsigned)zone_candidate_count)) {
+                                           (unsigned)zone_candidate_count + 1u)) {
                 return false;
             }
             if (has_tau) {
@@ -1848,7 +2467,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             double ddead;
             bool has_dead = false;
             if (!backup_json_field_opt_num(ze, ckey, 0, (double)tmax, &ddead, &has_dead, ckey, err_msg, err_cap,
-                                           (unsigned)zone_candidate_count)) {
+                                           (unsigned)zone_candidate_count + 1u)) {
                 return false;
             }
             if (has_dead) {
@@ -1864,7 +2483,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double ddiag;
         if (backup_json_field_opt_num(ze, "coupling_diag_k_dc", 0, (double)ZONE_MODEL_K_MAX, &ddiag,
                                &zc->has_coupling_diag_k_dc, "coupling_diag_k_dc", err_msg, err_cap,
-                               (unsigned)zone_candidate_count) == false) {
+                               (unsigned)zone_candidate_count + 1u) == false) {
             return false;
         }
         if (zc->has_coupling_diag_k_dc) {
@@ -1885,13 +2504,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (!(has_coeff && has_neighbor)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: coupling_coeff/coupling_neighbor_zone must both be present together",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             if (dcoeff < 0 || dcoeff > (double)ZONE_COUPLING_COEFF_MAX || dneighbor < 0 ||
                 dneighbor > (double)(MAX31856_CHANNEL_COUNT - 1)) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: coupling_coeff/coupling_neighbor_zone out of range",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             /* Same "reject a fractional index, never truncate" rule
@@ -1899,7 +2518,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * coupling_neighbor_zone is a zone INDEX living in a float. */
             if (dneighbor != floor(dneighbor)) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: coupling_neighbor_zone must be a whole zone index",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             /* Reject a self-referencing legacy pair HERE, in pass 1, same as
@@ -1916,7 +2535,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if ((uint8_t)dneighbor == zc->index) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: coupling_neighbor_zone must not be this zone's own index",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             uint8_t neighbor = (uint8_t)dneighbor;
@@ -1952,26 +2571,26 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 any_group_key = true;
                 if (dsrc < 0 || dsrc > 255) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: %s out of range",
-                            (unsigned)zone_candidate_count, key);
+                            (unsigned)zone_candidate_count + 1u, key);
                     return false;
                 }
                 if (dsrc != floor(dsrc)) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: %s must be a whole zone index",
-                            (unsigned)zone_candidate_count, key);
+                            (unsigned)zone_candidate_count + 1u, key);
                     return false;
                 }
                 uint8_t src_raw = (uint8_t)dsrc;
                 if (src_raw != ZONE_SETTINGS_SOURCE_CUSTOM && src_raw >= MAX31856_CHANNEL_COUNT) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: %s references a zone that doesn't exist",
-                            (unsigned)zone_candidate_count, key);
+                            (unsigned)zone_candidate_count + 1u, key);
                     return false;
                 }
                 if (src_raw == zc->index) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: %s cannot point at itself",
-                            (unsigned)zone_candidate_count, key);
+                            (unsigned)zone_candidate_count + 1u, key);
                     return false;
                 }
-                zc->settings_source[g] = src_raw;
+                zc->settings_source[g] = backup_import_collapse_closed_link(zc->index, g, src_raw, thermo_count);
             }
             if (!any_group_key) {
                 /* Legacy (version <=4) backup: single "settings_source"
@@ -1981,7 +2600,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 if (backup_json_field_num(ze, "settings_source", &dsrc)) {
                     if (dsrc < 0 || dsrc > 255) {
                         snprintf(err_msg, err_cap, "zone tuning entry %u: settings_source out of range",
-                                (unsigned)zone_candidate_count);
+                                (unsigned)zone_candidate_count + 1u);
                         return false;
                     }
                     /* Same "reject a fractional index, never truncate" rule
@@ -1994,22 +2613,22 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                      * file, with no error. */
                     if (dsrc != floor(dsrc)) {
                         snprintf(err_msg, err_cap, "zone tuning entry %u: settings_source must be a whole zone index",
-                                (unsigned)zone_candidate_count);
+                                (unsigned)zone_candidate_count + 1u);
                         return false;
                     }
                     uint8_t src_raw = (uint8_t)dsrc;
                     if (src_raw != ZONE_SETTINGS_SOURCE_CUSTOM && src_raw >= MAX31856_CHANNEL_COUNT) {
                         snprintf(err_msg, err_cap, "zone tuning entry %u: settings_source references a zone that doesn't exist",
-                                (unsigned)zone_candidate_count);
+                                (unsigned)zone_candidate_count + 1u);
                         return false;
                     }
                     if (src_raw == zc->index) {
                         snprintf(err_msg, err_cap, "zone tuning entry %u: settings_source cannot point at itself",
-                                (unsigned)zone_candidate_count);
+                                (unsigned)zone_candidate_count + 1u);
                         return false;
                     }
                     for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-                        zc->settings_source[g] = src_raw;
+                        zc->settings_source[g] = backup_import_collapse_closed_link(zc->index, g, src_raw, thermo_count);
                     }
                 }
             }
@@ -2026,7 +2645,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dease;
         if (!backup_json_field_opt_num(ze, "ease_off_window_mult", 0, (double)ZONE_EASE_OFF_WINDOW_MULT_MAX, &dease,
                                &zc->has_ease_off_window_mult, "ease_off_window_mult", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_ease_off_window_mult) {
@@ -2036,7 +2655,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (!backup_json_field_opt_num(ze, "approach_rate_cap_c_per_hr", 0,
                                (double)ZONE_APPROACH_RATE_CAP_C_PER_HR_MAX, &dapproach,
                                &zc->has_approach_rate_cap, "approach_rate_cap_c_per_hr", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_approach_rate_cap) {
@@ -2045,7 +2664,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double derrband;
         if (!backup_json_field_opt_num(ze, "error_band_c", 0, (double)ZONE_ERROR_BAND_C_MAX, &derrband,
                                &zc->has_error_band_c, "error_band_c", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_error_band_c) {
@@ -2054,7 +2673,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double drateband;
         if (!backup_json_field_opt_num(ze, "rate_band_c_per_s", 0, (double)ZONE_RATE_BAND_C_PER_S_MAX, &drateband,
                                &zc->has_rate_band_c_per_s, "rate_band_c_per_s", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_rate_band_c_per_s) {
@@ -2063,7 +2682,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double drelaytype;
         if (!backup_json_field_opt_num(ze, "relay_type", 0, (double)ZONE_RELAY_TYPE_MAX, &drelaytype,
                                &zc->has_relay_type, "relay_type", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_relay_type) {
@@ -2072,7 +2691,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dprogband;
         if (!backup_json_field_opt_num(ze, "progress_band_c", 0, (double)ZONE_PROGRESS_BAND_C_MAX, &dprogband,
                                &zc->has_progress_band_c, "progress_band_c", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_progress_band_c) {
@@ -2081,7 +2700,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dzonetype;
         if (!backup_json_field_opt_num(ze, "zone_type", 0, (double)ZONE_TYPE_ON_OFF, &dzonetype,
                                &zc->has_zone_type, "zone_type", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_zone_type) {
@@ -2098,15 +2717,15 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (has_fittemp || has_fitambient) {
             if (!(has_fittemp && has_fitambient)) {
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u: model_fit_temp_c/model_fit_ambient_c must both be present together",
-                        (unsigned)zone_candidate_count);
+                        "zone tuning entry %u: the model fit temperature and ambient temperature must both be given",
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             if (!isfinite(dfittemp) || !isfinite(dfitambient) || fabs(dfittemp) > 1e6 || fabs(dfitambient) > 1e6 ||
                 !zones_config_model_fit_temp_valid((float)dfittemp) ||
                 !zones_config_model_fit_temp_valid((float)dfitambient)) {
-                snprintf(err_msg, err_cap, "zone tuning entry %u: model_fit_temp_c/model_fit_ambient_c out of range",
-                        (unsigned)zone_candidate_count);
+                snprintf(err_msg, err_cap, "zone tuning entry %u: the model fit temperature or ambient temperature is out of range",
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_model_fit_context = true;
@@ -2116,7 +2735,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dcoilpower;
         if (!backup_json_field_opt_num(ze, "coil_power_w", 0, (double)ZONE_COIL_POWER_W_MAX, &dcoilpower,
                                &zc->has_coil_power_w, "coil_power_w", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_coil_power_w) {
@@ -2125,17 +2744,73 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dautobase;
         if (!backup_json_field_opt_num(ze, "autotune_baseline_k_dc", 0, (double)ZONE_MODEL_K_MAX, &dautobase,
                                &zc->has_autotune_baseline_k_dc, "autotune_baseline_k_dc", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_autotune_baseline_k_dc) {
             zc->autotune_baseline_k_dc = (float)dautobase;
         }
+        double dmodelsrc;
+        if (!backup_json_field_opt_num(ze, "model_source", 0, (double)ZONE_MODEL_SOURCE_EFFECTIVE, &dmodelsrc,
+                               &zc->has_model_source, "model_source", err_msg, err_cap,
+                               (unsigned)zone_candidate_count + 1u)) {
+            return false;
+        }
+        if (zc->has_model_source) {
+            zc->model_source = (uint8_t)dmodelsrc;
+            /* A source on a zone with no model (k == 0, or no model keys at all) cannot be applied: the real
+             * setter refuses it at commit, after pass 1 accepted the file. Coerce it away here instead. A NONE
+             * on a model is coerced at commit (set_model's ISOLATED default stands). */
+            if (!zc->has_model || !(zc->k_dc > 0.0f)) {
+                zc->has_model_source = false;
+            }
+        }
+        {
+            /* C3 loss model bundle (zones v29): refused here, in pass 1, when malformed or implausible, so
+             * the commit below cannot fail on it. */
+            double dls, dla, dlb, dlta, dltl, dlth;
+            const bool h1 = backup_json_field_num(ze, "loss_source", &dls);
+            const bool h2 = backup_json_field_num(ze, "loss_alpha", &dla);
+            const bool h3 = backup_json_field_num(ze, "loss_beta", &dlb);
+            const bool h4 = backup_json_field_num(ze, "loss_t_amb_c", &dlta);
+            const bool h5 = backup_json_field_num(ze, "loss_t_lo_c", &dltl);
+            const bool h6 = backup_json_field_num(ze, "loss_t_hi_c", &dlth);
+            if (h1 || h2 || h3 || h4 || h5 || h6) {
+                if (!(h1 && h2 && h3 && h4 && h5 && h6)) {
+                    snprintf(err_msg, err_cap, "zone tuning entry %u: the loss_* keys must all be present together",
+                            (unsigned)zone_candidate_count + 1u);
+                    return false;
+                }
+                if (!isfinite(dls) || dls < 0.0 || dls > (double)ZONE_LOSS_SOURCE_MAX || dls != floor(dls) ||
+                    !isfinite(dla) || !isfinite(dlb) || !isfinite(dlta) || !isfinite(dltl) || !isfinite(dlth) ||
+                    fabs(dla) > 1e6 || fabs(dlb) > 1e6 || fabs(dlta) > 1e6 || fabs(dltl) > 1e6 || fabs(dlth) > 1e6 ||
+                    !zone_loss_params_valid((unsigned)dls, (float)dla, (float)dlb, (float)dlta, (float)dltl, (float)dlth)) {
+                    snprintf(err_msg, err_cap, "zone tuning entry %u: loss model out of range",
+                            (unsigned)zone_candidate_count + 1u);
+                    return false;
+                }
+                if ((unsigned)dls != ZONE_LOSS_SOURCE_NONE &&
+                    (!zc->has_model_fit_context ||
+                     !zone_loss_fit_temp_ok((unsigned)dls, (float)dlta, (float)dlth, zc->model_fit_temp_c))) {
+                    snprintf(err_msg, err_cap,
+                             "zone tuning entry %u: a loss model needs a model_fit_temp_c inside [ambient + 5, loss_t_hi_c]",
+                             (unsigned)zone_candidate_count + 1u);
+                    return false;
+                }
+                zc->has_loss_model = true;
+                zc->loss_source = (uint8_t)dls;
+                zc->loss_alpha = (float)dla;
+                zc->loss_beta = (float)dlb;
+                zc->loss_t_amb_c = (float)dlta;
+                zc->loss_t_lo_c = (float)dltl;
+                zc->loss_t_hi_c = (float)dlth;
+            }
+        }
         /* Booleans as 0/1 -- see backup_export.c's matching comment. */
         double dadaptive;
         if (!backup_json_field_opt_num(ze, "adaptive_tune_enabled", 0, 1, &dadaptive,
                                &zc->has_adaptive_tune_enabled, "adaptive_tune_enabled", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_adaptive_tune_enabled) {
@@ -2165,7 +2840,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 !backup_json_field_num(ze, "tuning_rise_inf_c", &dtriseinf)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: tuning_valid present but one or more tuning_* fields missing",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             if (!(dtmethod >= 0 && dtmethod <= 1) || !(dtrule >= 0 && dtrule <= 3) || fabs(dtbaseline) > 1e6 ||
@@ -2173,7 +2848,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 !zones_config_tuning_quality_fields_valid((unsigned)dtmethod, (unsigned)dtrule, (float)dtbaseline,
                                                           (float)dtstepamb, (float)dtrawrise, (float)dtriseinf)) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u: tuning_* field out of range",
-                        (unsigned)zone_candidate_count);
+                        (unsigned)zone_candidate_count + 1u);
                 return false;
             }
             zc->has_tuning_quality = true;
@@ -2195,7 +2870,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dnormal;
         if (!backup_json_field_opt_num(ze, "normal_current_a", 0, 1000.0, &dnormal,
                                &zc->has_normal_current_a, "normal_current_a", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_normal_current_a) {
@@ -2211,7 +2886,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dsafety_inormal;
         if (!backup_json_field_opt_num(ze, "safety_i_normal_a", 0, 1000.0, &dsafety_inormal,
                                &zc->has_safety_i_normal_a, "safety_i_normal_a", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_safety_i_normal_a) {
@@ -2227,7 +2902,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
          * same as those setters. */
         double dfailsafe;
         if (!backup_json_field_opt_num(ze, "failsafe_state", 0, 1, &dfailsafe, &zc->has_failsafe_state,
-                               "failsafe_state", err_msg, err_cap, (unsigned)zone_candidate_count)) {
+                               "failsafe_state", err_msg, err_cap, (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_failsafe_state) {
@@ -2235,7 +2910,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
         double dhyst;
         if (!backup_json_field_opt_num(ze, "hyst_c", 0, (double)ZONE_HYST_C_MAX, &dhyst, &zc->has_hyst_c,
-                               "hyst_c", err_msg, err_cap, (unsigned)zone_candidate_count)) {
+                               "hyst_c", err_msg, err_cap, (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_hyst_c) {
@@ -2243,7 +2918,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
         double dminon, dminoff;
         if (!backup_json_field_opt_num(ze, "min_on_s", 0, (double)ZONE_MIN_ON_OFF_S_MAX, &dminon,
-                               &zc->has_min_on_s, "min_on_s", err_msg, err_cap, (unsigned)zone_candidate_count)) {
+                               &zc->has_min_on_s, "min_on_s", err_msg, err_cap, (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_min_on_s) {
@@ -2251,7 +2926,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
         if (!backup_json_field_opt_num(ze, "min_off_s", 0, (double)ZONE_MIN_ON_OFF_S_MAX, &dminoff,
                                &zc->has_min_off_s, "min_off_s", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_min_off_s) {
@@ -2265,7 +2940,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         double dtprofile;
         if (!backup_json_field_opt_num(ze, "timing_profile", 0, (double)(MAX31856_CHANNEL_COUNT - 1), &dtprofile,
                                &zc->has_timing_profile, "timing_profile", err_msg, err_cap,
-                               (unsigned)zone_candidate_count)) {
+                               (unsigned)zone_candidate_count + 1u)) {
             return false;
         }
         if (zc->has_timing_profile) {
@@ -2273,6 +2948,50 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
 
         zone_candidate_count++;
+    }
+
+    /* A1/A6 (MED-1, INFO-9): judge thermocouple ownership on the MERGED result -- the backup's own masks laid over the
+     * live masks of every zone the backup does not touch -- so a backup cannot take a channel (or J7) a live
+     * untouched zone still owns. Refused here, before anything is committed. */
+    {
+        uint8_t merged[MAX31856_CHANNEL_COUNT];
+        memset(merged, 0, sizeof(merged));
+        for (uint8_t zi = 0; zi < thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
+            (void)zones_config_get_thermo_mask(zi, &merged[zi]);
+        }
+        bool any_j7 = false;
+        for (size_t ci = 0; ci < zone_candidate_count; ci++) {
+            if (zone_candidates[ci].has_thermo_mask && zone_candidates[ci].index < MAX31856_CHANNEL_COUNT) {
+                merged[zone_candidates[ci].index] = zone_candidates[ci].thermo_mask;
+                any_j7 = any_j7 || zones_thermo_mask_is_safety_tc(zone_candidates[ci].thermo_mask);
+            }
+        }
+        if (any_j7 && !zones_config_json_j7_peer_ok_for_mask(THERMO_MASK_SAFETY_TC)) {
+            snprintf(err_msg, err_cap,
+                     "a safety thermocouple (J7) zone needs a safety processor update (protocol 19 or newer)");
+            return false;
+        }
+        uint8_t shared_ch = 0, shared_a = 0, shared_b = 0;
+        if (zones_thermo_mask_find_shared(merged, thermo_count < MAX31856_CHANNEL_COUNT ? thermo_count : MAX31856_CHANNEL_COUNT,
+                                          &shared_ch, &shared_a, &shared_b)) {
+            static const char *const tc_names[4] = {"TC0", "TC1", "TC2", "the safety thermocouple (J7)"};
+            snprintf(err_msg, err_cap, "%s would be assigned to zone %u and zone %u after this import",
+                     tc_names[shared_ch & 3u], (unsigned)shared_a + 1u, (unsigned)shared_b + 1u);
+            return false;
+        }
+        /* F2: a nonzero cal on a zone whose MERGED mask is J7 (the backup entry may carry no thermo_mask and aim at a
+         * live J7 zone) would be refused at commit, after earlier sections were written. Refuse it here. A backup
+         * that sets J7 without a cal key is fine: the mask setter zeroes the live cal. */
+        for (size_t ci = 0; ci < zone_candidate_count; ci++) {
+            const zone_candidate_t *zc2 = &zone_candidates[ci];
+            if (zc2->has_cal && zc2->cal_offset_c != 0.0f && zc2->index < MAX31856_CHANNEL_COUNT &&
+                zones_thermo_mask_is_safety_tc(merged[zc2->index])) {
+                snprintf(err_msg, err_cap,
+                         "zone tuning entry %u: cal_offset_c must be 0 on a safety thermocouple (J7) zone (calibrate it on the safety processor)",
+                         (unsigned)ci);
+                return false;
+            }
+        }
     }
 
     /* ---- Pass 1c: timing_profiles[] bundle (group 3) ----
@@ -2294,12 +3013,12 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             memset(tp, 0, sizeof(*tp));
             if (!backup_json_field_str(tpe, "name", tp->name, sizeof(tp->name))) {
                 snprintf(err_msg, err_cap, "timing profile entry %u: missing/invalid \"name\"",
-                        (unsigned)timing_profile_candidate_count);
+                        (unsigned)timing_profile_candidate_count + 1u);
                 return false;
             }
             if (strlen(tp->name) >= sizeof(tp->name)) {
                 snprintf(err_msg, err_cap, "timing profile entry %u: name too long",
-                        (unsigned)timing_profile_candidate_count);
+                        (unsigned)timing_profile_candidate_count + 1u);
                 return false;
             }
             double dduty, dwindow, ddrift, deps, dcross, dbang, dcoolmargin, dcoolhold, dramplock;
@@ -2313,7 +3032,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 !backup_json_field_num(tpe, "cooling_limited_hold_s", &dcoolhold) ||
                 !backup_json_field_num(tpe, "ramp_lock_band_c", &dramplock)) {
                 snprintf(err_msg, err_cap, "timing profile entry %u: missing one or more required fields",
-                        (unsigned)timing_profile_candidate_count);
+                        (unsigned)timing_profile_candidate_count + 1u);
                 return false;
             }
             /* Same bounds zones_config_set_timing_profile_raw() itself
@@ -2329,8 +3048,32 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 !isfinite(dcoolhold) || dcoolhold < 0.0 || dcoolhold > (double)ZONE_GUARD_TIME_S_MAX ||
                 !isfinite(dramplock) || dramplock < 0.0 || dramplock > (double)ZONE_GUARD_MARGIN_C_MAX) {
                 snprintf(err_msg, err_cap, "timing profile entry %u: a field is out of range",
-                        (unsigned)timing_profile_candidate_count);
+                        (unsigned)timing_profile_candidate_count + 1u);
                 return false;
+            }
+            /* EA-12: old backups restore instead of refusing: clamp to the effective pair. Lock 0 means
+             * the default 25 C and drift 0 means 25 C. If effective lock > effective drift - 5, store
+             * lock = effective drift - 5 (>= 1); if effective drift < 6, store lock 1 and drift 6.
+             * The zones POST / config save keeps the refusal. */
+            {
+                double eff_drift = ddrift > 0.0 ? ddrift : 25.0;
+                double eff_lock = dramplock > 0.0 ? dramplock : 25.0;
+                if (eff_lock > eff_drift - 5.0) {
+                    double new_lock, new_drift = ddrift;
+                    if (eff_drift < 6.0) {
+                        new_lock = 1.0;
+                        new_drift = 6.0;
+                    } else {
+                        new_lock = eff_drift - 5.0;
+                    }
+                    ESP_LOGW(BACKUP_TAG,
+                             "backup import: timing profile entry %u (%s) ramp_lock_band_c %.1f -> %.1f, "
+                             "guard_drift_hysteresis_c %.1f -> %.1f (lock must be <= drift - 5; 0 = 25 C default)",
+                             (unsigned)timing_profile_candidate_count + 1u, tp->name, dramplock, new_lock, ddrift,
+                             new_drift);
+                    dramplock = new_lock;
+                    ddrift = new_drift;
+                }
             }
             tp->present = true;
             tp->progress_duty_min = (float)dduty;
@@ -2366,10 +3109,32 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (zc2->has_timing_profile && zc2->timing_profile >= timing_profile_candidate_count) {
             snprintf(err_msg, err_cap,
                     "zone entry %u: timing_profile %u is not one of the %u timing_profiles[] in this backup",
-                    (unsigned)zi2, (unsigned)zc2->timing_profile, (unsigned)timing_profile_candidate_count);
+                    (unsigned)zi2 + 1u, (unsigned)zc2->timing_profile, (unsigned)timing_profile_candidate_count);
             return false;
         }
     }
+
+    /* OT-01: normalise the merged tc-group links BEFORE the cycle check and the commit (shared by dry-run and
+     * commit), exactly as zones_config_json_normalize_tc_source_j7() does for a POST/import: a J7 zone's tc source,
+     * or a link naming a J7 zone, becomes CUSTOM. Judged on the merged masks (backup over live). A pre-fix backup
+     * carrying such a link would otherwise restore it into RAM/file, make zones_config_persisted_equals_ram() fail
+     * (decode normalises, RAM would not) and refuse a cycle that runs through J7. */
+    {
+        uint8_t mmask[MAX31856_CHANNEL_COUNT];
+        backup_import_merged_thermo_mask(zone_candidates, zone_candidate_count, thermo_count, mmask);
+        for (size_t ci = 0; ci < zone_candidate_count; ci++) {
+            zone_candidate_t *zn = &zone_candidates[ci];
+            uint8_t src = zn->settings_source[SRC_GROUP_TC];
+            if (zn->index < MAX31856_CHANNEL_COUNT &&
+                zones_config_json_tc_link_needs_j7_rewrite(src, mmask[zn->index],
+                                                           src < MAX31856_CHANNEL_COUNT ? mmask[src] : 0, thermo_count)) {
+                s_restore_warn_j7_rewritten = (uint8_t)(s_restore_warn_j7_rewritten | (1u << zn->index));
+                zn->settings_source[SRC_GROUP_TC] = ZONE_SETTINGS_SOURCE_CUSTOM;
+            }
+        }
+    }
+
+    backup_import_note_j7_rewrites(zone_candidates, zone_candidate_count, thermo_count);
 
     /* Cross-entry pass 1 for settings_source: each candidate's own
      * self-reference/range checks above only ever look at THAT entry, same
@@ -2401,10 +3166,10 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 override_source[zone_candidates[i].index] = zone_candidates[i].settings_source[group];
             }
             uint8_t cycle_zone = 0;
-            if (zones_config_settings_source_import_has_cycle(group, has_override, override_source, &cycle_zone)) {
+            if (zones_config_settings_source_import_has_cycle(group, has_override, override_source, thermo_count, &cycle_zone)) {
                 snprintf(err_msg, err_cap,
                         "zone %u's settings_source forms an inheritance cycle with this import applied",
-                        (unsigned)cycle_zone);
+                        (unsigned)cycle_zone + 1u);
                 return false;
             }
         }
@@ -2415,6 +3180,56 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     if (has_safety_tc && (dsafety < 0 || dsafety > 7)) {
         snprintf(err_msg, err_cap, "safety_tc_type out of range (0-7)");
         return false;
+    }
+    /* ZONES_CFG_VERSION 29->30: optional, absent (a v29 or older backup) leaves the live value alone. */
+    double dvol = 0.0;
+    const bool has_vol = backup_json_field_num(body, "kiln_volume_l", &dvol);
+    if ((has_vol && !(dvol == 0.0 || (dvol >= 1.0 && dvol <= 5000.0))) || (!has_vol && strstr(body, "\"kiln_volume_l\"") != NULL)) {
+        snprintf(err_msg, err_cap, "kiln_volume_l must be 0 (not entered) or from 1 to 5000 liters");
+        return false;
+    }
+    /* BACKUP-GAPS F2: board-wide zone-page settings. Absent (any older backup) = the live value stays and the answer says so. */
+    double dmaxsim = 0.0, dcont = 0.0, dsil = 0.0;
+    const bool has_maxsim = backup_json_field_num(body, "max_simultaneous_relays", &dmaxsim);
+    const bool has_cont = backup_json_field_num(body, "continue_on_zone_trip", &dcont);
+    const bool has_sil = backup_json_field_num(body, "pc_link_abort_silence_ms", &dsil);
+    if ((has_maxsim && !(dmaxsim >= 0.0 && dmaxsim <= (double)KILN_IO_RELAY_COUNT && dmaxsim == floor(dmaxsim))) ||
+        (!has_maxsim && strstr(body, "\"max_simultaneous_relays\"") != NULL)) {
+        snprintf(err_msg, err_cap, "max_simultaneous_relays must be a whole number from 0 to %u", (unsigned)KILN_IO_RELAY_COUNT);
+        return false;
+    }
+    if ((has_cont && !(dcont == 0.0 || dcont == 1.0)) || (!has_cont && strstr(body, "\"continue_on_zone_trip\"") != NULL)) {
+        snprintf(err_msg, err_cap, "continue_on_zone_trip must be 0 or 1");
+        return false;
+    }
+    if ((has_sil && !(dsil >= 0.0 && dsil <= (double)ZONE_PC_LINK_SILENCE_MS_MAX)) ||
+        (!has_sil && strstr(body, "\"pc_link_abort_silence_ms\"") != NULL)) {
+        snprintf(err_msg, err_cap, "pc_link_abort_silence_ms out of range (0 = firmware default)");
+        return false;
+    }
+    s_restore_missing_policy = (uint8_t)((has_maxsim ? 0u : 1u) | (has_cont ? 0u : 2u) | (has_sil ? 0u : 4u));
+    /* The per-zone max temperature this import would leave live: the backup's value where the entry touches temp
+     * limits, else the zone's current live value. Built BEFORE the dry-run return so a dry run refuses a ceiling the
+     * real import would refuse (owner 2026-12-26: a max temperature below what the kiln reads now is refused as a
+     * bad value; anything else about a hot kiln is not). */
+    float new_max_temp_c[MAX31856_CHANNEL_COUNT];
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        float cur_max = 0.0f, cur_min = 0.0f;
+        zones_config_get_temp_limits(zi, &cur_max, &cur_min);
+        if (topo.apply && zi < topo.thermo) {
+            cur_max = zones_config_peek_slot_max_temp_c(zi); /* slot goes live with the topology */
+        }
+        new_max_temp_c[zi] = cur_max;
+    }
+    for (size_t i = 0; i < zone_candidate_count; i++) {
+        zone_candidate_t *zc = &zone_candidates[i];
+        if (zc->has_temp_limits && zc->index < MAX31856_CHANNEL_COUNT) {
+            new_max_temp_c[zc->index] = zc->max_temp_c;
+        }
+    }
+    if (!safety_ceiling_sync_check_lowered_vs_live(s_hw_safety, new_max_temp_c, MAX31856_CHANNEL_COUNT, err_msg,
+                                                   err_cap)) {
+        return false; /* err_msg holds the sentence; nothing has been written */
     }
     if (parse_only) {
         return true; /* DEV_REVIEW_13 F8: every parse/validate refusal above happens before any write */
@@ -2441,21 +3256,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * whole import uncommitted -- same "validate everything, then apply" discipline
      * this function already follows for its two candidate arrays. */
     {
-        float new_max_temp_c[MAX31856_CHANNEL_COUNT];
-        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-            float cur_max = 0.0f, cur_min = 0.0f;
-            zones_config_get_temp_limits(zi, &cur_max, &cur_min);
-            if (topo.apply && zi < topo.thermo) {
-                cur_max = zones_config_peek_slot_max_temp_c(zi); /* slot goes live with the topology */
-            }
-            new_max_temp_c[zi] = cur_max;
-        }
-        for (size_t i = 0; i < zone_candidate_count; i++) {
-            zone_candidate_t *zc = &zone_candidates[i];
-            if (zc->has_temp_limits && zc->index < MAX31856_CHANNEL_COUNT) {
-                new_max_temp_c[zc->index] = zc->max_temp_c;
-            }
-        }
+        /* new_max_temp_c: built above, before the dry-run return. */
         safety_ceiling_sync_result_t ceiling_result;
         char ceiling_reason[128];
         /* BX-01: the raise stages abs_max_temp_c and sends COMMIT_CONFIG; hold the shared writer guard (refuse
@@ -2526,8 +3327,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             int wn = snprintf(pair->value_text, sizeof(pair->value_text), "%.6f", (double)zc->safety_i_normal_a);
             if (wn < 0 || (size_t)wn >= sizeof(pair->value_text)) {
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u (channel %u): safety_i_normal_a value could not be encoded",
-                        (unsigned)i, (unsigned)zc->index);
+                        "zone tuning entry %u (zone %u): safety_i_normal_a value could not be encoded",
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
                 return false;
             }
         }
@@ -2597,7 +3398,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * settings_source_before[][] above, now covering the entire batch. Every
      * `return false` between this snapshot and the final save below must
      * restore it first. */
-    zones_cfg_t zones_snapshot;
+    /* PSRAM static, not this frame: the restore job's deepest stack path runs through here (check_all_task_stack_budgets). One restore runs at a time (http_async_job is single-flight). */
+    static EXT_RAM_BSS_ATTR zones_cfg_t zones_snapshot;
     zones_config_get_full_copy(&zones_snapshot);
     /* Topology first (unconfigured board only, planned in pass 1): the per-zone setters below refuse any
      * index >= thermo_count and any relay_mask past relay_count. RAM only; the batch's single save persists
@@ -2623,7 +3425,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         zc->tuning_matches_pre_commit =
             zc->has_tuning_quality && backup_tuning_quality_matches_live(zc->index, &zc->tuning_quality);
     }
-    bool relay_type_changed[MAX31856_CHANNEL_COUNT] = {0};
+    uint8_t relay_type_changed = 0; /* bit per zone */
     uint64_t setter_loop_start_us = hal_time_now_us();
 
     for (size_t i = 0; i < timing_profile_candidate_count; i++) {
@@ -2634,30 +3436,58 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                                                  tp->cooling_limited_margin_c, tp->cooling_limited_hold_s,
                                                  tp->ramp_lock_band_c)) {
             zones_config_restore_snapshot_no_save(&zones_snapshot);
-            snprintf(err_msg, err_cap, "timing profile entry %u rejected at commit", (unsigned)i);
+            snprintf(err_msg, err_cap, "timing profile entry %u rejected at commit", (unsigned)i + 1u);
             return false;
+        }
+    }
+
+    /* A1: thermo masks first, ESP-channel masks before the J7 mask, so a backup that MOVES the J7
+     * zone (zone A leaves J7 and zone B takes it) never trips the at-most-one-J7 rule on commit
+     * order. J7 zeroes that zone's cal offset in the setter; pass 1 already refused a nonzero one. */
+    for (int j7_pass = 0; j7_pass < 2; j7_pass++) {
+        for (size_t i = 0; i < zone_candidate_count; i++) {
+            zone_candidate_t *zc = &zone_candidates[i];
+            if (!zc->has_thermo_mask || zones_thermo_mask_is_safety_tc(zc->thermo_mask) != (j7_pass == 1)) {
+                continue;
+            }
+            if (!zones_config_restore_thermo_mask_no_save(zc->index, zc->thermo_mask)) {
+                snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting thermo_mask",
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
+                zones_config_restore_snapshot_no_save(&zones_snapshot);
+                return false;
+            }
         }
     }
 
     for (size_t i = 0; i < zone_candidate_count; i++) {
         zone_candidate_t *zc = &zone_candidates[i];
         if (!zones_config_set_pid_no_save(zc->index, zc->kp, zc->ki, zc->kd)) {
-            snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting PID gains (invalid value, or a profile/autotune run was starting -- retry in a moment)",
-                    (unsigned)i, zc->index);
+            snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting PID gains (invalid value, or a profile/autotune run was starting -- retry in a moment)",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
-        if (zc->has_model && !zones_config_set_model_no_save(zc->index, zc->k_dc, zc->tau_s, zc->dead_time_s)) {
-            snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting the plant model -- value "
-                    "outside this firmware's sanity bounds",
-                    (unsigned)i, zc->index);
+        zones_set_result_t model_r = ZONES_SET_OK;
+        if (zc->has_model &&
+            (model_r = zones_config_set_model_no_save_checked(zc->index, zc->k_dc, zc->tau_s, zc->dead_time_s)) !=
+                ZONES_SET_OK) {
+            if (model_r == ZONES_SET_BUSY_RUNNING) {
+                snprintf(err_msg, err_cap,
+                        "zone tuning entry %u (zone %u) rejected at commit setting the plant model -- busy, retry "
+                        "(a run is active or the config was changing)",
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
+            } else {
+                snprintf(err_msg, err_cap,
+                        "zone tuning entry %u (zone %u) rejected at commit setting the plant model -- value "
+                        "outside this firmware's sanity bounds",
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
+            }
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_tc && !zones_config_set_tc_type_no_save(zc->index, zc->tc_type)) {
-            snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting tc_type",
-                    (unsigned)i, zc->index);
+            snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting tc_type",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -2668,67 +3498,61 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
          * as the PID/model/tc_type "should not happen" comments above), not
          * a bug in this pass's own bounds. */
         if (zc->has_name && !zones_config_set_name_no_save(zc->index, zc->name)) {
-            snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting name",
-                    (unsigned)i, zc->index);
+            snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting name",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_relay_mask && !zones_config_set_relay_mask_no_save(zc->index, zc->relay_mask)) {
-            snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting relay_mask",
-                    (unsigned)i, zc->index);
-            zones_config_restore_snapshot_no_save(&zones_snapshot);
-            return false;
-        }
-        if (zc->has_thermo_mask && !zones_config_set_thermo_mask_no_save(zc->index, zc->thermo_mask)) {
-            snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting thermo_mask",
-                    (unsigned)i, zc->index);
+            snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting relay_mask",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_ct_mask && !zones_config_set_ct_mask_no_save(zc->index, zc->ct_mask)) {
-            snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting ct_mask",
-                    (unsigned)i, zc->index);
+            snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting ct_mask",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_cal && !zones_config_set_cal_offset_no_save(zc->index, zc->cal_offset_c)) {
-            snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting cal_offset_c",
-                    (unsigned)i, zc->index);
+            snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting cal_offset_c",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_sheath_tau && !zones_config_set_tc_sheath_tau_no_save(zc->index, zc->tc_sheath_tau_s)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting tc_sheath_tau_s",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting tc_sheath_tau_s",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_ramp && !zones_config_set_max_ramp_no_save(zc->index, zc->max_ramp_c_per_hr)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting max_ramp_c_per_hr",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting max_ramp_c_per_hr",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_sanity && !zones_config_set_sanity_rate_no_save(zc->index, zc->sanity_rate_c_per_min)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting sanity_rate_c_per_min",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting sanity_rate_c_per_min",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_mode && !zones_config_set_control_mode_no_save(zc->index, (zone_control_mode_t)zc->control_mode)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting control_mode",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting control_mode",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_temp_limits && !zones_config_set_temp_limits_no_save(zc->index, zc->max_temp_c, zc->min_temp_c)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting temp limits",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting temp limits",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -2736,8 +3560,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_heater_cfg_no_save(zc->index, zc->heater_window_ms, zc->heater_min_on_ms,
                                          zc->heater_min_off_ms)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting heater timing",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting heater timing",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -2748,22 +3572,22 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                                                zc->guard_drift_period_s, zc->guard_sensor_fault_debounce_ticks,
                                                zc->guard_frozen_window_s)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting guard thresholds",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting guard thresholds",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_cross_zone && !zones_config_set_cross_zone_delta_no_save(zc->index, zc->cross_zone_max_delta_c)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting cross_zone_max_delta_c",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting cross_zone_max_delta_c",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_fuzzy_strength && !zones_config_set_fuzzy_strength_pct_no_save(zc->index, zc->fuzzy_strength_pct)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting fuzzy_strength_pct",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting fuzzy_strength_pct",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -2815,8 +3639,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             }
             if (!zones_config_set_coupling_cell_no_save(zc->index, j, coeff, tau_s, dead_time_s)) {
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u (channel %u) rejected at commit setting coupling_c%u",
-                        (unsigned)i, zc->index, (unsigned)j);
+                        "zone tuning entry %u (zone %u) rejected at commit setting coupling_c%u",
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u, (unsigned)j);
                 zones_config_restore_snapshot_no_save(&zones_snapshot);
                 return false;
             }
@@ -2828,8 +3652,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (zc->has_coupling_diag_k_dc &&
             !zones_config_set_coupling_diag_k_dc_no_save(zc->index, zc->coupling_diag_k_dc)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting coupling_diag_k_dc",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting coupling_diag_k_dc",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -2841,30 +3665,30 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (zc->has_ease_off_window_mult &&
             !zones_config_set_ease_off_window_mult_no_save(zc->index, zc->ease_off_window_mult)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting ease_off_window_mult",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting ease_off_window_mult",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_approach_rate_cap &&
             !zones_config_set_approach_rate_cap_c_per_hr_no_save(zc->index, zc->approach_rate_cap_c_per_hr)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting approach_rate_cap_c_per_hr",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting approach_rate_cap_c_per_hr",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_error_band_c && !zones_config_set_error_band_c_no_save(zc->index, zc->error_band_c)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting error_band_c",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting error_band_c",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_rate_band_c_per_s && !zones_config_set_rate_band_c_per_s_no_save(zc->index, zc->rate_band_c_per_s)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting rate_band_c_per_s",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting rate_band_c_per_s",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -2876,56 +3700,89 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
          * is confirmed" ordering as everything else in this batch. */
         if (zc->has_relay_type && !zones_config_set_relay_type_no_save(zc->index, zc->relay_type)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting relay_type",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting relay_type",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_relay_type) {
-            relay_type_changed[zc->index] = true;
+            relay_type_changed = (uint8_t)(relay_type_changed | (1u << zc->index));
         }
         if (zc->has_progress_band_c && !zones_config_set_progress_band_c_no_save(zc->index, zc->progress_band_c)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting progress_band_c",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting progress_band_c",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_zone_type && !zones_config_set_zone_type_no_save(zc->index, (zone_type_t)zc->zone_type)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting zone_type",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting zone_type",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
+            zones_config_restore_snapshot_no_save(&zones_snapshot);
+            return false;
+        }
+        /* L-3: the fit context and the loss model must be committed against the BACKUP's own pair, not the board's
+         * current loss model (a self-consistent backup would be refused when its new fit temperature falls outside the
+         * board's old model range). Pass 1 already validated the pair together; here the board's loss model is cleared
+         * first (NONE has no anchor to violate), then the fit context lands, then the backup's loss model. */
+        if (zc->has_loss_model && zc->has_model_fit_context &&
+            !zones_config_set_loss_model_no_save(zc->index, ZONE_LOSS_SOURCE_NONE, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)) {
+            snprintf(err_msg, err_cap,
+                    "zone tuning entry %u (zone %u) rejected at commit clearing the loss model",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_model_fit_context &&
             !zones_config_set_model_fit_context_no_save(zc->index, zc->model_fit_temp_c, zc->model_fit_ambient_c)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting model fit context",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting model fit context",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
+            zones_config_restore_snapshot_no_save(&zones_snapshot);
+            return false;
+        }
+        /* After set_model above (which defaults the provenance): restore the exported value. */
+        /* A NONE label on a model (k>0) is incoherent: coerced, not refused -- set_model above already labelled
+         * it ISOLATED (the pre-C1 meaning), so the NONE override is skipped. */
+        if (zc->has_model_source && zc->has_model && zc->model_source != ZONE_MODEL_SOURCE_NONE &&
+            !zones_config_set_model_source_no_save(zc->index, zc->model_source)) {
+            snprintf(err_msg, err_cap,
+                    "zone tuning entry %u (zone %u) rejected at commit setting model_source",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
+            zones_config_restore_snapshot_no_save(&zones_snapshot);
+            return false;
+        }
+        /* After set_model above (a changed model clears the loss model): restore the exported one. */
+        if (zc->has_loss_model &&
+            !zones_config_set_loss_model_no_save(zc->index, zc->loss_source, zc->loss_alpha, zc->loss_beta,
+                                                 zc->loss_t_amb_c, zc->loss_t_lo_c, zc->loss_t_hi_c)) {
+            snprintf(err_msg, err_cap,
+                    "zone tuning entry %u (zone %u) rejected at commit setting the loss model",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_coil_power_w && !zones_config_set_coil_power_w_no_save(zc->index, zc->coil_power_w)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting coil_power_w",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting coil_power_w",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_autotune_baseline_k_dc &&
             !zones_config_set_autotune_baseline_k_dc_no_save(zc->index, zc->autotune_baseline_k_dc)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting autotune_baseline_k_dc",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting autotune_baseline_k_dc",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_adaptive_tune_enabled &&
             !zones_config_set_adaptive_tune_enabled_no_save(zc->index, zc->adaptive_tune_enabled)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting adaptive_tune_enabled",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting adaptive_tune_enabled",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -2934,15 +3791,15 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * and tuning_seq stay exactly as they were. */
             if (!zones_config_reinstate_tuning_quality_no_save(zc->index)) {
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u (channel %u) rejected at commit reinstating tuning quality",
-                        (unsigned)i, zc->index);
+                        "zone tuning entry %u (zone %u) rejected at commit reinstating tuning quality",
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
                 zones_config_restore_snapshot_no_save(&zones_snapshot);
                 return false;
             }
         } else if (zc->has_tuning_quality && !zones_config_set_tuning_quality_no_save(zc->index, &zc->tuning_quality)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting tuning quality",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting tuning quality",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -2952,12 +3809,16 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
          * immediately on success (its own save, not zones_config_save_now()
          * below), same as it does for the live current-sweep task's own
          * calls into it. */
-        if (zc->has_normal_current_a && !zone_normals_set(zc->index, zc->normal_current_a)) {
-            snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting normal_current_a",
-                    (unsigned)i, zc->index);
-            zones_config_restore_snapshot_no_save(&zones_snapshot);
-            return false;
+        /* CFGOWN K: not written here any more. It is saved after the zones commit below (a failed restore must not
+         * leave the new normals behind with the old zones); only validated now, same test zone_normals_set() makes. */
+        if (zc->has_normal_current_a) {
+            if (zc->index >= MAX31856_CHANNEL_COUNT || !isfinite(zc->normal_current_a) || zc->normal_current_a < 0.0f) {
+                snprintf(err_msg, err_cap,
+                        "zone tuning entry %u (zone %u) rejected at commit setting normal_current_a",
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
+                zones_config_restore_snapshot_no_save(&zones_snapshot);
+                return false;
+            }
         }
         /* 2026-09-16 backup-round-trip-gap closure, group 1/2/3. The
          * timing_profiles[] bundle itself is already committed above, so
@@ -2971,34 +3832,34 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
          * leave the target's own timing_profile index untouched. */
         if (zc->has_failsafe_state && !zones_config_set_failsafe_state_no_save(zc->index, zc->failsafe_state)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting failsafe_state",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting failsafe_state",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_hyst_c && !zones_config_set_hyst_c_no_save(zc->index, zc->hyst_c)) {
-            snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting hyst_c",
-                    (unsigned)i, zc->index);
+            snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting hyst_c",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_min_on_s && !zones_config_set_min_on_s_no_save(zc->index, zc->min_on_s)) {
-            snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting min_on_s",
-                    (unsigned)i, zc->index);
+            snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting min_on_s",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_min_off_s && !zones_config_set_min_off_s_no_save(zc->index, zc->min_off_s)) {
-            snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting min_off_s",
-                    (unsigned)i, zc->index);
+            snprintf(err_msg, err_cap, "zone tuning entry %u (zone %u) rejected at commit setting min_off_s",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
         if (zc->has_timing_profile && timing_profile_candidate_count > 0 &&
             !zones_config_set_timing_profile_index_no_save(zc->index, zc->timing_profile)) {
             snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (channel %u) rejected at commit setting timing_profile",
-                    (unsigned)i, zc->index);
+                    "zone tuning entry %u (zone %u) rejected at commit setting timing_profile",
+                    (unsigned)i + 1u, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
@@ -3050,8 +3911,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                  * the same rollback and previously did not get it. */
                 zones_config_restore_snapshot_no_save(&zones_snapshot);
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u (channel %u) rejected at commit setting settings_source",
-                        (unsigned)i, zc->index);
+                        "zone tuning entry %u (zone %u) rejected at commit setting settings_source",
+                        (unsigned)i + 1u, (unsigned)zc->index + 1u);
                 return false;
             }
         }
@@ -3068,6 +3929,25 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * door immediately after. has_safety_tc/dsafety are still parsed and
      * range-checked above so an out-of-range value in an old backup still
      * fails the import loudly, rather than being silently ignored. */
+    if (has_vol && !zones_config_set_kiln_volume_dl_no_save((uint16_t)lrint(dvol * 10.0))) {
+        zones_config_restore_snapshot_no_save(&zones_snapshot);
+        snprintf(err_msg, err_cap, "kiln_volume_l rejected at commit");
+        return false;
+    }
+    /* F2: only the settings the file holds are written; a missing one keeps the board's present value (never 0). */
+    if (has_maxsim || has_cont || has_sil) {
+        uint8_t cur_max = zones_config_get_max_simultaneous_relays();
+        bool cur_cont = zones_config_get_continue_on_zone_trip();
+        float cur_sil = 0.0f;
+        (void)zones_config_get_pc_link_abort_silence_ms(&cur_sil);
+        if (!zones_config_set_load_policy_no_save(has_maxsim ? (uint8_t)dmaxsim : cur_max,
+                                                  has_cont ? dcont != 0.0 : cur_cont,
+                                                  has_sil ? (float)dsil : cur_sil)) {
+            zones_config_restore_snapshot_no_save(&zones_snapshot);
+            snprintf(err_msg, err_cap, "board-wide zone settings rejected at commit");
+            return false;
+        }
+    }
     /* Spare-relay aux conflict (docs/SPARE_RELAY_ONOFF_PLAN.md WP-2): the _no_save()
      * setters above never run zones_config_json_validate(), so its aux hook did not
      * see the relay_masks this batch just wrote. Check the post-loop live config
@@ -3075,6 +3955,30 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * persisted) rather than save a config where a zone and an enabled aux output
      * own the same relay. Reads per-zone masks through the getter (no second
      * zones_cfg_t on this stack; zones_snapshot above is already one). */
+    if (zone_candidate_count > 0) {
+        /* B1: the batch may not leave two zones on one relay. */
+        for (uint8_t za = 0; za < MAX31856_CHANNEL_COUNT; za++) {
+            uint8_t ma = 0;
+            if (!zones_config_get_relay_mask(za, &ma)) {
+                continue;
+            }
+            for (uint8_t zb = (uint8_t)(za + 1u); zb < MAX31856_CHANNEL_COUNT; zb++) {
+                uint8_t mb = 0;
+                if (zones_config_get_relay_mask(zb, &mb) && (ma & mb) != 0) {
+                    uint8_t bit = 0;
+                    while (((ma & mb) >> bit & 1u) == 0u) {
+                        bit++;
+                    }
+                    zones_config_restore_snapshot_no_save(&zones_snapshot);
+                    char who[16];
+                    zones_config_json_relay_label((uint8_t)(bit + 1u), who, sizeof(who));
+                    snprintf(err_msg, err_cap, "%s is assigned to zone %u and zone %u", who, (unsigned)(za + 1u),
+                             (unsigned)(zb + 1u));
+                    return false;
+                }
+            }
+        }
+    }
     if (zone_candidate_count > 0) {
         uint8_t zones_union = 0;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
@@ -3106,12 +4010,32 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * pay for a flash write it has no reason to make, same as the old
      * settings_source_dirty gate this replaces. A topology-only v7 restore (topo.apply set, no zones or timing
      * profiles) must still save: zones_config_set_topology_no_save() only changed RAM (review 14 LOW-2). */
-    if (topo.apply || timing_profile_candidate_count > 0 || zone_candidate_count > 0) {
+    /* OT-01: live zones the backup did not name may still link to a zone it made J7: normalise the full merged view so
+     * persisted_equals_ram holds (pass 1 already recorded their warning). */
+    const bool tc_j7_normalised = zones_config_normalize_tc_j7_no_save();
+    if (topo.apply || timing_profile_candidate_count > 0 || zone_candidate_count > 0 || tc_j7_normalised || has_vol || has_maxsim || has_cont || has_sil) {
         uint64_t save_start_us = hal_time_now_us();
+        /* The live zones are now the backup's, no longer those of the configuration this board had active: with it still active,
+         * the save below would autosave them over that slot, and selecting the restored configuration would count as a change
+         * of kiln and clear the restored measured currents and cone offsets. */
+        if (zone_candidate_count > 0 && kiln_cfg_store_get_active_id() != KILN_CFG_NO_ACTIVE_ID &&
+            !kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, NULL, 0)) {
+            ESP_LOGW(BACKUP_TAG, "backup import: clearing the active kiln config was not saved (cleared in RAM)");
+        }
+        /* AGEFW-3 L8: the element record goes BEFORE the restored zones are written. A power cut between the two used to leave the other kiln's zones with this
+         * kiln's record (a restore again then compared equal and kept it for good); now the worst case is a record lost with the old zones still in place.
+         * It is not put back when the save FAILS either: the other kiln's zones stay live in RAM, so the next save (the user's second try compares equal, or any
+         * change on the zones page) would write them next to this kiln's record. Measuring again is the cheaper loss. */
+        if (zone_candidate_count > 0) {
+            kiln_cfg_store_forget_element_record_if_zones_changed(&zones_snapshot); /* another kiln's backup: this board's element record is not that kiln's */
+        }
         bool save_ok = zones_config_save_now();
         long long save_elapsed_ms = (long long)((hal_time_now_us() - save_start_us) / 1000u);
         ESP_LOGI(BACKUP_TAG, "backup import: batched zones_config_save_now() took %lld ms (ok=%d)",
                 (long long)save_elapsed_ms, (int)save_ok);
+        /* Apply before the !save_ok return: RAM is already committed, so hardware must match it
+         * even when the flash write failed. */
+        zones_config_apply_channel_tc_types(); /* thermo_mask/tc_type may have moved channels */
         if (!save_ok) {
             /* The batch is fully committed in RAM at this point (every
              * setter above already returned true) but failed to reach
@@ -3129,14 +4053,22 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         /* Push relay_type changes to hardware only now that the save
          * backing them is confirmed -- see the _no_save() comment above. */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-            if (relay_type_changed[zi]) {
+            if ((relay_type_changed & (1u << zi)) != 0) {
                 zones_config_push_relay_type(zi);
             }
         }
     }
     /* From here on the zones are persisted: a failure below is a partial write and must NOT put the
      * phase-1 aux disables back (the caller keys that off zones_landed_out). */
+    if (zone_candidate_count > 0) { /* a file with only a thermocouple count has no zones: it must not mark the zones configuration valid */
+        s_restore_zones_committed = true;
+        zones_config_note_batch_committed(); /* L13: the restored zones are the board's config: no "storage was reset" notice after this */
+    }
     *zones_landed_out = true;
+    /* CFGOWN K: the zone normals are their own store; they are written only now that the zones are committed. */
+    if (!backup_import_save_zone_normals(zone_candidates, zone_candidate_count, err_msg, err_cap)) {
+        return false; /* zones already landed: reported as a partial write by the caller */
+    }
 
     /* ---- Commit order: kiln_configs, aux phase 1 (disables), zones, update_repo, aux phase 2 (enables),
      * profiles LAST. profiles_http_save() re-runs validate_io_segment()/validate_on_off_rules() against
@@ -3155,28 +4087,43 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     if (!backup_import_aux_outputs_commit(body, true, aux_wrote_out, err_msg, err_cap)) {
         return false;
     }
-    if (!backup_import_relay_cycles(body, true, NULL, err_msg, err_cap)) {
+    if (!backup_import_prefs(body, true, NULL, err_msg, err_cap)) {
         return false; // zones already landed: reported as a partial write by the caller
     }
-    if (!backup_import_prefs(body, true, NULL, err_msg, err_cap)) {
+    if (!backup_import_energy_rates(body, true, NULL, err_msg, err_cap)) {
         return false; // zones already landed: reported as a partial write by the caller
     }
     /* ---- Pass 2: everything validated -- commit profiles ---- */
     for (size_t i = 0; i < candidate_count; i++) {
+        backup_import_yield();
         profile_candidate_t *c = &candidates[i];
         uint8_t out_id = 0;
         char save_err[96];
-        if (!profiles_http_save(c->has_id ? c->id : PROFILES_MAX_COUNT, &c->p, &out_id, NULL, save_err,
+        if (!profiles_http_save_restore(c->has_id ? c->id : PROFILES_MAX_COUNT, &c->p, &out_id, NULL, save_err,
                                 sizeof(save_err))) {
             /* Should not happen -- pass 1 (including backup_import_profiles_precheck(), the storage-full
              * and rev-unknown pre-checks) already checked everything profiles_http_save() itself checks --
              * but if it does (a race with a concurrent change to zone config, say), report exactly which entry and why. Candidates before this one
              * are already committed. */
-            snprintf(err_msg, err_cap, "profile entry %u rejected at commit: %s", (unsigned)i, save_err);
+            snprintf(err_msg, err_cap, "profile entry %u rejected at commit: %s", (unsigned)i + 1u, save_err);
             return false;
         }
+        live_profile_note_change(); /* WP10 follow-up: a restore replaces profile data; the cached cone offer must not outlive it */
     }
-    return true;
+    /* LAST write step: pass 1 proved the store can persist; the stamps are compared with the restored zones. */
+    if (!backup_import_witness_offsets(body, true, err_msg, err_cap)) {
+        return false;
+    }
+    if (!backup_import_tc_suspect(body, true, err_msg, err_cap)) {
+        return false;
+    }
+    /* Favourites: the least important item, and a failed write of them only adds a warning. */
+    if (!backup_import_favorites(body, true, err_msg, err_cap)) {
+        return false;
+    }
+    /* CFGOWN: the relay wear counters are the very last write. A restore that fails anywhere above leaves them (RAM and
+     * stored) as they were; if this write itself fails, relay_cycles_restore_all() puts the RAM counts back. */
+    return backup_import_relay_cycles(body, true, NULL, err_msg, err_cap);
 }
 
 /* See the call site in backup_import_apply() below for why. Mirrors
@@ -3275,7 +4222,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_update_repo(const char *body, b
         }
     }
     if (commit && update_settings_set(repo) != ESP_OK) {
-        snprintf(err_msg, err_cap, "update_repo could not be persisted -- the rest of the restore already landed");
+        snprintf(err_msg, err_cap, "update_repo could not be saved." BACKUP_NOT_RESTORED_TAIL);
         return false;
     }
     return true;
@@ -3353,6 +4300,123 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_relay_cycles(const char *body, 
     return true;
 }
 
+/* Optional top-level "witness_offsets" [{"l":degC,"n":firings,"m":meaning} x up to WITNESS_OFFSETS_MAX_ZONES]
+ * (backup_export_witness_offsets()). Absent = no-op. Present: an array of at most one entry per zone, each
+ * with a finite l within the 50 C hard limit and an integer n in 0..WITNESS_OFFSETS_MAX_N (n 0 needs l 0) and an
+ * optional integer meaning stamp m; anything else refuses the WHOLE restore in pass 1, and so does a store that
+ * cannot persist. Zones missing from a short array are cleared. The commit is the LAST write step, after the zones
+ * landed: an offset is kept only where m equals the restored zone's meaning stamp, otherwise (or with no m, an old
+ * backup) it is cleared and logged, not an error. */
+static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *body, bool commit, char *err_msg,
+                                                                 size_t err_cap)
+{
+    const char *arr = backup_json_obj_find(body, "witness_offsets");
+    if (arr == NULL) {
+        return true;
+    }
+    if (*backup_json_skip_ws(arr) != '[') {
+        snprintf(err_msg, err_cap, "witness offsets must be a list");
+        return false;
+    }
+    float l[WITNESS_OFFSETS_MAX_ZONES] = { 0 };
+    int n[WITNESS_OFFSETS_MAX_ZONES] = { 0 };
+    uint32_t m[WITNESS_OFFSETS_MAX_ZONES] = { 0 };
+    size_t count = 0;
+    for (const char *e = backup_json_arr_first(arr); e != NULL; e = backup_json_arr_next(e)) {
+        if (count >= WITNESS_OFFSETS_MAX_ZONES) {
+            snprintf(err_msg, err_cap, "witness offsets: more than %u zones", (unsigned)WITNESS_OFFSETS_MAX_ZONES);
+            return false;
+        }
+        double dl = 0.0;
+        double dn = 0.0;
+        double dm = 0.0;
+        /* Range-check BEFORE any integer cast: (long long)1e300 or inf is undefined behaviour. */
+        bool ok = *backup_json_skip_ws(e) == '{' && backup_json_field_num(e, "l", &dl) &&
+                  backup_json_field_num(e, "n", &dn) && isfinite(dn) && dn >= 0.0 &&
+                  dn <= (double)WITNESS_OFFSETS_MAX_N && (double)(long long)dn == dn && dl >= -(double)WITNESS_OFFSETS_HARD_C &&
+                  dl <= (double)WITNESS_OFFSETS_HARD_C;
+        if (ok && backup_json_field_num(e, "m", &dm)) {
+            ok = isfinite(dm) && dm >= 0.0 && dm <= 4294967295.0 && (double)(unsigned long long)dm == dm;
+            if (ok) {
+                m[count] = (uint32_t)dm;
+            }
+        }
+        if (!ok) {
+            snprintf(err_msg, err_cap, "witness offset of zone %u: the offset must be within %d" UT_DELTA " either way, the count a whole number 0..%d, the stamp a whole number",
+                     (unsigned)count + 1u, (int)WITNESS_OFFSETS_HARD_C, WITNESS_OFFSETS_MAX_N);
+            return false;
+        }
+        l[count] = (float)dl;
+        n[count] = (int)dn;
+        if (!witness_offsets_values_ok(l[count], n[count])) {
+            snprintf(err_msg, err_cap, "witness offset of zone %u: a count of 0 needs an offset of 0", (unsigned)count + 1u);
+            return false;
+        }
+        count++;
+    }
+    if (!commit) {
+        return true; /* WP8b M2: a store that cannot persist never refuses the restore; the commit skips with a warning */
+    }
+    uint32_t cleared = 0;
+    if (witness_offsets_import(l, n, m, &cleared) != ESP_OK) {
+        ESP_LOGW("backup_import", "witness_offsets could not be persisted (kept in RAM or skipped) -- the rest of the restore is unaffected");
+    }
+    return true;
+}
+
+/* Optional top-level "tc_suspect" [{"s":0..2,"m":meaning} x up to TC_SUSPECT_MAX_ZONES] (backup_export_tc_suspect(); decision 70). Absent =
+ * no-op. Anything malformed, or a store that cannot persist, refuses the WHOLE restore in pass 1. The commit comes after the zones landed:
+ * a latch is kept only where m equals the restored zone's meaning stamp (an old backup or a changed thermocouple clears it, not an error). */
+static BACKUP_IMPORT_NOINLINE bool backup_import_tc_suspect(const char *body, bool commit, char *err_msg, size_t err_cap)
+{
+    const char *arr = backup_json_obj_find(body, "tc_suspect");
+    if (arr == NULL) {
+        return true;
+    }
+    if (*backup_json_skip_ws(arr) != '[') {
+        snprintf(err_msg, err_cap, "tc_suspect must be an array");
+        return false;
+    }
+    uint8_t st[TC_SUSPECT_MAX_ZONES] = { 0 };
+    uint32_t m[TC_SUSPECT_MAX_ZONES] = { 0 };
+    size_t count = 0;
+    for (const char *e = backup_json_arr_first(arr); e != NULL; e = backup_json_arr_next(e)) {
+        if (count >= TC_SUSPECT_MAX_ZONES) {
+            snprintf(err_msg, err_cap, "tc_suspect: more than %u zones", (unsigned)TC_SUSPECT_MAX_ZONES);
+            return false;
+        }
+        double ds = 0.0;
+        double dm = 0.0;
+        bool ok = *backup_json_skip_ws(e) == '{' && backup_json_field_num(e, "s", &ds) && isfinite(ds) && ds >= 0.0 &&
+                  ds <= (double)TC_SUSPECT_BLOCK && (double)(int)ds == ds;
+        if (ok && backup_json_field_num(e, "m", &dm)) {
+            ok = isfinite(dm) && dm >= 0.0 && dm <= 4294967295.0 && (double)(unsigned long long)dm == dm;
+            if (ok) {
+                m[count] = (uint32_t)dm;
+            }
+        }
+        if (!ok) {
+            snprintf(err_msg, err_cap, "tc_suspect[%u]: s must be 0..%u, m a uint32", (unsigned)count, (unsigned)TC_SUSPECT_BLOCK);
+            return false;
+        }
+        st[count] = (uint8_t)ds;
+        count++;
+    }
+    if (!commit) {
+        if (!tc_suspect_can_persist()) {
+            snprintf(err_msg, err_cap, "tc_suspect cannot be saved right now -- nothing was restored");
+            return false;
+        }
+        return true;
+    }
+    uint32_t cleared = 0;
+    if (tc_suspect_import(st, m, &cleared) != ESP_OK) {
+        snprintf(err_msg, err_cap, "tc_suspect could not be persisted -- everything else (zones, settings, profiles) was restored");
+        return false;
+    }
+    return true;
+}
+
 /* Operator preferences (docs/audits/BACKUP_CFGFS_COVERAGE_AUDIT_2026-10-09.md gaps 1+2): the
  * optional top-level keys backup_export_prefs() writes -- unit, ramp_assist, display_power,
  * hidden_builtin_profiles, tz, relay_names. Each absent key preserves the live value. Present
@@ -3366,8 +4430,12 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_relay_cycles(const char *body, 
 _Static_assert(PROFILE_BUILTIN_ID_BASE + BACKUP_HIDDEN_MASK_BITS - 1u <= 255u, "hidden ids must fit uint8_t");
 typedef struct {
     bool has_unit, has_ramp, has_display, has_hidden, has_tz, has_names;
+    bool has_safe_open;
+    int16_t safe_open_dc;
     unit_pref_t unit;
     bool ramp;
+    bool has_ramp_pct;
+    uint16_t ramp_pct;
     uint8_t brightness;
     display_timeout_setting_t timeout;
     bool keep_on, on_error;
@@ -3391,14 +4459,6 @@ static bool backup_prefs_int(const char *v, double lo, double hi, double *out)
     }
     *out = d;
     return true;
-}
-
-/* v points into raw JSON, so the literal is followed by a delimiter, never more
- * identifier characters ("trueXYZ" is not true). */
-static bool backup_prefs_literal(const char *v, const char *lit)
-{
-    size_t n = strlen(lit);
-    return strncmp(v, lit, n) == 0 && !isalnum((unsigned char)v[n]) && v[n] != '_';
 }
 
 static bool backup_prefs_bool(const char *v, bool *out)
@@ -3436,6 +4496,15 @@ static BACKUP_IMPORT_NOINLINE bool backup_prefs_parse(const char *body, backup_p
         }
         p->has_ramp = true;
     }
+    v = backup_json_obj_find(body, "ramp_assist_stretch_max_pct");
+    if (v != NULL) {
+        if (!backup_prefs_int(v, 0, RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT, &d)) {
+            snprintf(err_msg, err_cap, "ramp_assist_stretch_max_pct must be 0..300");
+            return false;
+        }
+        p->has_ramp_pct = true;
+        p->ramp_pct = (uint16_t)(int)d;
+    }
     v = backup_json_obj_find(body, "display_power");
     if (v != NULL) {
         const char *b = backup_json_obj_find(v, "brightness_percent");
@@ -3453,6 +4522,16 @@ static BACKUP_IMPORT_NOINLINE bool backup_prefs_parse(const char *body, backup_p
         p->has_display = true;
         p->brightness = (uint8_t)bd;
         p->timeout = (display_timeout_setting_t)(int)td;
+    }
+    v = backup_json_obj_find(body, "cooling_safe_open_dc");
+    if (v != NULL) {
+        if (!backup_prefs_int(v, COOLING_SAFE_OPEN_MIN_DC, COOLING_SAFE_OPEN_MAX_DC, &d)) {
+            snprintf(err_msg, err_cap, "the safe opening temperature must be between %.1f" UT_ABS " and %.1f" UT_ABS,
+                     (double)COOLING_SAFE_OPEN_MIN_DC / 10.0, (double)COOLING_SAFE_OPEN_MAX_DC / 10.0);
+            return false;
+        }
+        p->has_safe_open = true;
+        p->safe_open_dc = (int16_t)(int)d;
     }
     v = backup_json_obj_find(body, "hidden_builtin_profiles");
     if (v != NULL) {
@@ -3528,6 +4607,58 @@ static BACKUP_IMPORT_NOINLINE bool backup_prefs_parse(const char *body, backup_p
     return true;
 }
 
+/* BACKUP-GAPS F6: optional top-level "favorite_profiles" (ids: user slots 0..99, built-ins 128 up). Absent = the board's
+ * favourites stay. Present: the file's set wins, for profiles that exist after the restore (a user slot the file does not
+ * fill cannot be a favourite). Pass 1 only validates; the commit runs after the profiles landed. One file write. */
+static BACKUP_IMPORT_NOINLINE bool backup_import_favorites(const char *body, bool commit, char *err_msg, size_t err_cap)
+{
+    const char *arr = backup_json_obj_find(body, "favorite_profiles");
+    if (arr == NULL) {
+        return true;
+    }
+    if (*backup_json_skip_ws(arr) != '[') {
+        snprintf(err_msg, err_cap, "favorite_profiles must be an array");
+        return false;
+    }
+    profiles_slot_bitmap_t user;
+    profiles_slot_bitmap_from_u32(&user, 0);
+    uint32_t builtin = 0;
+    for (const char *e = backup_json_arr_first(arr); e != NULL; e = backup_json_arr_next(e)) {
+        double d = 0.0;
+        if (!backup_prefs_int(e, 0, 255, &d)) {
+            snprintf(err_msg, err_cap, "favorite_profiles holds a value that is not a profile id");
+            return false;
+        }
+        const uint8_t id = (uint8_t)d;
+        if (id < PROFILES_MAX_COUNT) {
+            if (commit && profiles_slot_used(id)) {
+                profiles_slot_bitmap_set(&user, id);
+            } else if (commit) {
+                if (s_rn.fav_noprofile_total < sizeof(s_rn.fav_noprofile_id)) {
+                    s_rn.fav_noprofile_id[s_rn.fav_noprofile_total] = id;
+                }
+                s_rn.fav_noprofile_total++;
+            }
+        } else if (profiles_builtin_id_valid(id) && (size_t)(id - PROFILE_BUILTIN_ID_BASE) < 32u) {
+            builtin |= 1u << (id - PROFILE_BUILTIN_ID_BASE);
+        } else if (!commit) {
+            /* A built-in profile of another firmware version: left out and named, never a reason to refuse the file. */
+            if (s_rn.fav_unknown_total < sizeof(s_rn.fav_unknown_id)) {
+                s_rn.fav_unknown_id[s_rn.fav_unknown_total] = id;
+            }
+            s_rn.fav_unknown_total++;
+        }
+    }
+    if (!commit) {
+        return true;
+    }
+    if (profiles_favorites_set_masks(&user, builtin) != ESP_OK) {
+        /* The least important item of a restore: a failed write is a warning, never a stop of the steps after it. */
+        s_rn.fav_write_failed = true;
+    }
+    return true;
+}
+
 static BACKUP_IMPORT_NOINLINE bool backup_import_prefs(const char *body, bool commit, kiln_cfg_plan_t *plan,
                                                        char *err_msg, size_t err_cap)
 {
@@ -3542,7 +4673,8 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_prefs(const char *body, bool co
         return false;
     }
     if (!commit) {
-        if (plan != NULL && (p.has_unit || p.has_ramp || p.has_display || p.has_hidden || p.has_tz || p.has_names)) {
+        if (plan != NULL && (p.has_unit || p.has_ramp || p.has_ramp_pct || p.has_display || p.has_hidden || p.has_tz || p.has_names ||
+                         p.has_safe_open)) {
             kiln_cfg_plan_add(plan, "preferences in this backup (unit/ramp_assist/display_power/hidden profiles/tz/"
                                     "relay names) are restored; keys absent from it are kept");
         }
@@ -3552,10 +4684,17 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_prefs(const char *body, bool co
     if (p.has_unit && unit_pref_set(p.unit) != ESP_OK) {
         ok = false;
     }
-    if (p.has_ramp && ramp_assist_cfg_set_enabled(p.ramp) != ESP_OK) {
-        ok = false;
+    if (p.has_ramp || p.has_ramp_pct) {
+        bool en = p.has_ramp ? p.ramp : ramp_assist_cfg_enabled();
+        uint16_t pct = p.has_ramp_pct ? p.ramp_pct : ramp_assist_cfg_stretch_max_pct();
+        if (ramp_assist_cfg_set_all(en, pct) != ESP_OK) {
+            ok = false;
+        }
     }
     if (p.has_display && display_power_cfg_set(p.brightness, p.timeout, p.keep_on, p.on_error) != ESP_OK) {
+        ok = false;
+    }
+    if (p.has_safe_open && cooling_cfg_set_safe_open_dc(p.safe_open_dc) != ESP_OK) {
         ok = false;
     }
     if (p.has_hidden) {
@@ -3581,8 +4720,135 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_prefs(const char *body, bool co
         }
     }
     if (!ok) {
-        snprintf(err_msg, err_cap, "a preference could not be persisted -- the rest of the restore already landed");
+        snprintf(err_msg, err_cap, "a preference could not be saved." BACKUP_NOT_RESTORED_TAIL);
     }
+    return ok;
+}
+
+/* Top-level "energy_rates" (ROADMAP COST r1): the electricity rate schedule backup_export_energy_rates() writes.
+ * Absent key = keep the stored schedule (every older backup). Present = held to the same rules as POST /api/rates
+ * (energy_rates_validate(): currency 1-3 visible characters, note <= 40, default_price 0..60000, <= 24 entries each
+ * with non-zero months/days masks, start_min 0..1439, end_min 1..1440 and > start_min, price 1..60000; "v" must be
+ * 1); ANY invalid content refuses the WHOLE restore in pass 1 (commit=false), nothing written, like the other
+ * preferences. Commit writes the one file through energy_rates_cfg_set(). Scratch in PSRAM; NOINLINE for the
+ * http_async_job stack budget. */
+static BACKUP_IMPORT_NOINLINE bool backup_import_rates_num(const char *obj, const char *key, double max, double *out,
+                                                           char *err_msg, size_t err_cap)
+{
+    double d = 0.0;
+    if (!backup_json_field_num(obj, key, &d) || d < 0.0 || d > max || d != (double)(long long)d) {
+        snprintf(err_msg, err_cap, "energy_rates: %s is missing or not a whole number in range", key);
+        return false;
+    }
+    *out = d;
+    return true;
+}
+
+static BACKUP_IMPORT_NOINLINE bool backup_import_rates_parse(const char *obj, energy_rates_t *r, char *err_msg,
+                                                             size_t err_cap)
+{
+    double d = 0.0;
+    memset(r, 0, sizeof(*r));
+    if (*backup_json_skip_ws(obj) != '{') {
+        snprintf(err_msg, err_cap, "energy_rates must be an object");
+        return false;
+    }
+    if (!backup_json_field_num(obj, "v", &d) || d != (double)ENERGY_RATES_VERSION) {
+        snprintf(err_msg, err_cap, "energy_rates: version missing or not %u", (unsigned)ENERGY_RATES_VERSION);
+        return false;
+    }
+    if (!backup_json_field_str(obj, "currency", r->currency, sizeof(r->currency))) {
+        snprintf(err_msg, err_cap, "energy_rates: currency must be a string of 1 to 3 visible characters");
+        return false;
+    }
+    if (!backup_json_field_str(obj, "note", r->note, sizeof(r->note))) {
+        snprintf(err_msg, err_cap, "energy_rates: note must be a string of at most 40 characters");
+        return false;
+    }
+    if (!backup_import_rates_num(obj, "default_price", 65535.0, &d, err_msg, err_cap)) {
+        return false;
+    }
+    r->default_price = (uint16_t)d;
+    const char *arr = backup_json_obj_find(obj, "entries");
+    if (arr == NULL || *backup_json_skip_ws(arr) != '[') {
+        snprintf(err_msg, err_cap, "energy_rates: entries must be an array");
+        return false;
+    }
+    unsigned n = 0;
+    for (const char *e = backup_json_arr_first(arr); e != NULL; e = backup_json_arr_next(e), n++) {
+        if (n >= ENERGY_RATES_MAX_ENTRIES) {
+            snprintf(err_msg, err_cap, "energy_rates: entries: at most %u allowed", (unsigned)ENERGY_RATES_MAX_ENTRIES);
+            return false;
+        }
+        if (*backup_json_skip_ws(e) != '{') {
+            snprintf(err_msg, err_cap, "energy_rates: entries[%u] must be an object", n);
+            return false;
+        }
+        double mo, da, st, en, pr;
+        if (!backup_import_rates_num(e, "months", 65535.0, &mo, err_msg, err_cap) ||
+            !backup_import_rates_num(e, "days", 255.0, &da, err_msg, err_cap) ||
+            !backup_import_rates_num(e, "start_min", 65535.0, &st, err_msg, err_cap) ||
+            !backup_import_rates_num(e, "end_min", 65535.0, &en, err_msg, err_cap) ||
+            !backup_import_rates_num(e, "price", 65535.0, &pr, err_msg, err_cap)) {
+            size_t len = strlen(err_msg);
+            snprintf(err_msg + len, err_cap > len ? err_cap - len : 0, " (entries[%u])", n);
+            return false;
+        }
+        r->entries[n].months = (uint16_t)mo;
+        r->entries[n].days = (uint8_t)da;
+        r->entries[n].start_min = (uint16_t)st;
+        r->entries[n].end_min = (uint16_t)en;
+        r->entries[n].price = (uint16_t)pr;
+    }
+    r->count = (uint8_t)n;
+    /* The validator writes its message straight after the prefix (no 96-byte local on the httpd stack). */
+    static const char k_prefix[] = "energy_rates: ";
+    if (err_cap > sizeof(k_prefix)) {
+        memcpy(err_msg, k_prefix, sizeof(k_prefix));
+        if (!energy_rates_validate(r, err_msg + sizeof(k_prefix) - 1u, err_cap - (sizeof(k_prefix) - 1u))) {
+            return false;
+        }
+    } else if (!energy_rates_validate(r, NULL, 0)) {
+        return false;
+    }
+    return true;
+}
+
+static BACKUP_IMPORT_NOINLINE bool backup_import_energy_rates(const char *body, bool commit, kiln_cfg_plan_t *plan,
+                                                              char *err_msg, size_t err_cap)
+{
+    const char *obj = backup_json_obj_find(body, "energy_rates");
+    if (obj == NULL) {
+        return true; /* absent = keep the stored schedule */
+    }
+    if (!commit && pref_cfg_fs_rev_unknown(ENERGY_RATES_FILE_PATH)) {
+        /* The store refuses saves (rejected or unreadable file): refuse the WHOLE restore now, before anything is
+         * written, rather than fail at the last step with zones, prefs and the rest landed and no profiles. */
+        /* err_cap is 160 on the HTTP path: keep this under it */
+        snprintf(err_msg, err_cap,
+                 "energy_rates: store energy_rates.dat rejected, nothing restored; POST "
+                 "/api/cfgfs/discard_rejected?store=energy_rates.dat, then retry");
+        return false;
+    }
+    energy_rates_t *r = heap_caps_malloc(sizeof(*r), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (r == NULL) {
+        snprintf(err_msg, err_cap, "energy_rates: out of memory -- nothing was restored");
+        return false;
+    }
+    bool ok = backup_import_rates_parse(obj, r, err_msg, err_cap);
+    if (ok && !commit) {
+        if (plan != NULL) {
+            kiln_cfg_plan_add(plan, "the electricity rate schedule in this backup is restored; a backup without "
+                                    "one keeps the stored schedule");
+        }
+    } else if (ok) {
+        if (energy_rates_cfg_set(r) != ESP_OK) {
+            snprintf(err_msg, err_cap,
+                     "the rate schedule could not be saved." BACKUP_NOT_RESTORED_TAIL);
+            ok = false;
+        }
+    }
+    free(r);
     return ok;
 }
 
@@ -3750,9 +5016,12 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_aux_outputs_validate(const char
         return false;
     }
     uint8_t zmask[MAX31856_CHANNEL_COUNT];
+    uint8_t tmask[MAX31856_CHANNEL_COUNT];
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         zmask[zi] = 0;
         (void)zones_config_get_relay_mask(zi, &zmask[zi]);
+        tmask[zi] = 0xFFu; /* unreadable counts as having a thermocouple */
+        (void)zones_config_get_thermo_mask(zi, &tmask[zi]);
     }
     for (const char *ze = backup_json_arr_first(backup_json_obj_find(body, "zones")); ze;
          ze = backup_json_arr_next(ze)) {
@@ -3760,6 +5029,19 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_aux_outputs_validate(const char
         if (backup_json_field_num(ze, "index", &di) && di >= 0 && di < MAX31856_CHANNEL_COUNT &&
             backup_json_field_num(ze, "relay_mask", &dm) && dm >= 0 && dm <= 255) {
             zmask[(unsigned)di] = (uint8_t)dm;
+        }
+        if (backup_json_field_num(ze, "index", &di) && di >= 0 && di < MAX31856_CHANNEL_COUNT &&
+            backup_json_field_num(ze, "thermo_mask", &dm) && dm >= 0 && dm <= 255) {
+            tmask[(unsigned)di] = (uint8_t)dm;
+        }
+    }
+    for (uint8_t i = 0; i < AUX_OUTPUTS_COUNT; i++) {
+        if (a.has[i] && a.entry[i].enabled && a.entry[i].tc_zone_plus1 != 0 &&
+            a.entry[i].tc_zone_plus1 <= MAX31856_CHANNEL_COUNT && tmask[a.entry[i].tc_zone_plus1 - 1u] == 0) {
+            snprintf(err_msg, err_cap,
+                     "aux_outputs: relay %u follows zone %u, which has no thermocouple; pick a zone with one",
+                     (unsigned)i + 1u, (unsigned)a.entry[i].tc_zone_plus1);
+            return false;
         }
     }
     uint8_t zones_union = 0;
@@ -3816,7 +5098,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_zone_topology_precheck(const ch
             snprintf(err_msg, err_cap,
                      "zone %u in the backup is not a configured zone on this board (%u configured); set the "
                      "zone count under Thermocouples & Zones first. Nothing was written.",
-                     (unsigned)didx, (unsigned)thermo_count);
+                     (unsigned)didx + 1u, (unsigned)thermo_count);
             return false;
         }
     }
@@ -3888,6 +5170,9 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_profiles_precheck(const char *b
         uint8_t m = 0;
         (void)zones_config_get_relay_mask(zi, &m);
         st->zone_relay_mask[zi] = m;
+        uint8_t tm = 0xFFu; /* unreadable counts as having a thermocouple (same as the aux path) */
+        (void)zones_config_get_thermo_mask(zi, &tm);
+        st->zone_thermo_mask[zi] = tm;
     }
     for (const char *ze = backup_json_arr_first(backup_json_obj_find(body, "zones")); ze;
          ze = backup_json_arr_next(ze)) {
@@ -3899,6 +5184,10 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_profiles_precheck(const char *b
         unsigned zi = (unsigned)di;
         if (backup_json_field_opt_num(ze, "relay_mask", 0, 255, &dv, &hv, "relay_mask", NULL, 0, zi) && hv) {
             st->zone_relay_mask[zi] = (uint8_t)dv;
+        }
+        hv = false;
+        if (backup_json_field_opt_num(ze, "thermo_mask", 0, 255, &dv, &hv, "thermo_mask", NULL, 0, zi) && hv) {
+            st->zone_thermo_mask[zi] = (uint8_t)dv;
         }
         hv = false;
         if (backup_json_field_opt_num(ze, "zone_type", 0, (double)ZONE_TYPE_ON_OFF, &dv, &hv, "zone_type", NULL, 0,
@@ -3936,45 +5225,82 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_profiles_precheck(const char *b
     }
     size_t entry = 0;
     for (const char *pe = backup_json_arr_first(profiles_arr); pe; pe = backup_json_arr_next(pe), entry++) {
+        backup_import_yield();
         profile_t *p = &sc->p;
         memset(p, 0, sizeof(*p));
+        if (entry >= BACKUP_RESTORE_ENTRY_MAX || backup_restore_bit_test(s_rn.skip_bits, entry)) {
+            continue; /* an entry past the limit is refused by the parse pass */
+        }
+        bool rules_kept = false; /* a rule or relay step that no longer fits today's zone/aux/relay settings */
         uint8_t seg_i = 0;
         for (const char *se = backup_json_arr_first(backup_json_obj_find(pe, "segments")); se;
              se = backup_json_arr_next(se)) {
             if (seg_i >= PROFILE_MAX_SEGMENTS) {
-                snprintf(err_msg, err_cap, "profile entry %u: more than %u segments", (unsigned)entry,
-                         (unsigned)PROFILE_MAX_SEGMENTS);
-                goto done;
+                snprintf(err_msg, err_cap, "more than %u segments", (unsigned)PROFILE_MAX_SEGMENTS);
+                goto entry_damaged;
             }
             profile_segment_t *sg = &p->segments[seg_i];
             if (!backup_import_parse_seg_kind_io(se, entry, seg_i, sg, err_msg, err_cap)) {
-                goto done;
+                goto entry_damaged;
+            }
+            {
+                /* the trim peak rule reads target_c (ZONE_RAMP only); range is pass 1's job, absent = 0 */
+                double dtc = 0.0;
+                if (backup_json_field_num(se, "target_c", &dtc) && isfinite(dtc)) {
+                    sg->target_c = (float)dtc;
+                }
             }
             if (sg->seg_kind == PROFILE_SEG_KIND_RELAY_IO &&
                 !validate_io_segment_in_state(sg, (uint8_t)(seg_i + 1u), st, err_msg, err_cap)) {
-                backup_import_prefix_entry(err_msg, err_cap, (unsigned)entry);
-                goto done;
+                /* Strict check failed: only today's settings (kept, named) or damage (skipped, named)? */
+                st->lenient = true;
+                const bool lenient_ok = validate_io_segment_in_state(sg, (uint8_t)(seg_i + 1u), st, err_msg, err_cap);
+                st->lenient = false;
+                if (!lenient_ok) {
+                    goto entry_damaged;
+                }
+                rules_kept = true;
             }
             seg_i++;
         }
         p->segment_count = seg_i;
+        if (!profile_trims_json_parse(pe, p, err_msg, err_cap)) {
+            goto entry_damaged;
+        }
         uint8_t rule_i = 0;
         for (const char *re = backup_json_arr_first(backup_json_obj_find(pe, "on_off_rules")); re;
              re = backup_json_arr_next(re)) {
             if (rule_i >= PROFILE_MAX_ON_OFF_RULES) {
-                snprintf(err_msg, err_cap, "profile entry %u: too many on_off_rules", (unsigned)entry);
-                goto done;
+                snprintf(err_msg, err_cap, "too many on/off rules");
+                goto entry_damaged;
             }
             if (!backup_import_parse_rule(re, entry, rule_i, &p->on_off_rules[rule_i], err_msg, err_cap)) {
-                goto done;
+                goto entry_damaged;
             }
             rule_i++;
         }
         p->on_off_rule_count = rule_i;
         if (!validate_on_off_rules_in_state(p, st, err_msg, err_cap)) {
-            backup_import_prefix_entry(err_msg, err_cap, (unsigned)entry);
-            goto done;
+            st->lenient = true;
+            const bool lenient_ok = validate_on_off_rules_in_state(p, st, err_msg, err_cap);
+            st->lenient = false;
+            if (!lenient_ok) {
+                goto entry_damaged;
+            }
+            rules_kept = true;
         }
+        if (rules_kept) {
+            char nm[PROFILE_NAME_MAX_LEN + 2];
+            nm[0] = '\0';
+            if (!backup_json_field_str(pe, "name", nm, sizeof(nm)) || strlen(nm) > PROFILE_NAME_MAX_LEN) {
+                nm[0] = '\0';
+            }
+            backup_restore_note_kept(entry, nm, BACKUP_RESTORE_KEPT_RULES);
+        }
+        continue;
+    entry_damaged:
+        backup_restore_note_skipped(entry, pe, err_msg);
+        err_msg[0] = '\0';
     }
     ok = true;
 done:
@@ -4097,6 +5423,23 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_parse_only(const char *body, co
     return ok;
 }
 
+/* L13 + backup package ruling: the restore first marks no configuration active (before the zones are saved, so the board's own configuration is not written over). When
+ * the zones of the backup landed and the file named an active configuration that is now on the board, that one is marked active here, on a new board and on a board that
+ * had another one active; marking does not clear the restored measured currents and cone offsets (only selecting another kiln does). If that fails, none is active, and the
+ * answer says so. NOINLINE so its reason buffer sits beside, not under, the deep apply chain (http_async_job stack). */
+static BACKUP_IMPORT_NOINLINE void backup_import_mark_restored_active(bool zones_landed, kiln_cfg_plan_t *plan)
+{
+    if (zones_landed && s_restore_active_id != KILN_CFG_NO_ACTIVE_ID) {
+        char act_reason[64];
+        act_reason[0] = '\0';
+        if (!kiln_cfg_store_set_active_id_raw(s_restore_active_id, act_reason, sizeof(act_reason))) {
+            ESP_LOGW(BACKUP_TAG, "backup import: could not mark the restored kiln config active: %s", act_reason);
+            (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, NULL, 0); /* never leave the board's previous choice active over restored zones */
+            kiln_cfg_plan_add(plan, "WARNING: the restored kiln config could not be made the active one, so none is active. Select it under Kiln configs; the restored currents and cone offsets stay until you select another kiln");
+        }
+    }
+}
+
 /* Wrapper: heap-allocates the two big candidate arrays (PSRAM preferred, see
  * this file's header comment above profile_candidate_t) and hands them to
  * backup_import_apply_two_pass(), which is otherwise byte-for-byte the
@@ -4134,14 +5477,33 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
                                     err_msg, err_cap)) {
         return false;
     }
+    backup_import_yield();
     if (!backup_import_update_repo(body, false, plan, err_msg, err_cap)) {
         return false; // pass 1: malformed update_repo refuses the WHOLE restore, nothing written
     }
+    backup_import_yield();
     if (!backup_import_relay_cycles(body, false, plan, err_msg, err_cap)) {
         return false; // pass 1: malformed relay_cycles refuses the WHOLE restore, nothing written
     }
+    backup_import_yield();
+    if (!backup_import_witness_offsets(body, false, err_msg, err_cap)) {
+        return false; // pass 1: a malformed or out-of-range witness_offsets refuses the WHOLE restore, nothing written
+    }
+    backup_import_yield();
+    if (!backup_import_tc_suspect(body, false, err_msg, err_cap)) {
+        return false; // pass 1: a malformed tc_suspect refuses the WHOLE restore, nothing written
+    }
+    backup_import_yield();
     if (!backup_import_prefs(body, false, plan, err_msg, err_cap)) {
         return false; // pass 1: an invalid preference refuses the WHOLE restore, nothing written
+    }
+    backup_import_yield();
+    if (!backup_import_energy_rates(body, false, plan, err_msg, err_cap)) {
+        return false; // pass 1: an invalid rate schedule refuses the WHOLE restore, nothing written
+    }
+    backup_import_yield();
+    if (!backup_import_favorites(body, false, err_msg, err_cap)) {
+        return false; // pass 1: a malformed favorite_profiles refuses the WHOLE restore, nothing written
     }
     if (!backup_import_aux_outputs_validate(body, plan, err_msg, err_cap)) {
         return false; // pass 1: malformed/conflicting aux_outputs refuses the WHOLE restore, nothing written
@@ -4159,6 +5521,10 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
         return true; // plan filled above; nothing written anywhere, profiles/zones untouched
     }
 
+    if (plan != NULL) {
+        plan->count = 0; /* pass 2 re-adds every line; the pass-1 plan must not be doubled */
+        plan->dropped = 0;
+    }
     // Pass 2 for kiln_configs[] now runs BEFORE profiles/zones (task 6):
     // create/rename/mirror-delete kiln config slots. If this fails, nothing
     // else has been touched yet -- UNLESS `kiln_configs_wrote` comes back
@@ -4170,6 +5536,8 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
     // handler replied 400 "nothing changed" while items 1..N-1 were already
     // persisted -- propagate it here exactly like every other partial-write
     // path in this function does.
+    s_restore_zones_committed = false;
+    s_restore_active_id = KILN_CFG_NO_ACTIVE_ID; /* L13: a stale pick of an earlier restore must never carry over */
     bool kiln_configs_wrote = false;
     if (!backup_import_kiln_configs(body, mode, true, ack_delete_count, ack_no_safety_processor, plan,
                                     &kiln_configs_wrote, err_msg, err_cap)) {
@@ -4179,6 +5547,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
     // aux_outputs phase 1 (the entries that DISABLE a relay) lands before zones; phase 2 follows
     // update_repo below. See the block comment above backup_import_aux_num().
     bool aux_wrote = false;
+    backup_import_yield();
     if (!backup_import_aux_outputs_commit(body, false, &aux_wrote, err_msg, err_cap)) {
         backup_import_aux_outputs_revert_phase1();
         *partial_write_out = kiln_configs_wrote || aux_wrote;
@@ -4226,6 +5595,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
     }
 
     bool zones_landed = false;
+    safety_ceiling_sync_save_begin(); /* L14: the restore raises, commits and lowers the ceilings in steps; no false divergence alarm in between */
     bool ok = backup_import_apply_two_pass(body, err_msg, err_cap, candidates, zone_candidates,
                                          timing_profile_candidates, &zones_landed, &aux_wrote, false,
                                          resolved_topo);
@@ -4251,6 +5621,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
      * same as the POST handler: a failure is logged, never this request's
      * own failure. */
     backup_import_track_ceiling_lower();
+    safety_ceiling_sync_save_end();
     if (!ok && !zones_landed) {
         backup_import_aux_outputs_revert_phase1(); // zones not persisted: put the phase-1 aux disables back
     }
@@ -4266,6 +5637,26 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
         *partial_write_out = true;
         return false;
     }
+    backup_import_mark_restored_active(zones_landed && s_restore_zones_committed, plan); /* L13 */
+    return true;
+}
+
+/* Kind/version gate. NOINLINE so its 24 B + 8 B sit beside, not under, the deep apply chain (http_async_job stack). */
+static BACKUP_IMPORT_NOINLINE bool backup_import_check_kind_version(const char *body, char *err_msg, size_t err_cap)
+{
+    char kind[24];
+    double dver;
+    if (!backup_json_field_str(body, "kind", kind, sizeof(kind)) || strcmp(kind, "kilnctl_backup") != 0) {
+        snprintf(err_msg, err_cap, "not a kilnCtl backup file (missing/wrong \"kind\")");
+        return false;
+    }
+    /* LOW-1: compare the double itself and require an integer; (int)7.9 == 7 and (int)1e300 is UB. */
+    if (!backup_json_field_num(body, "version", &dver) || dver != floor(dver) || dver < BACKUP_FORMAT_VERSION_MIN ||
+        dver > BACKUP_FORMAT_VERSION) {
+        snprintf(err_msg, err_cap, "unsupported backup version (this firmware understands versions %d-%d)",
+                 BACKUP_FORMAT_VERSION_MIN, BACKUP_FORMAT_VERSION);
+        return false;
+    }
     return true;
 }
 
@@ -4277,6 +5668,11 @@ static bool backup_import_apply(const char *body, kiln_cfg_restore_mode_t mode, 
                                  bool *partial_write_out, char *err_msg, size_t err_cap)
 {
     *partial_write_out = false;
+    /* Every refusal leaves an empty plan: reset once at entry. */
+    if (plan != NULL) {
+        plan->count = 0;
+        plan->dropped = 0;
+    }
     /* HTTP fuzz F4/F5/F6: one complete, well-formed JSON object with no repeated top-level key, and array-typed
      * collections, before any scanner runs. */
     if (!backup_json_validate_document(body, err_msg, err_cap)) {
@@ -4289,6 +5685,10 @@ static bool backup_import_apply(const char *body, kiln_cfg_restore_mode_t mode, 
             return false;
         }
     }
+    /* Kind and version are judged BEFORE the topology so a bad version reports as one, not as a count error. */
+    if (!backup_import_check_kind_version(body, err_msg, err_cap)) {
+        return false;
+    }
     backup_topology_t topo;
     if (!backup_import_resolve_topology(body, &topo, err_msg, err_cap)) {
         return false;
@@ -4297,10 +5697,19 @@ static bool backup_import_apply(const char *body, kiln_cfg_restore_mode_t mode, 
         kiln_cfg_plan_add(plan, "board topology: set thermo_count %u, relay_count %u first", (unsigned)topo.thermo,
                           (unsigned)topo.relay);
     }
+    s_restore_warn_zone_mask = 0;
+    memset(&s_rn, 0, sizeof(s_rn));
+    s_restore_missing_policy = 0;
+    s_restore_warn_slots_skipped = 0;
+    s_restore_warn_link_closed = 0;
+    s_restore_warn_j7_rewritten = 0;
     kiln_cfg_store_restore_topology_override(topo.apply, topo.thermo, topo.relay);
     bool ok = backup_import_apply_body(body, &topo, mode, dry_run, ack_delete_count, ack_no_safety_processor, plan,
                                        partial_write_out, err_msg, err_cap);
     kiln_cfg_store_restore_topology_override(false, 0, 0);
+    if (ok && plan != NULL) {
+        backup_import_plan_add_warnings(plan);
+    }
     return ok;
 }
 
@@ -4347,11 +5756,14 @@ typedef struct {
     size_t content_len;
 } backup_import_job_ctx_t;
 
+/* True while backup_import_job_recheck_refused() has taken the zones batch owner for this (single-flight) restore. */
+static bool s_restore_batch_held = false;
+
 /* Same two checks, same order, same refusal bytes as the top of
  * backup_import_post_handler(), re-run on the job task just before
  * backup_import_apply() -- see the call site's comment. noinline so the two
  * reason buffers' frame is gone before backup_import_apply()'s deep commit
- * chain runs on this task's 8192 B stack. Returns true if a refusal was
+ * chain runs on this task's 10240 B stack. Returns true if a refusal was
  * sent. */
 static BACKUP_IMPORT_NOINLINE bool backup_import_job_recheck_refused(httpd_req_t *async_req, bool ack_no_safety)
 {
@@ -4382,7 +5794,112 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_job_recheck_refused(httpd_req_t
         ota_http_send_interlock_refusal(async_req, gate, reason);
         return true;
     }
+    /* CFGOWN (owner_judge B/J/K): from here to the end of the job this task is the only writer of the zones config
+     * (setters and nvs_save() refuse every other task), so a POST/LCD/PC-link write cannot land between the first
+     * _no_save setter and the save, or be undone by the rollback. Ended by backup_import_job() on every path. */
+    if (!zones_config_batch_begin()) {
+        ESP_LOGW(BACKUP_TAG, "backup import refused: another change of the settings is running (job re-check)");
+        system_mode_gate_http_send_refusal(async_req, "refused -- another change of the settings is running; try again in a moment");
+        return true;
+    }
+    s_restore_batch_held = true;
     return false;
+}
+
+/* Commit success response: {"ok":true[,"relay_cycles_kept":[..]][,"warnings":[..]]}. The warnings are the plan's
+ * "WARNING: " lines (zone, skipped-slot and per-slot legacy-mask warnings). NOINLINE and called last, after the deep
+ * apply chain has returned, so its buffers do not add to the job's high-water stack. Frees plan. On a failed
+ * allocation the response still carries a warnings array: one fixed message with the count. */
+static BACKUP_IMPORT_NOINLINE void backup_import_send_commit_ok(httpd_req_t *async_req, kiln_cfg_plan_t *plan)
+{
+    static const char prefix[] = "WARNING: ";
+    const size_t plen = sizeof(prefix) - 1u;
+    unsigned nwarn = 0;
+    for (size_t i = 0; i < plan->count; i++) {
+        if (strncmp(plan->lines[i], prefix, plen) == 0) {
+            nwarn++;
+        }
+    }
+    httpd_resp_set_type(async_req, "application/json");
+    char ok_json[160];
+    size_t on = (size_t)snprintf(ok_json, sizeof(ok_json), "{\"ok\":true");
+    if (s_rc_kept_mask != 0) {
+        on += (size_t)snprintf(ok_json + on, sizeof(ok_json) - on, ",\"relay_cycles_kept\":[");
+        bool first = true;
+        for (unsigned i = 0; i < RELAY_CYCLES_COUNT; i++) {
+            if (s_rc_kept_mask & (1u << i)) {
+                on += (size_t)snprintf(ok_json + on, sizeof(ok_json) - on, first ? "%u" : ",%u", i);
+                first = false;
+            }
+        }
+        on += (size_t)snprintf(ok_json + on, sizeof(ok_json) - on, "]");
+    }
+    if (on > sizeof(ok_json) - 80u) {
+        on = sizeof(ok_json) - 80u; /* clamp; the fixed tails below always fit */
+    }
+    if (nwarn == 0) {
+        snprintf(ok_json + on, sizeof(ok_json) - on, "}");
+        free(plan);
+        httpd_resp_send(async_req, ok_json, strlen(ok_json));
+        return;
+    }
+    const size_t cap = 4096;
+    char *wj = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (wj == NULL) {
+        snprintf(ok_json + on, sizeof(ok_json) - on, ",\"warnings\":[\"%u restore warning(s); run a dry run to read them\"]}",
+                 nwarn);
+        free(plan);
+        httpd_resp_send(async_req, ok_json, strlen(ok_json));
+        return;
+    }
+    ok_json[on] = '\0';
+    size_t wn = (size_t)snprintf(wj, cap, "%s,\"warnings\":[", ok_json);
+    bool first = true;
+    for (size_t i = 0; i < plan->count; i++) {
+        if (strncmp(plan->lines[i], prefix, plen) != 0) {
+            continue;
+        }
+        if (wn + 2u * KILN_CFG_PLAN_LINE_MAX + 8u + 48u >= cap) {
+            /* worst-case escaped line, the "N more" marker and the closing "]}" always fit under this bound */
+            unsigned rest = 0;
+            for (size_t j = i; j < plan->count; j++) {
+                if (strncmp(plan->lines[j], prefix, plen) == 0) {
+                    rest++;
+                }
+            }
+            wn += (size_t)snprintf(wj + wn, cap - wn, "%s\"%u more warning(s)\"", first ? "" : ",", rest);
+            break;
+        }
+        if (!first) {
+            wj[wn++] = ',';
+        }
+        first = false;
+        wj[wn++] = '"';
+        for (const char *c = plan->lines[i] + plen; *c != '\0'; c++) {
+            if (*c == '"' || *c == '\\') {
+                wj[wn++] = '\\';
+                wj[wn++] = *c;
+            } else if ((unsigned char)*c < 0x20u) {
+                wj[wn++] = ' ';
+            } else {
+                wj[wn++] = *c;
+            }
+        }
+        wj[wn++] = '"';
+    }
+    wj[wn++] = ']';
+    wj[wn++] = '}';
+    wj[wn] = '\0';
+    free(plan);
+    httpd_resp_send(async_req, wj, wn);
+    free(wj);
+}
+
+/* A kiln package refusal carries marked temperatures (kiln_cfg_store.c); the answer is plain text, so no JSON escaper
+ * renders them. NOINLINE: inlined, its scratch stays on the job task's stack under the whole backup_import_apply(). */
+static BACKUP_IMPORT_NOINLINE void backup_import_refusal_in_user_unit(char *text, size_t cap)
+{
+    unit_text_render_inplace(text, cap, unit_pref_get() == UNIT_PREF_FAHRENHEIT);
 }
 
 /* The slow tail of backup_import_post_handler() (docs/HTTP_POST_OWNER_
@@ -4467,6 +5984,9 @@ static void backup_import_job_inner(httpd_req_t *async_req, void *arg)
      * inline handler used at this same point. Freed on every exit path
      * below. */
     kiln_cfg_plan_t *plan = heap_caps_malloc(sizeof(kiln_cfg_plan_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (plan) {
+        memset(plan, 0, sizeof(*plan)); /* count/dropped start at 0 */
+    }
     if (!plan) {
         free(body);
         httpd_resp_send_err(async_req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
@@ -4476,6 +5996,8 @@ static void backup_import_job_inner(httpd_req_t *async_req, void *arg)
     bool ok = backup_import_apply(body, mode, dry_run, ack_delete_count, ack_no_safety, plan, &partial_write, err_msg,
                                   sizeof(err_msg));
     free(body);
+    /* A committed restore replaced the kiln (and possibly its zones) the stored all-zones autotune result was taken on: dismiss it, file included. */
+    if (!dry_run && (ok || partial_write)) (void)autotune_engine_az_dismiss();
 
     if (!ok) {
         httpd_resp_set_status(async_req, partial_write ? "500 Internal Server Error" : "400 Bad Request");
@@ -4483,6 +6005,7 @@ static void backup_import_job_inner(httpd_req_t *async_req, void *arg)
          * any write, httpd's own) by this header, set only where backup_import_apply reports it. */
         if (partial_write) httpd_resp_set_hdr(async_req, "X-Kiln-Partial-Write", "1");
         httpd_resp_set_type(async_req, "text/plain");
+        backup_import_refusal_in_user_unit(err_msg, sizeof(err_msg));
         httpd_resp_send(async_req, err_msg, strlen(err_msg));
         free(plan);
         return;
@@ -4504,23 +6027,7 @@ static void backup_import_job_inner(httpd_req_t *async_req, void *arg)
         return;
     }
 
-    free(plan);
-    httpd_resp_set_type(async_req, "application/json");
-    char ok_json[96];
-    int ok_n = snprintf(ok_json, sizeof(ok_json), "{\"ok\":true");
-    if (s_rc_kept_mask != 0) {
-        ok_n += snprintf(ok_json + ok_n, sizeof(ok_json) - (size_t)ok_n, ",\"relay_cycles_kept\":[");
-        bool first = true;
-        for (unsigned i = 0; i < RELAY_CYCLES_COUNT; i++) {
-            if (s_rc_kept_mask & (1u << i)) {
-                ok_n += snprintf(ok_json + ok_n, sizeof(ok_json) - (size_t)ok_n, first ? "%u" : ",%u", i);
-                first = false;
-            }
-        }
-        ok_n += snprintf(ok_json + ok_n, sizeof(ok_json) - (size_t)ok_n, "]");
-    }
-    snprintf(ok_json + ok_n, sizeof(ok_json) - (size_t)ok_n, "}");
-    httpd_resp_send(async_req, ok_json, strlen(ok_json));
+    backup_import_send_commit_ok(async_req, plan); /* frees plan */
 }
 
 /* Thin wrapper (2026-09-28, A4 review follow-up A): sets
@@ -4548,7 +6055,12 @@ static void backup_import_job_inner(httpd_req_t *async_req, void *arg)
 static void backup_import_job(httpd_req_t *async_req, void *arg)
 {
     atomic_store(&s_backup_restore_in_flight, true);
+    s_restore_batch_held = false;
     backup_import_job_inner(async_req, arg);
+    if (s_restore_batch_held) { /* every exit path of the inner function, success, failure or abort */
+        zones_config_batch_end();
+        s_restore_batch_held = false;
+    }
     atomic_store(&s_backup_restore_in_flight, false);
 }
 
@@ -4598,32 +6110,14 @@ esp_err_t backup_import_post_handler(httpd_req_t *req)
         }
     }
 
-    /* Interlock next, before reading the body at all -- "refused while a
-     * profile is running or the heaters are on" is exactly
-     * ota_http_check_interlocks()'s own precondition list (profile RUNNING/
-     * PAUSED, autotune active, any zone's heater commanded on, any zone over
-     * temperature, the safety link down, or another update already in
-     * flight) -- see backup_http.h's header comment: this file's brief named
-     * heat_interlock.c/.h, but that module answers the OPPOSITE question
-     * ("may heat be commanded while an OTA update is in progress"), not "may
-     * a config-changing action proceed while the kiln is hot" -- the
-     * predicate this endpoint actually needs is ota_interlock.c/.h via this
-     * same ota_http_check_interlocks() wrapper ota_http.c's own OTA routes
-     * call before touching flash. Reusing it here (rather than writing a
-     * second copy of the same profile/heater/temperature check) keeps there
-     * being exactly one place this decision is made, matching the reuse this
-     * pass's brief actually asked for even though the specific filename
-     * named was the other half of that pair.
+    /* Interlock next, before reading the body at all. See backup_http.h: heat_interlock.c answers the
+     * opposite question (heat while OTA runs), so this endpoint reuses the ota_interlock predicate instead of a
+     * second copy.
      *
-     * 2026-08-22: the ONE precondition in that list a restore may proceed
-     * past is "the safety link is down", and only when the operator has
-     * answered the warning dialog for this request (the
-     * X-Ota-Ack-No-Safety header). Restoring a saved configuration streams
-     * nothing over that link -- the rule it was inheriting is
-     * UPDATE_PROTOCOL.md's about firmware TRANSFERS -- and refusing
-     * outright left a board whose safety processor is absent unable to
-     * restore the very configuration that gets it commissioned. Every other
-     * precondition still refuses unconditionally. */
+     * ota_http_check_interlocks() (owner 2026-12-26: no settings lock while idle): no profile,
+     * autotune, sweep, calibration or update, and every relay off. There is NO temperature rule, so a hot or
+     * sensorless kiln can still restore. The no-safety-processor ack
+     * (X-Ota-Ack-No-Safety) is passed through for the link-down case only. */
     char reason[OTA_INTERLOCK_REASON_MAX];
     ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));

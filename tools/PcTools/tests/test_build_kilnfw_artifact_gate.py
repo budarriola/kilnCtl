@@ -338,20 +338,32 @@ def test_run_strip_alone_with_gated_branch_unstripped(msys_env, monkeypatch):
     assert "MSYSTEM=None" in out and "PFX=None" in out
 
 
+_OK = "{tag}: OK in 1s (1 log lines)\nfull log: y\n--\nok"
+
+
 def test_saftyfw_configure_env_has_no_msystem(monkeypatch, tmp_path, msys_env):
+    from _workbench_cmake_helpers import GOOD, _write_state
     seen = {}
+    build = tmp_path / "SaftyFW" / "build"
 
-    def fake(tag, key, argv, **kwargs):
+    def fake_run(tag, argv, **kwargs):
         seen[tag] = kwargs.get("env")
-        return f"{tag}: OK in 1s (1 log lines)\nfull log: y\n--\nok"
+        _write_state(build, GOOD, "")  # CMake state the verify step needs
+        return _OK.format(tag=tag)
 
-    monkeypatch.setattr(workbench, "_run_locked", fake)
+    def fake_run_locked(tag, key, argv, **kwargs):
+        seen[tag] = kwargs.get("env")
+        return _OK.format(tag=tag)
+
+    monkeypatch.setattr(workbench, "_run", fake_run)
+    monkeypatch.setattr(workbench, "_run_locked", fake_run_locked)
     import mcpkit.pico_sdk as pico
     monkeypatch.setattr(pico, "resolve_pico_sdk_path", lambda: "C:/sdk")
     (tmp_path / "SaftyFW").mkdir()
     (tmp_path / "SaftyFW" / "CMakeLists.txt").write_text("")
     workbench.build_saftyfw(saftyfw_root=str(tmp_path / "SaftyFW"))
     env = seen["saftyfw-configure"]
+    assert env is not None
     assert "MSYSTEM" not in env and env["PICO_SDK_PATH"] == "C:/sdk"
 
 

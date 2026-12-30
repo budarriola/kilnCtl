@@ -35,3 +35,10 @@ The archive holds only flashed ELFs (`archive_kiln_elf()`/`archive_safty_elf()`)
   widened from `static`.
 - `KILNCTL_TOUCH_CAL_SWAP_XY` is inert on the FT6336U capacitive panel; the live knob is the
   `KILNCTL_TOUCH_CAP_*` family (`firmware/KilnFW/docs/PROJECT_STATUS.md`).
+- **Read the stamp first, then the clock.** An age is `now - stamp`. When another task, core or interrupt
+  can move the stamp forward, read the stamp BEFORE the clock and put `KILN_READ_ORDER_FENCE()`
+  (`CommonFW/include/kiln/read_order.h`) between the two reads. The other way round, a write that lands
+  between the reads makes the stamp newer than `now`, the unsigned age wraps to ~49 days and a healthy
+  peer reads as dead (guard 9 faulted a healthy firing this way). C leaves the order of two call
+  arguments open, so `f(now(), stamp)` is wrong too. Do not hide a wrap with a "too big, ignore" test:
+  fix the order. Test it with a forced interleaving (the clock read runs a hook that moves the stamp).

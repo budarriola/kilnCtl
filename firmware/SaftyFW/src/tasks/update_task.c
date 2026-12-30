@@ -48,7 +48,7 @@
 // therefore NOT valid on this hardware -- update_task_program_chunk() below
 // buffers: it reads back the one or two full pages the chunk touches from
 // the XIP-mapped alias (valid, since update_task_erase_slot() already erased
-// the whole target slot before any UPDATE_DATA is accepted -- every
+// the sectors the image occupies (ceil(image_len/4K), not the whole slot) before any UPDATE_DATA is accepted -- every
 // not-yet-written byte reads back as 0xFF, and every already-landed
 // neighbouring chunk's bytes read back as whatever was actually programmed),
 // overlays this chunk's bytes at the correct sub-page offset, and reprograms
@@ -57,6 +57,7 @@
 // portion re-programs bits that are already 0 with the same value, and the
 // still-erased portion goes from 1 to 0 for the first time, exactly once.
 #include "update_task.h"
+#include "kiln/read_order.h"
 
 #include <math.h>
 #include <string.h>
@@ -87,6 +88,7 @@
 #include "watchdog_task.h"
 
 #include "current_task.h"
+#include "discrete_task.h" // live E-stop level for the reboot/rollback S7 gate (MED-2)
 #include "link_frame.h"
 #include "link_task.h"
 #include "log_task.h" // persist/logging audit (2026-09-06): update_task_persist_metadata()
@@ -96,6 +98,7 @@
                        // now resolved) on update_task_process_begin()'s
                        // decision.requested_slot_mismatch line.
 #include "safety_core.h"
+#include "boot_reason.h"
 #include "snapshots.h"
 #include "thermo_task.h"
 
@@ -114,6 +117,7 @@
                                       // on update_task_running_image_flash_range() below
 
 #include "kilnlink/kilnlink_frame.h" // KILNLINK_FRAME_MAX_PAYLOAD
+#include "kilnlink/kilnlink_update.h" // update protocol constants shared with the ESP side
 #include "kilnlink/kilnlink_reboot_result.h" // kilnlink_reboot_result_reason_t, for update_task_reboot_allowed()'s out_reason_code
 #include "kilnlink/kilnlink_rollback_result.h" // kilnlink_rollback_result_reason_t, for update_task_request_rollback()'s out_reason_code
 
@@ -131,16 +135,14 @@
 #define UPDATE_TASK_STACK_WORDS (configMINIMAL_STACK_SIZE * 6) // page_buf below is 512 bytes
 #define UPDATE_TASK_POLL_MS            100
 #define UPDATE_STATUS_TX_PERIOD_MS     500  // matches link_task.c's own Frame A cadence
+// A complete transfer that never gets UPDATE_END (ESP restarted) gives up after this long, like an unfinished one.
+#define UPDATE_COMPLETE_WAIT_LIMIT_MS  60000u
 #define UPDATE_CONFIRM_TICK_PERIOD_MS  2000 // matches link_task.c's own Frame B cadence
 #define UPDATE_TASK_QUEUE_DEPTH        4
 
-// UPDATE_PROTOCOL.md section 1: "Measured temperature below a configured
-// ceiling... Default 100 degrees C". No config_store exists yet (Phase 9,
-// the same honest gap link_task.c's KILNLINK_DIAG_FLAG_CALIBRATION_MISSING
-// already documents) -- this compile-time constant is what
-// update_task_process_begin() enforces until a real per-installation value
-// exists to source it from.
-#define UPDATE_TASK_TEMP_CEILING_C 100.0f
+// No temperature precondition on UPDATE_BEGIN (owner decision 2026-11-27: a firmware update needs no running
+// profile and all relays off; temperatures are not checked). The old UPDATE_PROTOCOL.md section 1 ceiling
+// (UPDATE_TASK_TEMP_CEILING_C, 100 C, refusing on an invalid J7 reading too) was removed 2026-12-18.
 
 // Proxy window for confirm.h's adc_sampling_ok: current_task.h has no direct
 // "is sampling running" boolean (see current_task.h's own header comment:
@@ -150,6 +152,7 @@
 // alive. Generous relative to that period so this is never the flaky part
 // of the confirm gate.
 #define UPDATE_TASK_ADC_FRESH_MS 2000u
+#define UPDATE_TASK_THERMO_FRESH_MS 3000u
 
 // The unit update_task_erase_slot() erases at a time: one HAL_FLASH_ERASE_SIZE
 // sector, the SMALLEST erase this part supports, which is what bounds a single
@@ -214,8 +217,8 @@ _Static_assert(BOOTLOADER_SLOT_FLASH_SIZE % UPDATE_TASK_ERASE_CHUNK_SIZE == 0,
 //     11     4  received_chunks (u32 LE)
 //     15     1  gap_count (0..UPDATE_STATUS_MAX_GAPS, how many indices follow)
 //     16   2*N  gap chunk indices (u16 LE each)
-#define UPDATE_STATUS_HEADER_LEN 16u
-#define UPDATE_STATUS_MAX_GAPS   32u
+#define UPDATE_STATUS_HEADER_LEN KILNLINK_UPDATE_STATUS_HEADER_LEN
+#define UPDATE_STATUS_MAX_GAPS   KILNLINK_UPDATE_STATUS_MAX_GAPS
 
 typedef enum {
     UPDATE_TASK_STATE_IDLE = 0,
@@ -267,6 +270,10 @@ typedef enum {
     // IMAGE_OVERLAP = 9 and a render/handling path, or this state number
     // reaches the ESP unrecognised.
     UPDATE_TASK_STATE_REFUSED_RUNNING_IMAGE_OVERLAP = 9,
+    // UPDATE_BEGIN refused because the running slot is still PENDING_VERIFY (unconfirmed): erasing the other slot
+    // would destroy the last VALID fallback. A deferral, not a failure: the ESP retries later (review L5, added
+    // 2026-12-18). last_error is 0. A new legal value of the existing 1-byte `state` field (no layout change).
+    UPDATE_TASK_STATE_REFUSED_CONFIRM_PENDING = 10,
 } update_task_wire_state_t;
 
 // last_error bits. The first three mirror update_receiver.h's
@@ -280,6 +287,8 @@ typedef enum {
 // why that one reuses INTERNAL the same way.
 #define UPDATE_STATUS_ERR_RELAY_CLOSED         (1u << 0)
 #define UPDATE_STATUS_ERR_TRIP_PENDING         (1u << 1)
+// Bits 2 (TOO_HOT) and 4 (VERSION_INCOMPATIBLE) are RESERVED: this firmware has not emitted them since 2026-12-18.
+// Older Picos still send them; the ESP and PcTools keep decoding them.
 #define UPDATE_STATUS_ERR_TOO_HOT              (1u << 2)
 #define UPDATE_STATUS_ERR_HEADER_INVALID       (1u << 3)
 #define UPDATE_STATUS_ERR_VERSION_INCOMPATIBLE (1u << 4)
@@ -303,6 +312,13 @@ static TaskHandle_t s_task_handle = NULL;
 // -- see update_task.h's doc comment on that getter for why a torn/stale
 // read here is safe-direction-only.
 static volatile bool s_transfer_active = false;
+// Review L6: set for the whole slot erase (and the STAGED metadata write) of UPDATE_BEGIN, BEFORE the first
+// sector is touched, so update_task_transfer_active() (the Pico's own energize refusal, the reboot gate, the
+// relay-grace check) is true while the slot is being erased. Cleared on every exit path of process_begin.
+static volatile bool s_erase_active = false;
+// Erase progress (sectors) reported in the ERASING status's total/received fields (review L2).
+static uint32_t s_erase_total_sectors = 0;
+static uint32_t s_erase_done_sectors = 0;
 static uint8_t s_target_slot = BOOTLOADER_SLOT_A;
 static uint32_t s_slot_flash_offset = 0;
 static update_image_header_t s_header;
@@ -310,6 +326,8 @@ static update_received_ranges_t s_ranges;
 static uint32_t s_gap_cursor = 0;
 static uint32_t s_retransmit_round_count = 0;
 static bool s_pass_had_gap = false;
+// PICOUPD (owner_judge2 Q): status periods spent with every chunk in but no UPDATE_END yet.
+static uint32_t s_complete_wait_ticks = 0;
 static uint8_t s_sticky_error = 0; // latched, non-fatal per-chunk errors (e.g. a program failure); cleared on a new transfer
 
 // --- Confirmation-gate state (PENDING_VERIFY -> VALID, item 10.8) --------
@@ -734,8 +752,23 @@ static void update_erase_cb(void *param)
 // _Static_assert on UPDATE_TASK_ERASE_CHUNK_SIZE enforces that, and
 // update_erase_plan_chunk() handles a short tail correctly anyway if a future
 // slot size ever stops dividing evenly.
-static bool update_task_erase_slot(uint32_t slot_offset)
+//
+// Review L2 (2026-12-18): erase only the sectors the image occupies, ceil(image_len / 4K), not the whole
+// 832 KB slot. Verified safe: the bootloader's boot-time CRC (bootloader/main.c step 5), the END read-back CRC
+// (update_task_process_end) and the slot-linkage check all cover exactly slot.length / s_header.length bytes
+// and nothing reads past the image end (the metadata sector lives outside the slot). The tail of the slot
+// keeps stale bytes from an older image, which no code interprets. Progress is reported through the ERASING
+// status (sectors done / total, every UPDATE_TASK_ERASE_PROGRESS_EVERY sectors) so the ESP's bar moves.
+#define UPDATE_TASK_ERASE_PROGRESS_EVERY 8u
+static void update_task_send_status_now(uint8_t state, uint8_t err); // defined with the status packer below
+static bool update_task_erase_slot(uint32_t slot_offset, uint32_t image_len)
 {
+    uint32_t erase_len = ((image_len + UPDATE_TASK_ERASE_CHUNK_SIZE - 1u) / UPDATE_TASK_ERASE_CHUNK_SIZE) *
+                         UPDATE_TASK_ERASE_CHUNK_SIZE;
+    if (image_len == 0u || erase_len > BOOTLOADER_SLOT_FLASH_SIZE) {
+        return false; // update_image_header_validate() already bounds length; fail closed regardless
+    }
+
     if (!update_task_ensure_flash_region()) {
         return false;
     }
@@ -744,6 +777,7 @@ static bool update_task_erase_slot(uint32_t slot_offset)
     // would touch this board's own running image. Checked against the WHOLE
     // slot up front, before the first chunk, rather than per-chunk -- the
     // hazard is "this operation must never start", not "stop partway".
+    // (Deliberately still the whole slot, not erase_len: a stricter check than the erase needs.)
     if (update_task_region_overlaps_running_image(slot_offset, BOOTLOADER_SLOT_FLASH_SIZE)) {
         log_task_log(LOG_LEVEL_ERROR, "update",
                      "erase_slot: refused -- target slot overlaps running image");
@@ -751,12 +785,12 @@ static bool update_task_erase_slot(uint32_t slot_offset)
     }
 
     const uint32_t chunk_count =
-        update_erase_plan_chunk_count(BOOTLOADER_SLOT_FLASH_SIZE, UPDATE_TASK_ERASE_CHUNK_SIZE);
+        update_erase_plan_chunk_count(erase_len, UPDATE_TASK_ERASE_CHUNK_SIZE);
 
     for (uint32_t i = 0; i < chunk_count; i++) {
         uint32_t offset = 0;
         uint32_t len = 0;
-        if (!update_erase_plan_chunk(slot_offset, BOOTLOADER_SLOT_FLASH_SIZE,
+        if (!update_erase_plan_chunk(slot_offset, erase_len,
                                       UPDATE_TASK_ERASE_CHUNK_SIZE, i, &offset, &len)) {
             return false; // cannot happen for i < chunk_count; fail closed rather than erase a guessed range
         }
@@ -776,6 +810,11 @@ static bool update_task_erase_slot(uint32_t slot_offset)
         // conditional on anything here -- the gate itself is the only thing
         // allowed to decide whether a feed happens.
         (void)watchdog_task_feed_if_all_within_deadline();
+
+        s_erase_done_sectors = i + 1u;
+        if (((i + 1u) % UPDATE_TASK_ERASE_PROGRESS_EVERY) == 0u && (i + 1u) < chunk_count) {
+            update_task_send_status_now(UPDATE_TASK_STATE_ERASING, 0);
+        }
     }
 
     return true;
@@ -862,6 +901,11 @@ static void update_task_pack_and_send(uint8_t state, uint8_t err, const uint32_t
         total_chunks = s_ranges.total_chunks;
         received_chunks = update_received_ranges_count(&s_ranges);
         bytes_received = received_chunks * UPDATE_CHUNK_LEN;
+    } else if (s_erase_active) {
+        // ERASING: total/received carry the sector erase progress (review L2).
+        total_chunks = s_erase_total_sectors;
+        received_chunks = s_erase_done_sectors;
+        bytes_received = received_chunks * UPDATE_TASK_ERASE_CHUNK_SIZE;
     }
     put_u32_le(&buf[len], bytes_received); len += 4;
     put_u32_le(&buf[len], total_chunks); len += 4;
@@ -896,9 +940,6 @@ static uint8_t update_task_precond_to_wire(uint8_t precondition_flags)
     if (precondition_flags & UPDATE_PRECOND_TRIP_PENDING) {
         out |= UPDATE_STATUS_ERR_TRIP_PENDING;
     }
-    if (precondition_flags & UPDATE_PRECOND_TOO_HOT) {
-        out |= UPDATE_STATUS_ERR_TOO_HOT;
-    }
     return out;
 }
 
@@ -931,6 +972,65 @@ static void update_task_revert_target_slot(void)
 
 // --- UPDATE_BEGIN ------------------------------------------------------------
 
+
+// S7 capability (owner 2026-11-29: an update must end ready to use and never erase the S7 latch). True iff the
+// image in `slot` (length from the bootloader metadata) carries SAFTYFW_IMAGE_CAP_S7_PERSIST in its identity record
+// (v3). Read straight from the XIP-mapped slot; a missing record, bad length or unmappable flash answers false,
+// which keeps the old "E-stop must be pressed" refusal.
+static bool update_task_slot_image_has_s7_persist(const bootloader_metadata_t *meta, uint8_t slot)
+{
+    if (slot >= BOOTLOADER_SLOT_COUNT || meta->slots[slot].length == 0u ||
+        meta->slots[slot].length > BOOTLOADER_SLOT_FLASH_SIZE) {
+        return false;
+    }
+    const uint32_t off = (slot == BOOTLOADER_SLOT_A) ? BOOTLOADER_SLOT_A_FLASH_OFFSET : BOOTLOADER_SLOT_B_FLASH_OFFSET;
+    const void *img = NULL;
+    if (!update_task_ensure_flash_region() ||
+        hal_flash_map(&s_flash_region, off, meta->slots[slot].length, &img) != HAL_OK) {
+        return false;
+    }
+    return update_task_image_has_s7_persist((const uint8_t *)img, meta->slots[slot].length);
+}
+
+// Only consulted when S7 is latched and the E-stop released (the one case the capability changes), so the common
+// paths never scan flash. `rollback` selects the rollback target instead of the slot the next plain reboot boots.
+static bool update_task_next_image_has_s7_persist(bool rollback)
+{
+    bootloader_metadata_t meta;
+    if (update_task_read_latest_metadata(&meta) == BOOTLOADER_METADATA_NO_SLOT ||
+        meta.active_slot >= BOOTLOADER_SLOT_COUNT) {
+        return false;
+    }
+    const uint8_t active = meta.active_slot;
+    const uint8_t other = (uint8_t)(1u - active);
+    bool rollback_allowed = false;
+    if (rollback) {
+        const bootloader_rollback_decision_t d = bootloader_decide_rollback(&meta, active);
+        rollback_allowed = d.allowed && d.other_slot == other;
+    }
+    const uint8_t other_state = meta.slots[other].state;
+    const bool other_bootable = other_state == BOOTLOADER_SLOT_VALID || other_state == BOOTLOADER_SLOT_PENDING_VERIFY;
+    const update_task_s7_slots_t slots = update_task_s7_slots_to_check(
+        rollback, rollback_allowed, meta.slots[active].state == BOOTLOADER_SLOT_PENDING_VERIFY, other_bootable);
+    const bool active_has = slots.check_active && update_task_slot_image_has_s7_persist(&meta, active);
+    const bool other_has = slots.check_other && update_task_slot_image_has_s7_persist(&meta, other);
+    return update_task_s7_slots_all_persist(slots, active_has, other_has);
+}
+
+static bool update_task_s7_released_latch(uint16_t trip_mask, bool estop_pressed)
+{
+    return (trip_mask & UPDATE_TASK_TRIP_MASK_S7_ESTOP) != 0u && !estop_pressed;
+}
+
+// Owner 2026-11-29: persist "S7 was latched" across the deliberate reboot (see boot_reason.h). Reads the latch
+// at the last moment, independent of the live GPIO9 level.
+static void update_task_mark_reboot_for_estop_latch(void)
+{
+    safety_trip_t latched_now = SAFETY_TRIP_NONE;
+    safety_core_get_diag_status(&latched_now, NULL, NULL, NULL);
+    boot_reason_mark_deliberate_reboot((uint32_t)latched_now);
+}
+
 static void update_task_gather_preconditions(update_preconditions_t *out)
 {
     bool relay_energized = false, heating_enabled = false;
@@ -943,12 +1043,9 @@ static void update_task_gather_preconditions(update_preconditions_t *out)
      * local that nothing downstream ever read -- this function only needs
      * trip_reason, so pass NULL rather than carry a dead variable. */
     safety_core_get_diag_status(&trip_reason, NULL, &diag_state, NULL);
-    out->no_trip_pending = (trip_reason == SAFETY_TRIP_NONE);
-
-    thermo_snapshot_t th;
-    bool th_present = thermo_task_get_snapshot(&th);
-    bool temp_valid = th_present && th.valid && !isnan(th.tc_c);
-    out->temp_known_and_low = temp_valid && (th.tc_c < UPDATE_TASK_TEMP_CEILING_C);
+    /* Owner 2026-11-29: an S7-only latch (optionally plus S6a) is not a pending trip, whatever the live E-stop
+     * level: the latch is persisted across the update reboot and stays set afterwards. */
+    out->no_trip_pending = update_task_begin_trip_gate_ok(link_frame_trip_mask_for_reason(trip_reason));
 }
 
 static void update_task_process_begin(const uint8_t *payload, uint8_t length)
@@ -995,11 +1092,15 @@ static void update_task_process_begin(const uint8_t *payload, uint8_t length)
     case UPDATE_BEGIN_REFUSED_HEADER_INVALID:
         update_task_send_status_now(UPDATE_TASK_STATE_REFUSED, UPDATE_STATUS_ERR_HEADER_INVALID);
         return;
-    case UPDATE_BEGIN_REFUSED_VERSION_INCOMPATIBLE:
-        update_task_send_status_now(UPDATE_TASK_STATE_REFUSED, UPDATE_STATUS_ERR_VERSION_INCOMPATIBLE);
-        return;
     case UPDATE_BEGIN_ACCEPTED:
         break;
+    }
+
+    // Review L5: the running slot is still PENDING_VERIFY. Erasing the other slot now would destroy the last
+    // VALID fallback if this image then fails its confirmation. Distinct status; the ESP defers and retries.
+    if (s_confirm_pending) {
+        update_task_send_status_now(UPDATE_TASK_STATE_REFUSED_CONFIRM_PENDING, 0);
+        return;
     }
 
     // decision.requested_slot_mismatch: worth logging (this codebase has no
@@ -1028,31 +1129,64 @@ static void update_task_process_begin(const uint8_t *payload, uint8_t length)
                      "begin: refused -- this board's running image is flat/bootloader-less and "
                      "overlaps the metadata sector or the target slot; refusing rather than risk "
                      "corrupting the running image (2026-09-21 triage finding)");
-        update_task_send_status_now(UPDATE_TASK_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, UPDATE_STATUS_ERR_INTERNAL);
+        // A complete new image already staged PENDING_VERIFY in the other slot (ESP restarted between
+        // UPDATE_END and the reboot) is not a flat-image fault: reply with last_error 0 instead of
+        // UPDATE_STATUS_ERR_INTERNAL so the ESP requests the reboot rather than reporting a flat image.
+        bool staged = update_task_flash_guard_new_image_staged(
+            s_active_slot_known, s_active_slot, meta.active_slot,
+            meta.active_slot < BOOTLOADER_SLOT_COUNT &&
+                meta.slots[meta.active_slot].state == BOOTLOADER_SLOT_PENDING_VERIFY,
+            meta.active_slot < BOOTLOADER_SLOT_COUNT ? meta.slots[meta.active_slot].length : 0u,
+            meta.active_slot < BOOTLOADER_SLOT_COUNT ? meta.slots[meta.active_slot].crc32 : 0u,
+            hdr.length, hdr.crc32);
+        update_task_send_status_now(UPDATE_TASK_STATE_REFUSED_RUNNING_IMAGE_OVERLAP,
+                                     staged ? 0 : UPDATE_STATUS_ERR_INTERNAL);
         return;
     }
 
     s_header = hdr;
     s_sticky_error = 0;
 
+    // Review L6: arm the "transfer active" view (energize refusal, reboot refusal) BEFORE the first sector is
+    // erased; every exit below clears it.
+    s_erase_total_sectors = (hdr.length + UPDATE_TASK_ERASE_CHUNK_SIZE - 1u) / UPDATE_TASK_ERASE_CHUNK_SIZE;
+    s_erase_done_sectors = 0;
+    s_erase_active = true;
+    // LOW-2: close the window between the precondition read and arming the flag. The flag now makes the relay
+    // energize path refuse; re-read the relay so one that closed in between is refused here, before any erase.
+    {
+        bool relay_now = false;
+        safety_core_get_output_status(&relay_now, NULL);
+        if (relay_now) {
+            s_erase_active = false;
+            update_task_send_status_now(UPDATE_TASK_STATE_REFUSED, UPDATE_STATUS_ERR_RELAY_CLOSED);
+            return;
+        }
+    }
     update_task_send_status_now(UPDATE_TASK_STATE_ERASING, 0);
 
-    if (!update_task_erase_slot(s_slot_flash_offset)) {
-        log_task_log(LOG_LEVEL_ERROR, "update", "begin: erase_slot failed");
+    // PICOUPD (owner_judge2 N): record the target slot as STAGED (not bootable, not a rollback target) durably
+    // BEFORE the first sector is erased. A cut anywhere from here on (power loss, restart, failed erase) leaves a
+    // record that never calls a half-erased slot valid, so a later rollback is refused (the other slot is not
+    // bootable) instead of marking the good running slot bad and starting the damaged one. STAGED also gives
+    // UPDATE_ABORT something concrete to revert (EMPTY). A failed persist erases nothing. Same state value as
+    // before, only earlier: an older bootloader or ESP reads it exactly as it read the mid-transfer record.
+    memset(&meta.slots[s_target_slot], 0, sizeof(meta.slots[s_target_slot]));
+    meta.slots[s_target_slot].state = BOOTLOADER_SLOT_STAGED;
+    // Each flash lockout starts with a full hardware watchdog budget: this write can take two sector erases (log
+    // wrap) and the first slot sector follows at once, with no other feed certain to run in between.
+    (void)watchdog_task_feed_if_all_within_deadline();
+    if (!update_task_persist_metadata(&meta, latest)) {
+        log_task_log(LOG_LEVEL_ERROR, "update", "begin: STAGED metadata persist failed (nothing erased)");
+        s_erase_active = false;
         update_task_send_status_now(UPDATE_TASK_STATE_FAILED, UPDATE_STATUS_ERR_INTERNAL);
         return;
     }
+    (void)watchdog_task_feed_if_all_within_deadline();
 
-    // Mark the target slot STAGED (erased, not yet holding a complete image)
-    // before accepting any UPDATE_DATA -- this is what gives UPDATE_ABORT
-    // something concrete to revert (EMPTY) if the transfer never completes,
-    // and what a human reading the metadata log over SWD would want to see
-    // mid-transfer rather than a stale record from whatever this slot held
-    // before.
-    memset(&meta.slots[s_target_slot], 0, sizeof(meta.slots[s_target_slot]));
-    meta.slots[s_target_slot].state = BOOTLOADER_SLOT_STAGED;
-    if (!update_task_persist_metadata(&meta, latest)) {
-        log_task_log(LOG_LEVEL_ERROR, "update", "begin: STAGED metadata persist failed");
+    if (!update_task_erase_slot(s_slot_flash_offset, hdr.length)) {
+        log_task_log(LOG_LEVEL_ERROR, "update", "begin: erase_slot failed (slot stays STAGED, not bootable)");
+        s_erase_active = false;
         update_task_send_status_now(UPDATE_TASK_STATE_FAILED, UPDATE_STATUS_ERR_INTERNAL);
         return;
     }
@@ -1061,7 +1195,9 @@ static void update_task_process_begin(const uint8_t *payload, uint8_t length)
     s_gap_cursor = 0;
     s_retransmit_round_count = 0;
     s_pass_had_gap = false;
+    s_complete_wait_ticks = 0;
     s_transfer_active = true;
+    s_erase_active = false; // hand over to s_transfer_active (set first: never a window with neither)
 
     update_task_send_status_now(UPDATE_TASK_STATE_RECEIVING, 0);
 }
@@ -1177,8 +1313,8 @@ static void update_task_process_data(const uint8_t *payload, uint8_t length)
 // bootloader/app_slot.ld.in's linker script (see the header comment above),
 // XIP_BASE confirmed against flash_layout.h's own offsets, which are already
 // expressed relative to it.
-#define UPDATE_TASK_SLOT_LINKAGE_SRAM_BASE 0x20000000u
-#define UPDATE_TASK_SLOT_LINKAGE_SRAM_END  0x20042000u
+#define UPDATE_TASK_SLOT_LINKAGE_SRAM_BASE KILNLINK_UPDATE_SRAM_BASE
+#define UPDATE_TASK_SLOT_LINKAGE_SRAM_END  KILNLINK_UPDATE_SRAM_END
 #define UPDATE_TASK_SLOT_LINKAGE_XIP_BASE  0x10000000u
 
 static bool update_task_slot_linkage_plausible(const void *slot_data_ptr, uint32_t target_slot_offset,
@@ -1360,8 +1496,20 @@ static void update_task_periodic_status(void)
         return;
     }
     if (update_received_ranges_is_complete(&s_ranges)) {
-        return; // UPDATE_END will finish this transfer; nothing to report
+        // Review L3: every chunk is in; say so (gap_count 0) instead of staying silent, so the ESP can stop its
+        // retransmit wait and send UPDATE_END at once. UPDATE_END finishes the transfer.
+        s_pass_had_gap = false;
+        s_gap_cursor = 0;
+        // PICOUPD (owner_judge2 Q): the gap-round cap below only runs while chunks are missing; bound the wait for
+        // UPDATE_END too, with the same clean-up (slot reverted to EMPTY, transfer inactive) and the same message.
+        if (++s_complete_wait_ticks * UPDATE_STATUS_TX_PERIOD_MS >= UPDATE_COMPLETE_WAIT_LIMIT_MS) {
+            update_task_abort_internal(UPDATE_STATUS_ERR_RETRANSMIT_CAP);
+            return;
+        }
+        update_task_pack_and_send(UPDATE_TASK_STATE_RECEIVING, 0, NULL, 0);
+        return;
     }
+    s_complete_wait_ticks = 0;
 
     uint32_t gaps[UPDATE_STATUS_MAX_GAPS];
     size_t gap_count =
@@ -1455,11 +1603,19 @@ static void update_task_confirm_tick(void)
 
     thermo_snapshot_t th;
     bool th_present = thermo_task_get_snapshot(&th);
-    c.thermocouple_plausible = th_present && th.valid;
-
+    config_store_record_t cfg_rec;
+    (void)config_store_get_full_record(&cfg_rec); // failed read yields the default record (tc installed 0 => no gate)
+    // Stamp first, clock second: the current snapshot is stamped by the ADC task, so it is read before now_ms.
     current_snapshot_t cur;
     current_task_get_snapshot(&cur);
+    KILN_READ_ORDER_FENCE();
     uint32_t now_ms = to_ms_since_boot(get_absolute_time());
+    // MED-1: no validity flag here -- BEGIN no longer checks J7, so an image with J7 open must still confirm.
+    c.thermocouple_plausible = update_confirm_thermo_ok(cfg_rec.safety_tc_installed != 0u, th_present,
+                                                         th_present ? th.timestamp_ms : 0u,
+                                                         th_present && th.spi_failed, th_present && th.cj_valid, now_ms,
+                                                         UPDATE_TASK_THERMO_FRESH_MS);
+
     c.adc_sampling_ok =
         (cur.timestamp_ms != 0u) && ((now_ms - cur.timestamp_ms) < UPDATE_TASK_ADC_FRESH_MS);
 
@@ -1486,15 +1642,6 @@ static void update_task_confirm_tick(void)
         // flash write here would otherwise retry forever with zero trace.
         log_task_log(LOG_LEVEL_WARN, "update", "confirm_tick: VALID metadata persist failed, will retry");
     }
-}
-
-// Guard audit 2026-10-14 A1: S9 TRIP_INEFFECTIVE (welded K4) latched? A reboot clears
-// every latch at boot, so REBOOT/ROLLBACK refuse while this is true.
-static bool update_task_s9_latched(void)
-{
-    safety_trip_t reason = SAFETY_TRIP_NONE;
-    safety_core_get_diag_status(&reason, NULL, NULL, NULL);
-    return reason == SAFETY_TRIP_INEFFECTIVE;
 }
 
 // --- Explicit rollback (SAFETY_CMD_ROLLBACK, 0x17) --------------------------
@@ -1531,8 +1678,30 @@ bool update_task_request_rollback(const char **out_reason, uint8_t *out_reason_c
     bool relay_energized = false;
     safety_core_get_output_status(&relay_energized, NULL);
     // Guard audit 2026-10-14 A1: also refuse while S9 TRIP_INEFFECTIVE is latched.
-    if (!update_task_rollback_gate_decide(relay_energized, update_task_s9_latched(), out_reason,
-                                          out_reason_code)) {
+    safety_trip_t latched = SAFETY_TRIP_NONE;
+    safety_core_get_diag_status(&latched, NULL, NULL, NULL);
+    const uint16_t latched_mask = link_frame_trip_mask_for_reason(latched);
+    const bool estop_pressed = discrete_task_estop_pressed();
+    const bool target_s7_persist = update_task_s7_released_latch(latched_mask, estop_pressed) &&
+                                   update_task_next_image_has_s7_persist(true);
+    if (!update_task_rollback_gate_decide(relay_energized,
+                                             latched == SAFETY_TRIP_INEFFECTIVE ||
+                                                 safety_core_s9_evidence_building(),
+                                             latched_mask, estop_pressed, target_s7_persist, out_reason,
+                                             out_reason_code)) {
+        return false;
+    }
+
+    // PICOUPD (owner_judge2 N): same transfer gate the reboot has. During a transfer the spare slot is being
+    // erased or filled; rolling back into it would start a partial image.
+    if (update_task_transfer_active()) {
+        if (out_reason) {
+            *out_reason = "refused: a firmware transfer is in progress, rollback would start a partially "
+                          "written slot";
+        }
+        if (out_reason_code) {
+            *out_reason_code = KILNLINK_ROLLBACK_RESULT_REASON_SLOT_INVALID;
+        }
         return false;
     }
 
@@ -1613,6 +1782,7 @@ bool update_task_request_rollback(const char **out_reason, uint8_t *out_reason_c
     // ("Pico watchdog_reboot() -- update_task.c:998, SaftyFW's sole call
     // site, always as watchdog_reboot(0, 0, 0)") -- backend exists
     // (pico/wdt/hal_wdt_pico.c) and is now wired into hwabstraction_pico.
+    update_task_mark_reboot_for_estop_latch();
     hal_wdt_reboot();
     for (;;) {
         // Defensive only: hal_wdt_reboot() does not return on real
@@ -1666,8 +1836,18 @@ bool update_task_reboot_allowed(const char **out_reason, uint8_t *out_reason_cod
     // restarted blind) against a slot whose contents nobody can describe.
     // Refusing costs the operator one retry after the update finishes;
     // accepting costs a half-written firmware slot.
+    safety_trip_t latched = SAFETY_TRIP_NONE;
+    safety_core_get_diag_status(&latched, NULL, NULL, NULL);
+    const uint16_t latched_mask = link_frame_trip_mask_for_reason(latched);
+    const bool estop_pressed = discrete_task_estop_pressed();
+    // The image that boots next is the active slot in the metadata (the staged one right after an update).
+    const bool next_s7_persist = update_task_s7_released_latch(latched_mask, estop_pressed) &&
+                                 update_task_next_image_has_s7_persist(false);
     return update_task_reboot_policy_decide(relay_energized, update_task_transfer_active(),
-                                            update_task_s9_latched(), out_reason, out_reason_code);
+                                               latched == SAFETY_TRIP_INEFFECTIVE ||
+                                                   safety_core_s9_evidence_building(),
+                                               latched_mask, estop_pressed, next_s7_persist, out_reason,
+                                               out_reason_code);
 }
 
 void update_task_reboot_now(void)
@@ -1685,6 +1865,7 @@ void update_task_reboot_now(void)
     // Same single reboot mechanism the rest of this file already uses --
     // hal_wdt.h's Pico backend is pico-sdk's watchdog_reboot(0, 0, 0). No
     // second mechanism is introduced for this command.
+    update_task_mark_reboot_for_estop_latch();
     hal_wdt_reboot();
     for (;;) {
         // Defensive only: hal_wdt_reboot() does not return on real hardware.
@@ -1766,8 +1947,14 @@ static void update_task_fn(void *arg)
 
     for (;;) {
         update_task_msg_t msg;
-        while (xQueueReceive(s_rx_queue, &msg, 0) == pdTRUE) {
-            update_task_dispatch(&msg);
+        // Block on the queue (wake per frame) instead of draining then sleeping
+        // a full poll period: with the sleep, only UPDATE_TASK_QUEUE_DEPTH
+        // chunks fit per 100 ms and the rest of the ESP's line-rate UPDATE_DATA
+        // stream was dropped at the zero-timeout enqueue.
+        if (xQueueReceive(s_rx_queue, &msg, pdMS_TO_TICKS(UPDATE_TASK_POLL_MS)) == pdTRUE) {
+            do {
+                update_task_dispatch(&msg);
+            } while (xQueueReceive(s_rx_queue, &msg, 0) == pdTRUE);
         }
 
         TickType_t now = xTaskGetTickCount();
@@ -1780,15 +1967,13 @@ static void update_task_fn(void *arg)
             last_confirm_tick = now;
         }
 
-        vTaskDelay(pdMS_TO_TICKS(UPDATE_TASK_POLL_MS));
-
         watchdog_task_checkin(WATCHDOG_CHECKIN_UPDATE_TASK);
     }
 }
 
 bool update_task_transfer_active(void)
 {
-    return s_transfer_active;
+    return s_transfer_active || s_erase_active;
 }
 
 bool update_task_get_active_slot(bool *out_is_b)
@@ -1805,6 +1990,7 @@ bool update_task_get_active_slot(bool *out_is_b)
 bool update_task_start(void)
 {
     s_transfer_active = false;
+    s_erase_active = false;
     s_confirm_pending = false;
     s_own_slot = BOOTLOADER_SLOT_A;
     s_active_slot_known = false;

@@ -549,6 +549,88 @@ static void test_trace_slot_independent_of_recapture_slot(void)
     check_lock_quiescent();
 }
 
+// FWSLOT-H1: the zones witness flush has its own slot; neither it nor the safety recapture can lock the other out, in either order.
+static unsigned g_witness_runs;
+static void witness_fn(void *arg) { (void)arg; g_witness_runs++; }
+
+static void test_witness_slot_independent_of_recapture_slot(void)
+{
+    g_witness_runs = 0;
+    g_cur_task = TASK_B;
+    reset_job_counters();
+    // Order 1: recapture first, then witness.
+    CHECK(uart_bridge_ext_post_on_flash_worker(posted_fn) == ESP_OK);
+    CHECK(uart_bridge_ext_post_witness_on_flash_worker(witness_fn) == ESP_OK);
+    run_worker_once();
+    CHECK(g_posted_runs == 1);
+    CHECK(g_witness_runs == 1);
+    // Order 2: witness first, then recapture.
+    CHECK(uart_bridge_ext_post_witness_on_flash_worker(witness_fn) == ESP_OK);
+    CHECK(uart_bridge_ext_post_on_flash_worker(posted_fn) == ESP_OK);
+    run_worker_once();
+    CHECK(g_posted_runs == 2);
+    CHECK(g_witness_runs == 2);
+    // Own coalescing; a distinct second poster in the witness slot is still refused.
+    CHECK(uart_bridge_ext_post_witness_on_flash_worker(witness_fn) == ESP_OK);
+    CHECK(uart_bridge_ext_post_witness_on_flash_worker(witness_fn) == ESP_ERR_INVALID_STATE);
+    run_worker_once();
+    CHECK(uart_bridge_ext_post_witness_on_flash_worker(other_trace_fn) == ESP_ERR_NOT_SUPPORTED);
+    g_cur_task = TASK_A;
+    check_lock_quiescent();
+}
+
+// WEBUNIT: a text with unit markers (autotune abort reason) goes over the PC link as plain Celsius; the length byte
+// matches what was written, and nothing is written past the cap.
+static void test_put_lstring_drops_unit_markers(void)
+{
+    uint8_t out[64];
+    memset(out, 0xEE, sizeof(out));
+    size_t o = uart_bridge_ext_put_lstring(out, sizeof(out), 1, "at 1400.0\x01" "C, 0.90\x02" "C/min");
+    const char *want = "at 1400.0C, 0.90C/min";
+    CHECK(out[1] == strlen(want));
+    CHECK(o == 2 + strlen(want));
+    CHECK(memcmp(&out[2], want, strlen(want)) == 0);
+    CHECK(out[0] == 0xEE);
+    /* cut right after the marker byte: no lone marker, no overrun */
+    memset(out, 0xEE, sizeof(out));
+    o = uart_bridge_ext_put_lstring(out, 12, 1, "at 1400.0\x01" "C");
+    CHECK(o == 11 && out[1] == 9 && memcmp(&out[2], "at 1400.0", 9) == 0);
+    CHECK(out[12] == 0xEE);
+    /* other text is untouched */
+    o = uart_bridge_ext_put_lstring(out, sizeof(out), 0, "Cone 6");
+    CHECK(o == 7 && out[0] == 6 && memcmp(&out[1], "Cone 6", 6) == 0);
+}
+
+// FWSLOT-L5: lvgl_port.c's task loop must never vTaskDelay(0) (pdMS_TO_TICKS(1..9) is 0 at 100 Hz). Source pin.
+#include <stdio.h>
+static void test_lvgl_task_delay_never_zero_ticks(void)
+{
+    char path[600];
+    snprintf(path, sizeof(path), "%s", __FILE__);
+    char *slash = strrchr(path, '/');
+    char *bslash = strrchr(path, '\\');
+    if (bslash && (!slash || bslash > slash)) {
+        slash = bslash;
+    }
+    CHECK(slash != NULL);
+    if (!slash) {
+        return;
+    }
+    snprintf(slash + 1, sizeof(path) - (size_t)(slash + 1 - path), "%s", "../drivers/ui/lvgl_port.c");
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    if (!f) {
+        return;
+    }
+    static char src[400000];
+    size_t n = fread(src, 1, sizeof(src) - 1, f);
+    fclose(f);
+    src[n] = 0;
+    CHECK(strstr(src, "vTaskDelay(pdMS_TO_TICKS(sleep_ms))") == NULL);
+    CHECK(strstr(src, "if (delay_ticks < 1) delay_ticks = 1;") != NULL);
+    CHECK(strstr(src, "vTaskDelay(delay_ticks);") != NULL);
+}
+
 int main(void)
 {
     test_reservation_before_worker_start();
@@ -557,6 +639,9 @@ int main(void)
     test_timeout_path_gives_nothing();
     test_posted_job_delayed_not_dropped();
     test_trace_slot_independent_of_recapture_slot();
+    test_witness_slot_independent_of_recapture_slot();
+    test_lvgl_task_delay_never_zero_ticks();
+    test_put_lstring_drops_unit_markers();
     CHECK(g_task_create_calls == 1);
     CHECK(g_q.send_while_full == 0);
 

@@ -14,6 +14,7 @@
  * for app_main() itself, which calls main_network_http_bringup() after
  * main_control_bringup(). */
 
+#include "autotune_engine.h" /* autotune_engine_boot_config_ready() */
 #include <stdlib.h>
 
 #include "esp_err.h"
@@ -28,7 +29,7 @@
 #include "board_temps.h"
 #include "board_temps_http.h"
 #include "diagnostics_http.h"
-#include "iter_tune_http.h"
+#include "retired_tuner_stores.h"
 #include "partition_info_http.h"
 #include "dualwrite_window_http.h"
 #include "backup_http.h"
@@ -73,7 +74,10 @@
 #include "uart_protocol.h"
 #include "kiln_cfg_http.h"
 #include "aux_outputs_http.h"
+#include "energy_rates_http.h"
+#include "run_energy_http.h"
 #include "safety_cfg_http.h"
+#include "ct_guided_cal_http.h"
 #include "ct_leak_alarm_service.h"
 #include "safety_stack_margin_http.h"
 #include "safety_cfg_store.h"
@@ -301,9 +305,13 @@ static void main_ota_rollback_confirm_task(void *arg)
                  * image we are running. Uses OUR mark-valid result. Never gates anything. */
                 (void)update_http_stale_stage_check(st.mark_valid_done);
                 /* LOW-4: a leftover install request must not replay at a later recovery entry. */
-                (void)update_install_http_drop_stale_request();
+                for (unsigned a = 0; update_install_http_drop_stale_request() == 1; a++) { /* 1 = claim busy (an update, or a settings change) */
+                    uint32_t w = update_install_confirm_retry_delay_ms(a);
+                    if (w == 0) break;
+                    vTaskDelay(pdMS_TO_TICKS(w));
+                }
                 /* OH-04: boot confirm done, so the recorded OK install is now confirmed. */
-                ESP_LOGI(MAIN_TAG, "ota_confirm stack high-water mark before mark loop: %u bytes free of 5120",
+                ESP_LOGI(MAIN_TAG, "ota_confirm stack high-water mark before mark loop: %u bytes free of 5632",
                          (unsigned)(uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t)));
                 for (unsigned attempt = 0;; attempt++) {
                     int mrc = update_install_http_mark_confirmed();
@@ -313,7 +321,7 @@ static void main_ota_rollback_confirm_task(void *arg)
                     }
                     vTaskDelay(pdMS_TO_TICKS(wait_ms));
                 }
-                ESP_LOGI(MAIN_TAG, "ota_confirm stack high-water mark: %u bytes free of 5120",
+                ESP_LOGI(MAIN_TAG, "ota_confirm stack high-water mark: %u bytes free of 5632",
                          (unsigned)(uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t)));
             }
             stack_margin_task_exit(&s_ota_confirm_task); /* UB-01 */
@@ -662,18 +670,10 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
         startup_fault_note(STARTUP_FAULT_HTTP_ROUTES);
     }
 
-    // ITER_TUNE_REDESIGN.md sec 8 row 7: persistence + read/restore
-    // surface for the iter_tune decision core. Same "no ordering
-    // dependency" placement as everything else in this block -- iter_tune
-    // itself stays unwired from profile_executor.c pending owner sign-off
-    // (sec 9.3), so this route pair is the only production caller and only
-    // ever reads a persisted anchor/baseline back into zones_config_set_pid().
-    esp_err_t iter_tune_http_err = iter_tune_http_start();
-    if (iter_tune_http_err != ESP_OK) {
-        ESP_LOGW(MAIN_TAG, "iter_tune_http_start failed: %s -- no /api/iter_tune/* this boot",
-                 esp_err_to_name(iter_tune_http_err));
-        startup_fault_note(STARTUP_FAULT_HTTP_ROUTES);
-    }
+    // The trial-and-error tuner (iter_tune) and its scorer were removed 2026-12-28. This removes the data
+    // they left on a board that was updated from a build that had them; a failure is retried next boot and is
+    // not a startup fault (nothing reads the data).
+    (void)retired_tuner_stores_erase();
 
     // FILESYSTEM.md "Dual-write window" section: GET /api/dualwrite_window
     // reports progress toward the owner-approved dual-write closure criterion
@@ -815,7 +815,7 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
             ota_ctx->nvs_ok = nvs_ok;
             ota_ctx->web_ok = (ctx->dash_err == ESP_OK);
             ota_ctx->ota_ok = (ota_http_err == ESP_OK);
-            if (xTaskCreate(main_ota_rollback_confirm_task, "ota_confirm", 5120, ota_ctx,
+            if (xTaskCreate(main_ota_rollback_confirm_task, "ota_confirm", 5632, ota_ctx,
                              tskIDLE_PRIORITY + 1, &s_ota_confirm_task) != pdPASS) {
                 s_ota_confirm_task = NULL;
                 ESP_LOGE(MAIN_TAG, "Failed to start OTA rollback confirmation task -- this image "
@@ -824,9 +824,9 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
                 startup_fault_note(STARTUP_FAULT_OTA_CONFIRM);
                 free(ota_ctx);
             } else {
-                /* 5120 must match the xTaskCreate stack literal above (check_stack_margin_registration.ps1
+                /* 5632 must match the xTaskCreate stack literal above (check_stack_margin_registration.ps1
                  * compares them). The task loops until boot_guard's clear verifies, so it needs a measured margin. */
-                stack_margin_register("ota_confirm", &s_ota_confirm_task, 5120);
+                stack_margin_register("ota_confirm", &s_ota_confirm_task, 5632);
             }
         } else {
             ESP_LOGE(MAIN_TAG, "OTA rollback confirmation context alloc failed -- this image "
@@ -861,6 +861,7 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
                  esp_err_to_name(kiln_cfg_store_err));
         startup_fault_note(STARTUP_FAULT_SETTINGS_STORE);
     }
+    autotune_engine_boot_config_ready(kiln_cfg_store_err == ESP_OK); /* the zones config is final for this boot: a persisted all-zones autotune result may be restored */
     /* Spare-relay aux outputs (docs/SPARE_RELAY_ONOFF_PLAN.md WP-2). MUST run AFTER
      * kiln_cfg_store_init() just above: that call re-imports the active kiln package and
      * can change zone relay_masks, and the aux store reconciles itself against the zones
@@ -873,6 +874,21 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
     if (aux_outputs_err != ESP_OK) {
         ESP_LOGW(MAIN_TAG, "aux_outputs_http_start failed: %s -- no /api/aux_outputs routes this boot",
                  esp_err_to_name(aux_outputs_err));
+        startup_fault_note(STARTUP_FAULT_HTTP_ROUTES);
+    }
+    /* Electricity rate schedule (ROADMAP row COST r1): store + GET/POST /api/rates. Needs the cfg partition mounted
+     * (long since true here) and the HTTP server; a route failure is non-fatal, the store is live either way. */
+    esp_err_t energy_rates_err = energy_rates_http_start();
+    if (energy_rates_err != ESP_OK) {
+        ESP_LOGW(MAIN_TAG, "energy_rates_http_start failed: %s -- no /api/rates routes this boot",
+                 esp_err_to_name(energy_rates_err));
+        startup_fault_note(STARTUP_FAULT_HTTP_ROUTES);
+    }
+    /* Per-run energy buckets (ROADMAP row COST e2): GET /api/run_energy, read only. */
+    esp_err_t run_energy_http_err = run_energy_http_start();
+    if (run_energy_http_err != ESP_OK) {
+        ESP_LOGW(MAIN_TAG, "run_energy_http_start failed: %s -- no /api/run_energy route this boot",
+                 esp_err_to_name(run_energy_http_err));
         startup_fault_note(STARTUP_FAULT_HTTP_ROUTES);
     }
     /* docs/KILN_PROFILES_PLAN.md item 5 / section 4.4. Boot recovery for an
@@ -952,6 +968,7 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
     esp_err_t safety_cfg_http_err =
         safety_cfg_http_start(ctx->safety_err == ESP_OK ? ctx->safety : NULL,
                                ctx->io_ready ? &ctx->kio : NULL);
+    (void)ct_guided_cal_http_start(ctx->safety_err == ESP_OK ? ctx->safety : NULL);
     if (safety_cfg_http_err != ESP_OK) {
         ESP_LOGW(MAIN_TAG, "safety_cfg_http_start failed: %s -- no /safety/commissioning this boot",
                  esp_err_to_name(safety_cfg_http_err));

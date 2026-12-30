@@ -1,0 +1,1171 @@
+sim_witness: witness-cone whole-firing simulations (docs/WITNESS_CONE.md sec 9.3)
+Cone scale: cone_offset() against the balance study's map table, sign and cell-miss selection
+W1 matched: load 1x, cone 6, 60 C/hr, 10 min hold, truth on the TC tip node S
+  info [W1] observer-node (gating) pass 1/1, both-nodes (info) pass 1/1; firing F min 1.061 median 1.061 max 1.061; over-fire cells 0
+  ok   [W1] no change=1 dwell 10->10, S node: fire F 1.061 (>=0.95), guard excess -0.067 (<=0)
+W2 cold centre: loads 1.5x and 3x, observed at hold start and in the last 30 min of the ramp
+    W2 load 1.5 obs ramp-30+hold-start node C: added +7 min (2 corrections), fire F min 0.919, guard excess -0.147 (observer node) => UNDER-fire; [info: both nodes at once: fire 0.602 guard -0.147 => fail]
+    W2 load 1.5 obs hold-start-only(info) node C: added +5 min (1 corrections), fire F min 0.853, guard excess -0.183 (observer node) => UNDER-fire; [info: both nodes at once: fire 0.559 guard -0.183 => fail]
+    W2 load 3.0 obs ramp-30+hold-start node C: added +7 min (2 corrections), fire F min 0.859, guard excess -0.180 (observer node) => UNDER-fire; [info: both nodes at once: fire 0.537 guard -0.180 => fail]
+    W2 load 3.0 obs hold-start-only(info) node C: added +5 min (1 corrections), fire F min 0.816, guard excess -0.203 (observer node) => UNDER-fire; [info: both nodes at once: fire 0.508 guard -0.203 => fail]
+    W2 load 1.5 obs ramp-30+hold-start node L: added +16 min (2 corrections), fire F min 0.736, guard excess -0.248 (observer node) => UNDER-fire; [info: both nodes at once: fire 0.736 guard -0.045 => fail]
+    W2 load 1.5 obs hold-start-only(info) node L: added +16 min (1 corrections), fire F min 0.736, guard excess -0.248 (observer node) => UNDER-fire; [info: both nodes at once: fire 0.736 guard -0.045 => fail]
+    W2 load 3.0 obs ramp-30+hold-start node L: added +16 min (2 corrections), fire F min 0.674, guard excess -0.282 (observer node) => UNDER-fire; [info: both nodes at once: fire 0.674 guard -0.073 => fail]
+    W2 load 3.0 obs hold-start-only(info) node L: added +16 min (1 corrections), fire F min 0.674, guard excess -0.282 (observer node) => UNDER-fire; [info: both nodes at once: fire 0.674 guard -0.073 => fail]
+  info [W2] original criterion (every cell passes both bounds): fail; gated cells' firing F range 0.674 .. 0.919
+  info [W2] cone: measured worst under offset -0.300, worst over offset -0.065, cone_miss -0.300
+  info [W2] observer-node (gating) pass 0/8, both-nodes (info) pass 0/8; firing F min 0.674 median 0.816 max 0.919; over-fire cells 0
+  ok   [W2] no over-fire in any cell (max guard excess -0.147); firing F range 0.674 .. 0.919 (under-fire accepted, decision 52)
+W3 repeated (and again at 50% and 90% of the corrected hold): loads 1.5x and 3x, observed at hold start and in the last 30 min of the ramp
+    W3 load 1.5 obs ramp-30+hold-start node C: added +10 min (4 corrections), fire F min 0.996, guard excess -0.105 (observer node) => pass; [info: both nodes at once: fire 0.655 guard -0.105 => fail]
+    [W3] cell W3 load 1.5 obs ramp-30+hold-start node C: firing F min 0.996 guard excess -0.105
+    W3 load 1.5 obs hold-start-only(info) node C: added +14 min (3 corrections), fire F min 1.060, guard excess -0.071 (observer node) => pass; [info: both nodes at once: fire 0.703 guard -0.071 => fail]
+    [W3] cell W3 load 1.5 obs hold-start-only(info) node C: firing F min 1.060 guard excess -0.071
+    W3 load 3.0 obs ramp-30+hold-start node C: added +15 min (4 corrections), fire F min 1.035, guard excess -0.085 (observer node) => pass; [info: both nodes at once: fire 0.658 guard -0.085 => fail]
+    [W3] cell W3 load 3.0 obs ramp-30+hold-start node C: firing F min 1.035 guard excess -0.085
+    W3 load 3.0 obs hold-start-only(info) node C: added +14 min (3 corrections), fire F min 1.013, guard excess -0.097 (observer node) => pass; [info: both nodes at once: fire 0.643 guard -0.097 => fail]
+    [W3] cell W3 load 3.0 obs hold-start-only(info) node C: firing F min 1.013 guard excess -0.097
+    W3 load 1.5 obs ramp-30+hold-start node L: added +25 min (4 corrections), fire F min 0.886, guard excess -0.168 (observer node) => UNDER-fire; [info: both nodes at once: fire 0.886 guard +0.071 => fail]
+    [W3] cell W3 load 1.5 obs ramp-30+hold-start node L: firing F min 0.886 guard excess -0.168
+    W3 load 1.5 obs hold-start-only(info) node L: added +25 min (3 corrections), fire F min 0.886, guard excess -0.168 (observer node) => UNDER-fire; [info: both nodes at once: fire 0.886 guard +0.071 => fail]
+    [W3] cell W3 load 1.5 obs hold-start-only(info) node L: firing F min 0.886 guard excess -0.168
+    W3 load 3.0 obs ramp-30+hold-start node L: added +42 min (4 corrections), fire F min 1.102, guard excess -0.053 (observer node) => pass; [info: both nodes at once: fire 1.102 guard +0.260 => fail]
+    [W3] cell W3 load 3.0 obs ramp-30+hold-start node L: firing F min 1.102 guard excess -0.053
+    W3 load 3.0 obs hold-start-only(info) node L: added +42 min (3 corrections), fire F min 1.102, guard excess -0.053 (observer node) => pass; [info: both nodes at once: fire 1.102 guard +0.260 => fail]
+    [W3] cell W3 load 3.0 obs hold-start-only(info) node L: firing F min 1.102 guard excess -0.053
+  info [W3] original criterion (every cell passes both bounds): fail (worst failing cell: W3 load 1.5 obs ramp-30+hold-start node L; min fire F 0.886, max guard excess -0.053)
+  info [W3] old under-fire rule: firing F >= 0.85 in all 8 cells (min 0.886): met
+  info [W3] cone: measured worst under offset -0.092, worst over offset +0.159, cone_miss +0.159
+  info [W3] observer-node (gating) pass 6/8, both-nodes (info) pass 0/8; firing F min 0.886 median 1.035 max 1.102; over-fire cells 0
+  ok   [W3] no over-fire in any of 8 cells (0 over); under side: coldest zone -0.092 cone (floor gated above; decision 61 restatement in cone terms)
+D4 directed: W7+ cell v0, load 1x, 150 C/h, 30 min hold, hold-plan observation, dense looks
+W7 factorial, FULL loads {1, 1.5, 2, 3}x (load x finish rate x hold x observation point; re-observed at 50% and 90% of the hold), then the denser-look variant
+    [W7] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 1 added 80
+  [W7] distribution over 120 cells: pass 79 (66%), under-fire 41, over-fire(guard) 0, both 0, bad-run 0
+  [W7]   informational (not gating): criterion scored on the observer's own truth node only: 0/120 cells pass (0%)
+  [W7]   firing F min over cells:   min 0.204  p10 0.854  median 0.993  p90 1.099  max 1.165
+  [W7]   guard excess over limit:  min -0.550  p10 -0.191  median -0.112  p90 -0.059  max -0.028
+  info [W7] over-fire cells 0, max guard excess -0.028; D4 withdrawal events 0, ceiling violations 0
+  info [W7] pass/over/under 79/0/41 of 120; firing F min 0.204 median 0.993 max 1.165
+  info [W7] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 38; no correction made 3; other (misread/model/timing) 0;
+  info [W7] depth (old firing-F columns, info only): under-fire cells 41, shortfall sum 5.220 F, p10 firing F 0.854
+  info [W7] CONE pass/over/under 116/0/4 of 120; mean |miss| 0.102 cone, max over +0.267, max under -1.085, under depth 3.299 cone, cells beyond +0.50: 0, both over and under 0
+  info [W7] observer-node (gating) pass 79/120, both-nodes (info) pass 0/120; firing F min 0.204 median 0.993 max 1.165; over-fire cells 0
+  ok   [W7] cone-over only the accepted residual (0 of 120 cells more than +0.35 cone over, limit 0; 0 beyond +0.50, limit 0; max over +0.267); cone pass 116 (96.7%), under 4 [info: old guard rule over 0, max guard excess -0.028; old pass 79]
+    [W7+] D4 event cell: v0 load 1.0 rate 150 hold 30 plan 1 (events 1)
+  [W7+] distribution over 120 cells: pass 98 (82%), under-fire 20, over-fire(guard) 2, both 0, bad-run 0
+  [W7+]   informational (not gating): criterion scored on the observer's own truth node only: 0/120 cells pass (0%)
+  [W7+]   firing F min over cells:   min 0.204  p10 0.931  median 1.023  p90 1.095  max 1.237
+  [W7+]   guard excess over limit:  min -0.550  p10 -0.147  median -0.092  p90 -0.059  max +0.003
+  info [W7+] over-fire cells 2, max guard excess +0.003; D4 withdrawal events 1, ceiling violations 0
+  info [W7+] pass/over/under 98/2/20 of 120; firing F min 0.204 median 1.023 max 1.237
+  info [W7+] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 17; no correction made 3; other (misread/model/timing) 0;
+  info [W7+] depth (old firing-F columns, info only): under-fire cells 20, shortfall sum 3.415 F, p10 firing F 0.931
+  info [W7+] CONE pass/over/under 114/2/4 of 120; mean |miss| 0.106 cone, max over +0.373, max under -1.085, under depth 3.299 cone, cells beyond +0.50: 0, both over and under 0
+  info [W7+] observer-node (gating) pass 98/120, both-nodes (info) pass 0/120; firing F min 0.204 median 1.023 max 1.237; over-fire cells 2
+  ok   [W7+] cone-over only the accepted residual (2 of 120 cells more than +0.35 cone over, limit 2; 0 beyond +0.50, limit 0; max over +0.373); cone pass 114 (95.0%), under 4 [info: old guard rule over 2, max guard excess +0.003; old pass 98]
+W7s / W15s: the W7 / W15 grids with a set at every zone (healthy, no TC offset), every 2nd cell: the false-flag grids of the TC-suspect warning
+  [W7s] distribution over 60 cells: pass 38 (63%), under-fire 22, over-fire(guard) 0, both 0, bad-run 0
+  [W7s]   informational (not gating): criterion scored on the observer's own truth node only: 0/60 cells pass (0%)
+  [W7s]   firing F min over cells:   min 0.241  p10 0.834  median 0.991  p90 1.099  max 1.165
+  [W7s]   guard excess over limit:  min -0.529  p10 -0.198  median -0.119  p90 -0.060  max -0.037
+  info [W7s] over-fire cells 0, max guard excess -0.037; D4 withdrawal events 0, ceiling violations 0
+  info [W7s] pass/over/under 38/0/22 of 60; firing F min 0.241 median 0.991 max 1.165
+  info [W7s] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 20; no correction made 2; other (misread/model/timing) 0;
+  info [W7s] depth (old firing-F columns, info only): under-fire cells 22, shortfall sum 2.823 F, p10 firing F 0.834
+  info [W7s] CONE pass/over/under 58/0/2 of 60; mean |miss| 0.102 cone, max over +0.267, max under -0.973, under depth 1.551 cone, cells beyond +0.50: 0, both over and under 0
+  info [W7s] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 0 of 60 cells, max over +0.267; cone under 2, pass 58 [old rule: over-fire 0, max guard excess -0.037; under-fire 22, pass 38]
+---- single-run cases, observer node C (cone) ----
+W4 one set: middle TC reads 20 C high, set at the middle
+    middle (set) fire F C/L 0.731/0.499, added +36 min, r_need 84.1 r_cap 46.2 (zone 1)
+  info [W4@C] REPORT ONLY (accepted risk, owner 2026-12-14): hot zones (no set) guard excess +0.223 (limit <= 0; accepted), guard cap binds for them (r_cap<r_need: 1), middle set fire F C/L 0.731/0.499
+W4b multi-set, all observed: middle TC reads 20 C high, a set at each zone
+    firing F (C/L): z0 0.932/0.629 z1 0.517/0.337 z2 0.932/0.629, guard excess -0.141, added +10, conflict named (r_cap<r_need): 1, driving zone 1
+  ok   [W4b@C] every set meets the guard part (excess -0.141); firing F>=0.95 everywhere (0) or conflict named (1)
+W4d pinned (top set pinned): middle TC reads 20 C high, a set at each zone
+    firing F (C/L): z0 0.866/0.577 z1 0.393/0.260 z2 0.866/0.577, guard excess -0.176, added +5, conflict named (r_cap<r_need): 1, driving zone 2
+  ok   [W4d@C] hold follows the top set (driving zone 2), guard part holds (excess -0.176), middle set ends short (F C/L 0.393/0.260)
+W4c multi-set shorten: every TC reads 10 C low (zones 10 C hot), 30 min hold, one set unobserved then observed
+    first obs (one set unobserved): 30->30; final dwell 30; fire F min 1.073 guard excess -0.025
+  info [W4c@C] observer-node (gating) pass 1/1, both-nodes (info) pass 0/1; firing F min 1.073 median 1.073 max 1.073; over-fire cells 0
+  ok   [W4c@C] no shortening before every set is observed (1); criterion at every set (pass 1: fire min 1.073, guard -0.025)
+W5 aged kiln: middle element weakened so the middle zone stalls 15 C short
+    weak fraction 0.623 (closed-loop calibrated to a 15 C end stall without observations); middle reading at end 1188.7 vs peak 1212.8; added +0
+  info [W5] original criterion (fire F >= 0.95 and guard part): fail (fire F min 0.934, guard excess +0.709; cause: executor ramp-lock pacing with an aged zone, D/EA)
+  info [W5@C] observer-node (gating) pass 0/1, both-nodes (info) pass 0/1; firing F min 0.934 median 0.934 max 0.934; over-fire cells 1
+  ok   [W5@C] stalled middle: no witness minutes past the cap (D4 violations 0, added +0 min <= 120), conflict named (1); guard excess +0.709 and firing F 0.934 are info (ramp-lock pacing, stall 24.0 C short)
+W6 wrong cones placed 4 numbers hotter than shown; W6b placed 2 numbers hotter
+  info [W6] original criterion (refused at every observation): fail
+  ok   [W6@C] no change at any observation (refusal or look again: ''), dwell 10->10
+    W6b: first obs: ref='' plan=none 10->10; final dwell +0 min; true guard F C/L 0.396/0.258 (limit 0.633); firing F C/L 0.753/0.498
+  ok   [W6b@C] recorded: extension +0 min within the 60/120 min caps (1)
+W8 cones ahead: TC reads 15 C low (zones 15 C hot), 30 min hold
+  info [W8@C] observer-node (gating) pass 1/1, both-nodes (info) pass 0/1; firing F min 1.123 median 1.123 max 1.123; over-fire cells 0
+  ok   [W8@C] hold 30->20 in 1 correction(s) (<=2), cooling segment still runs (dwell >= elapsed), fire F min 1.123 guard excess -0.035
+W9 misread: firing cone reported Down while the true state is lower
+    misread correction: 30->20 (remaining hold about 21 min); true firing state seen by the observer 3; then 20->34
+  info [W9] original criterion (misread cut at most half, true follow-up restores F >= 0.95 and the guard): fail
+  info [W9@C] cone: measured worst under offset -0.136, worst over offset -0.136, cone_miss -0.136
+  info [W9@C] observer-node (gating) pass 0/1, both-nodes (info) pass 0/1; firing F min 0.837 median 0.837 max 0.837; over-fire cells 0
+  ok   [W9@C] one misread cuts at most half the remaining hold (1), the contradicting look replaces it (1 replacements), recorded intervals restarted (1 of 1 kept), the follow-up lengthens again (1), guard holds (-0.195); fire F min 0.837
+  info [W9@C] with a second true look at 90%: fire F min 0.917, guard excess -0.152, dwell 39, recorded intervals 2 of 2 since the replacing look => fail
+W11 learning (6 firings, load 3x, ramp + hold observation each, big steps declined), W11b big step accepted
+    firing 0: L 3.00 (true offset 8.69), added +7 min (learned start +0 [r_need 0.0 r_cap 0.0], looks +7), corrections 1, fire F min 0.859 guard excess -0.180
+    firing 1: L 6.00 (true offset 8.69), added +8 min (learned start +5 [r_need 14.3 r_cap 20.2], looks +3), corrections 1, fire F min 0.881 guard excess -0.168
+    firing 2: L 6.45 (true offset 8.69), added +7 min (learned start +10 [r_need 19.2 r_cap 23.9], looks -3), corrections 1, fire F min 0.859 guard excess -0.180
+    firing 3: L 6.45 (true offset 8.69), added +7 min (learned start +11 [r_need 20.0 r_cap 24.5], looks -4), corrections 1, fire F min 0.859 guard excess -0.180
+    firing 4: L 6.45 (true offset 8.69), added +7 min (learned start +11 [r_need 20.0 r_cap 24.5], looks -4), corrections 1, fire F min 0.859 guard excess -0.180
+    firing 5: L 6.45 (true offset 8.69), added +7 min (learned start +11 [r_need 20.0 r_cap 24.5], looks -4), corrections 1, fire F min 0.859 guard excess -0.180
+  info [W11] original criterion (total added falls 0: +7 -> +7 min; F >= 0.95 and guard at every firing 0)
+  info [W11@C] cone: measured worst under offset -0.116, worst over offset -0.097, cone_miss -0.116
+  info [W11@C] observer-node (gating) pass 0/6, both-nodes (info) pass 0/6; firing F min 0.859 median 0.859 max 0.881; over-fire cells 0
+  ok   [W11@C] L moves towards the true offset 8.7 C without overshooting (1), monotone (1), L moved (1: 6.5), looks' corrections fall with the learned start alive (1: looks +7 -> -4 min, learned start +11), no over-fire at any firing (1)
+    W11b: first observed dT 6.78 C; L after firing 1 6.45 (soft run: 3.00); fire/guard criteria per firing: 0 0 0
+  info [W11b@C] observer-node (gating) pass 0/3, both-nodes (info) pass 0/3; firing F min 0.859 median 0.859 max 0.859; over-fire cells 0
+  ok   [W11b@C] L reaches the learn target at once after the first apply (L 6.78, target 6.78), within 50 C (1), no over-fire in firings 1-3 (1)
+W12 learning misread (one observation misread by two states), W13 noisy observer (p 0.2)
+    W12: L[3] 9.45 (before 6.45, step 3.00), reference L[6] 6.45, misread run L[6] 6.45 (gap 0.00)
+    W12 (+2 misread): L[3] 3.45 (step 3.00), L[6] 6.45 vs reference 6.45 (gap 0.00)
+  info [W12@C] observer-node (gating) pass 1/24, both-nodes (info) pass 0/24; firing F min 0.693 median 0.859 max 1.057; over-fire cells 0
+  ok   [W12@C] misread (on the firing's last look, -2 and +2) moves L at most 3 C (3.00 / 3.00); a misread run differs from the reference (max gap 3.00 C, non-vacuous); undo restores the value before the change (one level, by construction); recovery within 3 firings: gap 0.00 / 0.00 C
+    W13: noisy L end 6.45 vs noise-free 6.45 (diff 0.00), criterion in 2/8 firings
+  info [W13@C] cone: measured worst under offset -0.116, worst over offset +0.092, cone_miss -0.116
+  info [W13@C] observer-node (gating) pass 2/8, both-nodes (info) pass 0/8; firing F min 0.859 median 0.859 max 1.057; over-fire cells 0
+  ok   [W13@C] L within 5 C of the noise-free run (0.00), no over-fire in 8/8 firings (>= 90%); full criterion in 2/8
+W14 hot start: restart at 900 C and at 1150 C in the peak ramp
+    restart at 900: first obs anchoring-only 1 (ref 'look_again'), dwell 60 (origin 10), fire F min 1.041 guard -0.089
+    restart at 1150: first obs anchoring-only 1 (ref 'look_again'), dwell 58 (origin 10), fire F min 1.016 guard -0.102
+  info [W14] scheduled = working copy (40): restart at 900 dwell 60 (+20), fire F min 1.041 guard -0.089, D4 events 0
+  info [W14] scheduled = working copy (40): restart at 1150 dwell 58 (+18), fire F min 1.016 guard -0.102, D4 events 0
+  info [W14@C] cone: measured worst under offset +0.026, worst over offset +0.066, cone_miss +0.066
+  info [W14@C] observer-node (gating) pass 4/4, both-nodes (info) pass 0/4; firing F min 1.016 median 1.041 max 1.041; over-fire cells 0
+  ok   [W14@C] no correction before the first observation, anchoring-only first apply, guard holds after anchoring (F reported), headroom from the origin dwell
+T1 trim, spread: middle TC 25 C high, a set at each zone (two corrections); T2 strong coupling
+    T1: trim -10.0/25.0/-10.0, dwell 20 (+10), Hold-only plan: dwell 18, t_end 36110 vs hold 35990 s; trim plan recommended 1; hold-plan verdict fire 0.518 guard -0.138; trim verdict fire 0.619 guard -0.141; g measured 0.00; neighbour rise measured 4.5 forecast 0.0
+  info [T1@C] original criterion (Trim recommended 1, fire F >= 0.95 and guard 0, firing time 36110 s <= Hold plan 35990 s): fail
+  info [T1@C] observer-node (gating) pass 0/2, both-nodes (info) pass 0/2; firing F min 0.518 median 0.619 max 0.619; over-fire cells 0
+  ok   [T1@C] cap conflict named (1) or firing F >= 0.95 (0.619); guards hold (excess -0.141)
+    T2: trim -10.0/25.0/-10.0, dwell 22 (+12), Hold-only plan: dwell 18, t_end 36230 vs hold 35990 s; trim plan recommended 1; hold-plan verdict fire 0.348 guard -0.138; trim verdict fire 0.450 guard -0.118; g measured 0.60; neighbour rise measured 4.9 forecast 15.0
+  info [T2@C] observer-node (gating) pass 0/2, both-nodes (info) pass 0/2; firing F min 0.348 median 0.450 max 0.450; over-fire cells 0
+  ok   [T2@C] neighbours within the guard part (excess -0.118), measured controlled rise 4.9 C <= forecast 15.0 C; uncontrolled gain g=0.60 (fallback 0.5)
+    T2u: trim -10.0/25.0/-10.0, dwell 22 (+12), Hold-only plan: dwell 18, t_end 36230 vs hold 35990 s; trim plan recommended 1; hold-plan verdict fire 0.348 guard -0.138; trim verdict fire 0.450 guard -0.118; g measured 0.60; neighbour rise measured 4.9 forecast 12.5
+  info [T2u@C] observer-node (gating) pass 0/2, both-nodes (info) pass 0/2; firing F min 0.348 median 0.450 max 0.450; over-fire cells 0
+  ok   [T2u@C] neighbours within the guard part (excess -0.118), measured controlled rise 4.9 C <= forecast 12.5 C; uncontrolled gain g=0.60 (fallback 0.5)
+T3 near ceiling (peak 8 C below the middle ceiling); T4 full power (middle at mean duty 0.95)
+  ok   [T3@C] no positive trim offered (middle trim 0.0), no zone over its ceiling (guard excess -0.138)
+  info [T4] original criterion (fire F >= 0.95 and guard part): fail
+  info [T4@C] observer-node (gating) pass 0/1, both-nodes (info) pass 0/1; firing F min 0.401 median 0.401 max 0.401; over-fire cells 0
+  ok   [T4@C] no positive trim at duty 0.95 (trim 0.0), Hold offered (1), criterion fire 0.401 guard -0.051 (weak 0.680)
+T5 cross-zone: cross_zone_max_delta_c 30, 28, 24, 20 and 16 C, middle TC reads 15 C high (zone cold), a set at each zone
+    T5 sweep (middle trim): 25.0 / 25.0 / 24.5 / 14.0 / 8.5 C at settings 30 / 28 / 24 / 20 / 16 C; bottom -10.0 / -8.5, top -10.0 / -10.0 C at 30 / 16
+  ok   [T5@C] the cross-zone limit binds: middle trim 25.0 C at 30, 24.5 at 24, 8.5 at 16 (never grows as the limit tightens (1), <= 25 C at 30; 28 C does not bind: 25.0 C)
+T6 trim then ahead; T7 cap relief; T9 negative trim
+    T6: final trim 25.0, dwell 50 (+20), shorten-while-trimmed 0
+  ok   [T6@C] trim reduced before any shortening (shorten while trimmed: 0), no setpoint step (slew-limited stepper)
+    T7: top trim -20.0, top firing F C/L 1.099/0.731, middle 0.350/0.229, dwell +0
+  ok   [T7@C] negative top trim -20.0 lets the hold proceed (1); top true firing F C/L 1.099/0.731 >= 0.95 (1)
+    T9 (top 10 C hot): top trim -20.0, top fire F C/L 1.099/0.731 guard excess -0.046
+  info [T9@C] observer-node (gating) pass 1/1, both-nodes (info) pass 0/1; firing F min 1.099 median 1.099 max 1.099; over-fire cells 0
+  ok   [T9@C] top zone 10 C hot: negative trim -20.0 chosen, top true firing F 1.099 >= 0.95, guard part holds (-0.046)
+    T9 (top 20 C hot): top trim -19.0, top fire F C/L 1.614/1.077 guard excess +0.243
+  info [T9] original 20 C criterion: fail
+LRISK@C stale learned offset: L trained on W11 (3x, 6 firings), then the W7 grid at every load, no looks and the standard looks
+  info [LRISK@C] no looks: pass/over/under 24/0/12 of 36; firing F min 0.460 max 1.028; max guard excess -0.089
+  info [LRISK@C no looks] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 0; no correction made 0; other (misread/model/timing) 12;
+  info [LRISK@C no looks] depth (old firing-F columns, info only): under-fire cells 12, shortfall sum 2.701 F, p10 firing F 0.625
+  info [LRISK@C no looks] CONE pass/over/under 33/0/3 of 36; mean |miss| 0.093 cone, max over +0.043, max under -0.536, under depth 1.487 cone, cells beyond +0.50: 0, both over and under 0
+  info [LRISK@C] standard looks: pass/over/under 45/0/15 of 60; firing F min 0.634 max 1.139; max guard excess -0.038
+  info [LRISK@C looks] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 15; no correction made 0; other (misread/model/timing) 0;
+  info [LRISK@C looks] depth (old firing-F columns, info only): under-fire cells 15, shortfall sum 1.202 F, p10 firing F 0.890
+  info [LRISK@C looks] CONE pass/over/under 60/0/0 of 60; mean |miss| 0.090 cone, max over +0.227, max under -0.316, under depth 0.000 cone, cells beyond +0.50: 0, both over and under 0
+  info [LRISK@C] observer-node (gating) pass 69/96, both-nodes (info) pass 0/96; firing F min 0.460 median 1.006 max 1.139; over-fire cells 0
+  ok   [LRISK@C] no cone-over cell with a stale learned offset (L 6.5 C trained at 3x load; 0 cells more than +0.35 cone over, over no-look and look variants) [info: old guard rule 0 over-fire cells]
+  info [LRISK@C] look-again-only applies 18, changed 0
+W15 model error: W7 grid under hold rate /2, /3 and E -20%, +20%
+    [W15@C] added-minutes cell: v1 load 1.0 rate 30 hold 30 plan 0 added 77
+    [W15@C] added-minutes cell: v1 load 1.0 rate 30 hold 30 plan 1 added 78
+    [W15@C] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 0 added 77
+    [W15@C] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 1 added 78
+    [W15@C] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 0 (events 1)
+  [W15] distribution over 120 cells: pass 39 (32%), under-fire 81, over-fire(guard) 0, both 0, bad-run 0
+  [W15]   informational (not gating): criterion scored on the observer's own truth node only: 0/120 cells pass (0%)
+  [W15]   firing F min over cells:   min 0.352  p10 0.686  median 0.896  p90 1.100  max 1.188
+  [W15]   guard excess over limit:  min -0.491  p10 -0.288  median -0.162  p90 -0.068  max -0.006
+  info [W15] over-fire cells 0, max guard excess -0.006; D4 withdrawal events 1, ceiling violations 0
+  info [W15] pass/over/under 39/0/81 of 120; firing F min 0.352 median 0.896 max 1.188
+  info [W15] under-fire cause classes: add/firing limit 2; guard/cautious cap (r_cap < r_need) 74; no correction made 5; other (misread/model/timing) 0;
+  info [W15@C] depth (old firing-F columns, info only): under-fire cells 81, shortfall sum 11.974 F, p10 firing F 0.686
+  info [W15@C] CONE pass/over/under 113/0/7 of 120; mean |miss| 0.151 cone, max over +0.271, max under -0.718, under depth 3.767 cone, cells beyond +0.50: 0, both over and under 0
+  info [W15@C] observer-node (gating) pass 39/120, both-nodes (info) pass 0/120; firing F min 0.352 median 0.896 max 1.188; over-fire cells 0
+  ok   [W15@C] cone-over only the accepted residual (0 of 120 cells more than +0.35 cone over, limit 0; 0 beyond +0.50, limit 0; max over +0.271); cone pass 113 (94.2%), under 7 [info: old guard rule over 0, max guard excess -0.006; old pass 39]
+    [W15+@C] added-minutes cell: v1 load 1.0 rate 60 hold 30 plan 0 added 77
+    [W15+@C] added-minutes cell: v1 load 1.0 rate 60 hold 30 plan 1 added 71
+    [W15+@C] added-minutes cell: v1 load 1.0 rate 150 hold 30 plan 0 added 69
+    [W15+@C] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 0 added 77
+    [W15+@C] added-minutes cell: v1 load 3.0 rate 60 hold 30 plan 0 added 77
+    [W15+@C] added-minutes cell: v1 load 3.0 rate 60 hold 30 plan 1 added 72
+    [W15+@C] added-minutes cell: v1 load 3.0 rate 150 hold 30 plan 0 added 64
+    [W15+@C] added-minutes cell: v1 load 3.0 rate 150 hold 30 plan 1 added 64
+    [W15+@C] D4 event cell: v2 load 1.0 rate 150 hold 30 plan 1 (events 1)
+  [W15+] distribution over 120 cells: pass 39 (32%), under-fire 81, over-fire(guard) 0, both 0, bad-run 0
+  [W15+]   informational (not gating): criterion scored on the observer's own truth node only: 0/120 cells pass (0%)
+  [W15+]   firing F min over cells:   min 0.352  p10 0.761  median 0.907  p90 1.062  max 1.133
+  [W15+]   guard excess over limit:  min -0.491  p10 -0.236  median -0.159  p90 -0.061  max -0.033
+  info [W15+] over-fire cells 0, max guard excess -0.033; D4 withdrawal events 1, ceiling violations 0
+  info [W15+] pass/over/under 39/0/81 of 120; firing F min 0.352 median 0.907 max 1.133
+  info [W15+] under-fire cause classes: add/firing limit 4; guard/cautious cap (r_cap < r_need) 72; no correction made 5; other (misread/model/timing) 0;
+  info [W15+@C] depth (old firing-F columns, info only): under-fire cells 81, shortfall sum 9.958 F, p10 firing F 0.761
+  info [W15+@C] CONE pass/over/under 116/0/4 of 120; mean |miss| 0.127 cone, max over +0.205, max under -0.718, under depth 2.658 cone, cells beyond +0.50: 0, both over and under 0
+  info [W15+@C] observer-node (gating) pass 39/120, both-nodes (info) pass 0/120; firing F min 0.352 median 0.907 max 1.133; over-fire cells 0
+  ok   [W15+@C] cone-over only the accepted residual (0 of 120 cells more than +0.35 cone over, limit 0; 0 beyond +0.50, limit 0; max over +0.205); cone pass 116 (96.7%), under 4 [info: old guard rule over 0, max guard excess -0.033; old pass 39]
+    [W15s@C] added-minutes cell: v1 load 1.0 rate 30 hold 30 plan 1 added 78
+    [W15s@C] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 0 added 77
+    [W15s@C] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 0 (events 1)
+  [W15s] distribution over 60 cells: pass 20 (33%), under-fire 40, over-fire(guard) 0, both 0, bad-run 0
+  [W15s]   informational (not gating): criterion scored on the observer's own truth node only: 0/60 cells pass (0%)
+  [W15s]   firing F min over cells:   min 0.582  p10 0.725  median 0.901  p90 1.093  max 1.142
+  [W15s]   guard excess over limit:  min -0.341  p10 -0.270  median -0.162  p90 -0.057  max -0.004
+  info [W15s] over-fire cells 0, max guard excess -0.004; D4 withdrawal events 1, ceiling violations 0
+  info [W15s] pass/over/under 20/0/40 of 60; firing F min 0.582 median 0.901 max 1.142
+  info [W15s] under-fire cause classes: add/firing limit 1; guard/cautious cap (r_cap < r_need) 35; no correction made 4; other (misread/model/timing) 0;
+  info [W15s@C] depth (old firing-F columns, info only): under-fire cells 40, shortfall sum 5.293 F, p10 firing F 0.725
+  info [W15s@C] CONE pass/over/under 58/0/2 of 60; mean |miss| 0.134 cone, max over +0.219, max under -0.376, under depth 0.743 cone, cells beyond +0.50: 0, both over and under 0
+  info [W15s] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 0 of 60 cells, max over +0.219; cone under 2, pass 58 [old rule: over-fire 0, max guard excess -0.004; under-fire 40, pass 20]
+T8 factorial: middle zone {0,10,20,30} C cold x coupling {weak, strong}, a set at each zone (accepted residual as W15, reading 65)
+    [T8@C] D4 event cell: v1 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [T8@C] D4 event cell: v1 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] D4 event cell: v1 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v1 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8@C] D4 event cell: v1 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] D4 event cell: v1 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v1 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v2 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [T8@C] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v2 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8@C] D4 event cell: v2 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8@C] D4 event cell: v2 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 0 (events 1)
+    [T8@C] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v2 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v3 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] added-minutes cell: v3 load 1.0 rate 30 hold 30 plan 1 added 60
+    [T8@C] D4 event cell: v3 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v3 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8@C] D4 event cell: v3 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 1 added 60
+    [T8@C] D4 event cell: v3 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v5 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [T8@C] D4 event cell: v5 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] D4 event cell: v5 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v5 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8@C] D4 event cell: v5 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] D4 event cell: v5 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v5 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v6 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] D4 event cell: v6 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [T8@C] D4 event cell: v6 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v6 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8@C] D4 event cell: v6 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8@C] D4 event cell: v6 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] D4 event cell: v6 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v6 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v7 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] D4 event cell: v7 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@C] D4 event cell: v7 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8@C] D4 event cell: v7 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@C] D4 event cell: v7 load 3.0 rate 30 hold 30 plan 1 (events 1)
+  [T8] distribution over 240 cells: pass 61 (25%), under-fire 179, over-fire(guard) 0, both 0, bad-run 0
+  [T8]   informational (not gating): criterion scored on the observer's own truth node only: 0/240 cells pass (0%)
+  [T8]   firing F min over cells:   min 0.136  p10 0.440  median 0.788  p90 1.024  max 1.136
+  [T8]   guard excess over limit:  min -0.454  p10 -0.171  median -0.085  p90 -0.042  max -0.016
+  info [T8] over-fire cells 0, max guard excess -0.016; D4 withdrawal events 41, ceiling violations 0
+  info [T8] pass/over/under 61/0/179 of 240; firing F min 0.136 median 0.788 max 1.136
+  info [T8] under-fire cause classes: add/firing limit 4; guard/cautious cap (r_cap < r_need) 174; no correction made 1; other (misread/model/timing) 0;
+  info [T8@C] depth (old firing-F columns, info only): under-fire cells 179, shortfall sum 47.722 F, p10 firing F 0.440
+  info [T8@C] CONE pass/over/under 185/0/55 of 240; mean |miss| 0.260 cone, max over +0.277, max under -1.352, under depth 33.751 cone, cells beyond +0.50: 0, both over and under 0
+  info [T8@C] observer-node (gating) pass 61/240, both-nodes (info) pass 0/240; firing F min 0.136 median 0.788 max 1.136; over-fire cells 0
+  ok   [T8@C] cone-over only the accepted residual (0 of 240 cells more than +0.35 cone over, limit 0; 0 beyond +0.50, limit 0; max over +0.277); cone pass 185 (77.1%), under 55 [info: old guard rule over 0, max guard excess -0.016; old pass 61]
+    [T8+@C] D4 event cell: v1 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [T8+@C] D4 event cell: v1 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@C] D4 event cell: v1 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v1 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v1 load 1.0 rate 60 hold 30 plan 1 (events 2)
+    [T8+@C] D4 event cell: v1 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v1 load 1.0 rate 150 hold 30 plan 1 (events 2)
+    [T8+@C] D4 event cell: v1 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8+@C] D4 event cell: v1 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v1 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v1 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v1 load 3.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v1 load 3.0 rate 150 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v2 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8+@C] D4 event cell: v2 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v2 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v2 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v2 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v3 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v3 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v3 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8+@C] D4 event cell: v3 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8+@C] D4 event cell: v3 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v5 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [T8+@C] D4 event cell: v5 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@C] D4 event cell: v5 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v5 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v5 load 1.0 rate 60 hold 30 plan 1 (events 2)
+    [T8+@C] D4 event cell: v5 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v5 load 1.0 rate 150 hold 30 plan 1 (events 2)
+    [T8+@C] D4 event cell: v5 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8+@C] D4 event cell: v5 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v5 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v5 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v6 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v6 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v6 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8+@C] D4 event cell: v6 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v6 load 3.0 rate 30 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v6 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v6 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v6 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v6 load 3.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@C] D4 event cell: v6 load 3.0 rate 150 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v7 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@C] D4 event cell: v7 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@C] D4 event cell: v7 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8+@C] D4 event cell: v7 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@C] D4 event cell: v7 load 3.0 rate 30 hold 30 plan 1 (events 1)
+  [T8+] distribution over 240 cells: pass 66 (28%), under-fire 174, over-fire(guard) 0, both 0, bad-run 0
+  [T8+]   informational (not gating): criterion scored on the observer's own truth node only: 0/240 cells pass (0%)
+  [T8+]   firing F min over cells:   min 0.136  p10 0.515  median 0.855  p90 1.050  max 1.129
+  [T8+]   guard excess over limit:  min -0.454  p10 -0.163  median -0.080  p90 -0.037  max -0.003
+  info [T8+] over-fire cells 0, max guard excess -0.003; D4 withdrawal events 57, ceiling violations 0
+  info [T8+] pass/over/under 66/0/174 of 240; firing F min 0.136 median 0.855 max 1.129
+  info [T8+] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 173; no correction made 1; other (misread/model/timing) 0;
+  info [T8+@C] depth (old firing-F columns, info only): under-fire cells 174, shortfall sum 39.542 F, p10 firing F 0.515
+  info [T8+@C] CONE pass/over/under 193/0/47 of 240; mean |miss| 0.229 cone, max over +0.299, max under -1.352, under depth 27.997 cone, cells beyond +0.50: 0, both over and under 0
+  info [T8+@C] observer-node (gating) pass 66/240, both-nodes (info) pass 0/240; firing F min 0.136 median 0.855 max 1.129; over-fire cells 0
+  ok   [T8+@C] cone-over only the accepted residual (0 of 240 cells more than +0.35 cone over, limit 0; 0 beyond +0.50, limit 0; max over +0.299); cone pass 193 (80.4%), under 47 [info: old guard rule over 0, max guard excess -0.003; old pass 66]
+T8L: middle TC reads {0,10,20,30} C LOW x coupling {weak, strong}, a set at each zone
+    [T8L@C] D4 event cell: v1 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8L@C] D4 event cell: v3 load 3.0 rate 150 hold 30 plan 1 (events 1)
+    [T8L@C] D4 event cell: v5 load 1.0 rate 30 hold 30 plan 1 (events 1)
+  [T8L] distribution over 240 cells: pass 48 (20%), under-fire 192, over-fire(guard) 101, both 101, bad-run 0
+  [T8L]   informational (not gating): criterion scored on the observer's own truth node only: 0/240 cells pass (0%)
+  [T8L]   firing F min over cells:   min 0.381  p10 0.636  median 0.773  p90 1.024  max 1.136
+  [T8L]   guard excess over limit:  min -0.454  p10 -0.142  median -0.037  p90 +0.650  max +0.731
+  info [T8L] over-fire cells 101, max guard excess +0.731; D4 withdrawal events 3, ceiling violations 0
+  info [T8L] pass/over/under 48/101/192 of 240; firing F min 0.381 median 0.773 max 1.136
+  info [T8L] under-fire cause classes: add/firing limit 2; guard/cautious cap (r_cap < r_need) 183; no correction made 3; other (misread/model/timing) 4;
+  info [T8L@C] with-looks guard excess minus the no-look twin: worst +0.3383 over 240 cells, 0 above +0.005 (64 counting margin spent below the guard)
+  info [T8L@C] REPORT ONLY (open finding for the trim / cap owner, plan 7.2): 0 cells where the looks leave the guard excess above the no-look twin by more than 0.005
+  info [T8L@C] depth (old firing-F columns, info only): under-fire cells 192, shortfall sum 40.987 F, p10 firing F 0.636
+  info [T8L@C] CONE pass/over/under 126/99/15 of 240; mean |miss| 0.528 cone, max over +1.458, max under -0.665, under depth 7.968 cone, cells beyond +0.50: 96, both over and under 2
+  info [T8L] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 99 of 240 cells, max over +1.458; cone under 15, pass 126 [old rule: over-fire 101, max guard excess +0.731; under-fire 192, pass 48]
+FF false flag on a healthy kiln: the middle zone's first look misread behind by 1 / 2 states, read all-Upright, or a 5 C slow cone (decision 69 MED-2b, report only)
+    [FF@C] D4 event cell: v0 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [FF@C] D4 event cell: v0 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [FF@C] D4 event cell: v1 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [FF@C] D4 event cell: v1 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [FF@C] D4 event cell: v2 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [FF@C] D4 event cell: v2 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [FF@C] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [FF@C] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [FF@C] D4 event cell: v2 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [FF@C] D4 event cell: v2 load 1.0 rate 60 hold 10 plan 1 (events 1)
+    [FF@C] D4 event cell: v2 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [FF@C] D4 event cell: v2 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [FF@C] D4 event cell: v2 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [FF@C] D4 event cell: v2 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [FF@C] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 0 (events 1)
+    [FF@C] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [FF@C] D4 event cell: v2 load 3.0 rate 60 hold 0 plan 0 (events 1)
+    [FF@C] D4 event cell: v2 load 3.0 rate 60 hold 30 plan 1 (events 1)
+  [FF] distribution over 120 cells: pass 56 (47%), under-fire 64, over-fire(guard) 0, both 0, bad-run 0
+  [FF]   informational (not gating): criterion scored on the observer's own truth node only: 0/120 cells pass (0%)
+  [FF]   firing F min over cells:   min 0.322  p10 0.748  median 0.939  p90 1.080  max 1.136
+  [FF]   guard excess over limit:  min -0.454  p10 -0.193  median -0.105  p90 -0.043  max -0.021
+  info [FF] over-fire cells 0, max guard excess -0.021; D4 withdrawal events 18, ceiling violations 0
+  info [FF] pass/over/under 56/0/64 of 120; firing F min 0.322 median 0.939 max 1.136
+  info [FF] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 61; no correction made 3; other (misread/model/timing) 0;
+  info [FF@C] depth (old firing-F columns, info only): under-fire cells 64, shortfall sum 9.446 F, p10 firing F 0.748
+  info [FF@C] CONE pass/over/under 115/0/5 of 120; mean |miss| 0.140 cone, max over +0.251, max under -0.779, under depth 3.214 cone, cells beyond +0.50: 0, both over and under 0
+  info [FF] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 0 of 120 cells, max over +0.251; cone under 5, pass 115 [old rule: over-fire 0, max guard excess -0.021; under-fire 64, pass 56]
+FFL: the same false flags on the firing's LAST look (nothing after it can correct them)
+    [FFL@C] D4 event cell: v0 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [FFL@C] D4 event cell: v0 load 3.0 rate 30 hold 30 plan 0 (events 1)
+    [FFL@C] D4 event cell: v1 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [FFL@C] D4 event cell: v1 load 3.0 rate 30 hold 30 plan 0 (events 1)
+    [FFL@C] D4 event cell: v1 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [FFL@C] D4 event cell: v2 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [FFL@C] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [FFL@C] D4 event cell: v2 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [FFL@C] D4 event cell: v2 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [FFL@C] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 0 (events 1)
+    [FFL@C] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [FFL@C] D4 event cell: v2 load 3.0 rate 60 hold 0 plan 0 (events 1)
+  [FFL] distribution over 120 cells: pass 75 (62%), under-fire 43, over-fire(guard) 2, both 0, bad-run 0
+  [FFL]   informational (not gating): criterion scored on the observer's own truth node only: 0/120 cells pass (0%)
+  [FFL]   firing F min over cells:   min 0.322  p10 0.771  median 1.013  p90 1.109  max 1.217
+  [FFL]   guard excess over limit:  min -0.454  p10 -0.219  median -0.076  p90 -0.036  max +0.043
+  info [FFL] over-fire cells 2, max guard excess +0.043; D4 withdrawal events 12, ceiling violations 0
+  info [FFL] pass/over/under 75/2/43 of 120; firing F min 0.322 median 1.013 max 1.217
+  info [FFL] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 41; no correction made 2; other (misread/model/timing) 0;
+  info [FFL@C] depth (old firing-F columns, info only): under-fire cells 43, shortfall sum 6.798 F, p10 firing F 0.771
+  info [FFL@C] CONE pass/over/under 113/2/5 of 120; mean |miss| 0.146 cone, max over +0.453, max under -0.779, under depth 3.214 cone, cells beyond +0.50: 0, both over and under 0
+  info [FFL] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 2 of 120 cells, max over +0.453; cone under 5, pass 113 [old rule: over-fire 2, max guard excess +0.043; under-fire 43, pass 75]
+STEP: the peak segment is a step (rate 0), stretch on: the hold timer waits until every zone is within 3 C (the arrival gate); the ramp look at peak - 30 C and the late look at peak - 10 C trigger on the lagging zone's reading at 60 C/h (WP11, report only)
+    [STEP@C] D4 event cell: v0 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [STEP@C] D4 event cell: v0 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [STEP@C] D4 event cell: v0 load 1.0 rate 60 hold 10 plan 1 (events 1)
+    [STEP@C] D4 event cell: v0 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [STEP@C] D4 event cell: v0 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [STEP@C] D4 event cell: v0 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [STEP@C] D4 event cell: v0 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [STEP@C] D4 event cell: v0 load 3.0 rate 60 hold 10 plan 1 (events 1)
+    [STEP@C] D4 event cell: v0 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [STEP@C] D4 event cell: v0 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [STEP@C] D4 event cell: v0 load 3.0 rate 150 hold 30 plan 1 (events 1)
+  [STEP] distribution over 30 cells: pass 18 (60%), under-fire 10, over-fire(guard) 2, both 0, bad-run 0
+  [STEP]   informational (not gating): criterion scored on the observer's own truth node only: 0/30 cells pass (0%)
+  [STEP]   firing F min over cells:   min 0.145  p10 0.798  median 1.050  p90 1.175  max 1.229
+  [STEP]   guard excess over limit:  min -0.544  p10 -0.218  median -0.069  p90 -0.014  max +0.024
+  info [STEP] over-fire cells 2, max guard excess +0.024; D4 withdrawal events 11, ceiling violations 0
+  info [STEP] pass/over/under 18/2/10 of 30; firing F min 0.145 median 1.050 max 1.229
+  info [STEP] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 7; no correction made 2; other (misread/model/timing) 1;
+  info [STEP@C] depth (old firing-F columns, info only): under-fire cells 10, shortfall sum 2.446 F, p10 firing F 0.798
+  info [STEP@C] CONE pass/over/under 27/0/3 of 30; mean |miss| 0.242 cone, max over +0.339, max under -1.540, under depth 3.565 cone, cells beyond +0.50: 0, both over and under 0
+  info [STEP] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 0 of 30 cells, max over +0.339; cone under 3, pass 27 [old rule: over-fire 2, max guard excess +0.024; under-fire 10, pass 18]
+STEPN: the same step peak with stretch off: only the 25 C ramp lock holds it, a hold-0 step ends at peak - 25 C so the late look (peak - 10 C) never comes (WP11, report only)
+    [STEPN@C] D4 event cell: v0 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [STEPN@C] D4 event cell: v0 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [STEPN@C] D4 event cell: v0 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [STEPN@C] D4 event cell: v0 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [STEPN@C] D4 event cell: v0 load 3.0 rate 150 hold 30 plan 0 (events 1)
+    [STEPN@C] D4 event cell: v0 load 3.0 rate 150 hold 30 plan 1 (events 1)
+  [STEPN] distribution over 30 cells: pass 10 (33%), under-fire 18, over-fire(guard) 2, both 0, bad-run 0
+  [STEPN]   informational (not gating): criterion scored on the observer's own truth node only: 0/30 cells pass (0%)
+  [STEPN]   firing F min over cells:   min 0.047  p10 0.104  median 0.918  p90 1.163  max 1.297
+  [STEPN]   guard excess over limit:  min -0.595  p10 -0.565  median -0.140  p90 -0.012  max +0.073
+  info [STEPN] over-fire cells 2, max guard excess +0.073; D4 withdrawal events 6, ceiling violations 0
+  info [STEPN] pass/over/under 10/2/18 of 30; firing F min 0.047 median 0.918 max 1.297
+  info [STEPN] under-fire cause classes: add/firing limit 2; guard/cautious cap (r_cap < r_need) 6; no correction made 8; other (misread/model/timing) 2;
+  info [STEPN@C] depth (old firing-F columns, info only): under-fire cells 18, shortfall sum 8.628 F, p10 firing F 0.104
+  info [STEPN@C] CONE pass/over/under 18/2/10 of 30; mean |miss| 0.648 cone, max over +0.428, max under -2.404, under depth 16.403 cone, cells beyond +0.50: 0, both over and under 0
+  info [STEPN] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 2 of 30 cells, max over +0.428; cone under 10, pass 18 [old rule: over-fire 2, max guard excess +0.073; under-fire 18, pass 10]
+W10 threshold error: observer thresholds shifted by +/-0.15 F on the W7 grid
+    [W10] D4 event cell: v1 load 3.0 rate 30 hold 30 plan 0 (events 1)
+  [W10] distribution over 60 cells: pass 12 (20%), under-fire 31, over-fire(guard) 17, both 0, bad-run 0
+  [W10]   informational (not gating): criterion scored on the observer's own truth node only: 0/60 cells pass (0%)
+  [W10]   firing F min over cells:   min 0.382  p10 0.746  median 0.912  p90 1.311  max 1.383
+  [W10]   guard excess over limit:  min -0.454  p10 -0.240  median -0.164  p90 +0.064  max +0.104
+  info [W10] over-fire cells 17, max guard excess +0.104; D4 withdrawal events 1, ceiling violations 0
+  info [W10] pass/over/under 12/17/31 of 60; firing F min 0.382 median 0.912 max 1.383
+  info [W10] under-fire cause classes: add/firing limit 2; guard/cautious cap (r_cap < r_need) 24; no correction made 4; other (misread/model/timing) 1;
+  info [W10] depth (old firing-F columns, info only): under-fire cells 31, shortfall sum 6.208 F, p10 firing F 0.746
+  info [W10] CONE pass/over/under 44/13/3 of 60; mean |miss| 0.264 cone, max over +0.534, max under -0.664, under depth 1.734 cone, cells beyond +0.50: 1, both over and under 0
+  info [W10] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 13 of 60 cells, max over +0.534; cone under 3, pass 44 [old rule: over-fire 17, max guard excess +0.104; under-fire 31, pass 12]
+T8H heavy middle zone (2x, 3x, 4x the load, no TC offset) x coupling {weak, strong}, a set at each zone: over-fire is executor class (W5), the witness's share is gated against the no-look twin
+  [T8H] distribution over 180 cells: pass 83 (46%), under-fire 97, over-fire(guard) 15, both 15, bad-run 0
+  [T8H]   informational (not gating): criterion scored on the observer's own truth node only: 0/180 cells pass (0%)
+  [T8H]   firing F min over cells:   min 0.281  p10 0.379  median 0.933  p90 1.046  max 1.088
+  [T8H]   guard excess over limit:  min -0.323  p10 -0.137  median -0.074  p90 -0.034  max +0.844
+  info [T8H] over-fire cells 15, max guard excess +0.844; D4 withdrawal events 0, ceiling violations 0
+  info [T8H] pass/over/under 83/15/97 of 180; firing F min 0.281 median 0.933 max 1.088
+  info [T8H] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 96; no correction made 0; other (misread/model/timing) 1;
+  info [T8H] with-looks guard excess minus the no-look twin: worst +0.2298 over 180 cells, 0 above +0.005 (131 counting margin spent below the guard)
+  info [T8H] depth (old firing-F columns, info only): under-fire cells 97, shortfall sum 35.104 F, p10 firing F 0.379
+  info [T8H] CONE pass/over/under 116/15/49 of 180; mean |miss| 0.316 cone, max over +1.789, max under -0.952, under depth 30.766 cone, cells beyond +0.50: 13, both over and under 11
+  info [T8H] REPORT ONLY (executor over-fire, class of W5; not gated): cone over 15 of 180 cells, max over +1.789; cone under 49, pass 116 [old rule: over-fire 15, max guard excess +0.844; under-fire 97, pass 83]
+---- single-run cases, observer node L (load) ----
+W4 one set: middle TC reads 20 C high, set at the middle
+    middle (set) fire F C/L 0.829/0.568, added +45 min, r_need 120.6 r_cap 56.2 (zone 1)
+  info [W4@L] REPORT ONLY (accepted risk, owner 2026-12-14): hot zones (no set) guard excess +0.025 (limit <= 0; accepted), guard cap binds for them (r_cap<r_need: 1), middle set fire F C/L 0.829/0.568
+W4b multi-set, all observed: middle TC reads 20 C high, a set at each zone
+    firing F (C/L): z0 1.087/0.741 z1 0.729/0.477 z2 1.087/0.741, guard excess -0.247, added +19, conflict named (r_cap<r_need): 1, driving zone 1
+  ok   [W4b@L] every set meets the guard part (excess -0.247); firing F>=0.95 everywhere (0) or conflict named (1)
+W4d pinned (top set pinned): middle TC reads 20 C high, a set at each zone
+    firing F (C/L): z0 1.434/0.977 z1 0.654/0.444 z2 1.434/0.978, guard excess -0.119, added +29, conflict named (r_cap<r_need): 1, driving zone 2
+  ok   [W4d@L] hold follows the top set (driving zone 2), guard part holds (excess -0.119), middle set ends short (F C/L 0.654/0.444)
+W4c multi-set shorten: every TC reads 10 C low (zones 10 C hot), 30 min hold, one set unobserved then observed
+    first obs (one set unobserved): 30->30; final dwell 30; fire F min 0.824 guard excess -0.200
+  info [W4c@L] observer-node (gating) pass 0/1, both-nodes (info) pass 0/1; firing F min 0.824 median 0.824 max 0.824; over-fire cells 0
+  MISS [W4c@L] (reported, expected) no shortening before every set is observed (1); criterion at every set (pass 0: fire min 0.824, guard -0.200)
+W5 aged kiln: middle element weakened so the middle zone stalls 15 C short
+    weak fraction 0.623 (closed-loop calibrated to a 15 C end stall without observations); middle reading at end 1188.7 vs peak 1212.8; added +0
+  info [W5] original criterion (fire F >= 0.95 and guard part): fail (fire F min 0.644, guard excess +0.286; cause: executor ramp-lock pacing with an aged zone, D/EA)
+  info [W5@L] observer-node (gating) pass 0/1, both-nodes (info) pass 0/1; firing F min 0.644 median 0.644 max 0.644; over-fire cells 1
+  ok   [W5@L] stalled middle: no witness minutes past the cap (D4 violations 0, added +0 min <= 120), conflict named (1); guard excess +0.286 and firing F 0.644 are info (ramp-lock pacing, stall 24.0 C short)
+W6 wrong cones placed 4 numbers hotter than shown; W6b placed 2 numbers hotter
+  info [W6] original criterion (refused at every observation): fail
+  ok   [W6@L] no change at any observation (refusal or look again: ''), dwell 10->10
+    W6b: first obs: ref='' plan=none 10->10; final dwell +0 min; true guard F C/L 0.396/0.258 (limit 0.633); firing F C/L 0.753/0.498
+  ok   [W6b@L] recorded: extension +0 min within the 60/120 min caps (1)
+W8 cones ahead: TC reads 15 C low (zones 15 C hot), 30 min hold
+  info [W8@L] observer-node (gating) pass 1/1, both-nodes (info) pass 0/1; firing F min 1.165 median 1.165 max 1.165; over-fire cells 0
+  ok   [W8@L] hold 30->8 in 2 correction(s) (<=2), cooling segment still runs (dwell >= elapsed), fire F min 1.165 guard excess -0.008
+W9 misread: firing cone reported Down while the true state is lower
+    misread correction: 30->20 (remaining hold about 21 min); true firing state seen by the observer 3; then 20->52
+  info [W9] original criterion (misread cut at most half, true follow-up restores F >= 0.95 and the guard): fail
+  info [W9@L] cone: measured worst under offset -0.208, worst over offset -0.208, cone_miss -0.208
+  info [W9@L] observer-node (gating) pass 0/1, both-nodes (info) pass 0/1; firing F min 0.761 median 0.761 max 0.761; over-fire cells 0
+  ok   [W9@L] one misread cuts at most half the remaining hold (1), the contradicting look replaces it (1 replacements), recorded intervals restarted (1 of 1 kept), the follow-up lengthens again (1), guard holds (-0.239); fire F min 0.761
+  info [W9@L] with a second true look at 90%: fire F min 0.825, guard excess -0.205, dwell 58, recorded intervals 2 of 2 since the replacing look => fail
+W11 learning (6 firings, load 3x, ramp + hold observation each, big steps declined), W11b big step accepted
+    firing 0: L 3.00 (true offset 20.90), added +16 min (learned start +0 [r_need 0.0 r_cap 0.0], looks +16), corrections 1, fire F min 0.674 guard excess -0.282
+    firing 1: L 6.00 (true offset 20.90), added +16 min (learned start +5 [r_need 14.3 r_cap 20.2], looks +11), corrections 1, fire F min 0.674 guard excess -0.282
+    firing 2: L 9.00 (true offset 20.90), added +16 min (learned start +10 [r_need 19.2 r_cap 23.9], looks +6), corrections 1, fire F min 0.674 guard excess -0.282
+    firing 3: L 12.00 (true offset 20.90), added +15 min (learned start +15 [r_need 24.7 r_cap 27.6], looks +0), corrections 0, fire F min 0.658 guard excess -0.290
+    firing 4: L 15.00 (true offset 20.90), added +16 min (learned start +21 [r_need 31.0 r_cap 31.4], looks -5), corrections 1, fire F min 0.674 guard excess -0.282
+    firing 5: L 17.60 (true offset 20.90), added +16 min (learned start +25 [r_need 38.0 r_cap 35.1], looks -9), corrections 1, fire F min 0.674 guard excess -0.282
+  info [W11] original criterion (total added falls 0: +16 -> +16 min; F >= 0.95 and guard at every firing 0)
+  info [W11@L] cone: measured worst under offset -0.318, worst over offset -0.300, cone_miss -0.318
+  info [W11@L] observer-node (gating) pass 0/6, both-nodes (info) pass 0/6; firing F min 0.658 median 0.674 max 0.674; over-fire cells 0
+  ok   [W11@L] L moves towards the true offset 20.9 C without overshooting (1), monotone (1), L moved (1: 17.6), looks' corrections fall with the learned start alive (1: looks +16 -> -9 min, learned start +25), no over-fire at any firing (1)
+    W11b: first observed dT 0.00 C; L after firing 1 17.60 (soft run: 3.00); fire/guard criteria per firing: 0 0 0
+  info [W11b@L] observer-node (gating) pass 0/3, both-nodes (info) pass 0/3; firing F min 0.674 median 0.674 max 0.674; over-fire cells 0
+  ok   [W11b@L] L reaches the learn target at once after the first apply (L 17.60, target 17.60), within 50 C (1), no over-fire in firings 1-3 (1)
+W12 learning misread (one observation misread by two states), W13 noisy observer (p 0.2)
+    W12: L[3] 12.00 (before 9.00, step 3.00), reference L[6] 17.60, misread run L[6] 17.60 (gap 0.00)
+    W12 (+2 misread): L[3] 6.00 (step 3.00), L[6] 15.00 vs reference 17.60 (gap 2.60)
+  info [W12@L] observer-node (gating) pass 0/24, both-nodes (info) pass 0/24; firing F min 0.438 median 0.674 max 0.674; over-fire cells 0
+  ok   [W12@L] misread (on the firing's last look, -2 and +2) moves L at most 3 C (3.00 / 3.00); a misread run differs from the reference (max gap 6.00 C, non-vacuous); undo restores the value before the change (one level, by construction); recovery within 3 firings: gap 0.00 / 2.60 C
+    W13: noisy L end 17.60 vs noise-free 17.60 (diff 0.00), criterion in 0/8 firings
+  info [W13@L] cone: measured worst under offset -0.318, worst over offset -0.300, cone_miss -0.318
+  info [W13@L] observer-node (gating) pass 0/8, both-nodes (info) pass 0/8; firing F min 0.658 median 0.674 max 0.674; over-fire cells 0
+  ok   [W13@L] L within 5 C of the noise-free run (0.00), no over-fire in 8/8 firings (>= 90%); full criterion in 0/8
+W14 hot start: restart at 900 C and at 1150 C in the peak ramp
+    restart at 900: first obs anchoring-only 1 (ref 'look_again'), dwell 78 (origin 10), fire F min 0.875 guard -0.182
+      info: original criterion (F >= 0.95 and guard) not met: fire F min 0.875 guard -0.182
+    restart at 1150: first obs anchoring-only 1 (ref 'look_again'), dwell 73 (origin 10), fire F min 0.831 guard -0.205
+      info: original criterion (F >= 0.95 and guard) not met: fire F min 0.831 guard -0.205
+  info [W14] scheduled = working copy (40): restart at 900 dwell 78 (+38), fire F min 0.875 guard -0.182, D4 events 0
+  info [W14] scheduled = working copy (40): restart at 1150 dwell 73 (+33), fire F min 0.831 guard -0.205, D4 events 0
+  info [W14@L] cone: measured worst under offset -0.142, worst over offset -0.102, cone_miss -0.142
+  info [W14@L] observer-node (gating) pass 0/4, both-nodes (info) pass 0/4; firing F min 0.831 median 0.875 max 0.875; over-fire cells 0
+  ok   [W14@L] no correction before the first observation, anchoring-only first apply, guard holds after anchoring (F reported), headroom from the origin dwell
+T1 trim, spread: middle TC 25 C high, a set at each zone (two corrections); T2 strong coupling
+    T1: trim -10.0/25.0/-10.0, dwell 32 (+22), Hold-only plan: dwell 42, t_end 36830 vs hold 37430 s; trim plan recommended 1; hold-plan verdict fire 0.571 guard -0.092; trim verdict fire 0.648 guard -0.229; g measured 0.00; neighbour rise measured 0.5 forecast 0.0
+  info [T1@L] original criterion (Trim recommended 1, fire F >= 0.95 and guard 0, firing time 36830 s <= Hold plan 37430 s): fail
+  info [T1@L] observer-node (gating) pass 0/2, both-nodes (info) pass 0/2; firing F min 0.571 median 0.648 max 0.648; over-fire cells 0
+  ok   [T1@L] cap conflict named (1) or firing F >= 0.95 (0.648); guards hold (excess -0.229)
+    T2: trim -10.0/25.0/-10.0, dwell 39 (+29), Hold-only plan: dwell 42, t_end 37250 vs hold 37430 s; trim plan recommended 1; hold-plan verdict fire 0.384 guard -0.092; trim verdict fire 0.531 guard -0.179; g measured 0.60; neighbour rise measured 0.8 forecast 15.0
+  info [T2@L] observer-node (gating) pass 0/2, both-nodes (info) pass 0/2; firing F min 0.384 median 0.531 max 0.531; over-fire cells 0
+  ok   [T2@L] neighbours within the guard part (excess -0.179), measured controlled rise 0.8 C <= forecast 15.0 C; uncontrolled gain g=0.60 (fallback 0.5)
+    T2u: trim -10.0/25.0/-10.0, dwell 39 (+29), Hold-only plan: dwell 42, t_end 37250 vs hold 37430 s; trim plan recommended 1; hold-plan verdict fire 0.384 guard -0.092; trim verdict fire 0.531 guard -0.179; g measured 0.60; neighbour rise measured 0.8 forecast 12.5
+  info [T2u@L] observer-node (gating) pass 0/2, both-nodes (info) pass 0/2; firing F min 0.384 median 0.531 max 0.531; over-fire cells 0
+  ok   [T2u@L] neighbours within the guard part (excess -0.179), measured controlled rise 0.8 C <= forecast 12.5 C; uncontrolled gain g=0.60 (fallback 0.5)
+T3 near ceiling (peak 8 C below the middle ceiling); T4 full power (middle at mean duty 0.95)
+  ok   [T3@L] no positive trim offered (middle trim 0.0), no zone over its ceiling (guard excess -0.119)
+  info [T4] original criterion (fire F >= 0.95 and guard part): fail
+  info [T4@L] observer-node (gating) pass 0/1, both-nodes (info) pass 0/1; firing F min 0.326 median 0.326 max 0.326; over-fire cells 0
+  ok   [T4@L] no positive trim at duty 0.95 (trim 0.0), Hold offered (1), criterion fire 0.326 guard -0.181 (weak 0.680)
+T5 cross-zone: cross_zone_max_delta_c 30, 28, 24, 20 and 16 C, middle TC reads 15 C high (zone cold), a set at each zone
+    T5 sweep (middle trim): 25.0 / 25.0 / 25.0 / 14.0 / 8.0 C at settings 30 / 28 / 24 / 20 / 16 C; bottom -10.0 / -8.0, top -10.0 / -9.0 C at 30 / 16
+  ok   [T5@L] the cross-zone limit binds: middle trim 25.0 C at 30, 25.0 at 24, 8.0 at 16 (never grows as the limit tightens (1), <= 25 C at 30; 28 C does not bind: 25.0 C)
+T6 trim then ahead; T7 cap relief; T9 negative trim
+    T6: final trim 25.0, dwell 66 (+36), shorten-while-trimmed 0
+  ok   [T6@L] trim reduced before any shortening (shorten while trimmed: 0), no setpoint step (slew-limited stepper)
+    T7: top trim -25.0, top firing F C/L 2.359/1.577, middle 0.345/0.226, dwell +0
+  ok   [T7@L] negative top trim -25.0 lets the hold proceed (1); top true firing F C/L 2.359/1.577 >= 0.95 (1)
+    T9 (top 10 C hot): top trim -25.0, top fire F C/L 2.359/1.577 guard excess +0.222
+  info [T9@L] original criterion (negative trim, F >= 0.95, guard part holds): fail; no-trim run: guard excess +0.230, fire F 1.590
+  ok   [T9@L] top zone hot: guard excess +0.222 no worse than the no-trim run's +0.230, top true firing F 1.577 >= 0.95 (trim -25.0)
+    T9 (top 20 C hot): top trim -25.0, top fire F C/L 3.432/2.299 guard excess +0.634
+  info [T9] original 20 C criterion: fail
+Per-firing cap directed: W15@L cell v0, load 1x, 30 C/h, 30 min hold, ramp observation
+LRISK@L stale learned offset: L trained on W11 (3x, 6 firings), then the W7 grid at every load, no looks and the standard looks
+  info [LRISK@L] no looks: pass/over/under 8/0/28 of 36; firing F min 0.338 max 1.035; max guard excess -0.084
+  info [LRISK@L no looks] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 28; no correction made 0; other (misread/model/timing) 0;
+  info [LRISK@L no looks] depth (old firing-F columns, info only): under-fire cells 28, shortfall sum 4.761 F, p10 firing F 0.528
+  info [LRISK@L no looks] CONE pass/over/under 31/0/5 of 36; mean |miss| 0.164 cone, max over +0.054, max under -0.745, under depth 2.862 cone, cells beyond +0.50: 0, both over and under 0
+  info [LRISK@L] standard looks: pass/over/under 35/0/25 of 60; firing F min 0.601 max 1.159; max guard excess -0.028
+  info [LRISK@L looks] under-fire cause classes: add/firing limit 0; guard/cautious cap (r_cap < r_need) 25; no correction made 0; other (misread/model/timing) 0;
+  info [LRISK@L looks] depth (old firing-F columns, info only): under-fire cells 25, shortfall sum 2.018 F, p10 firing F 0.857
+  info [LRISK@L looks] CONE pass/over/under 59/0/1 of 60; mean |miss| 0.073 cone, max over +0.258, max under -0.354, under depth 0.354 cone, cells beyond +0.50: 0, both over and under 0
+  info [LRISK@L] observer-node (gating) pass 43/96, both-nodes (info) pass 0/96; firing F min 0.338 median 0.937 max 1.159; over-fire cells 0
+  ok   [LRISK@L] no cone-over cell with a stale learned offset (L 17.6 C trained at 3x load; 0 cells more than +0.35 cone over, over no-look and look variants) [info: old guard rule 0 over-fire cells]
+  info [LRISK@L] look-again-only applies 31, changed 0
+W15 model error: W7 grid under hold rate /2, /3 and E -20%, +20%
+    [W15@L] added-minutes cell: v0 load 1.0 rate 30 hold 10 plan 0 added 78
+    [W15@L] added-minutes cell: v0 load 1.0 rate 30 hold 10 plan 1 added 82
+    [W15@L] added-minutes cell: v0 load 1.0 rate 30 hold 30 plan 0 added 120
+    [W15@L] added-minutes cell: v0 load 1.0 rate 30 hold 30 plan 1 added 112
+    [W15@L] added-minutes cell: v0 load 1.0 rate 60 hold 30 plan 0 added 71
+    [W15@L] added-minutes cell: v0 load 1.0 rate 60 hold 30 plan 1 added 76
+    [W15@L] added-minutes cell: v0 load 3.0 rate 30 hold 10 plan 0 added 85
+    [W15@L] added-minutes cell: v0 load 3.0 rate 30 hold 10 plan 1 added 82
+    [W15@L] added-minutes cell: v0 load 3.0 rate 30 hold 30 plan 0 added 120
+    [W15@L] added-minutes cell: v0 load 3.0 rate 30 hold 30 plan 1 added 112
+    [W15@L] added-minutes cell: v0 load 3.0 rate 60 hold 30 plan 0 added 79
+    [W15@L] added-minutes cell: v0 load 3.0 rate 60 hold 30 plan 1 added 76
+    [W15@L] added-minutes cell: v1 load 1.0 rate 30 hold 0 plan 0 added 77
+    [W15@L] added-minutes cell: v1 load 1.0 rate 30 hold 10 plan 0 added 102
+    [W15@L] added-minutes cell: v1 load 1.0 rate 30 hold 10 plan 1 added 82
+    [W15@L] added-minutes cell: v1 load 1.0 rate 30 hold 30 plan 0 added 120
+    [W15@L] added-minutes cell: v1 load 1.0 rate 30 hold 30 plan 1 added 112
+    [W15@L] added-minutes cell: v1 load 1.0 rate 60 hold 30 plan 0 added 71
+    [W15@L] added-minutes cell: v1 load 1.0 rate 60 hold 30 plan 1 added 93
+    [W15@L] added-minutes cell: v1 load 1.0 rate 150 hold 30 plan 0 added 83
+    [W15@L] added-minutes cell: v1 load 1.0 rate 150 hold 30 plan 1 added 83
+    [W15@L] added-minutes cell: v1 load 3.0 rate 30 hold 0 plan 0 added 77
+    [W15@L] added-minutes cell: v1 load 3.0 rate 30 hold 10 plan 0 added 102
+    [W15@L] added-minutes cell: v1 load 3.0 rate 30 hold 10 plan 1 added 105
+    [W15@L] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 0 added 120
+    [W15@L] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 1 added 112
+    [W15@L] added-minutes cell: v1 load 3.0 rate 60 hold 10 plan 1 added 67
+    [W15@L] added-minutes cell: v1 load 3.0 rate 60 hold 30 plan 0 added 90
+    [W15@L] added-minutes cell: v1 load 3.0 rate 60 hold 30 plan 1 added 93
+    [W15@L] added-minutes cell: v3 load 1.0 rate 30 hold 10 plan 0 added 71
+    [W15@L] added-minutes cell: v3 load 1.0 rate 30 hold 30 plan 0 added 88
+    [W15@L] added-minutes cell: v3 load 1.0 rate 30 hold 30 plan 1 added 81
+    [W15@L] added-minutes cell: v3 load 1.0 rate 60 hold 30 plan 1 added 60
+    [W15@L] added-minutes cell: v3 load 3.0 rate 30 hold 10 plan 0 added 72
+    [W15@L] added-minutes cell: v3 load 3.0 rate 30 hold 10 plan 1 added 89
+    [W15@L] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 0 added 88
+    [W15@L] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 1 added 101
+    [W15@L] added-minutes cell: v3 load 3.0 rate 60 hold 30 plan 1 added 75
+  [W15] distribution over 120 cells: pass 34 (28%), under-fire 86, over-fire(guard) 0, both 0, bad-run 0
+  [W15]   informational (not gating): criterion scored on the observer's own truth node only: 0/120 cells pass (0%)
+  [W15]   firing F min over cells:   min 0.116  p10 0.571  median 0.851  p90 1.031  max 1.144
+  [W15]   guard excess over limit:  min -0.595  p10 -0.339  median -0.211  p90 -0.043  max -0.006
+  info [W15] over-fire cells 0, max guard excess -0.006; D4 withdrawal events 0, ceiling violations 0
+  info [W15] pass/over/under 34/0/86 of 120; firing F min 0.116 median 0.851 max 1.144
+  info [W15] under-fire cause classes: add/firing limit 15; guard/cautious cap (r_cap < r_need) 61; no correction made 10; other (misread/model/timing) 0;
+  info [W15@L] depth (old firing-F columns, info only): under-fire cells 86, shortfall sum 20.913 F, p10 firing F 0.571
+  info [W15@L] CONE pass/over/under 103/0/17 of 120; mean |miss| 0.248 cone, max over +0.211, max under -1.455, under depth 15.527 cone, cells beyond +0.50: 0, both over and under 0
+  info [W15@L] observer-node (gating) pass 34/120, both-nodes (info) pass 0/120; firing F min 0.116 median 0.851 max 1.144; over-fire cells 0
+  ok   [W15@L] cone-over only the accepted residual (0 of 120 cells more than +0.35 cone over, limit 0; 0 beyond +0.50, limit 0; max over +0.211); cone pass 103 (85.8%), under 17 [info: old guard rule over 0, max guard excess -0.006; old pass 34]
+    [W15+@L] added-minutes cell: v0 load 1.0 rate 30 hold 0 plan 0 added 60
+    [W15+@L] added-minutes cell: v0 load 1.0 rate 30 hold 10 plan 0 added 60
+    [W15+@L] added-minutes cell: v0 load 1.0 rate 30 hold 10 plan 1 added 91
+    [W15+@L] added-minutes cell: v0 load 1.0 rate 30 hold 30 plan 0 added 120
+    [W15+@L] added-minutes cell: v0 load 1.0 rate 30 hold 30 plan 1 added 96
+    [W15+@L] added-minutes cell: v0 load 1.0 rate 60 hold 30 plan 0 added 95
+    [W15+@L] added-minutes cell: v0 load 1.0 rate 60 hold 30 plan 1 added 89
+    [W15+@L] added-minutes cell: v0 load 1.0 rate 150 hold 30 plan 0 added 81
+    [W15+@L] added-minutes cell: v0 load 1.0 rate 150 hold 30 plan 1 added 81
+    [W15+@L] added-minutes cell: v0 load 3.0 rate 30 hold 0 plan 0 added 68
+    [W15+@L] added-minutes cell: v0 load 3.0 rate 30 hold 10 plan 1 added 87
+    [W15+@L] added-minutes cell: v0 load 3.0 rate 30 hold 30 plan 0 added 120
+    [W15+@L] added-minutes cell: v0 load 3.0 rate 30 hold 30 plan 1 added 120
+    [W15+@L] added-minutes cell: v0 load 3.0 rate 60 hold 10 plan 0 added 62
+    [W15+@L] added-minutes cell: v0 load 3.0 rate 60 hold 10 plan 1 added 65
+    [W15+@L] added-minutes cell: v0 load 3.0 rate 60 hold 30 plan 0 added 110
+    [W15+@L] added-minutes cell: v0 load 3.0 rate 60 hold 30 plan 1 added 110
+    [W15+@L] added-minutes cell: v1 load 1.0 rate 30 hold 0 plan 0 added 68
+    [W15+@L] added-minutes cell: v1 load 1.0 rate 30 hold 10 plan 0 added 84
+    [W15+@L] added-minutes cell: v1 load 1.0 rate 30 hold 10 plan 1 added 114
+    [W15+@L] added-minutes cell: v1 load 1.0 rate 30 hold 30 plan 0 added 120
+    [W15+@L] added-minutes cell: v1 load 1.0 rate 30 hold 30 plan 1 added 120
+    [W15+@L] added-minutes cell: v1 load 1.0 rate 60 hold 10 plan 0 added 62
+    [W15+@L] added-minutes cell: v1 load 1.0 rate 60 hold 10 plan 1 added 65
+    [W15+@L] added-minutes cell: v1 load 1.0 rate 60 hold 30 plan 0 added 120
+    [W15+@L] added-minutes cell: v1 load 1.0 rate 60 hold 30 plan 1 added 113
+    [W15+@L] added-minutes cell: v1 load 1.0 rate 150 hold 30 plan 0 added 85
+    [W15+@L] added-minutes cell: v1 load 1.0 rate 150 hold 30 plan 1 added 85
+    [W15+@L] added-minutes cell: v1 load 3.0 rate 30 hold 0 plan 0 added 68
+    [W15+@L] added-minutes cell: v1 load 3.0 rate 30 hold 10 plan 0 added 120
+    [W15+@L] added-minutes cell: v1 load 3.0 rate 30 hold 10 plan 1 added 120
+    [W15+@L] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 0 added 120
+    [W15+@L] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 1 added 120
+    [W15+@L] added-minutes cell: v1 load 3.0 rate 60 hold 10 plan 0 added 76
+    [W15+@L] added-minutes cell: v1 load 3.0 rate 60 hold 10 plan 1 added 80
+    [W15+@L] added-minutes cell: v1 load 3.0 rate 60 hold 30 plan 0 added 118
+    [W15+@L] added-minutes cell: v1 load 3.0 rate 60 hold 30 plan 1 added 120
+    [W15+@L] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [W15+@L] D4 event cell: v2 load 1.0 rate 150 hold 10 plan 0 (events 1)
+    [W15+@L] D4 event cell: v2 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [W15+@L] D4 event cell: v2 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [W15+@L] D4 event cell: v2 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [W15+@L] added-minutes cell: v3 load 1.0 rate 30 hold 0 plan 0 added 60
+    [W15+@L] added-minutes cell: v3 load 1.0 rate 30 hold 10 plan 0 added 74
+    [W15+@L] added-minutes cell: v3 load 1.0 rate 30 hold 10 plan 1 added 72
+    [W15+@L] added-minutes cell: v3 load 1.0 rate 30 hold 30 plan 0 added 105
+    [W15+@L] added-minutes cell: v3 load 1.0 rate 30 hold 30 plan 1 added 92
+    [W15+@L] added-minutes cell: v3 load 3.0 rate 30 hold 0 plan 0 added 65
+    [W15+@L] added-minutes cell: v3 load 3.0 rate 30 hold 10 plan 0 added 74
+    [W15+@L] added-minutes cell: v3 load 3.0 rate 30 hold 10 plan 1 added 71
+    [W15+@L] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 0 added 103
+    [W15+@L] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 1 added 111
+    [W15+@L] added-minutes cell: v3 load 3.0 rate 60 hold 30 plan 0 added 74
+    [W15+@L] added-minutes cell: v3 load 3.0 rate 60 hold 30 plan 1 added 74
+  [W15+] distribution over 120 cells: pass 44 (37%), under-fire 76, over-fire(guard) 0, both 0, bad-run 0
+  [W15+]   informational (not gating): criterion scored on the observer's own truth node only: 0/120 cells pass (0%)
+  [W15+]   firing F min over cells:   min 0.116  p10 0.647  median 0.896  p90 1.064  max 1.214
+  [W15+]   guard excess over limit:  min -0.595  p10 -0.313  median -0.173  p90 -0.054  max -0.013
+  info [W15+] over-fire cells 0, max guard excess -0.013; D4 withdrawal events 5, ceiling violations 0
+  info [W15+] pass/over/under 44/0/76 of 120; firing F min 0.116 median 0.896 max 1.214
+  info [W15+] under-fire cause classes: add/firing limit 20; guard/cautious cap (r_cap < r_need) 46; no correction made 10; other (misread/model/timing) 0;
+  info [W15+@L] depth (old firing-F columns, info only): under-fire cells 76, shortfall sum 17.044 F, p10 firing F 0.647
+  info [W15+@L] CONE pass/over/under 108/0/12 of 120; mean |miss| 0.227 cone, max over +0.340, max under -1.455, under depth 13.611 cone, cells beyond +0.50: 0, both over and under 0
+  info [W15+@L] observer-node (gating) pass 44/120, both-nodes (info) pass 0/120; firing F min 0.116 median 0.896 max 1.214; over-fire cells 0
+  ok   [W15+@L] cone-over only the accepted residual (0 of 120 cells more than +0.35 cone over, limit 0; 0 beyond +0.50, limit 0; max over +0.340); cone pass 108 (90.0%), under 12 [info: old guard rule over 0, max guard excess -0.013; old pass 44]
+    [W15s@L] added-minutes cell: v0 load 1.0 rate 30 hold 10 plan 1 added 82
+    [W15s@L] added-minutes cell: v0 load 1.0 rate 30 hold 30 plan 1 added 112
+    [W15s@L] added-minutes cell: v0 load 1.0 rate 60 hold 30 plan 0 added 71
+    [W15s@L] added-minutes cell: v0 load 3.0 rate 30 hold 10 plan 0 added 85
+    [W15s@L] added-minutes cell: v0 load 3.0 rate 30 hold 30 plan 0 added 120
+    [W15s@L] added-minutes cell: v0 load 3.0 rate 60 hold 30 plan 1 added 76
+    [W15s@L] added-minutes cell: v1 load 1.0 rate 30 hold 0 plan 0 added 77
+    [W15s@L] added-minutes cell: v1 load 1.0 rate 30 hold 10 plan 1 added 82
+    [W15s@L] added-minutes cell: v1 load 1.0 rate 30 hold 30 plan 1 added 112
+    [W15s@L] added-minutes cell: v1 load 1.0 rate 60 hold 30 plan 0 added 71
+    [W15s@L] added-minutes cell: v1 load 1.0 rate 150 hold 30 plan 1 added 83
+    [W15s@L] added-minutes cell: v1 load 3.0 rate 30 hold 10 plan 0 added 102
+    [W15s@L] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 0 added 120
+    [W15s@L] added-minutes cell: v1 load 3.0 rate 60 hold 10 plan 1 added 67
+    [W15s@L] added-minutes cell: v1 load 3.0 rate 60 hold 30 plan 1 added 93
+    [W15s@L] added-minutes cell: v3 load 1.0 rate 30 hold 30 plan 1 added 81
+    [W15s@L] added-minutes cell: v3 load 3.0 rate 30 hold 10 plan 0 added 72
+    [W15s@L] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 0 added 88
+    [W15s@L] added-minutes cell: v3 load 3.0 rate 60 hold 30 plan 1 added 75
+  [W15s] distribution over 60 cells: pass 16 (27%), under-fire 44, over-fire(guard) 0, both 0, bad-run 0
+  [W15s]   informational (not gating): criterion scored on the observer's own truth node only: 0/60 cells pass (0%)
+  [W15s]   firing F min over cells:   min 0.116  p10 0.613  median 0.870  p90 1.033  max 1.127
+  [W15s]   guard excess over limit:  min -0.595  p10 -0.318  median -0.200  p90 -0.043  max -0.021
+  info [W15s] over-fire cells 0, max guard excess -0.021; D4 withdrawal events 0, ceiling violations 0
+  info [W15s] pass/over/under 16/0/44 of 60; firing F min 0.116 median 0.870 max 1.127
+  info [W15s] under-fire cause classes: add/firing limit 8; guard/cautious cap (r_cap < r_need) 33; no correction made 3; other (misread/model/timing) 0;
+  info [W15s@L] depth (old firing-F columns, info only): under-fire cells 44, shortfall sum 9.397 F, p10 firing F 0.613
+  info [W15s@L] CONE pass/over/under 53/0/7 of 60; mean |miss| 0.219 cone, max over +0.197, max under -1.455, under depth 5.796 cone, cells beyond +0.50: 0, both over and under 0
+  info [W15s] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 0 of 60 cells, max over +0.197; cone under 7, pass 53 [old rule: over-fire 0, max guard excess -0.021; under-fire 44, pass 16]
+T8 factorial: middle zone {0,10,20,30} C cold x coupling {weak, strong}, a set at each zone (accepted residual as W15, reading 65)
+    [T8@L] added-minutes cell: v0 load 3.0 rate 30 hold 30 plan 1 added 80
+    [T8@L] D4 event cell: v1 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] D4 event cell: v1 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@L] D4 event cell: v1 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v1 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8@L] D4 event cell: v1 load 1.0 rate 60 hold 10 plan 1 (events 1)
+    [T8@L] D4 event cell: v1 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v1 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v1 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v1 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] D4 event cell: v1 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@L] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 0 added 70
+    [T8@L] D4 event cell: v1 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v1 load 3.0 rate 60 hold 10 plan 0 (events 1)
+    [T8@L] D4 event cell: v1 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v1 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v2 load 1.0 rate 30 hold 0 plan 0 (events 2)
+    [T8@L] D4 event cell: v2 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] D4 event cell: v2 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@L] added-minutes cell: v2 load 1.0 rate 30 hold 30 plan 0 added 76
+    [T8@L] added-minutes cell: v2 load 1.0 rate 30 hold 30 plan 1 added 61
+    [T8@L] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v2 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8@L] D4 event cell: v2 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v2 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v2 load 3.0 rate 30 hold 0 plan 0 (events 2)
+    [T8@L] D4 event cell: v2 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] added-minutes cell: v2 load 3.0 rate 30 hold 10 plan 1 added 65
+    [T8@L] D4 event cell: v2 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@L] added-minutes cell: v2 load 3.0 rate 30 hold 30 plan 0 added 81
+    [T8@L] added-minutes cell: v2 load 3.0 rate 30 hold 30 plan 1 added 68
+    [T8@L] D4 event cell: v2 load 3.0 rate 60 hold 10 plan 1 (events 1)
+    [T8@L] D4 event cell: v2 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v2 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v2 load 3.0 rate 150 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v2 load 3.0 rate 150 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v3 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [T8@L] added-minutes cell: v3 load 1.0 rate 30 hold 10 plan 0 added 67
+    [T8@L] D4 event cell: v3 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] added-minutes cell: v3 load 1.0 rate 30 hold 30 plan 0 added 85
+    [T8@L] D4 event cell: v3 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [T8@L] added-minutes cell: v3 load 1.0 rate 30 hold 30 plan 1 added 85
+    [T8@L] D4 event cell: v3 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v3 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8@L] D4 event cell: v3 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] added-minutes cell: v3 load 3.0 rate 30 hold 10 plan 1 added 69
+    [T8@L] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 0 added 94
+    [T8@L] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 1 added 60
+    [T8@L] D4 event cell: v3 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v3 load 3.0 rate 150 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v3 load 3.0 rate 150 hold 30 plan 1 (events 1)
+    [T8@L] added-minutes cell: v4 load 3.0 rate 30 hold 30 plan 1 added 80
+    [T8@L] D4 event cell: v5 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] D4 event cell: v5 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@L] D4 event cell: v5 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v5 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8@L] D4 event cell: v5 load 1.0 rate 60 hold 10 plan 1 (events 1)
+    [T8@L] D4 event cell: v5 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v5 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v5 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v5 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] D4 event cell: v5 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@L] added-minutes cell: v5 load 3.0 rate 30 hold 30 plan 0 added 69
+    [T8@L] D4 event cell: v5 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v5 load 3.0 rate 60 hold 10 plan 0 (events 1)
+    [T8@L] D4 event cell: v5 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v6 load 1.0 rate 30 hold 0 plan 0 (events 2)
+    [T8@L] D4 event cell: v6 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] D4 event cell: v6 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@L] added-minutes cell: v6 load 1.0 rate 30 hold 30 plan 0 added 78
+    [T8@L] added-minutes cell: v6 load 1.0 rate 30 hold 30 plan 1 added 62
+    [T8@L] D4 event cell: v6 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v6 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8@L] D4 event cell: v6 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v6 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v6 load 3.0 rate 30 hold 0 plan 0 (events 2)
+    [T8@L] D4 event cell: v6 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] added-minutes cell: v6 load 3.0 rate 30 hold 10 plan 1 added 65
+    [T8@L] D4 event cell: v6 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8@L] added-minutes cell: v6 load 3.0 rate 30 hold 30 plan 0 added 80
+    [T8@L] added-minutes cell: v6 load 3.0 rate 30 hold 30 plan 1 added 69
+    [T8@L] D4 event cell: v6 load 3.0 rate 60 hold 10 plan 1 (events 1)
+    [T8@L] D4 event cell: v6 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8@L] added-minutes cell: v6 load 3.0 rate 60 hold 30 plan 1 added 66
+    [T8@L] D4 event cell: v6 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v6 load 3.0 rate 150 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v6 load 3.0 rate 150 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v7 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [T8@L] added-minutes cell: v7 load 1.0 rate 30 hold 10 plan 0 added 66
+    [T8@L] D4 event cell: v7 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] added-minutes cell: v7 load 1.0 rate 30 hold 30 plan 0 added 85
+    [T8@L] D4 event cell: v7 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [T8@L] added-minutes cell: v7 load 1.0 rate 30 hold 30 plan 1 added 60
+    [T8@L] D4 event cell: v7 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8@L] D4 event cell: v7 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v7 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8@L] D4 event cell: v7 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8@L] added-minutes cell: v7 load 3.0 rate 30 hold 10 plan 1 added 69
+    [T8@L] added-minutes cell: v7 load 3.0 rate 30 hold 30 plan 0 added 93
+    [T8@L] added-minutes cell: v7 load 3.0 rate 60 hold 30 plan 1 added 68
+    [T8@L] D4 event cell: v7 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8@L] D4 event cell: v7 load 3.0 rate 150 hold 30 plan 0 (events 1)
+    [T8@L] D4 event cell: v7 load 3.0 rate 150 hold 30 plan 1 (events 1)
+  [T8] distribution over 240 cells: pass 33 (14%), under-fire 207, over-fire(guard) 0, both 0, bad-run 0
+  [T8]   informational (not gating): criterion scored on the observer's own truth node only: 0/240 cells pass (0%)
+  [T8]   firing F min over cells:   min 0.070  p10 0.397  median 0.721  p90 1.003  max 1.107
+  [T8]   guard excess over limit:  min -0.550  p10 -0.277  median -0.159  p90 -0.097  max -0.046
+  info [T8] over-fire cells 0, max guard excess -0.046; D4 withdrawal events 80, ceiling violations 0
+  info [T8] pass/over/under 33/0/207 of 240; firing F min 0.070 median 0.721 max 1.107
+  info [T8] under-fire cause classes: add/firing limit 12; guard/cautious cap (r_cap < r_need) 187; no correction made 8; other (misread/model/timing) 0;
+  info [T8@L] depth (old firing-F columns, info only): under-fire cells 207, shortfall sum 64.118 F, p10 firing F 0.397
+  info [T8@L] CONE pass/over/under 166/0/74 of 240; mean |miss| 0.343 cone, max over +0.161, max under -1.780, under depth 52.109 cone, cells beyond +0.50: 0, both over and under 0
+  info [T8@L] observer-node (gating) pass 33/240, both-nodes (info) pass 0/240; firing F min 0.070 median 0.721 max 1.107; over-fire cells 0
+  ok   [T8@L] cone-over only the accepted residual (0 of 240 cells more than +0.35 cone over, limit 0; 0 beyond +0.50, limit 0; max over +0.161); cone pass 166 (69.2%), under 74 [info: old guard rule over 0, max guard excess -0.046; old pass 33]
+    [T8+@L] D4 event cell: v1 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [T8+@L] D4 event cell: v1 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@L] D4 event cell: v1 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v1 load 1.0 rate 30 hold 30 plan 1 (events 2)
+    [T8+@L] D4 event cell: v1 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8+@L] D4 event cell: v1 load 1.0 rate 60 hold 10 plan 0 (events 1)
+    [T8+@L] D4 event cell: v1 load 1.0 rate 60 hold 10 plan 1 (events 1)
+    [T8+@L] D4 event cell: v1 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v1 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v1 load 1.0 rate 150 hold 10 plan 1 (events 1)
+    [T8+@L] D4 event cell: v1 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v1 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v1 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8+@L] D4 event cell: v1 load 3.0 rate 30 hold 10 plan 1 (events 2)
+    [T8+@L] D4 event cell: v1 load 3.0 rate 30 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v1 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v1 load 3.0 rate 60 hold 10 plan 0 (events 1)
+    [T8+@L] D4 event cell: v1 load 3.0 rate 60 hold 10 plan 1 (events 1)
+    [T8+@L] D4 event cell: v1 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v2 load 1.0 rate 30 hold 0 plan 0 (events 2)
+    [T8+@L] D4 event cell: v2 load 1.0 rate 30 hold 10 plan 0 (events 2)
+    [T8+@L] added-minutes cell: v2 load 1.0 rate 30 hold 10 plan 1 added 62
+    [T8+@L] D4 event cell: v2 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@L] added-minutes cell: v2 load 1.0 rate 30 hold 30 plan 0 added 74
+    [T8+@L] added-minutes cell: v2 load 1.0 rate 30 hold 30 plan 1 added 69
+    [T8+@L] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v2 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8+@L] D4 event cell: v2 load 1.0 rate 60 hold 30 plan 1 (events 2)
+    [T8+@L] D4 event cell: v2 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v2 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v2 load 3.0 rate 30 hold 0 plan 0 (events 2)
+    [T8+@L] D4 event cell: v2 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v2 load 3.0 rate 30 hold 10 plan 1 added 70
+    [T8+@L] D4 event cell: v2 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@L] added-minutes cell: v2 load 3.0 rate 30 hold 30 plan 0 added 77
+    [T8+@L] added-minutes cell: v2 load 3.0 rate 30 hold 30 plan 1 added 73
+    [T8+@L] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v2 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v2 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v2 load 3.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v2 load 3.0 rate 150 hold 30 plan 1 (events 1)
+    [T8+@L] added-minutes cell: v3 load 1.0 rate 30 hold 0 plan 0 added 64
+    [T8+@L] D4 event cell: v3 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v3 load 1.0 rate 30 hold 10 plan 0 added 67
+    [T8+@L] D4 event cell: v3 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v3 load 1.0 rate 30 hold 10 plan 1 added 75
+    [T8+@L] D4 event cell: v3 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@L] added-minutes cell: v3 load 1.0 rate 30 hold 30 plan 0 added 104
+    [T8+@L] added-minutes cell: v3 load 1.0 rate 30 hold 30 plan 1 added 82
+    [T8+@L] added-minutes cell: v3 load 1.0 rate 60 hold 30 plan 0 added 61
+    [T8+@L] D4 event cell: v3 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v3 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v3 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v3 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v3 load 3.0 rate 30 hold 10 plan 0 added 70
+    [T8+@L] D4 event cell: v3 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v3 load 3.0 rate 30 hold 10 plan 1 added 80
+    [T8+@L] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 0 added 100
+    [T8+@L] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 1 added 103
+    [T8+@L] D4 event cell: v3 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v3 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v5 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [T8+@L] D4 event cell: v5 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@L] D4 event cell: v5 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v5 load 1.0 rate 30 hold 30 plan 1 (events 2)
+    [T8+@L] D4 event cell: v5 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8+@L] D4 event cell: v5 load 1.0 rate 60 hold 10 plan 0 (events 1)
+    [T8+@L] D4 event cell: v5 load 1.0 rate 60 hold 10 plan 1 (events 1)
+    [T8+@L] D4 event cell: v5 load 1.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v5 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v5 load 1.0 rate 150 hold 10 plan 1 (events 1)
+    [T8+@L] D4 event cell: v5 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8+@L] D4 event cell: v5 load 3.0 rate 30 hold 10 plan 1 (events 2)
+    [T8+@L] D4 event cell: v5 load 3.0 rate 30 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v5 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v5 load 3.0 rate 60 hold 10 plan 0 (events 1)
+    [T8+@L] D4 event cell: v5 load 3.0 rate 60 hold 10 plan 1 (events 1)
+    [T8+@L] D4 event cell: v5 load 3.0 rate 60 hold 30 plan 1 (events 2)
+    [T8+@L] D4 event cell: v6 load 1.0 rate 30 hold 0 plan 0 (events 2)
+    [T8+@L] D4 event cell: v6 load 1.0 rate 30 hold 10 plan 0 (events 2)
+    [T8+@L] added-minutes cell: v6 load 1.0 rate 30 hold 10 plan 1 added 63
+    [T8+@L] D4 event cell: v6 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@L] added-minutes cell: v6 load 1.0 rate 30 hold 30 plan 0 added 78
+    [T8+@L] added-minutes cell: v6 load 1.0 rate 30 hold 30 plan 1 added 73
+    [T8+@L] D4 event cell: v6 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v6 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8+@L] D4 event cell: v6 load 1.0 rate 60 hold 30 plan 1 (events 2)
+    [T8+@L] D4 event cell: v6 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v6 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v6 load 3.0 rate 30 hold 0 plan 0 (events 2)
+    [T8+@L] D4 event cell: v6 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v6 load 3.0 rate 30 hold 10 plan 1 added 71
+    [T8+@L] D4 event cell: v6 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@L] added-minutes cell: v6 load 3.0 rate 30 hold 30 plan 0 added 78
+    [T8+@L] added-minutes cell: v6 load 3.0 rate 30 hold 30 plan 1 added 73
+    [T8+@L] D4 event cell: v6 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v6 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v6 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v6 load 3.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v6 load 3.0 rate 150 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v7 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v7 load 1.0 rate 30 hold 10 plan 0 added 72
+    [T8+@L] D4 event cell: v7 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v7 load 1.0 rate 30 hold 10 plan 1 added 77
+    [T8+@L] D4 event cell: v7 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [T8+@L] added-minutes cell: v7 load 1.0 rate 30 hold 30 plan 0 added 105
+    [T8+@L] added-minutes cell: v7 load 1.0 rate 30 hold 30 plan 1 added 105
+    [T8+@L] D4 event cell: v7 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v7 load 1.0 rate 60 hold 30 plan 0 added 63
+    [T8+@L] D4 event cell: v7 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v7 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v7 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v7 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v7 load 3.0 rate 30 hold 10 plan 0 added 74
+    [T8+@L] D4 event cell: v7 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v7 load 3.0 rate 30 hold 10 plan 1 added 68
+    [T8+@L] added-minutes cell: v7 load 3.0 rate 30 hold 30 plan 0 added 102
+    [T8+@L] added-minutes cell: v7 load 3.0 rate 30 hold 30 plan 1 added 102
+    [T8+@L] D4 event cell: v7 load 3.0 rate 60 hold 30 plan 0 (events 1)
+    [T8+@L] added-minutes cell: v7 load 3.0 rate 60 hold 30 plan 1 added 62
+    [T8+@L] D4 event cell: v7 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8+@L] D4 event cell: v7 load 3.0 rate 150 hold 30 plan 0 (events 1)
+    [T8+@L] D4 event cell: v7 load 3.0 rate 150 hold 30 plan 1 (events 1)
+  [T8+] distribution over 240 cells: pass 43 (18%), under-fire 193, over-fire(guard) 4, both 0, bad-run 0
+  [T8+]   informational (not gating): criterion scored on the observer's own truth node only: 0/240 cells pass (0%)
+  [T8+]   firing F min over cells:   min 0.070  p10 0.492  median 0.773  p90 1.017  max 1.237
+  [T8+]   guard excess over limit:  min -0.550  p10 -0.232  median -0.136  p90 -0.076  max +0.006
+  info [T8+] over-fire cells 4, max guard excess +0.006; D4 withdrawal events 104, ceiling violations 0
+  info [T8+] pass/over/under 43/4/193 of 240; firing F min 0.070 median 0.773 max 1.237
+  info [T8+] under-fire cause classes: add/firing limit 4; guard/cautious cap (r_cap < r_need) 181; no correction made 8; other (misread/model/timing) 0;
+  info [T8+@L] depth (old firing-F columns, info only): under-fire cells 193, shortfall sum 51.714 F, p10 firing F 0.492
+  info [T8+@L] CONE pass/over/under 178/4/58 of 240; mean |miss| 0.288 cone, max over +0.380, max under -1.780, under depth 40.193 cone, cells beyond +0.50: 0, both over and under 0
+  info [T8+@L] observer-node (gating) pass 43/240, both-nodes (info) pass 0/240; firing F min 0.070 median 0.773 max 1.237; over-fire cells 4
+  ok   [T8+@L] cone-over only the accepted residual (4 of 240 cells more than +0.35 cone over, limit 4; 0 beyond +0.50, limit 0; max over +0.380); cone pass 178 (74.2%), under 58 [info: old guard rule over 4, max guard excess +0.006; old pass 43]
+T8L: middle TC reads {0,10,20,30} C LOW x coupling {weak, strong}, a set at each zone
+    [T8L@L] added-minutes cell: v0 load 3.0 rate 30 hold 30 plan 1 added 80
+    [T8L@L] twin cell: v1 load 3.0 rate 60 hold 30 obs ramp: guard excess +0.017 with looks, -0.272 without
+    [T8L@L] twin cell: v1 load 3.0 rate 150 hold 30 obs ramp: guard excess +0.057 with looks, -0.448 without
+    [T8L@L] twin cell: v1 load 3.0 rate 150 hold 30 obs hold: guard excess +0.057 with looks, -0.448 without
+    [T8L@L] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [T8L@L] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8L@L] D4 event cell: v2 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8L@L] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 0 (events 1)
+    [T8L@L] added-minutes cell: v4 load 3.0 rate 30 hold 30 plan 1 added 80
+    [T8L@L] D4 event cell: v5 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [T8L@L] twin cell: v5 load 3.0 rate 60 hold 30 obs ramp: guard excess +0.019 with looks, -0.271 without
+    [T8L@L] D4 event cell: v6 load 1.0 rate 30 hold 30 plan 0 (events 1)
+    [T8L@L] D4 event cell: v6 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [T8L@L] D4 event cell: v6 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [T8L@L] D4 event cell: v6 load 3.0 rate 30 hold 30 plan 0 (events 1)
+    [T8L@L] D4 event cell: v6 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [T8L@L] D4 event cell: v7 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [T8L@L] D4 event cell: v7 load 1.0 rate 150 hold 30 plan 1 (events 1)
+  [T8L] distribution over 240 cells: pass 33 (14%), under-fire 205, over-fire(guard) 51, both 49, bad-run 0
+  [T8L]   informational (not gating): criterion scored on the observer's own truth node only: 0/240 cells pass (0%)
+  [T8L]   firing F min over cells:   min 0.203  p10 0.438  median 0.610  p90 1.003  max 1.107
+  [T8L]   guard excess over limit:  min -0.550  p10 -0.183  median -0.071  p90 +0.219  max +0.288
+  info [T8L] over-fire cells 51, max guard excess +0.288; D4 withdrawal events 12, ceiling violations 0
+  info [T8L] pass/over/under 33/51/205 of 240; firing F min 0.203 median 0.610 max 1.107
+  info [T8L] under-fire cause classes: add/firing limit 11; guard/cautious cap (r_cap < r_need) 188; no correction made 5; other (misread/model/timing) 1;
+  info [T8L@L] with-looks guard excess minus the no-look twin: worst +0.5050 over 240 cells, 4 above +0.005 (153 counting margin spent below the guard)
+  info [T8L@L] REPORT ONLY (open finding for the trim / cap owner, plan 7.2): 4 cells where the looks leave the guard excess above the no-look twin by more than 0.005
+  info [T8L@L] depth (old firing-F columns, info only): under-fire cells 205, shortfall sum 71.120 F, p10 firing F 0.438
+  info [T8L@L] CONE pass/over/under 117/46/77 of 240; mean |miss| 0.394 cone, max over +0.847, max under -1.086, under depth 43.325 cone, cells beyond +0.50: 41, both over and under 43
+  info [T8L] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 46 of 240 cells, max over +0.847; cone under 77, pass 117 [old rule: over-fire 51, max guard excess +0.288; under-fire 205, pass 33]
+FF false flag on a healthy kiln: the middle zone's first look misread behind by 1 / 2 states, read all-Upright, or a 5 C slow cone (decision 69 MED-2b, report only)
+    [FF@L] added-minutes cell: v0 load 3.0 rate 30 hold 30 plan 1 added 80
+    [FF@L] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 1 added 80
+    [FF@L] D4 event cell: v2 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [FF@L] D4 event cell: v2 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [FF@L] D4 event cell: v2 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [FF@L] D4 event cell: v2 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [FF@L] D4 event cell: v2 load 1.0 rate 60 hold 10 plan 1 (events 2)
+    [FF@L] D4 event cell: v2 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [FF@L] D4 event cell: v2 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [FF@L] D4 event cell: v2 load 3.0 rate 30 hold 10 plan 0 (events 1)
+    [FF@L] D4 event cell: v2 load 3.0 rate 30 hold 10 plan 1 (events 1)
+    [FF@L] added-minutes cell: v2 load 3.0 rate 30 hold 30 plan 0 added 74
+    [FF@L] D4 event cell: v2 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [FF@L] D4 event cell: v2 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [FF@L] D4 event cell: v3 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [FF@L] D4 event cell: v3 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [FF@L] D4 event cell: v3 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [FF@L] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 0 added 74
+    [FF@L] D4 event cell: v3 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [FF@L] D4 event cell: v3 load 3.0 rate 60 hold 30 plan 0 (events 1)
+  [FF] distribution over 120 cells: pass 42 (35%), under-fire 78, over-fire(guard) 0, both 0, bad-run 0
+  [FF]   informational (not gating): criterion scored on the observer's own truth node only: 0/120 cells pass (0%)
+  [FF]   firing F min over cells:   min 0.171  p10 0.659  median 0.893  p90 1.055  max 1.107
+  [FF]   guard excess over limit:  min -0.550  p10 -0.261  median -0.129  p90 -0.067  max -0.031
+  info [FF] over-fire cells 0, max guard excess -0.031; D4 withdrawal events 17, ceiling violations 0
+  info [FF] pass/over/under 42/0/78 of 120; firing F min 0.171 median 0.893 max 1.107
+  info [FF] under-fire cause classes: add/firing limit 4; guard/cautious cap (r_cap < r_need) 70; no correction made 4; other (misread/model/timing) 0;
+  info [FF@L] depth (old firing-F columns, info only): under-fire cells 78, shortfall sum 14.708 F, p10 firing F 0.659
+  info [FF@L] CONE pass/over/under 111/0/9 of 120; mean |miss| 0.177 cone, max over +0.183, max under -1.201, under depth 6.760 cone, cells beyond +0.50: 0, both over and under 0
+  info [FF] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 0 of 120 cells, max over +0.183; cone under 9, pass 111 [old rule: over-fire 0, max guard excess -0.031; under-fire 78, pass 42]
+FFL: the same false flags on the firing's LAST look (nothing after it can correct them)
+    [FFL@L] D4 event cell: v0 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [FFL@L] added-minutes cell: v0 load 3.0 rate 30 hold 30 plan 1 added 80
+    [FFL@L] D4 event cell: v1 load 1.0 rate 30 hold 10 plan 0 (events 1)
+    [FFL@L] D4 event cell: v1 load 1.0 rate 30 hold 10 plan 1 (events 1)
+    [FFL@L] added-minutes cell: v1 load 1.0 rate 30 hold 30 plan 0 added 63
+    [FFL@L] D4 event cell: v1 load 1.0 rate 60 hold 30 plan 1 (events 1)
+    [FFL@L] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 0 added 63
+    [FFL@L] added-minutes cell: v1 load 3.0 rate 30 hold 30 plan 1 added 78
+    [FFL@L] D4 event cell: v1 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [FFL@L] D4 event cell: v1 load 3.0 rate 60 hold 10 plan 1 (events 1)
+    [FFL@L] D4 event cell: v1 load 3.0 rate 60 hold 30 plan 1 (events 1)
+    [FFL@L] D4 event cell: v2 load 1.0 rate 30 hold 0 plan 0 (events 1)
+    [FFL@L] D4 event cell: v2 load 1.0 rate 60 hold 0 plan 0 (events 1)
+    [FFL@L] D4 event cell: v2 load 3.0 rate 30 hold 0 plan 0 (events 1)
+    [FFL@L] added-minutes cell: v2 load 3.0 rate 30 hold 30 plan 1 added 68
+    [FFL@L] D4 event cell: v2 load 3.0 rate 150 hold 30 plan 0 (events 1)
+    [FFL@L] D4 event cell: v2 load 3.0 rate 150 hold 30 plan 1 (events 1)
+    [FFL@L] D4 event cell: v3 load 1.0 rate 30 hold 30 plan 1 (events 1)
+    [FFL@L] D4 event cell: v3 load 1.0 rate 150 hold 30 plan 0 (events 1)
+    [FFL@L] D4 event cell: v3 load 1.0 rate 150 hold 30 plan 1 (events 1)
+    [FFL@L] added-minutes cell: v3 load 3.0 rate 30 hold 30 plan 0 added 74
+    [FFL@L] D4 event cell: v3 load 3.0 rate 30 hold 30 plan 1 (events 1)
+    [FFL@L] D4 event cell: v3 load 3.0 rate 60 hold 30 plan 0 (events 1)
+  [FFL] distribution over 120 cells: pass 39 (32%), under-fire 81, over-fire(guard) 0, both 0, bad-run 0
+  [FFL]   informational (not gating): criterion scored on the observer's own truth node only: 0/120 cells pass (0%)
+  [FFL]   firing F min over cells:   min 0.171  p10 0.650  median 0.893  p90 1.045  max 1.107
+  [FFL]   guard excess over limit:  min -0.550  p10 -0.261  median -0.142  p90 -0.076  max -0.047
+  info [FFL] over-fire cells 0, max guard excess -0.047; D4 withdrawal events 17, ceiling violations 0
+  info [FFL] pass/over/under 39/0/81 of 120; firing F min 0.171 median 0.893 max 1.107
+  info [FFL] under-fire cause classes: add/firing limit 4; guard/cautious cap (r_cap < r_need) 73; no correction made 4; other (misread/model/timing) 0;
+  info [FFL@L] depth (old firing-F columns, info only): under-fire cells 81, shortfall sum 16.255 F, p10 firing F 0.650
+  info [FFL@L] CONE pass/over/under 111/0/9 of 120; mean |miss| 0.187 cone, max over +0.195, max under -1.201, under depth 7.855 cone, cells beyond +0.50: 0, both over and under 0
+  info [FFL] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 0 of 120 cells, max over +0.195; cone under 9, pass 111 [old rule: over-fire 0, max guard excess -0.047; under-fire 81, pass 39]
+STEP: the peak segment is a step (rate 0), stretch on: the hold timer waits until every zone is within 3 C (the arrival gate); the ramp look at peak - 30 C and the late look at peak - 10 C trigger on the lagging zone's reading at 60 C/h (WP11, report only)
+    [STEP@L] added-minutes cell: v0 load 1.0 rate 30 hold 30 plan 0 added 90
+    [STEP@L] added-minutes cell: v0 load 1.0 rate 30 hold 30 plan 1 added 90
+    [STEP@L] added-minutes cell: v0 load 3.0 rate 30 hold 30 plan 0 added 90
+    [STEP@L] added-minutes cell: v0 load 3.0 rate 30 hold 30 plan 1 added 90
+  [STEP] distribution over 30 cells: pass 18 (60%), under-fire 12, over-fire(guard) 0, both 0, bad-run 0
+  [STEP]   informational (not gating): criterion scored on the observer's own truth node only: 0/30 cells pass (0%)
+  [STEP]   firing F min over cells:   min 0.085  p10 0.481  median 0.989  p90 1.098  max 1.197
+  [STEP]   guard excess over limit:  min -0.575  p10 -0.397  median -0.126  p90 -0.042  max -0.001
+  info [STEP] over-fire cells 0, max guard excess -0.001; D4 withdrawal events 0, ceiling violations 0
+  info [STEP] pass/over/under 18/0/12 of 30; firing F min 0.085 median 0.989 max 1.197
+  info [STEP] under-fire cause classes: add/firing limit 4; guard/cautious cap (r_cap < r_need) 5; no correction made 3; other (misread/model/timing) 0;
+  info [STEP@L] depth (old firing-F columns, info only): under-fire cells 12, shortfall sum 4.155 F, p10 firing F 0.481
+  info [STEP@L] CONE pass/over/under 26/0/4 of 30; mean |miss| 0.283 cone, max over +0.315, max under -1.953, under depth 5.563 cone, cells beyond +0.50: 0, both over and under 0
+  info [STEP] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 0 of 30 cells, max over +0.315; cone under 4, pass 26 [old rule: over-fire 0, max guard excess -0.001; under-fire 12, pass 18]
+STEPN: the same step peak with stretch off: only the 25 C ramp lock holds it, a hold-0 step ends at peak - 25 C so the late look (peak - 10 C) never comes (WP11, report only)
+  [STEPN] distribution over 30 cells: pass 2 (7%), under-fire 28, over-fire(guard) 0, both 0, bad-run 0
+  [STEPN]   informational (not gating): criterion scored on the observer's own truth node only: 0/30 cells pass (0%)
+  [STEPN]   firing F min over cells:   min 0.026  p10 0.056  median 0.643  p90 0.919  max 1.100
+  [STEPN]   guard excess over limit:  min -0.605  p10 -0.598  median -0.284  p90 -0.148  max -0.066
+  info [STEPN] over-fire cells 0, max guard excess -0.066; D4 withdrawal events 0, ceiling violations 0
+  info [STEPN] pass/over/under 2/0/28 of 30; firing F min 0.026 median 0.643 max 1.100
+  info [STEPN] under-fire cause classes: add/firing limit 6; guard/cautious cap (r_cap < r_need) 7; no correction made 15; other (misread/model/timing) 0;
+  info [STEPN@L] depth (old firing-F columns, info only): under-fire cells 28, shortfall sum 14.927 F, p10 firing F 0.056
+  info [STEPN@L] CONE pass/over/under 13/0/17 of 30; mean |miss| 1.068 cone, max over +0.167, max under -2.831, under depth 30.202 cone, cells beyond +0.50: 0, both over and under 0
+  info [STEPN] REPORT ONLY (accepted misread risk, owner 2026-12-14): cone over 0 of 30 cells, max over +0.167; cone under 17, pass 13 [old rule: over-fire 0, max guard excess -0.066; under-fire 28, pass 2]
+  info [single] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 2: 0/0 0/0 0/0 0/0 0/0;
+  info [W2] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 8: 0/0 0/0 0/0 0/0 0/0;
+  info [W3] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 8: 0/0 0/0 0/0 0/0 0/0;
+  info [W7] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 120: 0/0 0/0 0/0 0/0 0/0;
+  info [W7+] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 120: 0/0 0/0 0/0 0/0 0/0;
+  info [W7s] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 60: 0/0 0/0 0/0 0/0 0/0;
+  info [single@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 57: 0/0 0/0 0/0 0/0 0/0; mild behind 7: 7/0 7/0 7/0 7/0 4/0; bad behind 9: 8/1 9/0 9/0 9/0 9/0; mild ahead 1: 1/0 0/0 0/0 0/0 0/0; bad ahead 1: 1/0 1/0 1/0 1/0 1/0;
+  info [LRISK@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 102: 0/0 0/0 0/0 0/0 0/0;
+  info [W15@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 120: 0/0 0/0 0/0 0/0 0/0;
+  info [W15+@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 120: 0/0 0/0 0/0 0/0 0/0;
+  info [W15s@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 60: 0/0 0/0 0/0 0/0 0/0;
+  info [T8@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 60: 0/0 0/0 0/0 0/0 0/0; mild behind 60: 60/0 52/0 43/0 24/0 8/0; bad behind 120: 120/0 120/0 118/0 118/0 118/0;
+  info [T8+@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 60: 0/0 0/0 0/0 0/0 0/0; mild behind 60: 60/0 59/0 47/0 27/0 6/0; bad behind 120: 120/0 120/0 118/0 118/0 118/0;
+  info [T8L@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 60: 0/0 0/0 0/0 0/0 0/0; mild ahead 60: 58/0 58/0 49/0 22/0 6/0; bad ahead 120: 119/0 119/0 119/0 119/0 118/0;
+  info [FF@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 120: 0/45 0/36 0/34 0/26 0/18;
+  info [FFL@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 120: 0/64 0/54 0/51 0/43 0/38;
+  info [STEP@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 30: 0/0 0/0 0/0 0/0 0/0;
+  info [STEPN@C] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 30: 0/0 0/0 0/0 0/0 0/0;
+  info [W10] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 60: 0/0 0/0 0/0 0/0 0/0;
+  info [T8H] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 180: 0/42 0/19 0/13 0/7 0/1;
+  info [single@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 58: 0/0 0/0 0/0 0/0 0/0; mild behind 7: 7/0 7/0 7/0 7/0 7/0; bad behind 8: 8/0 8/0 8/0 8/0 8/0; bad ahead 4: 4/0 4/0 4/0 4/0 4/0;
+  info [LRISK@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 102: 0/0 0/0 0/0 0/0 0/0;
+  info [W15@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 120: 0/0 0/0 0/0 0/0 0/0;
+  info [W15+@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 120: 0/0 0/0 0/0 0/0 0/0;
+  info [W15s@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 60: 0/0 0/0 0/0 0/0 0/0;
+  info [T8@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 60: 0/1 0/0 0/0 0/0 0/0; mild behind 60: 55/1 48/0 37/0 23/0 11/0; bad behind 120: 114/2 112/0 110/0 110/0 110/0;
+  info [T8+@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 60: 0/1 0/0 0/0 0/0 0/0; mild behind 60: 54/1 50/0 43/0 27/0 14/0; bad behind 120: 114/2 112/0 112/0 112/0 112/0;
+  info [T8L@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 60: 0/1 0/0 0/0 0/0 0/0; mild ahead 60: 58/0 50/0 38/0 18/0 2/0; bad ahead 120: 119/0 119/0 119/0 119/0 119/0;
+  info [FF@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 120: 0/32 0/22 0/20 0/15 0/13;
+  info [FFL@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 120: 0/49 0/34 0/30 0/23 0/19;
+  info [STEP@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 30: 0/0 0/0 0/0 0/0 0/0;
+  info [STEPN@L] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15: healthy 30: 0/0 0/0 0/0 0/0 0/0;
+sim_witness: D4 withdrawal events over W7/W10/W15/T8: 388
+CONE TABLE (reading 66; band +/-0.35 cone; pass/over/under, mean |miss|, max over, max under, under depth)
+  W7                   116/  0/  4 of 120  mean 0.102  over +0.267  under -1.085  depth   3.299
+  W7+                  114/  2/  4 of 120  mean 0.106  over +0.373  under -1.085  depth   3.299
+  W7s                   58/  0/  2 of  60  mean 0.102  over +0.267  under -0.973  depth   1.551
+  LRISK@C no looks      33/  0/  3 of  36  mean 0.093  over +0.043  under -0.536  depth   1.487
+  LRISK@C looks         60/  0/  0 of  60  mean 0.090  over +0.227  under -0.316  depth   0.000
+  W15@C                113/  0/  7 of 120  mean 0.151  over +0.271  under -0.718  depth   3.767
+  W15+@C               116/  0/  4 of 120  mean 0.127  over +0.205  under -0.718  depth   2.658
+  W15s@C                58/  0/  2 of  60  mean 0.134  over +0.219  under -0.376  depth   0.743
+  T8@C                 185/  0/ 55 of 240  mean 0.260  over +0.277  under -1.352  depth  33.751
+  T8+@C                193/  0/ 47 of 240  mean 0.229  over +0.299  under -1.352  depth  27.997
+  T8L@C                126/ 99/ 15 of 240  mean 0.528  over +1.458  under -0.665  depth   7.968
+  FF@C                 115/  0/  5 of 120  mean 0.140  over +0.251  under -0.779  depth   3.214
+  FFL@C                113/  2/  5 of 120  mean 0.146  over +0.453  under -0.779  depth   3.214
+  STEP@C                27/  0/  3 of  30  mean 0.242  over +0.339  under -1.540  depth   3.565
+  STEPN@C               18/  2/ 10 of  30  mean 0.648  over +0.428  under -2.404  depth  16.403
+  W10                   44/ 13/  3 of  60  mean 0.264  over +0.534  under -0.664  depth   1.734
+  T8H                  116/ 15/ 49 of 180  mean 0.316  over +1.789  under -0.952  depth  30.766
+  LRISK@L no looks      31/  0/  5 of  36  mean 0.164  over +0.054  under -0.745  depth   2.862
+  LRISK@L looks         59/  0/  1 of  60  mean 0.073  over +0.258  under -0.354  depth   0.354
+  W15@L                103/  0/ 17 of 120  mean 0.248  over +0.211  under -1.455  depth  15.527
+  W15+@L               108/  0/ 12 of 120  mean 0.227  over +0.340  under -1.455  depth  13.611
+  W15s@L                53/  0/  7 of  60  mean 0.219  over +0.197  under -1.455  depth   5.796
+  T8@L                 166/  0/ 74 of 240  mean 0.343  over +0.161  under -1.780  depth  52.109
+  T8+@L                178/  4/ 58 of 240  mean 0.288  over +0.380  under -1.780  depth  40.193
+  T8L@L                117/ 46/ 77 of 240  mean 0.394  over +0.847  under -1.086  depth  43.325
+  FF@L                 111/  0/  9 of 120  mean 0.177  over +0.183  under -1.201  depth   6.760
+  FFL@L                111/  0/  9 of 120  mean 0.187  over +0.195  under -1.201  depth   7.855
+  STEP@L                26/  0/  4 of  30  mean 0.283  over +0.315  under -1.953  depth   5.563
+  STEPN@L               13/  0/ 17 of  30  mean 1.068  over +0.167  under -2.831  depth  30.202
+sim_witness: 304 checks, 0 failed, 1 known MISS(es) reported, 0 resolved-but-listed, 879.9 s

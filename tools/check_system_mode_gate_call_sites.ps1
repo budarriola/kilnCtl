@@ -22,7 +22,6 @@ $allow = [ordered]@{
   "http/zones_http_pid.c"           = @("zones_pid_post_handler")
   "http/kiln_cfg_http.c"            = @("apply_post_handler")
   "http/backup_import.c"            = @("backup_import_post_handler","backup_import_job_recheck_refused")
-  "http/iter_tune_http.c"           = @("iter_tune_restore_post_handler")
   "http/adaptive_tune_http.c"       = @("enable_post_handler","revert_post_handler")
   "http/factory_reset.c"            = @("factory_reset_execute","reset_post_handler")
   "http/cfg_fs_format_http.c"       = @("format_confirm_post_handler")
@@ -30,7 +29,7 @@ $allow = [ordered]@{
   "http/aux_outputs_http.c"         = @("op_mode_blocked")
   "http/zone_aux_convert_http.c"    = @("op_mode_blocked")
   "http/dashboard_exec_http.c"      = @("profile_exec_start_post_handler")
-  "http/dashboard_autotune_http.c"  = @("autotune_start_post_handler")
+  "http/dashboard_autotune_http.c"  = @("autotune_start_gate_refused")
   # HR-01 (restore write of zones/kiln-scope cfg files mid-run) and HR-02 (owner decision
   # 2026-10-16: safety param, relay_type, CT cal/trim POSTs refuse 409 while firing/autotune).
   "http/diagnostics_http.c"         = @("cfgfs_file_post_handler")
@@ -39,9 +38,10 @@ $allow = [ordered]@{
   "owners/kiln_io_owner.c"          = @("system_mode_gate_blocks_relay")
   "update/update_http.c"            = @("mode_gate_refuses","st_claim_begin")
   "update/update_settings_http.c"   = @("settings_post_handler")
-  "control/autotune_engine.c"       = @("autotune_begin_run_locked")
-  "control/autotune_engine_guard.c" = @("autotune_engine_accept")
+  "control/autotune_engine.c"       = @("prestart_global_impl")
+  "control/autotune_engine_allzones_accept.c" = @("az_acc_gate")
   "control/profile_executor_run.c"  = @("profile_executor_run")
+  "http/ct_guided_cal_common.c"     = @("ctg_start_preflight")
 }
 
 # Tokenizer: blanks comments (newlines kept) and the CONTENTS of string/char literals (quotes kept),
@@ -105,6 +105,9 @@ $wiring = @(
   @("owners/kiln_io_owner.c",          'if\s*\(\s*system_mode_gate_blocks_relay\s*\(\s*\)', 2),
   @("bridge/uart_bridge_ext_control.c", 'if\s*\(\s*control_zones_write_refused\s*\(', 2),
   @("update/update_http.c",            '\bmode_gate_refuses\s*\(\s*req\b', 3),
+  @("http/dashboard_autotune_http.c",  'if\s*\(\s*autotune_start_gate_refused\s*\(\s*req\b', 1),
+  @("control/autotune_engine.c",       'return\s+prestart_global_impl\s*\(', 1),
+  @("control/autotune_engine_allzones.c", 'if\s*\(\s*!\s*autotune_prestart_global_checks\s*\(', 1),
   @("http/safety_cfg_http.c",          'if\s*\(\s*safety_cfg_mode_gate_refuse\s*\(', 4)
 )
 

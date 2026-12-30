@@ -1,0 +1,3 @@
+tag,plant,strength,ct,cone,ramp,fault,state,guard,zone,trip_h,node_c,climb_cpm,inj_h,delay_min,end_h,cone0,cone1,cone2,peak,note
+new,z1_nom,0.9,1,6,med,,FINISHED,,,,,,,,13.084,+0.44,+0.00,+0.00,1208/0/0,
+new,z1_nom,0.8,1,6,med,,FINISHED,,,,,,,,15.820,-1.52,+0.00,+0.00,1148/0/0,

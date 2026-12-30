@@ -1,0 +1,55 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
+index 4151237df..225962596 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_guard.c
+@@ -118,7 +118,10 @@ static AZG_NOINLINE bool azg_rate_weak(const az_ws_t *w, const profile_exec_at_s
+ static AZG_NOINLINE bool azg_pinned(const az_ws_t *w, uint8_t k, float tm, float uc, float slope)
+ {
+     if (!(uc >= AZG_PIN_DUTY)) return false;
+-    if (slope >= AZG_PIN_RISE_C_S) return false; /* still rising: an underpowered zone that has not stopped climbing */
++    const bool s1 = getenv("ATC6_S1") != NULL; /* ATC6 scratch S1: slope under 0.25 C/min counts as flat, and RAMP (past the cold start) / CLIMB are judged too */
++    if (slope >= (s1 ? 0.25f / 60.0f : AZG_PIN_RISE_C_S)) return false; /* still rising: an underpowered zone that has not stopped climbing */
++    if (s1 && w->ph == AZ_P_RAMP) return w->seg_cp != AZ_SEG_NONE && tm > w->t_amb_c + AZG_COLD_FRAC * (w->t_cp_c - w->t_amb_c) && tm < w->t_cp_c - AZ_BAND_C;
++    if (s1 && w->ph == AZ_P_CLIMB) return tm < w->t_test_c - AZ_BAND_C;
+     if (w->ph == AZ_P_HOLD) return tm < w->t_cp_c - AZ_BAND_C;
+     if (w->ph == AZ_P_SETTLE) return false; /* in band the settle goes on (the dwell gd_pre exemption covers a saturated zone); out of band is E3l's test_stop */
+     if (w->ph == AZ_P_DWELL) return ((w->gd_pre >> k) & 1u) == 0u;
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index 446439fe4..a283bc862 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -389,6 +389,7 @@ static void az_ws_checkpoint_plan(az_ws_t *w, bool converged, double run_est_s)
+ {
+     aaz_cp_plan_t plan;
+     aaz_checkpoint_plan(w->u_plan, (int)w->nz, run_est_s, (double)AUTOTUNE_AZ_RUN_CAP_S, converged, &plan);
++    if (getenv("KILN_TUBE_TL")) printf("ATC6 CHECKPOINT converged %d u_plan %.3f %.3f %.3f u_cp %.3f %.3f %.3f run_est %.0f s cap %.0f plan.stop %d worst_zone %d t_cp %.1f t_test_before %.1f\n", (int)converged, (double)w->u_plan[0], (double)w->u_plan[1], (double)w->u_plan[2], (double)w->u_cp[0], (double)w->u_cp[1], (double)w->u_cp[2], run_est_s, (double)AUTOTUNE_AZ_RUN_CAP_S, (int)plan.stop, plan.worst_zone, (double)w->t_cp_c, (double)w->t_test_c);
+     w->cp_stop = plan.stop;
+     {   /* a load cap bounds the SUM of the delivered duties: a kiln already at 0.85 of the cap has no headroom left, whatever each zone's own duty */
+         const uint8_t cap = zones_config_get_max_simultaneous_relays();
+@@ -411,6 +412,7 @@ static void az_ws_checkpoint_plan(az_ws_t *w, bool converged, double run_est_s)
+     if (plan.unconverged) w->flags |= AUTOTUNE_AZ_FLAG_CP_UNCONVERGED;
+     if (w->cp_stop && (w->flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) && !(w->flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) && isfinite(run_est_s)) az_ws_checkpoint_replan(w, run_est_s); /* atplan: the estimate alone stopped it */
+     w->cp_done = true;
++    if (getenv("KILN_TUBE_TL")) printf("ATC6 CHECKPOINT_DECIDED cp_stop %d flags 0x%X t_test %.1f t_plan %.1f\n", (int)w->cp_stop, (unsigned)w->flags, (double)w->t_test_c, (double)w->t_plan_c);
+ }
+ 
+ void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
+@@ -720,7 +722,8 @@ bool az_ws_pinned_out_of_band(const az_ws_t *w, float t_c, uint8_t *zone_out)
+         float m = 0.0f;
+         for (uint16_t j = 0; j < AZ_PIN_SAMPLES; j++) m += w->cw_c[k][j];
+         m /= (float)AZ_PIN_SAMPLES;
+-        if (!(m >= AZ_PIN_DUTY) || fabsf(az_cw_mean_t(w, k) - t_c) <= AZ_BAND_C) continue;
++        const bool s1 = getenv("ATC6_S1") != NULL;
++        if (!(m >= (s1 ? 0.95f : AZ_PIN_DUTY)) || fabsf(az_cw_mean_t(w, k) - t_c) <= AZ_BAND_C) continue;
+         /* 10 min least-squares slope of the reading (oldest at cw_pos): a zone still rising can get there, only a flat one cannot */
+         double sx = 0.0, sxy = 0.0, sy = 0.0;
+         for (uint16_t j = 0; j < AZ_PIN_SAMPLES; j++) {
+@@ -729,7 +732,7 @@ bool az_ws_pinned_out_of_band(const az_ws_t *w, float t_c, uint8_t *zone_out)
+         }
+         const double n = (double)AZ_PIN_SAMPLES, den = n * (n * (n - 1.0) * (2.0 * n - 1.0) / 6.0) - sx * sx;
+         const double slope_c_min = (n * sxy - sx * sy) / den * 60.0 / (double)AAZ_GB_SAMPLE_S;
+-        if (!(slope_c_min > (double)AZ_PIN_SLOPE_C_MIN)) { /* NaN slope: cannot tell, stops (fail closed) */
++        if (!(slope_c_min > (s1 ? 0.25 : (double)AZ_PIN_SLOPE_C_MIN))) { /* NaN slope: cannot tell, stops (fail closed) */
+             if (zone_out) *zone_out = w->zi[k];
+             return true;
+         }

@@ -1,0 +1,2 @@
+key,plant,cone,pwr,ct,slip,zone,seed,fault,state,detail,trip_h,trip_zone,end_h,cones,peak,ons,flips,inj
+ok3_6_0.9_1_0.0_0,ok3,6,0.9,1,0.0,2,0,,FAULT,guard 1 (G1 heating failed),14.873,2,14.873,-5.23/-4.65/-5.58,1103/1113/1098,1130,612,0

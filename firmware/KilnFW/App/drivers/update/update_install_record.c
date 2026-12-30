@@ -399,17 +399,6 @@ int update_install_post_boot(const update_install_ops_t *ops, const char *semver
     return 0;
 }
 
-int update_install_drop_stale(bool claimed, int (*req_erase)(void))
-{
-    if (!claimed) {
-        return 1;
-    }
-    if (!req_erase) {
-        return -1;
-    }
-    return req_erase() == 0 ? 0 : -1;
-}
-
 int update_install_drop_stale_recorded(bool claimed, const update_install_ops_t *ops,
                                        bool (*running_matches)(void *ctx, const update_install_req_t *req),
                                        void *match_ctx)
@@ -567,7 +556,7 @@ bool update_install_prepare(const update_install_app_ops_t *ops, char *msg, size
         return false;
     }
     if (ops == NULL || ops->kv_write_safe == NULL || ops->stage_info == NULL || ops->res_erase == NULL ||
-        ops->req_write == NULL) {
+        ops->req_write == NULL || ops->policy_recheck == NULL) {
         *http_status = 500;
         set_msg(msg, cap, "install not available");
         return false;
@@ -582,6 +571,15 @@ bool update_install_prepare(const update_install_app_ops_t *ops, char *msg, size
     }
     if (!verified || req.image_length == 0 || req.semver[0] == '\0') {
         set_msg(msg, cap, "no verified staged image");
+        return false;
+    }
+    if (msg != NULL && cap > 0) {
+        msg[0] = '\0';
+    }
+    if (!ops->policy_recheck(ops->ctx, msg, cap)) {
+        if (msg == NULL || cap == 0 || msg[0] == '\0') {
+            set_msg(msg, cap, "install policy re-check refused the staged image");
+        }
         return false;
     }
     if (!ops->kv_write_safe(ops->ctx)) {

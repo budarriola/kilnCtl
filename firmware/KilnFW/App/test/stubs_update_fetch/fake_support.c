@@ -821,6 +821,8 @@ esp_err_t esp_partition_read(const esp_partition_t *p, size_t off, void *dst, si
 
 // ---------------------------------------------------------------------------------------------------------
 // update claim, interlocks, mode, clock, misc firmware services
+const char *ota_http_update_refusal_text(void) { return "an update is already in progress"; }
+const char *ota_http_update_refusal_name(void) { return "update_in_progress"; }
 bool ota_http_update_try_begin(ota_http_context_t ctx)
 {
     (void)ctx;
@@ -856,6 +858,11 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack, char *reason, size_t 
         snprintf(reason, cap, "fake interlock");
     }
     return (ota_interlock_result_t)g_fr_interlock_result;
+}
+// The update routes call the firmware-update variant; same fake answer.
+ota_interlock_result_t ota_http_check_update_interlocks(bool ack, char *reason, size_t cap)
+{
+    return ota_http_check_interlocks(ack, reason, cap);
 }
 bool ota_http_req_ack_no_safety(httpd_req_t *req)
 {

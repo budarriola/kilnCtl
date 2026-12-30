@@ -36,6 +36,13 @@
 
 #define S1_TCRANGE_NEAR_CEILING_MARGIN_C 100.0f /* SR-33: last good reading this close to abs_max */
 #define S1_OVER_CEILING_STREAK_TO_TRIP 3u /* ~300ms at safety_core's 100ms tick */
+/* M2: TCRANGE (without OPEN) near the ceiling must persist this long before S1 fires. It is
+ * deliberately above one MAX31856 open-circuit test interval (~2.4 s, the converter can report
+ * TCRANGE transiently until the next open test flags OPEN). A genuine over-ceiling reading (no
+ * TCRANGE) still trips on the 3-tick streak above. Zones use the same time-only window (the ESP
+ * holds a zone's sample_counter while any channel is faulted, so a counter condition never
+ * fires); it runs only while context frames keep arriving (context_valid). */
+#define S1_TCRANGE_PERSIST_S 3.0f
 
 /* S8. Consecutive WINDOW EVALUATIONS (each rate_window_s long, not ticks)
  * whose average rate exceeded max_rate_c_per_min, required before tripping.
@@ -93,9 +100,18 @@ void safety_guards_reset(safety_guard_state_t *state)
     memset(state, 0, sizeof(*state));
 }
 
+void safety_guards_restore_ride_through(safety_guard_state_t *state)
+{
+    state->s5_own_ok_in_run = true;
+    state->s5_resume_pending = true;
+    state->s5_resume_age_s = 0.0f;
+}
+
 void safety_guards_clear(safety_guard_state_t *state)
 {
+    const bool keep_estop_record = state->estop_during_trip; /* L7: a clear must not erase that the E-stop was pressed during the trip */
     safety_guards_reset(state);
+    state->estop_during_trip = keep_estop_record;
 }
 
 #define S8_POST_MIN_S 5.0f
@@ -123,6 +139,19 @@ static void trip(safety_guard_state_t *state, safety_trip_t reason, const char *
     va_end(ap);
 }
 
+bool safety_guards_restore_trip(safety_guard_state_t *state, safety_trip_t reason)
+{
+    if (state->is_tripped) {
+        return false;
+    }
+    trip(state, reason, "restored after watchdog reset (latched before the reset)");
+    if (reason == SAFETY_TRIP_INEFFECTIVE) {
+        /* M-a: same unclearable latch as the live S9 path; try_clear refuses it. */
+        state->trip_ineffective = true;
+    }
+    return true;
+}
+
 /* Generic "0 means not configured" substitution, same convention
  * thermal_guard.c's effective_f() uses. */
 static float effective_f(float cfg_val, float fallback)
@@ -148,6 +177,279 @@ static bool s5_bad_read_now(const safety_guard_input_t *in)
                                 SAFETY_THERMO_FAULT_TCRANGE)) != 0u);
 }
 
+/* AT (owner 2026-11-19): every thermocouple is an in-chamber TC. The own J7 TC and the ESP
+ * zone readings (reduced by context_reduce_hottest() into zone_hot_max_c / zone_working_count)
+ * are all checked by S1/S2/S8. The helpers below are the single definition of "which TCs
+ * work right now" used by the tick and by the immediate-clear checks. */
+static bool guard_own_ok(const safety_guard_input_t *in)
+{
+    return !s5_bad_read_now(in);
+}
+
+static bool guard_zones_work(const safety_guard_input_t *in)
+{
+    return in->zone_working_count >= 1u && !isnan(in->zone_hot_max_c);
+}
+
+/* j7ride: the zones a lost own TC may be tolerated on. With a protocol >= 20 ESP they must be PROVEN live (and working);
+ * otherwise (pre-20 peer) any working zone, exactly as before. Never used for the trip direction (S1/S2/S8). */
+static bool guard_tolerance_zones_ok(const safety_guard_input_t *in)
+{
+    if (in->proof_capable) {
+        return in->zone_proven_count >= 1u && guard_zones_work(in);
+    }
+    return guard_zones_work(in);
+}
+
+bool safety_guards_s5_latest_sample_bad(const safety_guard_state_t *state)
+{
+    return state->s5_bad_streak > 0u;
+}
+
+/* An own-IC fault (OPEN/OVUV/TCRANGE bits, SPI itself fine) is tolerated for the rest of the
+ * firing while at least one zone TC works. A stale/NaN own reading with no fault bit, an SPI
+ * failure, or zero working zones is not tolerated (S5 trips as before). */
+bool safety_guards_s5_persistently_bad(const safety_guard_state_t *state, const safety_guard_cfg_t *cfg)
+{
+    uint16_t count_th = effective_u16(cfg->bad_read_count_threshold, BAD_READ_COUNT_DEFAULT);
+    float time_th = effective_f(cfg->bad_read_time_s, BAD_READ_TIME_S_DEFAULT);
+    return state->s5_bad_streak >= count_th && state->s5_bad_elapsed_s >= time_th;
+}
+
+#define S5_RIDE_NO_ZONE_GRACE_S 10.0f
+
+/* AT-10/AT-18: the own-fault ride-through preconditions, without the zone requirement. */
+static bool guard_ride_candidate(const safety_guard_state_t *state, const safety_guard_input_t *in)
+{
+    /* MED-1 (relaxed by j7ride, owner 2026-12-20): a J7-sourced zone has no own sensor once J7 faults. It rides through
+     * only when the ESP speaks protocol >= 20 AND a forwarded zone is proven live (proof_capable, zone_proven_count >= 1);
+     * with no proven zone the 10 s no-zone grace runs and S5 trips. */
+    if (in->s2_only_zone_count > 0u && !in->proof_capable) {
+        return false;
+    }
+    return state->s5_own_ok_in_run && s5_bad_read_now(in) && !in->spi_failed &&
+           ((in->fault_bits & (SAFETY_THERMO_FAULT_OPEN | SAFETY_THERMO_FAULT_OVUV |
+                                SAFETY_THERMO_FAULT_TCRANGE)) != 0u);
+}
+
+static bool guard_own_fault_tolerated(const safety_guard_state_t *state, const safety_guard_input_t *in)
+{
+    /* MED-1 (j7ride): tolerated only with a protocol >= 20 ESP and a proven forwarded zone (zone_working_count). */
+    if (in->s2_only_zone_count > 0u && !in->proof_capable) {
+        return false;
+    }
+    /* AT-10: only a fault that began while a run was enabled and the own TC had been good. */
+    return state->s5_own_ok_in_run && s5_bad_read_now(in) && !in->spi_failed &&
+           ((in->fault_bits & (SAFETY_THERMO_FAULT_OPEN | SAFETY_THERMO_FAULT_OVUV |
+                                SAFETY_THERMO_FAULT_TCRANGE)) != 0u) &&
+           guard_tolerance_zones_ok(in);
+}
+
+/* Hottest reading among every working TC (own with sheath lead, zones). false = none works. */
+static bool guard_hot_all(const safety_guard_input_t *in, float *hot)
+{
+    bool any = false;
+    float h = 0.0f;
+    if (guard_own_ok(in)) {
+        h = guard_hot_c(in);
+        any = true;
+    }
+    if (guard_zones_work(in) && (!any || in->zone_hot_max_c > h)) {
+        h = in->zone_hot_max_c;
+        any = true;
+    }
+    *hot = h;
+    return any;
+}
+
+/* S2 immediate condition: hottest working TC still over max setpoint + margin, or no TC works. */
+static bool guard_s2_still_over(const safety_guard_cfg_t *cfg, const safety_guard_input_t *in)
+{
+    float hot = 0.0f;
+    if (!guard_hot_all(in, &hot)) {
+        return true; /* A8: an unknown reading is not a pass */
+    }
+    return hot > in->max_zone_setpoint_c + effective_f(cfg->overshoot_margin_c, OVERSHOOT_MARGIN_C_DEFAULT);
+}
+
+/* S13 condition: the own TC is bad, no zone works, and a zone is stalled (its sample_counter
+ * stopped advancing). With the own TC ok a stalled zone is merely excluded (warn). */
+static bool guard_s13_condition(const safety_guard_input_t *in)
+{
+    return !guard_own_ok(in) && !guard_zones_work(in) && in->zone_stalled_any;
+}
+
+/* MED-2: hottest TC for S1 = hottest working TC, or an over-range zone value if hotter. */
+static bool guard_hot_s1(const safety_guard_input_t *in, float *hot)
+{
+    bool any = guard_hot_all(in, hot);
+    if (in->zone_over_any && isfinite(in->zone_over_c) && (!any || in->zone_over_c > *hot)) {
+        *hot = in->zone_over_c;
+        any = true;
+    }
+    return any;
+}
+
+/* S1 over the hottest working TC. have=false means no TC works: the streak resets (S5 owns that). */
+static bool s1_eval(safety_guard_state_t *state, const safety_guard_cfg_t *cfg, bool have, float hot)
+{
+    if (!(cfg->abs_max_temp_c > 0.0f)) {
+        state->s1_over_ceiling_streak = 0;
+        return false;
+    }
+    /* Owner decision 2026-09-24: S1 trips at abs_max_temp_c alone (no tighter limit). */
+    float ceiling = cfg->abs_max_temp_c;
+    if (have && hot > ceiling) {
+        if (state->s1_over_ceiling_streak < UINT8_MAX) {
+            state->s1_over_ceiling_streak++;
+        }
+        if (state->s1_over_ceiling_streak >= S1_OVER_CEILING_STREAK_TO_TRIP) {
+            trip(state, SAFETY_TRIP_OVERTEMP, "%.1fC > ceiling %.1fC for %u consecutive valid readings",
+                 (double)hot, (double)ceiling, (unsigned)state->s1_over_ceiling_streak);
+            return true;
+        }
+    } else {
+        state->s1_over_ceiling_streak = 0;
+    }
+    return false;
+}
+
+/* L-5: S2 heat evidence needs K4 energized AND the hot TC not falling. Falling = dropped at
+ * least 0.5 C over the last 120 s (scaled by history length until 120 s is known, minimum 10 s). */
+#define S2_FALL_WINDOW_S 120.0f
+#define S2_FALL_DROP_C 0.5f
+#define S2_HIST_PERIOD_S 10.0f
+static void s2_timer_reset(safety_guard_state_t *state)
+{
+    state->s2_over_elapsed_s = 0.0f;
+    state->s2_hist_n = 0u;
+    state->s2_hist_tick_s = 0.0f;
+}
+
+static void s2_hist_push(safety_guard_state_t *state, float hot, float dt_s)
+{
+    const uint8_t cap = (uint8_t)(sizeof state->s2_hist_c / sizeof state->s2_hist_c[0]);
+    if (state->s2_hist_n == 0u) {
+        state->s2_hist_c[0] = hot;
+        state->s2_hist_n = 1u;
+        state->s2_hist_tick_s = 0.0f;
+        return;
+    }
+    state->s2_hist_tick_s += dt_s;
+    if (state->s2_hist_tick_s < S2_HIST_PERIOD_S) {
+        return;
+    }
+    state->s2_hist_tick_s -= S2_HIST_PERIOD_S;
+    if (state->s2_hist_n < cap) {
+        state->s2_hist_c[state->s2_hist_n++] = hot;
+    } else {
+        for (uint8_t i = 1u; i < cap; i++) {
+            state->s2_hist_c[i - 1u] = state->s2_hist_c[i];
+        }
+        state->s2_hist_c[cap - 1u] = hot;
+    }
+}
+
+static bool s2_hot_falling(const safety_guard_state_t *state, float hot)
+{
+    if (state->s2_hist_n == 0u) {
+        return false;
+    }
+    float age = (float)(state->s2_hist_n - 1u) * S2_HIST_PERIOD_S + state->s2_hist_tick_s;
+    if (age < S2_HIST_PERIOD_S) {
+        return false;
+    }
+    if (age > S2_FALL_WINDOW_S) {
+        age = S2_FALL_WINDOW_S;
+    }
+    return (state->s2_hist_c[0] - hot) >= S2_FALL_DROP_C * (age / S2_FALL_WINDOW_S);
+}
+
+/* AT: per-zone SR-33 (TCRANGE near the ceiling counts toward S1) and per-zone S8 (each zone TC
+ * has its own rate window, reset when the zone is not usable and when it becomes usable again). */
+static bool zone_guards_eval(safety_guard_state_t *state, const safety_guard_cfg_t *cfg,
+                             const safety_guard_input_t *in)
+{
+    for (int z = 0; z < 3; z++) {
+        if (in->zone_ok[z] && !isnan(in->zone_c[z])) {
+            state->s1z_last_valid_c[z] = in->zone_c[z];
+            state->s1z_last_valid_known[z] = true;
+            state->s1z_tcrange_elapsed_s[z] = 0.0f;
+        } else if (cfg->abs_max_temp_c > 0.0f && in->context_valid && in->zone_tcrange[z] && !in->zone_open[z] &&
+                   state->s1z_last_valid_known[z] &&
+                   state->s1z_last_valid_c[z] >= cfg->abs_max_temp_c - S1_TCRANGE_NEAR_CEILING_MARGIN_C) {
+            state->s1z_tcrange_elapsed_s[z] += in->dt_s;
+            if (state->s1z_tcrange_elapsed_s[z] >= S1_TCRANGE_PERSIST_S) {
+                trip(state, SAFETY_TRIP_OVERTEMP,
+                     "zone %d TCRANGE after %.1fC (ceiling %.1fC): converter range exceeded near the ceiling", z,
+                     (double)state->s1z_last_valid_c[z], (double)cfg->abs_max_temp_c);
+                return true;
+            }
+        } else {
+            state->s1z_tcrange_elapsed_s[z] = 0.0f;
+        }
+
+        if (!(cfg->max_rate_c_per_min > 0.0f)) {
+            state->s8z_window_active[z] = false;
+            state->s8z_window_elapsed_s[z] = 0.0f;
+            state->s8z_over_rate_streak[z] = 0;
+            state->s8z_post_elapsed_s[z] = 0.0f;
+            state->s8z_notok_elapsed_s[z] = 0.0f;
+            continue;
+        }
+        if (!in->zone_ok[z] || isnan(in->zone_c[z])) {
+            /* LOW-3: survive short freshness misses; reset only after the zone has been
+             * not-working for more than borrowed_stale_s continuously. */
+            state->s8z_notok_elapsed_s[z] += in->dt_s;
+            /* AT-09: keep the window's wall clock honest across a short gap (as A11 does). */
+            if (state->s8z_window_active[z] && state->s8z_notok_elapsed_s[z] <= effective_f(cfg->borrowed_stale_s, 10.0f)) {
+                state->s8z_window_elapsed_s[z] += in->dt_s;
+            }
+            if (state->s8z_notok_elapsed_s[z] > effective_f(cfg->borrowed_stale_s, 10.0f)) {
+                state->s8z_window_active[z] = false;
+                state->s8z_window_elapsed_s[z] = 0.0f;
+                state->s8z_over_rate_streak[z] = 0;
+                state->s8z_post_elapsed_s[z] = 0.0f;
+            }
+            continue;
+        }
+        state->s8z_notok_elapsed_s[z] = 0.0f;
+        if (!state->s8z_window_active[z]) {
+            state->s8z_window_active[z] = true;
+            state->s8z_window_start_c[z] = in->zone_c[z];
+            state->s8z_window_elapsed_s[z] = 0.0f;
+            state->s8z_post_elapsed_s[z] = 0.0f;
+            continue;
+        }
+        state->s8z_window_elapsed_s[z] += in->dt_s;
+        float window_th = effective_f(cfg->rate_window_s, RATE_WINDOW_S_DEFAULT);
+        if (state->s8z_window_elapsed_s[z] >= window_th) {
+            float rate = (in->zone_c[z] - state->s8z_window_start_c[z]) / (state->s8z_window_elapsed_s[z] / 60.0f);
+            if (rate > cfg->max_rate_c_per_min) {
+                if (state->s8z_over_rate_streak[z] < UINT8_MAX) {
+                    state->s8z_over_rate_streak[z]++;
+                }
+            } else {
+                state->s8z_over_rate_streak[z] = 0;
+            }
+            if (state->s8z_over_rate_streak[z] >= S8_OVER_RATE_STREAK_TO_TRIP) {
+                for (int zz = 0; zz < 3; zz++) {
+                    state->s8z_post_elapsed_s[zz] = 0.0f; /* MED-1: post-latch hold starts now */
+                }
+                trip(state, SAFETY_TRIP_RATE,
+                     "zone %d %.1fC/min > max_rate_c_per_min %.1fC/min over %.0fs window, %u consecutive windows", z,
+                     (double)rate, (double)cfg->max_rate_c_per_min, (double)state->s8z_window_elapsed_s[z],
+                     (unsigned)state->s8z_over_rate_streak[z]);
+                return true;
+            }
+            state->s8z_window_start_c[z] = in->zone_c[z];
+            state->s8z_window_elapsed_s[z] = 0.0f;
+            state->s8z_post_elapsed_s[z] = 0.0f;
+        }
+    }
+    return false;
+}
+
 /* S8 clear test. strict=true: a RATE trip is latched (post-trip window state valid).
  * strict=false: called for a TEST latch (REVIEW_TRIPWP2 MED-1). The s8_post_* windows are
  * tracked for TEST latches too (saftyfx3 LOW-1) and are checked here, in addition to the
@@ -158,9 +460,30 @@ static bool s8_clear_refuse(const safety_guard_cfg_t *cfg, const safety_guard_in
     if (cfg->max_rate_c_per_min <= 0.0f) {
         return false;
     }
-    /* review saftyfx6 F4: unknown reading refuses; s8clrfx2 LOW-3: so does NaN flagged valid. */
-    if (!in->tc_valid || isnan(in->tc_c)) {
+    /* review saftyfx6 F4: unknown reading refuses; s8clrfx2 LOW-3: so does NaN flagged valid.
+     * AT: that now means NO TC works (own unusable and no working zone). */
+    bool own_num = in->tc_valid && !isnan(in->tc_c);
+    if (!own_num && !guard_zones_work(in)) {
         return true;
+    }
+    /* AT: every zone TC with a frozen S8 window is checked the same way (whole-hold average
+     * from the window start, floored at S8_POST_MIN_S). The strict two-window post streak
+     * stays own-TC only (known gap, KNOWN_ISSUES AT-). */
+    for (int z = 0; z < 3; z++) {
+        if (state->s8z_window_active[z] && in->zone_ok[z] && !isnan(in->zone_c[z])) {
+            float held = state->s9_verify_elapsed_s > state->s8z_post_elapsed_s[z]
+                             ? state->s9_verify_elapsed_s : state->s8z_post_elapsed_s[z];
+            float el = state->s8z_window_elapsed_s[z] + held;
+            if (el < S8_POST_MIN_S) {
+                el = S8_POST_MIN_S;
+            }
+            if (((in->zone_c[z] - state->s8z_window_start_c[z]) / (el / 60.0f)) > cfg->max_rate_c_per_min) {
+                return true;
+            }
+        }
+    }
+    if (!own_num) {
+        return false; /* own windows need an own reading; the zones were checked above */
     }
     if (strict) {
         /* review s8clrfx2 LOW-1: a grant needs TWO consecutive full post-trip windows
@@ -325,20 +648,24 @@ static bool guard_condition_still_immediate(safety_trip_t reason, const safety_g
          * one. (S9 is not listed: it escalates by itself in the tripped path.) */
         return test_trip_masks_real_condition(cfg, in, state);
     case SAFETY_TRIP_SENSOR_INVALID: /* S5 */
-        return s5_bad_read_now(in);
+        return s5_bad_read_now(in) && !guard_own_fault_tolerated(state, in);
     case SAFETY_TRIP_OVERTEMP: /* S1 -- reading still above the absolute ceiling right now
                                 * (REVIEW_SAFTYFW_TRIP_PATH T1: the S1 debounce counts exactly
                                 * this level; refusing here never loosens the guard). */
         /* Review saftyfx6 F4: an unknown reading (bad TC) is not a pass -- refuse. */
-        return cfg->abs_max_temp_c > 0.0f && (!in->tc_valid || guard_hot_c(in) > cfg->abs_max_temp_c);
+        {
+            float hot_all = 0.0f;
+            return cfg->abs_max_temp_c > 0.0f &&
+                   (!guard_hot_all(in, &hot_all) || hot_all > cfg->abs_max_temp_c);
+        }
     case SAFETY_TRIP_RATE: /* S8 -- see s8_clear_refuse(); strict = a real RATE trip is latched */
         return s8_clear_refuse(cfg, in, state, true);
     case SAFETY_TRIP_OVER_SETPOINT: /* S2 -- still over max zone setpoint + margin right now */
         return in->context_valid && cfg->tc_placement_valid &&
-               cfg->tc_placement_mode == SAFETY_TC_CHAMBER_AGREED && in->zone_count > 0u &&
+               cfg->tc_placement_mode == SAFETY_TC_CHAMBER_AGREED &&
+               (in->zone_count > 0u || in->s2_only_zone_count > 0u) &&
                /* A8 (guard audit 2026-10-14): an unknown reading is not a pass -- refuse, as S1 does. */
-               (!in->tc_valid ||
-                guard_hot_c(in) > in->max_zone_setpoint_c + effective_f(cfg->overshoot_margin_c, OVERSHOOT_MARGIN_C_DEFAULT));
+               guard_s2_still_over(cfg, in);
     case SAFETY_TRIP_LOAD_STUCK_ON: /* S3 -- current still present with nothing commanded on */
         return in->context_valid && in->any_current_present && !in->relay_commanded_recently;
     case SAFETY_TRIP_FROZEN_SENSOR: /* S11 -- reading still sitting at the value that tripped it.
@@ -384,14 +711,22 @@ static bool guard_condition_still_immediate(safety_trip_t reason, const safety_g
         return in->cj_invalid || isnan(in->cj_c) ||
                (in->cj_c > effective_f(cfg->cj_max_c, CJ_MAX_C_DEFAULT));
     case SAFETY_TRIP_BORROWED_STALE: /* S13 -- channel still not producing fresh samples */
-        return (cfg->tc_source == SAFETY_TC_SOURCE_BORROWED_ZONE ||
-                cfg->tc_source == SAFETY_TC_SOURCE_BOTH) &&
-               !in->sample_counter_advancing;
+        return guard_s13_condition(in);
     case SAFETY_TRIP_LINK_DEAD: /* S6b -- link still silent right now */
         return !in->link_up;
     default:
         return false;
     }
+}
+
+bool safety_guards_s9_evidence_building(const safety_guard_state_t *state, bool current_sensing_disabled,
+                                        bool any_current_present, bool current_sensing_commissioned)
+{
+    if (state == NULL || !state->is_tripped || current_sensing_disabled) {
+        return false;
+    }
+    return (state->s9_verify_active && any_current_present && current_sensing_commissioned) ||
+           state->s9_current_present_streak > 0u;
 }
 
 bool safety_guards_try_clear(safety_guard_state_t *state, const safety_guard_cfg_t *cfg,
@@ -422,9 +757,9 @@ bool safety_guards_try_clear(safety_guard_state_t *state, const safety_guard_cfg
      * tripped path before S9 finishes, re-arming a possibly welded K4. Independent of
      * the latched reason; refusal only, so it can only keep a guard watching. An
      * uncommissioned or disabled chain is excluded (S9 only warns there, see below). */
-    if (state->is_tripped && !in->current_sensing_disabled &&
-        ((state->s9_verify_active && in->any_current_present && in->current_sensing_commissioned) ||
-         state->s9_current_present_streak > 0u)) {
+    if (state->is_tripped &&
+        safety_guards_s9_evidence_building(state, in->current_sensing_disabled, in->any_current_present,
+                                           in->current_sensing_commissioned)) {
         return false;
     }
 
@@ -565,6 +900,15 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
     state->ct_guards_disabled = in->current_sensing_disabled;
 
     if (state->is_tripped) {
+        if (in->estop_pressed && state->reason != SAFETY_TRIP_ESTOP) {
+            state->estop_during_trip = true; /* L7: S7 cannot take the latch (one reason at a time), so record it */
+        }
+        /* AT: time since the per-zone S8 windows froze (clear check, see s8_clear_refuse). */
+        for (int z = 0; z < 3; z++) {
+            if (state->s8z_window_active[z] && in->dt_s > 0.0f) {
+                state->s8z_post_elapsed_s[z] += in->dt_s;
+            }
+        }
         /* Review saftyfx6 F2: after an S8 trip keep measuring a fresh rate so the
          * clear refusal in guard_condition_still_immediate() is bounded in time.
          * Only used by the clear check; never touches the trip path. */
@@ -710,6 +1054,9 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
         }
         return false; /* already latched -- caller should have de-energized K4 already */
     }
+    if (in->heat_commanded) {
+        state->estop_during_trip = false; /* L7: the record ends when heat is next commanded */
+    }
 
     /* --- S16: config_store RAM integrity corrupted twice this boot ---------
      * config_store_flash.c's config_store_check_ram_integrity() (ticked by
@@ -814,8 +1161,44 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
      * falling through to S1/S11/S12 below with an un-flagged garbage
      * value. */
     bool bad_read = s5_bad_read_now(in);
+    /* AT-10: per-run ride-through latch. Set while K4 is energized and the own TC reads good;
+     * cleared the moment the run ends (relay de-energized). A fault present before the run, or
+     * during a run that never saw a good own read, is never tolerated. */
+    /* AT-22: only a real own-TC read counts (valid sample or a MAX31856 fault-bit read); an SPI
+     * failure or a not-yet-sampled NaN does not unlock enable. */
+    if (!in->spi_failed && (in->tc_valid || in->fault_bits != 0u)) {
+        state->s5_seen_read = true;
+    }
+    if (in->relay_deenergized) {
+        if (state->s5_resume_pending) {
+            /* AT-15: allowance restored after a benign reboot; hold it while K4 is still off. */
+            state->s5_resume_age_s += in->dt_s;
+            if (state->s5_resume_age_s >= SAFETY_GUARD_RESUME_WAIT_S) {
+                state->s5_resume_pending = false;
+                state->s5_own_ok_in_run = false;
+            }
+        } else {
+            state->s5_own_ok_in_run = false;
+        }
+    } else {
+        state->s5_resume_pending = false;
+        if (!bad_read) {
+            state->s5_own_ok_in_run = true;
+        }
+    }
     bool tc_usable = true; /* false on a bad read: S2/S10 hold, see context_guards */
 
+    /* AT-18 (owner 2026-11-19): during own-fault ride-through a no-working-zone gap (link blip, ESP
+     * reboot, OTA) gets S5_RIDE_NO_ZONE_GRACE_S before S5 trips. */
+    if (guard_ride_candidate(state, in) && !guard_tolerance_zones_ok(in)) {
+        state->s5_nozone_s += in->dt_s;
+    } else {
+        state->s5_nozone_s = 0.0f;
+    }
+
+    if (!bad_read) {
+        state->s1_tcrange_near_ceiling_s = 0.0f; /* M2: a good reading ends the window */
+    }
     if (bad_read) {
         if (state->s5_bad_streak < UINT16_MAX) {
             state->s5_bad_streak++;
@@ -824,20 +1207,20 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
 
         /* SR-33: TCRANGE right after a good reading within S1_TCRANGE_NEAR_CEILING_MARGIN_C of
          * abs_max_temp_c means the converter ran out of range going UP; treat it as S1 (same streak)
-         * instead of waiting blind_grace_s. The SPI/OPEN/OVUV paths are unchanged. */
+         * instead of waiting blind_grace_s. The SPI/OPEN/OVUV paths are unchanged.
+         * SR-33 (owner 2026-11-29): OPEN means open circuit, not over-range; OPEN|TCRANGE is S5. */
         if (cfg->abs_max_temp_c > 0.0f && !in->spi_failed && state->s1_last_valid_known &&
             (in->fault_bits & SAFETY_THERMO_FAULT_TCRANGE) != 0u &&
+            (in->fault_bits & SAFETY_THERMO_FAULT_OPEN) == 0u &&
             state->s1_last_valid_c >= cfg->abs_max_temp_c - S1_TCRANGE_NEAR_CEILING_MARGIN_C) {
-            if (state->s1_tcrange_near_ceiling_streak < UINT8_MAX) {
-                state->s1_tcrange_near_ceiling_streak++;
-            }
-            if (state->s1_tcrange_near_ceiling_streak >= S1_OVER_CEILING_STREAK_TO_TRIP) {
+            state->s1_tcrange_near_ceiling_s += in->dt_s;
+            if (state->s1_tcrange_near_ceiling_s >= S1_TCRANGE_PERSIST_S) {
                 trip(state, SAFETY_TRIP_OVERTEMP, "TCRANGE after %.1fC (ceiling %.1fC): converter range exceeded near the ceiling",
                      (double)state->s1_last_valid_c, (double)cfg->abs_max_temp_c);
                 return true;
             }
         } else {
-            state->s1_tcrange_near_ceiling_streak = 0;
+            state->s1_tcrange_near_ceiling_s = 0.0f;
         }
 
         uint16_t count_th = effective_u16(cfg->bad_read_count_threshold, BAD_READ_COUNT_DEFAULT);
@@ -876,6 +1259,13 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
                  * been blind" -- are unaffected. */
                 if (in->safety_tc_not_installed_declared) {
                     state->s5_not_installed = true;
+                } else if (guard_own_fault_tolerated(state, in)) {
+                    /* AT (owner 2026-11-19): the own IC reports a fault but a zone TC still
+                     * works. Warn only (s5_warn above); S1/S2/S8 keep running on the zones
+                     * below. The elapsed time keeps accumulating, so the moment no TC works
+                     * any more this trips at once. */
+                } else if (guard_ride_candidate(state, in) && state->s5_nozone_s < S5_RIDE_NO_ZONE_GRACE_S) {
+                    /* AT-18: ride-through, no working zone yet but inside the 10 s grace. */
                 } else {
                     trip(state, SAFETY_TRIP_SENSOR_INVALID,
                          "blind for %.1fs (>= blind_grace_s %.1fs), %u consecutive bad reads",
@@ -899,6 +1289,34 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
         if (s12_evaluate(state, cfg, in)) { /* PN-04: also runs on an unknown CJ */
             return true;
         }
+        /* AT: S1 on the working zone TCs (the own reading is unusable). */
+        {
+            float zhot = 0.0f;
+            bool zany = guard_hot_s1(in, &zhot);
+            if (s1_eval(state, cfg, zany, zhot)) {
+                return true;
+            }
+        }
+        /* LOW-4: own TC faulted -> S11 (frozen value) on each working zone while heating. */
+        for (int z = 0; z < 3; z++) {
+            if (in->zone_ok[z] && !isnan(in->zone_c[z]) && in->heat_commanded) {
+                if (!state->s11z_active[z] || in->zone_c[z] != state->s11z_last_c[z]) {
+                    state->s11z_active[z] = true;
+                    state->s11z_last_c[z] = in->zone_c[z];
+                    state->s11z_elapsed_s[z] = 0.0f;
+                } else {
+                    state->s11z_elapsed_s[z] += in->dt_s;
+                    if (state->s11z_elapsed_s[z] >= effective_f(cfg->frozen_window_s, FROZEN_WINDOW_S_DEFAULT)) {
+                        trip(state, SAFETY_TRIP_FROZEN_SENSOR,
+                             "zone %d reading unchanged at %.1fC for %.0fs while heat commanded", z,
+                             (double)in->zone_c[z], (double)state->s11z_elapsed_s[z]);
+                        return true;
+                    }
+                }
+            } else {
+                state->s11z_active[z] = false;
+            }
+        }
         /* A11 (guard audit 2026-10-14): keep the S8 window's wall-clock honest across
          * a bad read. Skipping dt here made elapsed shorter than real time while
          * delta_c kept growing, inflating the rate (nuisance trip). The window stays
@@ -906,45 +1324,34 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
         if (state->s8_window_active && in->dt_s > 0.0f) {
             state->s8_window_elapsed_s += in->dt_s;
         }
-        tc_usable = false;
+        if (zone_guards_eval(state, cfg, in)) {
+            return true;
+        }
+        tc_usable = guard_zones_work(in);
         goto context_guards;
     }
 
     state->s1_last_valid_c = in->tc_c;
     state->s1_last_valid_known = true;
-    state->s1_tcrange_near_ceiling_streak = 0;
+    state->s1_tcrange_near_ceiling_s = 0.0f;
     state->s5_bad_streak = 0;
     state->s5_bad_elapsed_s = 0.0f;
     state->s5_warn = false;
     state->s5_not_installed = false;
+    for (int z = 0; z < 3; z++) {
+        state->s11z_active[z] = false; /* LOW-4: zone S11 runs only while the own TC is faulted */
+    }
 
     /* --- S1: absolute over-temperature ---------------------------------------
      * abs_max_temp_c == 0 means "not commissioned" -- never trip, and never
      * accumulate a streak toward one (SAFETY_MODEL.md section 4, S1: "has
      * no default and must be commissioned"). */
-    if (cfg->abs_max_temp_c > 0.0f) {
-        /* Owner decision 2026-09-24: the safety processor is a backup in
-         * case the ESP fails, and must not run a tighter limit than the
-         * ESP's own ceiling. S1 always trips at abs_max_temp_c alone --
-         * the SET_FIRING_CEILING (0x09) tightening layered on top of it
-         * (firing_max_c + firing_margin_c, min()'d against abs_max_temp_c)
-         * has been removed. */
-        float ceiling = cfg->abs_max_temp_c;
-
-        if (in->tc_valid && guard_hot_c(in) > ceiling) {
-            if (state->s1_over_ceiling_streak < UINT8_MAX) {
-                state->s1_over_ceiling_streak++;
-            }
-            if (state->s1_over_ceiling_streak >= S1_OVER_CEILING_STREAK_TO_TRIP) {
-                trip(state, SAFETY_TRIP_OVERTEMP, "%.1fC > ceiling %.1fC for %u consecutive valid readings",
-                     (double)guard_hot_c(in), (double)ceiling, (unsigned)state->s1_over_ceiling_streak);
-                return true;
-            }
-        } else {
-            state->s1_over_ceiling_streak = 0;
+    {
+        float hot_all = 0.0f;
+        bool have_hot = guard_hot_s1(in, &hot_all);
+        if (s1_eval(state, cfg, have_hot, hot_all)) {
+            return true;
         }
-    } else {
-        state->s1_over_ceiling_streak = 0;
     }
 
     /* --- S11: frozen safety reading -------------------------------------------
@@ -1073,6 +1480,10 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
      * value at all until S5 either clears or this whole guard set is
      * latched by S5's own trip. */
 
+    if (zone_guards_eval(state, cfg, in)) {
+        return true;
+    }
+
 context_guards:
     /* --- Context-dependent guards: S2, S3, S4, S10, S13 -----------------------
      * SAFETY_MODEL.md section 5, rule 2: "stale context is no context" -- and
@@ -1086,7 +1497,7 @@ context_guards:
      * context went stale must not silently resume and trip on its
      * pre-staleness progress once context returns. */
     if (!in->context_valid) {
-        state->s2_over_elapsed_s = 0.0f;
+        s2_timer_reset(state);
         state->s3_stuck_elapsed_s = 0.0f;
         state->s4_warn = false;
         state->s10_warn = false;
@@ -1113,7 +1524,7 @@ context_guards:
          * from before SIM_PLANT started reporting must not silently resume
          * and trip on its pre-disable progress once it stops. */
         if (in->sim_plant_disable_active) {
-            state->s2_over_elapsed_s = 0.0f;
+            s2_timer_reset(state);
             state->s3_stuck_elapsed_s = 0.0f;
             state->s4_warn = false;
         } else {
@@ -1122,26 +1533,40 @@ context_guards:
          * chamber setpoint is meaningless (SAFETY_MODEL.md section 4, S2).
          * zone_count == 0 means "no active zones this tick", same inactive
          * treatment as stale context. */
+        float s2_hot = 0.0f;
         if (!tc_usable) {
-            /* bad TC read: hold the S2 accumulator (F6), as before this tick's early return */
+            /* no TC works: hold the S2 accumulator (F6), as before this tick's early return */
         } else if (cfg->tc_placement_valid && cfg->tc_placement_mode == SAFETY_TC_CHAMBER_AGREED &&
-            in->zone_count > 0u && in->tc_valid) {
+            (in->zone_count > 0u || in->s2_only_zone_count > 0u) && guard_hot_all(in, &s2_hot)) {
             float margin = effective_f(cfg->overshoot_margin_c, OVERSHOOT_MARGIN_C_DEFAULT);
-            if (guard_hot_c(in) > in->max_zone_setpoint_c + margin) {
-                state->s2_over_elapsed_s += in->dt_s;
+            if (s2_hot > in->max_zone_setpoint_c + margin) {
+                /* M1: accumulate only while there is heat evidence (current present, a relay
+                 * commanded on within the correlation window, or a CT-less board whose K4 is
+                 * still energized). A natural cool-down after a step-down segment with the
+                 * elements off must not trip S2. Without evidence the timer is HELD (not
+                 * reset), so intermittent heat still accumulates. */
+                s2_hist_push(state, s2_hot, in->dt_s);
+                /* L-5: a dead (commissioned) CT with a stuck SSR and the ESP commanding off:
+                 * K4 energized and the hot TC not falling is heat evidence too. */
+                bool s2_heat = in->any_current_present || in->relay_commanded_recently ||
+                               (in->current_sensing_disabled && !in->relay_deenergized) ||
+                               (!in->relay_deenergized && !s2_hot_falling(state, s2_hot));
+                if (s2_heat) {
+                    state->s2_over_elapsed_s += in->dt_s;
+                }
                 float time_th = effective_f(cfg->overshoot_time_s, OVERSHOOT_TIME_S_DEFAULT);
                 if (state->s2_over_elapsed_s >= time_th) {
                     trip(state, SAFETY_TRIP_OVER_SETPOINT,
                          "%.1fC > max setpoint %.1fC + overshoot_margin_c %.1fC for %.0fs",
-                         (double)guard_hot_c(in), (double)in->max_zone_setpoint_c, (double)margin,
+                         (double)s2_hot, (double)in->max_zone_setpoint_c, (double)margin,
                          (double)state->s2_over_elapsed_s);
                     return true;
                 }
             } else {
-                state->s2_over_elapsed_s = 0.0f;
+                s2_timer_reset(state);
             }
         } else {
-            state->s2_over_elapsed_s = 0.0f;
+            s2_timer_reset(state);
         }
 
         /* --- S3: load active with no heat commanded ----------------------------
@@ -1180,8 +1605,8 @@ context_guards:
          * CHAMBER_AGREED only, same reasoning as S2 (SAFETY_MODEL.md section
          * 4, S10). Compares against the caller-supplied *nearest* valid zone
          * reading, never the mean -- kilns stratify. */
-        if (!tc_usable) {
-            /* bad TC read: hold the S10 state (F6) */
+        if (!guard_own_ok(in)) {
+            /* own TC unusable (S10 compares the own TC only): hold the S10 state (F6) */
         } else if (cfg->tc_placement_valid && cfg->tc_placement_mode == SAFETY_TC_CHAMBER_AGREED &&
             in->zone_count > 0u && in->tc_valid) {
             float disagree_c = effective_f(cfg->tc_disagreement_c, TC_DISAGREEMENT_C_DEFAULT);
@@ -1202,32 +1627,28 @@ context_guards:
             state->s10_warn = false;
         }
 
-        /* --- S13: borrowed channel not updating -- graduated, like S5 ---------
-         * BORROWED_ZONE/BOTH only. sample_counter_advancing is the caller's
-         * already-computed "did the zone's sample_counter move since last
-         * frame" fact (SAFETY_MODEL.md section 4, S13) -- this module only
-         * owns the elapsed-time accumulation and the two thresholds. */
-        if (cfg->tc_source == SAFETY_TC_SOURCE_BORROWED_ZONE || cfg->tc_source == SAFETY_TC_SOURCE_BOTH) {
-            if (!in->sample_counter_advancing) {
-                state->s13_stale_elapsed_s += in->dt_s;
-                float warn_th = effective_f(cfg->borrowed_stale_s, BORROWED_STALE_S_DEFAULT);
-                float trip_th = effective_f(cfg->borrowed_stale_trip_s, BORROWED_STALE_TRIP_S_DEFAULT);
-                if (state->s13_stale_elapsed_s >= warn_th) {
-                    state->s13_warn = true;
-                    if (state->s13_stale_elapsed_s >= trip_th) {
-                        trip(state, SAFETY_TRIP_BORROWED_STALE,
-                             "borrowed sample_counter stale for %.1fs (>= borrowed_stale_trip_s %.1fs)",
-                             (double)state->s13_stale_elapsed_s, (double)trip_th);
-                        return true;
-                    }
+        /* --- S13: zone TC channel stalled -- graduated, like S5 ----------------------
+         * AT (owner 2026-11-19): the zones are always in-chamber TCs. A zone whose
+         * sample_counter stops advancing is excluded from the reading (zone_stalled_any);
+         * while the own TC works that only warns. When the own TC is faulted and no zone
+         * works any more, with a zone stalled, the stall time accumulates and trips at
+         * borrowed_stale_trip_s (the S5 blind time normally trips first). */
+        if (guard_s13_condition(in)) {
+            state->s13_stale_elapsed_s += in->dt_s;
+            float warn_th = effective_f(cfg->borrowed_stale_s, BORROWED_STALE_S_DEFAULT);
+            float trip_th = effective_f(cfg->borrowed_stale_trip_s, BORROWED_STALE_TRIP_S_DEFAULT);
+            if (state->s13_stale_elapsed_s >= warn_th) {
+                state->s13_warn = true;
+                if (state->s13_stale_elapsed_s >= trip_th) {
+                    trip(state, SAFETY_TRIP_BORROWED_STALE,
+                         "zone sample_counter stale for %.1fs (>= borrowed_stale_trip_s %.1fs), no working TC left",
+                         (double)state->s13_stale_elapsed_s, (double)trip_th);
+                    return true;
                 }
-            } else {
-                state->s13_stale_elapsed_s = 0.0f;
-                state->s13_warn = false;
             }
         } else {
             state->s13_stale_elapsed_s = 0.0f;
-            state->s13_warn = false;
+            state->s13_warn = in->zone_stalled_any;
         }
 
         /* --- S14: zone current above its measured normal -- WARN only ---------
@@ -1352,7 +1773,10 @@ context_guards:
             }
         } else if (!cfg->ct_topology_summed) {
             for (int ch = 0; ch < 3; ch++) {
-                bool active = !in->current_sensing_disabled && cfg->i_normal_valid[ch] &&
+                /* M2: a non-identity map without a committed zone_ct_channel cannot say which zone's normal this
+                 * channel's relay belongs to -- skip, never compare against the wrong normal. */
+                bool active = !cfg->ct_channel_map_nonidentity && !in->current_sensing_disabled &&
+                              cfg->i_normal_valid[ch] &&
                               cfg->i_normal_a[ch] > 0.0f &&
                               in->amps_valid[ch] && in->relay_commanded_now_for_ct[ch];
                 if (!active) {
@@ -1509,6 +1933,9 @@ uint16_t safety_guards_warn_mask(const safety_guard_state_t *state)
     }
     if (state->s5_warn) {
         mask |= (uint16_t)(1u << 4);
+    }
+    if (state->estop_during_trip) {
+        mask |= (uint16_t)(1u << 7); /* L7: S7's own slot (code 8 - 1): the E-stop was pressed while another trip was latched */
     }
     if (state->s9_uncommissioned_warn) {
         mask |= (uint16_t)(1u << 9);

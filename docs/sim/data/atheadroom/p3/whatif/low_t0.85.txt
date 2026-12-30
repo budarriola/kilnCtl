@@ -1,0 +1,10 @@
+HRC FIRE n=3637 zone 2 level 1059.8 P 0.861 thr 0.85 multi
+HRC DWELL_FINISH soaked 0 dwell_n 1440 t_test 1059.8 why dwell ended at the 4 h maximum without settling: flagged not soaked
+HRC   zone 0 dz_ok 1 dz_soaked 0 dz_conv 1 u_inf 0.8527
+HRC   zone 1 dz_ok 1 dz_soaked 0 dz_conv 1 u_inf 0.2513
+HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 0 u_inf 0.9183
+autotune: state 5 (DONE) flags 0x20010344, ended at 54482 s (15.13 h), T_test 1060 C, dwell 14400 s, peak 1073 C, reason "dwell ended at the 4 h maximum without settling: flagged not soaked"
+  phases: RAMP@1s HOLD@25451s CLIMB@28924s SETTLE@36371s DWELL@40381s; checkpoint tick 28921, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 3600 s remaining
+  result zone 0 (bottom): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 156) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 186) Kp nan Ti nan s alpha nan beta nan

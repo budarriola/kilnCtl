@@ -30,6 +30,8 @@
 
 #include "autotune_engine.h"
 #include "profile_executor.h"
+#include "profile_feasibility.h"
+#include "run_state.h" /* run_state_record_t (the last_run breadcrumb) */
 
 /* Buffer-size expressions shared with dashboard_http.c's two call sites and
  * with test_dashboard_json.c, so the test can never go stale against a
@@ -67,6 +69,9 @@
  * is 24B, plus the 8B value = 32B more, bringing the worst case to
  * 616+32 = 648B.
  *
+ * 2026-12-05: a per-zone ,"heatwork":{...} object (heatwork_estimator.h) adds
+ * ~110B worst case to this shape (701+110 = ~811B of the 1024 allowance); its next_cone/next_pct pair adds ~25B more (~836B).
+ *
  * HP-02 (2026-09-27) added "relay_starved_s" (%.1f, "-1234567.0" = 10B
  * value, 18B key+colon+comma) and "relay_denied_reason" (%u on a uint8_t,
  * "255" = 3B, 22B key+colon+comma) to BOTH shapes: 10+18+3+22 = 53B more,
@@ -78,11 +83,22 @@
  * AUX_OUTPUTS_COUNT (4) objects of
  * `{"relay":4,"commanded_on":false,"actuated_on":false,"rule_reason":255}`
  * = 71B worst case each, plus 1B of separator = 72B x 4 = 288B, plus the
- * `,"aux":[` / `]` framing (9B) = 297B. The fixed part was raised 960 -> 1344
- * (+384B) to carry it with headroom (and later 1344 -> 1920, see below: the real value is the
- * #define, 1920 + MAX31856_CHANNEL_COUNT * 1024); the buffer is a PSRAM heap allocation
+ * `,"aux":[` / `]` framing (9B) = 297B. The history of the fixed part (960 -> 1344 -> 1920 -> ...) is superseded: the real value is the
+ * #define below, 4352 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET + MAX31856_CHANNEL_COUNT * 1024 = 8064 B, measured by test_dashboard_json.c (witness object + trim_drop
+ * 821 B of its 896 B, 1397 B with the 576 B hook; whole document 7335 B RUNNING / 7431 B FAULTED); the buffer is a PSRAM heap allocation
  * (dashboard_exec_http.c), never a task-stack buffer. */
-#define DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (1920 + MAX31856_CHANNEL_COUNT * 1024)
+/* WP10b: the witness object's read-only extension hook (profiles_live_witness_http.c wit_witness_extra: run identity, learned start, predicted cones,
+ * cone_set_pre) adds up to 48 + 448 + 80 = 576 B that the 896 B above does not count; DASHBOARD_JSON_WITNESS_HOOK_BUDGET (640 B, 64 B margin) is added to the
+ * buffer, a PSRAM heap allocation, so no .dram0.bss. test_dashboard_json.c renders the worst case with a stub hook that fills 448 B. */
+#define DASHBOARD_JSON_WITNESS_HOOK_BUDGET 640
+/* PLAN-LEFT: the `"plan_ahead":[[s,c],...],` member -- up to 1 + 2 * PROFILE_MAX_SEGMENTS points of at most 24 B ("[4294967295,-1234.5],") plus the key; 640 B (heap). */
+#define DASHBOARD_JSON_PLAN_AHEAD_BUDGET 640
+#define DASHBOARD_JSON_PLAN_AHEAD_MAX 640
+/* dashclarity M2: sized from the measured WHOLE document (test_dashboard_json.c, dashboard_json_format_exec_status: header with fully escaped reasons,
+ * weak_release, last_run, witness + hook, trim_drop, ct_drift, 3 zones, aux): 7431 B worst case (FAULTED; 7335 B RUNNING), so 4352 + 640 + 3 * 1024 = 8064 B (4416 + 640 + 3 * 1024 = 8128 B since 2026-12-20: hold_clock and hot_stop_zone / hot_stop_c grew the witness object past its 896 B sub-budget, now 960 B; heap, not internal RAM) ; the G12 `"ct_none":135,` key adds 14 B (7445 B worst case, inside the same sub-budgets)
+ * leaves 633 B. The old 2816 fixed part (6528 B) dropped the third zone and the aux array. PSRAM heap (dashboard_exec_http.c): no internal
+ * .bss and no task stack. */
+#define DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (5184 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET + DASHBOARD_JSON_PLAN_AHEAD_BUDGET + MAX31856_CHANNEL_COUNT * 1024) /* WP7b: +896 B for the witness object and trim_drop; WP10b: + the hook; stop package LOW-5: +256 B, two further packages add keys */
 
 /* Aux on_time_s/switch_count (uint32, 10B each) add 49B per object, 4 x = ~200B;
  * the fixed part was raised 1344 -> 1920 to carry them. */
@@ -185,7 +201,10 @@
 /* 2026-10-10: 5760 -> 5888 (+128). cfg_fs_mount.c's format-pending reason
  * buffer grew 96 -> 160 B (review R2ACE L1: the gate text was truncated), so
  * cfg_fs_format_reason can be 64 B longer. PSRAM-allocated. */
-#define DASHBOARD_JSON_STATUS_BUF_SIZE 5888
+/* 2026-11-29: 5888 -> 6016 (+128). Each channel no zone owns now carries ",\"unassigned\":true" (19 B,
+ * only when true); the worst case (every channel unassigned) left 42 B. PSRAM-allocated. */
+/* 2026-12-26: 6016 -> 6272 (+256). COOLING: the "cooling" object, COOLING_JSON_MAX (224) B worst case. PSRAM-allocated. */
+#define DASHBOARD_JSON_STATUS_BUF_SIZE 6272
 
 /* Spare-relay WP-6: /api/status's `"aux":[...]` block, one object per ENABLED
  * aux output (an empty array when none): `{"relay":N,"on":b,"source":"s"}`,
@@ -241,6 +260,66 @@ void json_escape(const char *src, char *out, size_t out_cap);
 size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st,
                                bool control_fields);
 
+/* WP7b (docs/WITNESS_CONE.md sec 5.1, 7): the run-level `witness` object of GET /api/profile_exec, appended as `"witness":{...},`
+ * (with the trailing comma, before the "zones" array) from the snapshot fields already in `st` -- no copy of any status on the
+ * caller's stack. Omitted entirely (returns `o` unchanged) while st->state is IDLE (no firing has run since boot). Temperatures are
+ * CELSIUS (the front end converts with temp_unit); a NaN/inf or unknown value is `null`. `limited_by` strings are the
+ * witness_limited_by_name() ones ("add_max", never "add_30"). `cone_label` (may be NULL) maps a cone_table index to its label for
+ * "cone_set" (labels in guide, firing, guard order); NULL or a NULL return prints the index as a number's string.
+ * Fields: seg (null = none), setup, hot_start, pre_done, pinned_zone (null = all sets drive), scheduled_dwell_min, added_min,
+ * headroom_min, net_min, seq, cone_gen, cone_set (null until frozen), placed_mask, observed_mask, anchored_mask, and zones[] =
+ * {zone, placed, observed, anchored, duty_mean_300s, own_setpoint_c, trim_applied_c} for every active or placed zone. Worst case is
+ * about 740 B plus trim_drop, WP11's look_due / look_eta_min / look_note and the cached run / learned_start / pred text (448 B cap): 1304 B worst case in all
+ * (test_dashboard_json.c). The object is in GET /api/profile_exec, not /api/status; the test asserts the whole 3-zone document in
+ * DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (5719 of 5888 B). */
+/* WP7b: `"trim_drop":{"mask":<zone bits>,"why":<profile_trim_verdict_t, 0 = none>,"zone":<first offending zone>}` -- no trailing comma
+ * (the start answer ends the object with it; GET /api/profile_exec appends a comma). Pure: the caller reads profile_executor_get_trim_drop(). */
+size_t append_trim_drop_json(char *json, size_t cap, size_t o, uint8_t mask, uint8_t why, uint8_t zone);
+
+/* The tail of GET /api/profile_exec in its fixed order: `"witness":{...},` (omitted while IDLE), `"trim_drop":{...},`, `"ct_drift":<zone bits>,"ct_drift_a":[<mean A per zone, 1 decimal, 0 = none>],` (ctnormdrift: zones whose
+ * measured on-current differs from the stored normal_current_a, and the window mean behind each; advice only; always present), then the
+ * `"zones":[...]` array (the caller closes the object). Pure, so the order is host-tested with the real appenders. */
+size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st,
+                                      const char *(*cone_label)(int cone_index), uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone);
+
+size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st,
+                           const char *(*cone_label)(int cone_index));
+
+/* WP-WZ: `"weak_release":{...},` (with its trailing comma). Moved here from dashboard_exec_http.c so the whole document is host-testable. */
+size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp);
+
+/* The WHOLE GET /api/profile_exec document, `{` through `}` and the terminator, in its fixed order: run-level header, weak_release,
+ * last_run (rec NULL = `"last_run":{"present":false}`), then append_exec_witness_zones_json() (witness, trim_drop, ct_drift, zones, aux).
+ * total_planned/remaining are the already-rendered numbers or "null". Pure (no locks, no hardware), clamped like json_append_clamped():
+ * a document that does not fit loses its tail, never writes past `cap`. Returns the length (without the terminator). The buffer is a
+ * PSRAM heap allocation (dashboard_exec_http.c), so DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE costs no internal .bss and no task stack.
+ * test_dashboard_json.c renders the worst case and asserts it fits with margin. */
+size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_exec_status_t *st, const char *state_name,
+                                         const char *total_planned, uint32_t elapsed_s, const char *remaining, bool remaining_is_estimate,
+                                         const char *plan_ahead, const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
+                                         const char *rec_phase, uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone,
+                                         const char *(*cone_label)(int cone_index), bool autotune_active, uint32_t at_hold_max_left_s, uint32_t at_relay_need_s,
+                                         const char *runs_json, float at_test_c);
+/* COOLING M1/M3 (public, ~430 B and ~20 B worst case): runs_json = "[kind,seconds,...]" what the firing did (profile_executor_get_run_kinds_json(); NULL = "[]"),
+ * at_test_c = the all-zones autotune's test temperature in C (NaN = none: null). Both follow plan_ahead in the fixed part (fixed part raised 4672 -> 5184 B). */
+/* autotune_active (public, ~24 B): an all-zones autotune is active in ANY phase (bring-up, relay phase with the executor IDLE, hand-over, firing). The handler passes
+ * the lock-free engine read; false never proves there is no run, only that no autotune was seen. */
+/* ATDWELL-A: at_hold_max_left_s / at_relay_need_s (public, ~50 B): the all-zones hold's latest end and predicted testing time, 0 outside the hold, so the logged-out dashboard shows the same
+ * sentence as the logged-in one (GET /api/autotune is admin only). A stop-package build adds the boolean autotune_active in the same writer; these two follow it. */
+
+/* PLAN-LEFT: renders the remaining plan from the present state as `[[seconds_from_now,temp_c],...]` into out (the JSON text for
+ * "plan_ahead"), or `null` when the run is not RUNNING/PAUSED or a segment still ahead has no determinable time. pts is caller scratch
+ * (1 + 2 * PROFILE_MAX_SEGMENTS entries) so no array lands on the httpd stack. Same calculation as the remaining time and the LCD graph.
+ * Returns the length written. */
+size_t dashboard_json_render_plan_ahead(const profile_exec_status_t *st, profile_plan_point_t *pts, size_t pts_cap, char *out, size_t out_cap);
+
+/* WP10: the witness object's read-only extension hook. The route module registers a function that appends complete `"key":value,` members
+ * (the trailing comma included) at json[o..) -- today `"learned_start":{...},` -- so a status poll learns what the learned-start offer needs
+ * without any request that writes. NULL (the default, and every host test but the route's) appends nothing. The function must clamp like
+ * json_append_clamped() and return the new offset. */
+typedef size_t (*dashboard_witness_extra_fn)(char *json, size_t cap, size_t o, const profile_exec_status_t *st);
+void dashboard_json_set_witness_extra(dashboard_witness_extra_fn fn);
+
 /* Self-clamping snprintf-append: writes at most one formatted chunk into
  * json[o..cap), and ALWAYS returns an offset <= cap - 1, never more --
  * unlike a bare `o += snprintf(json+o, cap-o, ...)`, which returns
@@ -268,6 +347,8 @@ size_t json_append_clamped(char *json, size_t cap, size_t o, const char *fmt, ..
  * on an encoding error, or the would-be length -- the caller decides how to
  * clamp that for httpd_resp_send(), same as the original code did). `json`
  * must be at least `cap` bytes; this never writes past `cap`. */
+/* Heap buffer the /api/autotune handler allocates (PSRAM); test_dashboard_json.c renders the worst case against it. */
+#define DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE 6144 /* WEBAT: 5120 -> 6144 for the 38-entry cone table (about 650 B) the start form lists (worst case with the table 4840 B, which left 280 B of 5120; PSRAM buffer); E6: +about 700 B for the all-zones block appended by dashboard_autotune_http.c; E3p: +about 1.5 kB for the three zone results */
 int dashboard_format_autotune_status_json(char *json, size_t cap, const autotune_engine_status_t *st);
 
 /* GET /api/firing_history?profile_id=N's whole response body: up to

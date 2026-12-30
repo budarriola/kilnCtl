@@ -1,0 +1,83 @@
+key,plant,cone,phase,dur,rep,zone,state,detail,trip_h,trip_zone,fend_t,fend_guard,end_h,cones,peak,rt,inj,inj_t,end_s,first_trip,src
+ok3_10_none_0_0_0,ok3,10,none,0,0,0,FINISHED,,,,,,30.452,-0.38/+0.22/-1.31,1206/1213/1196,000,0,,109628,,m3_dev.csv
+ok3_10_last100_3600_0_2,ok3,10,last100,3600,0,2,FINISHED,,,,,,32.594,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73644,117340,,m3_dev.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINISHED,,,,,,32.811,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73644,118121,,m3_dev.csv
+ok3_10_last100_5100_0_2,ok3,10,last100,5100,0,2,FINISHED,,,,,,32.859,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73644,118291,,m3_dev.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINISHED,,,,,,32.910,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73644,118475,,m3_dev.csv
+ok3_10_last100_5700_0_2,ok3,10,last100,5700,0,2,FINISHED,,,,,,32.953,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73644,118631,,m3_dev.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINISHED,,,,,,32.989,-0.37/+0.22/-1.28,1206/1213/1196,001,1,73644,118760,,m3_dev.csv
+ok3_10_last100_7200_0_2,ok3,10,last100,7200,0,2,FINISHED,,,,,,33.015,-0.37/+0.22/-1.28,1206/1213/1196,001,1,73644,118853,,m3_dev.csv
+ok3_10_none_0_0_0,ok3,10,none,0,0,0,FINISHED,,,,,,30.452,-0.38/+0.22/-1.31,1206/1213/1196,000,0,,109628,,m3_fixed.csv
+ok3_10_last100_3600_0_2,ok3,10,last100,3600,0,2,FINISHED,,,,,,30.456,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73644,109641,,m3_fixed.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINISHED,,,,,,30.456,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73644,109641,,m3_fixed.csv
+ok3_10_last100_5100_0_2,ok3,10,last100,5100,0,2,FINISHED,,,,,,30.456,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73644,109641,,m3_fixed.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINISHED,,,,,,30.456,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73644,109641,,m3_fixed.csv
+ok3_10_last100_5700_0_2,ok3,10,last100,5700,0,2,FINISHED,,,,,,30.456,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73644,109641,,m3_fixed.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINISHED,,,,,,30.456,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73644,109641,,m3_fixed.csv
+ok3_10_last100_7200_0_2,ok3,10,last100,7200,0,2,FINISHED,,,,,,30.456,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73644,109641,,m3_fixed.csv
+ok3_10_none_0_0_0,ok3,10,none,0,0,0,FINISHED,,,,,,30.428,-0.38/+0.22/-1.31,1206/1213/1196,000,0,,109540,,m3b_dev.csv
+ok3_10_last100_3600_0_2,ok3,10,last100,3600,0,2,FINISHED,,,,,,32.417,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73531,116703,,m3b_dev.csv
+ok3_10_last100_4200_0_2,ok3,10,last100,4200,0,2,FINISHED,,,,,,32.516,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73531,117059,,m3b_dev.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINISHED,,,,,,32.631,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73531,117473,,m3b_dev.csv
+ok3_10_last100_5100_0_2,ok3,10,last100,5100,0,2,FINISHED,,,,,,32.684,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73531,117661,,m3b_dev.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINISHED,,,,,,32.735,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73531,117846,,m3b_dev.csv
+ok3_10_last100_5700_0_2,ok3,10,last100,5700,0,2,FINISHED,,,,,,32.774,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73531,117988,,m3b_dev.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINISHED,,,,,,32.813,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73531,118128,,m3b_dev.csv
+ok3_10_last100_7200_0_2,ok3,10,last100,7200,0,2,FINISHED,,,,,,32.884,-0.37/+0.22/-1.29,1206/1213/1196,001,1,73531,118384,,m3b_dev.csv
+ok3_10_last100_5400_0_0,ok3,10,last100,5400,0,0,FAULT,guard 4 (G4 drift),19.973,2,71901,4,19.973,-5.68/-5.15/-6.49,1176/1183/1167,100,1,70278,71901,71901 s guard 4 (G4 drift) zone 0,m3b_dev.csv
+ok3_10_last100_5400_0_1,ok3,10,last100,5400,0,1,FAULT,guard 4 (G4 drift),19.211,2,69158,4,19.211,-6.40/-5.91/-7.20,1170/1176/1161,010,1,68009,69158,69158 s guard 4 (G4 drift) zone 0,m3b_dev.csv
+ok3_10_none_0_0_0,ok3,10,none,0,0,0,FINISHED,,,,,,30.428,-0.38/+0.22/-1.31,1206/1213/1196,000,0,,109540,,m3b_fixed.csv
+ok3_10_last100_3600_0_2,ok3,10,last100,3600,0,2,FINISHED,,,,,,30.428,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73531,109540,,m3b_fixed.csv
+ok3_10_last100_4200_0_2,ok3,10,last100,4200,0,2,FINISHED,,,,,,30.428,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73531,109540,,m3b_fixed.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINISHED,,,,,,30.428,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73531,109540,,m3b_fixed.csv
+ok3_10_last100_5100_0_2,ok3,10,last100,5100,0,2,FINISHED,,,,,,30.428,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73531,109540,,m3b_fixed.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINISHED,,,,,,30.428,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73531,109540,,m3b_fixed.csv
+ok3_10_last100_5700_0_2,ok3,10,last100,5700,0,2,FINISHED,,,,,,30.428,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73531,109540,,m3b_fixed.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINISHED,,,,,,30.428,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73531,109540,,m3b_fixed.csv
+ok3_10_last100_7200_0_2,ok3,10,last100,7200,0,2,FINISHED,,,,,,30.428,-0.38/+0.22/-1.31,1206/1213/1196,001,1,73531,109540,,m3b_fixed.csv
+ok3_10_last100_5400_0_0,ok3,10,last100,5400,0,0,FINISHED,,,,,,30.428,-0.38/+0.22/-1.31,1206/1213/1196,100,1,70278,109540,,m3b_fixed.csv
+ok3_10_last100_5400_0_1,ok3,10,last100,5400,0,1,FAULT,guard 4 (G4 drift),19.211,2,69158,4,19.211,-6.40/-5.91/-7.20,1170/1176/1161,010,1,68009,69158,69158 s guard 4 (G4 drift) zone 0,m3b_fixed.csv
+ok3_10_none_0_0_0,ok3,10,none,0,0,0,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,27.991,-6.83/-5.99/-7.49,1138/1146/1131,000,0,,100768,,m3d_dev3_0.90.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,27.991,-6.83/-5.99/-7.49,1138/1146/1131,000,0,,100768,,m3d_dev3_0.90.csv
+ok3_10_none_0_0_0,ok3,10,none,0,0,0,FINSHORT,"12 h end (finished short, no trip)",,,,,32.062,-2.98/-2.27/-3.78,1173/1180/1164,000,0,,115423,,m3d_dev3_0.95.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"12 h end (finished short, no trip)",,,,,32.062,-2.98/-2.27/-3.78,1173/1180/1164,000,0,,115423,,m3d_dev3_0.95.csv
+ok3_10_none_0_0_0,ok3,10,none,0,0,0,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,27.991,-6.83/-5.99/-7.49,1138/1146/1131,000,0,,100768,,m3d_fixed3_0.90.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,27.991,-6.83/-5.99/-7.49,1138/1146/1131,000,0,,100768,,m3d_fixed3_0.90.csv
+ok3_10_none_0_0_0,ok3,10,none,0,0,0,FINSHORT,"12 h end (finished short, no trip)",,,,,32.062,-2.98/-2.27/-3.78,1173/1180/1164,000,0,,115423,,m3d_fixed3_0.95.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"12 h end (finished short, no trip)",,,,,32.062,-2.98/-2.27/-3.78,1173/1180/1164,000,0,,115423,,m3d_fixed3_0.95.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.218,-6.72/-5.87/-7.37,1138/1147/1131,001,1,36000,101584,,m3e_dev3_36000.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.218,-6.74/-5.90/-7.40,1138/1147/1131,001,1,36000,101584,,m3e_dev3_36000.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.218,-6.76/-5.92/-7.42,1138/1147/1131,001,1,36000,101584,,m3e_dev3_36000.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,27.991,-7.34/-6.49/-7.99,1137/1146/1130,001,1,43200,100768,,m3e_dev3_43200.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,30.334,-7.37/-6.53/-8.02,1137/1146/1130,001,1,43200,109204,,m3e_dev3_43200.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,27.991,-7.22/-6.37/-7.87,1138/1146/1131,001,1,43200,100768,,m3e_dev3_43200.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,29.754,-7.26/-6.42/-7.90,1137/1146/1130,001,1,50400,107113,,m3e_dev3_50400.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,29.931,-7.23/-6.40/-7.88,1137/1146/1130,001,1,50400,107751,,m3e_dev3_50400.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,29.938,-7.24/-6.41/-7.89,1137/1146/1130,001,1,50400,107777,,m3e_dev3_50400.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,30.479,-7.19/-6.35/-7.83,1137/1146/1130,001,1,54000,109724,,m3e_dev3_54000.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,30.479,-7.21/-6.38/-7.85,1137/1146/1130,001,1,54000,109724,,m3e_dev3_54000.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,30.648,-7.19/-6.36/-7.83,1137/1146/1130,001,1,54000,110333,,m3e_dev3_54000.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,30.986,-7.14/-6.31/-7.78,1137/1146/1130,001,1,57600,111548,,m3e_dev3_57600.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,31.154,-7.12/-6.29/-7.77,1137/1146/1130,001,1,57600,112155,,m3e_dev3_57600.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,31.319,-7.12/-6.29/-7.76,1137/1146/1130,001,1,57600,112748,,m3e_dev3_57600.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,30.942,-7.07/-6.24/-7.71,1137/1146/1130,001,1,61200,111393,,m3e_dev3_61200.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,31.109,-7.06/-6.23/-7.70,1137/1146/1130,001,1,61200,111993,,m3e_dev3_61200.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,31.289,-7.06/-6.23/-7.69,1137/1146/1130,001,1,61200,112642,,m3e_dev3_61200.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,27.991,-6.82/-5.97/-7.47,1138/1146/1131,001,1,36000,100768,,m3e_fixed3_36000.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,27.991,-6.81/-5.97/-7.47,1138/1146/1131,001,1,36000,100768,,m3e_fixed3_36000.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,27.988,-6.81/-5.96/-7.46,1138/1146/1131,001,1,36000,100757,,m3e_fixed3_36000.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,27.991,-6.75/-5.90/-7.41,1138/1147/1131,001,1,43200,100768,,m3e_fixed3_43200.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,27.991,-7.34/-6.49/-7.99,1137/1146/1130,001,1,43200,100768,,m3e_fixed3_43200.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,24.508,-7.42/-6.56/-8.07,1137/1146/1130,001,1,43200,88228,,m3e_fixed3_43200.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.037,-6.96/-6.11/-7.61,1138/1146/1131,001,1,50400,100932,,m3e_fixed3_50400.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.035,-6.73/-5.88/-7.38,1138/1147/1131,001,1,50400,100926,,m3e_fixed3_50400.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.035,-6.73/-5.89/-7.39,1138/1147/1131,001,1,50400,100926,,m3e_fixed3_50400.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.047,-6.77/-5.92/-7.42,1138/1146/1131,001,1,54000,100969,,m3e_fixed3_54000.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.047,-6.68/-5.84/-7.34,1138/1147/1131,001,1,54000,100969,,m3e_fixed3_54000.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.047,-6.68/-5.83/-7.34,1138/1147/1131,001,1,54000,100969,,m3e_fixed3_54000.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.055,-6.79/-5.94/-7.44,1138/1146/1131,001,1,57600,100998,,m3e_fixed3_57600.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.055,-6.72/-5.88/-7.38,1138/1147/1131,001,1,57600,100998,,m3e_fixed3_57600.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.047,-6.79/-5.95/-7.45,1138/1146/1131,001,1,57600,100969,,m3e_fixed3_57600.csv
+ok3_10_last100_4800_0_2,ok3,10,last100,4800,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.055,-6.79/-5.95/-7.45,1138/1146/1131,001,1,61200,100998,,m3e_fixed3_61200.csv
+ok3_10_last100_5400_0_2,ok3,10,last100,5400,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.055,-6.78/-5.93/-7.44,1138/1146/1131,001,1,61200,100998,,m3e_fixed3_61200.csv
+ok3_10_last100_6000_0_2,ok3,10,last100,6000,0,2,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,28.055,-6.78/-5.93/-7.44,1138/1146/1131,001,1,61200,100998,,m3e_fixed3_61200.csv

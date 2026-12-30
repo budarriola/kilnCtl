@@ -127,5 +127,30 @@ class WriteTest(_Base):
         self.assertIn("zone 1", r)
 
 
+class OverlapTest(_Base):
+    def test_overlap_refused_before_post_even_for_dry_run(self):
+        for c in (False, True):
+            r, b, p = self.run_tool(_snap([_zone(0), _zone(1)]), zone=0, relay_mask=3, confirm=c)
+            self.assertIn("refused: K5/J11 is assigned to zone 1 and zone 2", r)
+            b.assert_not_called()
+            p.assert_not_called()
+
+    def test_stale_slot_beyond_thermo_count_does_not_block(self):
+        # L1: thermo_count=2, but the GET still lists a stale slot 2 that owns relay 0. Zone 1 taking relay 0's
+        # sibling must not be refused because of the dead slot (and a real overlap between live zones still is).
+        zones = [_zone(0), _zone(1), _zone(2, relay_mask=4)]
+        before = {"thermo_count": 2, "relay_count": 4, "zones": zones}
+        r, b, p = self.run_tool(before, zone=1, relay_mask=4, confirm=False)
+        self.assertNotIn("is assigned to zone", r)
+        r, b, p = self.run_tool(before, zone=1, relay_mask=1, confirm=False)
+        self.assertIn("K3/J8 is assigned to zone 1 and zone 2", r)
+
+    def test_overlap_helper_messages(self):
+        self.assertIsNone(zones_http_client.relay_overlap_error([(0, 1), (1, 2), (2, 12)]))
+        self.assertEqual(zones_http_client.relay_overlap_error([(0, 4), (2, 6)]),
+                         "K2/J4 is assigned to zone 1 and zone 3")
+        self.assertIsNone(zones_http_client.relay_overlap_error([(0, 15)]))
+
+
 if __name__ == "__main__":
     unittest.main()

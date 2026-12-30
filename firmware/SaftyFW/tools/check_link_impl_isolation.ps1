@@ -58,6 +58,9 @@
 #     record-integrity CRC32s and host-test stub headers, found when this
 #     check ran for the first time via tools/run_all_checks.ps1 and reported
 #     14 hits -- 12 of which turned out to be this class of false positive,
+#     NOTE (SHAREDCONST): the NVS-record CRC32 copies named below (crc32_compute() in boot_guard.c,
+#     watchdog_cfg.c, pico_update_attempts.c, web_auth_store.c, totp_config.c) were replaced by calls to
+#     the shared kiln_crc32_le(0, ...); the descriptions are kept as history of why the hits were false positives.
 #     not a from-scratch reimplementation of the LINK's CRC16-CCITT-FALSE:
 #       - firmware/KilnFW/App/drivers/persist/boot_guard.c -- crc32_compute()/
 #         record_crc(): CRC32/0xEDB88320 integrity check over a boot-guard

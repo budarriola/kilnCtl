@@ -595,6 +595,15 @@ class IoOtherWriteRefusalTests(unittest.TestCase):
         self.assertFalse(value.ok)
         self.assertEqual(value.reason, "safety")
 
+    def test_sx_write_reg_protected_register_reason_preserved(self):
+        # RELAYSTEP D2: a raw write that would change a relay pin or every pin is refused
+        # unconditionally; the PC must get the clear reason, not a bare failure.
+        reason = "protected register: use the relay commands"
+        subcmd, value = devices.parse_io_response(_reject_frame(IO_CMD_SX_WRITE_REG, reason))
+        self.assertEqual(subcmd, IO_CMD_SX_WRITE_REG)
+        self.assertFalse(value.ok)
+        self.assertEqual(value.reason, reason)
+
     def test_sx_reset_driver_error_reason_preserved(self):
         subcmd, value = devices.parse_io_response(
             _reject_frame(IO_CMD_SX_RESET, "driver error")

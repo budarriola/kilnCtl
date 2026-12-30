@@ -429,8 +429,15 @@ static void test_hidden_nvs_read_error_but_file_resolved_is_ok(void)
     cfg_fs_deinit();
 }
 
+static void test_at_reserved_id_is_not_a_builtin(void)
+{
+    TEST_SECTION("E3g: the reserved executor-autotune id 0xFF is not a valid builtin id");
+    TEST_CHECK(!profiles_builtin_id_valid(0xFFu), "0xFF must never alias a builtin schedule");
+}
+
 void run_test_profiles_builtin(void)
 {
+    test_at_reserved_id_is_not_a_builtin();
     test_cone_label_unrated();
     test_cone_label_real_cone_unaffected();
     test_exactly_the_ten_named_entries_are_unrated();

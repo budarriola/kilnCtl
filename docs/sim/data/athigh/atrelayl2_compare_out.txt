@@ -1,0 +1,27 @@
+== main rows 126 accepted 108
+ max autotune end_h before/after: 16.0 16.0
+ firing rows >16h before/after: 68 65
+ firings with trips before/after: 2 2  autotune trips nonzero before/after: 2 2
+ cone values changed by more than 0.1: 31
+    ('fast', '22000', '1.0', '1250') [('c04h0_cone', 0, -0.88, -0.57), ('c04h0_cone', 1, -0.83, -0.59), ('c04h0_cone', 2, -0.87, -0.63)]
+    ('fast', '33000', '0.7', '1000') [('c04h0_cone', 1, -0.58, -0.43), ('c04h0_cone', 2, -0.81, -1.01), ('c04h10_cone', 2, -0.08, 0.04), ('c10h0_cone', 0, 0.32, 0.55), ('c10h0_cone', 1, 0.01, 0.14)]
+    ('fast', '33000', '1.0', '1100') [('c04h0_cone', 0, -1.03, -1.22), ('c10h0_cone', 0, -0.11, -0.0)]
+    ('fast', '33000', 'stock', '1220') [('c04h0_cone', 0, -1.04, -1.22), ('c10h0_cone', 0, -0.07, 0.05), ('c10h10_cone', 0, -0.03, 0.13)]
+    ('nominal', '22000', '0.7', '1250') [('c04h0_cone', 0, -0.86, -0.54), ('c04h0_cone', 1, -0.79, -0.57), ('c6h10_cone', 0, 0.09, -0.03), ('c6h10_cone', 1, 0.16, -0.02)]
+    ('nominal', '22000', '1.0', '1250') [('c04h0_cone', 0, -0.83, -0.54), ('c04h0_cone', 1, -0.79, -0.56), ('c04h0_cone', 2, -0.81, -0.58)]
+    ('nominal', '33000', '0.7', '1000') [('c04h0_cone', 0, -1.06, -0.86), ('c04h0_cone', 1, -0.48, -0.29), ('c6h0_cone', 0, 0.34, 0.49), ('c6h10_cone', 0, 0.22, 0.39)]
+    ('nominal', '33000', 'stock', '1100') [('c04h0_cone', 1, -0.54, -0.41), ('c04h0_cone', 2, -0.54, -0.42)]
+    ('slow', '22000', 'stock', '1200') [('c04h0_cone', 1, -0.62, -0.48)]
+    ('slow', '22000', 'stock', '1250') [('c04h0_cone', 1, -0.61, -0.47)]
+    ('slow', '33000', '1.0', '1200') [('c04h0_cone', 1, -0.3, -0.17), ('c04h0_cone', 2, -0.32, -0.21)]
+    ('slow', '33000', 'stock', '1200') [('c04h0_cone', 1, -0.27, -0.16)]
+ rows outside 0.35 cone at c6h10_cone before 22 after 22
+ rows outside 0.35 cone at c10h10_cone before 38 after 39
+== real rows 56 accepted 48
+ max autotune end_h before/after: 16.0 16.0
+ firing rows >16h before/after: 4 4
+ firings with trips before/after: 0 0  autotune trips nonzero before/after: 0 0
+ cone values changed by more than 0.1: 9
+    ('nominal', '44000', 'stock', '910') [('c04h0_cone', 2, -0.36, -0.46), ('c04h10_cone', 0, 0.01, -0.21), ('c04h10_cone', 1, 0.09, -0.02), ('c6h0_cone', 2, -0.04, 0.09), ('c6h10_cone', 0, -0.21, -0.53), ('c6h10_cone', 1, 0.44, 0.04), ('c6h10_cone', 2, 0.39, 0.1), ('c10h0_cone', 1, -0.01, 0.12), ('c10h10_cone', 1, 0.13, 0.26)]
+ rows outside 0.35 cone at c6h10_cone before 2 after 2
+ rows outside 0.35 cone at c10h10_cone before 2 after 2

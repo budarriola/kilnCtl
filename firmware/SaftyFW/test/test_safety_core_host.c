@@ -35,11 +35,13 @@
 #include "config_store.h"
 #include "safety_guards.h"
 #include "snapshots.h"
+#include "reboot_announce.h"
 #include "commissioning_gate.h"
 #include "link_frame.h"
 #include "log_task.h"
 #include "relay_owner.h"
 #include "safety_core.h"
+#include "tasks/sensor_reverify.h"
 #include "update_task.h"
 #include "watchdog_task.h"
 #include "boot_reason.h"
@@ -105,6 +107,7 @@ typedef struct {
 
     // counters
     unsigned latch_trip_calls;
+    unsigned scratch_clear_calls;
     uint32_t last_latched_reason;
     unsigned watchdog_checkins;
     unsigned log_error_calls;
@@ -143,10 +146,28 @@ static void world_reset_keep_clock(void)
 
 // ----------------------------------------------------------- pico/time fake
 
+// Forced interleaving "the link / ADC task publishes right after the safety core read the clock": the record is
+// stamped one ms NEWER than the clock value this call returns. Production reads such records before the clock.
+static bool g_publish_after_clock_read = false;
+static bool g_publish_current_after_clock_read = false; // the current record alone (ctx stays published normally)
+static void (*g_after_clock_read_hook)(void) = NULL; // one-shot: runs right after the clock value was taken
+
 absolute_time_t get_absolute_time(void)
 {
     absolute_time_t t;
     t.us = (uint64_t)W.now_ms * 1000u;
+    if (g_publish_after_clock_read) {
+        W.ctx.timestamp_ms = W.now_ms + 1u;
+        W.current.timestamp_ms = W.now_ms + 1u;
+    }
+    if (g_publish_current_after_clock_read) {
+        W.current.timestamp_ms = W.now_ms + 1u;
+    }
+    if (g_after_clock_read_hook) {
+        void (*const fn)(void) = g_after_clock_read_hook;
+        g_after_clock_read_hook = NULL;
+        fn();
+    }
     return t;
 }
 uint32_t to_ms_since_boot(absolute_time_t t) { return (uint32_t)(t.us / 1000u); }
@@ -282,6 +303,26 @@ void boot_reason_latch_trip(uint32_t reason)
 {
     W.latch_trip_calls++;
     W.last_latched_reason = reason;
+}
+void boot_reason_hold_estop(bool hold)
+{
+    (void)hold;
+}
+void boot_reason_clear_trip(void)
+{
+    W.scratch_clear_calls++;
+}
+static bool g_own_ok_restored; // AT-15 test seam: what the boot read of slot 5 returned
+static bool g_own_ok_written;
+static int  g_own_ok_write_calls;
+bool own_ok_persist_restored(void)
+{
+    return g_own_ok_restored;
+}
+void own_ok_persist_write(bool on)
+{
+    g_own_ok_written = on;
+    g_own_ok_write_calls++;
 }
 void clear_trip_diag_mark(uint8_t stage, uint8_t a, uint8_t b, bool c, bool d, bool e, uint8_t f)
 {
@@ -540,6 +581,43 @@ static void test_estop_trip_latch_and_clear(void)
     steps(50);
     TEST_CHECK(!is_tripped(), "no re-trip after clear with healthy inputs");
     TEST_CHECK(W.clear_cmd_calls == 1, "no repeated clear commands");
+}
+
+static void test_estop_restore_waits_for_s7(void)
+{
+    TEST_SECTION("Owner 2026-11-29: a pending S7 restore survives an earlier-evaluated trip and latches S7 after it clears");
+    world_reset_keep_clock();
+    W.main_fault = true;
+    safety_core_restore_estop_latch(); // main.c, after boot_reason_estop_latched_at_reboot()
+    core_start();
+    TEST_CHECK(steps_until_trip(5) > 0, "a trip latches");
+    TEST_CHECK(trip_reason() == SAFETY_TRIP_MAIN_FAULT, "S6a (evaluated before S7) took the single reason first");
+    W.main_fault = false;
+    W.estop = false; // GPIO9 released: only the persisted latch can re-create S7
+    unsigned clears_before = W.scratch_clear_calls;
+    clear_bound_and_settle();
+    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_ESTOP,
+               "S7 latched from the pending restore once S6a no longer held the reason");
+    TEST_CHECK(W.scratch_clear_calls == clears_before, "a refused clear does not wipe the persisted latch");
+    clear_bound_and_settle();
+    TEST_CHECK(!is_tripped(), "restore consumed once S7 latched: the next operator clear is accepted");
+    TEST_CHECK(W.scratch_clear_calls == clears_before + 1, "an accepted clear wipes the persisted latch (boot_reason_clear_trip)");
+    steps(20);
+    TEST_CHECK(!is_tripped(), "no S7 re-latch after the clear");
+}
+
+static void test_s9_restore_after_watchdog(void)
+{
+    TEST_SECTION("L1: a latched S9 survives a watchdog reset (restored, still unclearable)");
+    world_reset_keep_clock();
+    safety_core_restore_s9_latch(); // main.c, after boot_reason_s9_latched_at_watchdog()
+    core_start();
+    TEST_CHECK(steps_until_trip(5) > 0, "S9 re-latches on the first ticks with no live evidence");
+    TEST_CHECK(trip_reason() == SAFETY_TRIP_INEFFECTIVE, "the restored reason is S9 (INEFFECTIVE)");
+    TEST_CHECK(W.last_latched_reason == (uint32_t)SAFETY_TRIP_INEFFECTIVE, "restored S9 is written back to scratch");
+    clear_bound_and_settle();
+    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_INEFFECTIVE,
+               "M-a: an operator clear is refused (restored S9 is unclearable like live S9)");
 }
 
 static void test_clear_retrip_with_different_reason_republishes(void)
@@ -928,6 +1006,7 @@ static void test_s2_over_setpoint(void)
     W.cfg.tc_placement_mode = CONFIG_STORE_TC_PLACEMENT_CHAMBER_AGREED;
     core_start();
     arm_context(500.0f, 500.0f);
+    W.ctx.relay_recent_mask = 0x01; // M1: S2 accumulates only with heat evidence
     steps(3);
     W.thermo.tc_c = 700.0f; // 200 C over setpoint, margin 75 C, 120 s
     W.relay_energized = true;
@@ -975,6 +1054,98 @@ static void test_s3_load_stuck_on(void)
     int n = steps_until_trip(400);
     TEST_CHECK(n > 150 && n <= 260, "S3: trips after correlation_window + stuck_on_time (~170 s... bounded)");
     expect_trip(SAFETY_TRIP_LOAD_STUCK_ON, "S3", 0);
+}
+
+// Clock/stamp order: the ESP context and the CT snapshot are stamped by other tasks one ms after the safety
+// core read the clock, every tick. The age must stay small (stamp read first), so S2 still fires.
+static void test_stamp_newer_than_clock_is_not_stale(void)
+{
+    TEST_SECTION("clock order: a context stamped right after the clock read is not stale (S2 still trips)");
+    world_reset_keep_clock();
+    W.cfg.tc_placement_mode = CONFIG_STORE_TC_PLACEMENT_CHAMBER_AGREED;
+    core_start();
+    arm_context(500.0f, 500.0f);
+    W.ctx.relay_recent_mask = 0x01;
+    steps(3);
+    W.ctx_publish = false; // the clock hook below is the publisher now
+    g_publish_after_clock_read = true;
+    W.thermo.tc_c = 700.0f;
+    W.relay_energized = true;
+    int n = steps_until_trip(1500);
+    g_publish_after_clock_read = false;
+    TEST_CHECK(n > 0, "S2 trips: a context stamped 1 ms after the clock read still counts as fresh");
+    expect_trip(SAFETY_TRIP_OVER_SETPOINT, "clock order S2", 0);
+}
+
+static void enable_request_lands_after_clock_read(void)
+{
+    W.now_ms += 5u; // the request is stamped from the clock a moment later than the value the reader holds
+    (void)safety_core_request_enable(true);
+}
+
+// Clock order: an enable request lands between the reader's clock read and its stamp read. The "ms since the last
+// enable" answer gates a thermocouple type change (a recent enable refuses it); a wrapped age (~49 days) would
+// read as "long ago" and let the change through.
+static void test_enable_age_when_request_lands_after_clock_read(void)
+{
+    TEST_SECTION("clock order: ms since the last enable request does not wrap when the request lands after the clock read");
+    world_reset_keep_clock();
+    core_start();
+    steps(3);
+    W.commissioned = true;
+    TEST_CHECK(safety_core_request_enable(true), "first enable request accepted");
+    steps(10);
+    bool seen = false;
+    g_after_clock_read_hook = enable_request_lands_after_clock_read;
+    const uint32_t ms = safety_core_ms_since_last_enable_true_request(&seen);
+    TEST_CHECK(g_after_clock_read_hook == NULL, "the forced interleaving really happened");
+    TEST_CHECK(seen && ms < 60000u, "age is small, not wrapped");
+}
+
+static void announce_lands_after_clock_read(void)
+{
+    reboot_announce_mark(W.now_ms + 1u);
+}
+
+// Clock order, current record alone: a "no current" reading stamped right after the clock read must count as
+// fresh. A wrapped age reads as stale, and stale CT on a commissioned board is blind (treated as present).
+static void test_current_stamped_after_clock_read_is_fresh(void)
+{
+    TEST_SECTION("clock order: a current reading stamped right after the clock read is not stale (no S3 trip)");
+    world_reset_keep_clock();
+    W.cfg.fields_set |= CONFIG_STORE_SET_CT_INSTALLED | CONFIG_STORE_SET_CT_CHANNEL_MAP;
+    W.cfg.ct_installed = 1;
+    W.cfg.k_ct_v_per_a[0] = W.cfg.k_ct_v_per_a[1] = W.cfg.k_ct_v_per_a[2] = 0.1f;
+    core_start();
+    arm_context(0.0f, 25.0f);
+    W.ctx.relay_recent_mask = 0;
+    W.ctx.relay_now_mask = 0;
+    steps(3);
+    W.relay_energized = true;
+    W.current.present[0] = false;
+    W.current_publish = false; // the clock hook is the publisher
+    g_publish_current_after_clock_read = true;
+    steps(3000);
+    g_publish_current_after_clock_read = false;
+    TEST_CHECK(!is_tripped(), "current record stamped 1 ms after the clock read counts as fresh (no trip)");
+}
+
+// Clock order, reboot announce alone: an announce landing right after the clock read must open the grace window.
+// A wrapped age expires it for good and the link-dead guard fires at 10 s instead of waiting out the 20 s window.
+static void test_announce_stamped_after_clock_read_opens_grace(void)
+{
+    TEST_SECTION("clock order: a reboot announce stamped right after the clock read still opens the grace window");
+    world_reset_keep_clock();
+    reboot_announce_reset_for_test();
+    core_start();
+    steps(3);
+    W.current.present[0] = true;
+    W.current.amps[0] = 8.0f;
+    W.link_up = false;
+    g_after_clock_read_hook = announce_lands_after_clock_read;
+    int n = steps_until_trip(150); // 15 s: past the 10 s soft limit, inside the 20 s grace window
+    TEST_CHECK(g_after_clock_read_hook == NULL, "the forced interleaving really happened");
+    TEST_CHECK(n < 0, "link-dead trip is held back by the grace window (age not wrapped)");
 }
 
 static void test_pn02_stale_ct_fails_safe(void)
@@ -1077,55 +1248,288 @@ static void test_s16_config_corrupt(void)
     expect_trip(SAFETY_TRIP_CONFIG_CORRUPT, "S16", 0);
 }
 
-static void test_s13_borrowed_stale(void)
+// ---- AT (owner 2026-11-19): every TC is an in-chamber TC; own-IC fault tolerated while a zone works.
+static void at_zones(unsigned n, float c0, float c1, float c2)
 {
-    TEST_SECTION("Campaign 1: S13 borrowed-zone sample counter stalled");
-    world_reset_keep_clock();
-    W.cfg.fields_set |= CONFIG_STORE_SET_TC_SOURCE | CONFIG_STORE_SET_BORROWED_ZONE_INDEX;
-    W.cfg.tc_source = CONFIG_STORE_TC_SOURCE_BORROWED_ZONE;
-    W.cfg.borrowed_zone_index = 0;
-    core_start();
-    arm_context(500.0f, 500.0f);
-    W.ctx.zones[0].sample_counter = 0;
-    steps(3);
-    // Counter advancing every tick: healthy.
-    for (int i = 0; i < 300; i++) {
-        W.ctx.zones[0].sample_counter++;
-        step();
+    W.ctx_published = true;
+    W.ctx_publish = true;
+    W.ctx.valid = true;
+    W.ctx.flags = CONTEXT_FLAG_CONTEXT_VALID | CONTEXT_FLAG_PROFILE_RUNNING;
+    W.ctx.zone_count = (uint8_t)n;
+    float c[3] = {c0, c1, c2};
+    for (unsigned i = 0; i < 3; i++) {
+        memset(&W.ctx.zones[i], 0, sizeof(W.ctx.zones[i]));
+        if (i >= n) {
+            continue;
+        }
+        W.ctx.zones[i].zone_index = (uint8_t)i;
+        W.ctx.zones[i].flags = CONTEXT_ZONE_FLAG_ACTIVE | CONTEXT_ZONE_FLAG_MEASURED_VALID;
+        W.ctx.zones[i].setpoint_c = 1000.0f;
+        W.ctx.zones[i].measured_c = c[i];
+        W.ctx.zones[i].tc_type = 3u; /* K */
     }
-    TEST_CHECK(!is_tripped(), "S13: advancing sample counter -> no trip");
-    // Counter frozen: trips after borrowed_stale_trip_s (60 s).
-    int n = steps_until_trip(700);
-    TEST_CHECK(n > 0, "S13: stalled counter trips");
-    expect_trip(SAFETY_TRIP_BORROWED_STALE, "S13", 0);
 }
 
-static void test_pn01_borrowed_zone_feeds_s1(void)
+static void at_step(unsigned n_zones_advancing)
 {
-    TEST_SECTION("PN-01: BORROWED_ZONE mode runs S1 on the borrowed zone's measured_c, not the Pico's J7");
+    for (unsigned i = 0; i < n_zones_advancing && i < 3; i++) {
+        W.ctx.zones[i].sample_counter++;
+    }
+    step();
+}
+
+static void at_own_open(void)
+{
+    W.thermo.valid = false;
+    W.thermo.fault_bits = SAFETY_THERMO_FAULT_OPEN;
+    W.thermo.tc_c = NAN;
+}
+
+static void at_run(unsigned n, unsigned adv)
+{
+    for (unsigned i = 0; i < n && !is_tripped(); i++) {
+        at_step(adv);
+    }
+}
+
+static void test_at_stale_own_snapshot_no_tolerance(void)
+{
+    TEST_SECTION("AT LOW-5: a stale own snapshot with OPEN latched grants no fault tolerance");
     world_reset_keep_clock();
-    W.cfg.fields_set |= CONFIG_STORE_SET_TC_SOURCE | CONFIG_STORE_SET_BORROWED_ZONE_INDEX;
-    W.cfg.tc_source = CONFIG_STORE_TC_SOURCE_BORROWED_ZONE;
-    W.cfg.borrowed_zone_index = 0;
     core_start();
-    arm_context(500.0f, 500.0f);
-    W.ctx.zones[0].sample_counter = 0;
+    at_zones(1, 800.0f, 0.0f, 0.0f);
     W.relay_energized = true;
-    W.thermo.tc_c = 25.0f; // J7 healthy and cold
-    for (int i = 0; i < 100; i++) {
-        W.ctx.zones[0].sample_counter++;
-        step();
+    at_run(50, 1);
+    at_own_open();
+    at_run(1000, 1); // 100 s: past blind_grace_s, tolerated
+    TEST_CHECK(!is_tripped(), "LOW-5 sanity: fresh own OPEN is tolerated while a zone works");
+    W.thermo_publish = false; // own snapshot goes stale, OPEN bit stays latched in it
+    at_run(300, 1);
+    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_SENSOR_INVALID,
+               "LOW-5: stale own snapshot is not tolerated (S5 trips)");
+}
+
+static void test_at_own_fault_run_scope(void)
+{
+    TEST_SECTION("AT-10: own-TC ride-through is per run; faulted own TC refuses enable");
+    // Fault before start: enable refused.
+    world_reset_keep_clock();
+    core_start();
+    at_zones(1, 800.0f, 0.0f, 0.0f);
+    at_run(50, 1);
+    at_own_open();
+    at_run(100, 1); // 10 s: past S5's count and time bars, before blind_grace_s
+    TEST_CHECK(!safety_core_request_enable(true), "AT-10: enable refused while own TC persistently faulted (fault before start)");
+    // Fault mid-run: rides through; after the run ends the next enable is refused.
+    world_reset_keep_clock();
+    core_start();
+    at_zones(1, 800.0f, 0.0f, 0.0f);
+    at_run(50, 1);
+    TEST_CHECK(safety_core_request_enable(true), "AT-10: enable accepted with a good own TC");
+    at_run(5, 1);
+    at_own_open();
+    at_run(1000, 1);
+    TEST_CHECK(!is_tripped(), "AT-10: fault that began mid-run is ridden through");
+    TEST_CHECK(safety_core_request_enable(false), "AT-10: run ends");
+    at_run(5, 1);
+    TEST_CHECK(!safety_core_request_enable(true), "AT-10: after the run ends the next enable is refused");
+}
+
+static void test_at_enable_gating_and_resume(void)
+{
+    TEST_SECTION("AT-15/AT-16: enable needs one own sample, refuses only persistent faults; benign reboot keeps the allowance");
+    // No own-TC sample yet since boot: refused. One tick later: accepted.
+    world_reset_keep_clock();
+    g_own_ok_restored = false;
+    core_start();
+    at_zones(1, 800.0f, 0.0f, 0.0f);
+    TEST_CHECK(!safety_core_request_enable(true), "AT-16: enable before the first own-TC sample is refused");
+    at_run(2, 1);
+    TEST_CHECK(safety_core_request_enable(true), "AT-16: enable after one good own-TC sample is accepted");
+    // One glitch does not refuse a start.
+    world_reset_keep_clock();
+    core_start();
+    at_zones(1, 800.0f, 0.0f, 0.0f);
+    at_run(50, 1);
+    thermo_snapshot_t good_thermo = W.thermo;
+    at_own_open();
+    at_run(2, 1);
+    TEST_CHECK(!safety_core_request_enable(true), "L4: enable refused while the latest own sample is faulted, even inside the 5 s bars");
+    W.thermo = good_thermo;
+    at_run(3, 1);
+    TEST_CHECK(safety_core_request_enable(true), "AT-16: a 2-sample glitch does not refuse the start once the own TC reads good again");
+    // Benign reboot mid-firing: allowance restored from scratch, own TC faulted from boot, zones working.
+    world_reset_keep_clock();
+    g_own_ok_restored = true;
+    g_own_ok_written = false;
+    core_start();
+    at_zones(1, 800.0f, 0.0f, 0.0f);
+    at_own_open();
+    at_run(150, 1); // 15 s of fault while K4 still off: persistent, but the allowance holds it
+    TEST_CHECK(!is_tripped(), "AT-15: restored allowance, K4 still off, no trip");
+    TEST_CHECK(g_own_ok_written, "AT-15: the restored allowance is written back to scratch after the boot clear");
+    TEST_CHECK(safety_core_request_enable(true), "AT-15: resume enable accepted despite the persistent own fault");
+    W.relay_energized = true;
+    at_run(1000, 1);
+    TEST_CHECK(!is_tripped(), "AT-15: firing continues on the zones after a benign reboot");
+    TEST_CHECK(safety_core_request_enable(false), "AT-15: run ends");
+    W.relay_energized = false;
+    at_run(5, 1);
+    TEST_CHECK(!g_own_ok_written, "AT-15/AT-3: run end clears the persisted allowance");
+    TEST_CHECK(!safety_core_request_enable(true), "AT-15/AT-3: the next run does not inherit the allowance");
+    // Not restored (fatal reboot / power-on): the same fault is refused.
+    world_reset_keep_clock();
+    g_own_ok_restored = false;
+    core_start();
+    at_zones(1, 800.0f, 0.0f, 0.0f);
+    at_own_open();
+    at_run(150, 1);
+    TEST_CHECK(!safety_core_request_enable(true), "AT-15: no restored allowance: persistent own fault refuses enable");
+}
+
+static void test_at_stale_window_capped(void)
+{
+    TEST_SECTION("AT-12: zone freshness window capped at 10 s whatever borrowed_stale_s holds");
+    world_reset_keep_clock();
+    W.cfg.borrowed_stale_s = 120;
+    core_start();
+    at_zones(1, 800.0f, 0.0f, 0.0f);
+    W.relay_energized = true;
+    at_run(50, 1);
+    at_own_open();
+    at_run(900, 0); // 90 s frozen: capped stale at 10 s, own blind 60 s -> S5 trips (uncapped 120 s would not)
+    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_SENSOR_INVALID,
+               "AT-12: borrowed_stale_s=120 does not keep a frozen zone working past 10 s");
+}
+
+static void test_at_own_open_cool_zone_keeps_firing(void)
+{
+    TEST_SECTION("AT: own TC open, zone TC cool and working: firing continues past blind_grace (no time cap)");
+    world_reset_keep_clock();
+    core_start();
+    at_zones(1, 800.0f, 0.0f, 0.0f);
+    W.relay_energized = true;
+    at_run(50, 1);
+    at_own_open();
+    at_run(6000, 1); // 600 s, far beyond blind_grace_s
+    TEST_CHECK(!is_tripped(), "AT: own open + cool working zone: no S5 trip for the whole run");
+}
+
+static void test_at_own_open_hot_zone_trips_s1(void)
+{
+    TEST_SECTION("AT: own TC open, a zone over abs_max trips S1");
+    world_reset_keep_clock();
+    core_start();
+    at_zones(1, 800.0f, 0.0f, 0.0f);
+    at_run(50, 1);
+    at_own_open();
+    at_run(20, 1);
+    TEST_CHECK(!is_tripped(), "AT: cool zone, own open: no trip yet");
+    W.ctx.zones[0].measured_c = 1350.0f;
+    at_run(20, 1);
+    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_OVERTEMP, "AT: zone above ceiling trips S1 while own TC is open");
+}
+
+static void test_at_hottest_of_three_zones(void)
+{
+    TEST_SECTION("AT: S1 follows the hottest of three zones; own J7 stays cold");
+    world_reset_keep_clock();
+    core_start();
+    at_zones(3, 800.0f, 800.0f, 800.0f);
+    at_run(50, 3);
+    TEST_CHECK(!is_tripped(), "AT: three sane zones, no trip");
+    W.ctx.zones[2].measured_c = 1350.0f;
+    at_run(20, 3);
+    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_OVERTEMP, "AT: hottest zone (idx 2) trips S1");
+}
+
+static void test_at_zone_tcrange_near_ceiling(void)
+{
+    TEST_SECTION("AT: zone TCRANGE right after a near-ceiling reading counts toward S1");
+    world_reset_keep_clock();
+    core_start();
+    at_zones(1, 1250.0f, 0.0f, 0.0f);
+    at_run(50, 1);
+    TEST_CHECK(!is_tripped(), "AT: 1250 C zone below ceiling, no trip");
+    W.ctx.zones[0].tc_fault = 0x40u; /* TCRANGE */
+    at_run(60, 1);
+    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_OVERTEMP, "AT: zone TCRANGE near ceiling trips S1");
+
+    // OPEN|TCRANGE (0x41) on the zone is an open circuit: not S1.
+    world_reset_keep_clock();
+    core_start();
+    at_zones(1, 1250.0f, 0.0f, 0.0f);
+    at_run(50, 1);
+    W.ctx.zones[0].tc_fault = 0x41u;
+    at_run(20, 1);
+    TEST_CHECK(!(is_tripped() && trip_reason() == SAFETY_TRIP_OVERTEMP), "AT: zone OPEN|TCRANGE near ceiling does not trip S1");
+}
+
+static void test_at_zone_rate_trip(void)
+{
+    TEST_SECTION("AT: S8 checks each zone separately");
+    world_reset_keep_clock();
+    W.cfg.fields_set |= CONFIG_STORE_SET_MAX_RATE_C_PER_MIN;
+    W.cfg.max_rate_c_per_min = 100;
+    W.cfg.rate_window_s = 10;
+    core_start();
+    at_zones(2, 300.0f, 300.0f, 0.0f);
+    at_run(50, 2);
+    TEST_CHECK(!is_tripped(), "AT: flat zones, no S8 trip");
+    // zone 1 climbs 600 C/min (1 C per 100 ms tick); zone 0 flat; own J7 flat.
+    for (int i = 0; i < 400 && !is_tripped(); i++) {
+        W.ctx.zones[1].measured_c += 1.0f;
+        at_step(2);
     }
-    TEST_CHECK(!is_tripped(), "PN-01: sane borrowed reading, no trip");
-    W.ctx.zones[0].measured_c = 1400.0f; // borrowed zone over the ceiling, J7 still 25 C
-    int n = 0;
-    for (int i = 0; i < 50 && !is_tripped(); i++) {
-        W.ctx.zones[0].sample_counter++;
-        step();
-        n++;
+    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_RATE, "AT: zone 1 rate of rise trips S8 though J7 and zone 0 are flat");
+}
+
+static void at_negative_case(const char *label, int kind)
+{
+    world_reset_keep_clock();
+    core_start();
+    at_zones(1, 800.0f, 0.0f, 0.0f);
+    at_run(50, 1);
+    at_own_open();
+    unsigned adv = 1;
+    switch (kind) {
+    case 0: adv = 0; break;                                    // frozen counter
+    case 1: W.ctx.zones[0].measured_c = NAN; break;            // NaN value
+    case 2: W.ctx.zones[0].measured_c = 5000.0f; break;        // implausible for type K
+    case 3: W.ctx.zones[0].tc_fault = SAFETY_THERMO_FAULT_OPEN; break; // zone faulted OPEN
+    case 4: W.ctx_publish = false; break;                      // stale context
+    default: W.link_up = false; break;                         // S6b active
     }
-    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_OVERTEMP,
-               "PN-01: S1 trips on the borrowed zone's over-ceiling reading");
+    at_run(2500, adv);
+    TEST_CHECK(is_tripped(), label);
+}
+
+static void test_at_no_working_tc_trips(void)
+{
+    TEST_SECTION("AT: own open and NO working zone trips");
+    at_negative_case("AT: zone counter frozen + own open trips", 0);
+    at_negative_case("AT: NaN zone + own open trips", 1);
+    at_negative_case("AT: implausible zone value + own open trips", 2);
+    at_negative_case("AT: zone faulted OPEN + own open trips", 3);
+    at_negative_case("AT: stale context + own open trips", 4);
+    at_negative_case("AT: link down (S6b) + own open trips", 5);
+}
+
+static void test_at_clear_refused_while_zone_over_ceiling(void)
+{
+    TEST_SECTION("AT: CLEAR_TRIP refused while any zone is above abs_max");
+    world_reset_keep_clock();
+    core_start();
+    at_zones(1, 800.0f, 0.0f, 0.0f);
+    at_run(50, 1);
+    W.ctx.zones[0].measured_c = 1350.0f;
+    at_run(30, 1);
+    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_OVERTEMP, "AT: zone S1 trip latched");
+    for (int i = 0; i < 20; i++) {
+        at_step(1);
+    }
+    clear_bound_and_settle();
+    TEST_CHECK(is_tripped(), "AT: clear refused while the zone is still over abs_max");
 }
 
 static void test_clock_stall_blinds_not_trips_s1(void)
@@ -1163,6 +1567,25 @@ static void test_request_enable_gates(void)
     safety_core_set_tc_type_apply_in_progress(true);
     TEST_CHECK(!safety_core_request_enable(true), "refused: tc_type apply in progress");
     safety_core_set_tc_type_apply_in_progress(false);
+
+    // Sensor config changed (or a reapply was skipped): fail closed until the reconfigured
+    // channel publishes verified samples. No timeout path to "allowed".
+    sensor_reverify_reset_for_test();
+    sensor_reverify_note();
+    TEST_CHECK(!safety_core_request_enable(true), "refused: sensor re-verification pending");
+    TEST_CHECK(W.energize_true_calls == 0, "no energize while sensor re-verification pending");
+    steps(200);
+    TEST_CHECK(!safety_core_request_enable(true), "still refused after time passes (no timeout to allowed)");
+    sensor_reverify_on_configure();
+    sensor_reverify_on_sample(true);
+    TEST_CHECK(!safety_core_request_enable(true), "refused after one verified sample");
+    TEST_CHECK(!safety_core_request_enable(true), "refused: second sample not yet seen");
+    sensor_reverify_on_sample(true);
+    TEST_CHECK(safety_core_request_enable(true), "accepted once the reconfigured channel is verified");
+    TEST_CHECK(W.energize_true_calls == 1, "verification completion lets exactly one energize through");
+    TEST_CHECK(safety_core_request_enable(false), "disable is never gated");
+    W.energize_true_calls = 0;
+    sensor_reverify_reset_for_test();
 
     W.update_active = true;
     TEST_CHECK(!safety_core_request_enable(true), "refused: firmware update transfer active");
@@ -1219,6 +1642,7 @@ int main(void)
 {
     test_healthy_never_trips();
     test_estop_trip_latch_and_clear();
+    test_estop_restore_waits_for_s7();
     test_clear_retrip_with_different_reason_republishes();
     test_admin_test_trip_boot_reason_latch();
     test_clear_queue_refusals();
@@ -1235,14 +1659,28 @@ int main(void)
     test_s6b_link_dead();
     test_s12_enclosure();
     test_s2_over_setpoint();
+    test_stamp_newer_than_clock_is_not_stale();
+    test_enable_age_when_request_lands_after_clock_read();
+    test_current_stamped_after_clock_read_is_fresh();
+    test_announce_stamped_after_clock_read_opens_grace();
     test_s3_load_stuck_on();
     test_pn02_stale_ct_fails_safe();
     test_s3_no_false_trip_when_commanded();
     test_s7_ct_masking();
     test_s9_ineffective_trip();
     test_s16_config_corrupt();
-    test_s13_borrowed_stale();
-    test_pn01_borrowed_zone_feeds_s1();
+    test_at_own_open_cool_zone_keeps_firing();
+    test_at_own_fault_run_scope();
+    test_at_enable_gating_and_resume();
+    test_at_stale_window_capped();
+    test_at_stale_own_snapshot_no_tolerance();
+    test_at_own_open_hot_zone_trips_s1();
+    test_at_hottest_of_three_zones();
+    test_s9_restore_after_watchdog();
+    test_at_zone_tcrange_near_ceiling();
+    test_at_zone_rate_trip();
+    test_at_no_working_tc_trips();
+    test_at_clear_refused_while_zone_over_ceiling();
     test_clock_stall_blinds_not_trips_s1();
     test_request_enable_gates();
     test_diag_states();

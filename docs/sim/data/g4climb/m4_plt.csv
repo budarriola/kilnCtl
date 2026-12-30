@@ -1,0 +1,33 @@
+tag,plant,strength,ct,cone,ramp,fault,state,guard,zone,trip_h,node_c,climb_cpm,inj_h,delay_min,end_h,cone0,cone1,cone2,peak,note
+m4,z3_nom,0.7,1,6,med,"RX_FAULT=dead,RX_FAULT_T=40000",FAULT,g1 G1 heating failed,0,11.236,803 812 782,0.340,11.111,7.5,11.236,-21.66,-20.76,-21.22,803/815/808,heating but rose only -19.41C in 15.0min (need >=7.50C)
+m4,z3_nom,0.7,1,6,med,"RX_FAULT=dead,RX_FAULT_T=60000",FAULT,g4 G4 drift,0,16.850,906 912 874,0.050,16.667,11.0,16.850,-14.00,-13.27,-14.01,906/919/906,drifted >30C from setpoint for 600s after settling
+m4,z3_nom,0.7,1,6,med,"RX_FAULT=k4,RX_FAULT_T=40000",FAULT,g1 G1 heating failed,0,11.236,771 789 778,-2.110,11.111,7.5,11.236,-21.82,-20.87,-21.23,800/814/808,heating but rose only -23.11C in 15.0min (need >=7.50C)
+m4,z3_nom,0.7,1,6,med,"RX_FAULT=k4,RX_FAULT_T=60000",FAULT,g1 G1 heating failed,0,16.769,880 896 881,-1.900,16.667,6.1,16.769,-14.12,-13.36,-14.02,906/919/906,heating but rose only -19.46C in 15.0min (need >=7.50C)
+m4,z3_nom,0.7,1,6,med,"RX_FAULT=nstuck,RX_FAULT_T=40000",FINSHORT,"guard 4 drift end (finished short, no tr",2,12.239,,-0.010,11.111,67.7,12.239,-19.83,-18.72,-19.37,831/854/837,
+m4,z3_nom,0.7,1,6,med,"RX_FAULT=nstuck,RX_FAULT_T=60000",FINSHORT,"guard 4 drift end (finished short, no tr",2,21.551,,-0.010,16.667,293.1,21.551,-11.07,-10.43,-11.12,945/963/944,
+m4,z3_nom,0.7,1,6,med,"RX_FAULT=frozen,RX_FAULT_T=40000",FAULT,g8 G8 frozen,0,11.278,804 813 811,0.370,11.111,10.0,11.278,-21.58,-20.66,-21.00,804/818/811,reading unchanged at 804.5C for 600s while duty > 0
+m4,z3_nom,0.7,1,6,med,"RX_FAULT=frozen,RX_FAULT_T=60000",FAULT,g8 G8 frozen,0,16.834,907 920 908,0.190,16.667,10.0,16.834,-14.01,-13.26,-13.92,907/920/908,reading unchanged at 903.6C for 600s while duty > 0
+m4,z3_nom,0.7,0,6,med,"RX_FAULT=dead,RX_FAULT_T=40000",FAULT,g1 G1 heating failed,0,11.236,803 812 782,0.340,11.111,7.5,11.236,-21.66,-20.76,-21.22,803/815/808,heating but rose only -19.41C in 15.0min (need >=7.50C)
+m4,z3_nom,0.7,0,6,med,"RX_FAULT=dead,RX_FAULT_T=60000",FINSHORT,"guard 4 drift end (finished short, no tr",2,16.736,,-1.010,16.667,4.2,16.736,-14.10,-13.35,-14.03,906/919/906,
+m4,z3_nom,0.7,0,6,med,"RX_FAULT=k4,RX_FAULT_T=40000",FAULT,g1 G1 heating failed,0,11.236,771 789 778,-2.110,11.111,7.5,11.236,-21.82,-20.87,-21.23,800/814/808,heating but rose only -23.11C in 15.0min (need >=7.50C)
+m4,z3_nom,0.7,0,6,med,"RX_FAULT=k4,RX_FAULT_T=60000",FINSHORT,"guard 4 drift end (finished short, no tr",2,16.736,,-1.150,16.667,4.2,16.736,-14.13,-13.37,-14.03,906/919/906,
+m4,z3_nom,0.7,0,6,med,"RX_FAULT=nstuck,RX_FAULT_T=40000",FAULT,g1 G1 heating failed,0,11.486,810 824 816,0.380,11.111,22.5,11.486,-21.19,-20.27,-20.64,810/824/816,heating but rose only -0.13C in 15.0min (need >=7.50C)
+m4,z3_nom,0.7,0,6,med,"RX_FAULT=nstuck,RX_FAULT_T=60000",FAULT,g1 G1 heating failed,0,16.986,912 927 913,0.320,16.667,19.2,16.986,-13.85,-13.06,-13.76,912/927/913,heating but rose only -0.33C in 15.0min (need >=2.25C)
+m4,z3_nom,0.7,0,6,med,"RX_FAULT=frozen,RX_FAULT_T=40000",FINSHORT,"guard 4 drift end (finished short, no tr",2,11.236,,0.100,11.111,7.5,11.236,-21.65,-20.73,-21.07,804/818/811,
+m4,z3_nom,0.7,0,6,med,"RX_FAULT=frozen,RX_FAULT_T=60000",FAULT,g8 G8 frozen,0,16.834,907 920 908,0.190,16.667,10.0,16.834,-14.01,-13.26,-13.92,907/920/908,reading unchanged at 903.6C for 600s while duty > 0
+m4,z1_nom,0.7,1,6,med,"RX_FAULT=dead,RX_FAULT_T=40000",FAULT,g1 G1 heating failed,0,11.145,930 948 930,-0.240,11.111,2.0,11.145,-11.54,+0.00,+0.00,960/0/0,heating but rose only -2.04C in 15.0min (need >=2.25C)
+m4,z1_nom,0.7,1,6,med,"RX_FAULT=dead,RX_FAULT_T=60000",FINSHORT,"guard 4 drift end (finished short, no tr",0,16.395,,0.140,,,16.395,-6.42,+0.00,+0.00,1039/0/0,
+m4,z1_nom,0.7,1,6,med,"RX_FAULT=k4,RX_FAULT_T=40000",FAULT,g1 G1 heating failed,0,11.145,930 948 930,-0.240,11.111,2.0,11.145,-11.54,+0.00,+0.00,960/0/0,heating but rose only -2.04C in 15.0min (need >=2.25C)
+m4,z1_nom,0.7,1,6,med,"RX_FAULT=k4,RX_FAULT_T=60000",FINSHORT,"guard 4 drift end (finished short, no tr",0,16.395,,0.140,,,16.395,-6.42,+0.00,+0.00,1039/0/0,
+m4,z1_nom,0.7,1,6,med,"RX_FAULT=nstuck,RX_FAULT_T=40000",FINSHORT,"guard 4 drift end (finished short, no tr",0,11.395,,0.000,11.111,17.0,11.395,-11.14,+0.00,+0.00,966/0/0,
+m4,z1_nom,0.7,1,6,med,"RX_FAULT=nstuck,RX_FAULT_T=60000",FINSHORT,"guard 4 drift end (finished short, no tr",0,16.395,,0.140,,,16.395,-6.42,+0.00,+0.00,1039/0/0,
+m4,z1_nom,0.7,1,6,med,"RX_FAULT=frozen,RX_FAULT_T=40000",FAULT,,,,,0.000,11.111,10.0,11.278,-11.31,+0.00,+0.00,964/0/0,"fault, no TRIP line"
+m4,z1_nom,0.7,1,6,med,"RX_FAULT=frozen,RX_FAULT_T=60000",FINSHORT,"guard 4 drift end (finished short, no tr",0,16.395,,0.140,,,16.395,-6.42,+0.00,+0.00,1039/0/0,
+m4,z1_nom,0.7,0,6,med,"RX_FAULT=dead,RX_FAULT_T=40000",FINSHORT,"guard 4 drift end (finished short, no tr",0,11.145,,-0.240,11.111,2.0,11.145,-11.54,+0.00,+0.00,960/0/0,
+m4,z1_nom,0.7,0,6,med,"RX_FAULT=dead,RX_FAULT_T=60000",FINSHORT,"guard 4 drift end (finished short, no tr",0,16.395,,0.140,,,16.395,-6.42,+0.00,+0.00,1039/0/0,
+m4,z1_nom,0.7,0,6,med,"RX_FAULT=k4,RX_FAULT_T=40000",FINSHORT,"guard 4 drift end (finished short, no tr",0,11.145,,-0.240,11.111,2.0,11.145,-11.54,+0.00,+0.00,960/0/0,
+m4,z1_nom,0.7,0,6,med,"RX_FAULT=k4,RX_FAULT_T=60000",FINSHORT,"guard 4 drift end (finished short, no tr",0,16.395,,0.140,,,16.395,-6.42,+0.00,+0.00,1039/0/0,
+m4,z1_nom,0.7,0,6,med,"RX_FAULT=nstuck,RX_FAULT_T=40000",FINSHORT,"guard 4 drift end (finished short, no tr",0,11.395,,0.000,11.111,17.0,11.395,-11.14,+0.00,+0.00,966/0/0,
+m4,z1_nom,0.7,0,6,med,"RX_FAULT=nstuck,RX_FAULT_T=60000",FINSHORT,"guard 4 drift end (finished short, no tr",0,16.395,,0.140,,,16.395,-6.42,+0.00,+0.00,1039/0/0,
+m4,z1_nom,0.7,0,6,med,"RX_FAULT=frozen,RX_FAULT_T=40000",FAULT,,,,,0.000,11.111,10.0,11.278,-11.31,+0.00,+0.00,964/0/0,"fault, no TRIP line"
+m4,z1_nom,0.7,0,6,med,"RX_FAULT=frozen,RX_FAULT_T=60000",FINSHORT,"guard 4 drift end (finished short, no tr",0,16.395,,0.140,,,16.395,-6.42,+0.00,+0.00,1039/0/0,

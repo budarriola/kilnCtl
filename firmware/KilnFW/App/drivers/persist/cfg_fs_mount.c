@@ -64,12 +64,7 @@ static void cfg_fs_install_device_write_fns(void)
     cfg_fs_assert_device_write_fns_installed();
 }
 
-/* Hand-declared rather than #include "uart_bridge.h" -- same reasoning as
- * factory_reset.c's identical block: that header pulls in hardware-bridge
- * task declarations this file needs none of. Keep in sync with
- * uart_bridge.h by hand if the signature ever changes. */
-bool uart_bridge_ext_is_on_flash_worker(void);
-bool uart_bridge_ext_flash_worker_started(void);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 #define CFG_FS_PARTITION_LABEL "cfg"
 #define CFG_FS_SCAN_CHUNK_BYTES 4096
@@ -284,7 +279,6 @@ static bool wait_for_flash_worker(void)
 static void cfg_fs_auto_format_task(void *arg)
 {
     (void)arg;
-    s_auto_format_start_us = hal_time_now_us();
     ESP_LOGW(TAG, "cfg auto-format: background format starting (boot has already continued; poll GET "
                   "/api/cfgfs for progress)");
 
@@ -330,7 +324,9 @@ static bool start_deferred_auto_format(void)
     s_auto_format_in_progress = true;
     s_auto_format_completed = false;
     s_auto_format_result = ESP_ERR_INVALID_STATE;
-    s_auto_format_start_us = 0;
+    /* Stamped here, before the task exists: ever_started is already true, so a GET /api/cfgfs that lands
+     * before the low-priority task first runs would otherwise report the whole boot uptime as elapsed. */
+    s_auto_format_start_us = hal_time_now_us();
     s_auto_format_end_us = 0;
 
     /* Plain internal-RAM stack (xTaskCreate(), never the PSRAM-capable

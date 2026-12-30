@@ -1,5 +1,6 @@
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR (RAM-04, 2026-10-16: task-only data, no ISR/DMA/cache-off access) */
 #include "telemetry_log.h"
+#include "element_watch_feed_gather.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -13,9 +14,12 @@
 #include "freertos/task.h"
 
 #include "autotune_engine.h"
+#include "autotune_event_edge.h"
 #include "dram_watch.h" /* dram_watch_service() -- SK-04 log lines, run here, not in the esp_timer callback */
 #include "event_log.h"
 #include "profile_executor.h"
+#include "profile_executor_weak_release.h" /* WZR_DRIFT_END */
+#include "run_energy_feed.h" /* cost-e1: once-per-second run energy accounting */
 #include "stack_margin.h"
 #include "telemetry_format.h"
 #include "telemetry_time_sync.h"
@@ -115,35 +119,18 @@ static int firing_event_code_for_transition(profile_exec_state_t prev, profile_e
     return -1;
 }
 
-static int autotune_event_code_for_transition(autotune_engine_state_t prev, autotune_engine_state_t cur)
-{
-    if (prev == cur) {
-        return -1;
-    }
-    if (cur != AUTOTUNE_ENGINE_IDLE && prev == AUTOTUNE_ENGINE_IDLE) {
-        return EVENT_CODE_TUNE_STARTED;
-    }
-    if (cur == AUTOTUNE_ENGINE_DONE) {
-        return EVENT_CODE_TUNE_DONE;
-    }
-    if (cur == AUTOTUNE_ENGINE_ABORTED) {
-        return EVENT_CODE_TUNE_ABORTED;
-    }
-    return -1;
-}
-
 static void telemetry_log_task(void *arg)
 {
     (void)arg;
     /* telemetry_log_task's own stack is 6144 B (xTaskCreatePinnedToCoreWithCaps
-     * below) and this task runs forever, so a 1512-byte profile_exec_status_t
+     * below) and this task runs forever, so a 1752-byte profile_exec_status_t
      * still must not live on this stack -- but a heap allocation made exactly
      * once per task lifetime and never freed is functionally the same as a
      * .bss static, and the heap-alloc shape had a real failure mode: on OOM
      * the task logged and deleted itself, silently ending firing telemetry
      * forever with no other symptom. Since fst is used for the task's entire
      * life and never released, own it as a static instead -- .dram0.bss
-     * +1512 B, but the OOM-and-vanish failure mode is gone entirely rather
+     * +1752 B, but the OOM-and-vanish failure mode is gone entirely rather
      * than just retried. */
     static EXT_RAM_BSS_ATTR profile_exec_status_t fst_storage;
     profile_exec_status_t *fst = &fst_storage;
@@ -164,6 +151,8 @@ static void telemetry_log_task(void *arg)
     float lag_prev_held_s[MAX31856_CHANNEL_COUNT] = {0};
     float lag_prev_commanded[MAX31856_CHANNEL_COUNT] = {0};
     float lag_prev_achieved[MAX31856_CHANNEL_COUNT] = {0};
+    bool lb_prev = false; /* LEADBACK round 3: the deferral flag seen at the last poll */
+    bool g4f_prev[MAX31856_CHANNEL_COUNT] = {false}; /* g4follow: the hand-off bit seen at the last poll */
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(TELEMETRY_LOG_TICK_MS));
@@ -212,8 +201,33 @@ static void telemetry_log_task(void *arg)
         } else {
             firing_next_s = 0; /* re-arm so the NEXT run logs its first tick immediately */
         }
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { /* g4follow: logged BEFORE the DONE / FAULTED event of the same poll (a hand-off then a later end in one poll reads in that order). One WARN when a zone enters guard 4's hand-off (status ridethru bit 3); the bit stays to the end of the run and goes with the next start */
+            const bool g4 = fst->zones[zi].active && (fst->zones[zi].ridethru & 8u) != 0u;
+            if (g4 && !g4f_prev[zi]) {
+                char g4note[EVENT_LOG_NOTE_LEN];
+                (void)telemetry_format_g4_follow_note(g4note, sizeof(g4note), (int)zi + 1, fst->zones[zi].ridethru_follow >= 0 ? (int)fst->zones[zi].ridethru_follow + 1 : 0);
+                event_log_emit(LOG_STORE_KIND_FIRING, EVENT_LOG_SEV_WARN, EVENT_LOG_SRC_FIRING, EVENT_CODE_FIRING_G4_FOLLOW, zi, 0, g4note);
+            }
+            g4f_prev[zi] = g4;
+        }
+
+        if (fst->state == PROFILE_EXEC_RUNNING) { /* LEADBACK round 3: one WARN when a finish-short verdict is deferred (once per run; the flag is cleared at the next run start) */
+            profile_exec_weak_release_t lbw;
+            profile_executor_get_weak_release(&lbw);
+            if (telemetry_leadback_event_due(&lb_prev, lbw.lb_deferred, true)) {
+                char lbnote[EVENT_LOG_NOTE_LEN];
+                snprintf(lbnote, sizeof(lbnote), lbw.lb_why == 3u ? "dip z%d" : lbw.lb_why == 2u ? "creep z%d" : "lb off z%d", (int)lbw.lb_zone + 1); /* G4SAG-R1: the zone creeps toward its peak (the knife rule), no lead back-off involved */
+                event_log_emit(LOG_STORE_KIND_FIRING, EVENT_LOG_SEV_WARN, EVENT_LOG_SRC_FIRING, EVENT_CODE_FIRING_LEADBACK_DEFER, lbw.lb_zone, 0, lbnote);
+            }
+        } else {
+            /* a pause (or the end) does not re-arm the event: the flag stays set until the next run start clears it, so it is written once per deferral */
+            profile_exec_weak_release_t lbw;
+            profile_executor_get_weak_release(&lbw);
+            (void)telemetry_leadback_event_due(&lb_prev, lbw.lb_deferred, false);
+        }
+
         int firing_code = firing_event_code_for_transition(firing_prev_state, fst->state);
-        if (firing_code >= 0) {
+        if (firing_code >= 0 && telemetry_firing_event_allowed(firing_code, fst->profile_id)) {
             event_log_severity_t sev = (firing_code == EVENT_CODE_FIRING_FAULTED) ? EVENT_LOG_SEV_ERROR
                                                                                    : EVENT_LOG_SEV_INFO;
             int32_t arg = (firing_code == EVENT_CODE_FIRING_FAULTED) ? (int32_t)fst->fault_guard
@@ -240,13 +254,40 @@ static void telemetry_log_task(void *arg)
                          (unsigned)fst->ramp_dwell_credit_applied_s);
                 note_ptr = firing_note;
             }
+            uint8_t firing_zone = EVENT_LOG_ZONE_NONE;
+            if (firing_code == EVENT_CODE_FIRING_DONE) { /* finshort: a drift end names the zone and the guard in the note, as a warning, no trip */
+                profile_exec_weak_release_t fwr; /* state and release read in one lock section */
+                profile_executor_get_weak_release(&fwr);
+                if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.reason == (uint8_t)WZR_J7_END && fwr.zone >= 0) { /* onezone1a: guard 1 stall ended a one-zone firing, the safety thermocouple agreed; a warning, no trip */
+                    (void)telemetry_format_j7_end_note(firing_note, sizeof(firing_note), note_ptr, (int)fwr.zone + 1);
+                    note_ptr = firing_note;
+                    firing_zone = (uint8_t)fwr.zone;
+                    sev = EVENT_LOG_SEV_WARN;
+                } else if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.zone >= 0 && (fwr.reason == (uint8_t)WZR_PLATEAU_END || fwr.reason == (uint8_t)WZR_HEATWORK_END || fwr.reason == (uint8_t)WZR_OVERFIRE_END || fwr.reason == (uint8_t)WZR_SLOW_END || fwr.reason == (uint8_t)WZR_TCLOST_END || fwr.reason == (uint8_t)WZR_GLAZE_END)) { /* G4CLIMB plateau end (guard 4 or 1), STALLEND heat-work end, LEADBACK 0.30 cone end and 12 h end: a warning, no trip; L7: one branch, the tag names the reason */
+                    const char *tag = fwr.reason == (uint8_t)WZR_PLATEAU_END ? "plateau" : fwr.reason == (uint8_t)WZR_HEATWORK_END ? "hwend" : fwr.reason == (uint8_t)WZR_OVERFIRE_END ? "hwcap" : fwr.reason == (uint8_t)WZR_TCLOST_END ? "tclost" : fwr.reason == (uint8_t)WZR_GLAZE_END ? "glaze" : "slow";
+                    (void)telemetry_format_end_note(firing_note, sizeof(firing_note), note_ptr, tag, (int)fwr.zone + 1);
+                    note_ptr = firing_note;
+                    firing_zone = (uint8_t)fwr.zone;
+                    sev = EVENT_LOG_SEV_WARN;
+                } else if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.reason == (uint8_t)WZR_DRIFT_END && fwr.zone >= 0) {
+                    /* an existing "dwc=" note is kept and the g4 note appended when both fit the note field (they do not today: 15 chars); otherwise the g4 note wins */
+                    (void)telemetry_format_drift_end_note(firing_note, sizeof(firing_note), note_ptr, (int)fwr.zone + 1);
+                    note_ptr = firing_note;
+                    firing_zone = (uint8_t)fwr.zone;
+                    sev = EVENT_LOG_SEV_WARN;
+                }
+            }
             event_log_emit(LOG_STORE_KIND_FIRING, sev, EVENT_LOG_SRC_FIRING, (event_log_code_t)firing_code,
-                            EVENT_LOG_ZONE_NONE, arg, note_ptr);
+                            firing_zone, arg, note_ptr);
         }
         firing_prev_state = fst->state;
 
         /* FD-04/FQ-01..03/BH-02: SYS_BOOT marker, TIME_SYNC event, boot_history wall-time backfill. */
         telemetry_time_sync_service((uint32_t)(hal_time_now_us() / 1000000));
+
+        /* cost-e1: run energy accounting (run_energy.c). No new large local: fst is the static above, the feed keeps its own small statics. */
+        run_energy_feed_service(fst);
+        element_watch_feed_service(fst); /* AGEWATCH: measurement and storage only; nothing in control reads it */
 
         /* FD-05: persist any Pico trips the link RX task queued (flash hop, not the RX context). */
         (void)trip_history_flush();
@@ -297,12 +338,10 @@ static void telemetry_log_task(void *arg)
         } else {
             autotune_next_s = 0;
         }
-        int autotune_code = autotune_event_code_for_transition(autotune_prev_state, ast.state);
+        int autotune_code = autotune_event_code_for_transition(autotune_prev_state, ast.state, ast.az_restored);
         if (autotune_code >= 0) {
-            event_log_severity_t sev = (autotune_code == EVENT_CODE_TUNE_ABORTED) ? EVENT_LOG_SEV_WARN
-                                                                                   : EVENT_LOG_SEV_INFO;
-            event_log_emit(LOG_STORE_KIND_AUTOTUNE, sev, EVENT_LOG_SRC_AUTOTUNE, (event_log_code_t)autotune_code,
-                            ast.zone_index, (int32_t)ast.elapsed_s, NULL);
+            event_log_emit(LOG_STORE_KIND_AUTOTUNE, autotune_event_severity(autotune_code, ast.az_flags), EVENT_LOG_SRC_AUTOTUNE, (event_log_code_t)autotune_code,
+                            ast.zone_index, (int32_t)ast.elapsed_s, autotune_event_note(autotune_code, ast.az_flags));
         }
         autotune_prev_state = ast.state;
     }

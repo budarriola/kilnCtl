@@ -275,7 +275,7 @@ def parse_ex(objdump, elf):
             f"but objdump could not disassemble it (corrupt/truncated/wrong format). objdump "
             f"stderr:\n{result.stderr.strip()}"
         )
-    out = result.stdout
+    out = stack_budget_common.lib.preprocess(objdump, elf, result.stdout)
     sizes = symbol_sizes(objdump, elf)
     frames, calls, seen_entry, cur = {}, {}, set(), None
     entry_addrs = set()   # every FN_RE address: the only legal long-call edge targets

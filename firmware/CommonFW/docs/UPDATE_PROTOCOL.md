@@ -88,13 +88,27 @@ must therefore be refused unless all of the following hold:
 | Precondition | Checked by | Why |
 |---|---|---|
 | No profile running, no autotune running | ESP | An update mid-firing abandons a hot kiln |
-| No heater commanded on, all SSRs off | ESP | Same, without a profile |
+| No heater commanded on, all SSRs off | ESP | Same, without a profile. Firmware updates check every relay, zone-owned or not |
 | `run_state` shows the kiln idle | ESP | Catches a firing that survived a reboot |
-| Safety relay K4 open, no trip pending | Pico | The safety processor's own veto |
-| Measured temperature below a configured ceiling | Both | A cooling kiln is still a hot kiln. Default 100 °C |
+| Safety relay K4 open, no trip pending | Pico | The safety processor's own veto. An S7-only E-stop latch (optionally plus S6a) is not "a trip pending", whatever the live E-stop level: the Pico persists it across its reboot and restores it (owner 2026-11-29) |
+| Running Pico slot confirmed (not PENDING_VERIFY) | Pico | Erasing the other slot would destroy the last VALID fallback. Refused with state 10, a deferral the ESP retries later |
+| Reboot with S7 latched needs the E-stop pressed, unless the new image persists S7 | Pico | When the image that boots next carries `SAFTYFW_IMAGE_CAP_S7_PERSIST` (identity record v3, below) the REBOOT/ROLLBACK is allowed with the E-stop released. Otherwise `SAFETY_CMD_REBOOT` is refused with `SAFETY_CMD_REBOOT_RESULT` reason `ESTOP_RELEASED` = 5 (new value of an existing byte, kilnlink stays 17; an older Pico sends UNKNOWN). The ESP defers the reboot (no REBOOT sent) while S7 is latched and the E-stop is released, with the backoff and no `ota_record` rewrite per pass |
 | Link healthy and versions exchanged | ESP | Do not start a transfer over a link that is already marginal |
 
-The Pico enforces the last three **itself**. It does not take the ESP's word for
+**ESP side, owner decision 2026-11-27:** a firmware update is allowed whenever
+no profile or autotune is running, no firing is interrupted, and every relay is
+off. The ESP does not check zone temperatures for an update, so a faulted or
+unplugged thermocouple no longer blocks one
+(`ota_http_check_update_interlocks()`, `firmware_update` in `ota_interlock.h`).
+Other callers of the same gate (config writes, backup restore, factory reset,
+`sw_reset`) still check temperatures.
+
+**No temperature precondition anywhere on an update (owner 2026-11-27, Pico side
+removed 2026-12-18):** the Pico no longer refuses UPDATE_BEGIN for a hot kiln or an
+invalid J7 reading. `last_error` bits 2 (TOO_HOT) and 4 (VERSION_INCOMPATIBLE) are
+reserved and never emitted; protocol compatibility is the link handshake's job.
+
+The Pico enforces its own preconditions **itself**. It does not take the ESP's word for
 it, for the same reason the whole safety processor exists: the ESP is the thing
 that might be wrong.
 
@@ -429,7 +443,13 @@ Additive to `LINK_PROTOCOL.md`. All are ESP→Pico except the responses.
 4 VERIFYING, 5 COMPLETE, 6 ABORTED, 7 FAILED, 8 REJECTED_SLOT_LINKAGE (a
 CRC-good image whose initial SP or reset vector does not belong to the target
 slot; it reuses the CRC_MISMATCH error bit, so only `state == 8` tells it apart),
-9 REFUSED_RUNNING_IMAGE_OVERLAP (application receiver only). The Pico
+9 REFUSED_RUNNING_IMAGE_OVERLAP (application receiver only),
+10 REFUSED_CONFIRM_PENDING (UPDATE_BEGIN deferred: the running slot is still
+unconfirmed; `last_error` 0). State 10 is a new legal value of the existing 1-byte state field, so there is
+no protocol bump (kilnlink stays 17); an ESP that does not know it treats it as an unknown refusal. While ERASING, `total_chunks`/`received_chunks`
+carry the 4K sector erase progress; the Pico erases only `ceil(image_len/4K)`
+sectors. When every chunk has arrived the periodic RECEIVING status carries
+`gap_count` 0, so the ESP can send UPDATE_END at once. The Pico
 bootloader's recovery receiver (`firmware/SaftyFW/bootloader/recovery_update.c`)
 also appends a 2-byte slot trailer `[active_slot][target_slot]` after the gap
 list (0/1 = slot A/B, 0xFF = unknown). A parser that reads only the header plus
@@ -525,7 +545,11 @@ actually bounds. Worked from code, not a capture:
 1. ESP checks its own preconditions, refuses locally if unmet.
 2. `UPDATE_BEGIN` → Pico re-checks its own preconditions, opens the relay if it
    is not already open, and either accepts or refuses with a reason.
-3. Pico erases the staging slot. **This takes seconds** and must not be done
+3. Pico first records the staging slot as STAGED (not bootable, not a rollback target) in the bootloader metadata, durably,
+   and only then erases it (PICOUPD 2026-12-28: a cut during the erase leaves a record that never calls the half-erased
+   slot valid; a rollback is refused while the spare is not a complete checked image and while a transfer runs). A
+   transfer that is complete but gets no `UPDATE_END` gives up after 60 s like an unfinished one (retransmit-cap message).
+   Pico erases the staging slot. **This takes seconds** and must not be done
    inside a frame handler; the response is "erasing", and the ESP waits for
    "ready".
 4. `UPDATE_DATA` streams, written straight through to flash. No RAM buffering of
@@ -563,6 +587,22 @@ people stop applying updates.
 The ESP does the same check on its own side. ESP-IDF images already carry a
 magic byte and a chip ID; **verify them before calling `esp_ota_begin()`**, not
 after.
+
+### Identity record v3: capability flags
+
+The identity record is versioned (`SAFTYFW_IMAGE_IDENTITY_RECORD_VERSION`). record_version 3 adds one
+`uint32_t capability_flags` before the trailer (64 bytes, `saftyfw_image_identity_v3_t`, scanner
+`saftyfw_image_identity_find_v3()`); a reader ignores unknown bits. SaftyFW compiles BOTH the v2 and the v3 record
+into every image, so ESP firmware that only knows v2 (its scanner rejects a v3 object by version and trailer
+offset) keeps finding the v2 record exactly as before. A missing v3 record means "no capabilities".
+
+- bit 0 `SAFTYFW_IMAGE_CAP_S7_PERSIST`: the image restores a latched S7 across a software reboot (watchdog scratch,
+  `boot_reason.c`, restored in `main.c`).
+
+The Pico's reboot/rollback gate reads the flag from the image that will boot next (the active slot in the
+bootloader metadata, i.e. the staged slot after an update; for ROLLBACK, the rollback target) straight from flash.
+The ESP relay reads it from the staged `pico_img` image and skips its pre-send deferral when it is set. No frame
+layout changed, so `KILNLINK_PROTOCOL_VERSION` is unchanged.
 
 ### Version compatibility is checked before, and after
 

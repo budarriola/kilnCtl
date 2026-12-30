@@ -1,0 +1,51 @@
+rows 3275 2026-12-25T21:44:56Z -> 2026-12-26T07:23:24Z
+
+1. step of the reading at an own relay edge (sample after minus sample before), by temperature of the sample before; mean / largest / sd, n
+ zone 0 (0 top, 1 middle, 2 bottom)
+      0- 600 C relay opens  n 216 mean  +0.46 largest  +0.94 sd  0.24
+      0- 600 C relay closes n 217 mean  +0.34 largest  +0.80 sd  0.19
+    600- 846 C relay opens  n  99 mean  +0.31 largest  +0.63 sd  0.16
+    600- 846 C relay closes n  99 mean  -0.14 largest  -0.55 sd  0.27
+    846- 940 C relay opens  n   4 mean  +0.44 largest  +0.55 sd  0.06
+    846- 940 C relay closes n   9 mean  +8.43 largest +19.11 sd  7.73
+    940-2000 C relay opens  n  36 mean -10.98 largest -28.38 sd  4.37
+    940-2000 C relay closes n  31 mean +12.10 largest +26.36 sd  4.86
+ zone 1 (0 top, 1 middle, 2 bottom)
+      0- 600 C relay opens  n 215 mean  +0.63 largest  +1.17 sd  0.31
+      0- 600 C relay closes n 216 mean  +0.28 largest  +0.94 sd  0.19
+    600- 846 C relay opens  n 173 mean  +0.75 largest  +1.43 sd  0.23
+    600- 846 C relay closes n 173 mean  -0.18 largest  -0.77 sd  0.20
+    846- 940 C relay opens  n  70 mean  +0.50 largest  +1.09 sd  0.35
+    846- 940 C relay closes n  70 mean  -0.35 largest  -0.73 sd  0.27
+    940-2000 C relay opens  n  64 mean  +0.30 largest  +0.89 sd  0.36
+    940-2000 C relay closes n  63 mean  -0.06 largest  -0.69 sd  0.30
+ zone 2 (0 top, 1 middle, 2 bottom)
+      0- 600 C relay opens  n 138 mean  +0.31 largest  +0.98 sd  0.27
+      0- 600 C relay closes n 139 mean  +0.24 largest  +0.68 sd  0.20
+    600- 846 C relay opens  n  67 mean  +0.31 largest  +0.63 sd  0.16
+    600- 846 C relay closes n  67 mean  -0.39 largest  -0.64 sd  0.16
+    846- 940 C relay opens  n   3 mean  +0.07 largest  +0.37 sd  0.21
+    846- 940 C relay closes n   4 mean  -0.25 largest  -0.46 sd  0.14
+    940-2000 C relay opens  n  50 mean  +0.17 largest  +0.62 sd  0.28
+    940-2000 C relay closes n  48 mean  -0.71 largest  -1.17 sd  0.28
+
+2. top zone off runs above 930 C (value in the off sample minus the last on sample, then the next samples)
+ off runs 35 lengths {1: 28, 2: 7} | one-sample runs: mean -10.7 sd 3.2 min -16.5 max -0.0
+ off step against temperature: slope 0.104 C/C over 948..956 C (no dependence inside this range), against time 0.069 C/min
+ samples after the off sample (10 s apart), reading minus the last on reading: median [1.6, 1.9, 0.8, 0.3] mean [2.8, 2.8, 1.0, 0.2]
+
+3. on-level of the top reading against the middle one (on samples with 4 earlier on samples), mean of top minus middle
+  05:00-06:00 n 320 top-middle -2.37
+  06:00-06:29 n 164 top-middle -2.23
+  06:29-06:50 n 58 top-middle +1.38
+  06:50-07:30 n 66 top-middle +2.79
+
+4. duty of the zone (the PID output the executor logs) from 06:30Z: sd / peak-to-peak / mean, relay edges per hour, reading minus its rolling median (9 samples): sd / min / max
+  zone 0 duty sd 0.109 p2p 0.684 mean 0.723 | edges/h 79 | reading dev sd 5.14 min -28.4 max 19.0
+  zone 1 duty sd 0.029 p2p 0.143 mean 0.384 | edges/h 119 | reading dev sd 0.76 min -1.2 max 1.4
+  zone 2 duty sd 0.016 p2p 0.082 mean 0.824 | edges/h 109 | reading dev sd 0.44 min -0.8 max 1.1
+
+5. largest 10 s reading change anywhere in the log, by zone (healthy zones; the top zone before 06:29Z)
+  zone 0 2.15 C at 2026-12-26T06:27:47Z
+  zone 1 1.43 C at 2026-12-26T04:25:33Z
+  zone 2 1.32 C at 2026-12-26T01:23:11Z

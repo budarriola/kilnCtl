@@ -1,0 +1,9 @@
+group,row,ct,dev state,dev end,dev cone bot mid top,dev trips,M4 state,M4 end,M4 cone bot mid top,M4 probes,M4 trips,changed
+b,"model hold 2.0 times too low, nominal gains, one-zone large, cone 6",on,finished,9 h 11 min (33083 s),-0.00 +0.00 +0.00,0,finished,9 h 11 min (33083 s),-0.00 +0.00 +0.00,0,0,
+b,"model hold 2.4 times too low, nominal gains, one-zone large, cone 6",on,finished,9 h 11 min (33083 s),-0.00 +0.00 +0.00,0,finished,9 h 11 min (33083 s),-0.00 +0.00 +0.00,0,0,
+b,"model hold 2.0 times too low, QUICK gains, one-zone large, cone 6",on,finished,10 h 16 min (37000 s),-0.53 +0.00 +0.00,0,finished,10 h 13 min (36789 s),-0.78 +0.00 +0.00,2,0,MOVED
+b,"model hold 2.4 times too low, QUICK gains, one-zone large, cone 6",on,finished,10 h 46 min (38805 s),-0.21 +0.00 +0.00,0,finished,10 h 40 min (38423 s),-0.52 +0.00 +0.00,3,0,MOVED
+b,"model hold 2.0 times too low, nominal gains, three-zone, cone 6",on,finished,9 h 41 min (34892 s),+0.17 +0.26 -0.37,0,finished,9 h 41 min (34892 s),+0.17 +0.26 -0.37,0,0,
+b,"model hold 2.4 times too low, nominal gains, three-zone, cone 6",on,finished,9 h 41 min (34893 s),+0.17 +0.26 -0.37,0,finished,9 h 41 min (34893 s),+0.17 +0.26 -0.37,0,0,
+b,"model hold 2.0 times too low, QUICK gains, three-zone, cone 6",on,finished,11 h 49 min (42553 s),-0.28 +0.28 +0.20,0,finished,12 h 28 min (44909 s),-0.31 +0.28 +0.18,2,0,MOVED
+b,"model hold 2.4 times too low, QUICK gains, three-zone, cone 6",on,finished,13 h 38 min (49102 s),-0.29 +0.29 +0.16,0,finished,13 h 38 min (49102 s),-0.29 +0.29 +0.16,1,0,

@@ -68,6 +68,9 @@ void fake_sysinfo_set_build_info_invalid(void);
  * returns this once hal_sysinfo_temp_init() has succeeded. */
 void fake_sysinfo_set_temp_celsius(float celsius);
 
+/* Scripted hal_sysinfo_cpu_mhz() value (default 240 after fake_sysinfo_reset_all()). */
+void fake_sysinfo_set_cpu_mhz(uint32_t mhz);
+
 /* One-shot override for the NEXT hal_sysinfo_temp_init() or
  * hal_sysinfo_temp_read_celsius() call (whichever is called next),
  * respectively -- lets a test exercise a sensor-install or a mid-read

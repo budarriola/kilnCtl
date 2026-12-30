@@ -1219,6 +1219,8 @@ typedef struct {
                            // by config_store_find_latest*_ex() for the
                            // winning slot.
     float       tc_offset_stored_c; // pre-clamp value; valid iff tc_offset_clamped.
+    bool        i_present_clamped;  // M-b: stored i_present_a above CONFIG_PARAMS_I_PRESENT_A_MAX, clamped at load
+    float       i_present_stored_a; // pre-clamp value; valid iff i_present_clamped.
     // PS2-03: independent of `rejected`. refused_any is set when ANY slot that
     // scanned was refused (range rule, or a format version newer than this
     // build); max_refused_seq is the highest seq among them. Unlike `rejected`
@@ -1497,6 +1499,13 @@ config_store_write_decision_t config_store_decide_write_ex(bool armed, bool narr
 // write.
 bool config_store_only_tc_type_differs(const config_store_record_t *current,
                                         const config_store_record_t *candidate);
+
+// Erase gate under ARMED (PS2-04 + owner decision 2026-11-29): true = REFUSE the write.
+// A sector erase locks core 1 out, so while ARMED it needs BOTH the caller's heat_safe
+// AND the Pico's own re-checked probe (`heat_possible_now`) to say heat is off. Pure so
+// each term is host-testable on its own; config_store_write_ex() is the single caller.
+bool config_store_armed_erase_refused(bool armed, bool needs_erase, bool heat_safe,
+                                       bool heat_possible_now);
 
 // 2026-09-18 CT-auto-zero deadlock fix: true iff `candidate` differs from
 // `current` ONLY in exactly ONE CT channel's zero_counts[ch]/k_ct_v_per_a[ch]
@@ -2117,8 +2126,8 @@ bool config_store_confirm_crc_ok(uint8_t config_version);
 //     unsafe context. This is a bug in THIS firmware's own init order, not a
 //     transient condition, and must not be reported the same way as a
 //     timeout.
-//   - PICO_ERROR_INSUFFICIENT_RESOURCES: the lockout handshake's own dynamic
-//     allocation failed.
+//   - PICO_ERROR_INSUFFICIENT_RESOURCES: the lockout mutex stayed held by another
+//     flash operation for the whole timeout (no handshake was attempted).
 // Any other/unrecognised negative value still returns a non-NULL, honest
 // "unrecognised error code" string rather than silently reusing one of the
 // three named reasons above for a code that does not actually mean that.

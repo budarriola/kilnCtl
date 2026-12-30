@@ -1,0 +1,171 @@
+diff --git a/firmware/KilnFW/App/drivers/control/tc_lag_comp.c b/firmware/KilnFW/App/drivers/control/tc_lag_comp.c
+index 91ca2f0bd..2aecc088f 100644
+--- a/firmware/KilnFW/App/drivers/control/tc_lag_comp.c
++++ b/firmware/KilnFW/App/drivers/control/tc_lag_comp.c
+@@ -3,6 +3,8 @@
+ 
+ #include <math.h>
+ #include <string.h>
++#include <stdlib.h>
++#include <stdio.h>
+ 
+ void tc_lag_comp_reset(tc_lag_comp_state_t *st)
+ {
+@@ -126,6 +128,19 @@ float tc_lag_comp_step(tc_lag_comp_state_t *st, float tau_s, float meas_c, bool
+     st->d2_c_per_s += a * (st->d1_c_per_s - st->d2_c_per_s);
+ 
+     float corr = eff_tau * st->d2_c_per_s;
++    {   /* TCFILT study prototype, host sims only, DEFAULT OFF: KILN_TCHOLD="fmin,rref_c_per_min": the lead correction is scaled by a factor that falls continuously from 1 on a ramp (slow rate >= rref) to fmin in a hold;
++         * the slow rate is (LP60 - LP300) / 240 of the measured reading (a band-pass of the slope: a ramp of v makes the two low-passes differ by v x 240 s), the factor is itself smoothed over 120 s: never a step. */
++        static int init = 0; static float fmin = 1.0f, rref = 1.0f / 60.0f;
++        if (!init) { init = 1; const char *e = getenv("KILN_TCHOLD"); if (e && *e) { double a = 0.25, b = 0.5; sscanf(e, "%lf,%lf", &a, &b); fmin = (float)a; rref = (float)(b / 60.0); } }
++        if (fmin < 1.0f) {
++            if (!st->hf_init) { st->hf_init = true, st->hf_a60 = st->hf_a300 = meas_c, st->hf_f = 1.0f; }
++            st->hf_a60 += (1.0f - expf(-span_s / 60.0f)) * (meas_c - st->hf_a60);
++            st->hf_a300 += (1.0f - expf(-span_s / 300.0f)) * (meas_c - st->hf_a300);
++            float r = fabsf(st->hf_a60 - st->hf_a300) / 240.0f, tgt = fmin + (1.0f - fmin) * (r / rref); if (tgt > 1.0f) tgt = 1.0f;
++            st->hf_f += (1.0f - expf(-span_s / 120.0f)) * (tgt - st->hf_f);
++            corr *= st->hf_f;
++        }
++    }
+     if (corr > TC_LAG_COMP_MAX_CORR_C) corr = TC_LAG_COMP_MAX_CORR_C;
+     if (corr < -TC_LAG_COMP_MAX_CORR_C) corr = -TC_LAG_COMP_MAX_CORR_C;
+     st->corr_c = corr;
+diff --git a/firmware/KilnFW/App/drivers/control/tc_lag_comp.h b/firmware/KilnFW/App/drivers/control/tc_lag_comp.h
+index fd57454a8..f3da249ee 100644
+--- a/firmware/KilnFW/App/drivers/control/tc_lag_comp.h
++++ b/firmware/KilnFW/App/drivers/control/tc_lag_comp.h
+@@ -104,6 +104,7 @@ typedef struct {
+     bool     glitch_held; /* previous tick was a one-tick jump: held, not used */
+     float    held_dt_s;   /* time skipped while glitch_held (added to the next dt) */
+     uint32_t resets;     /* filter resets since the struct was zeroed (diagnostic) */
++    float    hf_a60, hf_a300, hf_f; bool hf_init; /* TCFILT study prototype: weaker lead in a hold (host sims, env KILN_TCHOLD; unused otherwise) */
+ } tc_lag_comp_state_t;
+ 
+ /* Clears every field together (primed, prev, both filter stages, tau, corr).
+diff --git a/firmware/KilnFW/App/test/sim_plant.c b/firmware/KilnFW/App/test/sim_plant.c
+index ea36e8101..3e168140e 100644
+--- a/firmware/KilnFW/App/test/sim_plant.c
++++ b/firmware/KilnFW/App/test/sim_plant.c
+@@ -677,11 +677,22 @@ static void sim_kiln_sensor_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *
+ /* TCNOISE study (docs/sim/TCNOISE_STUDY.md), host only, DEFAULT OFF. KILN_TCNOISE="zone,A_off,B_on,tau_s[,T0[,seed]]": the reading of that physical zone carries an additive x that follows the zone's own relay:
+  * relay opens -> x = -A (A_off C, +-25 % per edge) at once; relay closes -> x = +B (B_on C median, 20 % of edges 4 x larger), then decays with tau_s; x is scaled by a ramp of the true sensor temperature from T0 to T0+10 C
+  * (default T0 = 940 C, the real onset lies between 846 and 946 C). Real numbers (measured on the owner's kiln 2026-12-26): A 11, B 2.5 (median first sample after closing), tau 15 s. */
+-static struct { int init, zone; float a, b, tau, t0; uint32_t seed; } g_tcn;
++/* TCNOISE two-level model (2026-12-26 correction, docs/sim/TCNOISE_STUDY.md section 8): KILN_TCNOISE_LEVEL="zone,H0,H1,decay_s[,T0[,seed]]". The RAW reading (the value the executor and the Pico get,
++ * before the executor's lag compensation) is H(t) higher while the zone's own relay is closed and exact while it is open: a two-level offset that follows the relay within one sample and stays flat
++ * (what the owner kiln's raw reading does). H falls linearly from H0 at the onset (true sensor temperature reaching T0, default 940 C) to H1 after decay_s (8 C falling to 1.5 C in 7200 s; or
++ * H0 = H1 for a constant step); each edge draws its own scale 0.75 to 1.25 (the seed selects the draw). */
++static struct { int init, zone, level; float a, b, tau, t0, h0, h1, decay_s, age_s, scale; uint32_t seed; } g_tcn;
+ static void tcn_init(void)
+ {
+     g_tcn.init = 1, g_tcn.zone = -1;
+     const char *e = getenv("KILN_TCNOISE");
++    const char *lv = getenv("KILN_TCNOISE_LEVEL");
++    if ((!e || !*e) && lv && *lv) {
++        double h0 = 8, h1 = 1.5, dec = 7200, t0 = 940, seed = 77; int z = 2;
++        if (sscanf(lv, "%d,%lf,%lf,%lf,%lf,%lf", &z, &h0, &h1, &dec, &t0, &seed) < 1) return;
++        g_tcn.level = 1, g_tcn.zone = z, g_tcn.h0 = (float)h0, g_tcn.h1 = (float)h1, g_tcn.decay_s = (float)(dec > 1 ? dec : 1), g_tcn.t0 = (float)t0, g_tcn.seed = (uint32_t)seed, g_tcn.scale = 1.0f;
++        return;
++    }
+     if (!e || !*e) return;
+     double a = 11, b = 2.5, tau = 15, t0 = 940, seed = 77; int z = 2;
+     if (sscanf(e, "%d,%lf,%lf,%lf,%lf,%lf", &z, &a, &b, &tau, &t0, &seed) < 1) return;
+@@ -697,6 +708,14 @@ static void tcn_step(sim_kiln_state_t *s, const sim_kiln_cfg_t *cfg, const float
+     const bool on = (cfg->ok4.on && cfg->ok4.one_zone ? duty[0] : duty[z]) > 0.5f;
+     float ramp = (s->zone[z].sensor_c - g_tcn.t0) / 10.0f; ramp = ramp < 0.0f ? 0.0f : (ramp > 1.0f ? 1.0f : ramp);
+     if (!s->tcn_have_prev[z]) s->tcn_have_prev[z] = true, s->tcn_prev_on[z] = on;
++    if (g_tcn.level) {
++        if (ramp > 0.0f) g_tcn.age_s += dt_s;
++        const float frac = g_tcn.age_s >= g_tcn.decay_s ? 1.0f : g_tcn.age_s / g_tcn.decay_s;
++        const float h = g_tcn.h0 + (g_tcn.h1 - g_tcn.h0) * frac;
++        if (on != s->tcn_prev_on[z]) { s->tcn_edges++; g_tcn.scale = 0.75f + 0.5f * tcn_unit(s); s->tcn_prev_on[z] = on; }
++        s->tcn_x[z] = on ? h * g_tcn.scale * ramp : 0.0f;
++        return;
++    }
+     if (on != s->tcn_prev_on[z]) {
+         s->tcn_edges++;
+         const float scale = 0.75f + 0.5f * tcn_unit(s);
+@@ -706,7 +725,7 @@ static void tcn_step(sim_kiln_state_t *s, const sim_kiln_cfg_t *cfg, const float
+     } else if (on) s->tcn_x[z] *= expf(-dt_s / g_tcn.tau);
+ }
+ 
+-void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
++static void sim_kiln_step_core(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
+ {
+     tcn_step(state, cfg, duty, dt_s);
+     if (cfg->ok4.on) { /* ownerkiln round 4: one implicit system, no sub-stepping (unconditionally stable); the sensor pipeline (tube) as for every plant */
+@@ -884,7 +903,45 @@ static void sim_kiln_sensor_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *
+     supply_walk_step(state, cfg, dt_s);
+ }
+ 
+-float sim_kiln_reading_c(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone)
++/* TCFILT study (docs/sim/TCFILT_STUDY.md), host only, DEFAULT OFF (env KILN_TCFILT unset: sim_kiln_reading_c is unchanged). KILN_TCFILT="lp:T" (first-order low-pass, T seconds) or "ma:N" (moving average over N seconds,
++ * N <= 256 at the step spacing): the reading every consumer of this plant gets (executor PID and guards, autotune dwell and relay phases) is filtered BEFORE the sheath-lag correction.
++ * A bad (NaN) reading resets the filter. A frozen sensor stays frozen only after the filter has settled (reported in the study). */
++static struct { int init, kind; float t; } g_tcf;
++static void tcf_init(void)
++{
++    g_tcf.init = 1, g_tcf.kind = 0;
++    const char *e = getenv("KILN_TCFILT");
++    if (!e || !*e) return;
++    if (!strncmp(e, "lp:", 3)) g_tcf.kind = 1, g_tcf.t = (float)atof(e + 3);
++    else if (!strncmp(e, "ma:", 3)) g_tcf.kind = 2, g_tcf.t = (float)atof(e + 3);
++    if (g_tcf.t <= 0.0f) g_tcf.kind = 0;
++}
++static float sim_kiln_reading_unfiltered_c(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone);
++static void tcf_update(sim_kiln_state_t *s, const sim_kiln_cfg_t *cfg, float dt_s)
++{
++    if (!g_tcf.init) tcf_init();
++    if (!g_tcf.kind) return;
++    for (int z = 0; z < cfg->zone_count; z++) {
++        const float x = sim_kiln_reading_unfiltered_c(s, cfg, z);
++        if (!isfinite(x)) { s->tcf_have[z] = false, s->tcf_n[z] = 0, s->tcf_i[z] = 0, s->tcf_sum[z] = 0.0; s->tcf_y[z] = x; continue; }
++        if (g_tcf.kind == 1) {
++            if (!s->tcf_have[z]) s->tcf_y[z] = x; else s->tcf_y[z] += (1.0f - expf(-dt_s / g_tcf.t)) * (x - s->tcf_y[z]);
++        } else {
++            int n = (int)(g_tcf.t / (dt_s > 0.0f ? dt_s : 1.0f) + 0.5f); if (n < 1) n = 1; if (n > 256) n = 256;
++            if (s->tcf_n[z] >= n) { s->tcf_sum[z] -= s->tcf_ring[z][s->tcf_i[z]]; } else s->tcf_n[z]++;
++            s->tcf_ring[z][s->tcf_i[z]] = x; s->tcf_sum[z] += x; s->tcf_i[z] = (s->tcf_i[z] + 1) % n;
++            s->tcf_y[z] = (float)(s->tcf_sum[z] / s->tcf_n[z]);
++        }
++        s->tcf_have[z] = true;
++    }
++}
++void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
++{
++    sim_kiln_step_core(state, cfg, duty, dt_s);
++    tcf_update(state, cfg, dt_s);
++}
++
++static float sim_kiln_reading_unfiltered_c(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone)
+ {
+     if (zone < 0 || zone >= cfg->zone_count) return NAN;
+ 
+@@ -913,6 +970,13 @@ float sim_kiln_reading_c(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cf
+     return value_c;
+ }
+ 
++float sim_kiln_reading_c(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone)
++{
++    const float x = sim_kiln_reading_unfiltered_c(state, cfg, zone);
++    if (g_tcf.kind && zone >= 0 && zone < cfg->zone_count && state->tcf_have[zone] && isfinite(x)) return state->tcf_y[zone];
++    return x;
++}
++
+ float sim_kiln_element_c(const sim_kiln_state_t *state, int zone)
+ {
+     if (zone < 0 || zone >= SIM_KILN_MAX_ZONES) return NAN;
+diff --git a/firmware/KilnFW/App/test/sim_plant.h b/firmware/KilnFW/App/test/sim_plant.h
+index cee4c36cc..519062c51 100644
+--- a/firmware/KilnFW/App/test/sim_plant.h
++++ b/firmware/KilnFW/App/test/sim_plant.h
+@@ -403,6 +403,8 @@ typedef struct {
+     double            ok4_t[SIM_OK4_N]; /* ok4 plant node temperatures (cfg->ok4.on only) */
+     /* TCNOISE study (host only, default off, env KILN_TCNOISE): additive reading disturbance that follows the zone's own relay; see sim_plant.c tcn_step */
+     float             tcn_x[SIM_KILN_MAX_ZONES]; bool tcn_prev_on[SIM_KILN_MAX_ZONES]; bool tcn_have_prev[SIM_KILN_MAX_ZONES]; uint32_t tcn_rng; uint32_t tcn_edges;
++    /* TCFILT study (host only, default off, env KILN_TCFILT): causal low-pass / moving average of the controller's reading, see sim_plant.c tcf_update */
++    float             tcf_y[SIM_KILN_MAX_ZONES]; bool tcf_have[SIM_KILN_MAX_ZONES]; float tcf_ring[SIM_KILN_MAX_ZONES][256]; int tcf_n[SIM_KILN_MAX_ZONES], tcf_i[SIM_KILN_MAX_ZONES]; double tcf_sum[SIM_KILN_MAX_ZONES];
+     bool              ok4_one_zone;    /* copy of cfg->ok4.one_zone set by sim_kiln_reset: the zone[] views are then [thermocouple section, other, other], the true sections are ok4_t[0..2] bottom / mid / top */
+ } sim_kiln_state_t;
+ 

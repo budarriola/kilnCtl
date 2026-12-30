@@ -60,6 +60,10 @@ typedef enum {
     KILNLINK_ZONE_FLAG_ACTIVE = 0x02u,
     KILNLINK_ZONE_FLAG_RELAY_ON = 0x04u,
     KILNLINK_ZONE_FLAG_GUARD_TRIPPED = 0x08u,
+    /* Protocol 19: the zone's sensor is the Pico's own J7 TC. The entry is
+     * sent MEASURED_VALID clear; an ACTIVE one counts toward S2 only. Mirror:
+     * SaftyFW snapshots.h CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC. */
+    KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC = 0x10u,
 } kilnlink_zone_flag_t;
 
 typedef enum {
@@ -79,8 +83,10 @@ typedef struct {
     uint8_t sample_counter;
     uint8_t tc_type;
     uint8_t tc_fault;
-    /* offset 13, "reserved, 0" on the wire -- not exposed here, always
-     * encoded as 0 and ignored on decode. */
+    /* offset 13 (protocol 20): true conversion counter of the zone's thermocouple. u8, wraps. Counts the
+     * converter conversions (DRDY-based) consumed into measured_c; never advances on timing alone. A pre-20
+     * sender writes 0 here (formerly reserved), so a receiver must trust it only from a peer >= 20. */
+    uint8_t conv_counter;
 } kilnlink_zone_context_t;
 
 typedef struct {

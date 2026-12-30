@@ -1,0 +1,22 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index 9f46760af..8d798c51d 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ #include "autotune_engine_internal.h"
+ #include "autotune_boot_pi.h"
+ 
+@@ -935,7 +936,11 @@ AZF_NOINLINE int az_ws_sc_step(az_ws_t *w)
+         const double m2 = sy / (double)wn;
+         const double var = (double)wn * ((double)wn * (double)wn - 1.0) / 12.0;  /* sum of (j - c)^2 */
+         const double extrap = sty / var / (double)AAZ_GB_SAMPLE_S * 7200.0;
+-        const bool floor_ok = m2 > 0.0 && fabs(extrap) <= AZ_DWELL_SECOND_TREND_FRAC * m2;
++        double at3_frac = AZ_DWELL_SECOND_TREND_FRAC; /* AT3 study scratch, never committed: KILN_AT3_SCFRAC = constant floor, KILN_AT3_SCRAMP = floor rising linearly from 3 % at 120 min of dwell to this value at 240 min */
++        { const char *e1 = getenv("KILN_AT3_SCFRAC"), *e2 = getenv("KILN_AT3_SCRAMP");
++          if (e1) at3_frac = atof(e1);
++          if (e2) { double t = ((double)n - 720.0) / 720.0; if (t < 0.0) t = 0.0; if (t > 1.0) t = 1.0; at3_frac = AZ_DWELL_SECOND_TREND_FRAC + (atof(e2) - AZ_DWELL_SECOND_TREND_FRAC) * t; } }
++        const bool floor_ok = m2 > 0.0 && fabs(extrap) <= at3_frac * m2;
+         az_ws_dwell_fit_range(w, k, (uint16_t)(n - wn), (uint16_t)wn);
+         if (!(floor_ok && w->dz_ok[k] && w->dz_soaked[k] && w->dz_conv[k])) w->sc_ok = false;
+     }

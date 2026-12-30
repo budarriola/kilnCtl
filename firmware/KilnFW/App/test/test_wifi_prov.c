@@ -190,9 +190,12 @@ static esp_err_t g_r2d_scan_recs_rc = ESP_OK;
 static int g_r2d_scan_start_calls = 0;
 static uint16_t g_r2d_last_fetch_request = 0;
 static uint32_t g_r2d_netmask = 0;
+static void net_fill_scan(void);
+static bool net_model_on(void);
 static esp_err_t r2d_scan_start(const wifi_scan_config_t *cfg, int block)
 {
     (void)cfg; (void)block;
+    if (net_model_on()) net_fill_scan();
     g_r2d_scan_start_calls++;
     return g_r2d_scan_start_rc;
 }
@@ -210,10 +213,11 @@ static esp_err_t r2d_scan_get_ap_records(uint16_t *num, wifi_ap_record_t *record
     *num = n;
     return ESP_OK;
 }
+static uint32_t rv_static_ip(void);
 static esp_err_t r2d_get_ip_info(esp_netif_t *netif, esp_netif_ip_info_t *info)
 {
     (void)netif;
-    info->ip.addr = g_stub_netif_ip_addr;
+    info->ip.addr = g_stub_netif_ip_addr ? g_stub_netif_ip_addr : rv_static_ip();
     info->netmask.addr = g_r2d_netmask;
     info->gw.addr = 0;
     return ESP_OK;
@@ -231,6 +235,163 @@ static char *r2d_ip4_ntoa(const esp_ip4_addr_t *addr, char *buf, uint32_t buflen
 #define esp_wifi_scan_get_ap_records(n, r) r2d_scan_get_ap_records((n), (r))
 #define esp_netif_get_ip_info(n, i) r2d_get_ip_info((n), (i))
 #define esp_ip4addr_ntoa(a, b, l) r2d_ip4_ntoa((a), (b), (l))
+
+
+// ---- AUDIT5FIX-R1/R2: a stand-in for the Wi-Fi driver and the routers around it ------------------------------
+// Behaves the way ESP-IDF 6.0.2 behaves (components/ paths under esp-idf v6.0.2; libnet80211.a read from its
+// esp32s3 disassembly in the AUDIT5FIX review 2):
+//   F1 esp_wifi_set_config() is refused with ESP_ERR_WIFI_STATE (0x3006) while the station is connecting, the scan
+//      phase included (esp_wifi/include/esp_wifi.h:1025 "WiFi still connecting when invoke esp_wifi_set_config");
+//      esp_wifi_connect() then returns ESP_ERR_WIFI_CONN (0x3007) and does nothing.
+//   F2 esp_wifi_connect() on an associated station does nothing and returns ESP_OK (no new try, no event).
+//   F3 esp_wifi_sta_get_ap_info() answers ESP_OK as soon as the station's bss is set, which happens at the start
+//      of authentication: during auth, association and the 4-way handshake, before the password is proven.
+//   F4 esp_netif_get_ip_info() on an interface that is down returns the stored address (esp_netif/lwip/
+//      esp_netif_lwip.c:1998): with a static IP it is never 0. The interface goes up on WIFI_EVENT_STA_CONNECTED
+//      (esp_wifi/src/wifi_default.c:122), after message 4/4 of the handshake, and down on STA_DISCONNECTED.
+//   F5 esp_wifi_disconnect() works in every state: during the scan/connect phase it clears "connecting" and posts
+//      reason 36, when connected reason 8. Neither is a refusal by the router.
+//   - esp_netif_set_ip_info() on a live link posts IP_EVENT_STA_GOT_IP (the station netif sets
+//     ESP_NETIF_FLAG_EVENT_IP_MODIFIED);
+//   - a try ends a few seconds later with an association plus GOT_IP (a DHCP lease can come later), or a
+//     DISCONNECTED event whose reason says why (wrong password: 15 4WAY_HANDSHAKE_TIMEOUT for WPA2, 202 AUTH_FAIL
+//     for WPA3 or a router that refuses, 204 HANDSHAKE_TIMEOUT also for a weak signal; router away: NO_AP_FOUND; a
+//     router that never answers: nothing).
+// Events go through the real on_wifi_event()/on_ip_event() -> post_event() -> the (ring) queue, and a pump hands them
+// to owner_dispatch() -- the same path the owner task takes on the device. Off by default (g_net.on == 0): every older
+// test keeps the plain counting stubs.
+#include "esp_event.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#define NET_MAX_ROUTERS 4
+typedef struct {
+    char ssid[33];
+    char pw[65];
+    bool up;
+    bool hidden;     // not listed by a scan
+    bool silent;     // a wrong password is only visible as a timeout (no event)
+    int bad_reason;  // the reason a wrong password ends with (0: AUTH_FAIL)
+    int8_t rssi;
+} net_router_t;
+typedef struct {
+    bool on;
+    net_router_t r[NET_MAX_ROUTERS];
+    int nr;
+    int linked;      // index of the router the station is associated with, -1 none
+    bool att;        // a try is in flight
+    int att_due;
+    char att_ssid[33], att_pw[65];
+    bool timer_armed;
+    int timer_due;
+    int now;         // seconds
+    int connect_calls, noop_connects, disconnects;
+    bool drop_next_gotip;
+    int dhcp_s, ip_due;   // RV: seconds from association to the lease (0 = at once)
+    int transient;        // RV: this many tries with the right password still end in HANDSHAKE_TIMEOUT (weak signal)
+    int refused_cfg, busy_connects;
+    bool wedged;          // R2: the driver refuses every configuration change (stays 'connecting')
+    int transient_reason; // R3: the reason a lost handshake ends with (0: HANDSHAKE_TIMEOUT)
+    int disc_delay_steps; // R3: the disconnect event of esp_wifi_disconnect() reaches us this many 50 ms waits late
+    bool disc_pending;    // R3: such an event is on its way
+    int disc_reason, disc_wait;
+    int disc_tag_no;      // R3: the attempt number current when the event reached us (what post_event_arg() copies)
+    int disc_delivered;
+} net_model_t;
+static net_model_t g_net;
+static void net_post_disc(int reason);
+static void net_post_gotip(void);
+// RV: libnet80211: esp_wifi_set_config() is refused with ESP_ERR_WIFI_STATE from the start of a try to its end, the
+// scan phase included ("sta is connecting, cannot set config"); esp_wifi_connect() then returns ESP_ERR_WIFI_CONN.
+static esp_err_t net_set_config(wifi_interface_t i, wifi_config_t *c)
+{
+    if (g_net.on && i == WIFI_IF_STA && (g_net.att || g_net.wedged)) { g_net.refused_cfg++; return 0x3006; }
+    return esp_wifi_set_config(i, c);
+}
+static bool net_netif_up(void *n) { (void)n; return g_net.on ? g_net.linked >= 0 : true; }
+static bool net_model_on(void) { return g_net.on; }
+static void net_fill_scan(void)
+{
+    g_r2d_scan_n = 0;
+    memset(g_r2d_scan_recs, 0, sizeof(g_r2d_scan_recs));
+    for (int i = 0; i < g_net.nr; i++) {
+        if (!g_net.r[i].up || g_net.r[i].hidden) continue;
+        strncpy((char *)g_r2d_scan_recs[g_r2d_scan_n].ssid, g_net.r[i].ssid, 32);
+        g_r2d_scan_recs[g_r2d_scan_n].rssi = g_net.r[i].rssi;
+        g_r2d_scan_n++;
+    }
+}
+static esp_err_t net_connect(void)
+{
+    g_stub_wifi_connect_calls++;
+    if (!g_net.on) return ESP_OK;
+    g_net.connect_calls++;
+    if (g_net.att) { g_net.busy_connects++; return 0x3007; }
+    if (g_net.linked >= 0) { g_net.noop_connects++; return ESP_OK; } // already connected: nothing happens, ESP_OK
+    wifi_config_t *c = stub_wifi_last_sta_cfg();
+    snprintf(g_net.att_ssid, sizeof(g_net.att_ssid), "%s", (const char *)c->sta.ssid);
+    snprintf(g_net.att_pw, sizeof(g_net.att_pw), "%s", (const char *)c->sta.password);
+    g_net.att = true;
+    g_net.att_due = g_net.now + 3;
+    return ESP_OK;
+}
+static void net_unlink(void)
+{
+    g_net.linked = -1;
+    g_stub_ap_info_result = ESP_FAIL;
+    g_stub_netif_ip_addr = 0;
+}
+static void net_disc_maybe_late(int reason)
+{
+    if (g_net.disc_delay_steps > 0) { g_net.disc_pending = true; g_net.disc_reason = reason; g_net.disc_wait = g_net.disc_delay_steps; }
+    else net_post_disc(reason);
+}
+#include "freertos/task.h"
+static void net_deliver_disc(void);
+// The owner's 50 ms waits: the event loop gets its turn, a delayed disconnect event arrives when its time is up.
+static void net_task_delay(TickType_t ticks)
+{
+    (void)ticks;
+    g_stub_vtaskdelay_calls++;
+    if (g_net.on && g_net.disc_pending && --g_net.disc_wait <= 0) net_deliver_disc();
+}
+#define vTaskDelay(t) net_task_delay((t))
+static esp_err_t net_disconnect(void)
+{
+    if (!g_net.on) return ESP_OK;
+    g_net.disconnects++;
+    if (g_net.att) { g_net.att = false; net_unlink(); net_disc_maybe_late(36); return ESP_OK; } // STA_LEAVING, _do_wifi_disconnect
+    if (g_net.linked >= 0) { net_unlink(); net_disc_maybe_late(WIFI_REASON_ASSOC_LEAVE); }
+    return ESP_OK;
+}
+static esp_err_t net_set_ip_info(esp_netif_t *n, const esp_netif_ip_info_t *i)
+{
+    esp_err_t rc = esp_netif_set_ip_info(n, i); // the plain stub (macro not defined yet at this point)
+    if (g_net.on && g_net.linked >= 0) net_post_gotip();
+    return rc;
+}
+static esp_err_t net_timer_start_once(esp_timer_handle_t t, uint64_t us)
+{
+    esp_err_t rc = esp_timer_start_once(t, us);
+    if (!g_net.on) return rc;
+    if (g_net.timer_armed) return ESP_ERR_INVALID_STATE;
+    g_net.timer_armed = true;
+    g_net.timer_due = g_net.now + (int)(us / 1000000u);
+    return ESP_OK;
+}
+static esp_err_t net_timer_stop(esp_timer_handle_t t)
+{
+    esp_err_t rc = esp_timer_stop(t);
+    if (g_net.on) g_net.timer_armed = false;
+    return rc;
+}
+#define esp_wifi_set_config(i, c) net_set_config((i), (c))
+#define esp_netif_is_netif_up(n) net_netif_up((n))
+#define esp_wifi_connect() net_connect()
+#define esp_wifi_disconnect() net_disconnect()
+#define esp_netif_set_ip_info(n, i) net_set_ip_info((n), (i))
+#define esp_timer_start_once(t, us) net_timer_start_once((t), (us))
+#define esp_timer_stop(t) net_timer_stop((t))
 
 #include "../drivers/net/wifi_prov.c"
 // wifi_prov.c split 2026-09-04 (ROADMAP.md M15 A3, "files over 1500 lines
@@ -302,6 +463,19 @@ static void reset_state(void)
     g_stub_lwip_backup_clears = 0;
     g_stub_netif_ip_addr = 0; // no lease by default -- sta_link_is_live() reads false unless a test opts in
     g_stub_getsockname_family = AF_INET6; // matches this board's CONFIG_LWIP_IPV6=y shape by default
+}
+
+// Old unit tests that exercise one handler in isolation start from "the driver was given these credentials": the
+// record the owner task writes after set_config succeeded. (The path tests below never write it by hand.)
+static void test_set_attempt(const char *ssid, const char *pw)
+{
+    uint16_t no = (uint16_t)(s_wifi.att.no + 1);
+    snprintf(s_wifi.att.ssid, sizeof(s_wifi.att.ssid), "%s", ssid);
+    snprintf(s_wifi.att.password, sizeof(s_wifi.att.password), "%s", pw);
+    s_wifi.att.src = (s_wifi.pending_valid && strcmp(ssid, s_wifi.pending_ssid) == 0 &&
+                      strcmp(pw, s_wifi.pending_password) == 0) ? WIFI_ATT_PENDING : WIFI_ATT_STORED;
+    s_wifi.att.static_ip = (s_wifi.ip_mode == WIFI_PROV_IP_MODE_STATIC);
+    s_wifi.att.no = no ? no : 1;
 }
 
 // ---- Tests -----------------------------------------------------------
@@ -875,28 +1049,28 @@ static void test_apply_sta_config_dns(void)
     const uint32_t gw = 192u | (168u << 8) | (1u << 16) | (1u << 24);
 
     g_stub_dns_main = g_stub_dns_backup = 0xDEADBEEFu;
-    apply_sta_config();
+    apply_sta_config(s_wifi.att.ssid, s_wifi.att.password);
     TEST_CHECK(g_stub_dns_main == gw, "no dns configured: MAIN follows the gateway");
     TEST_CHECK(g_stub_dns_backup == gw, "no dns2 configured: BACKUP = MAIN (esp_netif_set_dns_info refuses 0.0.0.0, so a stale backup is overwritten, not zeroed)");
 
     // A previously configured dns2 must not linger once dns2 is removed.
     strcpy(s_wifi.static_dns, "1.1.1.1");
     strcpy(s_wifi.static_dns2, "8.8.8.8");
-    apply_sta_config();
+    apply_sta_config(s_wifi.att.ssid, s_wifi.att.password);
     s_wifi.static_dns2[0] = '\0';
-    apply_sta_config();
+    apply_sta_config(s_wifi.att.ssid, s_wifi.att.password);
     TEST_CHECK(g_stub_dns_backup == (1u | (1u << 8) | (1u << 16) | (1u << 24)), "dns2 removed: BACKUP follows MAIN, the old 8.8.8.8 is gone");
     s_wifi.static_dns[0] = '\0';
 
     strcpy(s_wifi.static_dns, "1.1.1.1");
     strcpy(s_wifi.static_dns2, "8.8.8.8");
-    apply_sta_config();
+    apply_sta_config(s_wifi.att.ssid, s_wifi.att.password);
     TEST_CHECK(g_stub_dns_main == (1u | (1u << 8) | (1u << 16) | (1u << 24)), "dns configured: MAIN = dns");
     TEST_CHECK(g_stub_dns_backup == (8u | (8u << 8) | (8u << 16) | (8u << 24)), "dns2 configured: BACKUP = dns2");
 
     s_wifi.ip_mode = WIFI_PROV_IP_MODE_DHCP;
     g_stub_dns_set_calls = 0;
-    apply_sta_config();
+    apply_sta_config(s_wifi.att.ssid, s_wifi.att.password);
     TEST_CHECK(g_stub_dns_set_calls == 0, "DHCP mode never touches DNS");
 
     // static -> DHCP: do_set_dhcp() must empty the lwIP BACKUP slot (a DHCP
@@ -1260,6 +1434,31 @@ static void test_ap_fallback_tick_rearms_on_set_mode_failure(void)
     memset(&s_wifi, 0, sizeof(s_wifi));
 }
 
+// The last saved network was forgotten while its link was up; when that link drops the board must be reachable at once.
+static void test_forgotten_last_network_opens_setup_ap(void)
+{
+    TEST_SECTION("last network forgotten, link drops: UNPROVISIONED and the setup AP opens without a restart");
+    reset_state();
+    static int dummy_timer;
+    s_wifi.ap_fallback_timer = (esp_timer_handle_t)&dummy_timer;
+    s_wifi.state = WIFI_PROV_STATE_CONNECTED;
+    s_wifi.saved_nets.count = 0;
+    g_stub_wifi_mode = WIFI_MODE_STA;
+    g_stub_wifi_set_mode_calls = 0;
+    do_ev_sta_disconnected_att(8, s_wifi.att.no);
+    TEST_CHECK(s_wifi.state == WIFI_PROV_STATE_UNPROVISIONED, "state is UNPROVISIONED");
+    TEST_CHECK(g_stub_wifi_mode == WIFI_MODE_AP, "the setup AP is open");
+    do_ev_sta_disconnected_att(8, s_wifi.att.no);
+    TEST_CHECK(g_stub_wifi_set_mode_calls == 1, "an open AP is left alone (its clients stay)");
+    g_stub_wifi_mode = WIFI_MODE_STA;
+    g_stub_wifi_set_mode_result = ESP_FAIL;
+    s_stub_timer_start_once_calls = 0;
+    do_ev_sta_disconnected_att(8, s_wifi.att.no);
+    TEST_CHECK(s_stub_timer_start_once_calls == 1, "a failed bring-up arms the fallback timer");
+    g_stub_wifi_set_mode_result = ESP_OK;
+    memset(&s_wifi, 0, sizeof(s_wifi));
+}
+
 // AUDIT_WIFI LOW-2: losing the lease must reach the disconnect handler.
 static void test_lost_ip_event_posts_disconnect_handling(void)
 {
@@ -1525,12 +1724,12 @@ static void test_disconnect_while_fallback_ap_up_waits_for_rescan(void)
     g_stub_wifi_connect_calls = 0;
 
     s_wifi.ap_fallback_active = false;
-    do_ev_sta_disconnected();
+    do_ev_sta_disconnected(0);
     TEST_CHECK(g_stub_wifi_connect_calls == 1, "inside the join timeout window: immediate retry, as before");
 
     s_wifi.ap_fallback_active = true;
     s_wifi.ap_pending_teardown = true; // stale from an earlier deferred teardown
-    do_ev_sta_disconnected();
+    do_ev_sta_disconnected(0);
     TEST_CHECK(g_stub_wifi_connect_calls == 1, "fallback AP up: NO immediate retry -- do_rescan_tick() owns it");
     TEST_CHECK(s_wifi.state == WIFI_PROV_STATE_RECONNECTING, "state is RECONNECTING");
     TEST_CHECK(!s_wifi.ap_pending_teardown, "a real disconnect clears the now-meaningless pending teardown");
@@ -2075,9 +2274,8 @@ static void test_sta_wpa2_min_pmf_capable(void)
     TEST_SECTION("LOW-5: STA config requires WPA2 minimum, PMF capable but not required");
     reset_state();
     s_wifi.sta_netif = esp_netif_create_default_wifi_sta();
-    strcpy(s_wifi.active_ssid, "home");
-    strcpy(s_wifi.active_password, "password1");
-    apply_sta_config();
+    test_set_attempt("home", "password1");
+    apply_sta_config(s_wifi.att.ssid, s_wifi.att.password);
     wifi_config_t *c = stub_wifi_last_sta_cfg();
     TEST_CHECK(c->sta.threshold.authmode == WIFI_AUTH_WPA2_PSK, "authmode threshold is WPA2-PSK");
     TEST_CHECK(c->sta.pmf_cfg.capable && !c->sta.pmf_cfg.required, "PMF capable, not required");
@@ -2195,16 +2393,33 @@ static void test_r2d_add_network_upsert_full_and_persist(void)
     reset_state();
     bool join = false;
     TEST_CHECK(do_add_network("alpha", "passwordA1", &join) == ESP_OK && join, "first add ok, join requested");
+    TEST_CHECK(s_wifi.saved_nets.count == 1, "the very first network is stored at once (nothing to protect)");
+    test_set_attempt("alpha", "passwordA1");
+    wifi_prov_commit_pending();
     TEST_CHECK(do_add_network("beta", "passwordB1", &join) == ESP_OK, "second add ok");
-    TEST_CHECK(s_wifi.saved_nets.count == 2, "two saved");
+    TEST_CHECK(s_wifi.saved_nets.count == 1 && s_wifi.pending_valid, "a NEW name waits in the pending slot while other networks are saved");
+    test_set_attempt("beta", "passwordB1");
+    wifi_prov_commit_pending();
+    TEST_CHECK(s_wifi.saved_nets.count == 2, "two saved once the association happened");
     TEST_CHECK(strcmp(s_wifi.saved_nets.nets[1].ssid, "beta") == 0 && strcmp(s_wifi.saved_nets.nets[1].password, "passwordB1") == 0,
                "beta stored with its password");
-    TEST_CHECK(do_add_network("alpha", "newpassA2", &join) == ESP_OK, "upsert ok");
+    /* AUDIT5 MEDIUM-1: this test used to pin "alpha password replaced in place" -- the overwrite BEFORE any join
+     * had proved the new password, which let one typo destroy the working credentials and strand the board on its
+     * fallback AP. The wanted behaviour: a new password for a stored SSID waits in the RAM-only pending slot;
+     * the stored (NVS) password changes only when the join with it succeeded (GOT_IP). */
+    TEST_CHECK(do_add_network("alpha", "newpassA2", &join) == ESP_OK && join, "re-adding a stored SSID with a new password is accepted");
     TEST_CHECK(s_wifi.saved_nets.count == 2, "upsert does not grow the list");
-    TEST_CHECK(strcmp(s_wifi.saved_nets.nets[0].password, "newpassA2") == 0, "alpha password replaced in place");
+    TEST_CHECK(strcmp(s_wifi.saved_nets.nets[0].password, "passwordA1") == 0, "alpha's STORED password is still the working one");
+    TEST_CHECK(s_wifi.pending_valid && strcmp(s_wifi.pending_ssid, "alpha") == 0 && strcmp(s_wifi.pending_password, "newpassA2") == 0,
+               "the new password waits in the pending slot");
     TEST_CHECK(strcmp(s_wifi.saved_nets.nets[1].ssid, "beta") == 0, "beta untouched, order kept");
-    TEST_CHECK(do_add_network("alpha", "short", &join) == ESP_OK, "shorter password ok");
-    TEST_CHECK(strcmp(s_wifi.saved_nets.nets[0].password, "short") == 0, "alpha password is exactly the new, shorter one");
+    TEST_CHECK(do_add_network("alpha", "shortpw99", &join) == ESP_OK && strcmp(s_wifi.pending_password, "shortpw99") == 0 &&
+               strcmp(s_wifi.saved_nets.nets[0].password, "passwordA1") == 0, "a second submit replaces the pending one only");
+    /* GOT_IP with exactly the pending credentials commits them */
+    test_set_attempt("alpha", "shortpw99");
+    wifi_prov_commit_pending();
+    TEST_CHECK(!s_wifi.pending_valid && strcmp(s_wifi.saved_nets.nets[0].password, "shortpw99") == 0,
+               "a join that landed makes the new password the stored one");
     wifi_prov_saved_network_t c[WIFI_PROV_MAX_SAVED_NETWORKS];
     size_t cn = 99;
     wifi_prov_get_saved_networks_cached(c, WIFI_PROV_MAX_SAVED_NETWORKS, &cn);
@@ -2212,8 +2427,8 @@ static void test_r2d_add_network_upsert_full_and_persist(void)
     simulate_reboot_state();
     nvs_load_saved_nets();
     TEST_CHECK(s_wifi.saved_nets.count == 2, "after reboot two networks load");
-    TEST_CHECK(strcmp(s_wifi.saved_nets.nets[0].ssid, "alpha") == 0 && strcmp(s_wifi.saved_nets.nets[0].password, "short") == 0,
-               "persisted alpha carries the updated password");
+    TEST_CHECK(strcmp(s_wifi.saved_nets.nets[0].ssid, "alpha") == 0 && strcmp(s_wifi.saved_nets.nets[0].password, "shortpw99") == 0,
+               "persisted alpha carries the committed password");
 
     r2d_seed_nets(WIFI_PROV_MAX_SAVED_NETWORKS);
     s_wifi.state = WIFI_PROV_STATE_UNPROVISIONED;
@@ -2223,13 +2438,112 @@ static void test_r2d_add_network_upsert_full_and_persist(void)
     TEST_CHECK(s_wifi.state == WIFI_PROV_STATE_UNPROVISIONED, "refusal leaves state alone");
     TEST_CHECK(s_wifi.saved_nets.count == WIFI_PROV_MAX_SAVED_NETWORKS, "count unchanged");
     TEST_CHECK(strcmp(s_wifi.saved_nets.nets[0].ssid, "net0") == 0, "no entry evicted");
-    TEST_CHECK(do_add_network("net3", "updatedpw3", &join) == ESP_OK && strcmp(s_wifi.saved_nets.nets[3].password, "updatedpw3") == 0,
-               "an existing SSID in a full list can still be updated");
+    TEST_CHECK(do_add_network("net3", "updatedpw3", &join) == ESP_OK && strcmp(s_wifi.pending_password, "updatedpw3") == 0,
+               "an existing SSID in a full list can still be re-submitted (kept pending until the join proves it)");
 
     r2d_seed_nets(0);
     s_wifi.mode = WIFI_PROV_MODE_AP;
     TEST_CHECK(do_add_network("gamma", "passwordG1", &join) == ESP_OK, "add while in AP mode ok");
     TEST_CHECK(s_wifi.mode == WIFI_PROV_MODE_HOME, "AP mode switched to HOME");
+}
+
+// AUDIT5 MEDIUM-1: the whole life of a wrong password for the network the board is on.
+static void test_new_password_never_replaces_the_working_one_before_a_join(void)
+{
+    TEST_SECTION("AUDIT5 MEDIUM-1: a typo'd password for the stored network: old one stays stored, the board goes back to it");
+    fake_kv_reset_all();
+    TEST_CHECK(hal_kv_init_partition(WIFI_NVS_PARTITION) == HAL_OK, "setup: init wifi_nvs");
+    TEST_CHECK(hal_kv_init_partition(NULL) == HAL_OK, "setup: init default partition");
+    reset_state();
+    bool join = false;
+    TEST_CHECK(do_add_network("home", "workingpw1", &join) == ESP_OK, "setup: home stored with the working password");
+    wifi_prov_commit_pending(); /* not connected: no match, pending stays until a join */
+    test_set_attempt("home", "workingpw1");
+    wifi_prov_commit_pending();
+    TEST_CHECK(!s_wifi.pending_valid, "setup: first join proven, nothing pending");
+    s_wifi.mode = WIFI_PROV_MODE_HOME;
+    s_wifi.state = WIFI_PROV_STATE_CONNECTED;
+
+    TEST_CHECK(do_add_network("home", "typo-typo", &join) == ESP_OK && join, "the typo is accepted for a try");
+    start_sta_join(); /* what owner_task() runs after replying */
+    TEST_CHECK(strcmp(s_wifi.att.ssid, "home") == 0 && strcmp(s_wifi.att.password, "typo-typo") == 0,
+               "the join is tried with the new password (forced, not just the strongest saved network)");
+    TEST_CHECK(strcmp(s_wifi.saved_nets.nets[0].password, "workingpw1") == 0, "STORED password untouched while the new one is tried");
+    /* power loss here: the stored set is one complete, working set */
+    simulate_reboot_state();
+    nvs_load_saved_nets();
+    TEST_CHECK(s_wifi.saved_nets.count == 1 && strcmp(s_wifi.saved_nets.nets[0].password, "workingpw1") == 0,
+               "reboot between the submit and the result: the old password is what the board has");
+    TEST_CHECK(!s_wifi.pending_valid, "the unproven password does not survive a reboot");
+
+    /* the join does not land: the fallback timer fires */
+    reset_state();
+    s_wifi.saved_nets.count = 1;
+    snprintf(s_wifi.saved_nets.nets[0].ssid, sizeof(s_wifi.saved_nets.nets[0].ssid), "home");
+    snprintf(s_wifi.saved_nets.nets[0].password, sizeof(s_wifi.saved_nets.nets[0].password), "workingpw1");
+    s_wifi.mode = WIFI_PROV_MODE_HOME;
+    TEST_CHECK(do_add_network("home", "typo-typo", &join) == ESP_OK, "again: typo submitted");
+    start_sta_join();
+    g_stub_wifi_mode = WIFI_MODE_STA;
+    g_stub_ap_info_result = ESP_FAIL; /* not associated */
+    g_stub_wifi_connect_calls = 0;
+    do_ap_fallback_tick();
+    TEST_CHECK(s_wifi.pending_valid && !s_wifi.pending_turn_new && s_wifi.join_note == WIFI_PROV_JOIN_NOTE_USING_OLD,
+               "silence is no proof the new password is wrong: it stays pending, the stored one gets its turn");
+    TEST_CHECK(strcmp(s_wifi.att.password, "workingpw1") == 0 && g_stub_wifi_connect_calls >= 1,
+               "the board tries the stored credentials by itself and reconnects");
+    TEST_CHECK(strcmp(s_wifi.saved_nets.nets[0].password, "workingpw1") == 0, "old credentials still stored");
+    TEST_CHECK(s_wifi.state == WIFI_PROV_STATE_RECONNECTING && g_stub_wifi_mode == WIFI_MODE_APSTA,
+               "then the fallback access point comes up as before");
+    g_stub_ap_info_result = ESP_OK;
+
+    /* a later rescan uses the stored set */
+    start_sta_join();
+    TEST_CHECK(strcmp(s_wifi.att.password, "workingpw1") == 0, "later joins use the stored password");
+
+    /* success path: GOT_IP with the new password commits it */
+    reset_state();
+    s_wifi.saved_nets.count = 1;
+    snprintf(s_wifi.saved_nets.nets[0].ssid, sizeof(s_wifi.saved_nets.nets[0].ssid), "home");
+    snprintf(s_wifi.saved_nets.nets[0].password, sizeof(s_wifi.saved_nets.nets[0].password), "workingpw1");
+    s_wifi.mode = WIFI_PROV_MODE_HOME;
+    TEST_CHECK(do_add_network("home", "changedpw2", &join) == ESP_OK, "router password really changed: submitted");
+    start_sta_join();
+    do_ev_got_ip();
+    TEST_CHECK(!s_wifi.pending_valid && strcmp(s_wifi.saved_nets.nets[0].password, "changedpw2") == 0,
+               "GOT_IP with the new password stores it");
+    simulate_reboot_state();
+    nvs_load_saved_nets();
+    TEST_CHECK(strcmp(s_wifi.saved_nets.nets[0].password, "changedpw2") == 0, "and it survives a reboot");
+
+    /* forgetting the network drops its pending */
+    reset_state();
+    r2d_seed_nets(2);
+    TEST_CHECK(do_add_network("net0", "otherpw123", &join) == ESP_OK && s_wifi.pending_valid, "pending set");
+    TEST_CHECK(do_forget_network("net0") == ESP_OK && !s_wifi.pending_valid, "forget drops the pending credentials too");
+}
+
+static void test_wpa_password_rule(void)
+{
+    TEST_SECTION("AUDIT5 MEDIUM-1: WPA passwords of 1 to 7 characters are refused, empty = open network");
+    TEST_CHECK(wifi_prov_sta_password_arg_valid("", 0), "empty = open network");
+    TEST_CHECK(!wifi_prov_sta_password_arg_valid("a", 1) && !wifi_prov_sta_password_arg_valid("1234567", 7), "1 and 7 characters refused");
+    TEST_CHECK(wifi_prov_sta_password_arg_valid("12345678", 8), "8 characters ok");
+    char p63[64], p64[65], p64h[65];
+    memset(p63, 'a', 63);
+    p63[63] = '\0';
+    memset(p64, 'g', 64);
+    p64[64] = '\0';
+    memset(p64h, 'A', 64);
+    p64h[64] = '\0';
+    TEST_CHECK(wifi_prov_sta_password_arg_valid(p63, 63), "63 characters ok");
+    TEST_CHECK(!wifi_prov_sta_password_arg_valid(p64, 64), "64 non-hex characters refused");
+    TEST_CHECK(wifi_prov_sta_password_arg_valid(p64h, 64), "64 hex digits (raw key) ok");
+    TEST_CHECK(!wifi_prov_sta_password_arg_valid("12345678\0x", 10), "embedded NUL refused");
+    reset_state();
+    s_wifi.started = true;
+    TEST_CHECK(wifi_prov_add_network("home", 4, "short", 5) == ESP_ERR_INVALID_SIZE, "the API handler refuses a short password before anything is queued");
+    TEST_CHECK(s_wifi.saved_nets.count == 0 && !s_wifi.pending_valid, "and changes nothing");
 }
 
 static void test_r2d_forget_network_compacts_and_persists(void)
@@ -2401,8 +2715,1209 @@ static void test_r2d_do_scan(void)
     g_r2d_scan_n = 0;
 }
 
+// ======================= AUDIT5FIX-R1: the Wi-Fi page, end to end through the driver stand-in =======================
+// Every test below drives the state machine only through the doors the device has: a command through
+// owner_dispatch(), timers, and driver events through on_wifi_event()/on_ip_event() and the queue. Nothing calls
+// do_ev_got_ip() by hand.
+
+static uint32_t rv_static_ip(void) { return (g_net.on && s_wifi.ip_mode == WIFI_PROV_IP_MODE_STATIC) ? 0x3201A8C0u : 0; }
+static void net_post_disc(int reason)
+{
+    wifi_event_sta_disconnected_t d;
+    memset(&d, 0, sizeof(d));
+    d.reason = (uint8_t)reason;
+    on_wifi_event(NULL, WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &d);
+}
+static void net_deliver_disc(void)
+{
+    g_net.disc_pending = false;
+    g_net.disc_tag_no = s_wifi.att.no; // post_event_arg() copies the number current now
+    g_net.disc_delivered++;
+    net_post_disc(g_net.disc_reason);
+}
+static void net_post_gotip(void)
+{
+    if (g_net.drop_next_gotip) { g_net.drop_next_gotip = false; return; } // the owner queue was full
+    on_ip_event(NULL, IP_EVENT, IP_EVENT_STA_GOT_IP, NULL);
+}
+static void net_pump(void)
+{
+    wifi_cmd_t c;
+    int guard = 0;
+    while (xQueueReceive(s_wifi_cmd_queue, &c, 0) == pdTRUE && guard++ < 1000) {
+        owner_dispatch(&c);
+    }
+    if (g_net.disc_pending) { // the event loop runs on its own: a late event arrives whatever the owner did meanwhile
+        net_deliver_disc();
+        while (xQueueReceive(s_wifi_cmd_queue, &c, 0) == pdTRUE && guard++ < 1000) owner_dispatch(&c);
+    }
+}
+static int net_router(const char *ssid, const char *pw, int8_t rssi)
+{
+    net_router_t *r = &g_net.r[g_net.nr];
+    snprintf(r->ssid, sizeof(r->ssid), "%s", ssid);
+    snprintf(r->pw, sizeof(r->pw), "%s", pw);
+    r->up = true; r->rssi = rssi;
+    return g_net.nr++;
+}
+static void net_resolve_attempt(void)
+{
+    g_net.att = false;
+    g_stub_ap_info_result = ESP_FAIL;
+    int idx = -1;
+    for (int i = 0; i < g_net.nr; i++) {
+        if (g_net.r[i].up && strcmp(g_net.r[i].ssid, g_net.att_ssid) == 0) idx = i;
+    }
+    if (idx < 0) { net_post_disc(WIFI_REASON_NO_AP_FOUND); return; }
+    if (strcmp(g_net.r[idx].pw, g_net.att_pw) != 0) {
+        if (!g_net.r[idx].silent) net_post_disc(g_net.r[idx].bad_reason ? g_net.r[idx].bad_reason : WIFI_REASON_AUTH_FAIL);
+        else g_net.att = false; // nothing ever comes back
+        return;
+    }
+    if (g_net.transient > 0) { g_net.transient--; net_post_disc(g_net.transient_reason ? g_net.transient_reason : WIFI_REASON_HANDSHAKE_TIMEOUT); return; }
+    g_net.linked = idx;
+    g_stub_ap_info_result = ESP_OK;
+    if (g_net.dhcp_s > 0) { g_net.ip_due = g_net.now + g_net.dhcp_s; return; }
+    g_stub_netif_ip_addr = 0x3201A8C0u;
+    net_post_gotip();
+}
+// One second of the world: the in-flight try ends, the 60 s one-shot fires, the 30 s rescan fires; then the owner
+// task drains its queue.
+static void net_advance(int seconds)
+{
+    for (int s = 0; s < seconds; s++) {
+        g_net.now++;
+        if (g_net.disc_pending) net_deliver_disc();
+        if (g_net.att && g_net.now >= g_net.att_due - 2) { // RV: the bss is set at the start of auth, before the handshake
+            for (int i = 0; i < g_net.nr; i++)
+                if (g_net.r[i].up && strcmp(g_net.r[i].ssid, g_net.att_ssid) == 0) g_stub_ap_info_result = ESP_OK;
+        }
+        if (g_net.linked < 0) g_net.ip_due = 0;
+        if (g_net.ip_due && g_net.now >= g_net.ip_due) { g_net.ip_due = 0; g_stub_netif_ip_addr = 0x3201A8C0u; net_post_gotip(); }
+        if (g_net.att && g_net.now >= g_net.att_due) net_resolve_attempt();
+        net_pump();
+        if (g_net.timer_armed && g_net.now >= g_net.timer_due) {
+            g_net.timer_armed = false;
+            ap_fallback_timer_cb(NULL);
+            net_pump();
+        }
+        if (g_net.now % 30 == 0) { rescan_timer_cb(NULL); net_pump(); }
+    }
+}
+static void net_router_set_up(int idx, bool up)
+{
+    g_net.r[idx].up = up;
+    if (!up && g_net.linked == idx) { net_unlink(); net_post_disc(WIFI_REASON_BEACON_TIMEOUT); net_pump(); }
+}
+static void net_clear_wifi_world(void)
+{
+    memset(&g_net, 0, sizeof(g_net));
+    g_net.on = true;
+    g_net.linked = -1;
+    g_stub_queue_ring_enabled = 1;
+    g_stub_queue_ring_capacity = 64;
+    g_stub_queue_ring_count = g_stub_queue_ring_head = 0;
+    g_stub_queue_item_size = sizeof(wifi_cmd_t);
+}
+// A fresh boot, exactly the branch wifi_prov_start() takes with saved networks: first saved entry, APSTA, the 60 s
+// timer, connect (what the STA_START event does on the device).
+static void net_boot(void)
+{
+    simulate_reboot_state();
+    s_wifi.ap_fallback_timer = (esp_timer_handle_t)1;
+    s_wifi.sta_netif = (esp_netif_t *)1;
+    s_wifi_cmd_queue = (QueueHandle_t)1;
+    g_net.linked = -1; g_net.att = false; g_net.timer_armed = false;
+    g_stub_queue_ring_count = g_stub_queue_ring_head = 0;
+    g_stub_ap_info_result = ESP_FAIL;
+    g_stub_netif_ip_addr = 0;
+    bool found = false;
+    (void)wifi_prov_nvs_load_from(WIFI_NVS_PARTITION, &found); // ip setup, history: what the board keeps across a reboot
+    nvs_load_saved_nets();
+    s_wifi.mode = WIFI_PROV_MODE_HOME;
+    if (s_wifi.saved_nets.count > 0) {
+        s_wifi.state = WIFI_PROV_STATE_CONNECTING;
+        g_stub_wifi_mode = WIFI_MODE_APSTA;
+        wifi_prov_boot_attempt(); // what wifi_prov_start() does: the record names what the driver was given
+        start_ap_fallback_timer();
+        on_wifi_event(NULL, WIFI_EVENT, WIFI_EVENT_STA_START, NULL); // the driver started: STA_START reaches the owner task
+        net_pump();
+    }
+}
+static void net_setup_one(const char *ssid, const char *pw, bool static_ip)
+{
+    fake_kv_reset_all();
+    hal_kv_init_partition(WIFI_NVS_PARTITION);
+    hal_kv_init_partition(NULL);
+    reset_state();
+    net_clear_wifi_world();
+    s_wifi.mode = WIFI_PROV_MODE_HOME;
+    s_wifi.saved_nets.count = 1;
+    snprintf(s_wifi.saved_nets.nets[0].ssid, sizeof(s_wifi.saved_nets.nets[0].ssid), "%s", ssid);
+    snprintf(s_wifi.saved_nets.nets[0].password, sizeof(s_wifi.saved_nets.nets[0].password), "%s", pw);
+    TEST_CHECK(nvs_save_saved_nets() == ESP_OK, "setup: stored set written");
+    if (static_ip) {
+        s_wifi.ip_mode = WIFI_PROV_IP_MODE_STATIC;
+        strcpy(s_wifi.static_ip, "192.168.1.50"); strcpy(s_wifi.static_netmask, "255.255.255.0");
+        strcpy(s_wifi.static_gateway, "192.168.1.1");
+    }
+}
+static void net_static_keep(bool static_ip)
+{
+    if (static_ip) {
+        s_wifi.ip_mode = WIFI_PROV_IP_MODE_STATIC;
+        strcpy(s_wifi.static_ip, "192.168.1.50"); strcpy(s_wifi.static_netmask, "255.255.255.0");
+        strcpy(s_wifi.static_gateway, "192.168.1.1");
+        s_wifi.static_ip_confirmed = true;
+    }
+}
+// The operator submits the Wi-Fi form: the command reaches the owner task, which replies and then joins.
+static void net_submit(const char *ssid, const char *pw)
+{
+    wifi_cmd_t c;
+    memset(&c, 0, sizeof(c));
+    c.type = CMD_ADD_NETWORK;
+    c.slot_idx = -1;
+    snprintf(c.args.add_network.ssid, sizeof(c.args.add_network.ssid), "%s", ssid);
+    snprintf(c.args.add_network.password, sizeof(c.args.add_network.password), "%s", pw);
+    TEST_CHECK(xQueueSend(s_wifi_cmd_queue, &c, 0) == pdTRUE, "submit queued");
+    net_pump();
+}
+static void net_set_mode(wifi_prov_mode_t m)
+{
+    wifi_cmd_t c;
+    memset(&c, 0, sizeof(c));
+    c.type = CMD_SET_MODE;
+    c.slot_idx = -1;
+    c.args.set_mode.mode = m; if (m == WIFI_PROV_MODE_AP) { g_net.att = false; net_unlink(); } // the driver stops the station
+    xQueueSend(s_wifi_cmd_queue, &c, 0);
+    net_pump();
+}
+static const char *net_stored_pw(const char *ssid)
+{
+    for (uint8_t i = 0; i < s_wifi.saved_nets.count; i++) {
+        if (strcmp(s_wifi.saved_nets.nets[i].ssid, ssid) == 0) return s_wifi.saved_nets.nets[i].password;
+    }
+    return NULL;
+}
+static bool net_nvs_has(const char *ssid, const char *pw)
+{
+    // what a reboot at this instant would load
+    saved_nets_blob_t keep = s_wifi.saved_nets;
+    bool refused = s_saved_nets_refused;
+    memset(&s_wifi.saved_nets, 0, sizeof(s_wifi.saved_nets));
+    nvs_load_saved_nets();
+    bool ok = false;
+    for (uint8_t i = 0; i < s_wifi.saved_nets.count; i++) {
+        if (strcmp(s_wifi.saved_nets.nets[i].ssid, ssid) == 0 && strcmp(s_wifi.saved_nets.nets[i].password, pw) == 0) ok = true;
+    }
+    s_wifi.saved_nets = keep;
+    s_saved_nets_refused = refused;
+    return ok;
+}
+static bool net_connected_on(const char *ssid)
+{
+    return s_wifi.state == WIFI_PROV_STATE_CONNECTED && g_net.linked >= 0 && strcmp(g_net.r[g_net.linked].ssid, ssid) == 0;
+}
+static void net_end(void)
+{
+    g_net.on = false;
+    g_stub_queue_ring_enabled = 0;
+    g_stub_ap_info_result = ESP_OK;
+    g_stub_netif_ip_addr = 0;
+    g_r2d_scan_n = 0;
+    reset_state();
+}
+
+// Wrong password typed for the network the board is on. Both IP modes: a static IP re-applied on a live link posts
+// GOT_IP in the real stack, which used to store the typo over the working password.
+static void net_wrong_password_while_connected(bool static_ip)
+{
+    TEST_SECTION(static_ip ? "AUDIT5FIX H1: typo for the network the board is on (static IP): old link dropped, typo never stored, board back on its network"
+                           : "AUDIT5FIX H1: typo for the network the board is on (DHCP): the new password is really tried, then rejected, board back on its network");
+    net_setup_one("home", "workingpw1", static_ip);
+    int home = net_router("home", "workingpw1", -55);
+    net_boot();
+    net_static_keep(static_ip);
+    net_advance(10);
+    TEST_CHECK(net_connected_on("home"), "setup: joined and connected");
+    int noop0 = g_net.noop_connects;
+    net_submit("home", "typo-typo");
+    TEST_CHECK(g_net.disconnects >= 1, "the working link is dropped so that the new password can be tried");
+    TEST_CHECK(g_net.linked < 0 && s_wifi.state != WIFI_PROV_STATE_CONNECTED, "right after the submit the page does not say connected");
+    TEST_CHECK(strcmp(net_stored_pw("home"), "workingpw1") == 0 && net_nvs_has("home", "workingpw1"), "stored password untouched at the submit");
+    bool stored_typo = false;
+    for (int t = 0; t < 40; t++) {
+        net_advance(1);
+        if (net_nvs_has("home", "typo-typo") || strcmp(net_stored_pw("home"), "typo-typo") == 0) stored_typo = true;
+        if (s_wifi.state == WIFI_PROV_STATE_CONNECTED && s_wifi.pending_valid) {
+            TEST_CHECK(false, "connected while the new password is still unproven");
+        }
+    }
+    TEST_CHECK(!stored_typo, "the typo is never stored, in RAM or in flash, at any second of the change");
+    TEST_CHECK(g_net.noop_connects == noop0, "no connect was swallowed by a live link");
+    TEST_CHECK(net_connected_on("home") && !s_wifi.pending_valid, "after the rejection the board is back on its network with the old password");
+    TEST_CHECK(s_wifi.join_note == WIFI_PROV_JOIN_NOTE_REJECTED, "the page is told the router refused the new password");
+    net_boot(); net_static_keep(static_ip);
+    net_advance(10);
+    TEST_CHECK(net_connected_on("home"), "a reboot afterwards joins with the old password");
+    (void)home;
+    net_end();
+}
+
+static void net_power_loss_at_every_step(void)
+{
+    TEST_SECTION("AUDIT5FIX: power loss at each step of a password change leaves the working password");
+    for (int step = 0; step < 4; step++) {
+        net_setup_one("home", "workingpw1", false);
+        net_router("home", "workingpw1", -55);
+        net_boot();
+        net_advance(10);
+        net_submit("home", "typo-typo");
+        // step 0: right after the submit; 1: the try in flight; 2: rejected; 3: back on the old network
+        net_advance(step == 0 ? 0 : step == 1 ? 1 : step == 2 ? 4 : 12);
+        net_boot();
+        net_advance(10);
+        TEST_CHECK(net_connected_on("home") && strcmp(net_stored_pw("home"), "workingpw1") == 0 && !s_wifi.pending_valid,
+                   "reboot at this step: the old password is what the board has and it joins");
+        net_end();
+    }
+}
+
+static void net_right_new_password(bool static_ip)
+{
+    TEST_SECTION(static_ip ? "AUDIT5FIX: router password really changed (static IP): the new one joins and is stored only then"
+                           : "AUDIT5FIX: router password really changed (DHCP): the new one joins and is stored only then");
+    net_setup_one("home", "workingpw1", static_ip);
+    int home = net_router("home", "workingpw1", -55);
+    net_boot(); net_static_keep(static_ip);
+    net_advance(10);
+    TEST_CHECK(net_connected_on("home"), "setup: connected");
+    snprintf(g_net.r[home].pw, sizeof(g_net.r[home].pw), "%s", "changedpw2"); // the router now wants the new one
+    net_submit("home", "changedpw2");
+    TEST_CHECK(strcmp(net_stored_pw("home"), "workingpw1") == 0, "not stored at the submit");
+    net_advance(10);
+    TEST_CHECK(net_connected_on("home") && !s_wifi.pending_valid, "joined with the new password");
+    TEST_CHECK(strcmp(net_stored_pw("home"), "changedpw2") == 0 && net_nvs_has("home", "changedpw2"), "stored in RAM and flash only after the association");
+    TEST_CHECK(s_wifi.join_note == WIFI_PROV_JOIN_NOTE_NONE, "no note left over");
+    net_boot(); net_static_keep(static_ip);
+    net_advance(10);
+    TEST_CHECK(net_connected_on("home"), "a reboot joins with the new password");
+    net_end();
+}
+
+static void net_router_away_longer_than_the_timeout(void)
+{
+    TEST_SECTION("AUDIT5FIX M1: correct new password, router away for minutes: the new password is kept and joins when the router is back");
+    net_setup_one("home", "workingpw1", false);
+    int home = net_router("home", "workingpw1", -55);
+    net_boot();
+    net_advance(10);
+    TEST_CHECK(net_connected_on("home"), "setup: connected");
+    snprintf(g_net.r[home].pw, sizeof(g_net.r[home].pw), "%s", "newrouterpw");
+    net_router_set_up(home, false);           // the router restarts with the new password
+    net_advance(5);
+    net_submit("home", "newrouterpw");
+    net_advance(65);                          // past the 60 s window
+    TEST_CHECK(s_wifi.pending_valid, "the new password is NOT discarded just because the router did not answer");
+    TEST_CHECK(s_wifi.join_note == WIFI_PROV_JOIN_NOTE_USING_OLD || s_wifi.join_note == WIFI_PROV_JOIN_NOTE_TRYING_NEW,
+               "the page says which one is in use and that the new one is not confirmed");
+    bool tried_old = false, tried_new = false;
+    for (int t = 0; t < 240; t++) {
+        net_advance(1);
+        if (strcmp(s_wifi.att.password, "workingpw1") == 0) tried_old = true;
+        if (strcmp(s_wifi.att.password, "newrouterpw") == 0) tried_new = true;
+    }
+    TEST_CHECK(tried_old && tried_new, "the two credential sets alternate, so neither locks the board out");
+    TEST_CHECK(strcmp(net_stored_pw("home"), "workingpw1") == 0, "still only the old one stored while the router is away");
+    net_router_set_up(home, true);
+    net_advance(150);
+    TEST_CHECK(net_connected_on("home") && !s_wifi.pending_valid, "router back: joined");
+    TEST_CHECK(strcmp(net_stored_pw("home"), "newrouterpw") == 0 && net_nvs_has("home", "newrouterpw"), "and the new password is stored then");
+    net_end();
+}
+
+static void net_new_stronger_network_with_typo(void)
+{
+    TEST_SECTION("AUDIT5FIX M2: typo for a NEW network that is stronger than the working one: back on the last working network, never saved");
+    net_setup_one("home", "workingpw1", false);
+    net_router("home", "workingpw1", -70);       // weaker
+    net_router("strong", "strongrealpw", -40);   // stronger
+    net_boot();
+    net_advance(10);
+    TEST_CHECK(net_connected_on("home"), "setup: connected to home");
+    net_submit("strong", "typo-typo");
+    TEST_CHECK(s_wifi.saved_nets.count == 1 && net_nvs_has("home", "workingpw1"), "the new name is not saved by the submit");
+    net_advance(20);
+    TEST_CHECK(net_connected_on("home"), "after the rejection the board is on the last network that worked, although it is weaker");
+    TEST_CHECK(s_wifi.saved_nets.count == 1 && !net_nvs_has("strong", "typo-typo"), "the typo network is not in the saved list");
+    bool left_home = false;
+    for (int t = 0; t < 600; t++) {                   // twenty rescans
+        net_advance(1);
+        if (!net_connected_on("home")) left_home = true;
+    }
+    TEST_CHECK(!left_home, "twenty rescans later it is still on home");
+    // power loss right after the submit
+    net_setup_one("home", "workingpw1", false);
+    net_router("home", "workingpw1", -70);
+    net_router("strong", "strongrealpw", -40);
+    net_boot(); net_advance(10);
+    net_submit("strong", "typo-typo");
+    net_boot(); net_advance(10);
+    TEST_CHECK(net_connected_on("home"), "reboot after the submit: home");
+    // and the right password for it works, and is stored after the association
+    net_submit("strong", "strongrealpw");
+    net_advance(10);
+    TEST_CHECK(net_connected_on("strong") && net_nvs_has("strong", "strongrealpw") && s_wifi.saved_nets.count == 2,
+               "the correct password for the new network joins it and saves it");
+    net_end();
+}
+
+static void net_hidden_second_network(void)
+{
+    TEST_SECTION("AUDIT5FIX M3: a saved hidden network (second in the list) takes its turn after a reboot");
+    net_setup_one("home", "workingpw1", false);
+    s_wifi.saved_nets.count = 2;
+    snprintf(s_wifi.saved_nets.nets[1].ssid, sizeof(s_wifi.saved_nets.nets[1].ssid), "hiddenwifi");
+    snprintf(s_wifi.saved_nets.nets[1].password, sizeof(s_wifi.saved_nets.nets[1].password), "hiddenpw12");
+    nvs_save_saved_nets();
+    int home = net_router("home", "workingpw1", -55);
+    int hid = net_router("hiddenwifi", "hiddenpw12", -60);
+    g_net.r[hid].hidden = true;
+    net_router_set_up(home, false);       // the first network is away; a scan lists nothing saved
+    net_boot();
+    net_advance(200);
+    TEST_CHECK(net_connected_on("hiddenwifi"), "the hidden network is reached by stepping through the saved list");
+    net_end();
+}
+
+static void net_ap_mode_clears_pending(void)
+{
+    TEST_SECTION("AUDIT5FIX L2: switching to AP mode clears the pending credentials");
+    net_setup_one("home", "workingpw1", false);
+    net_router("home", "workingpw1", -55);
+    net_boot(); net_advance(10);
+    net_submit("home", "typo-typo");
+    net_set_mode(WIFI_PROV_MODE_AP);
+    TEST_CHECK(!s_wifi.pending_valid && s_wifi.pending_password[0] == '\0' && s_wifi.join_note == WIFI_PROV_JOIN_NOTE_NONE,
+               "pending credentials are gone after the switch to AP mode");
+    net_set_mode(WIFI_PROV_MODE_HOME);
+    net_advance(20);
+    TEST_CHECK(net_connected_on("home") && strcmp(s_wifi.att.password, "workingpw1") == 0, "back in home mode the old, working entry is used");
+    net_end();
+}
+
+static void net_return_to_last_working_even_if_weaker(void)
+{
+    TEST_SECTION("AUDIT5FIX M2: after a failed trial the board returns to the last network that worked, not the strongest saved one");
+    net_setup_one("home", "workingpw1", false);
+    s_wifi.saved_nets.count = 2;
+    snprintf(s_wifi.saved_nets.nets[1].ssid, sizeof(s_wifi.saved_nets.nets[1].ssid), "strong");
+    snprintf(s_wifi.saved_nets.nets[1].password, sizeof(s_wifi.saved_nets.nets[1].password), "strongpw12");
+    nvs_save_saved_nets();
+    net_router("home", "workingpw1", -75);
+    int st = net_router("strong", "strongpw12", -35);
+    net_router("other", "otherrealpw", -50);
+    net_router_set_up(st, false);       // so the board joins home at boot
+    net_boot(); net_advance(10);
+    TEST_CHECK(net_connected_on("home"), "setup: on home");
+    net_router_set_up(st, true);        // a stronger saved network is now in range
+    net_submit("other", "typo-typo");
+    net_advance(20);
+    TEST_CHECK(net_connected_on("home"), "typo for a third network rejected: back on home, the last network that worked, not on the stronger saved one");
+    net_end();
+}
+
+static void net_commit_needs_association(void)
+{
+    TEST_SECTION("AUDIT5FIX H1: wifi_prov_commit_pending() itself refuses when the station is not associated");
+    net_setup_one("home", "workingpw1", false);
+    net_router("home", "workingpw1", -55);
+    bool join;
+    do_add_network("home", "typo-typo", &join);
+    test_set_attempt("home", "typo-typo");
+    g_stub_ap_info_result = ESP_FAIL;
+    wifi_prov_commit_pending();
+    TEST_CHECK(s_wifi.pending_valid && strcmp(net_stored_pw("home"), "workingpw1") == 0, "an IP event without an association stores nothing");
+    net_end();
+}
+
+static void net_open_network(void)
+{
+    TEST_SECTION("AUDIT5FIX: a new open network (empty password) is tried, joined and only then stored");
+    net_setup_one("home", "workingpw1", false);
+    net_router("home", "workingpw1", -55);
+    net_router("cafe", "", -50);
+    net_boot(); net_advance(10);
+    net_submit("cafe", "");
+    TEST_CHECK(!net_nvs_has("cafe", ""), "not stored at the submit");
+    net_advance(10);
+    TEST_CHECK(net_connected_on("cafe") && net_nvs_has("cafe", "") && net_nvs_has("home", "workingpw1"), "joined; stored next to the old one");
+    net_end();
+}
+
+static void net_silent_wrong_password_is_bounded(void)
+{
+    TEST_SECTION("AUDIT5FIX M1: a wrong password the router answers with silence: stored one takes over, and the trial is bounded");
+    net_setup_one("home", "workingpw1", false);
+    int home = net_router("home", "workingpw1", -55);
+    net_boot(); net_advance(10);
+    g_net.r[home].silent = true;
+    // the old password still works on the router; the new one is silently ignored: make the router accept only the old
+    net_submit("home", "typo-typo");
+    net_advance(75);
+    TEST_CHECK(net_connected_on("home") && !s_wifi.pending_valid, "the stored password gets its turn and the board is back on its network");
+    TEST_CHECK(s_wifi.join_note == WIFI_PROV_JOIN_NOTE_KEPT_OLD, "the page says it is connected with the old password and the new one was not used");
+    TEST_CHECK(strcmp(net_stored_pw("home"), "workingpw1") == 0, "typo never stored");
+    // both dead for longer than the bound: dropped, with a plain note
+    net_submit("home", "typo-typo");
+    net_router_set_up(home, false);
+    net_advance(60 * 32); // the 30 minutes count from the end of the 60 s join window, in 30 s ticks
+    TEST_CHECK(!s_wifi.pending_valid && s_wifi.join_note == WIFI_PROV_JOIN_NOTE_GAVE_UP, "after 30 minutes without any association the new password is dropped and the page says so");
+    TEST_CHECK(strcmp(net_stored_pw("home"), "workingpw1") == 0, "the old one is still what is stored");
+    net_router_set_up(home, true);
+    g_net.r[home].silent = false;
+    net_advance(90);
+    TEST_CHECK(net_connected_on("home"), "router back: the board joins by itself");
+    net_end();
+}
+
+static void net_missed_ip_event(void)
+{
+    TEST_SECTION("AUDIT5FIX L1: a dropped GOT_IP event does not lose a proven new password");
+    net_setup_one("home", "workingpw1", false);
+    int home = net_router("home", "workingpw1", -55);
+    net_boot(); net_advance(10);
+    snprintf(g_net.r[home].pw, sizeof(g_net.r[home].pw), "%s", "changedpw2");
+    g_net.drop_next_gotip = true;
+    net_submit("home", "changedpw2");
+    net_advance(25); // t=35: the first ground-truth repair is the 30 s rescan tick (the join window is 60 s on the device) and must itself commit
+    TEST_CHECK(net_connected_on("home") && !s_wifi.pending_valid && strcmp(net_stored_pw("home"), "changedpw2") == 0 &&
+               net_nvs_has("home", "changedpw2"), "the ground-truth check commits the proven password");
+    net_end();
+}
+
+
+// ---------------- RV2 probes ----------------
+static void rv_static_typo_mid_handshake(void)
+{
+    TEST_SECTION("RV-A: static IP, typo, the 30 s rescan falls into the handshake of the try: the typo must not be stored");
+    int bad = 0;
+    for (int off = 0; off < 30; off++) {
+        net_setup_one("home", "workingpw1", true);
+        net_router("home", "workingpw1", -55);
+        net_boot(); net_static_keep(true);
+        net_advance(10 + off);
+        net_submit("home", "typo-typo");
+        net_advance(25);
+        if (net_nvs_has("home", "typo-typo")) bad++;
+        net_end();
+    }
+    printf("RV-A: typo stored for %d of 30 submit times\n", bad);
+    TEST_CHECK(bad == 0, "RV-A typo never stored");
+}
+static void rv_submit_while_connecting(void)
+{
+    TEST_SECTION("RV-B: router restarting, kiln already searching, operator enters the RIGHT new password");
+    int lost = 0, rejected = 0;
+    for (int off = 0; off < 12; off++) {
+        net_setup_one("home", "workingpw1", false);
+        int h = net_router("home", "workingpw1", -55);
+        net_boot(); net_advance(10);
+        net_router_set_up(h, false);
+        net_advance(5 + off);
+        net_submit("home", "newrouterpw");
+        net_advance(4);
+        snprintf(g_net.r[h].pw, 65, "newrouterpw");
+        net_router_set_up(h, true);
+        net_advance(20);
+        if (s_wifi.join_note == WIFI_PROV_JOIN_NOTE_REJECTED) rejected++;
+        net_advance(300);
+        if (!net_connected_on("home")) lost++;
+        net_end();
+    }
+    printf("RV-B: right password: 'rejected' shown %d of 12, kiln still offline after 5 min %d of 12\n", rejected, lost);
+    TEST_CHECK(lost == 0 && rejected == 0, "RV-B right password joins");
+    TEST_SECTION("RV-B2: same, but a TYPO and the router keeps the old password: typo must not be stored");
+    int bad = 0;
+    for (int off = 0; off < 12; off++) {
+        net_setup_one("home", "workingpw1", false);
+        int h = net_router("home", "workingpw1", -55);
+        net_boot(); net_advance(10);
+        net_router_set_up(h, false);
+        net_advance(5 + off);
+        net_submit("home", "typo-typo");
+        net_advance(4);
+        net_router_set_up(h, true);
+        net_advance(20);
+        if (net_nvs_has("home", "typo-typo")) bad++;
+        net_end();
+    }
+    printf("RV-B2: typo stored %d of 12\n", bad);
+    TEST_CHECK(bad == 0, "RV-B2 typo never stored");
+}
+static void rv_slow_dhcp(void)
+{
+    TEST_SECTION("RV-C: association at once, lease late (router still starting)");
+    int bad = 0, dropped = 0;
+    for (int d = 20; d < 60; d += 5) {
+        net_setup_one("home", "workingpw1", false);
+        int h = net_router("home", "workingpw1", -55);
+        net_boot(); net_advance(10);
+        net_router_set_up(h, false);
+        net_submit("home", "typo-typo");
+        net_advance(100);
+        g_net.dhcp_s = d;
+        net_router_set_up(h, true);
+        net_advance(300);
+        if (net_nvs_has("home", "typo-typo")) bad++;
+        net_end();
+        net_setup_one("home", "workingpw1", false);
+        h = net_router("home", "workingpw1", -55);
+        net_boot(); net_advance(10);
+        snprintf(g_net.r[h].pw, 65, "newrouterpw");
+        g_net.dhcp_s = d;
+        net_router_set_up(h, false);
+        net_submit("home", "newrouterpw");
+        net_advance(30);
+        net_router_set_up(h, true);
+        net_advance(300);
+        if (!net_nvs_has("home", "newrouterpw")) dropped++;
+        net_end();
+    }
+    printf("RV-C: typo stored %d of 8 lease delays; right new password lost %d of 8\n", bad, dropped);
+    TEST_CHECK(bad == 0, "RV-C typo never stored");
+    TEST_CHECK(dropped == 0, "RV-C right password not lost");
+}
+static void rv_one_transient(void)
+{
+    TEST_SECTION("RV-D: router password changed, right new one entered, ONE handshake lost (weak signal)");
+    net_setup_one("home", "workingpw1", false);
+    int h = net_router("home", "workingpw1", -55);
+    net_boot(); net_advance(10);
+    snprintf(g_net.r[h].pw, 65, "newrouterpw");
+    g_net.transient = 1;
+    net_submit("home", "newrouterpw");
+    net_advance(1800);
+    TEST_CHECK(net_connected_on("home"), "RV-D one lost handshake does not lose the right password");
+    net_end();
+}
+static void rv_first_setup_typo(void)
+{
+    TEST_SECTION("RV-E: first set-up: typo for a strong network, then a good weaker one; later reboot");
+    net_setup_one("strong", "typo-typo", false); // what the first submission stores at once
+    net_router("home", "workingpw1", -70);
+    net_router("strong", "strongrealpw", -40);
+    net_boot(); net_advance(10);
+    net_submit("home", "workingpw1"); net_advance(15);
+    TEST_CHECK(net_connected_on("home") && net_nvs_has("home", "workingpw1"), "setup: on home");
+    net_boot(); net_advance(3600);
+    TEST_CHECK(net_connected_on("home"), "RV-E one hour after a reboot the kiln is on the network that worked");
+    net_end();
+}
+// ---------------- AUDIT5FIX-R2: structure checks ----------------
+// M1: how long a real typo takes to be refused: three refusals in a row for the same new password. While the 60 s join
+// window runs the board retries at once (about 15 s per try with a real router, 3 s in the stand-in); in AP fallback the
+// pending password gets every second 30 s tick and one try each.
+static void r2_typo_refusal_time(void)
+{
+    TEST_SECTION("R2 M1: a typo is refused at the third refusal in a row, not the first");
+    net_setup_one("home", "workingpw1", false);
+    int h = net_router("home", "workingpw1", -55);
+    g_net.r[h].bad_reason = WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT;
+    net_boot(); net_advance(10);
+    int t0 = g_net.now;
+    net_submit("home", "typo-typo");
+    int t_refused = -1;
+    for (int s = 0; s < 400 && t_refused < 0; s++) {
+        net_advance(1);
+        if (s_wifi.join_note == WIFI_PROV_JOIN_NOTE_REJECTED) t_refused = g_net.now - t0;
+        TEST_CHECK(!net_nvs_has("home", "typo-typo") || s_wifi.join_note == WIFI_PROV_JOIN_NOTE_NONE, "typo never stored");
+        if (s_wifi.pending_valid && s_wifi.pending_rejects == 1 && s_wifi.join_note == WIFI_PROV_JOIN_NOTE_REJECTED)
+            TEST_CHECK(false, "one refusal must not discard the password");
+    }
+    printf("R2 M1: with the join window running, a refused typo shows the refusal after %d s (3 tries of 3 s here)\n", t_refused);
+    TEST_CHECK(t_refused > 0 && t_refused < 60, "typo refused within the join window");
+    net_advance(20);
+    TEST_CHECK(net_connected_on("home") && strcmp(net_stored_pw("home"), "workingpw1") == 0, "the working network stays");
+    net_end();
+
+    // the typo is entered while the router is away; the join window (60 s) passes without a refusal (nobody
+    // answers), the board is in AP fallback, and the router comes back: one try per second tick for the pending password
+    net_setup_one("home", "workingpw1", false);
+    h = net_router("home", "workingpw1", -55);
+    g_net.r[h].bad_reason = WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT;
+    net_boot(); net_advance(10);
+    net_router_set_up(h, false);
+    snprintf(g_net.r[h].pw, 65, "newrouterpw");
+    net_submit("home", "typo-typo");
+    net_advance(75);
+    net_router_set_up(h, true);
+    t0 = g_net.now;
+    t_refused = -1;
+    for (int s = 0; s < 900 && t_refused < 0; s++) {
+        net_advance(1);
+        if (s_wifi.join_note == WIFI_PROV_JOIN_NOTE_REJECTED) t_refused = g_net.now - t0;
+    }
+    printf("R2 M1: in AP fallback a refused typo shows the refusal after %d s\n", t_refused);
+    TEST_CHECK(t_refused > 0 && t_refused <= 300, "typo refused within 5 min in AP fallback");
+    net_end();
+}
+
+// Events of an earlier attempt decide nothing: a refusal and an IP event queued under the previous credentials
+// arrive after the switch.
+static void r2_old_attempt_events(void)
+{
+    TEST_SECTION("R2: events posted under an earlier attempt decide nothing");
+    net_setup_one("home", "workingpw1", false);
+    int h = net_router("home", "workingpw1", -55);
+    net_boot(); net_advance(10);
+    TEST_CHECK(net_connected_on("home"), "connected");
+    uint16_t old_no = s_wifi.att.no;
+    net_submit("home", "newrouterpw");
+    TEST_CHECK(s_wifi.att.no != old_no && s_wifi.att.src == WIFI_ATT_PENDING, "the submission started a new attempt on the pending credentials");
+    for (int i = 0; i < 5; i++) {
+        wifi_cmd_t c;
+        memset(&c, 0, sizeof(c));
+        c.type = CMD_EV_STA_DISCONNECTED; c.slot_idx = -1; c.event_arg = WIFI_REASON_AUTH_FAIL; c.att_no = old_no;
+        owner_dispatch(&c);
+    }
+    TEST_CHECK(s_wifi.pending_valid && s_wifi.pending_rejects == 0, "five late refusals of the previous attempt did not count against the new password");
+    wifi_cmd_t g;
+    memset(&g, 0, sizeof(g));
+    g.type = CMD_EV_GOT_IP; g.slot_idx = -1; g.att_no = old_no;
+    owner_dispatch(&g);
+    TEST_CHECK(s_wifi.pending_valid && !net_nvs_has("home", "newrouterpw"), "a late IP event of the previous attempt stores nothing");
+    (void)h;
+    net_end();
+}
+
+// The driver keeps refusing a change: the record must go on naming what the driver really uses, and nothing is stored.
+static void r2_driver_refuses_change(void)
+{
+    TEST_SECTION("R2: a driver that refuses the change leaves the record and the stored set alone");
+    net_setup_one("home", "workingpw1", false);
+    net_router("home", "workingpw1", -55);
+    net_boot(); net_advance(10);
+    TEST_CHECK(net_connected_on("home"), "connected");
+    uint16_t no = s_wifi.att.no;
+    g_net.wedged = true;
+    net_submit("home", "typo-typo");
+    net_advance(200);
+    wifi_config_t *c = stub_wifi_last_sta_cfg();
+    TEST_CHECK(strcmp((const char *)c->sta.password, s_wifi.att.password) == 0, "the record names the password the driver holds");
+    TEST_CHECK(strcmp(s_wifi.att.password, "workingpw1") == 0 && s_wifi.att.no == no, "refused change: the record is unchanged");
+    TEST_CHECK(!net_nvs_has("home", "typo-typo"), "nothing stored");
+    TEST_CHECK(s_wifi.join_note != WIFI_PROV_JOIN_NOTE_TRYING_NEW, "the page does not claim the new password is being tried");
+    net_end();
+}
+
+// M2: the failure history is written when a link is proven and changed, never per tick during an outage.
+static void r2_history_writes_only_on_change(void)
+{
+    TEST_SECTION("R2 M2: history written only on a change; a dead strong entry does not come first again after a reboot");
+    net_setup_one("strong", "typo-typo", false);
+    int hs = net_router("strong", "strongrealpw", -40);
+    int hh = net_router("home", "workingpw1", -70);
+    s_wifi.saved_nets.count = 2;
+    snprintf(s_wifi.saved_nets.nets[1].ssid, 33, "home");
+    snprintf(s_wifi.saved_nets.nets[1].password, 65, "workingpw1");
+    nvs_save_saved_nets();
+    net_boot();
+    net_advance(300);
+    TEST_CHECK(net_connected_on("home"), "the board finds the good weaker network by itself");
+    // outage of both routers for 2 hours, then back: count history changes
+    wifi_net_history_t seen = s_wifi.hist_saved;
+    int writes = 0;
+    net_router_set_up(hh, false);
+    for (int s = 0; s < 7200; s++) {
+        net_advance(1);
+        if (memcmp(&seen, &s_wifi.hist_saved, sizeof(seen)) != 0) { writes++; seen = s_wifi.hist_saved; }
+    }
+    net_router_set_up(hh, true);
+    for (int s = 0; s < 300; s++) {
+        net_advance(1);
+        if (memcmp(&seen, &s_wifi.hist_saved, sizeof(seen)) != 0) { writes++; seen = s_wifi.hist_saved; }
+    }
+    printf("R2 M2: history blob written %d times over a 2 h outage and the return\n", writes);
+    TEST_CHECK(writes <= 2, "no flash write per tick during an outage");
+    TEST_CHECK(net_connected_on("home"), "back on the network that worked");
+    net_boot();
+    int first_try_on_home = -1;
+    for (int s = 0; s < 12 && first_try_on_home < 0; s++) {
+        net_advance(1);
+        if (net_connected_on("home")) first_try_on_home = s + 1;
+    }
+    TEST_CHECK(first_try_on_home > 0, "after a reboot the last working network is tried first (connected within 12 s)");
+    (void)hs;
+    net_end();
+}
+
+// ---------------- AUDIT5FIX-R2: randomized order and timing of everything the operator, the router and the radio do ----------------
+// Per run (seed from a fixed list): one or two saved networks (right or typo'd passwords, one maybe strong and dead),
+// static or dynamic IP, hidden or silent routers; then 4 to 10 random events with random gaps (0 to 90 s, mostly
+// short, so the races fall on the 60 s window, the 30 s ticks and the handshake): submit (right, typo, new name),
+// router restart (maybe with a new password), late DHCP lease, one lost handshake, reboot, AP mode and back.
+// Checked every simulated second:
+//   I1 the credentials the driver holds (last config it accepted) are the ones the attempt record names;
+//   I2 a password that works is never replaced in the stored set by one that does not;
+//   I3 the page text agrees with the record (old password shown only when the driver uses a stored entry, ...);
+//   I4 "connected" means the driver is linked to a router with the record's credentials and holds a lease;
+//   I5 the last working network is one a link was really proven on.
+// And at the end, with the routers reachable and at least one valid stored or pending password: connected within
+// RND_SETTLE_S, by itself.
+#define RND_SETTLE_S 3600
+#define RND_RUNS 4000
+typedef struct {
+    uint32_t st;
+    int fails;
+    int runs, valid_runs, connected_runs;
+    int worst_settle;
+    int ev_count[12];
+    char first_fail[600];
+    int up_at[NET_MAX_ROUTERS];            // second at which a restarting router is back (0 = not restarting)
+    bool stored_ok_before[NET_MAX_ROUTERS];
+    bool ever_linked[NET_MAX_ROUTERS];
+    int transients_left;
+    uint32_t seed;
+    char script[400];
+    char worst_script[400];
+    int slow_runs;
+    uint32_t worst_seed;
+} rnd_t;
+static rnd_t g_rnd;
+static uint32_t rnd_u32(void)
+{
+    uint32_t x = g_rnd.st;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    g_rnd.st = x ? x : 1u;
+    return g_rnd.st;
+}
+static int rnd_range(int lo, int hi) { return lo + (int)(rnd_u32() % (uint32_t)(hi - lo + 1)); }
+static bool rnd_pct(int p) { return (int)(rnd_u32() % 100u) < p; }
+static void rnd_fail(const char *what)
+{
+    g_rnd.fails++;
+    if (g_rnd.first_fail[0] == '\0') {
+        snprintf(g_rnd.first_fail, sizeof(g_rnd.first_fail), "seed %u t=%d: %s | %s", (unsigned)g_rnd.seed, g_net.now, what, g_rnd.script);
+    }
+}
+static int rnd_router_of(const char *ssid)
+{
+    for (int i = 0; i < g_net.nr; i++) if (strcmp(g_net.r[i].ssid, ssid) == 0) return i;
+    return -1;
+}
+static void rnd_check_now(bool first_call_of_step)
+{
+    (void)first_call_of_step;
+    // I1: what the driver holds is what the record names
+    if (s_wifi.att.no != 0) {
+        wifi_config_t *c = stub_wifi_last_sta_cfg();
+        if (strcmp((const char *)c->sta.ssid, s_wifi.att.ssid) != 0 || strcmp((const char *)c->sta.password, s_wifi.att.password) != 0) {
+            rnd_fail("I1 the driver holds other credentials than the attempt record names");
+        }
+    }
+    // I2: a working stored password is never replaced by a non-working one
+    for (int i = 0; i < g_net.nr; i++) {
+        const char *pw = net_stored_pw(g_net.r[i].ssid);
+        bool ok = pw && strcmp(pw, g_net.r[i].pw) == 0;
+        if (g_rnd.stored_ok_before[i] && !ok && pw != NULL) {
+            rnd_fail("I2 a working stored password was replaced by one that does not work");
+        }
+        g_rnd.stored_ok_before[i] = ok;
+    }
+    // I3: the page text agrees with the record
+    uint8_t n = s_wifi.join_note;
+    if (n == WIFI_PROV_JOIN_NOTE_TRYING_NEW && !(s_wifi.pending_valid && s_wifi.att.src == WIFI_ATT_PENDING &&
+                                              strcmp(s_wifi.att.password, s_wifi.pending_password) == 0 &&
+                                              strcmp(s_wifi.att.ssid, s_wifi.pending_ssid) == 0))
+        rnd_fail("I3 'trying the new password' while the driver does not use it");
+    if (n == WIFI_PROV_JOIN_NOTE_USING_OLD && !(s_wifi.pending_valid && s_wifi.att.src == WIFI_ATT_STORED))
+        rnd_fail("I3 'using the old password' while the driver does not use a stored entry");
+    if ((n == WIFI_PROV_JOIN_NOTE_REJECTED || n == WIFI_PROV_JOIN_NOTE_GAVE_UP) &&
+        !(!s_wifi.pending_valid && s_wifi.att.src == WIFI_ATT_STORED))
+        rnd_fail("I3 'refused/gave up, the old one is in use' while the driver does not use a stored entry");
+    if (n == WIFI_PROV_JOIN_NOTE_KEPT_OLD && !(s_wifi.state == WIFI_PROV_STATE_CONNECTED && s_wifi.att.src == WIFI_ATT_STORED))
+        rnd_fail("I3 'connected with the old password' while not connected on a stored entry");
+    if (s_wifi.pending_valid && s_wifi.pending_first && n != WIFI_PROV_JOIN_NOTE_NONE)
+        rnd_fail("I3 a note about an old password on the first network");
+    // I4 / I5
+    if (s_wifi.state == WIFI_PROV_STATE_CONNECTED && s_wifi.mode == WIFI_PROV_MODE_HOME) {
+        bool ok = g_net.linked >= 0 && strcmp(g_net.r[g_net.linked].ssid, s_wifi.att.ssid) == 0 &&
+                  strcmp(g_net.r[g_net.linked].pw, s_wifi.att.password) == 0;
+        if (!ok) rnd_fail("I4 CONNECTED but the driver is not linked with the record's credentials");
+        else if (s_wifi.ip_mode != WIFI_PROV_IP_MODE_STATIC && g_stub_netif_ip_addr == 0)
+            rnd_fail("I4 CONNECTED without a lease");
+        else g_rnd.ever_linked[g_net.linked] = true;
+    }
+    if (s_wifi.hist.last_good[0] != '\0') {
+        int r = rnd_router_of(s_wifi.hist.last_good);
+        if (r < 0 || !g_rnd.ever_linked[r]) rnd_fail("I5 the last working network was never really linked");
+    }
+}
+static void rnd_advance(int seconds)
+{
+    for (int s = 0; s < seconds; s++) {
+        for (int i = 0; i < g_net.nr; i++) {
+            if (g_rnd.up_at[i] && g_net.now >= g_rnd.up_at[i]) { g_rnd.up_at[i] = 0; net_router_set_up(i, true); }
+        }
+        net_advance(1);
+        rnd_check_now(false);
+    }
+}
+static bool rnd_valid_known(void)
+{
+    // some reachable router has a password the board knows (stored, or pending for it)
+    for (int i = 0; i < g_net.nr; i++) {
+        if (!g_net.r[i].up) continue;
+        const char *pw = net_stored_pw(g_net.r[i].ssid);
+        if (pw && strcmp(pw, g_net.r[i].pw) == 0) return true;
+        if (s_wifi.pending_valid && strcmp(s_wifi.pending_ssid, g_net.r[i].ssid) == 0 &&
+            strcmp(s_wifi.pending_password, g_net.r[i].pw) == 0) return true;
+    }
+    return false;
+}
+static void r3_cmd(wifi_cmd_type_t t);
+static void r3_cmd_static(void);
+static void rnd_run(uint32_t seed)
+{
+    memset(&g_rnd.up_at, 0, sizeof(g_rnd.up_at));
+    memset(&g_rnd.stored_ok_before, 0, sizeof(g_rnd.stored_ok_before));
+    memset(&g_rnd.ever_linked, 0, sizeof(g_rnd.ever_linked));
+    g_rnd.st = seed ? seed : 1u;
+    g_rnd.seed = seed;
+    g_rnd.transients_left = 2;
+    g_rnd.script[0] = '\0';
+    bool use_static = rnd_pct(40);
+    bool two = rnd_pct(55);
+    net_setup_one("home", rnd_pct(65) ? "homepw-0001" : "typo-home-1", use_static);
+    int h = net_router("home", "homepw-0001", (int8_t)rnd_range(-80, -45));
+    int o = -1;
+    if (two) {
+        o = net_router("other", "otherpw-0002", (int8_t)rnd_range(-80, -45));
+        s_wifi.saved_nets.count = 2;
+        snprintf(s_wifi.saved_nets.nets[1].ssid, sizeof(s_wifi.saved_nets.nets[1].ssid), "other");
+        snprintf(s_wifi.saved_nets.nets[1].password, sizeof(s_wifi.saved_nets.nets[1].password), "%s",
+                 rnd_pct(50) ? "otherpw-0002" : "typo-other-2");
+        if (rnd_pct(50)) { // the typo'd entry first (the strong dead network of a first set-up)
+            saved_net_t t = s_wifi.saved_nets.nets[0]; s_wifi.saved_nets.nets[0] = s_wifi.saved_nets.nets[1]; s_wifi.saved_nets.nets[1] = t;
+        }
+        nvs_save_saved_nets();
+    }
+    if (use_static) nvs_save_ip_config();
+    g_net.r[h].hidden = rnd_pct(15);
+    g_net.r[h].silent = rnd_pct(10);
+    g_net.r[h].bad_reason = (int[]){ 0, WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT, WIFI_REASON_HANDSHAKE_TIMEOUT }[rnd_range(0, 2)];
+    if (o >= 0) g_net.r[o].bad_reason = g_net.r[h].bad_reason;
+    for (int i = 0; i < g_net.nr; i++) g_rnd.stored_ok_before[i] = false;
+    net_boot();
+    int events = rnd_range(4, 10);
+    bool ap_mode = false;
+    for (int e = 0; e < events; e++) {
+        rnd_advance(rnd_pct(40) ? rnd_range(0, 4) : rnd_range(5, 90));
+        int kind = rnd_range(0, 11);
+        g_rnd.ev_count[kind]++;
+        { size_t n = strlen(g_rnd.script); if (n + 24 < sizeof(g_rnd.script)) snprintf(g_rnd.script + n, 24, "[t%d k%d]", g_net.now, kind); }
+        int r = (o >= 0 && rnd_pct(40)) ? o : h;
+        switch (kind) {
+        case 0: // submit the right password
+            net_submit(g_net.r[r].ssid, g_net.r[r].pw);
+            break;
+        case 1: // submit a typo
+            net_submit(g_net.r[r].ssid, "typo-typo-9");
+            break;
+        case 2: // router restart, maybe with a new password
+            net_router_set_up(r, false);
+            g_rnd.up_at[r] = g_net.now + rnd_range(3, 120);
+            if (rnd_pct(40)) {
+                snprintf(g_net.r[r].pw, sizeof(g_net.r[r].pw), "new-%s-%d", g_net.r[r].ssid, rnd_range(10, 99));
+                g_rnd.stored_ok_before[r] = false; // the stored password stopped working by itself, not by our doing
+            }
+            break;
+        case 3: // the lease comes late from now on
+            g_net.dhcp_s = rnd_pct(30) ? 0 : rnd_range(3, 55);
+            break;
+        case 4: // one lost handshake
+            if (g_rnd.transients_left > 0) { g_rnd.transients_left--; g_net.transient++; }
+            break;
+        case 5: // reboot
+            net_boot();
+            break;
+        case 6: // AP mode for a while
+            if (!ap_mode) { net_set_mode(WIFI_PROV_MODE_AP); ap_mode = true; }
+            break;
+        case 7: // back to home mode
+            if (ap_mode) { net_set_mode(WIFI_PROV_MODE_HOME); ap_mode = false; }
+            break;
+        case 9: // static IP to DHCP and back: DHCP now (a late lease maybe), static again at the next event of this kind
+            if (s_wifi.ip_mode == WIFI_PROV_IP_MODE_STATIC) { r3_cmd(CMD_SET_DHCP); }
+            else { g_net.dhcp_s = 0; r3_cmd_static(); }
+            break;
+        case 10: // the operator sets the static address (again), or goes back to DHCP: the other way round
+            if (s_wifi.ip_mode == WIFI_PROV_IP_MODE_STATIC) { r3_cmd_static(); }
+            else { r3_cmd(CMD_SET_DHCP); }
+            break;
+        case 11: { // forget a network
+            wifi_cmd_t fc; memset(&fc, 0, sizeof(fc)); fc.type = CMD_FORGET_NETWORK; fc.slot_idx = -1;
+            snprintf(fc.args.forget_network.ssid, sizeof(fc.args.forget_network.ssid), "%s", g_net.r[r].ssid);
+            xQueueSend(s_wifi_cmd_queue, &fc, 0);
+            net_pump();
+            g_rnd.stored_ok_before[r] = false; // gone by the operator's own hand
+            break;
+        }
+        default: // a new second network, maybe with a typo
+            if (o < 0 && g_net.nr < NET_MAX_ROUTERS) {
+                o = net_router("other", "otherpw-0002", (int8_t)rnd_range(-80, -45));
+                g_net.r[o].bad_reason = g_net.r[h].bad_reason;
+                net_submit("other", rnd_pct(50) ? "otherpw-0002" : "typo-other-2");
+            }
+            break;
+        }
+        net_pump();
+        rnd_check_now(true);
+    }
+    // the operator leaves AP mode, the routers come back, nothing else happens: the board must find its way alone
+    if (ap_mode) { net_set_mode(WIFI_PROV_MODE_HOME); ap_mode = false; }
+    for (int i = 0; i < g_net.nr; i++) {
+        if (!g_net.r[i].up) { g_rnd.up_at[i] = 0; net_router_set_up(i, true); }
+        g_rnd.up_at[i] = 0;
+    }
+    g_net.transient = 0;
+    rnd_advance(8); // let the pending try or two settle before judging what is "known"
+    bool valid = rnd_valid_known();
+    g_rnd.runs++;
+    if (valid) {
+        g_rnd.valid_runs++;
+        int t0 = g_net.now, done = -1;
+        for (int s = 0; s < RND_SETTLE_S; s++) {
+            rnd_advance(1);
+            if (net_connected_on("home") || (o >= 0 && net_connected_on("other"))) { if (done < 0) done = g_net.now - t0; break; }
+        }
+        if (done < 0) {
+            rnd_fail("end: routers reachable, a valid password known, still not connected after the settle time");
+            if (g_rnd.fails == 1) {
+                printf("  DUMP seed %u static=%d state=%d mode=%d att{no=%u src=%u ssid=%s pw=%s live=%d vis=%d} pending=%d{%s/%s first=%d turn=%d rej=%u tries=%u} hist{mask=%02x last=%s} note=%d fb_active=%d\n",
+                       (unsigned)seed, (int)(s_wifi.ip_mode == WIFI_PROV_IP_MODE_STATIC), (int)s_wifi.state, (int)s_wifi.mode,
+                       (unsigned)s_wifi.att.no, (unsigned)s_wifi.att.src, s_wifi.att.ssid, s_wifi.att.password, (int)s_wifi.att.live,
+                       (int)s_wifi.att.visible, (int)s_wifi.pending_valid, s_wifi.pending_ssid, s_wifi.pending_password,
+                       (int)s_wifi.pending_first, (int)s_wifi.pending_turn_new, (unsigned)s_wifi.pending_rejects,
+                       (unsigned)s_wifi.pending_tries, (unsigned)s_wifi.hist.failed_mask, s_wifi.hist.last_good,
+                       (int)s_wifi.join_note, (int)s_wifi.ap_fallback_active);
+                for (int i = 0; i < s_wifi.saved_nets.count; i++) printf("  DUMP saved[%d] %s / %s\n", i, s_wifi.saved_nets.nets[i].ssid, s_wifi.saved_nets.nets[i].password);
+                for (int i = 0; i < g_net.nr; i++) printf("  DUMP router[%d] %s / %s up=%d hidden=%d silent=%d rssi=%d\n", i, g_net.r[i].ssid, g_net.r[i].pw, (int)g_net.r[i].up, (int)g_net.r[i].hidden, (int)g_net.r[i].silent, (int)g_net.r[i].rssi);
+                printf("  DUMP script: %s\n", g_rnd.script);
+            }
+        }
+        else {
+            g_rnd.connected_runs++;
+            if (done > 300) g_rnd.slow_runs++;
+            if (done > g_rnd.worst_settle) { g_rnd.worst_settle = done; g_rnd.worst_seed = seed; snprintf(g_rnd.worst_script, sizeof(g_rnd.worst_script), "%s", g_rnd.script); }
+        }
+    }
+    net_end();
+}
+static void net_randomized_runs(void)
+{
+    TEST_SECTION("AUDIT5FIX-R2 randomized: order and timing of submit, router restart, late lease, lost handshake, reboot, AP mode");
+    memset(&g_rnd, 0, sizeof(g_rnd));
+    for (int i = 1; i <= RND_RUNS; i++) {
+        rnd_run(0x9E3779B1u * (uint32_t)i + 0x2545F491u);
+        if (g_rnd.fails > 20) break;
+    }
+    printf("RND: %d runs, %d with a valid password known, %d connected by themselves, worst settle %d s, "
+           "event mix %d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d/%d, failures %d\n", g_rnd.runs, g_rnd.valid_runs, g_rnd.connected_runs,
+           g_rnd.worst_settle, g_rnd.ev_count[0], g_rnd.ev_count[1], g_rnd.ev_count[2], g_rnd.ev_count[3], g_rnd.ev_count[4],
+           g_rnd.ev_count[5], g_rnd.ev_count[6], g_rnd.ev_count[7], g_rnd.ev_count[8], g_rnd.ev_count[9], g_rnd.ev_count[10], g_rnd.ev_count[11], g_rnd.fails);
+    printf("RND: %d runs needed more than 300 s to settle; worst seed %u script %s\n", g_rnd.slow_runs, (unsigned)g_rnd.worst_seed, g_rnd.worst_script);
+    if (g_rnd.first_fail[0]) printf("RND first failure: %s\n", g_rnd.first_fail);
+    TEST_CHECK(g_rnd.fails == 0, "RND no invariant broken in any run");
+    TEST_CHECK(g_rnd.runs >= 3000, "RND at least 3000 runs");
+    TEST_CHECK(g_rnd.valid_runs * 2 > g_rnd.runs, "RND most runs end with a valid password known (the test is not vacuous)");
+}
+
+
+// ---------------- AUDIT5FIX-R3: the four review MEDIUM findings and the wait, through the real path ----------------
+static void r3_cmd(wifi_cmd_type_t t)
+{
+    wifi_cmd_t c; memset(&c, 0, sizeof(c)); c.type = t; c.slot_idx = -1;
+    xQueueSend(s_wifi_cmd_queue, &c, 0); net_pump();
+}
+static void r3_cmd_static(void)
+{
+    wifi_cmd_t c; memset(&c, 0, sizeof(c)); c.type = CMD_SET_STATIC_IP; c.slot_idx = -1;
+    strcpy(c.args.set_static_ip.ip, "192.168.1.50"); strcpy(c.args.set_static_ip.netmask, "255.255.255.0");
+    strcpy(c.args.set_static_ip.gateway, "192.168.1.1");
+    xQueueSend(s_wifi_cmd_queue, &c, 0); net_pump();
+}
+
+static void r3_m1_unanswered_first_frame(void)
+{
+    TEST_SECTION("R3 M1: three unanswered first frames (reason 2) never discard a right new password");
+    net_setup_one("home", "workingpw1", false);
+    int h = net_router("home", "workingpw1", -80);
+    net_boot(); net_advance(10);
+    snprintf(g_net.r[h].pw, sizeof(g_net.r[h].pw), "newrouterpw"); // the router's password changed (it restarts)
+    net_router_set_up(h, false); net_advance(5);
+    net_submit("home", "newrouterpw");
+    net_advance(20);
+    g_net.transient_reason = 2; g_net.transient = 3; // beacons are back, the first auth requests stay unanswered
+    net_router_set_up(h, true);
+    net_advance(3600);
+    TEST_CHECK(net_connected_on("home") && strcmp(net_stored_pw("home"), "newrouterpw") == 0 && net_nvs_has("home", "newrouterpw"),
+               "the right new password is proven and kept after three unanswered tries");
+    TEST_CHECK(s_wifi.join_note != WIFI_PROV_JOIN_NOTE_REJECTED, "the page does not claim a refusal");
+    net_end();
+}
+
+static void r3_m2_history_count_mismatch(void)
+{
+    TEST_SECTION("R3 M2: a history that counts more entries than are stored (downgrade in between) still remembers failures");
+    for (int variant = 0; variant < 2; variant++) {
+        net_setup_one("dead", "typo-typo1", false);
+        net_router("dead", "realdeadpw", -40);
+        net_router("home", "workingpw1", -70);
+        s_wifi.saved_nets.count = 2;
+        snprintf(s_wifi.saved_nets.nets[1].ssid, 33, "home"); snprintf(s_wifi.saved_nets.nets[1].password, 65, "workingpw1");
+        nvs_save_saved_nets();
+        memset(&s_wifi.hist, 0, sizeof(s_wifi.hist));
+        snprintf(s_wifi.hist.last_good, 33, "%s", variant ? "" : "gone");
+        uint8_t keep = s_wifi.saved_nets.count; s_wifi.saved_nets.count = 3; // the blob was written with three entries
+        memset(&s_wifi.hist_saved, 0xAA, sizeof(s_wifi.hist_saved));
+        nvs_save_history();
+        s_wifi.saved_nets.count = keep;
+        for (int b = 0; b < 2; b++) {
+            net_boot();
+            int at = -1;
+            for (int s = 1; s <= 600 && at < 0; s++) { net_advance(1); if (net_connected_on("home")) at = s; }
+            TEST_CHECK(at > 0 && at < 300, "the dead strong entry is passed over and the good weaker one joins (before and after a reboot)");
+        }
+        net_end();
+    }
+}
+
+static void r3_m3_ip_change(void)
+{
+    TEST_SECTION("R3 M3: changing static IP / DHCP on a live link leaves CONNECTED at once and arms the fallback");
+    // static -> DHCP, the lease comes after 20 s
+    net_setup_one("home", "workingpw1", true);
+    net_router("home", "workingpw1", -55);
+    nvs_save_ip_config();
+    net_boot(); s_wifi.static_ip_confirmed = true; net_advance(10);
+    s_wifi.ap_fallback_active = false; g_stub_wifi_mode = WIFI_MODE_STA;
+    TEST_CHECK(net_connected_on("home") && s_wifi.att.static_ip, "static: connected, the record says static");
+    g_net.dhcp_s = 20;
+    uint16_t no0 = s_wifi.att.no;
+    r3_cmd(CMD_SET_DHCP);
+    TEST_CHECK(s_wifi.att.no != no0 && !s_wifi.att.static_ip, "the new IP setup is in the record (a new attempt)");
+    TEST_CHECK(s_wifi.state != WIFI_PROV_STATE_CONNECTED, "right after the change the state is not CONNECTED");
+    int lease_at = -1, bad = 0;
+    for (int s = 1; s <= 60 && lease_at < 0; s++) {
+        net_advance(1);
+        if (s_wifi.state == WIFI_PROV_STATE_CONNECTED && g_stub_netif_ip_addr == 0) bad++;
+        if (net_connected_on("home") && g_stub_netif_ip_addr != 0) lease_at = s;
+    }
+    TEST_CHECK(bad == 0, "never CONNECTED without a lease after the change");
+    TEST_CHECK(lease_at > 0 && lease_at <= 30, "connected with the lease after about 20 s");
+    // ... and back to static
+    uint16_t no1 = s_wifi.att.no;
+    g_net.dhcp_s = 0; // a static address needs no lease
+    r3_cmd_static();
+    TEST_CHECK(s_wifi.att.no != no1 && s_wifi.att.static_ip, "DHCP -> static: the record says static again");
+    net_advance(15);
+    TEST_CHECK(g_net.linked >= 0 && s_wifi.att.static_ip && g_stub_netif_ip_addr != 0 && s_wifi.state != WIFI_PROV_STATE_RECONNECTING,
+               "linked on the static setup (the page waits for the operator to confirm a static address)");
+    net_end();
+    // static -> DHCP where no DHCP server answers: the fallback AP comes at the normal 60 s
+    net_setup_one("home", "workingpw1", true);
+    net_router("home", "workingpw1", -55);
+    nvs_save_ip_config();
+    net_boot(); s_wifi.static_ip_confirmed = true; net_advance(10);
+    s_wifi.ap_fallback_active = false; g_stub_wifi_mode = WIFI_MODE_STA;
+    g_net.dhcp_s = 100000;
+    r3_cmd(CMD_SET_DHCP);
+    int left_at = -1, ap_at = -1;
+    for (int s = 1; s <= 200; s++) {
+        net_advance(1);
+        if (s_wifi.state != WIFI_PROV_STATE_CONNECTED && left_at < 0) left_at = s;
+        if (g_stub_wifi_mode == WIFI_MODE_APSTA && ap_at < 0) ap_at = s;
+    }
+    TEST_CHECK(left_at >= 0 && left_at <= 3, "no DHCP server: CONNECTED ends within 3 s");
+    TEST_CHECK(ap_at > 0 && ap_at <= 70, "no DHCP server: the fallback AP is up by about 60 s, not 180 s");
+    net_end();
+}
+
+static void r3_m4_first_network_note(void)
+{
+    TEST_SECTION("R3 M4: the 'router refused' note ends once the board is connected with that password");
+    net_setup_one("x", "xxxxxxxx", false);
+    memset(&s_wifi.saved_nets, 0, sizeof(s_wifi.saved_nets)); nvs_save_saved_nets();
+    net_boot();
+    net_router("home", "rightpw-1", -80);
+    g_net.transient = 3;
+    s_wifi.state = WIFI_PROV_STATE_UNPROVISIONED;
+    net_submit("home", "rightpw-1");
+    net_advance(60);
+    net_advance(3600);
+    TEST_CHECK(net_connected_on("home"), "joined with the right password after three lost handshakes");
+    TEST_CHECK(s_wifi.join_note != WIFI_PROV_JOIN_NOTE_REJECTED_FIRST, "the page no longer says the router refused the password");
+    net_end();
+}
+
+static void r3_late_disconnect_event(void)
+{
+    TEST_SECTION("R3 L6/L2: the driver's disconnect event comes late; the owner waits for it before it changes anything");
+    int delays[3] = { 1, 10, 35 }; // waits of 50 ms: right away, half a second, 1.75 s (the bound is 2 s)
+    for (int d = 0; d < 3; d++) {
+        net_setup_one("home", "workingpw1", false);
+        net_router("home", "workingpw1", -55);
+        net_boot(); net_advance(10);
+        TEST_CHECK(net_connected_on("home"), "connected");
+        uint16_t no0 = s_wifi.att.no;
+        g_net.disc_delay_steps = delays[d];
+        int delivered0 = g_net.disc_delivered;
+        net_submit("home", "typo-typo");
+        TEST_CHECK(g_net.disc_delivered == delivered0 + 1 && !g_net.disc_pending, "the event arrived while the owner waited, before it changed anything");
+        TEST_CHECK(g_net.disc_tag_no == no0, "the event carries the number of the try it ends, not of the new one");
+        g_net.disc_delay_steps = 0;
+        net_advance(5);
+        TEST_CHECK(strcmp(net_stored_pw("home"), "workingpw1") == 0, "the working password is untouched");
+        net_end();
+    }
+}
+
+static void run_net_model_tests(void)
+{
+    rv_static_typo_mid_handshake(); rv_submit_while_connecting(); rv_slow_dhcp(); rv_one_transient(); rv_first_setup_typo();
+    net_wrong_password_while_connected(false);
+    net_wrong_password_while_connected(true);
+    net_power_loss_at_every_step();
+    net_right_new_password(false);
+    net_right_new_password(true);
+    net_router_away_longer_than_the_timeout();
+    net_new_stronger_network_with_typo();
+    net_hidden_second_network();
+    net_ap_mode_clears_pending();
+    net_open_network();
+    net_return_to_last_working_even_if_weaker();
+    net_commit_needs_association();
+    net_silent_wrong_password_is_bounded();
+    net_missed_ip_event();
+    r2_typo_refusal_time();
+    r2_old_attempt_events();
+    r2_history_writes_only_on_change();
+    r2_driver_refuses_change();
+    r3_m1_unanswered_first_frame();
+    r3_m2_history_count_mismatch();
+    r3_m3_ip_change();
+    r3_m4_first_network_note();
+    r3_late_disconnect_event();
+    net_randomized_runs();
+}
+
+
 void run_test_wifi_prov(void)
 {
+    run_net_model_tests();
     test_refused_record_never_readopts_legacy();
     test_transient_read_error_is_retried_and_hint();
     test_static_ip_problem_text();
@@ -2456,6 +3971,7 @@ void run_test_wifi_prov(void)
     test_disconnect_while_fallback_ap_up_waits_for_rescan();
     test_rescan_tick_recovers_from_missed_disconnect_while_connected();
     test_ap_fallback_tick_rearms_on_set_mode_failure();
+    test_forgotten_last_network_opens_setup_ap();
     test_lost_ip_event_posts_disconnect_handling();
     test_rescan_timer_ensure();
     test_rescan_missed_disconnect_with_deferred_teardown();
@@ -2476,6 +3992,8 @@ void run_test_wifi_prov(void)
     test_static_reachability_v4_mapped_af_inet6_no_match();
     test_static_reachability_refuses_legacy_ap_subnet_static_ip();
     test_r2d_add_network_upsert_full_and_persist();
+    test_new_password_never_replaces_the_working_one_before_a_join();
+    test_wpa_password_rule();
     test_r2d_forget_network_compacts_and_persists();
     test_r2d_saved_networks_getters();
     test_r2d_simple_getters();

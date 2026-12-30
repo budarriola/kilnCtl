@@ -28,7 +28,7 @@ extern "C" {
  * dependency). safety_build_and_send_context() is unchanged in behavior --
  * it now just calls this instead of repeating the condition inline. */
 bool heat_owner_active_decide(profile_exec_state_t profile_state, bool profile_claimant_held,
-                               bool autotune_claimant_held, bool danger_mode_is_active);
+                               bool autotune_claimant_held, bool test_claimant_held, bool danger_mode_is_active);
 
 #ifdef __cplusplus
 }

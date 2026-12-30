@@ -1,0 +1,69 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_boot_pi.c b/firmware/KilnFW/App/drivers/control/autotune_boot_pi.c
+index 1397ee9c0..1e6ca191b 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_boot_pi.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_boot_pi.c
+@@ -116,7 +116,8 @@ void boot_pi_resp_tick(boot_pi_resp_t *r, float q, bool relay_on, float dt_s)
+ unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad, float dt_s, float ambient_c)
+ {
+     if (p->refused) return 0u;
+-    boot_pi_resp_tick(&p->resp, q, relay_on, dt_s); // measurement first: its clock also runs on a NaN-duty tick (as the legacy sim path does)
++    boot_pi_resp_tick(&p->resp, q, relay_on, dt_s);
++    if (relay_on && p->k_est <= 0.0f && p->resp.l_meas_s <= 0.0f) p->pre_on_s += dt_s; // measurement first: its clock also runs on a NaN-duty tick (as the legacy sim path does)
+     // A non-finite reading or duty would poison the sums (and k' for good): taint the open block and skip the tick.
+     if (!isfinite(q) || !isfinite(duty)) {
+         p->acc_bad = true;
+@@ -134,6 +135,10 @@ unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad
+ float boot_pi_cap_duty(const boot_pi_t *p, float duty)
+ {
+     if (p->refused) return 0.0f;
++    if (p->k_est <= 0.0f && p->resp.l_meas_s <= 0.0f && p->resp.t_on_s >= 0.0f) {
++        const float allowed = BOOT_PI_PRE_ON_S * (1.0f + floorf((p->resp.t_s - p->resp.t_on_s) / BOOT_PI_PRE_WAIT_S));
++        if (p->pre_on_s >= allowed) return 0.0f;
++    }
+     if (p->k_est <= 0.0f && !(duty <= BOOT_PI_COLD_CAP)) return BOOT_PI_COLD_CAP; // NaN caps too
+     return duty;
+ }
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_boot_pi.h b/firmware/KilnFW/App/drivers/control/autotune_boot_pi.h
+index 405794253..4dee002fa 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_boot_pi.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_boot_pi.h
+@@ -32,6 +32,8 @@
+ #define BOOT_PI_K_DONE_C     100.0f  /* k' blocks end once the block mean reads this far above ambient */
+ #define BOOT_PI_SAT_DUTY     0.98    /* a block whose mean delivered duty is at or above this is saturated */
+ #define BOOT_PI_RESP_RISE_C  1.0f    /* the rise that ends the first-response measurement */
++#define BOOT_PI_PRE_ON_S     8.0f   /* EXPERIMENT: relay-on seconds allowed before the first response, per round */
++#define BOOT_PI_PRE_WAIT_S   120.0f  /* EXPERIMENT: a new round every this long since the own first relay-on */
+ #define BOOT_PI_MIN_UBAR     0.004f  /* a window needs at least this mean relay duty */
+ 
+ /* E3z first-response measurement, shared by the module and the legacy sim_firing_eval path (one implementation). */
+@@ -56,6 +58,7 @@ typedef struct {
+     float    u[BOOT_PI_RING];        /* block mean relay duty, ring */
+     float    k_est;                  /* 0 until estimated */
+     float    kp, ti, kp_start;
++    float    pre_on_s;               /* relay-on seconds delivered before the first response */
+     boot_pi_resp_t resp;             /* E3z: the first-response measurement */
+     uint32_t nb;                     /* closed blocks */
+     uint16_t acc_n, o_n;
+diff --git a/firmware/KilnFW/App/test/sim_autotune_e3q.c b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+index 2f1598d3d..c8c1aa4b1 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_e3q.c
++++ b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+@@ -166,6 +166,7 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
+                 g.sanity_rate_c_per_min = (rate_cpm > 0.0f && rate_cpm < 0.5f) ? rate_cpm : 0.5f;
+                 g.drift_hysteresis_c = 25.0f;
+             }
++            if (i == 0 && getenv("KILN_E3Q_TRACE") != NULL && ((int)t_s % 20) == 0 && t_s < 800.0f) printf("  E3Q TR t %.0f sp %.1f rd %.1f duty %.3f\n", t_s, (double)sp[i], (double)rd[i], (double)duty[i]);
+             g.frozen_window_s = 1.0e9f; /* guard 7 off: the noise-free hold looks frozen */
+             thermal_guard_input_t in;
+             memset(&in, 0, sizeof(in));
+@@ -178,8 +179,8 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
+                 const int r = (int)c->gs[i].reason;
+                 c->trips++;
+                 if (c->trips == 1) { c->first_reason = r, c->first_t = t_s; }
+-                if (c->trips == 1 && r == THERMAL_GUARD_TRIP_HEATING_FAILED && getenv("KILN_E3Q_G1LOG") != NULL)
+-                    printf("  E3Q G1 %s%s zone %d at %.0f s: min commanded duty over the guard window %.3f (relief needs >= %.2f), duty now %.3f, setpoint %.1f reading %.1f\n", s_g1_who, s_g1_tag, i, t_s,
++                if (c->trips == 1 && getenv("KILN_E3Q_G1LOG") != NULL)
++                    printf("  E3Q TRIP r%d %s%s zone %d at %.0f s: min commanded duty over the guard window %.3f (relief needs >= %.2f), duty now %.3f, setpoint %.1f reading %.1f\n", r, s_g1_who, s_g1_tag, i, t_s,
+                            (double)c->gs[i].progress_window_min_duty, (double)THERMAL_GUARD_G1_RELIEF_DUTY_MIN, (double)duty[i], (double)sp[i], (double)rd[i]);
+                 if (r >= 0 && r < E3Q_REASONS) c->by_reason[r]++;
+                 /* E3y HIGH-1: production's executor guards run during an autotune and az_tick_body aborts on a faulted zone: the mirror trip faults the fake executor the same way */

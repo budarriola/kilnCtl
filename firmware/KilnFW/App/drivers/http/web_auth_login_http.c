@@ -88,6 +88,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "ota_client_ip.h" /* ota_http_get_client_ip*() */
 
 static const char *TAG = "web_auth_login_http";
 
@@ -99,7 +100,6 @@ static const char *TAG = "web_auth_login_http";
 // exists, so it is also the one place that distinction matters -- see
 // ota_http.c's own comment on this function and this file's
 // web_auth_login_ip_gate.h include for why.
-bool ota_http_get_client_ip_checked(httpd_req_t *req, char *out, size_t out_len);
 
 /* Embedded via EMBED_TXTFILES, pre-gzipped at configure time by
  * App/drivers/CMakeLists.txt -- same convention as every other *_page.html

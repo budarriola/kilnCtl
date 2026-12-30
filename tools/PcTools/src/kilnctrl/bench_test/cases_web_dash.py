@@ -444,8 +444,12 @@ def _case_dash08(ctx: dict) -> CaseResult:
 # WEB-DASH-09
 # ---------------------------------------------------------------------------
 
-_HISTORY_HEADER = ("elapsed_s,desired_c"
-                   + "".join(f",z{i}_actual_c,z{i}_duty,z{i}_guard" for i in range(3)) + ",zone_mask")
+# z<N>_actual_c is the MEASURED temperature (histlead); the lag lead trails zone_mask. Firmware from before histlead
+# emits _HISTORY_HEADER_OLD (no lead columns), which stays accepted: every old column keeps its name and position.
+_HISTORY_HEADER_OLD = ("elapsed_s,desired_c"
+                       + "".join(f",z{i}_actual_c,z{i}_duty,z{i}_guard" for i in range(3)) + ",zone_mask")
+_HISTORY_HEADER = _HISTORY_HEADER_OLD + "".join(f",z{i}_lead_c" for i in range(3))
+_HISTORY_MASK_COL = 2 + 3 * 3  # zone_mask index, the same in both layouts
 
 
 def _case_dash09(ctx: dict) -> CaseResult:
@@ -456,7 +460,8 @@ def _case_dash09(ctx: dict) -> CaseResult:
     if st != 200 or text is None:
         return CaseResult(Verdict.FAIL, reason=f"GET /api/history.csv status={st}", observed={"status": st})
     lines = [ln for ln in text.replace("\r", "").split("\n") if ln.strip()]
-    if not lines or lines[0].strip() != _HISTORY_HEADER:
+    header = lines[0].strip() if lines else ""
+    if header not in (_HISTORY_HEADER, _HISTORY_HEADER_OLD):
         return CaseResult(Verdict.FAIL, reason="history.csv header does not match the 3-zone emitter format",
                           observed={"header": lines[0] if lines else None})
     rows = lines[1:]
@@ -465,7 +470,7 @@ def _case_dash09(ctx: dict) -> CaseResult:
         return CaseResult(Verdict.FAIL, reason=f"history has {len(rows)} data row(s); need at least 2", observed=obs)
     elapsed: List[float] = []
     masks: List[int] = []
-    width = len(_HISTORY_HEADER.split(","))
+    width = len(header.split(","))
     for n, row in enumerate(rows):
         f = row.split(",")
         try:
@@ -475,7 +480,7 @@ def _case_dash09(ctx: dict) -> CaseResult:
         if len(f) < 11 or len(f) != width:
             return CaseResult(Verdict.FAIL, reason=f"row {n} has {len(f)} fields, expected {width}", observed=obs)
         elapsed.append(vals[0])
-        masks.append(int(vals[-1]))
+        masks.append(int(vals[_HISTORY_MASK_COL]))
     if any(b < a for a, b in zip(elapsed, elapsed[1:])):
         return CaseResult(Verdict.FAIL, reason="elapsed_s is not non-decreasing", observed=obs)
     if not any(m & 1 for m in masks):

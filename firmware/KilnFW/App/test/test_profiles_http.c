@@ -520,6 +520,35 @@ bool zones_config_get_zone_type(uint8_t zone_index, zone_type_t *out_type)
     return zone_index < 8;
 }
 
+// zones_heat_zones.h (GET /api/profile): a zone switched off does not heat. Default PID (on) for every zone.
+static bool g_stub_zone_switched_off[8];
+bool zones_config_get_control_mode(uint8_t zone_index, zone_control_mode_t *out_mode)
+{
+    if (out_mode) *out_mode = (zone_index < 8 && g_stub_zone_switched_off[zone_index]) ? ZONE_CONTROL_MODE_OFF : ZONE_CONTROL_MODE_PID;
+    return zone_index < 8;
+}
+
+// WP5a: validate_trims() (profiles_edit_http.c) asks whether a zone drives the run. on/off follows the zone-type
+// stub above; monitor-only is its own controllable flag (default false, every pre-existing test unchanged).
+static bool g_stub_zone_monitor_only[8];
+bool zone_is_on_off(uint8_t zone_index)
+{
+    return zone_index < 8 && g_stub_zone_type[zone_index] == ZONE_TYPE_ON_OFF;
+}
+bool zone_is_monitor_only(uint8_t zone_index)
+{
+    return zone_index < 8 && g_stub_zone_monitor_only[zone_index];
+}
+
+// zones_config_get_thermo_mask(): default every zone HAS a thermocouple (0x01) so existing tests are unchanged;
+// the TC-less-zone tests clear g_stub_thermo_mask[N].
+static uint8_t g_stub_thermo_mask[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
+{
+    if (out_mask) *out_mask = (zone_index < 8) ? g_stub_thermo_mask[zone_index] : 0;
+    return zone_index < 8;
+}
+
 // ---- aux_outputs_cfg.h -- spare-relay aux outputs (WP-4). Controllable per test;
 // default: every aux disabled (today's behaviour). g_stub_aux[i] = relay i+1.
 static aux_output_t g_stub_aux[AUX_OUTPUTS_COUNT];
@@ -558,9 +587,10 @@ uint8_t aux_outputs_cfg_enabled_mask(void)
 // further" choice for every test that isn't specifically about relay
 // ownership.
 static uint8_t g_zone_relay_mask_zone0 = 0x00;
+static uint8_t g_zone_relay_mask_others[8]; /* [0] unused; 0 for every test but the heating-zones one */
 bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 {
-    if (out_mask) *out_mask = (zone_index == 0) ? g_zone_relay_mask_zone0 : 0x00;
+    if (out_mask) *out_mask = (zone_index == 0) ? g_zone_relay_mask_zone0 : zone_index < 8 ? g_zone_relay_mask_others[zone_index] : 0x00;
     return true;
 }
 
@@ -673,7 +703,7 @@ esp_err_t firing_stats_erase(uint8_t profile_id)
 // refuse to delete the slot the executor is currently running/paused on.
 // Defaults to IDLE (nothing running); tests that need a "delete refused"
 // case set g_fake_exec_state/g_fake_exec_profile_id first.
-_Static_assert(sizeof(profile_exec_status_t) == 1512, "profile_exec_status_t size: comments across drivers/ cite 1512 B -- update them");
+_Static_assert(sizeof(profile_exec_status_t) == 1784, "profile_exec_status_t size (1784 B after TUNERDEAD removed the per-zone start_temp_c (6 channels); 1808 B with the tcstep per-zone size right after tc_drop_s; 1800 B with coolend + tcdrop per-zone fields; 1792 each alone; 1768 B with the ct_drift mask; 1752 B before WP7b added the witness anchoring/pin/cone-set snapshot fields; comments across drivers/ cite ~1752 B)");
 static profile_exec_state_t g_fake_exec_state = PROFILE_EXEC_IDLE;
 static uint8_t              g_fake_exec_profile_id = 0xFF;
 void profile_executor_get_status(profile_exec_status_t *out)
@@ -786,6 +816,7 @@ static profile_t make_stored_profile(void)
     p.segments[2].target_c = 1220.0f;
     p.segments[2].ramp_c_per_hr = 60.0f;
     p.segments[2].dwell_min = 20;
+    p.trim_seg = PROFILE_TRIM_SEG_NONE; /* what every migrated profile carries */
     return p;
 }
 
@@ -844,6 +875,11 @@ static void assert_profiles_equal(const profile_t *a, const profile_t *b, const 
         snprintf(msg, sizeof(msg), "%s: segment %u dwell_min preserved", ctx, i);
         TEST_CHECK(a->segments[i].dwell_min == b->segments[i].dwell_min, msg);
     }
+    // WP5a: every caller also proves the v5 trim tail round-trips (bit for bit; migrated profiles carry zeros/NONE).
+    snprintf(msg, sizeof(msg), "%s: zone_trim_c preserved", ctx);
+    TEST_CHECK(memcmp(a->zone_trim_c, b->zone_trim_c, sizeof(a->zone_trim_c)) == 0, msg);
+    snprintf(msg, sizeof(msg), "%s: trim_seg preserved", ctx);
+    TEST_CHECK(a->trim_seg == b->trim_seg, msg);
     // docs/ON_OFF_ZONE.md plan step 5 -- every existing caller of this
     // helper now also proves the on/off rule tail round-trips (or, for a
     // profile that never had any, stays at 0 -- this is what makes every
@@ -2790,6 +2826,39 @@ static esp_err_t write_then_fail_fn(const char *rel_path, const void *data, size
     return ESP_FAIL;
 }
 
+// WP5c F1: profiles_http_save refuses the zone-independent trim rules for EVERY writer (import, backup, UART):
+// bad 0.5 C step, off-peak trim_seg, out of range; a valid peak trim saves.
+static void test_save_refuses_invalid_trims(void)
+{
+    TEST_SECTION("WP5c F1: profiles_http_save refuses 6.3 C, an off-peak trim_seg and 26 C; a valid trim saves");
+    pcfg_reset_all();
+    size_t reaped = 0;
+    cfg_fs_init(PCFG_SCRATCH_BASE, &reaped);
+    g_fake_exec_state = PROFILE_EXEC_IDLE;
+    g_fake_exec_profile_id = 0xFF;
+    uint8_t out_id = 0xFF, warn = 0;
+    char err[128] = "";
+    profile_t p = make_stored_profile(); /* peak is segment 2 */
+    const uint32_t refused_epoch_before = live_profile_change_epoch();
+    p.zone_trim_c[0] = 6.3f;
+    p.trim_seg = 2;
+    TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)) && strstr(err, "trim") != NULL,
+               "6.3 C refused");
+    p.zone_trim_c[0] = 6.0f;
+    p.trim_seg = 1;
+    TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)) && strstr(err, "trim") != NULL,
+               "off-peak trim_seg refused");
+    p.zone_trim_c[0] = 26.0f;
+    p.trim_seg = 2;
+    TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)) && strstr(err, "trim") != NULL,
+               "26 C refused");
+    TEST_CHECK(live_profile_change_epoch() == refused_epoch_before, "refused trim saves leave the profile change epoch alone");
+    p.zone_trim_c[0] = 6.0f;
+    const uint32_t save_epoch_before = live_profile_change_epoch();
+    TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)), "a valid peak trim saves");
+    TEST_CHECK(live_profile_change_epoch() != save_epoch_before, "a successful save moves the profile change epoch (cached cone offer must not outlive it)");
+}
+
 static void test_save_ex_rollback_unlinks_written_file(void)
 {
     TEST_SECTION("misc8 LOW-1: rolled-back fresh slot whose file landed on flash is unlinked");
@@ -3096,7 +3165,9 @@ static void test_profiles_delete_start_race_l23(void)
     s_profile_rev_unknown[4] = false;
     (void)profiles_favorites_set(4, false);
     TEST_CHECK(profiles_http_slot_runnable(4), "failed delete leaves the slot runnable");
+    const uint32_t epoch_before = live_profile_change_epoch();
     TEST_CHECK(profiles_delete_slot(4) == PROFILES_DELETE_OK, "retry succeeds");
+    TEST_CHECK(live_profile_change_epoch() != epoch_before, "WP10: a successful delete moves the profile-store change epoch (the witness status cache must not outlive it)");
     TEST_CHECK(profiles_delete_slot(4) == PROFILES_DELETE_NOT_FOUND, "deleting it again is NOT_FOUND");
 }
 
@@ -3820,6 +3891,10 @@ static void test_profile_detail_json_valid_at_max_capacity(void)
         seg->io_leave_on_at_end = 255;
     }
     g_stub_zone_max_temp_c[0] = 10.0f; /* triggers profile_exceeds_zone_ceiling()'s note */
+    p->zone_trim_c[0] = -24.5f; /* WP5b: the v5 trims are emitted as flat trim0..2 + trim_seg (deg C) */
+    p->zone_trim_c[1] = 6.5f;
+    p->zone_trim_c[2] = 0.0f;
+    p->trim_seg = 3;
 
     p->on_off_rule_count = PROFILE_MAX_ON_OFF_RULES;
     for (uint8_t i = 0; i < PROFILE_MAX_ON_OFF_RULES; i++) {
@@ -3865,10 +3940,64 @@ static void test_profile_detail_json_valid_at_max_capacity(void)
     TEST_CHECK(strstr(s_send_capture, "\"exceeds_ceiling\":true") != NULL,
               "the triggered ceiling_note path must have actually run (otherwise this test "
               "isn't exercising the 512-byte escaped ceiling_note worst case at all)");
+    TEST_CHECK(strstr(s_send_capture, "\"zone_trim_c\":[-24.5,6.5,0],\"trim_seg\":3,") != NULL,
+               "WP5b: the detail JSON carries the zone_trim_c array (deg C) and trim_seg");
     size_t len = strlen(s_send_capture);
-    TEST_CHECK(len >= 2 && s_send_capture[len - 1] == '}' && s_send_capture[len - 2] == ']',
-              "the response must end with the closing \"]}\" of on_off_rules/the outer object, "
+    const char *tail = strrchr(s_send_capture, ']');
+    TEST_CHECK(len >= 2 && tail != NULL && strcmp(tail, "],\"heat_zone_mask\":0,\"heat_zone_max_c\":0.0}") == 0,
+              "the response must end with the closing \"]\" of on_off_rules, the heating zones and the outer \"}\", "
               "not be cut off mid-array/mid-object");
+}
+
+/* AGEFW-3: the detail answer names the zones that heat in the program and their highest stated maximum, for every role that can start (GET /api/zones is ADMIN). */
+static const char *heat_tail_of_slot0(uint8_t zone_mask)
+{
+    s_profiles.profiles[0].zone_mask = zone_mask;
+    s_stub_query_str = "id=0";
+    s_send_capture_len = 0;
+    s_send_capture[0] = '\0';
+    s_send_capture_on = true;
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    const esp_err_t err = profile_detail_get_handler(&req);
+    s_send_capture_on = false;
+    s_stub_query_str = NULL;
+    const char *t = strstr(s_send_capture, "\"heat_zone_mask\":");
+    return err == ESP_OK && json_is_well_formed(s_send_capture) && t != NULL ? t : "no such field";
+}
+
+static void test_profile_detail_heat_zones(void)
+{
+    TEST_SECTION("profile_detail_get_handler -- heat_zone_mask / heat_zone_max_c: only zones that heat count (AGEFW-3)");
+    nvs_stub_reset();
+    memset(&s_profiles, 0, sizeof(s_profiles));
+    memset(g_stub_zone_max_temp_c, 0, sizeof(g_stub_zone_max_temp_c));
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    strncpy(s_profiles.profiles[0].name, "test", PROFILE_NAME_MAX_LEN);
+    s_profiles.profiles[0].segment_count = 1;
+    s_profiles.profiles[0].segments[0].target_c = 1000.0f;
+    profiles_slot_bitmap_set(&s_profiles.used_bitmap, 0);
+    g_zone_relay_mask_zone0 = 0x01;
+    g_zone_relay_mask_others[1] = 0x02;
+    g_zone_relay_mask_others[2] = 0x04;
+    g_stub_zone_max_temp_c[0] = 1260.0f;
+    g_stub_zone_max_temp_c[1] = 1300.0f;
+    g_stub_zone_max_temp_c[2] = 1355.0f;
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0x07), "\"heat_zone_mask\":7,\"heat_zone_max_c\":1355.0}") == 0, "three heating zones: all of them, the highest maximum");
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0x03), "\"heat_zone_mask\":3,\"heat_zone_max_c\":1300.0}") == 0, "a program for two zones: only theirs");
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0xFF), "\"heat_zone_mask\":7,\"heat_zone_max_c\":1355.0}") == 0, "zones without a relay do not heat");
+    g_stub_zone_switched_off[2] = true;
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0x07), "\"heat_zone_mask\":3,\"heat_zone_max_c\":1300.0}") == 0, "zone 3 switched off: neither the zone nor its maximum counts");
+    g_stub_zone_switched_off[2] = false;
+    g_stub_zone_type[1] = ZONE_TYPE_ON_OFF;
+    g_stub_zone_type[2] = ZONE_TYPE_ON_OFF;
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0x07), "\"heat_zone_mask\":1,\"heat_zone_max_c\":1260.0}") == 0, "zones used for on/off devices do not heat");
+    g_stub_zone_max_temp_c[0] = 0.0f;
+    TEST_CHECK(strcmp(heat_tail_of_slot0(0x07), "\"heat_zone_mask\":1,\"heat_zone_max_c\":0.0}") == 0, "no stated maximum: 0 = unknown");
+    memset(g_stub_zone_max_temp_c, 0, sizeof(g_stub_zone_max_temp_c));
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    memset(g_zone_relay_mask_others, 0, sizeof(g_zone_relay_mask_others));
+    g_zone_relay_mask_zone0 = 0x00;
 }
 
 static void test_profiles_list_reports_rev_unknown(void)
@@ -4020,6 +4149,418 @@ static void test_v3_blob_migrates_with_no_rules(void)
     assert_profiles_equal(&out.profiles[0], &src, "v3->v4 migration");
     TEST_CHECK(out.profiles[0].on_off_rule_count == 0,
               "migration default: a v3 blob never had a rule, so on_off_rule_count must land at 0");
+}
+
+// ---------------------------------------------------------------------------
+// WP5a (docs/WITNESS_CONE.md sec 9.2 "profile v5") -- PROFILE_VERSION 4 -> 5.
+// A real v4 blob (on/off rules, no trims) migrates with every trim 0 and trim_seg PROFILE_TRIM_SEG_NONE, and its
+// segments/rules survive field for field.
+// ---------------------------------------------------------------------------
+static profile_t_v4 to_v4(const profile_t *src)
+{
+    profile_t_v4 v4;
+    memset(&v4, 0, sizeof(v4));
+    strncpy(v4.name, src->name, sizeof(v4.name) - 1);
+    v4.zone_mask = src->zone_mask;
+    v4.segment_count = src->segment_count;
+    for (uint8_t i = 0; i < src->segment_count && i < PROFILE_MAX_SEGMENTS; i++) {
+        v4.segments[i] = src->segments[i];
+    }
+    v4.on_off_rule_count = src->on_off_rule_count;
+    for (uint8_t i = 0; i < PROFILE_MAX_ON_OFF_RULES; i++) {
+        v4.on_off_rules[i] = src->on_off_rules[i];
+    }
+    return v4;
+}
+
+static void test_v4_blob_migrates_with_zero_trims(void)
+{
+    TEST_SECTION("nvs_load_all_from -- v4->v5: a real v4 blob migrates with zero trims and trim_seg NONE");
+
+    nvs_stub_reset();
+    profile_t src = make_stored_profile();
+    src.on_off_rule_count = 1;
+    src.on_off_rules[0].segment_index = 1;
+    src.on_off_rules[0].zone_index = 2;
+    src.on_off_rules[0].enable = 1;
+    src.on_off_rules[0].temp_threshold_c = 650.0f;
+    src.trim_seg = PROFILE_TRIM_SEG_NONE; /* what a migrated profile must equal */
+
+    profile_persisted_v4_t v4;
+    memset(&v4, 0, sizeof(v4));
+    v4.version = 4;
+    v4.profile = to_v4(&src);
+    v4.crc32 = esp_crc32_le(0, (const uint8_t *)&v4, sizeof(v4)); /* crc32 field is still 0 here */
+    stage_profile_blob(0, &v4, sizeof(v4));
+    stage_bitmap(0x01);
+
+    profiles_state_t out;
+    bool any_found = false;
+    esp_err_t err = nvs_load_all_from(PROFILES_NVS_PARTITION, &out, &any_found);
+
+    TEST_CHECK(err == ESP_OK, "no NVS error");
+    TEST_CHECK(profiles_slot_bitmap_test(&out.used_bitmap, 0), "a v4 blob must migrate to a used slot, not be dropped");
+    assert_profiles_equal(&out.profiles[0], &src, "v4->v5 migration");
+    for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+        TEST_CHECK(out.profiles[0].zone_trim_c[z] == 0.0f, "migration default: every trim is exactly 0");
+    }
+    TEST_CHECK(out.profiles[0].trim_seg == PROFILE_TRIM_SEG_NONE, "migration default: trim_seg is NONE (0xFF)");
+    TEST_CHECK(!profile_has_trims(&out.profiles[0]), "a migrated profile has no trims");
+
+    // A v4 blob with a corrupted CRC is still refused (same gate as every other version).
+    nvs_stub_reset();
+    v4.crc32 ^= 1u;
+    stage_profile_blob(0, &v4, sizeof(v4));
+    stage_bitmap(0x01);
+    memset(&out, 0, sizeof(out));
+    any_found = false;
+    (void)nvs_load_all_from(PROFILES_NVS_PARTITION, &out, &any_found);
+    TEST_CHECK(!profiles_slot_bitmap_test(&out.used_bitmap, 0), "a v4 blob with a bad CRC is not loaded");
+}
+
+// v1/v2/v3 blobs also land on the v5 defaults (their converters memset the profile; trim_seg must still be NONE).
+static void test_old_versions_migrate_with_trim_none(void)
+{
+    TEST_SECTION("profile_decode_blob -- v3 blob lands on trim_seg NONE and zero trims");
+    profile_t src = make_stored_profile();
+    profile_persisted_v3_t v3;
+    memset(&v3, 0, sizeof(v3));
+    v3.version = 3;
+    v3.profile = to_v3(&src);
+    v3.crc32 = esp_crc32_le(0, (const uint8_t *)&v3, sizeof(v3));
+    profile_t out;
+    TEST_CHECK(profile_decode_blob(&v3, sizeof(v3), &out, NULL) == PROFILE_DECODE_OK, "v3 decodes");
+    TEST_CHECK(out.trim_seg == PROFILE_TRIM_SEG_NONE && !profile_has_trims(&out), "v3: trim_seg NONE, zero trims");
+}
+
+// The captured-shape v4 fixture (cfg_blobs/profiles_v4.bin, see its .md): a byte image of the frozen v4 layout migrates.
+static void test_v4_fixture_migrates(void)
+{
+    TEST_SECTION("profile_decode_blob -- cfg_blobs/profiles_v4.bin (byte-exact v4 image) migrates to v5 with zero trims");
+    char *path = test_resolve_from_here(__FILE__, "cfg_blobs/profiles_v4.bin");
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    free(path);
+    TEST_CHECK(f != NULL, "v4 fixture opens");
+    if (!f) return;
+    uint8_t buf[sizeof(profile_persisted_v4_t) + 1];
+    size_t n = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    TEST_CHECK(n == sizeof(profile_persisted_v4_t) && buf[0] == 4, "fixture is exactly one v4 record");
+    profile_t out;
+    TEST_CHECK(profile_decode_blob(buf, n, &out, NULL) == PROFILE_DECODE_OK, "the v4 image decodes (CRC ok)");
+    TEST_CHECK(strcmp(out.name, "ConeSix4") == 0 && out.zone_mask == 0x05 && out.segment_count == 3, "header fields carried");
+    TEST_CHECK(out.segments[1].target_c == 1000.0f && out.segments[1].ramp_c_per_hr == 150.0f &&
+                   out.segments[2].target_c == 1220.0f && out.segments[2].dwell_min == 20,
+               "segments carried field for field");
+    TEST_CHECK(out.on_off_rule_count == 1 && out.on_off_rules[0].segment_index == 1 && out.on_off_rules[0].zone_index == 2 &&
+                   out.on_off_rules[0].temp_threshold_c == 650.0f && out.on_off_rules[0].time_start_s == 5,
+               "the on/off rule is carried");
+    TEST_CHECK(!profile_has_trims(&out) && out.trim_seg == PROFILE_TRIM_SEG_NONE, "zero trims, trim_seg NONE");
+}
+
+// NVS blob and cfg file codecs carry the trims bit for bit (profile_encode_current_blob / profile_decode_blob /
+// profiles_http_save -> cfg file -> nvs_load_all_from).
+static void test_trims_round_trip_codecs(void)
+{
+    TEST_SECTION("profile v5 -- trims round-trip bit for bit through the blob codec, the cfg file and the NVS load");
+
+    nvs_stub_reset();
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    g_stub_zone_max_temp_c[0] = 1300.0f;
+    g_stub_zone_max_temp_c[2] = 1300.0f;
+    profile_t p = make_stored_profile(); /* peak = segment 2, zones 0 and 2 */
+    p.zone_trim_c[0] = 6.5f;
+    p.zone_trim_c[2] = -12.0f;
+    p.trim_seg = 2;
+
+    uint8_t blob[PROFILE_BLOB_MAX_SIZE];
+    size_t n = profile_encode_current_blob(&p, blob, sizeof(blob));
+    TEST_CHECK(n == sizeof(profile_persisted_t) && blob[0] == 5, "current blob is a v5 wrapper");
+    profile_t dec;
+    TEST_CHECK(profile_decode_blob(blob, n, &dec, NULL) == PROFILE_DECODE_OK, "v5 blob decodes");
+    assert_profiles_equal(&dec, &p, "blob codec");
+    blob[offsetof(profile_persisted_t, profile) + offsetof(profile_t, zone_trim_c)] ^= 0x40; /* flip one trim bit */
+    TEST_CHECK(profile_decode_blob(blob, n, &dec, NULL) == PROFILE_DECODE_CORRUPT, "a flipped trim bit fails the CRC");
+
+    uint8_t out_id = 0, warn_count = 0;
+    char err_msg[160] = "";
+    bool ok = profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn_count, err_msg, sizeof(err_msg));
+    TEST_CHECK(ok, err_msg[0] ? err_msg : "save with valid trims must succeed");
+    profile_t file_p;
+    TEST_CHECK(pcfg_file_profile(out_id, &file_p), "the cfg file exists");
+    assert_profiles_equal(&file_p, &p, "cfg file codec");
+    profiles_state_t out;
+    bool any_found = false;
+    TEST_CHECK(nvs_load_all_from(PROFILES_NVS_PARTITION, &out, &any_found) == ESP_OK, "load ok");
+    assert_profiles_equal(&out.profiles[out_id], &p, "NVS/cfg load");
+}
+
+// HARD validation of trims (sec 9.2 "profile v5"); ADVISORY only checks the values.
+static profile_t trim_candidate(void)
+{
+    profile_t p = make_stored_profile(); /* peak 1220 at segment 2, zones 0 and 2 */
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    memset(g_stub_zone_monitor_only, 0, sizeof(g_stub_zone_monitor_only));
+    for (int z = 0; z < 3; z++) {
+        g_stub_zone_max_temp_c[z] = 1300.0f;
+        g_stub_zone_max_ramp_c_per_hr[z] = 1000.0f;
+    }
+    p.trim_seg = 2;
+    return p;
+}
+
+static bool trim_hard(const profile_t *p, char *err, size_t cap)
+{
+    char warn[128];
+    err[0] = '\0';
+    return profiles_validate_candidate(p, PROFILE_VALIDATE_HARD, warn, sizeof(warn), err, cap);
+}
+
+// WP5a review items: M3 (a reduction is exempt from the ceiling margin), L1 (two equal peaks: the LATER one is the
+// peak), L3 (BAD_SEGMENT names the first zone with a trim), L5 (ADVISORY save warns), H1 parser defaults, and M2b (the
+// shared drop rule yields a profile HARD accepts).
+static void test_wp5b_parser_trims(void);
+static void test_validate_trims_review_items(void)
+{
+    TEST_SECTION("trims -- M3 negative trim at the ceiling passes; L1 equal peaks; L3 zone named; L5 warning; drop passes HARD");
+    char err[160], warn[256];
+    profile_t p = trim_candidate(); /* peak 1220 at segment 2 */
+
+    g_stub_zone_max_temp_c[0] = 1225.0f; /* the peak target is already within 10 C of the ceiling (1220 > 1215) */
+    p.zone_trim_c[0] = -3.0f; /* 1217 > 1215: only the raise-only exemption lets this pass */
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "M3: a negative trim on a zone at the ceiling passes (reductions exempt)");
+    p.zone_trim_c[0] = 0.5f;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "M3: a positive trim there is still refused");
+    g_stub_zone_max_temp_c[0] = 1300.0f;
+
+    /* L1: two equal-target peaks -- the later segment is the peak. */
+    p = trim_candidate();
+    p.segment_count = 4;
+    p.segments[3] = p.segments[2]; /* same 1220 target: segments 2 and 3 tie */
+    TEST_CHECK(profile_peak_segment_index(&p) == 3, "L1: the later of two equal peaks is the peak");
+    p.zone_trim_c[0] = 4.0f;
+    p.trim_seg = 3;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "L1: trim_seg on the later tied peak is valid");
+    p.trim_seg = 2;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "L1: trim_seg on the earlier tied peak is refused");
+
+    /* L3: BAD_SEGMENT names the first zone that carries a trim. */
+    p = trim_candidate();
+    p.zone_trim_c[2] = 3.0f;
+    p.trim_seg = 0;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)) && strstr(err, "zone 3 trim") != NULL, "L3: the offending zone is named");
+
+    /* L5: an ADVISORY validation warns that the trims would be dropped at start. */
+    p = trim_candidate();
+    p.zone_trim_c[0] = 6.0f;
+    p.trim_seg = 1; /* not the peak: would be dropped */
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, warn, sizeof(warn), err, sizeof(err)),
+               "L5: ADVISORY accepts");
+    TEST_CHECK(strstr(warn, "will not be applied") != NULL, "L5: ...and warns the trims will not be applied");
+    p.trim_seg = 2;
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, warn, sizeof(warn), err, sizeof(err)) &&
+                   strstr(warn, "will not be applied") == NULL,
+               "L5: no warning when the trims are valid");
+
+    /* M2b: the shared drop rule turns an invalid-trim profile into one HARD accepts. */
+    p = trim_candidate();
+    p.zone_trim_c[0] = 6.0f;
+    p.trim_seg = 1;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "setup: HARD refuses the stale trims");
+    profile_trim_verdict_t why = PROFILE_TRIM_OK;
+    uint8_t zone = 0;
+    uint8_t mask = profile_trims_drop_invalid_now(&p, &why, &zone);
+    TEST_CHECK(mask == 0x01 && why == PROFILE_TRIM_BAD_SEGMENT && zone == 0, "the drop reports the zone mask and reason");
+    TEST_CHECK(!profile_has_trims(&p) && p.trim_seg == PROFILE_TRIM_SEG_NONE, "all trims zeroed, trim_seg NONE");
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "M2b: after the drop the profile passes HARD (live edits are not locked out)");
+    TEST_CHECK(profile_trims_drop_invalid_now(&p, &why, &zone) == 0, "a valid / trim-free profile is untouched");
+
+    /* H1: the parser sets the whole v5 tail, even over poison. */
+    profile_t poisoned;
+    memset(&poisoned, 0xA5, sizeof(poisoned));
+    char perr[96];
+    TEST_CHECK(profiles_parse_profile_fields("name=P&zone_mask=1&seg_count=1", &poisoned, NULL, NULL, perr, sizeof(perr)) ||
+                   !profile_has_trims(&poisoned),
+               "parser leaves no poisoned trims even when it refuses later");
+    TEST_CHECK(!profile_has_trims(&poisoned) && poisoned.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "H1: parser output carries zero trims and trim_seg NONE");
+
+    test_wp5b_parser_trims();
+
+    /* LOW-2: profiles_http_save() counts the dropped-trims warning too. */
+    {
+        nvs_stub_reset();
+        memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+        g_stub_zone_max_temp_c[0] = 1300.0f;
+        g_stub_zone_max_temp_c[2] = 1300.0f;
+        profile_t sp = make_stored_profile(); /* peak = segment 2, zones 0 and 2 */
+        sp.zone_trim_c[0] = 6.5f;
+        uint8_t sid = 0, w_bad = 0, w_ok = 0;
+        char serr[160] = "";
+        sp.trim_seg = 2;
+        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_ok, serr, sizeof(serr)), serr[0] ? serr : "L5 save: valid trims save");
+        /* WP5c F1: an off-peak trim_seg is now refused by the save itself; the zone-dependent drop that stays a
+         * warning is a trim that puts the peak within 10 C of the zone ceiling (1220 + 6.5 > 1225 - 10). */
+        sp.trim_seg = 1;
+        TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_bad, serr, sizeof(serr)), "L5 save: off-peak trim_seg refused");
+        sp.trim_seg = 2;
+        g_stub_zone_max_temp_c[0] = 1225.0f;
+        snprintf(sp.name, sizeof(sp.name), "OverCeil");
+        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_bad, serr, sizeof(serr)), serr[0] ? serr : "L5 save: over-ceiling trim saves");
+        TEST_CHECK(w_bad == (uint8_t)(w_ok + 1u), "L5 save: warn_count is one higher when trims would be dropped");
+    }
+}
+
+/* WP5b (docs/WITNESS_CONE.md sec 4.8, Q1 (a)): the parser never reads trims from the form; it carries them from
+ * the stored copy, clears them on clear_trims=1 or when the edit moved the peak, and sets EVERY field even over poison. */
+static void test_wp5b_parser_trims(void)
+{
+    TEST_SECTION("profiles_parse_profile_fields -- WP5b: carry, clear_trims, peak move, poisoned candidate");
+    static const char *two = "name=P&zone_mask=1&seg_count=2&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
+                             "&seg1_target=1200&seg1_ramp=60&seg1_dwell=10";
+    char err[96] = "";
+    bool cleared = true;
+    profile_t stored;
+    memset(&stored, 0, sizeof(stored));
+    stored.zone_trim_c[0] = 6.0f;
+    stored.zone_trim_c[1] = -2.5f;
+    stored.trim_seg = 1; /* the peak of `two` */
+    stored.segment_count = 2;
+    stored.segments[0].target_c = 100.0f;
+    stored.segments[1].target_c = 1200.0f;
+    profile_t p;
+    memset(&p, 0xA5, sizeof(p)); /* poison: nothing may be read uninitialised */
+    TEST_CHECK(profiles_parse_profile_fields(two, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(!cleared && p.zone_trim_c[0] == 6.0f && p.zone_trim_c[1] == -2.5f && p.zone_trim_c[2] == 0.0f &&
+                   p.trim_seg == 1,
+               "a body without trim fields keeps the stored trims");
+    TEST_CHECK(p.on_off_rule_count == 0 && p.segment_count == 2 && p.segments[2].target_c == 0.0f &&
+                   p.on_off_rules[0].temp_source == 0 && p.on_off_rules[PROFILE_MAX_ON_OFF_RULES - 1].invert == 0,
+               "every field is written explicitly: unused segments and rules are zero, not poison");
+    /* The live edit (profiles_live_http.c) keeps the working copy's on/off rules unless the body carries rule fields; these are the two cases with the REAL parser (WEB-FIELDS review 2): a posted list wins, an empty one clears */
+    {
+        char rbody[320];
+        char probe[8];
+        snprintf(rbody, sizeof(rbody), "%s&rule0_zone=10&rule0_segment=1", two);
+        memset(&p, 0xA5, sizeof(p));
+        TEST_CHECK(profiles_parse_profile_fields(rbody, &p, &stored, &cleared, err, sizeof(err)) && p.on_off_rule_count == 1 && p.on_off_rules[0].zone_index == 10 && p.on_off_rules[0].segment_index == 1 &&
+                       http_form_find_field(rbody, "rule0_zone", probe, sizeof(probe)) != -1,
+                   "a body with a rule list: the real parser reads it, and the live handler sees it as posted");
+        snprintf(rbody, sizeof(rbody), "%s&rule0_zone=", two);
+        memset(&p, 0xA5, sizeof(p));
+        TEST_CHECK(profiles_parse_profile_fields(rbody, &p, &stored, &cleared, err, sizeof(err)) && p.on_off_rule_count == 0 && http_form_find_field(rbody, "rule0_zone", probe, sizeof(probe)) != -1,
+                   "an empty rule list: the real parser yields no rules, and the live handler sees it as posted (so it clears)");
+        memset(&p, 0xA5, sizeof(p));
+        TEST_CHECK(profiles_parse_profile_fields(two, &p, &stored, &cleared, err, sizeof(err)) && p.on_off_rule_count == 0 && http_form_find_field(two, "rule0_zone", probe, sizeof(probe)) == -1,
+                   "no rule field: no rules from the real parser and not posted, so the live handler keeps the working copy's");
+    }
+    char body[320];
+    snprintf(body, sizeof(body), "%s&clear_trims=1", two);
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(body, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(!cleared && !profile_has_trims(&p) && p.trim_seg == PROFILE_TRIM_SEG_NONE, "clear_trims=1 zeroes them");
+    snprintf(body, sizeof(body), "%s&zone0_trim=9&trim_seg=0", two); /* trims are never read from the form */
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(body, &p, NULL, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(!profile_has_trims(&p) && p.trim_seg == PROFILE_TRIM_SEG_NONE, "no carry source: no trims, none invented");
+    /* Amendment 2026-12-15: a retarget of the peak in place past 0.5 C clears; within 0.5 C (F-page rounding) keeps. */
+    static const char *retarget_far = "name=P&zone_mask=1&seg_count=2&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
+                                      "&seg1_target=1201&seg1_ramp=60&seg1_dwell=10";
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(retarget_far, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(cleared && !profile_has_trims(&p), "retargeting the peak by 1 C clears the trims");
+    static const char *retarget_near = "name=P&zone_mask=1&seg_count=2&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
+                                       "&seg1_target=1200.4&seg1_ramp=60&seg1_dwell=10";
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(retarget_near, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(!cleared && p.zone_trim_c[0] == 6.0f && p.trim_seg == 1, "a 0.4 C retarget keeps the trims");
+    /* Index-only move: the hottest segment is now first with the SAME target as the stored peak (1200 C). */
+    static const char *swapped = "name=P&zone_mask=1&seg_count=2&seg0_target=1200&seg0_ramp=50&seg0_dwell=5"
+                                 "&seg1_target=100&seg1_ramp=60&seg1_dwell=10";
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(swapped, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(cleared && !profile_has_trims(&p), "the peak moving to another index with the same target clears the trims");
+    /* A deletion that puts a different segment on the old peak index with a different target. */
+    profile_t stored3 = stored;
+    stored3.segment_count = 3;
+    stored3.segments[1].target_c = 1200.0f;
+    stored3.segments[2].target_c = 1000.0f;
+    static const char *deleted = "name=P&zone_mask=1&seg_count=2&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
+                                 "&seg1_target=1000&seg1_ramp=60&seg1_dwell=10";
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(deleted, &p, &stored3, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(cleared && !profile_has_trims(&p), "deleting the peak segment (a different segment on the old index) clears");
+    /* Q1 (a): the edit moved the peak (segment 0 is now the hottest) -> trims cleared, caller told. */
+    static const char *moved = "name=P&zone_mask=1&seg_count=2&seg0_target=1300&seg0_ramp=50&seg0_dwell=5"
+                               "&seg1_target=1200&seg1_ramp=60&seg1_dwell=10";
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(moved, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(cleared && !profile_has_trims(&p) && p.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "an edit that moves the peak clears the trims and says so");
+}
+
+static void test_validate_trims(void)
+{
+    TEST_SECTION("profiles_validate_candidate -- trims: HARD rules, zero trims pass, ADVISORY checks values only");
+    char err[160], warn[128];
+    profile_t p = trim_candidate();
+
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "no trims, trim_seg 0xFF/2: valid");
+    p.trim_seg = 0;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "zero trims with a zero-initialised trim_seg are valid (no trims)");
+    p.trim_seg = 2;
+
+    p.zone_trim_c[0] = 6.5f;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "a +6.5 C trim on the peak segment, zone 0, is valid");
+    p.zone_trim_c[2] = -25.0f;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "-25 C (the bound) is valid");
+
+    p.zone_trim_c[2] = -25.5f;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)) && strstr(err, "zone 3 trim") != NULL, "|trim| over 25 C is refused, naming the zone");
+    p.zone_trim_c[2] = 0.0f;
+    p.zone_trim_c[0] = 6.25f;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "a trim off the 0.5 C grid is refused");
+    p.zone_trim_c[0] = NAN;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "a NaN trim is refused");
+    TEST_CHECK(!profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, warn, sizeof(warn), err, sizeof(err)),
+               "ADVISORY refuses a NaN trim too (data sanity)");
+
+    p.zone_trim_c[0] = 5.0f;
+    p.trim_seg = 1; /* not the peak */
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)) && strstr(err, "peak segment") != NULL, "trim_seg on a non-peak segment is refused");
+    p.trim_seg = PROFILE_TRIM_SEG_NONE;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "trims with trim_seg NONE are refused");
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, warn, sizeof(warn), err, sizeof(err)),
+               "ADVISORY accepts a non-peak trim_seg (a later zone/peak change must never lock a save, Q1)");
+    p.trim_seg = 2;
+
+    // zone 1 is not in zone_mask 0x05
+    p.zone_trim_c[0] = 0.0f;
+    p.zone_trim_c[1] = 4.0f;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "a trim on a zone outside zone_mask is refused");
+    p.zone_trim_c[1] = 0.0f;
+
+    // monitor-only and on/off zones never take a trim
+    p.zone_trim_c[2] = 4.0f;
+    g_stub_zone_monitor_only[2] = true;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "a trim on a monitor-only zone is refused");
+    g_stub_zone_monitor_only[2] = false;
+    g_stub_zone_type[2] = ZONE_TYPE_ON_OFF;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "a trim on an on/off zone is refused");
+    g_stub_zone_type[2] = ZONE_TYPE_HEATER;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "...and valid again on a heater zone");
+
+    // ceiling less 10 C: peak 1220 + trim <= max - 10
+    p.zone_trim_c[2] = 10.0f;
+    g_stub_zone_max_temp_c[2] = 1240.0f;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "target + trim exactly at ceiling - 10 is valid");
+    p.zone_trim_c[2] = 10.5f;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)) && strstr(err, "ceiling") != NULL, "target + trim above ceiling - 10 is refused");
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, warn, sizeof(warn), err, sizeof(err)),
+               "ADVISORY (save) does not enforce the ceiling rule: profiles are portable");
+    p.zone_trim_c[2] = 0.0f;
+    g_stub_zone_max_temp_c[2] = 1225.0f; /* peak already within 10 C of the ceiling: zero trims must still pass */
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "zero trims never trip the ceiling margin");
 }
 
 // ---------------------------------------------------------------------------
@@ -4176,6 +4717,29 @@ static void test_validate_on_off_rules_aux_targets(void)
     TEST_CHECK(!aux_rule_ok(1, 0, 0, err, sizeof(err)), "zone 1 (HEATER) still refused");
     g_stub_zone_type[1] = ZONE_TYPE_ON_OFF;
     TEST_CHECK(aux_rule_ok(1, 0, 0, err, sizeof(err)), "zone 1 typed ON_OFF still accepted");
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    memset(g_stub_aux, 0, sizeof(g_stub_aux));
+}
+
+static void test_validate_on_off_rules_tc_less_zone(void)
+{
+    TEST_SECTION("validate_on_off_rules -- a temperature rule needs a zone with a thermocouple");
+    char err[200] = "";
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    memset(g_stub_aux, 0, sizeof(g_stub_aux));
+    g_stub_zone_type[1] = ZONE_TYPE_ON_OFF;
+    g_stub_thermo_mask[1] = 0;
+    TEST_CHECK(!aux_rule_ok(1, 0, ON_OFF_TEMP_CMP_ABOVE, err, sizeof(err)) && strstr(err, "zone 2 has no thermocouple"),
+               "temperature rule on a TC-less on/off zone refused, naming the zone");
+    TEST_CHECK(aux_rule_ok(1, 0, ON_OFF_TEMP_CMP_NONE, err, sizeof(err)),
+               "time-only rule on a TC-less on/off zone still accepted");
+    g_stub_aux[3].enabled = true;
+    g_stub_aux[3].tc_zone = 1;
+    TEST_CHECK(!aux_rule_ok(11, 1, ON_OFF_TEMP_CMP_ABOVE, err, sizeof(err)) && strstr(err, "follows zone 2"),
+               "aux temperature rule whose tc_zone is TC-less refused, naming the zone");
+    TEST_CHECK(aux_rule_ok(11, 1, ON_OFF_TEMP_CMP_NONE, err, sizeof(err)), "aux time-only rule still accepted");
+    g_stub_thermo_mask[1] = 1;
+    TEST_CHECK(aux_rule_ok(11, 1, ON_OFF_TEMP_CMP_ABOVE, err, sizeof(err)), "accepted once the zone has a thermocouple");
     memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
     memset(g_stub_aux, 0, sizeof(g_stub_aux));
 }
@@ -4851,7 +5415,7 @@ static void test_profiles_http_save_accepts_2015c_gas_kiln_profile_on_80c_zone(v
      * would be a stale-literal regression on any prior hardcoded version)
      * fails the same way. */
     char expected_bound[32];
-    snprintf(expected_bound, sizeof(expected_bound), "(%.0f-%.0f)", (double)PROFILE_TARGET_C_MIN,
+    snprintf(expected_bound, sizeof(expected_bound), "%.0f C and %.0f C", (double)PROFILE_TARGET_C_MIN,
              (double)PROFILE_TARGET_C_MAX);
     TEST_CHECK(strstr(err_msg2, expected_bound) != NULL,
               "the refusal message must state the bound matching PROFILE_TARGET_C_MIN/MAX exactly, not a "
@@ -5138,6 +5702,52 @@ static void test_profile_edit_post_slot_gen(void)
                "generation even and advanced after the edit (gen_end)");
 }
 
+// WP5b handler level: an overwrite POST with no trim fields keeps the stored slot's trims; clear_trims=1 (exactly)
+// clears; an edit that moves the peak clears them and the answer says so.
+static void test_wp5b_profile_post_carries_trims(void)
+{
+    TEST_SECTION("POST /api/profile -- WP5b: stored trims carried, clear_trims exact, peak move clears + trims_cleared");
+    pcfg_reset_all();
+    size_t reaped = 0;
+    cfg_fs_init(PCFG_SCRATCH_BASE, &reaped);
+    g_fake_exec_state = PROFILE_EXEC_IDLE;
+    g_fake_exec_profile_id = 0xFF;
+    const char *one = "id=4&name=Trim&zone_mask=1&seg_count=1&seg0_target=100&seg0_ramp=50&seg0_dwell=5";
+    const uint32_t post_epoch_before = live_profile_change_epoch();
+    TEST_CHECK(run_profile_post(one) == ESP_OK && strstr(s_resp_capture, "\"ok\":true") != NULL, "setup: slot 4 created");
+    TEST_CHECK(live_profile_change_epoch() != post_epoch_before, "POST /api/profile moves the profile change epoch (cached cone offer must not outlive it)");
+    s_profiles.profiles[4].zone_trim_c[0] = 6.0f;
+    s_profiles.profiles[4].zone_trim_c[1] = -2.5f;
+    s_profiles.profiles[4].trim_seg = 0; /* the peak of the one-segment profile */
+
+    TEST_CHECK(run_profile_post(one) == ESP_OK && strstr(s_resp_capture, "\"ok\":true") != NULL, "POST without trim fields ok");
+    TEST_CHECK(s_profiles.profiles[4].zone_trim_c[0] == 6.0f && s_profiles.profiles[4].zone_trim_c[1] == -2.5f &&
+                   s_profiles.profiles[4].trim_seg == 0 && strstr(s_resp_capture, "trims_cleared") == NULL,
+               "the stored slot keeps its trims, no trims_cleared");
+
+    char body[400];
+    snprintf(body, sizeof(body), "%s&clear_trims=10", one);
+    run_profile_post(body);
+    TEST_CHECK(s_profiles.profiles[4].zone_trim_c[0] == 6.0f, "clear_trims=10 does not clear");
+    snprintf(body, sizeof(body), "%s&clear_trims=1x", one);
+    run_profile_post(body);
+    TEST_CHECK(s_profiles.profiles[4].zone_trim_c[0] == 6.0f, "clear_trims=1x does not clear");
+    snprintf(body, sizeof(body), "%s&clear_trims=1", one);
+    run_profile_post(body);
+    TEST_CHECK(!profile_has_trims(&s_profiles.profiles[4]) && s_profiles.profiles[4].trim_seg == PROFILE_TRIM_SEG_NONE,
+               "clear_trims=1 clears");
+
+    s_profiles.profiles[4].zone_trim_c[0] = 6.0f;
+    s_profiles.profiles[4].trim_seg = 0;
+    TEST_CHECK(run_profile_post("id=4&name=Trim&zone_mask=1&seg_count=2&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
+                                "&seg1_target=900&seg1_ramp=50&seg1_dwell=5") == ESP_OK &&
+                   strstr(s_resp_capture, "\"ok\":true") != NULL,
+               "a POST that adds a hotter segment is accepted");
+    TEST_CHECK(strstr(s_resp_capture, "\"trims_cleared\":true") != NULL, "the answer says the trims were cleared");
+    TEST_CHECK(!profile_has_trims(&s_profiles.profiles[4]) && s_profiles.profiles[4].trim_seg == PROFILE_TRIM_SEG_NONE,
+               "a peak move leaves the slot with no trims");
+}
+
 static void test_profile_post_expected_rev(void)
 {
     TEST_SECTION("POST /api/profile -- expected_rev/expected_name: stale or reused slot -> 409 and nothing "
@@ -5343,8 +5953,86 @@ static void test_profile_post_strict_floats_hr03(void)
     memset(&s_profiles, 0, sizeof(s_profiles));
     run_profile_post("id=-1&name=StrictRule&zone_mask=1&seg_count=1&seg0_target=100&seg0_ramp=50&seg0_dwell=5&"
                      "rule0_zone=0&rule0_segment=0&rule0_enable=1&rule0_temp_cmp=1&rule0_temp_source=1&rule0_temp_c=12abc");
-    TEST_CHECK(strstr(s_resp_capture, "temp_c not a finite number") != NULL,
+    TEST_CHECK(strstr(s_resp_capture, "rule 1: temperature threshold is not a valid number") != NULL && strstr(s_resp_capture, "temp_c") == NULL,
                "a malformed rule temp_c is refused by the strict parse (not by a later check)");
+}
+
+void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
+/* WEBUNIT-2: the range refusals name the field as the page does and read in the user's unit (F and C), JSON as sent. */
+static void test_profile_range_refusals_follow_the_unit(void)
+{
+    TEST_SECTION("profile_post_handler() / profiles_validate_candidate() -- WEBUNIT-2 range refusals, words and the user's unit");
+    static const char *k_head = "id=-1&name=Rng&zone_mask=1&seg_count=1";
+    const float sv_max = g_stub_zone_max_temp_c[0], sv_ramp = g_stub_zone_max_ramp_c_per_hr[0];
+    g_stub_zone_max_temp_c[0] = 5000.0f; /* the zone ceilings must not answer before the range does */
+    g_stub_zone_max_ramp_c_per_hr[0] = 5000.0f;
+    char body[300];
+    for (int f = 1; f >= 0; f--) {
+        unit_pref_fake_set(f ? UNIT_PREF_FAHRENHEIT : UNIT_PREF_CELSIUS);
+        memset(&s_profiles, 0, sizeof(s_profiles));
+        snprintf(body, sizeof(body), "%s&seg0_target=2100&seg0_ramp=50&seg0_dwell=5", k_head);
+        run_profile_post(body);
+        TEST_CHECK(strstr(s_resp_capture, f ? "segment 1: target temperature is missing or not between 32 F and 3659 F"
+                                            : "segment 1: target temperature is missing or not between 0 C and 2015 C") != NULL &&
+                       strchr(s_resp_capture, '\x01') == NULL && strstr(s_resp_capture, "target_c") == NULL && !profiles_slot_used(0),
+                   f ? "F: form target refusal reads 32F..3659F, no field name, no marker" : "C: form target refusal reads 0C..2015C");
+        memset(&s_profiles, 0, sizeof(s_profiles));
+        snprintf(body, sizeof(body), "%s&seg0_target=100&seg0_ramp=1500&seg0_dwell=5", k_head);
+        run_profile_post(body);
+        TEST_CHECK(strstr(s_resp_capture, f ? "segment 1: ramp rate is missing or not between 0 F/hr and 1800 F/hr"
+                                            : "segment 1: ramp rate is missing or not between 0 C/hr and 1000 C/hr") != NULL &&
+                       strchr(s_resp_capture, '\x02') == NULL && strstr(s_resp_capture, "ramp_c_per_hr") == NULL,
+                   f ? "F: form ramp refusal reads 0F/hr..1800F/hr" : "C: form ramp refusal reads 0C/hr..1000C/hr");
+        memset(&s_profiles, 0, sizeof(s_profiles));
+        snprintf(body, sizeof(body), "%s&seg0_target=100&seg0_ramp=50&seg0_dwell=2000", k_head);
+        run_profile_post(body);
+        TEST_CHECK(strstr(s_resp_capture, "segment 1: hold time is missing or not between 0 and 1440 min") != NULL && strstr(s_resp_capture, "dwell_min") == NULL,
+                   "form hold-time refusal names the field as the page does");
+        /* the validator (import, live and API paths) through the same web escaper */
+        profile_t p;
+        memset(&p, 0, sizeof(p));
+        strcpy(p.name, "Rng");
+        p.zone_mask = 0x01;
+        p.segment_count = 1;
+        p.segments[0].target_c = 2100.0f;
+        p.segments[0].ramp_c_per_hr = 50.0f;
+        char err[224] = "", esc[448];
+        uint8_t sv_id = 0, sv_warn = 0;
+        TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &sv_id, &sv_warn, err, sizeof(err)), "save refuses the target");
+        kiln_json_escape_ctl(err, esc, sizeof(esc));
+        TEST_CHECK(strcmp(esc, f ? "segment 1: target temperature must be between 32 F and 3659 F"
+                                 : "segment 1: target temperature must be between 0 C and 2015 C") == 0,
+                   f ? "F: save target text as the web sends it" : "C: save target text as the web sends it");
+        p.segments[0].target_c = 100.0f;
+        p.segments[0].ramp_c_per_hr = 1500.0f;
+        TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &sv_id, &sv_warn, err, sizeof(err)), "save refuses the ramp");
+        kiln_json_escape_ctl(err, esc, sizeof(esc));
+        TEST_CHECK(strcmp(esc, f ? "segment 1: ramp rate must be between 0 F/hr and 1800 F/hr"
+                                 : "segment 1: ramp rate must be between 0 C/hr and 1000 C/hr") == 0,
+                   f ? "F: save ramp text as the web sends it" : "C: save ramp text as the web sends it");
+    }
+    /* WEBUNIT-2 review: the on/off rule's threshold range has the same limits and must read the same way. */
+    for (int f = 1; f >= 0; f--) {
+        unit_pref_fake_set(f ? UNIT_PREF_FAHRENHEIT : UNIT_PREF_CELSIUS);
+        memset(&s_profiles, 0, sizeof(s_profiles));
+        g_stub_zone_type[1] = ZONE_TYPE_ON_OFF;
+        profile_t r = make_stored_profile();
+        rt_rule(&r, 0, 1, 0, 1, ON_OFF_TEMP_CMP_ABOVE);
+        r.on_off_rules[0].temp_threshold_c = 2100.0f;
+        char err[224] = "";
+        uint8_t rid = 0, rwarn = 0;
+        TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &r, &rid, &rwarn, err, sizeof(err)), "save refuses the rule threshold");
+        TEST_CHECK(strcmp(err, f ? "rule 1: temperature threshold must be between 32 F and 3659 F"
+                                 : "rule 1: temperature threshold must be between 0 C and 2015 C") == 0,
+                   f ? "F: rule threshold range reads 32 F and 3659 F" : "C: rule threshold range reads 0 C and 2015 C");
+        r.on_off_rules[0].temp_threshold_c = PROFILE_TARGET_C_MAX;
+        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &r, &rid, &rwarn, err, sizeof(err)), "the shown limit itself is accepted");
+        g_stub_zone_type[1] = ZONE_TYPE_HEATER;
+    }
+    memset(&s_profiles, 0, sizeof(s_profiles));
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    g_stub_zone_max_temp_c[0] = sv_max;
+    g_stub_zone_max_ramp_c_per_hr[0] = sv_ramp;
 }
 
 static void test_profile_favorite_empty_slot_refused(void)
@@ -5531,7 +6219,7 @@ static void test_aux_rule_checks_hold_on_every_entry_point(void)
         p.on_off_rules[1] = p.on_off_rules[0];
         err[0] = '\0';
         TEST_CHECK(!profiles_validate_candidate(&p, m, warn, sizeof(warn), err, sizeof(err)) &&
-                       strstr(err, "duplicates rule 0"),
+                       strstr(err, "duplicates rule 1"),
                   "a second rule on the same (segment, target) is refused");
         memset(g_stub_aux, 0, sizeof(g_stub_aux));
     }
@@ -5573,7 +6261,7 @@ static void test_aux_rule_checks_hold_on_every_entry_point(void)
         "id=-1&name=AuxPostC&zone_mask=1&seg_count=1&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
         "&rule0_zone=11&rule0_segment=0&rule0_enable=1&rule1_zone=11&rule1_segment=0&rule1_enable=1",
     };
-    const char *want[3] = { "not an enabled aux output", "out of range", "duplicates rule 0" };
+    const char *want[3] = { "not an enabled aux output", "out of range", "duplicates rule 1" };
     for (int i = 0; i < 3; i++) {
         memset(&s_profiles, 0, sizeof(s_profiles));
         g_stub_aux[3].enabled = (i == 2); /* the duplicate case must fail on duplication, not on a disabled aux */
@@ -5607,6 +6295,58 @@ static void test_profile_post_handler_allows_builtin_name(void)
     TEST_CHECK(err == ESP_OK, "the handler must return ESP_OK");
     TEST_CHECK(strstr(s_resp_capture, "\"ok\":true") != NULL,
               "a save naming itself after a builtin's code must succeed, not be refused as a 400 collision");
+}
+
+/* F4 (test audit 2026-12-27): a profile with 12 segments and 8 on/off rules -- both maxima of the page -- could not be saved:
+ * PROFILE_BODY_MAX was 2048 and the real page posts 2.2-2.4 kB, so the handler answered a plain-text 400 that the page showed as
+ * "could not reach the board". Posts the worst case (long decimals as the page's own converted fields produce, every rule field, a name of 15 characters all percent-encoded) through the real handler and store, and
+ * pins the too-large refusal as JSON with a plain reason. */
+static void test_profile_post_handler_saves_both_page_maxima(void)
+{
+    TEST_SECTION("profile_post_handler() -- 12 segments + 8 rules (both page maxima), worst-case encoding, saves; "
+                 "a body over the cap is a JSON refusal with plain words");
+    memset(&s_profiles, 0, sizeof(s_profiles));
+    pcfg_reset_all();
+    g_stub_aux[3].enabled = true;
+    static char body[8192]; /* fixed, not the cap macro: a smaller cap must fail the assertions, not overrun */
+    size_t o = 0;
+    o += (size_t)snprintf(body + o, sizeof(body) - o, "id=-1&name=");
+    for (int i = 0; i < PROFILE_NAME_MAX_LEN; i++) {
+        o += (size_t)snprintf(body + o, sizeof(body) - o, "%%%02X", 'A' + i); /* all 15 characters percent-encoded */
+    }
+    o += (size_t)snprintf(body + o, sizeof(body) - o, "&zone_mask=1&seg_count=%d", PROFILE_MAX_SEGMENTS);
+    for (int i = 0; i < PROFILE_MAX_SEGMENTS; i++) {
+        o += (size_t)snprintf(body + o, sizeof(body) - o,
+                              "&seg%d_kind=0&seg%d_target=1093.3333333333333&seg%d_ramp=100.00000000000001&seg%d_dwell=1440", i, i, i, i);
+    }
+    for (int i = 0; i < PROFILE_MAX_ON_OFF_RULES; i++) {
+        o += (size_t)snprintf(body + o, sizeof(body) - o,
+                              "&rule%d_zone=11&rule%d_segment=%d&rule%d_enable=1&rule%d_phase=3&rule%d_direction=7"
+                              "&rule%d_temp_source=0&rule%d_temp_cmp=0&rule%d_temp_c=0"
+                              "&rule%d_time_start_s=60000&rule%d_time_stop_s=65535&rule%d_invert=1",
+                              i, i, i, i, i, i, i, i, i, i, i, i);
+    }
+    TEST_CHECK(o > 2353 && o < PROFILE_BODY_MAX, "the worst-case body is larger than the old 2048 cap and fits the cap");
+    TEST_CHECK(run_profile_post(body) == ESP_OK, "the handler replies");
+    TEST_CHECK(strstr(s_resp_capture, "\"ok\":true") != NULL, "the maximal profile is saved (ok true)");
+    TEST_CHECK(profiles_slot_used(0), "slot 0 holds the saved profile");
+    TEST_CHECK(s_profiles.profiles[0].segment_count == PROFILE_MAX_SEGMENTS &&
+                   s_profiles.profiles[0].on_off_rule_count == PROFILE_MAX_ON_OFF_RULES,
+              "all 12 segments and all 8 rules are stored");
+
+    /* A body over the cap: refused up front, as JSON naming the cause, nothing stored. */
+    memset(&s_profiles, 0, sizeof(s_profiles));
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.content_len = PROFILE_BODY_MAX + 1;
+    s_last_err_code = 0;
+    s_last_sendstr[0] = '\0';
+    s_last_status_str[0] = '\0';
+    (void)profile_post_handler(&req);
+    TEST_CHECK(strstr(s_last_status_str, "413") != NULL && strstr(s_last_sendstr, "\"error\":\"profile_too_large\"") != NULL &&
+                   strstr(s_last_sendstr, "too large") != NULL && !profiles_slot_used(0),
+              "an over-cap body is a 413 JSON refusal in plain words, nothing stored");
+    memset(g_stub_aux, 0, sizeof(g_stub_aux));
 }
 
 static void test_profiles_list_marks_exceeds_ceiling(void)
@@ -5680,6 +6420,7 @@ static void test_validate_candidate_hard_mode_refuses_target_above_zone_ceiling(
     TEST_CHECK(strstr(warn, "80") != NULL, "ADVISORY mode must still surface the condition as a warning");
 }
 
+void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
 static void test_validate_candidate_hard_mode_refuses_ramp_above_zone_ceiling(void)
 {
     TEST_SECTION("profiles_validate_candidate HARD -- a ramp rate above the zone's max_ramp_c_per_hr "
@@ -5699,6 +6440,66 @@ static void test_validate_candidate_hard_mode_refuses_ramp_above_zone_ceiling(vo
     char err[224] = "";
     bool ok = profiles_validate_candidate(&p, PROFILE_VALIDATE_HARD, NULL, 0, err, sizeof(err));
     TEST_CHECK(!ok, "150 C/hr against a 100 C/hr ceiling must be refused in HARD mode");
+    TEST_CHECK(strstr(err, "ramp rate 150.0 C/hr exceeds zone 0's 100.0 C/hr ceiling") != NULL,
+               "refusal text pins the Celsius message when the unit preference is C");
+
+    /* Selected unit F: the rate and ceiling are scaled by 9/5 (no +32 -- they are rates) and the
+     * label becomes F/hr. 150 C/hr = 270 F/hr, 100 C/hr = 180 F/hr. */
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    err[0] = '\0';
+    ok = profiles_validate_candidate(&p, PROFILE_VALIDATE_HARD, NULL, 0, err, sizeof(err));
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    TEST_CHECK(!ok, "still refused with the unit set to F");
+    TEST_CHECK(strstr(err, "ramp rate 270.0 F/hr exceeds zone 0's 180.0 F/hr ceiling") != NULL,
+               "refusal text prints rates in F/hr without the +32 offset");
+
+    /* Target above the zone ceiling is an ABSOLUTE temperature: 250 C -> 482 F, 200 C -> 392 F. */
+    p.segments[0].target_c = 250.0f;
+    p.segments[0].ramp_c_per_hr = 50.0f;
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    err[0] = '\0';
+    ok = profiles_validate_candidate(&p, PROFILE_VALIDATE_HARD, NULL, 0, err, sizeof(err));
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    TEST_CHECK(!ok && strstr(err, "target 482.0 F exceeds zone 0's 392.0 F ceiling") != NULL,
+               "absolute temperatures in the refusal text get the +32 offset in F");
+}
+
+/* coolgate: the ramp ceiling limits heating only, in the validator (edit/live paths, both modes) and in the save. */
+static void test_coolgate_validate_and_save_exempt_falling_segments(void)
+{
+    TEST_SECTION("coolgate -- a falling segment above the ramp ceiling is accepted by validate (HARD, ADVISORY) and save");
+    pcfg_reset_all();
+    size_t reaped = 0;
+    cfg_fs_init(PCFG_SCRATCH_BASE, &reaped);
+    g_fake_exec_state = PROFILE_EXEC_IDLE;
+    g_fake_exec_profile_id = 0xFF;
+    g_stub_zone_max_temp_c[0] = 400.0f;
+    g_stub_zone_max_ramp_c_per_hr[0] = 100.0f;
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    strcpy(p.name, "Cool Fast");
+    p.zone_mask = 0x01;
+    p.segment_count = 2;
+    p.segments[0].target_c = 300.0f;
+    p.segments[0].ramp_c_per_hr = 50.0f;
+    p.segments[1].target_c = 50.0f;
+    p.segments[1].ramp_c_per_hr = 999.0f; /* a cool: "as fast as it goes" (the save caps a rate at 1000) */
+    char err[224] = "";
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_HARD, NULL, 0, err, sizeof(err)), "HARD: falling 999 C/hr over a 100 C/hr ceiling is accepted");
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, NULL, 0, err, sizeof(err)), "ADVISORY: same");
+    uint8_t out_id = 0xFF, warn = 0;
+    bool cg_saved = profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err));
+    TEST_CHECK(cg_saved, "save: same");
+    p.segment_count = 3;
+    p.segments[2].target_c = 350.0f;
+    p.segments[2].ramp_c_per_hr = 150.0f; /* rising again, over the ceiling */
+    TEST_CHECK(!profiles_validate_candidate(&p, PROFILE_VALIDATE_HARD, NULL, 0, err, sizeof(err)) && strstr(err, "segment 3: ramp rate 150.0") != NULL,
+               "HARD: the rising segment 3 is still refused, named");
+    TEST_CHECK(!profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, NULL, 0, err, sizeof(err)) && strstr(err, "segment 3: ramp rate 150.0") != NULL,
+               "ADVISORY: same");
+    TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)) && strstr(err, "segment 3: ramp rate 150.0") != NULL,
+               "save: same");
+    g_stub_zone_max_ramp_c_per_hr[0] = 1000.0f;
 }
 
 static void test_validate_candidate_hard_mode_refuses_uncommissioned_zone(void)
@@ -6258,8 +7059,9 @@ static void test_fuzz_profile_post_hostile(void)
     memset(&req, 0, sizeof(req));
     req.content_len = 100 * 1024 * 1024;
     s_last_err_code = 0;
+    s_last_status_str[0] = '\0';
     (void)profile_post_handler(&req);
-    TEST_CHECK(s_last_err_code == 400 || s_last_err_code == 413, "100 MB Content-Length refused up front");
+    TEST_CHECK(s_last_err_code == 400 || strstr(s_last_status_str, "413") != NULL, "100 MB Content-Length refused up front");
 }
 
 // HTTP body fuzz part 3: delete / builtin hide / builtin restore / favorite.
@@ -6611,6 +7413,12 @@ void run_test_profiles_http(void)
     test_bad_crc_rejected();
     test_v2_blob_migrates_distinct_multi_segment_values();
     test_v3_blob_migrates_with_no_rules();
+    test_v4_blob_migrates_with_zero_trims();
+    test_old_versions_migrate_with_trim_none();
+    test_v4_fixture_migrates();
+    test_trims_round_trip_codecs();
+    test_validate_trims();
+    test_validate_trims_review_items();
     test_on_off_rule_round_trip_through_real_save_and_load();
     test_validate_on_off_rules_rejects_bad_segment_index();
     test_validate_on_off_rules_rejects_heater_zone();
@@ -6619,10 +7427,13 @@ void run_test_profiles_http(void)
     test_profiles_list_json_valid_with_escape_heavy_names();
     test_profiles_list_floors_unknown_header_covers_free_slots();
     test_profile_detail_json_valid_at_max_capacity();
+    test_profile_detail_heat_zones();
+    test_wp5b_profile_post_carries_trims();
     test_profiles_list_carries_last_run_started_unix_s();
     test_profiles_list_reports_rev_unknown();
     test_validate_io_segment_zone_ownership();
     test_validate_on_off_rules_aux_targets();
+    test_validate_on_off_rules_tc_less_zone();
     test_aux_rule_survives_real_save_and_load();
     test_validate_io_segment_refuses_aux_bound_relay();
     test_validate_io_segment_longest_refusal_margin();
@@ -6643,6 +7454,7 @@ void run_test_profiles_http(void)
     test_profile_name_nul_refused();
     test_profile_rule_temp_nan_refused_even_with_cmp_none();
     test_profile_post_strict_floats_hr03();
+    test_profile_range_refusals_follow_the_unit();
     test_profile_favorite_empty_slot_refused();
     test_fuzz_small_body_handlers();
     test_delete_rev_unknown_is_409();
@@ -6654,6 +7466,7 @@ void run_test_profiles_http(void)
     test_profile_post_handler_collision_response_escapes_quote_in_name();
     test_profile_post_handler_collision_response_escapes_newline_in_name();
     test_profile_post_handler_allows_builtin_name();
+    test_profile_post_handler_saves_both_page_maxima();
     test_aux_rule_checks_hold_on_every_entry_point();
     test_retarget_commit_success();
     test_retarget_plan_refusals();
@@ -6665,6 +7478,7 @@ void run_test_profiles_http(void)
     test_profiles_list_marks_exceeds_ceiling();
     test_validate_candidate_hard_mode_refuses_target_above_zone_ceiling();
     test_validate_candidate_hard_mode_refuses_ramp_above_zone_ceiling();
+    test_coolgate_validate_and_save_exempt_falling_segments();
     test_validate_candidate_hard_mode_refuses_uncommissioned_zone();
     test_validate_candidate_hard_mode_20pct_ramp_band_still_only_warns();
     test_nvs_save_slot_refuses_when_calling_stack_is_external_ram();
@@ -6687,6 +7501,7 @@ void run_test_profiles_http(void)
     test_profiles_delete_start_race_l23();
     test_profiles_slot_gen_seqlock();
     test_save_ex_rollback_unlinks_written_file();
+    test_save_refuses_invalid_trims();
     test_save_ex_rollback_delete_failure_logs_reappear();
     test_save_expect_rev_under_lock();
     test_boot_seed_is_even_parity();

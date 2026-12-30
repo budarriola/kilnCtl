@@ -1,0 +1,4 @@
+G1PROBELOG t=33335 s zone 0 PROBE START: reading 1152.4 setpoint 1176.9 error 24.5 pid_duty_before 0.713 (applied 0.710) model_hold 0.402
+G1PROBELOG t=34805 s zone 0 PROBE END after 1470 s: reading 1186.5 setpoint 1201.4 error 15.0 reason error under 15 C
+G1PROBELOG t=35706 s zone 0 PROBE START: reading 1181.7 setpoint 1209.4 error 27.6 pid_duty_before 1.000 (applied 1.000) model_hold 0.422
+G1PROBELOG t=36856 s zone 0 PROBE END after 1150 s: reading 1207.3 setpoint 1222.2 error 14.9 reason error under 15 C

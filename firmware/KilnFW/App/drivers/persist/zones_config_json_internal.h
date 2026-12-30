@@ -10,14 +10,12 @@
  * only precedent as the wifi_prov.c/autotune_engine.c/dashboard_http.c/
  * profiles_http.c splits landed earlier the same day:
  *
- *   zones_config_convert.c -- per-historical-layout converters:
- *                             expected_len_for_version() (renamed
+ *   zones_config_convert.c -- expected_len_for_version() (renamed
  *                             zones_cfg_expected_len_for_version -- see
- *                             below) and convert_zone_v1()..convert_zone_v14(),
- *                             one per frozen zone_cfg_v*_t snapshot, plus
- *                             set_default_timing_profile(). No public entry
- *                             point of its own -- every function here is
- *                             called only from zones_config_migrate.c.
+ *                             below). The old per-version converters
+ *                             (convert_zone_v1()..v14()) were dead code and
+ *                             were deleted; nothing below the migration
+ *                             expiry floor is read any more.
  *   zones_config_migrate.c -- convert_versioned_blob_to_current() (the
  *                             per-version dispatch switch, stays static --
  *                             only convert_versioned_blob_to_current()'s own
@@ -51,11 +49,7 @@
  * stay in different TUs, each still `static` from the other's point of view)
  * but is exactly the latent-collision shape flagged by the zones_http.c
  * split's own `page_get_handler` precedent, so it is renamed on sight rather
- * than left to bite the next split. Every other widened symbol here
- * (`convert_zone_v1`..`convert_zone_v14`, `set_default_timing_profile`) was
- * grepped the same way and found clean -- no non-static definition and no
- * same-named `static` elsewhere in App/drivers -- so these keep their
- * original names to match the original file's own vocabulary. */
+ * than left to bite the next split. */
 
 #include "zones_config_json.h"
 
@@ -69,25 +63,5 @@ extern const char *ZONES_CFG_TAG;
 /* ---- zones_config_convert.c ------------------------------------------------
  * Called only from zones_config_migrate.c's convert_versioned_blob_to_current(). */
 size_t zones_cfg_expected_len_for_version(uint8_t version);
-
-void convert_zone_v1(const zone_cfg_v1_t *s, zone_cfg_t *d, uint8_t chan_idx);
-void convert_zone_v3(const zone_cfg_v3_t *s, zone_cfg_t *d, uint8_t chan_idx);
-void convert_zone_v4(const zone_cfg_v4_t *s, zone_cfg_t *d);
-void convert_zone_v5(const zone_cfg_v5_t *s, zone_cfg_t *d);
-void convert_zone_v7(const zone_cfg_v7_t *s, zone_cfg_t *d);
-void convert_zone_v8(const zone_cfg_v8_t *s, zone_cfg_t *d);
-void convert_zone_v9(const zone_cfg_v9_t *s, zone_cfg_t *d);
-void convert_zone_v10(const zone_cfg_v10_t *s, zone_cfg_t *d, uint8_t chan_idx);
-void convert_zone_v11(const zone_cfg_v11_t *s, zone_cfg_t *d);
-void convert_zone_v12(const zone_cfg_v12_t *s, zone_cfg_t *d);
-void convert_zone_v13(const zone_cfg_v13_t *s, zone_cfg_t *d);
-void convert_zone_v14(const zone_cfg_v14_t *s, zone_cfg_t *d);
-
-/* Versions 1-7 predate the nine timing-override fields entirely -- points
- * every zone at one synthesized, all-zero "Default" profile. Defined in
- * zones_config_convert.c alongside the per-zone converters it pairs with;
- * called from zones_config_migrate.c's convert_versioned_blob_to_current()
- * cases 1-7. */
-void set_default_timing_profile(zones_cfg_t *out);
 
 #endif /* ZONES_CONFIG_JSON_INTERNAL_H */

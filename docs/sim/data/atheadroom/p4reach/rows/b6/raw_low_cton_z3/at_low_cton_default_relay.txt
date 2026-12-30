@@ -1,0 +1,36 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+HRCR n=2256 T 736.5 Tst 948.5 zone 0 P 0.6158 nn 1 slope 0.000000 se 0.000000 Preach 0.6158 thr 9.00 c80 0 rail 0
+HRCR n=2316 T 755.5 Tst 948.5 zone 0 P 0.6270 nn 2 slope 0.000000 se 0.000000 Preach 0.6270 thr 9.00 c80 0 rail 1
+HRCR n=2376 T 773.9 Tst 948.5 zone 0 P 0.6514 nn 3 slope 0.000000 se 0.000000 Preach 0.6514 thr 9.00 c80 0 rail 1
+HRCR n=2436 T 791.7 Tst 948.5 zone 0 P 0.6727 nn 4 slope 0.001060 se 0.000117 Preach 0.8206 thr 9.00 c80 0 rail 1
+HRCR n=2496 T 809.6 Tst 948.5 zone 0 P 0.6951 nn 5 slope 0.001120 se 0.000077 Preach 0.8401 thr 9.00 c80 0 rail 1
+HRCR n=2556 T 826.6 Tst 948.5 zone 0 P 0.7178 nn 6 slope 0.001166 se 0.000058 Preach 0.8530 thr 9.00 c80 0 rail 1
+HRCR n=2616 T 842.4 Tst 948.5 zone 0 P 0.7352 nn 6 slope 0.001251 se 0.000013 Preach 0.8666 thr 9.00 c80 0 rail 1
+HRCR n=2676 T 857.5 Tst 948.5 zone 0 P 0.7476 nn 6 slope 0.001180 se 0.000038 Preach 0.8515 thr 9.00 c80 0 rail 1
+HRCR n=2736 T 871.9 Tst 948.5 zone 0 P 0.7586 nn 7 slope 0.001120 se 0.000046 Preach 0.8409 thr 9.00 c80 0 rail 1
+HRCR n=2796 T 886.0 Tst 948.5 zone 0 P 0.7710 nn 7 slope 0.001035 se 0.000052 Preach 0.8324 thr 9.00 c80 0 rail 1
+HRCR n=2856 T 899.8 Tst 948.5 zone 0 P 0.7823 nn 7 slope 0.000937 se 0.000044 Preach 0.8258 thr 9.00 c80 0 rail 1
+HRCR n=2916 T 913.4 Tst 948.5 zone 0 P 0.7938 nn 7 slope 0.000857 se 0.000018 Preach 0.8233 thr 9.00 c80 0 rail 1
+HRCR n=2976 T 926.6 Tst 948.5 zone 0 P 0.8037 nn 7 slope 0.000820 se 0.000006 Preach 0.8215 thr 9.00 c80 30 rail 1
+HRCX n=3006 T 932.9 Tst 948.5 zone 0 P 0.8097 nn 7 slope 0.000820 se 0.000006 Preach 0.8224
+HRCR n=3036 T 939.4 Tst 948.5 zone 0 P 0.8155 nn 8 slope 0.000825 se 0.000006 Preach 0.8230 thr 9.00 c80 90 rail 1
+  detail zone HRC DWELL_FINISH soaked 0 dwell_n 1440 t_test 948.5 why dwell ended at the 4 h maximum without settling: flagged not soaked
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 0 dz_conv 0 u_inf 0.7843 wmean 0.0000
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 0 dz_conv 0 u_inf 0.2007 wmean 0.0000
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7872 wmean 0.7802
+autotune: state 5 (DONE) flags 0x41030E, ended at 54962 s (15.27 h), T_test 948 C, dwell 14400 s, peak 955 C, reason "dwell ended at the 4 h maximum without settling: flagged not soaked"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.39 h; actual 15.27 h; est - actual -4.87 h
+  phases: RAMP@1s HOLD@17771s CLIMB@21364s SETTLE@30429s DWELL@40861s; checkpoint tick 21361, relay ticks 0; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 3600 s remaining
+  first responses own-relay->+1C bottom/mid/top 160 / 123 / 143 s (raw 203 / 156 / 186); k' x1e3 74.298 / 126.331 / 109.968; max duty-pinned stretch 9350 s
+  result zone 0 (bottom): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 156) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 186) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  hold duty zone 0: 1200 C model nan / true 0.757; 1285 C model nan / true 0.826;
+  hold duty zone 1: 1200 C model nan / true 0.749; 1285 C model nan / true 0.819;
+  hold duty zone 2: 1200 C model nan / true 0.764; 1285 C model nan / true 0.836;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

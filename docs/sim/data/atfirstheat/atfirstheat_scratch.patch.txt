@@ -1,0 +1,284 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index 8cfad3f31..0cef990bf 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -6,6 +6,8 @@
+ #include "thermo_combine.h"
+ #include "unit_pref.h"
+ #include "autotune_boot_pi.h"
++#include "heater_output.h"
++#include <stdlib.h>
+ 
+ /* All-zones (M1) autotune, E3f skeleton (docs/AUTOTUNE_ALL_ZONES.md, "E3 split"): the tuned set, the start estimate
+  * and the refusals decided before any heat. There is no heat path yet; a start that passes every refusal returns "not
+@@ -98,7 +100,7 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr)
+ static void az_sched(az_sched_t *s, float start_c, float t_test_c, float max_ramp_c_per_hr)
+ {
+     s->rate = autotune_az_ramp_rate_c_per_hr(max_ramp_c_per_hr);
+-    s->candle_rate = s->rate < AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR ? s->rate : AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR;
++    { const char *afe = getenv("KILN_AFH_CANDLE"); const float cr = (afe && atof(afe) > 0.0) ? (float)atof(afe) : AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR; s->candle_rate = s->rate < cr ? s->rate : cr; }
+     s->candle = start_c < AUTOTUNE_AZ_CANDLE_TARGET_C;
+     s->t_cp = start_c + AUTOTUNE_AZ_CP_FRACTION * (t_test_c - start_c);
+     float base = s->candle ? AUTOTUNE_AZ_CANDLE_TARGET_C : start_c;
+diff --git a/firmware/KilnFW/App/drivers/control/heater_output.c b/firmware/KilnFW/App/drivers/control/heater_output.c
+index d39c62716..c8a97baf0 100644
+--- a/firmware/KilnFW/App/drivers/control/heater_output.c
++++ b/firmware/KilnFW/App/drivers/control/heater_output.c
+@@ -20,6 +20,8 @@ static void note_transition(heater_output_state_t *state, bool new_on)
+ 
+ static bool heater_output_duty_ex(heater_output_state_t *state, const heater_output_cfg_t *cfg, float duty,
+                                    uint32_t dt_ms, bool force_new_window);
++int g_afh_mode; /* ATFIRSTHEAT scratch: 0 dev, 1 a, 2 b, 3 c, 4 d */
++float g_afh_candle_cph; /* candidate d: bring-up candle rate C/h (0 = dev) */
+ 
+ bool heater_output_bangbang(heater_output_state_t *state, const heater_output_cfg_t *cfg, bool want_on,
+                             uint32_t dt_ms)
+@@ -104,6 +106,14 @@ static bool heater_output_duty_ex(heater_output_state_t *state, const heater_out
+         state->window_started = true;
+         state->window_elapsed_ms = 0;
+         uint32_t on_ms = (uint32_t)(duty * (float)cfg->window_ms);
++        if (cfg->carry) { /* ATFIRSTHEAT scratch candidate a/b: deliver one pulse once the carried demand reaches the minimum on-time */
++            if (!(duty > 0.0f)) state->carry_ms = 0.0f;
++            else {
++                float raw = duty * (float)cfg->window_ms + state->carry_ms;
++                if (raw < (float)min_on_ms) { state->carry_ms = raw; on_ms = 0u; }
++                else { state->carry_ms = 0.0f; on_ms = (raw > (float)cfg->window_ms) ? cfg->window_ms : (uint32_t)raw; }
++            }
++        }
+         if (on_ms < min_on_ms) {
+             on_ms = 0; /* unachievably short -- render as off, not rounded up */
+         } else if (cfg->window_ms - on_ms < cfg->min_off_ms) {
+@@ -155,6 +165,7 @@ void heater_output_force_off(heater_output_state_t *state)
+     state->last_commanded_on = false;
+     state->since_last_change_ms = 0;
+     state->on_elapsed_ms = 0;
++    state->carry_ms = 0.0f;
+ }
+ 
+ void heater_output_note_denied(heater_output_state_t *state, bool relay_on_before_tick,
+diff --git a/firmware/KilnFW/App/drivers/control/heater_output.h b/firmware/KilnFW/App/drivers/control/heater_output.h
+index 5a9f71d88..72e9e7ca1 100644
+--- a/firmware/KilnFW/App/drivers/control/heater_output.h
++++ b/firmware/KilnFW/App/drivers/control/heater_output.h
+@@ -111,6 +111,7 @@ typedef struct {
+      * effect there. Default HEATER_DEFAULT_MIN_ON_MS. */
+     uint32_t min_on_ms;
+     uint32_t min_off_ms;  /* default HEATER_DEFAULT_MIN_OFF_MS (2000) */
++    bool carry;           /* ATFIRSTHEAT scratch: carry sub-minimum on-time over windows */
+ } heater_output_cfg_t;
+ 
+ typedef struct {
+@@ -122,8 +123,10 @@ typedef struct {
+     uint32_t since_last_change_ms;
+     uint32_t on_elapsed_ms; /* time-proportioned mode: continuous on-time, for the HEATER_MIN_ON_MS_FLOOR hold */
+     uint32_t cycle_count; /* relay ON->OFF or OFF->ON transitions, for contact-life accounting (6A.1) */
++    float carry_ms; /* ATFIRSTHEAT scratch: sub-minimum on-time carried to the next window */
+ } heater_output_state_t;
+ 
++extern int g_afh_mode; extern float g_afh_candle_cph; /* ATFIRSTHEAT scratch */
+ void heater_output_reset(heater_output_state_t *state);
+ 
+ /* Bang-bang: want_on is the raw comparator decision (actual < setpoint -
+diff --git a/firmware/KilnFW/App/test/sim_autotune_fake_exec.c b/firmware/KilnFW/App/test/sim_autotune_fake_exec.c
+index 0f6bb74cc..324f42110 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_fake_exec.c
++++ b/firmware/KilnFW/App/test/sim_autotune_fake_exec.c
+@@ -37,6 +37,7 @@ static struct {
+         if (g_test_stub_lock_depth > 0) fx.lock_violations++;              \
+     } while (0)
+ 
++float g_afh_rd[3], g_afh_duty[3], g_afh_sp[3]; bool g_afh_on[3]; /* ATFIRSTHEAT scratch */
+ static void trace_cb(void *ctx, float t_s, const float setpoint_c[SFE_MAX_ZONES], const float reading_c[SFE_MAX_ZONES],
+                      const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
+ {
+@@ -45,6 +46,7 @@ static void trace_cb(void *ctx, float t_s, const float setpoint_c[SFE_MAX_ZONES]
+         fx.sp[z] = setpoint_c[z];
+         fx.rd[z] = reading_c[z];
+         fx.duty[z] = duty[z];
++        if (z < 3) { g_afh_rd[z] = reading_c[z]; g_afh_on[z] = relay[z]; g_afh_duty[z] = duty[z]; g_afh_sp[z] = setpoint_c[z]; }
+         if (relay[z]) fx.on_ticks[z]++;  /* delivered: after min-on / min-off */
+     }
+     fx.ticks++;
+diff --git a/firmware/KilnFW/App/test/sim_autotune_fake_exec.h b/firmware/KilnFW/App/test/sim_autotune_fake_exec.h
+index 5bb6a1601..d0ee8ba4c 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_fake_exec.h
++++ b/firmware/KilnFW/App/test/sim_autotune_fake_exec.h
+@@ -39,6 +39,7 @@ void fx_inject_pause(void);
+ bool fx_inject_element_weak(int zone, float fraction);
+ bool fx_inject_tc_detached(int zone, float coupling); /* E3r: the zone's thermocouple comes out of place (coupling 0 = out, 0.3-0.5 = partly displaced) */
+ float fx_true_element_c(int zone);                   /* E3r: the zone's TRUE element temperature (NaN without a session) */
++extern float g_afh_rd[3], g_afh_duty[3], g_afh_sp[3]; extern bool g_afh_on[3]; /* ATFIRSTHEAT scratch */
+ typedef void (*fx_g3_hook_fn)(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s);
+ extern fx_g3_hook_fn fx_g3_hook; /* atrelayct: guard 3 CT evidence model for the relay phase (NULL = none) */
+ bool fx_gap_plant(sim_kiln_state_t **st, sim_kiln_cfg_t **cfg); /* E3o: the plant copied at the hand-over (false until one happened) */
+diff --git a/firmware/KilnFW/App/test/sim_autotune_m1.c b/firmware/KilnFW/App/test/sim_autotune_m1.c
+index c7b9ef47c..5af83441a 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_m1.c
++++ b/firmware/KilnFW/App/test/sim_autotune_m1.c
+@@ -418,6 +418,10 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
+     }
+     int i = 0, pin_run = 0;
+     bool killed = false;
++    int afh_first_on[3] = {-1, -1, -1}, afh_rel[3] = {-1, -1, -1}, afh_rise[3][4]; /* ATFIRSTHEAT scratch: first relay-on tick, first tick the reading is +1 / +5 / +20 / +50 C above its start */
++    float afh_q0[3] = {NAN, NAN, NAN}, afh_dur[3] = {0, 0, 0}, afh_over = -1.0e9f; /* afh_over: largest reading minus setpoint while the setpoint is at or below the candle target (the first bring-up target) */
++    unsigned afh_prev_on = 0u, afh_ons[3] = {0, 0, 0}, afh_ons_1h[3] = {0, 0, 0};
++    memset(afh_rise, -1, sizeof(afh_rise));
+     g1at_parse();
+     for (; i < max_ticks && s_at.state == AUTOTUNE_ENGINE_ALLZONES; i++) {
+         g_test_stub_tick += 1000u;
+@@ -434,6 +438,21 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
+         if (inj && inj->kill_at_c > 0.0f && killed) { const float te = fx_true_element_c(inj->kill_zone); if (te > o->kill_true_peak_c) o->kill_true_peak_c = te; }
+         if (s_m1_notan && s_at.az_ws) s_at.az_ws->tan_n = 0;
+         (void)autotune_az_task_tick();
++        if (s_at.az_ws) { /* ATFIRSTHEAT scratch: first-heat metrics */
++            static const float k_rise[4] = {1.0f, 5.0f, 20.0f, 50.0f};
++            for (int z = 0; z < plant.zone_count && z < 3; z++) {
++                const bool on = g_afh_on[z];
++                if (on && afh_first_on[z] < 0) afh_first_on[z] = i;
++                if (on && !((afh_prev_on >> z) & 1u)) { afh_ons[z]++; if (i < 3600) afh_ons_1h[z]++; }
++                const float q = g_afh_rd[z];
++                if (isnan(afh_q0[z]) && isfinite(q)) afh_q0[z] = q;
++                for (int k = 0; k < 4; k++) if (afh_rise[z][k] < 0 && isfinite(q) && !isnan(afh_q0[z]) && q - afh_q0[z] >= k_rise[k]) afh_rise[z][k] = i;
++                afh_dur[z] += on ? 1.0f : 0.0f;
++                if (afh_rel[z] < 0 && g_afh_duty[z] > 0.1705f) afh_rel[z] = i;
++                if (g_afh_sp[z] <= 120.01f && g_afh_sp[z] > 100.0f && isfinite(q) && q - g_afh_sp[z] > afh_over) afh_over = q - g_afh_sp[z];
++            }
++            afh_prev_on = (g_afh_on[0] ? 1u : 0u) | (g_afh_on[1] ? 2u : 0u) | (g_afh_on[2] ? 4u : 0u);
++        }
+         {
+             sim_kiln_state_t *gs;
+             sim_kiln_cfg_t *gc;
+@@ -506,6 +525,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
+         }
+     }
+     o->ticks = i;
++    if (getenv("KILN_AFH")) printf("AFH %s cand %d first_on %d %d %d | +1C %d %d %d | +5C %d %d %d | +20C %d %d %d | +50C %d %d %d | ons %u %u %u ons_1h %u %u %u | on_s %.0f %.0f %.0f | rel %d %d %d | over120 %.2f | ticks %d\n", preset, g_afh_mode, afh_first_on[0], afh_first_on[1], afh_first_on[2], afh_rise[0][0], afh_rise[1][0], afh_rise[2][0], afh_rise[0][1], afh_rise[1][1], afh_rise[2][1], afh_rise[0][2], afh_rise[1][2], afh_rise[2][2], afh_rise[0][3], afh_rise[1][3], afh_rise[2][3], afh_ons[0], afh_ons[1], afh_ons[2], afh_ons_1h[0], afh_ons_1h[1], afh_ons_1h[2], (double)afh_dur[0], (double)afh_dur[1], (double)afh_dur[2], afh_rel[0], afh_rel[1], afh_rel[2], (double)afh_over, i);
+     o->ended = s_at.state != AUTOTUNE_ENGINE_ALLZONES;
+     o->state = s_at.state;
+     o->flags = s_at.az_flags;
+diff --git a/firmware/KilnFW/App/test/sim_firing_eval.c b/firmware/KilnFW/App/test/sim_firing_eval.c
+index be5c7bf2c..81233201d 100644
+--- a/firmware/KilnFW/App/test/sim_firing_eval.c
++++ b/firmware/KilnFW/App/test/sim_firing_eval.c
+@@ -652,6 +652,7 @@ static bool sfe_mirror_fix(char which)
+ 
+ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
+ {
++    { const char *am = getenv("KILN_AFH_CAND"); if (am) g_afh_mode = atoi(am); const char *ac = getenv("KILN_AFH_CANDLE"); g_afh_candle_cph = ac ? (float)atof(ac) : 0.0f; }
+     if (g_cur != NULL) return NULL; // not re-entrant
+     memset(out, 0, sizeof(*out));
+     out->first_infeasible_tick = -1;
+@@ -1013,6 +1014,10 @@ bool sfe_step(sfe_session_t *S)
+             float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, spz, z->actual_c, dt_s, u_ff, ff_hold, NULL, s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
+ 
+             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, S->ad[i].clamp);
++            if (g_afh_mode == 3 && adapt_on && (S->cfg.adapt.flags & SFE_AD_COLD_CAP) && S->ad[i].k_est <= 0.0f && S->ad[i].use_bp && S->ad[i].bp.resp.l_meas_s <= 0.0f) { /* ATFIRSTHEAT scratch candidate c: one minimum pulse per window until the first response */
++                const float fl = (float)S->hcfg.min_on_ms / (float)S->hcfg.window_ms;
++                if (duty < fl) duty = fl;
++            }
+             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_COLD_CAP) && S->ad[i].k_est <= 0.0f) {
+                 duty = S->ad[i].use_bp ? boot_pi_cap_duty(&S->ad[i].bp, duty) : fminf(duty, S->cfg.adapt.cold_cap);
+                 if (duty > out->adapt_cold_max_duty) out->adapt_cold_max_duty = duty;
+@@ -1025,7 +1030,11 @@ bool sfe_step(sfe_session_t *S)
+             if (adapt_on && S->ad[i].kick_on) duty = S->cfg.adapt.kick_duty;
+             z->duty = duty;
+             S->duty_out[i] = duty;
+-            relay_cmd[i] = heater_output_duty(&S->hs[i], &S->hcfg, duty, dt_ms);
++            { /* ATFIRSTHEAT scratch: candidate a (bring-up only, k' unknown) and b (always): carry sub-minimum on-time */
++                heater_output_cfg_t hc = S->hcfg;
++                hc.carry = (g_afh_mode == 2) || (g_afh_mode == 1 && adapt_on && S->ad[i].use_bp && S->ad[i].k_est <= 0.0f);
++                relay_cmd[i] = heater_output_duty(&S->hs[i], &hc, duty, dt_ms);
++            }
+             if (relay_cmd[i] && !S->prev_cmd[i]) { out->relay_cycles++; out->relay_cycles_zone[i]++; }
+             S->prev_cmd[i] = relay_cmd[i];
+         }
+diff --git a/firmware/KilnFW/App/test/sim_tube_study.c b/firmware/KilnFW/App/test/sim_tube_study.c
+index 3122aae80..e1c23b6bd 100644
+--- a/firmware/KilnFW/App/test/sim_tube_study.c
++++ b/firmware/KilnFW/App/test/sim_tube_study.c
+@@ -274,6 +274,7 @@ typedef struct {
+     float g3_on_a[NZ], g3_noi_s[NZ]; /* g4ct pins: the executor's CT plausibility latch (s_ct_class 1..3) */
+     bool g4_seen[NZ], g4_stretch[NZ], g4_prevon[NZ]; /* g4ct: the executor's run-level proof (ncn_seen_mask) and last-relay-on-stretch bit (g4_stretch_mask) */
+     double last_on_t[NZ]; /* last tick this zone relay was on (CT decay model) */
++    double afh_on_t[NZ];  /* ATFIRSTHEAT scratch: last tick the relay was on (the production relay_held_off: no on-time in the current window) */
+ #define HIST_N 1800
+     float hq[NZ][HIST_N];
+     uint8_t hon[NZ][HIST_N];
+@@ -350,7 +351,7 @@ static void gctx_init(gctx_t *g, int nz, cmp_ctx_t *cmp, float pico_tau, const s
+     g->ct_weld_t = g->ct_dead_t = -1.0;
+     g12_ct_init(&g->ct12, 7u, 3.0f, 3.0f);
+     g->cool_t0 = 1e18;
+-    for (int i = 0; i < NZ; i++) g->last_on_t[i] = -1e9;
++    for (int i = 0; i < NZ; i++) g->last_on_t[i] = g->afh_on_t[i] = -1e9;
+     for (int i = 0; i < NZ; i++) g->elem_frac[i] = 1.0f;
+ }
+ /* ----------------------------------------------------------------------------------------------------------------
+@@ -418,10 +419,22 @@ static void dump_bins(gctx_t *g, float t_s, const float sp[SFE_MAX_ZONES], const
+     n = 0;
+ }
+ #include "ftc_study.h"
++/* ATFIRSTHEAT scratch: per-tick metrics of an ordinary firing's first heat (zone 1) and the 100 C hold */
++static struct { double t_on, t_rise[3]; float q0; double e_sum, e_sq; long n; double t_hold; int sw; bool prev; } s_afh_f;
+ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd_in[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
+                         const bool relay[SFE_MAX_ZONES])
+ {
+     gctx_t *g = (gctx_t *)vctx;
++    { /* ATFIRSTHEAT scratch */
++        const float q = rd_in[1];
++        if (isnan(s_afh_f.q0)) { s_afh_f.q0 = q; s_afh_f.t_on = -1.0; s_afh_f.t_rise[0] = s_afh_f.t_rise[1] = s_afh_f.t_rise[2] = -1.0; }
++        if (relay[1] && s_afh_f.t_on < 0.0) s_afh_f.t_on = t_s;
++        static const float kr[3] = {1.0f, 5.0f, 20.0f};
++        for (int k = 0; k < 3; k++) if (s_afh_f.t_rise[k] < 0.0 && q - s_afh_f.q0 >= kr[k]) s_afh_f.t_rise[k] = t_s;
++        if (relay[1] && !s_afh_f.prev) s_afh_f.sw++;
++        s_afh_f.prev = relay[1];
++        if (fabsf(sp[1] - 100.0f) < 0.01f) { if (s_afh_f.t_hold < 0.0) s_afh_f.t_hold = t_s; if (t_s - s_afh_f.t_hold > 1800.0) { const double e = (double)q - 100.0; s_afh_f.e_sum += e; s_afh_f.e_sq += e * e; s_afh_f.n++; } }
++    }
+     const sfe_tick_info_t *ti = sfe_tick_info();
+     /* rd = the controller reading (what the study scores as "controller reading"): in the production-path mode the trace carries the measured
+      * reading and the lead comes from the tick info, so the controller reading is their sum, as profile_executor's actual_c is. */
+@@ -591,7 +604,9 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
+                 in.ct_weld_threshold_a = 3.0f;
+             }
+         }
+-        in.relay_held_off = duty[i] > 0.0f && duty[i] * 60.0f < 10.0f; /* under the 10 s minimum on-time of a 60 s window */
++        if (relay[i]) g->afh_on_t[i] = t_s;
++        in.relay_held_off = (g_afh_mode == 1 || g_afh_mode == 2) ? (duty[i] > 0.0f && (t_s - g->afh_on_t[i]) > 60.0 && !relay[i]) /* carry modes: held off = no pulse in the last window (the production definition: a window rendered with no on-time and the relay off) */
++                                                               : (duty[i] > 0.0f && duty[i] * 60.0f < 10.0f); /* under the 10 s minimum on-time of a 60 s window */
+         in.peer_c = raw, in.peer_ok = pok, in.peer_count = (uint8_t)g->nz, in.peer_index_self = (uint8_t)i;
+         { /* ATHIGH (docs/sim/ATHIGH_STUDY.md), default off: KILN_ATHIGH_RELIEF=1 (with KILN_TUBE_CT=1) gives this mirror the executor's guard 1 current-relief inputs: the 1.5 A absolute CT floor (the executor's max(i_present, 1.5 A)) and every channel's own setpoint for the peer-over-setpoint gate. Without it the relief is inert here (G1SLOW_STUDY.md section 13). */
+             static int athigh_relief = -1;
+@@ -1937,6 +1952,26 @@ static void part_weak(bool reduced)
+     }
+ }
+ 
++static void part_afhfire(void)
++{
++    printf("\n## ATFIRSTHEAT ordinary firing from cold: 60 C/h to 100 C, hold 1 h, 150 C/h to 300 C (no feed-forward, PID %s)\n", getenv("KILN_AFH_KP") ? "from env" : "kp 0.0371 ki 0.0001 kd 0.7476");
++    const sfe_seg_t seg[] = {{60.0f, 100.0f, 3600.0f}, {150.0f, 300.0f, 0.0f}};
++    const float kp = getenv("KILN_AFH_KP") ? (float)atof(getenv("KILN_AFH_KP")) : 0.0371f, ki = getenv("KILN_AFH_KI") ? (float)atof(getenv("KILN_AFH_KI")) : 0.0001f, kd = getenv("KILN_AFH_KD") ? (float)atof(getenv("KILN_AFH_KD")) : 0.7476f;
++    for (int mode = 0; mode < 3; mode++) {
++        g_afh_mode = (mode == 0) ? 0 : (mode == 1 ? 2 : 3); /* dev, b (carry everywhere), c (floor pulse) */
++        sfe_cfg_t d;
++        sfe_cfg_default(&d);
++        sfe_zone_t z[SFE_MAX_ZONES];
++        for (int i = 0; i < SFE_MAX_ZONES; i++) { z[i] = d.zone[i]; z[i].pid.kp = kp; z[i].pid.ki = ki; z[i].pid.kd = kd; z[i].ff_enabled = false; }
++        memset(&s_afh_f, 0, sizeof(s_afh_f));
++        s_afh_f.q0 = NAN, s_afh_f.t_hold = -1.0;
++        fire_out_t o;
++        firing(&k_cfgs[2], z, false, seg, 2, NULL, 0.0, -1, 60.0, &o);
++        const double mean = s_afh_f.n ? s_afh_f.e_sum / (double)s_afh_f.n : NAN, sd = s_afh_f.n ? sqrt(fmax(0.0, s_afh_f.e_sq / (double)s_afh_f.n - mean * mean)) : NAN;
++        printf("AFHFIRE mode %d (%s) first_on %.0f +1C %.0f +5C %.0f +20C %.0f | hold100 last 30 min mean err %+.2f sd %.2f p2p(60 s mean) %.1f over %.1f | zone1 relay on-edges %d, all zones %u | end %.2f h trips %d\n", g_afh_mode, mode == 0 ? "dev" : (mode == 1 ? "b" : "c"), s_afh_f.t_on, s_afh_f.t_rise[0], s_afh_f.t_rise[1], s_afh_f.t_rise[2], mean, sd, (double)o.hold_p2p[0], (double)o.hold_over[0], s_afh_f.sw, (unsigned)o.r.relay_cycles, o.t_run_end / 3600.0, o.g.n_ev);
++    }
++    g_afh_mode = 0;
++}
+ static void part_low(void)
+ {
+     printf("\n## Part 3c: low-temperature holds with the gains identified at T_test\n");
+@@ -4575,6 +4610,7 @@ int main(void)
+     if (part_on("cones") || part_on("guards")) part_guards_cones();
+     { const char *pe = getenv("KILN_TUBE_PART"); if (pe && strstr(pe, "weak")) part_weak(false); else if (part_on("weak_reduced")) part_weak(true); }
+     if (part_on("low")) part_low();
++    if (getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "afhfire")) part_afhfire();
+     if (part_on("lead")) part_lead();
+     if (part_on("faults")) part_faults();
+     if (part_on("s1")) part_s1();

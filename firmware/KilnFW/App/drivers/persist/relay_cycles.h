@@ -17,7 +17,8 @@
 // Flash wear: the counts are NOT written on every transition (that would
 // trade relay life for flash life). Callers accumulate freely and call
 // relay_cycles_maybe_persist() as often as they like; it writes at most once
-// per RELAY_CYCLES_PERSIST_INTERVAL_S, and only when something changed.
+// per RELAY_CYCLES_PERSIST_INTERVAL_S (RELAY_CYCLES_IDLE_PERSIST_INTERVAL_S via
+// relay_cycles_maybe_persist_idle() when no run is active), and only when something changed.
 // relay_cycles_flush() forces a write at a natural end point (a firing
 // stopping, an autotune finishing).
 #ifndef RELAY_CYCLES_H
@@ -39,6 +40,8 @@ extern "C" {
 
 /* At most one NVS write per this interval, per the flash-wear note above. */
 #define RELAY_CYCLES_PERSIST_INTERVAL_S 600
+/* Same, while no profile run is active (idle/paused/done ticks): 2 h. */
+#define RELAY_CYCLES_IDLE_PERSIST_INTERVAL_S 7200
 
 /* A fifth counted slot, alongside the four heater relays (index 0..3 =
  * Relay1..Relay4), for the safety relay K4. RELAY_LIFE_BUDGET.md:
@@ -78,7 +81,8 @@ typedef enum {
 
 typedef struct {
     bool     has_budget;   /* false for ssr -- percent/tier below are meaningless */
-    uint32_t cycles;
+    uint32_t cycles;       /* as counted and stored: every closing and every opening (backups restore these) */
+    uint32_t uses;         /* relay_cycles_display_count(cycles): what is SHOWN; one closing plus one opening is one use */
     uint32_t rated;        /* the value actually used: override if nonzero, else the table */
     float    percent;      /* 0..100+, saturates past 100 rather than wrapping */
     relay_budget_tier_t tier;
@@ -95,6 +99,15 @@ esp_err_t relay_cycles_init(void);
  * touch RELAY_CYCLES_SAFETY_INDEX -- that slot is only ever touched by
  * relay_cycles_note_safety_edge(). */
 void relay_cycles_add(uint8_t relay_mask, uint32_t cycles);
+
+/* RELAYREC: wear is FETCHED from the relay recorder in kiln_io.c, not added by the callers. `edges` is
+ * kiln_io_relay_edges() (KILN_IO_RELAY_COUNT counters, one per relay, each closing or opening counted once). Every read, save,
+ * reset and restore takes what changed since its last look, under this module's own lock, never with the io lock held. */
+void relay_cycles_set_edge_source(const volatile uint32_t *edges);
+
+/* The one place that turns a stored count into what is SHOWN (web, LCD, readiness text, PC tool): one closing plus one opening
+ * is one use, so stored counts (and backups) keep their meaning and only the display halves them. */
+uint32_t relay_cycles_display_count(uint32_t cycles);
 
 /* Adds one transition to the safety relay (K4) slot. The edge-counting call
  * site (the safety-link status consumer noticing an observed K4 transition)
@@ -243,8 +256,17 @@ bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t
  * call every control tick. */
 void relay_cycles_maybe_persist(void);
 
+/* Same dirty gate, backoff and non-blocking behaviour, but with the idle (no run) interval. */
+void relay_cycles_maybe_persist_idle(void);
+
 /* Writes now if anything changed, ignoring the interval. */
 esp_err_t relay_cycles_flush(void);
+
+/* Flush with a logged (never blocking) failure. Call from the reboot task of every PLANNED reboot that keeps settings (sw_reset, recovery entry/exit,
+ * ESP OTA rollback) BEFORE announcing the reboot to the Pico and before the reboot itself, never under a
+ * module lock. Bounded wait; a failure is logged and the reboot proceeds (never blocks it). Not for
+ * factory reset (it erases). Without this, counts newer than the last 600 s persist were lost on reboot. */
+void relay_cycles_flush_logged(const char *why);
 
 /* GET /api/cfgfs dual-write picture for this bridge -- 2026-09-08, moving
  * this item's reporting out of cfg_fs_status.c's stale "nvs_only" hardcoded

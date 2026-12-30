@@ -1,0 +1,49 @@
+trace_z1_A.csv | z0 none | z1 - | z2 -
+trace_z1_A100.csv | z0 none | z1 - | z2 -
+trace_z1_A11.csv | z0 detected at 8.47 h | z1 - | z2 -
+trace_z1_A25.csv | z0 detected at 8.47 h | z1 - | z2 -
+trace_z1_A40.csv | z0 detected at 10.48 h | z1 - | z2 -
+trace_z1_A60.csv | z0 detected at 10.45 h | z1 - | z2 -
+trace_z3_A.csv | z0 none | z1 none | z2 none
+trace_z3_A100.csv | z0 none | z1 none | z2 none
+trace_z3_A11.csv | z0 none | z1 none | z2 none
+trace_z3_A11_seed13.csv | z0 none | z1 none | z2 none
+trace_z3_A11_seed5.csv | z0 none | z1 none | z2 none
+trace_z3_A11_seed9.csv | z0 none | z1 none | z2 none
+trace_z3_A25.csv | z0 none | z1 none | z2 none
+trace_z3_A40.csv | z0 none | z1 none | z2 none
+trace_z3_A60.csv | z0 none | z1 none | z2 none
+trace_z3_zone0_A100.csv | z0 detected at 10.22 h | z1 none | z2 none
+trace_z3_zone0_A11.csv | z0 detected at 10.23 h | z1 none | z2 none
+trace_z3_zone0_A25.csv | z0 detected at 10.23 h | z1 none | z2 none
+trace_z3_zone0_A40.csv | z0 detected at 10.23 h | z1 none | z2 none
+trace_z3_zone0_A60.csv | z0 detected at 10.23 h | z1 none | z2 none
+trace_z3_zone1_A100.csv | z0 none | z1 detected at 7.03 h | z2 none
+trace_z3_zone1_A11.csv | z0 none | z1 detected at 7.10 h | z2 none
+trace_z3_zone1_A11_seed13.csv | z0 none | z1 detected at 7.08 h | z2 none
+trace_z3_zone1_A11_seed5.csv | z0 none | z1 detected at 7.09 h | z2 none
+trace_z3_zone1_A11_seed9.csv | z0 none | z1 detected at 7.08 h | z2 none
+trace_z3_zone1_A25.csv | z0 none | z1 detected at 7.05 h | z2 none
+trace_z3_zone1_A40.csv | z0 none | z1 detected at 7.04 h | z2 none
+trace_z3_zone1_A60.csv | z0 none | z1 detected at 7.04 h | z2 none
+trace_z1_A100_filt.csv | z0 none | z1 - | z2 -
+trace_z1_A11_filt.csv | z0 none | z1 - | z2 -
+trace_z1_A25_filt.csv | z0 none | z1 - | z2 -
+trace_z1_A60_filt.csv | z0 none | z1 - | z2 -
+trace_z3_zone1_A100_filt.csv | z0 none | z1 detected at 7.31 h | z2 none
+trace_z3_zone1_A11_filt.csv | z0 none | z1 none | z2 none
+trace_z3_zone1_A11_filt_seed13.csv | z0 none | z1 none | z2 none
+trace_z3_zone1_A11_filt_seed5.csv | z0 none | z1 none | z2 none
+trace_z3_zone1_A11_filt_seed9.csv | z0 none | z1 none | z2 none
+trace_z3_zone1_A25_filt.csv | z0 none | z1 none | z2 none
+trace_z3_zone1_A60_filt.csv | z0 none | z1 none | z2 none
+trace_z1_A11_filt_kmax1225.csv | z0 none | z1 - | z2 -
+trace_z1_A11_filt_kmax1240.csv | z0 none | z1 - | z2 -
+trace_z1_A11_kmax1225.csv | z0 detected at 8.47 h | z1 - | z2 -
+trace_z1_A11_kmax1240.csv | z0 detected at 8.47 h | z1 - | z2 -
+trace_z1_A25_filt_kmax1225.csv | z0 none | z1 - | z2 -
+trace_z1_A25_filt_kmax1240.csv | z0 none | z1 - | z2 -
+trace_z1_A25_kmax1225.csv | z0 detected at 8.47 h | z1 - | z2 -
+trace_z1_A25_kmax1240.csv | z0 detected at 8.47 h | z1 - | z2 -
+trace_z1_A_kmax1225.csv | z0 none | z1 - | z2 -
+trace_z1_A_kmax1240.csv | z0 none | z1 - | z2 -

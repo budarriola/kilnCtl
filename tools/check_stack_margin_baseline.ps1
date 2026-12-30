@@ -26,10 +26,9 @@ if (-not (Test-Path $pyScript)) {
 # build_host_tests.ps1 / run_pctools_tests use), falling back to whatever
 # 'python' resolves to on PATH -- this script has no C to compile and no
 # dependency beyond the standard library, so any Python 3 works.
-$python = "python"
-if (Get-Command python3 -ErrorAction SilentlyContinue) {
-    $python = "python3"
-}
+. (Join-Path $PSScriptRoot "lib_pctools_python.ps1")
+$python = Resolve-RealPython
+if (-not $python) { throw "no real python 3 found (Store shim rejected); install Python or py launcher" }
 
 & $python $pyScript
 $code = $LASTEXITCODE

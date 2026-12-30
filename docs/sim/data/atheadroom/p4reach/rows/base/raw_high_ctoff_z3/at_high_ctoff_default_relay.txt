@@ -1,0 +1,21 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+autotune: state 5 (DONE) flags 0x1010E, ended at 54732 s (15.20 h), T_test 948 C, dwell 10200 s, peak 954 C, reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 10.39 h; actual 15.20 h; est - actual -4.81 h
+  phases: RAMP@1s HOLD@17821s CLIMB@21414s SETTLE@31282s DWELL@44831s; checkpoint tick 21411, relay ticks 0; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 3600 s remaining
+  first responses own-relay->+1C bottom/mid/top 160 / 123 / 143 s (raw 203 / 156 / 186); k' x1e3 74.298 / 126.331 / 109.968; max duty-pinned stretch 9870 s
+  result zone 0 (bottom): kind 2 flags 0x00002 K 1157 C tau 12448 s L 607 s (ff_l 212, l_meas 203) Kp 0.0187 Ti 3735 s alpha nan beta nan
+  result zone 1 (middle): kind 2 flags 0x00002 K 4241 C tau 48341 s L 615 s (ff_l 214, l_meas 156) Kp 0.0063 Ti 14502 s alpha nan beta nan
+  result zone 2 (top): kind 2 flags 0x80002 K 988 C tau 10816 s L 578 s (ff_l 204, l_meas 186) Kp 0.0214 Ti 3245 s alpha 0.000712 beta 1.27e-13
+  detail zone 0: kprime 0.093 ku nan tu nan tan_l 607 l_use 152 shadow kp nan ti nan kp*span 17.6
+  detail zone 1: kprime 0.0877 ku nan tu nan tan_l 615 l_use 154 shadow kp nan ti nan kp*span 6.0
+  detail zone 2: kprime 0.0914 ku nan tu nan tan_l 578 l_use 144 shadow kp nan ti nan kp*span 20.1
+  hold duty zone 0: 1200 C model nan / true 0.914; 1285 C model nan / true 1.500;
+  hold duty zone 1: 1200 C model nan / true 0.906; 1285 C model nan / true 1.500;
+  hold duty zone 2: 1200 C model 1.446 / true 0.948; 1285 C model 1.657 / true 1.500;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS ok kinds 2/2/2
+RXPLANT variant 3 ctot 22000 ct 0 maxramp 300
+RXZ 0 kp 0.0187097769 ki 5.0099502e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1157.08252 tau 12448.4111 dead 211.771378 fzon 1 fit_t 948.5 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 1 kp 0.00634234678 ki 4.37334791e-07 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 4240.50732 tau 48340.8945 dead 213.818451 fzon 1 fit_t 948.5 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 2 kp 0.0213748533 ki 6.58741919e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 988.06427 tau 10815.998 dead 204.383743 fzon 1 fit_t 948.5 fit_a 8.5 lsrc 2 alpha 0.000711763743 beta 1.27100763e-13 tamb 8.5 tlo 713.5 thi 948.5

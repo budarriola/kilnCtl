@@ -63,6 +63,7 @@
 #include <stdio.h>
 
 #include "readiness_http.h"
+#include "safety_trip_words.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -122,8 +123,9 @@ typedef enum {
  * agreement check greps readiness_http.c's append_item() calls for exactly
  * these, so an item renamed on one side and not the other fails the repo
  * checks rather than silently un-gating a firing. */
-/* Buffer size that holds the longest refusal text readiness_gate_evaluate() can emit untruncated
- * (167 chars today; test_readiness_gate.c asserts every message fits). */
+/* Buffer size that holds every refusal text readiness_gate_evaluate() emits untruncated, with a
+ * single latched safety-trip bit at most (test_readiness_gate.c asserts each). A multi-bit trip
+ * mask can exceed it and truncates; the S9 name and remedy are written first so they survive. */
 #define READINESS_GATE_MSG_CAP 192
 
 #define READINESS_GATE_KEY_RECOVERY_MODE "recovery_mode"
@@ -233,8 +235,11 @@ static inline readiness_gate_block_t readiness_gate_evaluate(const readiness_gat
                "mode & reboot now' on the Firmware update page.";
     } else if (readiness_safety_trip_status(f->safety_link_up, f->safety_trip_mask) == READY_NOT_DONE) {
         which = READINESS_GATE_BLOCK_SAFETY_TRIP;
-        text = "refused -- the safety processor has a TRIP latched. Clear it on the Safety page "
-               "(a reboot latches S6a mainFault; that is expected -- clear it, then start).";
+        if (msg && cap) {
+            int n = snprintf(msg, cap, "refused -- ");
+            if (n > 0 && (size_t)n < cap)
+                (void)safety_trip_refusal_words(f->safety_trip_mask, msg + n, cap - (size_t)n); /* histlead: plain wording */
+        }
     } else if (readiness_crash_report_status(f->crash_have_record, f->crash_acknowledged) ==
                READY_NOT_DONE) {
         which = READINESS_GATE_BLOCK_CRASH_REPORT;

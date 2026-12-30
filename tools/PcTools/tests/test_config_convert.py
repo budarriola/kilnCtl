@@ -238,6 +238,56 @@ def test_backward_conversion_drops_on_off_rules_and_reports_it():
     assert decoded["on_off_rules"] == []
 
 
+def _v5_profile(trims, seg=1):
+    return {
+        "name": "TrimTest", "zone_mask": 7,
+        "segments": [{"target_c": 100.0, "ramp_c_per_hr": 10.0, "dwell_min": 5, "seg_kind": 0,
+                      "io_target": 0, "io_state": 0, "io_blocking": 0, "io_leave_on_at_end": 0}],
+        "on_off_rules": [], "zone_trim_c": trims, "trim_seg": seg,
+    }
+
+
+def test_v5_blob_length_matches_firmware_448():
+    """sizeof(profile_persisted_v5_t): 4 + 440 (profile_t 424 + 3 floats + trim_seg + pad) + 4 crc."""
+    assert cc.PROFILE_VERSION == 5
+    assert len(cc._encode_v5(_v5_profile([0.0, 0.0, 0.0], 0xFF))) == 448
+
+
+def test_v5_trims_round_trip():
+    blob = cc._encode_v5(_v5_profile([0.0, 6.5, -3.0], 0))
+    version, profile = cc.decode_profile_blob(blob)
+    assert version == 5
+    assert profile["zone_trim_c"] == [0.0, 6.5, -3.0]
+    assert profile["trim_seg"] == 0
+    out, report = cc.convert_profile_blob(blob, 5)
+    assert out == blob and report.lossy is False
+
+
+def test_v4_blob_upgrades_with_zero_trims_and_none_segment():
+    v4 = cc._encode_v4({**_v5_profile([0.0] * 3), "on_off_rules": []})
+    out, report = cc.convert_profile_blob(v4, 5)
+    version, profile = cc.decode_profile_blob(out)
+    assert version == 5
+    assert profile["zone_trim_c"] == [0.0, 0.0, 0.0]
+    assert profile["trim_seg"] == 0xFF
+    assert report.lossy is False
+
+
+def test_v5_to_v4_drops_nonzero_trims_and_reports_it():
+    blob = cc._encode_v5(_v5_profile([0.0, 6.0, 0.0], 0))
+    out, report = cc.convert_profile_blob(blob, 4)
+    assert report.lossy is True
+    assert any(o.action == "dropped" and "trim" in o.detail for o in report.outcomes)
+    version, profile = cc.decode_profile_blob(out)
+    assert version == 4 and profile["zone_trim_c"] == [0.0, 0.0, 0.0]
+
+
+def test_v5_to_v4_zero_trims_not_lossy():
+    blob = cc._encode_v5(_v5_profile([0.0, 0.0, 0.0], 0xFF))
+    _, report = cc.convert_profile_blob(blob, 4)
+    assert report.lossy is False
+
+
 def test_unknown_target_version_refuses():
     blob = _pack_v1()
     with pytest.raises(cc.ConfigConvertError, match="not a known PROFILE_VERSION"):
@@ -406,7 +456,7 @@ def _build_v3_golden_nontrivial():
     buf[18] = 2  # tc_placement_mode
     struct.pack_into("<f", buf, 19, 999.5)  # abs_max_temp_c
     buf[23] = 0x0A  # tc_type -- out of range (> CONFIG_STORE_TC_TYPE_MAX_REAL=7), must clamp to default 3
-    buf[24:27] = bytes([11, 22, 33])  # ct_channel_map (no clamp defined for this field)
+    buf[24:27] = bytes([3, 2, 1])  # ct_channel_map (no clamp defined for this field)
     buf[27] = 1  # calibration_missing
     struct.pack_into("<f", buf, 28, 123.25)  # firing_margin_c
     struct.pack_into("<f", buf, 32, 45.75)  # overshoot_margin_c
@@ -495,7 +545,7 @@ def _build_v3_golden_nontrivial():
         "format_version": 3, "seq": 0x01020304, "fields_set": normalized_fields_set,
         "tc_source": 7, "borrowed_zone_index": 5, "tc_placement_mode": 2, "abs_max_temp_c": 999.5,
         "tc_type": 0x03,  # clamped from the out-of-range 0x0A
-        "ct_channel_map": [11, 22, 33], "calibration_missing": True,
+        "ct_channel_map": [3, 2, 1], "calibration_missing": True,
         "firing_margin_c": 123.25, "overshoot_margin_c": 45.75, "overshoot_time_s": 777,
         "max_rate_c_per_min": 12.125, "rate_window_s": 61, "blind_grace_s": 62, "frozen_window_s": 603,
         "tc_disagreement_c": 201.5, "tc_disagreement_time_s": 301, "tc_expected_offset_c": 1.5,
@@ -854,6 +904,7 @@ def _make_zone(**overrides):
     zone["zone_type"] = 1
     zone["failsafe_state"] = 0
     zone["tc_sheath_tau_s"] = 0
+    zone["model_source"] = 0
     zone["hyst_c"] = 1.1
     zone["min_on_s"] = 5
     zone["min_off_s"] = 6
@@ -883,6 +934,7 @@ def _make_zones_fields(**overrides):
         "max_simultaneous_relays": 0,
         "continue_on_zone_trip": 0,
         "safety_tc_type": 3,
+        "kiln_volume_dl": 1970,
         "zones": [zone, zone, zone],
         "timing_profile_count": 1,
         "timing_profiles": [tp, tp, tp],
@@ -895,7 +947,7 @@ def _make_zones_fields(**overrides):
 def test_zones_blob_encode_decode_round_trip():
     fields = _make_zones_fields()
     blob = cc.encode_zones_blob(fields)
-    assert len(blob) == cc.ZONES_CONFIG_BLOB_MAX_SIZE
+    assert len(blob) == cc._ZONES_CFG_TOTAL_SIZE
     version, decoded = cc.decode_zones_blob(blob)
     assert version == cc.ZONES_CFG_VERSION
     assert decoded["zones"][0]["coil_power_w"] == 1500.0
@@ -1083,3 +1135,10 @@ def test_cli_bad_input_reports_error(tmp_path, capsys):
     rc = cc.main([str(bad), "--to-version", "1", "--quiet"])
     assert rc == 1
     assert "error" in capsys.readouterr().err
+
+
+def test_encode_safety_config_v3_rejects_out_of_range_ct_channel_map():
+    fields = cc.safety_config_default_fields()
+    fields["ct_channel_map"] = [0, 1, 4]
+    with pytest.raises(ValueError, match="relay ids 0..3"):
+        cc.encode_safety_config_v3(fields)

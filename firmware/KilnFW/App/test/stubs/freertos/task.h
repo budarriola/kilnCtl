@@ -60,8 +60,12 @@ static inline TaskHandle_t xTaskGetCurrentTaskHandle(void) { return g_test_stub_
  * above). Neither is ever actually reached by those tests -- every call site
  * sits behind the pre-start guard under test -- these exist purely so the
  * translation unit compiles and links. */
-static inline TickType_t xTaskGetTickCount(void) { return 0; }
-static inline void vTaskDelay(TickType_t ticks) { (void)ticks; }
+/* Host tests may advance time by setting g_test_stub_tick (default 0). */
+__declspec(selectany) TickType_t g_test_stub_tick = 0;
+static inline TickType_t xTaskGetTickCount(void) { return g_test_stub_tick; }
+/* host: counts the yields (BACKUP-GAPS: the restore must give the CPU back once for each profile it validates) */
+static unsigned g_stub_vtaskdelay_calls;
+static inline void vTaskDelay(TickType_t ticks) { (void)ticks; g_stub_vtaskdelay_calls++; }
 
 /* 2026-08-22: added for boot_button.c's host tests (test_boot_button.c),
  * same reasoning as xTaskCreatePinnedToCore() above -- boot_button_start()

@@ -154,7 +154,7 @@ static void test_safety_trip_alone_refuses(void)
     set_fully_ready();
     s_fake_facts.safety_trip_mask = 0x0020u; /* SAFETY_TRIP_MAIN_FAULT, S6a (trip_mask = 1 << (reason-1) = 1 << 5) -- what a reboot latches */
     check_one_blocking_item("a latched safety trip refuses the start", READINESS_GATE_BLOCK_SAFETY_TRIP,
-                            "TRIP");
+                            "safety processor tripped");
 }
 
 static void test_crash_report_alone_refuses(void)
@@ -329,6 +329,152 @@ static void test_link_down_is_not_this_gates_refusal(void)
                "precondition: the shared predicate calls a down link CANNOT_YET");
     TEST_CHECK(!readiness_gate_refuses_start(NULL, 0, NULL),
                "a down safety link is not refused BY THIS GATE (relay_authority_on_blocked() is)");
+}
+
+static void test_item_class_trip_is_runtime_and_gate_still_refuses(void)
+{
+    /* Owner 2026-12-18: class is presentation only. safety_trip is runtime
+     * state (not a setup item) yet the firing gate must still refuse on it. */
+    TEST_SECTION("readiness_item_class: trip is runtime, setup items are setup, gate still refuses a trip");
+    TEST_CHECK(strcmp(readiness_item_class("safety_trip"), "runtime") == 0, "safety_trip is runtime");
+    TEST_CHECK(strcmp(readiness_item_class("network"), "setup") == 0, "network is setup");
+    {
+        static const char *const rt[] = {"safety_trip", "hardware", "safety_context", "ct_leak_alarm", "startup",
+                                         "startup_guard9", "crash_report", "recovery_mode", "cfg_fs",
+                                         "pico_update", "zone_aux_conversion", "safety_link_never_up"};
+        bool all_rt = true;
+        for (size_t i = 0; i < sizeof(rt) / sizeof(rt[0]); i++) {
+            all_rt = all_rt && strcmp(readiness_item_class(rt[i]), "runtime") == 0;
+        }
+        TEST_CHECK(all_rt, "all 12 runtime keys classify as runtime");
+        TEST_CHECK(strcmp(readiness_item_class_json("network"), "") == 0 &&
+                   strcmp(readiness_item_class_json("cfg_fs"), ",\"class\":\"runtime\"") == 0,
+                   "class JSON emitted only for runtime items");
+    }
+    TEST_CHECK(strcmp(readiness_item_class("estop_verified"), "setup") == 0 && strcmp(readiness_item_class("calibration"), "setup") == 0 &&
+               strcmp(readiness_item_class("safety_ceiling_match"), "setup") == 0, "estop_verified, calibration, safety_ceiling_match are setup");
+    TEST_CHECK(strcmp(readiness_item_class("brand_new_item"), "setup") == 0, "unknown key fails closed to setup");
+    set_fully_ready();
+    s_fake_facts.safety_link_up = true;
+    s_fake_facts.safety_trip_mask = 0x0080u;
+    TEST_CHECK(readiness_gate_refuses_start(NULL, 0, NULL), "an active trip still refuses a start (class changes nothing)");
+}
+
+static void test_trip_message_names_the_latched_reasons(void)
+{
+    /* Owner/coordinator 2026-12-18: an S7 E-stop latch must be named S7, not
+     * blamed on S6a; several bits are all listed. Refusal logic unchanged. */
+    char msg[256];
+    TEST_SECTION("refusal text decodes trip_mask (0x0080 -> S7, multi-bit lists all)");
+    set_fully_ready();
+    s_fake_facts.safety_link_up = true;
+    s_fake_facts.safety_trip_mask = 0x0080u;
+    msg[0] = '\0';
+    TEST_CHECK(readiness_gate_refuses_start(msg, sizeof(msg), NULL), "0x0080 refuses");
+    TEST_CHECK(strstr(msg, "S7") != NULL && strstr(msg, "Release the E-stop") != NULL && strstr(msg, "admin login needed") != NULL, "0x0080 text names S7 + remedy");
+    TEST_CHECK(strstr(msg, "S6a") == NULL, "0x0080 text does not blame S6a");
+    s_fake_facts.safety_trip_mask = 0x00A0u; /* S6a + S7 */
+    msg[0] = '\0';
+    TEST_CHECK(readiness_gate_refuses_start(msg, sizeof(msg), NULL), "0x00A0 refuses");
+    TEST_CHECK(strstr(msg, "S6a main ctrl fault, S7 E-stop") != NULL, "multi-bit text lists S6a and S7, comma-joined");
+    TEST_CHECK(strchr(msg, '"') == NULL && strchr(msg, '\\') == NULL, "trip text is JSON-safe");
+    /* histlead: every trip reason reads plainly: its existing short name, and a remedy that is right for it. */
+    {
+        bool ok = true;
+        for (unsigned b = 0; b < 16; b++) {
+            if (b == 10u) continue; /* bit 10 (S10) has no trip code: the name table says "unknown guard" */
+            char m[READINESS_GATE_MSG_CAP];
+            set_fully_ready();
+            s_fake_facts.safety_link_up = true;
+            s_fake_facts.safety_trip_mask = (uint16_t)(1u << b);
+            readiness_gate_evaluate(&s_fake_facts, m, sizeof(m));
+            bool named = strstr(m, safety_trip_words_short((uint8_t)(b + 1u))) != NULL;
+            bool starts = strncmp(m, "refused -- the safety processor tripped (", 41) == 0;
+            bool clearable = (b != 9u && b != 14u && b != 15u);
+            bool says_clear = strstr(m, "(admin login needed)") != NULL;
+            char bigm[1024]; readiness_gate_evaluate(&s_fake_facts, bigm, sizeof(bigm));
+            bool fits_lcd = strcmp(m, bigm) == 0; /* untruncated; the LCD modal is UI_CONFIRM_WIDTH_PX (400 px) wide and wraps it */
+            ok = ok && named && starts && (clearable == says_clear) && fits_lcd;
+            if (!(named && starts && (clearable == says_clear) && fits_lcd)) printf("  bit %u: %s\n", b, m);
+        }
+        TEST_CHECK(ok, "every trip bit: plain text, its name, Clear Trip + admin login only where clearing helps, untruncated in READINESS_GATE_MSG_CAP");
+    }
+    /* Every single bit and all bits, at the smallest real caller cap too. */
+    {
+        bool ok = true;
+        static const size_t caps[] = {256, 96, 40};
+        for (size_t c = 0; c < 3; c++) {
+            for (unsigned b = 0; b <= 16; b++) {
+                set_fully_ready();
+                s_fake_facts.safety_link_up = true;
+                s_fake_facts.safety_trip_mask = (b == 16) ? 0xFFFFu : (uint16_t)(1u << b);
+                memset(msg, 'X', sizeof(msg));
+                readiness_gate_block_t w = readiness_gate_evaluate(&s_fake_facts, msg, caps[c]);
+                ok = ok && w == READINESS_GATE_BLOCK_SAFETY_TRIP && memchr(msg, '\0', caps[c]) != NULL &&
+                     strchr(msg, '"') == NULL && strchr(msg, '\\') == NULL;
+            }
+        }
+        TEST_CHECK(ok, "all 16 single bits + 0xFFFF: refused, NUL-terminated within cap, JSON-safe");
+    }
+    /* Every single bit is untruncated at the 192-byte gate cap and in the 192-byte readiness detail. */
+    {
+        bool gate_ok = true, detail_ok = true;
+        for (unsigned b = 0; b < 16; b++) {
+            char big[1024], small[READINESS_GATE_MSG_CAP], d_big[1024], d_small[192];
+            set_fully_ready();
+            s_fake_facts.safety_link_up = true;
+            s_fake_facts.safety_trip_mask = (uint16_t)(1u << b);
+            readiness_gate_evaluate(&s_fake_facts, big, sizeof(big));
+            readiness_gate_evaluate(&s_fake_facts, small, sizeof(small));
+            gate_ok = gate_ok && strcmp(big, small) == 0;
+            /* readiness_http.c's safety_trip detail: prefix, then the words decoded straight after it. */
+            int nb = snprintf(d_big, sizeof(d_big), "safety trip latched (diag_trip_mask 0x%04X): ", (unsigned)(1u << b));
+            safety_trip_mask_words((uint16_t)(1u << b), d_big + nb, sizeof(d_big) - (size_t)nb);
+            int ns = snprintf(d_small, sizeof(d_small), "safety trip latched (diag_trip_mask 0x%04X): ", (unsigned)(1u << b));
+            safety_trip_mask_words((uint16_t)(1u << b), d_small + ns, sizeof(d_small) - (size_t)ns);
+            detail_ok = detail_ok && strcmp(d_big, d_small) == 0;
+        }
+        TEST_CHECK(gate_ok, "each single trip bit is untruncated at READINESS_GATE_MSG_CAP");
+        TEST_CHECK(detail_ok, "each single trip bit is untruncated in the 192-byte readiness detail");
+    }
+    /* S9 first: a full mask can never cut the S9 name and remedy off. */
+    {
+        char small[96];
+        safety_trip_mask_words(0xFFFFu, small, sizeof(small));
+        TEST_CHECK(strstr(small, "NOT clearable") != NULL && strstr(small, safety_trip_words_short(10u)) != NULL,
+                   "0xFFFF in a small buffer still carries the S9 name and its remedy");
+    }
+    /* Remedy precedence (M2). */
+    set_fully_ready();
+    s_fake_facts.safety_link_up = true;
+    s_fake_facts.safety_trip_mask = 0x0200u | 0x0080u;
+    readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
+    TEST_CHECK(strstr(msg, "NOT clearable") != NULL && strstr(msg, "Release the E-stop") == NULL, "S9 outranks E-stop remedy");
+    s_fake_facts.safety_trip_mask = 0x4000u | 0x0080u;
+    readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
+    TEST_CHECK(strstr(msg, "Power-cycle the safety processor") != NULL, "config-corrupt remedy outranks E-stop");
+    s_fake_facts.safety_trip_mask = 0x8000u;
+    readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
+    TEST_CHECK(strstr(msg, "Power-cycle the safety processor") != NULL, "self-test fail remedy is power-cycle");
+    s_fake_facts.safety_trip_mask = 0x0020u;
+    readiness_gate_evaluate(&s_fake_facts, msg, sizeof(msg));
+    TEST_CHECK(strstr(msg, "The main controller signalled a fault (a reboot can cause it)") != NULL &&
+               strstr(msg, "latches") == NULL, "S6a text: no blind-clear claim that a reboot latched it");
+    /* LOW-2: S9 first with its remedy even in a multi-bit mask and a small buffer */
+    {
+        static const uint16_t masks[] = {0x0207u, 0x02A5u /* 5 bits incl. S9 */, 0x8283u};
+        bool ok = true;
+        for (size_t k = 0; k < sizeof(masks) / sizeof(masks[0]); k++) {
+            char sm[96];
+            (void)safety_trip_refusal_words(masks[k], sm, sizeof(sm));
+            ok = ok && strstr(sm, "S9 contactor welded") != NULL && strstr(sm, "NOT clearable here") != NULL && memchr(sm, '\0', sizeof(sm)) != NULL;
+        }
+        TEST_CHECK(ok, "multi-bit masks: S9 name and NOT clearable remedy first, they survive a 96 B buffer");
+        char tm[READINESS_GATE_MSG_CAP];
+        (void)safety_trip_refusal_words(0x0008u, tm, sizeof(tm));
+        TEST_CHECK(strstr(tm, "when the test is done (admin login needed)") != NULL && strstr(tm, "Fix the cause") == NULL,
+                   "TEST trip (reason 4): clear it when the test is done, no fix-the-cause");
+    }
 }
 
 static void test_null_facts_are_not_a_green_light(void)
@@ -561,6 +707,8 @@ int main(void)
     test_ct_leak_alarm_alone_refuses();
     test_acknowledged_crash_does_not_block();
     test_link_down_is_not_this_gates_refusal();
+    test_item_class_trip_is_runtime_and_gate_still_refuses();
+    test_trip_message_names_the_latched_reasons();
     test_null_facts_are_not_a_green_light();
     test_no_message_buffer_does_not_change_the_decision();
     test_gate_and_display_agree_over_the_cross_product();

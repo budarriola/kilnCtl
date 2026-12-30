@@ -388,11 +388,17 @@ Exec-lifecycle view of `profile_executor_get_status()`.
              "profile_id":0,"profile_name":"bisque","zone_mask":5,
              "segment_index":1,"segment_count":3,"dwelling":false,
              "target_c":940.00,"segment_elapsed_s":4200,
-             "uptime_at_write_s":18300,"fault_guard":0,"fault_reason":""},
+             "uptime_at_write_s":18300,"fault_guard":0,"fault_reason":"",
+             "weak_release_mask":0,"weak_release_reason":0},
  "zones":[{"zone":0,"actual_c":310.20,"actual_valid":true,"relay_on":true,
            "duty":0.750,"control_mode":2,"faulted":false,
            "fault_reason":"","fault_guard":0}, ...]}
 ```
+
+`weak_release` (WP-WZ, weak-zone release of the keep-together hold-back) names the zone of the LATEST release
+(`zone`, -1 = none), the mask of every zone released this run, the reason (`none|equal_miss|backstop|cap`), the minutes it was held, and
+E and S at the release in cones of heat work (-1 = unavailable; since 2026-12-20 `equal_miss` and `backstop` mean the heating ended: the dashboard shows "could not keep up ... finished short", not a fault). While a lagging zone holds the schedule the page also says which zone is held back and why ("Bot is held at 1190 C (10 C below its setpoint) while Top catches up"): `leadBackoffNoticeHtml` reads `zones[].own_setpoint_c` (the commanded setpoint, which carries the lead back-off), `trim_applied_c`, `target_c` and `ramp_lock_lagging_mask`; no new field. It is live only. `last_run.weak_release_mask` and `weak_release_reason` (0 none, 1 equal miss,
+2 backstop, 3 cap) are the durable copy in the run record.
 
 `last_run` (added 2026-08-12, TODO.md 6A.3's "no auto-resume across reboot")
 is the record `run_state.c` persisted for the *previous* run, loaded at boot —
@@ -607,8 +613,9 @@ operator as a silent failure. The exceptions are the request-level failures
 that happen before parsing: `body missing or too large`, `body read failed`
 and `zone missing or invalid` are still plain `httpd_resp_send_err()`.
 
-`POST /api/autotune/abort` — no body, always 200 `ok`, records the abort
-reason `aborted from web UI`.
+**Where a run is watched and saved.** A successful start of an autotune or a current sweep (`/api/zones/current_sweep/start`) from the Zones page goes to the dashboard (`kcRunStarted` in app.js stores the run kind, its time and any start warning in sessionStorage; the warning is shown once and dropped after 60 s). The setup wizard keeps its in-page sweep, and profile firings start from the dashboard already. The dashboard run card (main_page.html) is driven by pollAutotune (5 s while a run is active, else 10 s) and the sweep status (5 s while a sweep runs or was just started, else 30 s). It shows the status and Abort (which re-checks the run is still active first). A finished **all-zones** autotune result offers Accept (only when it is unflagged and acceptable; otherwise the reason) and Discard result (`dismiss=1`). A **single-zone** result has no Accept or Discard on the dashboard: it shows a Review link to the Zones page (where the acknowledgements are) and Dismiss. A current sweep saves its measured normals itself; the card says so only when the CT map, CT scale, unmeasured-zone and nameplate checks report no problem, and otherwise lists them. A result is shown only if this page saw the run active (or it started less than 60 s ago), except an all-zones result, which always needs a decision.
+
+`POST /api/autotune/abort` — with no body it stops a run in flight (200 `ok`) and with no run active changes nothing (200 `ok: no run active`); the abort reason is `aborted from web UI`. The body `dismiss=1` is the operator's "Discard result" for a finished all-zones result: it erases it, answers 409 (nothing aborted, nothing discarded) while a run is active, and a body of 16 bytes or more is a 400.
 
 `POST /api/autotune/accept` — body is optional form-encoded
 `ack_unsettled=0|1` and `adopt_ceiling=0|1` (also accepts `true`/`false`; an

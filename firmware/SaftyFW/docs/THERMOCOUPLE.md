@@ -46,6 +46,14 @@ Here `~DRDY` is GPIO12 with a pull-up. So:
   straight into S5 as a sensor-invalid condition.
 - Keep the ordering `MAX31856.c` already documents: **sample `~DRDY` before the
   register burst**, because reading `CJTH`/`CJTL` is what releases it high again.
+- **Never ship `SAFTYFW_THERMO_ASSUME_DRDY=ON`.** That CMake option reads the part
+  on a conversion-time timer when no `~DRDY` edge arrives, which removes the
+  staleness detection above. It existed only for the old bench fixture with no
+  `~DRDY` wire. Gitignored build caches keep it. On 2026-12-18 a main-tree
+  `firmware/SaftyFW/build` still had it ON from that bench. The kiln image
+  be12c6763 embedded that Pico build, and it was replaced the same day. Build
+  kiln images only in a fresh worktree, and check the build log for the
+  "SAFTYFW_THERMO_ASSUME_DRDY is ON" message.
 
 ### The bus is not shared
 
@@ -67,7 +75,7 @@ rates and faster SPI is not needed. Use **4 MHz** in **SPI mode 1**
 
 The MAX31856 supports B/E/J/K/N/R/S/T. `KilnFW` ships **type K** for the zone
 thermocouples. **The safety thermocouple should not automatically match**, and
-which type is right depends on `tc_placement_mode` (`SAFETY_MODEL.md` §3).
+which type is right depends on where the probe sits (`tc_placement_mode` is deprecated and ignored since 2026-11-19; the own TC is always in-chamber).
 
 ### If `CHAMBER_AGREED` and the kiln fires above ~1200 °C, type K is the wrong choice
 
@@ -191,6 +199,11 @@ per-sample cost is one cached boolean read (`max31856_tc_type_verified()`).
 
 ## 3. Borrowing a main-board thermocouple
 
+> **2026-11-19: this section is historical.** `tc_source`, `tc_placement_mode` and `borrowed_zone_index` are deprecated
+> and ignored. Over-temperature (S1/S2/S10) uses the hottest of the own J7 reading and every working zone reading; an
+> own-TC fault (OPEN/OVUV/TCRANGE) is ridden through while at least one zone TC works, and S5 trips when none does.
+> The own TC is always treated as in-chamber. See `SAFETY_MODEL.md` section 3.
+
 `tc_source` (`SAFETY_MODEL.md` §3) allows the safety processor to use one of the
 **main board's** zone thermocouples instead of, or alongside, its own:
 
@@ -225,9 +238,8 @@ that has stopped converting keeps returning its last value; the ESP forwards it
 faithfully every 500 ms; and from the Pico's side **that is indistinguishable
 from a kiln holding a steady soak.**
 
-So the context frame carries a per-zone **`sample_counter`**, incremented by the
-ESP only when it actually consumes a fresh conversion — never merely because it
-built a frame (`firmware/CommonFW/docs/LINK_PROTOCOL.md` §4). Three distinct failures then
+So the context frame carries a per-zone **`sample_counter`**, which advances on every context frame in which every channel in the zone's mask is ok (no fault bits, not NaN, no SPI failure, at most 3 s old for a continuous channel, and for a one-shot channel only with a new conversion); `measured_valid` means the zone has a usable reading by the same per-channel rule. The Pico S13 stall detector therefore mostly fires for a multi-channel zone with one frozen channel; for a single-channel zone the ESP clears `measured_valid` and holds the counter together. Never advanced merely because a frame was built (`firmware/CommonFW/docs/LINK_PROTOCOL.md` §4). Because the counter is held while any channel is faulted, the per-zone near-ceiling TCRANGE S1 (SR-33) cannot use counter advances as evidence: it uses the same time-only 3 s window as the own TC (`S1_TCRANGE_PERSIST_S`), reset by OPEN, by a good reading, and whenever the context goes invalid or stale, so the window only runs while context frames keep arriving.
+Three distinct failures then
 become three distinct diagnoses:
 
 | Symptom | Guard | Meaning |
@@ -235,6 +247,8 @@ become three distinct diagnoses:
 | `sample_counter` frozen | **S13** | that channel stopped converting |
 | counter advancing, value frozen while heat is on | **S11** | the sensor itself is stuck |
 | no frames arriving | **S6** | the link, not the sensor |
+
+*OT-01 (owner 2026-11-28): a zone now uses exactly one thermocouple; multi-channel masks are refused on every write and a legacy stored one cannot fire. The multi-channel behaviour described here applies only to a legacy config until it is re-saved.*
 
 A borrowed reading whose counter is stale is treated as **invalid immediately**,
 not merely old — it is a number of unknown age.

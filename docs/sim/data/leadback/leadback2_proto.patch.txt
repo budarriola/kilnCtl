@@ -1,0 +1,126 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+index 182a50447..1412cadf9 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+@@ -62,8 +62,10 @@
+ 
+ #include <math.h>
+ #include <string.h>
++#include <stdlib.h>
+ 
+ #include "cone_table.h"
++float g_lb_e = NAN; /* LEADBACK scratch: the lead excess E (cones) of the latest evaluation */
+ 
+ void ramp_assist_zone_lag_tick(zone_runtime_t *z, bool lagging_now, float dt_s)
+ {
+@@ -1410,6 +1412,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
+             wzr_drop_caught(ex, (uint8_t)(wzr_forecast_caught_mask()));
+         }
+     }
++    g_lb_e = din.e_valid ? (float)din.e : NAN; /* LEADBACK scratch */
+     ex->wzr.near_eval = din.e_valid && (fabs(din.e - WZR_BACKSTOP_EXCESS_CONE) <= WZR_NEAR_CONE || din.e > WZR_BACKSTOP_EXCESS_CONE ||
+                                         (din.s_valid && fabs(din.e - din.s) <= WZR_NEAR_CONE));
+     const wzr_reason_t why = wzr_decide(&ex->wzr, &din);
+@@ -1462,7 +1465,28 @@ void weak_release_lead_tick(s_exec_state_t *ex, const bool *sensor_ok, float dt_
+     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+         if ((ex->wzr_cand & (1u << zi)) && (elig & (1u << zi)) && ex->zones[zi].actual_c < cand_low) cand_low = ex->zones[zi].actual_c;
+     }
+-    if (cand_low < 1.0e8f) { ex->wzr_low_c = cand_low; ex->wzr_nocand_s = 0.0f; }
++    static int lb_mode = -1; static float lb_rate = 0.1f, lb_floor = 25.0f, lb_drop = 5.0f; bool lb_fell = false; /* LEADBACK scratch */
++    if (lb_mode < 0) { lb_mode = getenv("LB_MODE") ? atoi(getenv("LB_MODE")) : 0; if (getenv("LB_RATE")) lb_rate = (float)atof(getenv("LB_RATE")); if (getenv("LB_FLOOR")) lb_floor = (float)atof(getenv("LB_FLOOR")); if (getenv("LB_DROP")) lb_drop = (float)atof(getenv("LB_DROP")); } /* bits: 1 a ratchet, 2 b slow fall (LB_RATE C/min), 4 c no cooling of a lead, 8 d floor target - LB_FLOOR */
++    if (cand_low < 1.0e8f) {
++        const bool cand_now_g = true; float ref = cand_low; const bool eng = ex->wzr_backoff_mask != 0 && ex->wzr_low_c > 0.0f;
++        if (eng && (lb_mode & 1) && ex->wzr_low_c > ref) ref = ex->wzr_low_c;
++        if (eng && (lb_mode & 2) && ex->wzr_low_c - lb_rate / 60.0f * dt_s > ref) ref = ex->wzr_low_c - lb_rate / 60.0f * dt_s;
++        if ((lb_mode & 8) && ex->target_c - lb_floor > ref) ref = ex->target_c - lb_floor;
++        if (lb_mode & 32) { /* g: latch release. The back-off ends for the rest of the segment when every held-back candidate is at full duty and its lowest reading rose less than LB_GRISE C in LB_GWIN s, for LB_GHOLD s running */
++            static float hist[64]; static int hn, hseg = -1; static bool lat; static float hold_s;
++            if (hseg != (int)ex->segment_index) { hseg = (int)ex->segment_index; hn = 0; lat = false; hold_s = 0.0f; }
++            const float gw = getenv("LB_GWIN") ? (float)atof(getenv("LB_GWIN")) : 600.0f, gr = getenv("LB_GRISE") ? (float)atof(getenv("LB_GRISE")) : 1.0f, gh = getenv("LB_GHOLD") ? (float)atof(getenv("LB_GHOLD")) : 300.0f;
++            bool full = true; for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) if ((ex->wzr_cand & (1u << zi)) && ex->zones[zi].duty < 0.95f) full = false;
++            static float acc; acc += dt_s; if (acc >= 10.0f) { acc = 0.0f; hist[hn % 64] = cand_low; hn++; }
++            const int back = (int)(gw / 10.0f); const bool have = hn > back && back < 64;
++            const bool flat = have && eng && cand_now_g && (cand_low - hist[(hn - 1 - back) % 64] < gr);
++            if (!lat) { if (eng && cand_now_g && full && flat) hold_s += dt_s; else hold_s = 0.0f; if (hold_s >= gh) lat = true; }
++            if (lat) lb_fell = true; }
++        if ((lb_mode & 128) && isfinite(g_lb_e) && g_lb_e < (getenv("LB_JE") ? (float)atof(getenv("LB_JE")) : 0.0f)) lb_fell = true; /* j: no back-off while the leads are behind the plan (E < LB_JE cone): the end rule cannot fire then, the withheld heat is heat the plan still needs */
++        if (lb_mode & 16) { static float pk = 0.0f; static bool rel = false; /* e: the back-off is released while the laggard is more than LB_DROP below its best reading since the engagement, and returns when it is back within half of it */
++            if (!rel) { if (!eng || cand_low > pk) pk = cand_low; if (eng && cand_low < pk - lb_drop) rel = true; } else if (cand_low >= pk - 0.5f * lb_drop) rel = false;
++            lb_fell = rel; }
++        ex->wzr_low_c = ref; ex->wzr_nocand_s = 0.0f; }
+     else if (ex->wzr_nocand_s < 1.0e6f) ex->wzr_nocand_s += dt_s;
+     const float low = ex->wzr_low_c;
+     /* Engaged while a candidate holds the schedule, and for WZR_BACKOFF_GRACE_S after the last one (an engaged zone only; no new engagement in the grace). */
+@@ -1482,10 +1506,12 @@ void weak_release_lead_tick(s_exec_state_t *ex, const bool *sensor_ok, float dt_
+          * held back stays so (it sits below the target because of the back-off) until it is within half the back-off of the lowest reading. */
+         const bool keeps_up = (ex->target_c + fminf(z->trim_applied_c, 0.0f) - z->actual_c) <= EXEC_RAMP_LOCK_BAND_C(zi);
+         const bool was = (ex->wzr_backoff_mask & (1u << zi)) != 0;
+-        if ((cand_now || grace) && near_peak && !ex->at_run && n >= 2 && (elig & (1u << zi)) && !(ex->wzr_cand & (1u << zi)) &&
++        if (!lb_fell && (cand_now || grace) && near_peak && !ex->at_run && n >= 2 && (elig & (1u << zi)) && !(ex->wzr_cand & (1u << zi)) &&
+             ((!grace && keeps_up && z->actual_c > low + WZR_LEAD_BACKOFF_C) || (was && z->actual_c > low + 0.5f * WZR_LEAD_BACKOFF_C))) {
+             const float sp = zone_base_setpoint_c(z, zi) + z->trim_applied_c;
+-            const float want = low + WZR_LEAD_BACKOFF_C;
++            float want = low + WZR_LEAD_BACKOFF_C;
++            static float lb_r0[3]; if (lb_mode & 64) { if (!was) lb_r0[zi] = z->actual_c; if (want < lb_r0[zi]) want = lb_r0[zi]; } /* LEADBACK h: a lead is never held below its own reading at the start of its back-off */
++            if ((lb_mode & 4) && want < z->actual_c) want = z->actual_c; /* LEADBACK c: a lead is never cooled by the back-off */
+             if (want < sp) { b = want - sp; engaged |= (uint8_t)(1u << zi); }
+         }
+         /* the offset comes back slowly: a lead that was held 19 C down must not see the setpoint jump (guard 1 reads that as a heating failure) */
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+index 23c49ccc6..5a7ad8ba9 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+@@ -13,6 +13,7 @@
+ #include "profile_executor_internal.h"
+ 
+ #include <math.h>
++#include <stdio.h>
+ 
+ #include "esp_log.h"
+ 
+@@ -2026,6 +2027,9 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
+     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
+     float peer_climb[4];
+     const bool have_peers = plateau_peer_climbs(zi, peer_climb);
++    { /* LEADBACK scratch diagnostic */
++        const bool t_ok = plateau_trip_ok(zi, gs, ct_ev), sh_ok = plateau_shape_ok_peers(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL), pe_ok = plateau_peers_ok(zi); float oc[4] = {0,0,0,0}; plateau_climbs(&s_exec.plateau[zi], oc);
++        printf("RXPLATEAU zone %u reason %d trip_ok %d shape_ok %d peers_ok %d have_peers %d own %.2f %.2f %.2f %.2f peers %.2f %.2f %.2f %.2f\n", (unsigned)zi, (int)gs->reason, (int)t_ok, (int)sh_ok, (int)pe_ok, (int)have_peers, (double)oc[0], (double)oc[1], (double)oc[2], (double)oc[3], (double)peer_climb[0], (double)peer_climb[1], (double)peer_climb[2], (double)peer_climb[3]); }
+     if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_shape_ok_peers(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL) || !plateau_peers_ok(zi)) return false;
+     if (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* one-zone kiln only: a usable safety thermocouple at or over plan, or far from the zone, says the zone reading is false-low: a fault. Cost: a sliding zone thermocouple on a multi-zone kiln ends finished short */
+     const int guard = gs->reason == THERMAL_GUARD_TRIP_DRIFT ? 4 : 1;
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 19b1c7048..5ac71e89e 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -727,6 +727,8 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+         }
+         if (getenv("RX_PROBELOG")) rx_probelog(t, nz); /* G1QUICK-M4 diagnostic, default off */
+         float duty[NZ] = {0, 0, 0};
++        static int ceil_on = -1; static double ceil_t0 = -1.0; /* LEADBACK2 scratch: RX_CEIL=1: from the start of the last segment every element at full duty, no end of run (the plant's own ceiling); RX_CEILTRACE=1 prints S and cone per zone every 10 min after it */
++        if (ceil_on < 0) ceil_on = 0; if (ceil_t0 < 0.0 && (getenv("RX_CEIL_SP") ? s_exec.target_c >= (float)atof(getenv("RX_CEIL_SP")) : s_exec.segment_index == prof.segment_count - 1u) && prof.segment_count > 1u) ceil_t0 = t;
+         for (int z = 0; z < nz; z++) {
+             const bool cmd = (cmd_override && z == fault_zone) ? cmd_ov_on : s_exec.zones[z].relay_commanded_on;
+             tl_on[z] += cmd ? 1.0 : 0.0;
+@@ -754,6 +756,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+                 printf("RX_LID: t=%.0f s every zone extra loss x%.2f of its element power at 1100 C\n", (double)t, (double)lf);
+             }
+         }
++        if (getenv("RX_CEIL") && ceil_t0 >= 0.0) { duty[0] = duty[1] = duty[2] = 1.0f; ceil_on = 1; }
+         sim_kiln_step(&s_ps, &s_pc, duty, 1.0f);
+         if (s_shadow) sim_kiln_step(&s_ps2, &s_pc2, duty, 1.0f);
+         if (s_exec.state == PROFILE_EXEC_RUNNING) for (int z = 0; z < nz; z++) { /* HWINDOW instrumentation */
+@@ -992,12 +995,13 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+                        (double)s_ps.zone[2].sensor_node_c, (double)s_exec.zones[0].dwell_credit_s, (double)s_exec.zones[1].dwell_credit_s, (double)s_exec.zones[2].dwell_credit_s, (double)s_exec.dwell_credit_applied_s,
+                        (double)s_exec.zones[0].lead_backoff_c, (double)s_exec.zones[1].lead_backoff_c, (double)s_exec.zones[2].lead_backoff_c, (double)zone_commanded_setpoint_c(&s_exec.zones[0], 0), (double)zone_commanded_setpoint_c(&s_exec.zones[1], 1), (double)zone_commanded_setpoint_c(&s_exec.zones[2], 2));
+         }
++        if (getenv("RX_CEILTRACE") && ceil_t0 >= 0.0 && ((long)(t - ceil_t0) % 600) == 0) printf("CEIL t %.0f s (+%.2f h) S %.1f %.1f %.1f cone %+.2f %+.2f %+.2f duty %.0f %.0f %.0f sp %.1f\n", t, (t - ceil_t0) / 3600.0, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, rx_off(row, hw, 0), rx_off(row, hw, 1), rx_off(row, hw, 2), (double)duty[0], (double)duty[1], (double)duty[2], (double)s_exec.target_c);
+         tl_n += 1.0;
+         if (tl_s > 0.0 && injected && fmod(t - inj_t, tl_s) < 0.5)
+             printf("TL +%5.2f h (t %.2f h) true S %.0f %.0f %.0f | read %.0f %.0f %.0f | sp %.0f seg %d dwell %d lock %d rt %d%d%d state %d arrival_wait %.0f s stretch %.0f s | duty(avg since last) %.2f %.2f %.2f\n", (t - inj_t) / 3600.0, t / 3600.0, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c,
+                    (double)meas[0], (double)meas[1], (double)meas[2], (double)s_exec.target_c, (int)s_exec.segment_index, (int)s_exec.dwelling, (int)s_exec.ramp_lock_held, (int)s_exec.zones[0].rt_active, (int)s_exec.zones[1].rt_active, (int)s_exec.zones[2].rt_active, (int)s_exec.state, (double)s_exec.arrival_wait_s, (double)s_exec.stretch_total_s, tl_on[0] / tl_n, tl_on[1] / tl_n, tl_on[2] / tl_n);
+         if (tl_s > 0.0 && injected && fmod(t - inj_t, tl_s) < 0.5) { tl_on[0] = tl_on[1] = tl_on[2] = 0.0; tl_n = 0.0; }
+-        if (s_exec.state == PROFILE_EXEC_DONE || s_exec.state == PROFILE_EXEC_FAULTED || s_exec.state == PROFILE_EXEC_IDLE) {
++        if (!ceil_on && (s_exec.state == PROFILE_EXEC_DONE || s_exec.state == PROFILE_EXEC_FAULTED || s_exec.state == PROFILE_EXEC_IDLE)) {
+             o->finished = s_exec.state == PROFILE_EXEC_DONE, o->faulted = s_exec.state == PROFILE_EXEC_FAULTED;
+             o->t_end_s = t;
+             if (!hold_noted) { hold_noted = true, o->t_hold_end_s = t; for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); rx_sec_note(row, o); }

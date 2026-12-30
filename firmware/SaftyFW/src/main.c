@@ -21,6 +21,7 @@
 
 #include "pico/stdlib.h"
 
+#include "flash_lockout.h"
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -31,7 +32,8 @@
 
 #include "board_pins.h"
 #include "boot_reason.h"
-#include "hal_scratch.h" // HAL Phase 3 item 1 -- claims for every real scratch owner, see the block in main() below
+#include "hal_scratch.h"
+#include "own_ok_persist.h" // HAL Phase 3 item 1 -- claims for every real scratch owner, see the block in main() below
 #include "clear_trip_diag.h" // 2026-08-23 round 4, CLEAR_TRIP crash checkpoints, see its own header comment
 #include "watchdog_overdue_diag.h" // 2026-08-23, the CLEAR_TRIP investigation's actual conclusion, see its own header comment
 #include "startup_diag.h"
@@ -69,6 +71,11 @@
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
 {
     (void)xTask;
+
+    // L5 (PO-01): K4 off FIRST. A fatal hook spins with interrupts disabled until the watchdog resets the chip,
+    // which is a second or more with the relay possibly still energized. A single GPIO output write is safe in
+    // this context (same raw write main() uses as its first statement).
+    gpio_put(SAFTYFW_PIN_RELAY, 0);
 
     // DO NOT REMOVE THE WRITE BELOW AS DEAD WEIGHT. It is not decoration --
     // it is the ONLY reason the CLEAR_TRIP-reboots-the-Pico investigation
@@ -164,6 +171,9 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
 
 void vApplicationMallocFailedHook(void)
 {
+    // L5 (PO-01): K4 off FIRST, before the diagnostic write and the spin (see the overflow hook above).
+    gpio_put(SAFTYFW_PIN_RELAY, 0);
+
     // 2026-09-09: same treatment, and for the same reason, as the stack-
     // overflow hook above -- until this line existed, a heap exhaustion on
     // this board disabled interrupts, hung, let the unfed 1 s watchdog
@@ -300,6 +310,7 @@ int main(void)
     (void)hal_scratch_claim(3u, "startup_diag", HAL_SCRATCH_TAG_NONE);
     (void)hal_scratch_claim(5u, "watchdog_overdue_diag", 0xD9u);
     (void)hal_scratch_claim(5u, "stack_overflow_hook", 0xE3u);
+    (void)hal_scratch_claim(5u, "own_ok_persist", 0xC7u); // AT-15: S5 ride-through allowance across a benign reboot
     // 2026-09-09: slot 5's two other legitimate co-owners -- see
     // watchdog_fatal_diag_t's doc comment (watchdog_overdue_diag_codec.h).
     // Both write raw MMIO (vApplicationMallocFailedHook() in this file;
@@ -348,7 +359,17 @@ int main(void)
     // reason, clear it so an unrelated future reset does not re-report a
     // stale one. Safe to do unconditionally: boot_reason above already holds
     // whatever this boot needs.
-    boot_reason_clear_trip();
+    // L1: a watchdog reset must not erase a latched S9 (K4 welded); safety_core re-latches it on its first
+    // tick, which rewrites scratch via boot_reason_latch_trip().
+    if (boot_reason_s9_latched_at_watchdog(&boot_reason)) {
+        safety_core_restore_s9_latch();
+    }
+    // Owner 2026-11-29: S7 latched at a deliberate (update/rollback) reboot survives it, whatever GPIO9 says now.
+    if (boot_reason_estop_latched_at_reboot(&boot_reason)) {
+        safety_core_restore_estop_latch(); // scratch stays flagged until an operator clear wipes it
+    } else {
+        boot_reason_clear_trip();
+    }
 
     // --- Step 3b: read the CLEAR_TRIP crash checkpoint; clear it. -----------
     // 2026-08-23 round 4 of the CLEAR_TRIP-reboots-the-Pico investigation:
@@ -448,6 +469,9 @@ int main(void)
     }
     (void)watchdog_overflow_diag; // fully absorbed into watchdog_fatal_diag above; kept as its own read/cache for existing callers of watchdog_overflow_diag_get_cached()
 
+    // AT-15: a benign reboot (no watchdog timeout, no latched trip) of an active firing keeps the
+    // own-TC ride-through allowance; read it before the shared register is cleared below.
+    own_ok_persist_boot_read(!boot_reason.watchdog_caused_reboot && !boot_reason.trip_reason_valid);
     watchdog_overdue_diag_clear(); // clears the one shared register regardless of which format was present
 
     // --- Step 4: config from flash. ------------------------------------------
@@ -575,6 +599,10 @@ int main(void)
         }                                    \
     } while (0)
 
+    // Persistent per-core flash lockout tasks (static; see flash_lockout.c).
+    if (!flash_lockout_init()) {
+        console_uart_puts("SaftyFW: flash_lockout_init failed\r\n");
+    }
     SAFTYFW_START_TASK(WATCHDOG_CHECKIN_RELAY_OWNER, relay_owner_start());
     SAFTYFW_START_TASK(SAFTYFW_START_BIT_WATCHDOG_TASK, watchdog_task_start());
     SAFTYFW_START_TASK(WATCHDOG_CHECKIN_SAFETY_CORE, safety_core_start());

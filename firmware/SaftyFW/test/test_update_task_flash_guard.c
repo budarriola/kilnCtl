@@ -157,8 +157,22 @@ static void test_malformed_extent_fails_closed(void)
     TEST_CHECK(reversed_extent, "a reversed extent (end < start) must also fail closed as \"overlap\"");
 }
 
+static void test_new_image_staged(void)
+{
+    TEST_SECTION("update_task_flash_guard_new_image_staged -- pending image in the other slot");
+    /* staged (len 1000, crc 0xAA) vs BEGIN header (len 1000, crc 0xAA) = match */
+    TEST_CHECK(update_task_flash_guard_new_image_staged(true, 0, 1, true, 1000, 0xAA, 1000, 0xAA), "running A, B pending, header matches -> staged");
+    TEST_CHECK(update_task_flash_guard_new_image_staged(true, 1, 0, true, 1000, 0xAA, 1000, 0xAA), "running B, A pending, header matches -> staged");
+    TEST_CHECK(!update_task_flash_guard_new_image_staged(true, 0, 1, true, 1000, 0xAA, 1000, 0xBB), "pending image has a different CRC (other image X) -> not staged");
+    TEST_CHECK(!update_task_flash_guard_new_image_staged(true, 0, 1, true, 1000, 0xAA, 2000, 0xAA), "pending image has a different length -> not staged");
+    TEST_CHECK(!update_task_flash_guard_new_image_staged(true, 0, 0, true, 1000, 0xAA, 1000, 0xAA), "active is the running slot (confirming) -> not staged");
+    TEST_CHECK(!update_task_flash_guard_new_image_staged(true, 0, 1, false, 1000, 0xAA, 1000, 0xAA), "active not pending (VALID/STAGED) -> not staged");
+    TEST_CHECK(!update_task_flash_guard_new_image_staged(false, 0, 1, true, 1000, 0xAA, 1000, 0xAA), "running slot unknown -> not staged");
+}
+
 void run_test_update_task_flash_guard(void)
 {
+    test_new_image_staged();
     test_extent_validity();
     test_flat_image_overlaps_metadata_sector();
     test_flat_image_overlaps_slot_a_prefix();

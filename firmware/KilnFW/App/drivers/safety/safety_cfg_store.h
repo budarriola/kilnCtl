@@ -161,6 +161,10 @@ size_t safety_cfg_store_param_count(void);
  * should use safety_cfg_store_lookup() instead. */
 bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out);
 
+/* onezone1a: tri-state read of tc_placement_mode (0x0103) from this cache without copying a row. *out_known is false when the parameter was never fetched
+ * (the safety thermocouple witness rule treats that as "not usable"); *out_chamber is true only for CHAMBER_AGREED (0), false for EXTERNAL_OVERHEAT. */
+void safety_cfg_store_get_tc_placement(bool *out_known, bool *out_chamber);
+
 /* Looks up param_id's type/name without touching this cache's stored value --
  * used by safety_cfg_http.c's POST handler to learn how to parse an
  * operator-submitted value BEFORE calling safety_link_send_set_param(), and
@@ -246,6 +250,10 @@ bool safety_cfg_store_cache_is_stale(void);
  * stale, closing the "cache refresh and divergence-latch update are separate
  * events" race described in that finding without adding a cross-module lock. */
 uint32_t safety_cfg_store_cache_generation(void);
+
+/* WP8b H1: registers a function called (on the refetching task, RAM-only work expected) after every refetch that replaced the
+ * cache. zones_config_store.c uses it to re-report a J7 zone's witness meaning stamp (the Pico's tc_type / tc_offset_c). */
+void safety_cfg_store_set_refetch_listener(void (*fn)(void));
 
 /* True once the cache holds Pico-sourced values (a successful refetch, or an
  * NVS load with config_crc != 0). False for the empty default cache. */
@@ -378,12 +386,11 @@ typedef enum {
  * the worst honest mis-entry at roughly a 20x over-read instead of an
  * unbounded one.
  *
- * This bound deliberately lives HERE, on the ESP entry surface, and not on
- * the Pico: config_params.c range-checks gain for finiteness only, because
- * CONFIG_REFERENCE.md documents no constraint on it and inventing one at the
- * protocol layer is exactly the unstated "tight sensible bound" COMMISSIONING.md's
- * discipline forbids. Refusing a nonsensical ENTRY is a different thing from
- * narrowing the protocol's accepted range.
+ * This 0.05..2.0 entry bound lives HERE, on the ESP entry surface, and is
+ * tighter than the Pico's own protocol range (SaftyFW config_params.h:
+ * CT_SCALE 0x0308-0x030A and 0x030B-0x030D accept 1e-4..1e6, ct_cal gain
+ * 0..10). Refusing a nonsensical ENTRY is a different thing from narrowing
+ * the protocol's accepted range.
  *
  * Note that cs_counts_to_amps() already substitutes CS_DEFAULT_GAIN for a
  * stored value <= 0. That fallback is a last-ditch guard against an

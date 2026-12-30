@@ -77,7 +77,7 @@ ZONES_CFG_T / KILN_PACKAGE (landed 2026-09-24, see the "zones_blob store" and
 "kiln_package store" section comments below for the full derivation):
   - "zones_blob" (kind "kilnctl_zones_blob"): the ESP's raw zones_cfg_t
     NVS/blob record (firmware/KilnFW/App/drivers/persist/
-    zones_config_json.h, ZONES_CFG_VERSION, currently 27). STAGE 1:
+    zones_config_json.h, ZONES_CFG_VERSION, currently 30). STAGE 1:
     decodes/encodes the CURRENT version byte-exactly (offsets cross-checked
     against zone_cfg_v25_t's real `_Static_assert`s, and pinned field by
     field by a firmware-generated golden: KilnFW's host test
@@ -261,10 +261,13 @@ def detect_kind(doc: dict) -> str:
 # check_config_convert_mirror.py, this module's own mirror-drift check.
 # ---------------------------------------------------------------------------
 
-PROFILE_VERSION = 4  # profiles_http.c PROFILE_VERSION
+PROFILE_VERSION = 5  # profiles_http.c PROFILE_VERSION
 PROFILE_NAME_MAX_LEN = 15  # profiles_types.h PROFILE_NAME_MAX_LEN
 PROFILE_MAX_SEGMENTS = 12  # profiles_types.h PROFILE_MAX_SEGMENTS
 PROFILE_MAX_ON_OFF_RULES = 8  # profiles_types.h PROFILE_MAX_ON_OFF_RULES
+PROFILE_TRIM_ZONES = 3  # profiles_types.h PROFILE_TRIM_ZONES (THERMO_CHANNEL_COUNT)
+PROFILE_TRIM_SEG_NONE = 0xFF  # profiles_types.h PROFILE_TRIM_SEG_NONE
+PROFILE_V4 = 4  # last version without trims
 
 _NAME_LEN = PROFILE_NAME_MAX_LEN + 1  # + NUL
 _HEADER_FMT = "<B3x" + f"{_NAME_LEN}s" + "BB2x"  # version, name, zone_mask, segment_count
@@ -279,11 +282,18 @@ _PERSISTED_V4_FMT = (
     _HEADER_FMT + _SEG_V3_FMT * PROFILE_MAX_SEGMENTS + "B3x" + _RULE_FMT * PROFILE_MAX_ON_OFF_RULES + "I"
 )
 
+_TRIM_TAIL_FMT = f"{PROFILE_TRIM_ZONES}fB3x"  # zone_trim_c[PROFILE_TRIM_ZONES], trim_seg (+ pad to 4)
+_PERSISTED_V5_FMT = (
+    _HEADER_FMT + _SEG_V3_FMT * PROFILE_MAX_SEGMENTS + "B3x" + _RULE_FMT * PROFILE_MAX_ON_OFF_RULES
+    + _TRIM_TAIL_FMT + "I"  # + crc32
+)
+
 _EXPECTED_LEN = {
     1: struct.calcsize(_PERSISTED_V1_FMT),
     2: struct.calcsize(_PERSISTED_V2_FMT),
     3: struct.calcsize(_PERSISTED_V3_FMT),
-    PROFILE_VERSION: struct.calcsize(_PERSISTED_V4_FMT),
+    PROFILE_V4: struct.calcsize(_PERSISTED_V4_FMT),
+    PROFILE_VERSION: struct.calcsize(_PERSISTED_V5_FMT),
 }
 
 _DEFAULT_SEGMENT = {
@@ -352,8 +362,11 @@ def decode_profile_blob(blob: bytes) -> "tuple[int, dict]":
     elif version == 3:
         fmt = _PERSISTED_V3_FMT
         seg_fields = 8
-    else:
+    elif version == PROFILE_V4:
         fmt = _PERSISTED_V4_FMT
+        seg_fields = 8
+    else:
+        fmt = _PERSISTED_V5_FMT
         seg_fields = 8
 
     vals = list(struct.unpack(fmt, blob))
@@ -387,7 +400,7 @@ def decode_profile_blob(blob: bytes) -> "tuple[int, dict]":
     segments = segments[:segment_count]
 
     on_off_rules = []
-    if version == PROFILE_VERSION:
+    if version >= PROFILE_V4:
         on_off_rule_count = vals[i]; i += 1
         for _ in range(PROFILE_MAX_ON_OFF_RULES):
             (segment_index, zone_index, enable, phase_mask, direction_mask, temp_source,
@@ -402,11 +415,19 @@ def decode_profile_blob(blob: bytes) -> "tuple[int, dict]":
             })
         on_off_rules = on_off_rules[:on_off_rule_count]
 
+    zone_trim_c = [0.0] * PROFILE_TRIM_ZONES
+    trim_seg = PROFILE_TRIM_SEG_NONE
+    if version == PROFILE_VERSION:
+        zone_trim_c = list(vals[i:i + PROFILE_TRIM_ZONES]); i += PROFILE_TRIM_ZONES
+        trim_seg = vals[i]; i += 1
+
     profile = {
         "name": name,
         "zone_mask": zone_mask,
         "segments": segments,
         "on_off_rules": on_off_rules,
+        "zone_trim_c": zone_trim_c,
+        "trim_seg": trim_seg,
     }
     return version, profile
 
@@ -436,10 +457,10 @@ def _encode_v3(profile: dict) -> bytes:
     return body + struct.pack("<I", _crc32(body + b"\x00\x00\x00\x00"))
 
 
-def _encode_v4(profile: dict) -> bytes:
+def _encode_rules_body(profile: dict, version: int) -> bytes:
     segs = (profile["segments"] + [_DEFAULT_SEGMENT] * PROFILE_MAX_SEGMENTS)[:PROFILE_MAX_SEGMENTS]
     rules = (profile["on_off_rules"] + [_DEFAULT_RULE] * PROFILE_MAX_ON_OFF_RULES)[:PROFILE_MAX_ON_OFF_RULES]
-    body = struct.pack("<B3x", PROFILE_VERSION)
+    body = struct.pack("<B3x", version)
     body += struct.pack(f"<{_NAME_LEN}sBB2x", _encode_name(profile["name"]), profile["zone_mask"],
                          len(profile["segments"]))
     for s in segs:
@@ -454,6 +475,18 @@ def _encode_v4(profile: dict) -> bytes:
             r["direction_mask"], r["temp_source"], r["temp_ref_zone"], r["temp_cmp"],
             r["temp_threshold_c"], r["time_start_s"], r["time_stop_s"], r["invert"],
         )
+    return body
+
+
+def _encode_v4(profile: dict) -> bytes:
+    body = _encode_rules_body(profile, PROFILE_V4)
+    return body + struct.pack("<I", _crc32(body + b"\x00\x00\x00\x00"))
+
+
+def _encode_v5(profile: dict) -> bytes:
+    body = _encode_rules_body(profile, PROFILE_VERSION)
+    trims = list(profile.get("zone_trim_c", [0.0] * PROFILE_TRIM_ZONES))
+    body += struct.pack("<" + _TRIM_TAIL_FMT, *trims, profile.get("trim_seg", PROFILE_TRIM_SEG_NONE))
     return body + struct.pack("<I", _crc32(body + b"\x00\x00\x00\x00"))
 
 
@@ -483,11 +516,19 @@ def convert_profile_blob(blob: bytes, target_version: int) -> "tuple[bytes, Conv
             report.add("segments", "seg_kind/io_target/io_state/io_blocking/io_leave_on_at_end", "defaulted",
                         "source predates relay/IO segments (PROFILE_VERSION 2->3); every segment defaults to "
                         "PROFILE_SEG_KIND_ZONE_RAMP with IO fields cleared, exactly firmware's own migration")
-        if source_version < PROFILE_VERSION <= target_version:
+        if source_version < PROFILE_V4 <= target_version:
             report.add("on_off_rules", "on_off_rule_count/on_off_rules", "defaulted",
                         "source predates on/off rules (PROFILE_VERSION 3->4); on_off_rule_count=0, "
                         "reproducing today's behavior exactly (no rule for any segment/zone)")
-        if target_version < PROFILE_VERSION <= source_version and profile["on_off_rules"]:
+        if source_version < PROFILE_VERSION <= target_version:
+            report.add("zone_trim_c", "zone_trim_c/trim_seg", "defaulted",
+                        "source predates per-zone peak trims (PROFILE_VERSION 4->5); every trim 0 and "
+                        "trim_seg 0xFF, reproducing today's behavior exactly")
+        if target_version < PROFILE_VERSION <= source_version and any(profile["zone_trim_c"]):
+            report.add("zone_trim_c", "zone_trim_c/trim_seg", "dropped",
+                        f"non-zero per-zone trims {profile['zone_trim_c']} cannot be expressed in "
+                        f"PROFILE_VERSION {target_version}'s layout; target has no trim fields at all")
+        if target_version < PROFILE_V4 <= source_version and profile["on_off_rules"]:
             report.add("on_off_rules", "on_off_rule_count/on_off_rules", "dropped",
                         f"{len(profile['on_off_rules'])} rule(s) cannot be expressed in PROFILE_VERSION "
                         f"{target_version}'s layout; target has no on/off-rule mechanism at all")
@@ -502,8 +543,10 @@ def convert_profile_blob(blob: bytes, target_version: int) -> "tuple[bytes, Conv
         out = _encode_v1_or_v2(profile, target_version)
     elif target_version == 3:
         out = _encode_v3(profile)
-    else:
+    elif target_version == PROFILE_V4:
         out = _encode_v4(profile)
+    else:
+        out = _encode_v5(profile)
     return out, report
 
 
@@ -753,6 +796,10 @@ def encode_safety_config_v3(f: dict) -> bytes:
     out[_SC["TC_TYPE"]] = f["tc_type"]
     if len(f["ct_channel_map"]) != 3:
         raise ValueError(f"ct_channel_map must have exactly 3 entries, got {len(f['ct_channel_map'])}")
+    # Relay ids 0..3 (any relay may drive any zone); 0xFF is the "never set" placeholder the Pico seeds.
+    for _v in f["ct_channel_map"]:
+        if not (0 <= _v <= 3 or _v == 0xFF):
+            raise ValueError(f"ct_channel_map entries must be relay ids 0..3 (or 0xFF unset), got {_v}")
     out[_SC["CT_CHANNEL_MAP"]:_SC["CT_CHANNEL_MAP"] + 3] = bytes(f["ct_channel_map"])
     out[_SC["CALIBRATION_MISSING"]] = 1 if f["calibration_missing"] else 0
     struct.pack_into("<f", out, _SC["FIRING_MARGIN_C"], f["firing_margin_c"])
@@ -961,10 +1008,10 @@ def convert_safety_config_blob(blob: bytes, target_version: int) -> "tuple[bytes
 # transitively against v24/v23/v22/v16's own asserts, which agree at every
 # offset they share) before being typed in here; autotune_baseline_k_dc
 # itself lands at 244 (no padding needed, 244 is already 4-byte aligned) and
-# sizeof(zone_cfg_t) == 248. The zones_cfg_t container's own layout
+# sizeof(zone_cfg_t) == 272 (248 through v28; v29 appended the loss model). The zones_cfg_t container's own layout
 # (version/thermo_count/.../zones[]/timing_profile_count/timing_profiles[]/
 # pc_link_abort_silence_ms/crc32) was computed the same way, by hand, from
-# natural alignment rules, 896 bytes total. (zones_config_accessors.h's
+# natural alignment rules, 968 bytes total (896 through v28). (zones_config_accessors.h's
 # ZONES_CONFIG_BLOB_MAX_SIZE is also 896 today, but firmware only asserts
 # sizeof(zones_cfg_t) <= that macro, so the equality alone proves nothing.)
 #
@@ -994,17 +1041,17 @@ def convert_safety_config_blob(blob: bytes, target_version: int) -> "tuple[bytes
 # and v1..v6 predate crc32).
 # ---------------------------------------------------------------------------
 
-ZONES_CFG_VERSION = 27  # zones_config_json.h ZONES_CFG_VERSION
+ZONES_CFG_VERSION = 30  # zones_config_json.h ZONES_CFG_VERSION
 ZONE_NAME_MAX_LEN = 15  # zones_config_accessors.h ZONE_NAME_MAX_LEN
 TIMING_PROFILE_NAME_MAX_LEN = 7  # zones_config_accessors.h TIMING_PROFILE_NAME_MAX_LEN
 SRC_GROUP_COUNT = 5  # zones_config_accessors.h SRC_GROUP_COUNT
 THERMO_CHANNEL_COUNT = 3  # uart_task_ids.h THERMO_CHANNEL_COUNT (== MAX31856_CHANNEL_COUNT)
-ZONES_CONFIG_BLOB_MAX_SIZE = 896  # zones_config_accessors.h ZONES_CONFIG_BLOB_MAX_SIZE
+ZONES_CONFIG_BLOB_MAX_SIZE = 1152  # zones_config_accessors.h ZONES_CONFIG_BLOB_MAX_SIZE
 
 _ZONE_NAME_LEN = ZONE_NAME_MAX_LEN + 1  # 16
 _TIMING_PROFILE_NAME_LEN = TIMING_PROFILE_NAME_MAX_LEN + 1  # 8
 
-# zone_cfg_t, 248 bytes. Field order and every 'x' pad byte below is
+# zone_cfg_t, 272 bytes (v29). Field order and every 'x' pad byte below is
 # transcribed from the module comment's byte-by-byte derivation above.
 _ZONE_V21_FMT = (
     "<"
@@ -1024,7 +1071,8 @@ _ZONE_V21_FMT = (
     "5f"                           # coupling_diag_k_dc, ease_off_window_mult, approach_rate_cap_c_per_hr,
                                     # error_band_c, rate_band_c_per_s
     "B"                            # relay_type
-    "3x"                           # pad to 4-byte-align progress_band_c (v21 ends here, 216 bytes)
+    "B"                            # model_source (v28; padding on v21..v27, see _ZONE_PAD_FIELDS)
+    "2x"                           # pad to 4-byte-align progress_band_c (v21 ends here, 216 bytes)
 )
 # Tail appends, one entry per schema bump (stage 2): every hop v21->v26 is a
 # pure tail append, so zone_cfg_vN_t is a byte-for-byte prefix of the next.
@@ -1038,6 +1086,8 @@ _ZONE_TAIL_SEGMENTS = (
     (24, "ff", ("model_fit_temp_c", "model_fit_ambient_c")),
     (25, "f", ("coil_power_w",)),
     (26, "f", ("autotune_baseline_k_dc",)),
+    # v29 (C3): per-zone two-term loss model; five floats, the provenance byte and 3 pad bytes.
+    (29, "fffffB3x", ("loss_alpha", "loss_beta", "loss_t_amb_c", "loss_t_lo_c", "loss_t_hi_c", "loss_source")),
 )
 _ZONE_CFG_FMT = _ZONE_V21_FMT + "".join(seg[1] for seg in _ZONE_TAIL_SEGMENTS)
 # Oldest zones_cfg_t version this module can decode (stage 2). v20 and older
@@ -1052,7 +1102,7 @@ def _zone_struct_for_version(version: int) -> "struct.Struct":
 
 # Fields a later bump placed into existing padding: (field, version that added it).
 # A blob older than that version carries padding there, so the field reads 0.
-_ZONE_PAD_FIELDS = (("tc_sheath_tau_s", 27),)
+_ZONE_PAD_FIELDS = (("tc_sheath_tau_s", 27), ("model_source", 28))
 
 
 def _zone_added_fields_after(version: int) -> "list[str]":
@@ -1063,9 +1113,9 @@ def _zone_added_fields_after(version: int) -> "list[str]":
             out.extend(names)
     return out
 _ZONE_CFG_STRUCT = struct.Struct(_ZONE_CFG_FMT)
-assert _ZONE_CFG_STRUCT.size == 248, f"zone_cfg_t layout must be 248 bytes, computed {_ZONE_CFG_STRUCT.size}"
+assert _ZONE_CFG_STRUCT.size == 272, f"zone_cfg_t layout must be 272 bytes, computed {_ZONE_CFG_STRUCT.size}"
 # Frozen historical zone sizes (zones_config_json.h _Static_asserts).
-_ZONE_SIZE_BY_VERSION = {21: 216, 22: 220, 23: 232, 24: 240, 25: 244, 26: 248, 27: 248}
+_ZONE_SIZE_BY_VERSION = {21: 216, 22: 220, 23: 232, 24: 240, 25: 244, 26: 248, 27: 248, 28: 248, 29: 272}
 for _v, _sz in _ZONE_SIZE_BY_VERSION.items():
     assert _zone_struct_for_version(_v).size == _sz, f"zone_cfg_v{_v}_t must be {_sz} bytes"
 
@@ -1090,8 +1140,8 @@ _TIMING_PROFILE_FLOAT_FIELDS = (
 )
 assert len(_TIMING_PROFILE_FLOAT_FIELDS) == 9
 
-# zones_cfg_t header, 6 bytes + 2 pad, before zones[THERMO_CHANNEL_COUNT].
-_ZONES_HEADER_FMT = "<6B2x"
+# zones_cfg_t header, 6 bytes + kiln_volume_dl (uint16, v30; padding before), before zones[THERMO_CHANNEL_COUNT].
+_ZONES_HEADER_FMT = "<6BH"  # v30: kiln_volume_dl in the 2 bytes that were padding (undefined before v30)
 _ZONES_HEADER_STRUCT = struct.Struct(_ZONES_HEADER_FMT)
 # Tail after zones[]: timing_profile_count (1B) + 3 pad, before
 # timing_profiles[THERMO_CHANNEL_COUNT], then pc_link_abort_silence_ms (f) + crc32 (I).
@@ -1107,8 +1157,8 @@ _ZONES_CFG_TOTAL_SIZE = (
     + _TIMING_PROFILE_STRUCT.size * THERMO_CHANNEL_COUNT
     + _ZONES_FOOTER_STRUCT.size
 )
-assert _ZONES_CFG_TOTAL_SIZE == ZONES_CONFIG_BLOB_MAX_SIZE, (
-    f"computed sizeof(zones_cfg_t) {_ZONES_CFG_TOTAL_SIZE} != ZONES_CONFIG_BLOB_MAX_SIZE "
+assert _ZONES_CFG_TOTAL_SIZE == 968 and _ZONES_CFG_TOTAL_SIZE <= ZONES_CONFIG_BLOB_MAX_SIZE, (
+    f"computed sizeof(zones_cfg_t) {_ZONES_CFG_TOTAL_SIZE} is not 968 or exceeds ZONES_CONFIG_BLOB_MAX_SIZE "
     f"{ZONES_CONFIG_BLOB_MAX_SIZE} -- see this module's zones_blob section comment"
 )
 
@@ -1135,6 +1185,7 @@ def _decode_zone_cfg(raw: bytes) -> dict:
               "error_band_c", "rate_band_c_per_s"):
         out[f] = vals.pop(0)
     out["relay_type"] = vals.pop(0)
+    out["model_source"] = vals.pop(0)
     out["progress_band_c"] = vals.pop(0)
     out["zone_type"] = vals.pop(0)
     out["failsafe_state"] = vals.pop(0)
@@ -1146,6 +1197,8 @@ def _decode_zone_cfg(raw: bytes) -> dict:
     out["model_fit_ambient_c"] = vals.pop(0)
     out["coil_power_w"] = vals.pop(0)
     out["autotune_baseline_k_dc"] = vals.pop(0)
+    for f in ("loss_alpha", "loss_beta", "loss_t_amb_c", "loss_t_lo_c", "loss_t_hi_c", "loss_source"):
+        out[f] = vals.pop(0)
     assert not vals
     return out
 
@@ -1165,9 +1218,10 @@ def _encode_zone_cfg(z: dict) -> bytes:
     args += [z["tuning_seq"], z["adaptive_tune_enabled"]]
     args += [z[f] for f in ("coupling_diag_k_dc", "ease_off_window_mult", "approach_rate_cap_c_per_hr",
                              "error_band_c", "rate_band_c_per_s")]
-    args += [z["relay_type"], z["progress_band_c"], z["zone_type"], z["failsafe_state"], z["tc_sheath_tau_s"]]
+    args += [z["relay_type"], z["model_source"], z["progress_band_c"], z["zone_type"], z["failsafe_state"], z["tc_sheath_tau_s"]]
     args += [z["hyst_c"], z["min_on_s"], z["min_off_s"], z["model_fit_temp_c"], z["model_fit_ambient_c"],
              z["coil_power_w"], z["autotune_baseline_k_dc"]]
+    args += [z.get(f, 0) for f in ("loss_alpha", "loss_beta", "loss_t_amb_c", "loss_t_lo_c", "loss_t_hi_c", "loss_source")]
     return _ZONE_CFG_STRUCT.pack(*args)
 
 
@@ -1248,6 +1302,10 @@ def _decode_zones_blob_any(blob: bytes) -> "tuple[int, dict, list]":
         for f, added in _ZONE_PAD_FIELDS:
             if version < added:
                 z[f] = 0  # padding before this version, like firmware's migration
+        if version < 28:
+            # zones_config_json_decode_blob()'s model_source backfill: any identified model is an
+            # isolated single-zone fit (the pre-v28 meaning), no model has no source.
+            z["model_source"] = 1 if z["model_k_dc"] > 0.0 else 0
         zones.append(z)
         off += zst.size
     (timing_profile_count,) = _ZONES_TAIL_STRUCT.unpack_from(blob, off)
@@ -1298,6 +1356,7 @@ def _decode_zones_blob_any(blob: bytes) -> "tuple[int, dict, list]":
         "max_simultaneous_relays": header[3],
         "continue_on_zone_trip": header[4],
         "safety_tc_type": header[5],
+        "kiln_volume_dl": header[6] if version >= 30 else 0,  # padding (undefined) before v30: unknown, like the firmware step
         "zones": zones,
         "timing_profile_count": timing_profile_count,
         "timing_profiles": timing_profiles,
@@ -1343,6 +1402,7 @@ def encode_zones_blob(fields: dict) -> bytes:
     header = _ZONES_HEADER_STRUCT.pack(
         fields["version"], fields["thermo_count"], fields["relay_count"],
         fields["max_simultaneous_relays"], fields["continue_on_zone_trip"], fields["safety_tc_type"],
+        fields["kiln_volume_dl"],
     )
     zones_bytes = b"".join(_encode_zone_cfg(z) for z in fields["zones"])
     if len(fields["zones"]) != THERMO_CHANNEL_COUNT:

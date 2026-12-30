@@ -27,13 +27,14 @@
  * direction: a real route with no row) but should still be deleted when
  * noticed, so this file does not accumulate stale entries.
  *
- * Route count, and why it is 138 and not the plan's stated 140: the plan's
+ * Route count (historic note from when this table was first built; it has
+ * about 190 rows now and the coverage check keeps it complete): the plan's
  * "140 registered routes" figure counts three `.uri = "..."` occurrences in
  * firmware/KilnFW/App/drivers/http/wifi_provision_http.c's own comment block
  * (the recount history above its route table, e.g. "`grep -n '.uri = ""'`")
  * -- those are prose showing the pattern, not real registrations. Comment-
  * stripped, the same way check_uri_handler_cap.ps1 and this table's own
- * coverage check strip comments, the real count as of this writing is 137
+ * coverage check strip comments, the real count then was 137
  * registered (uri, method) pairs, plus ONE the plan's route tables never
  * named at all: POST /api/dualwrite_window/restore_verified
  * (dualwrite_window_http.c) -- present in code, absent from every table in
@@ -160,9 +161,19 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/commissioning_shared.js", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/status", HTTP_GET, ROUTE_TIER_OPEN),
     ROUTE_TIER("/api/profile_exec", HTTP_GET, ROUTE_TIER_OPEN),
+    /* WEBAT (owner 2026-12-24: monitoring info is shown logged out): the display-only subset of the zone, relay-name,
+     * aux and kiln-config data the dashboard draws, so the cards carry names, relay chips and currents for a viewer
+     * with no session. No limits, gains, calibration, credentials or network detail (dashboard_public_http.c lists the
+     * exact fields); the big admin bodies it stands in for (/api/zones, /api/aux_outputs, /api/kiln_configs) stay gated. */
+    ROUTE_TIER("/api/dashboard_public", HTTP_GET, ROUTE_TIER_OPEN),
     ROUTE_TIER("/api/readiness", HTTP_GET, ROUTE_TIER_OPEN),
     ROUTE_TIER("/api/history.csv", HTTP_GET, ROUTE_TIER_OPEN),
     ROUTE_TIER("/api/profile_plan", HTTP_GET, ROUTE_TIER_OPEN),
+    /* The electricity rate schedule (ROADMAP row COST): cost is monitoring information shown to logged-out viewers
+     * and the schedule holds no secret, so the read is OPEN; the write is ADMIN (see the settings rows below). */
+    ROUTE_TIER("/api/rates", HTTP_GET, ROUTE_TIER_OPEN),
+    /* Per-run energy buckets (COST e2): monitoring information, no secret, read only (owner 2026-12-24). */
+    ROUTE_TIER("/api/run_energy", HTTP_GET, ROUTE_TIER_OPEN),
     /* NOTE: the plan also lists "GET /api/unit_pref" here -- that route
      * does not exist in the tree (see file header comment). No row for it. */
     ROUTE_TIER("/status", HTTP_GET, ROUTE_TIER_OPEN),
@@ -243,12 +254,16 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/api/zones/current_sweep/abort", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/zones/current_sweep/status", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/settings/tz", HTTP_POST, ROUTE_TIER_ADMIN),
+    ROUTE_TIER("/api/rates", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/settings/display_power", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/settings/display_power", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/aux_outputs", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/aux_outputs", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/aux_outputs/manual", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/unit_pref", HTTP_POST, ROUTE_TIER_ADMIN),
+    /* AGEFW-2: "Measure again" on the dashboard's Elements card: throws away a stored measurement, so a login (ADMIN). The read is part of the OPEN
+     * /api/dashboard_public body. */
+    ROUTE_TIER("/api/elements/restart", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/watchdog_cfg", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/watchdog_cfg", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/ramp_assist", HTTP_POST, ROUTE_TIER_ADMIN),
@@ -299,6 +314,8 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/api/safety/commissioning/bench_preset", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/safety/commissioning/ct_auto_zero", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/safety/commissioning/ct_cal", HTTP_POST, ROUTE_TIER_ADMIN),
+    ROUTE_TIER("/api/safety/commissioning/ct_guided_cal", HTTP_POST, ROUTE_TIER_ADMIN),
+    ROUTE_TIER("/api/safety/commissioning/ct_guided_cal", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/safety/commissioning/ct_trim", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/safety/commissioning/relay_type", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/safety/log_level", HTTP_POST, ROUTE_TIER_ADMIN),
@@ -333,10 +350,8 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/api/adaptive_tune/enable", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/adaptive_tune/revert", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/autotune", HTTP_GET, ROUTE_TIER_ADMIN),
-    ROUTE_TIER("/api/autotune/matrix", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/autotune/trace.csv", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/adaptive_tune", HTTP_GET, ROUTE_TIER_ADMIN),
-    ROUTE_TIER("/api/tuning_recommendations", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/logs/autotune", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/logs/firing", HTTP_GET, ROUTE_TIER_ADMIN),
 
@@ -404,8 +419,6 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/api/backup/export", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/crash_report", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/boot_guard", HTTP_GET, ROUTE_TIER_ADMIN),
-    ROUTE_TIER("/api/iter_tune/status", HTTP_GET, ROUTE_TIER_ADMIN),
-    ROUTE_TIER("/api/iter_tune/restore_commissioned", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/coredump/info", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/coredump/chunk", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/debug/lwip_stats", HTTP_GET, ROUTE_TIER_ADMIN),
@@ -451,6 +464,7 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/settings", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/settings/backup", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/settings/display", HTTP_GET, ROUTE_TIER_ADMIN),
+    ROUTE_TIER("/settings/rates", HTTP_GET, ROUTE_TIER_ADMIN), /* rates_page.html (docs/ENERGY_RATES.md r2); the schedule itself is open at GET /api/rates */
     ROUTE_TIER("/settings/zones", HTTP_GET, ROUTE_TIER_ADMIN),
     /* Kiln-config selector + management page, split out of main_page.html
      * 2026-09-18 (kiln_cfg_http.c). Same tier as every other settings page
@@ -476,6 +490,8 @@ static const route_tier_entry_t kRouteTierTable[] = {
     ROUTE_TIER("/api/profile/live/fork", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/profile/live", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/api/profile/live/decide", HTTP_POST, ROUTE_TIER_ADMIN),
+    /* WP9 (docs/WITNESS_CONE.md sec 5.2): one ADMIN route for every witness action; the page viewers see the read-only witness object in GET /api/profile_exec. */
+    ROUTE_TIER("/api/profile/live/witness", HTTP_POST, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/diagnostics", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/readiness", HTTP_GET, ROUTE_TIER_ADMIN),
     ROUTE_TIER("/setup", HTTP_GET, ROUTE_TIER_ADMIN),
@@ -509,6 +525,7 @@ static const char *const kPageShellUris[] = {
     PAGE_SHELL_URI("/settings"),
     PAGE_SHELL_URI("/settings/backup"),
     PAGE_SHELL_URI("/settings/display"),
+    PAGE_SHELL_URI("/settings/rates"),
     PAGE_SHELL_URI("/settings/zones"),
     PAGE_SHELL_URI("/settings/kiln_configs"),
     PAGE_SHELL_URI("/settings/safety"),

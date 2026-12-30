@@ -14,6 +14,8 @@
 #include "cfg_fs.h"
 #include "cfg_fs_status.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
 #include "hal_kv.h"
 #include "hal_status.h"
 #include "nvs_key_check.h"
@@ -48,6 +50,10 @@ _Static_assert(CT_VERIFY_MAX_ZONES == 3u, "ct_verify zones must match this board
 /* In-RAM truth. `s_have` false means NEVER RUN, which every reader must treat
  * as "no verdict" -- never as a pass. */
 static bool s_have;
+/* Single-owner review 2026-12-28 (M): the verdict is published as three fields (blob, have flag, rev) by whichever
+ * task saves it and read by the pages. A short spinlock makes both the publish and the snapshot all-or-nothing, so a
+ * reader never sees a half-copied result. Never held across flash I/O. */
+static portMUX_TYPE s_pub_mux = portMUX_INITIALIZER_UNLOCKED;
 static ct_verify_blob_t s_blob;
 /* rev of the cfg file as last verified on flash; the legacy NVS blob has none (rev 0). */
 static uint32_t s_rev;
@@ -298,13 +304,14 @@ esp_err_t ct_verify_store_start(void)
 
 bool ct_verify_store_get(ct_verify_blob_t *out)
 {
-    if (!s_have) {
-        return false;
-    }
-    if (out) {
+    bool have;
+    portENTER_CRITICAL(&s_pub_mux);
+    have = s_have;
+    if (have && out) {
         *out = s_blob;
     }
-    return true;
+    portEXIT_CRITICAL(&s_pub_mux);
+    return have;
 }
 
 esp_err_t ct_verify_store_save(const ct_verify_blob_t *blob)
@@ -325,9 +332,11 @@ esp_err_t ct_verify_store_save(const ct_verify_blob_t *blob)
     if (err != ESP_OK) {
         return err;
     }
+    portENTER_CRITICAL(&s_pub_mux);
     s_blob = *blob;
     s_have = true;
     s_rev = new_rev;
+    portEXIT_CRITICAL(&s_pub_mux);
     return ESP_OK;
 }
 

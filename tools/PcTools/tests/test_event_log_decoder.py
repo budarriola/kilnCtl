@@ -89,9 +89,37 @@ def test_format_record_is_human_readable_and_stable_shape():
 # Truncated stream: the last record is short -- must be refused, not padded
 # or silently dropped.
 # ---------------------------------------------------------------------------
-def test_truncated_stream_raises():
+def test_truncated_stream_is_marked_not_refused():
+    """AUDIT5 LOW-6: a short final record no longer refuses the whole log; it is replaced by a marker."""
+    recs = eld.decode_stream(_read("truncated_stream.bin"))
+    assert recs and recs[-1].code == eld.SystemCode.LOG_SKIPPED and recs[-1].arg == 1
+    assert len(recs) > 1  # the records before it stayed readable
+
+
+def test_one_bad_record_in_the_middle_is_skipped_and_marked():
+    good = _read("sample_stream.bin")
+    n = len(good) // eld.RECORD_SIZE
+    assert n >= 3
+    bad = bytearray(good)
+    bad[eld.RECORD_SIZE : 2 * eld.RECORD_SIZE] = b"\x00" * eld.RECORD_SIZE  # zero-fill, as a flash glitch would
+    recs = eld.decode_stream(bytes(bad))
+    assert len(recs) == n  # one slot replaced by exactly one marker
+    assert recs[1].code == eld.SystemCode.LOG_SKIPPED and recs[1].arg == 1
+    assert recs[0] == eld.decode_stream(good)[0] and recs[2] == eld.decode_stream(good)[2]
+
+
+def test_stream_with_no_decodable_record_is_still_refused():
+    """An old text-format log (or any non-log file) must not turn into a list of 'skipped' markers."""
     with pytest.raises(eld.EventLogFormatError):
-        eld.decode_stream(_read("truncated_stream.bin"))
+        eld.decode_stream(b"KTEL1 FIRE not a binary record" + b"\x00" * (eld.RECORD_SIZE * 2))
+
+
+def test_consecutive_bad_slots_make_one_marker():
+    good = _read("sample_stream.bin")
+    bad = good[: eld.RECORD_SIZE] + b"\x00" * (2 * eld.RECORD_SIZE) + good[eld.RECORD_SIZE :]
+    recs = eld.decode_stream(bad)
+    marks = [r for r in recs if r.code == eld.SystemCode.LOG_SKIPPED and r.source == eld.Source.SYSTEM]
+    assert len(marks) == 1 and marks[0].arg == 2
 
 
 def test_truncated_stream_length_is_actually_not_a_multiple():
@@ -198,3 +226,58 @@ def test_annotate_utc_splits_on_boot_marker_when_uptime_does_not_decrease():
 
 def test_format_time_sync_name():
     assert "TIME_SYNC" in eld.format_record(_sync(1, 5))
+
+
+# ---------------------------------------------------------------------------
+# WP7b: witness codes 7-9
+# ---------------------------------------------------------------------------
+def _witness_record(code: int, arg: int, note: bytes) -> eld.EventRecord:
+    raw = eld._STRUCT.pack(eld.EVENT_MAGIC, eld.EVENT_VERSION, 0, int(eld.Source.FIRING), 77, code, 1, arg, note)
+    return eld.decode_record(raw)
+
+
+def test_elements_code_named():
+    assert eld.SystemCode.ELEMENTS == 35  # AGEFW-2: pinned to EVENT_CODE_SYS_ELEMENTS in event_log.h and test_event_log.c
+    raw = eld._STRUCT.pack(eld.EVENT_MAGIC, eld.EVENT_VERSION, 1, int(eld.Source.SYSTEM), 77, 35, 1, 40, b"step z2 -40%")
+    assert "ELEMENTS" in eld.format_record(eld.decode_record(raw))
+
+
+def test_witness_codes_named_and_decoded():
+    assert eld.FiringCode.WITNESS == 7 and eld.FiringCode.WITNESS_LEARN == 8 and eld.FiringCode.WITNESS_TRIM == 9
+    assert eld.FiringCode.LEADBACK_DEFER == 11  # LEADBACK review: pinned to EVENT_CODE_FIRING_LEADBACK_DEFER in event_log.h and test_event_log.c
+    assert eld.FiringCode.G4_FOLLOW == 10  # g4follow: pinned to EVENT_CODE_FIRING_G4_FOLLOW in event_log.h and test_event_log.c
+    r = _witness_record(7, 6226000, b"05H 320 -4.0r")  # witness_rec_event_arg_dwell(95, 80) in test_witness_record.c
+    assert eld.decode_witness_arg(r) == {"new_dwell_min": 95, "old_dwell_min": 80}
+    text = eld.format_record(r)
+    assert "WITNESS " in text and "new_dwell_min=95" in text and "old_dwell_min=80" in text and "05H 320 -4.0r" in text
+    r = _witness_record(8, -35, b"z2 undo")
+    assert eld.decode_witness_arg(r) == {"offset_c": -3.5}
+    assert "WITNESS_LEARN" in eld.format_record(r)
+    r = _witness_record(9, 60, b"seg4 +6.0")
+    assert eld.decode_witness_arg(r) == {"trim_c": 6.0}
+    assert "WITNESS_TRIM" in eld.format_record(r)
+
+
+def test_witness_arg_only_for_firing_witness_codes():
+    r = _witness_record(3, 5, b"")  # DONE
+    assert eld.decode_witness_arg(r) is None
+    assert "new_dwell_min" not in eld.format_record(r)
+
+
+# ---------------------------------------------------------------------------
+# onezone1a: the guard 1 J7 end's firing DONE note ("g1 short z<n>", "g1s z<n>" after a dwc= note)
+# ---------------------------------------------------------------------------
+def test_firing_done_g1_short_note_is_kept_in_the_line():
+    r = _witness_record(3, 0, b"g1 short z1")  # DONE
+    assert r.note == "g1 short z1"
+    assert "g1 short z1" in eld.format_record(r)
+    r = _witness_record(3, 0, b"dwc=9s g1s z2")
+    assert r.note == "dwc=9s g1s z2"
+    assert "dwc=9s g1s z2" in eld.format_record(r)
+
+
+# G4CLIMB: the plateau end's firing DONE note ("plateau z<n>")
+def test_firing_done_plateau_note_is_kept_in_the_line():
+    r = _witness_record(3, 0, b"plateau z2")  # DONE
+    assert r.note == "plateau z2"
+    assert "plateau z2" in eld.format_record(r)

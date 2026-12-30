@@ -7,15 +7,18 @@
 #include "cfgfs_file_validators.h"
 #include "ct_verify_store.h"
 #include "display_power_cfg.h"
-#include "iter_tune_store.h"
 #include "persist_scratch.h"
 #include "profiles_builtin.h"
 #include "profiles_favorites.h"
+#include "cooling_cfg.h"
+#include "energy_rates_cfg.h"
 #include "ramp_assist_cfg.h"
 #include "relay_cycles.h"
 #include "setup_wizard_progress.h"
 #include "time_sync.h"
 #include "update_settings.h"
+#include "tc_suspect_store.h"
+#include "witness_offsets_store.h"
 #include "zones_config_cfg_fs.h" /* ZONES_CFG_FILE_PATH */
 #include "zones_config_json.h"
 
@@ -74,6 +77,8 @@ static const pref_file_rule_t PREF_FILE_RULES[] = {
     { ADAPTIVE_TUNE_KIBASE_FILE_PATH, adaptive_tune_kibase_file_validate, "ki_base.dat fails validation" },
     { RAMP_ASSIST_FILE_PATH, ramp_assist_cfg_file_validate, "ramp_assist.dat fails validation" },
     { TIME_SYNC_TZ_FILE_PATH, time_sync_tz_file_validate, "tz.dat fails validation" },
+    { ENERGY_RATES_FILE_PATH, energy_rates_cfg_file_validate, "energy_rates.dat fails validation" },
+    { COOLING_CFG_FILE_PATH, cooling_cfg_file_validate, "cooling.dat fails validation" },
     { AUX_OUTPUTS_FILE_PATH, aux_outputs_post_validate, "aux_out.dat fails validation" },
     { DISPLAY_POWER_FILE_PATH, display_power_cfg_file_validate, "display_power.dat fails validation" },
     { PROFILES_FAVORITES_FILE_PATH, profiles_favorites_file_validate, "prof_fav.bin fails validation" },
@@ -81,7 +86,8 @@ static const pref_file_rule_t PREF_FILE_RULES[] = {
     { SETUP_WIZARD_PROGRESS_FILE_PATH, setup_wizard_progress_file_validate, "setup_wiz.bin fails validation" },
     { UPDATE_SETTINGS_FILE_PATH, update_settings_file_validate, "update_repo.dat fails validation" },
     { CT_VERIFY_CFG_FILE_PATH, ct_verify_blob_validate, "ct_verify.bin fails validation" },
-    { ITER_TUNE_CFG_FILE_PATH, iter_tune_store_blob_validate, "iter_tune.bin fails validation" },
+    { WITNESS_OFFSETS_FILE_PATH, witness_offsets_blob_validate, "witness_off.bin fails validation" },
+    { TC_SUSPECT_FILE_PATH, tc_suspect_blob_validate, "tc_suspect.bin fails validation" },
 };
 
 cfgfs_file_check_t cfgfs_file_check_write(const char *name, bool raw, const void *body, size_t len,

@@ -145,6 +145,8 @@ try {
         (Join-Path $testDir "test_update_task_relay_wiring.c"),
         (Join-Path $testDir "test_reboot_in_place_wiring.c"),
         (Join-Path $srcDir "tasks\tc_type_reapply_policy.c"),
+        (Join-Path $srcDir "tasks\sensor_reverify.c"),
+        (Join-Path $testDir "test_sensor_reverify.c"),
         (Join-Path $testDir "test_tc_type_reapply_policy.c"),
         (Join-Path $srcDir "tasks\link_task_tc_type_gate.c"),
         (Join-Path $testDir "test_link_task_tc_type_gate.c"),
@@ -156,11 +158,14 @@ try {
         (Join-Path $srcDir "tasks\link_task_announce_eval.c"),
         (Join-Path $testDir "test_link_task_announce_eval.c"),
         (Join-Path $srcDir "tasks\update_task_reboot_policy.c"),
+        (Join-Path $commonSrcDir "saftyfw_image_identity.c"),
         (Join-Path $testDir "test_update_task_reboot_policy.c"),
         # 2026-09-18 -- update_task_erase_slot()'s chunk-walk arithmetic, split
         # out of update_task.c (which cannot be host-compiled) so the 64K -> 4K
         # erase-chunk change has a real behavioural test rather than only a
         # source-text scan. See update_task_erase_plan.h.
+        (Join-Path $srcDir "tasks\link_rx_drain.c"),
+        (Join-Path $testDir "test_link_rx_drain.c"),
         (Join-Path $srcDir "tasks\update_task_erase_plan.c"),
         (Join-Path $testDir "test_update_task_erase_plan.c"),
         # 2026-09-20 -- the vector-table plausibility check behind the new
@@ -170,6 +175,7 @@ try {
         # its slot's metadata is flipped active. See update_task_slot_linkage.h.
         (Join-Path $srcDir "tasks\update_task_slot_linkage.c"),
         (Join-Path $testDir "test_update_task_slot_linkage.c"),
+        (Join-Path $testDir "test_update_task_picoupd.c"),
         # 2026-09-21 -- hard refusal to erase/program any flash region
         # overlapping the RUNNING image's own extent (a flat, bootloader-less
         # bench image loaded at XIP_BASE overlapped the metadata sector; see
@@ -191,6 +197,7 @@ try {
         # firmware/hwAbstraction/test/test_fake_scratch.c exercises directly.
         # hal_status.c is already linked in below (relay_owner.c's block).
         (Join-Path $srcDir "boot_reason.c"),
+        (Join-Path $srcDir "own_ok_persist.c"),
         (Join-Path $srcDir "clear_trip_diag.c"),
         (Join-Path $srcDir "watchdog_overdue_diag.c"),
         (Join-Path $hwAbstractionHostDir "fake_scratch.c"),
@@ -250,6 +257,7 @@ try {
         # relay_owner_task()'s.
         (Join-Path $srcDir "tasks\current_task.c"),
         (Join-Path $testDir "test_current_sense_hal_adc.c"),
+        (Join-Path $testDir "test_current_sense_energy.c"),
         # HAL Phase 1b -- max31856.c host build, now a hal_spi client
         # (interface/hal_spi.h, pico backend hal_spi_pico.c). fake_spi.c is the
         # host backend under test; hal_status.c is already linked in above
@@ -495,12 +503,14 @@ try {
         (Join-Path $srcDir "ct_blind_policy.c"),
         (Join-Path $srcDir "tasks\safety_core.c"),
         (Join-Path $srcDir "safety_guards.c"),
+        (Join-Path $srcDir "max31856_tc_range_policy.c"),
         (Join-Path $srcDir "config_store.c"),
         (Join-Path $srcDir "tasks\link_frame.c"),
         (Join-Path $srcDir "tasks\clock_health.c"),
         (Join-Path $srcDir "tasks\tick_timing.c"),
         (Join-Path $srcDir "tasks\reboot_announce.c"),
         (Join-Path $srcDir "tasks\relay_grace.c"),
+        (Join-Path $srcDir "tasks\sensor_reverify.c"),
         (Join-Path $srcDir "config_params.c"),
         (Join-Path $bootDir "crc32.c")
     )
@@ -519,6 +529,7 @@ try {
         (Join-Path $testDir "test_link_task_fuzz.c"),
         (Join-Path $commonSrcDir "saftyfw_image_identity.c"),
         (Join-Path $srcDir "tasks\link_frame.c"),
+        (Join-Path $srcDir "tasks\link_rx_drain.c"),
         (Join-Path $srcDir "config_store.c"),
         (Join-Path $srcDir "config_params.c"),
         (Join-Path $bootDir "crc32.c"),
@@ -527,6 +538,7 @@ try {
         (Join-Path $srcDir "tasks\link_task_commit_reject.c"),
         (Join-Path $srcDir "tasks\link_task_tc_type_gate.c"),
         (Join-Path $srcDir "tasks\tc_type_reapply_policy.c"),
+        (Join-Path $srcDir "tasks\sensor_reverify.c"),
         (Join-Path $srcDir "link_diag_flags.c"),
         (Join-Path $srcDir "tasks\reboot_announce.c"),
         (Join-Path $srcDir "tasks\tick_timing.c")
@@ -586,6 +598,7 @@ try {
         (Join-Path $testDir "test_thermo_task_stubs.c"),
         (Join-Path $harnessDir "task_harness.c"),
         (Join-Path $srcDir "tasks\thermo_task.c"),
+        (Join-Path $srcDir "tasks\sensor_reverify.c"),
         (Join-Path $tcLagDir "tc_lag_comp.c"),
         (Join-Path $srcDir "tasks\thermo_task_drdy_recovery.c"),
         (Join-Path $srcDir "tasks\tick_timing.c"),

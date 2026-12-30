@@ -18,23 +18,9 @@
                               * file's callers already branch on */
 
 #include "kilnlink/kilnlink_config_page.h"
+#include "flash_worker.h"
 
-/* uart_bridge_ext.c's existing internal-SRAM-stack "flash-safe executor"
- * (bx_flash_worker) -- see this file's nvs_save_store()/safety_cfg_store_
- * flush_if_dirty() comments below for why this driver's own NVS write is
- * routed through it rather than executed directly on whatever task calls
- * safety_cfg_store_refetch(). Same mechanism, same precedent,
- * uart_bridge_ext.c:104-127's HAZARD block.
- *
- * Declared here by hand rather than via #include "uart_bridge.h": that
- * header pulls in ILI9488.h/screen_idle.h/kiln_io.h for its many OTHER
- * hardware bridge task declarations, none of which this file needs or wants
- * as a build dependency -- and which are not part of this file's host-test
- * stub surface (App/test/stubs/), so pulling them in broke test_safety_cfg_
- * store.c's direct #include of this .c file. The real declaration and its
- * full doc comment live in uart_bridge.h; this one must be kept in sync with
- * it by hand if that signature ever changes. */
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 static const char *TAG = "safety_cfg_store";
 
@@ -1505,6 +1491,12 @@ bool safety_cfg_store_cache_is_stale(void)
  * choke point in safety_cfg_store_refetch_locked(), never here. */
 static uint32_t s_cache_generation = 0;
 
+static void (*volatile s_refetch_listener)(void);
+void safety_cfg_store_set_refetch_listener(void (*fn)(void))
+{
+    s_refetch_listener = fn;
+}
+
 uint32_t safety_cfg_store_cache_generation(void)
 {
     return s_cache_generation;
@@ -1573,6 +1565,18 @@ bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
     out->set = entry->set != 0;
     out->value = entry->value; /* meaningless when !out->set -- caller's job to check first */
     return true;
+}
+
+void safety_cfg_store_get_tc_placement(bool *out_known, bool *out_chamber)
+{
+    bool known = false, chamber = false;
+    const int idx = index_for_id(0x0103);
+    if (idx >= 0 && s_store.entries[idx].set != 0 && !safety_cfg_store_cache_is_stale()) { /* a stale cache is not known (onezone1a M3) */
+        known = true;
+        chamber = s_store.entries[idx].value.u8_val == 0u; /* CONFIG_STORE_TC_PLACEMENT_CHAMBER_AGREED */
+    }
+    if (out_known) *out_known = known;
+    if (out_chamber) *out_chamber = chamber;
 }
 
 bool safety_cfg_store_lookup(uint16_t param_id, uint8_t *out_type, const char **out_name)
@@ -1887,6 +1891,12 @@ static bool safety_cfg_store_refetch_locked(SafetyLinkClass *link, uint16_t conf
                  esp_err_to_name(save_err));
     }
     ESP_LOGI(TAG, "safety_cfg_store_refetch: refreshed cache, config_crc=0x%04X", (unsigned)config_crc);
+    {
+        void (*listener)(void) = s_refetch_listener;
+        if (listener != NULL) {
+            listener(); /* WP8b H1: a J7 zone's learned-offset stamp follows the Pico's tc_type / tc_offset_c */
+        }
+    }
     return true;
 }
 

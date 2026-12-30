@@ -368,6 +368,29 @@ void run_test_readiness_zones_storage_detail(void)
                "a real load fault keeps the failure wording and its reason");
 }
 
+void run_test_readiness_zones_storage_status(void)
+{
+    TEST_SECTION("readiness storage item (H1) -- a loaded relay overlap blocks readiness");
+    TEST_CHECK(readiness_zones_storage_status(true, true, false) == READY_OK, "valid, mounted, no overlap is OK");
+    TEST_CHECK(readiness_zones_storage_status(true, true, true) == READY_NOT_DONE, "a relay overlap is not ready");
+    TEST_CHECK(readiness_zones_storage_status(false, true, false) == READY_NOT_DONE, "invalid zones are not ready");
+    TEST_CHECK(readiness_zones_storage_status(true, false, false) == READY_NOT_DONE, "an unmounted section is not ready");
+}
+
+/* L7 (OTA review 2026-12-18): the "safety link never up since boot" warning item. */
+void run_test_readiness_safety_link_never_up(void)
+{
+    TEST_SECTION("readiness safety_link_never_up item -- silent Pico since boot warns after the grace");
+    TEST_CHECK(readiness_safety_link_never_up_status(false, false, READINESS_LINK_NEVER_UP_GRACE_S) == READY_NOT_DONE,
+               "never heard, grace elapsed: warning");
+    TEST_CHECK(readiness_safety_link_never_up_status(false, false, READINESS_LINK_NEVER_UP_GRACE_S - 1u) == READY_CANNOT_YET,
+               "never heard, still inside the startup grace: cannot yet");
+    TEST_CHECK(readiness_safety_link_never_up_status(false, true, 9999u) == READY_OK,
+               "heard once and dropped: not this item (a drop is read by safety_trip/safety_context)");
+    TEST_CHECK(readiness_safety_link_never_up_status(true, false, 9999u) == READY_OK, "link up: ok");
+    TEST_CHECK(readiness_safety_link_never_up_status(true, true, 0u) == READY_OK, "link up and heard: ok");
+}
+
 void run_test_readiness_safety_context(void)
 {
     TEST_SECTION("readiness safety_context item -- wedged command delivery must block completeness");
@@ -437,4 +460,26 @@ void run_test_readiness_uncalibrated_ct(void)
                 "per_zone legacy topology: all three fitted");
     TEST_CHECK(readiness_uncalibrated_fitted_ct_mask(0, 0, true, split, none) == 0u,
                 "ct_installed 0: nothing fitted");
+}
+
+void run_test_readiness_control_mode(void)
+{
+    TEST_SECTION("readiness control_mode item: a heater zone that is switched off is named (WIZ2-R2 M4)");
+    char d[160];
+    /* 1 of 3 zones can heat, zone 3 has a heater relay and is Off, step 4 carries "zone added": not done, named */
+    TEST_CHECK(readiness_control_mode_status(3, 2, 0x04u, true, d, sizeof(d)) == READY_NOT_DONE &&
+                   strcmp(d, "Zone 3 is switched off and will not heat") == 0,
+               "zone added mark + Off heater zone: not_done and the zone is named");
+    /* the mark is gone (the user chose Off, or set it on /settings/zones): ok with the same words */
+    TEST_CHECK(readiness_control_mode_status(3, 2, 0x04u, false, d, sizeof(d)) == READY_OK &&
+                   strcmp(d, "Zone 3 is switched off and will not heat") == 0,
+               "no mark + Off heater zone: ok, still named");
+    TEST_CHECK(readiness_control_mode_status(3, 1, 0x06u, false, d, sizeof(d)) == READY_OK &&
+                   strcmp(d, "Zones 2 and 3 are switched off and will not heat") == 0,
+               "two Off zones are named together");
+    TEST_CHECK(readiness_control_mode_status(3, 3, 0u, true, d, sizeof(d)) == READY_OK && strstr(d, "3 of 3 zones can heat") != NULL,
+               "no Off heater zone: ok even with the mark standing");
+    TEST_CHECK(readiness_control_mode_status(2, 0, 0x03u, true, d, sizeof(d)) == READY_NOT_DONE && strstr(d, "every zone is OFF") != NULL,
+               "every zone Off: still not_done, the old wording");
+    TEST_CHECK(readiness_control_mode_status(0, 0, 0u, false, d, sizeof(d)) == READY_CANNOT_YET, "no zones: cannot_yet");
 }

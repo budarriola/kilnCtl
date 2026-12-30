@@ -192,6 +192,9 @@ typedef enum {
                                       * SX_SET_DIR can bypass the relay gate" gap */
     KILN_IO_OWNER_SX_IO_FAIL,
     KILN_IO_OWNER_SX_TIMEOUT,
+    KILN_IO_OWNER_SX_REFUSED_REGISTER, /* SX_WRITE_REG only: the register changes a relay pin or every pin
+                                        * (data/polarity/direction bits of a relay pin, reset, clock, misc ...);
+                                        * the dedicated commands do those jobs */
 } kiln_io_owner_sx_result_t;
 
 /* Starts the owner task. Must be called exactly once, after kiln_io_init()
@@ -217,6 +220,11 @@ kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay(uint8_t relay, bool
  * out_safety_sources may be NULL. */
 kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay_mask(uint8_t mask, uint8_t value,
                                                                    uint32_t *out_safety_sources);
+
+/* Same gates as set_relay_mask(), except the sweep/guided-cal claim is not counted as a run against itself. Only
+ * the zones current sweep and guided CT cal call this; every manual writer keeps the 409 while they run. */
+kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay_mask_commissioning(uint8_t mask, uint8_t value,
+                                                                                 uint32_t *out_safety_sources);
 
 /* ---- AUTHORIZED producer -- profile_executor.c/autotune_engine.c, and
  * (2026-08-28) uart_bridge.c's link-loss watchdog for its unowned-relay
@@ -249,9 +257,10 @@ esp_err_t kiln_io_owner_command_read(kiln_io_state_t *out_state);
  * task as everything above so a diagnostic register poke can't interleave
  * with a relay write at the logical (not just I2C-transaction) level. ---- */
 
-/* Refused (SX_REFUSED_RELAY) if the write would set a relay pin's bit HIGH
- * while a safety fault source is asserted -- see kiln_io_relay_pin_mask().
- * out_safety_sources may be NULL; only meaningful on SX_REFUSED_RELAY. */
+/* Refused (SX_REFUSED_REGISTER) if the write would change a relay pin's bit in a data or pin set-up
+ * register, or is a reset/test/clock/misc/level-shifter/keypad register -- see kiln_io_relay_pin_mask()
+ * and kiln_io_owner.c's sx_write_reg_classify(). Other pins stay usable. out_safety_sources is no
+ * longer set (kept for the call shape). */
 kiln_io_owner_sx_result_t kiln_io_owner_command_sx_write_reg(uint8_t reg, uint8_t value,
                                                               uint32_t *out_safety_sources);
 esp_err_t kiln_io_owner_command_sx_read_reg(uint8_t reg, uint8_t *out_buf, size_t len);

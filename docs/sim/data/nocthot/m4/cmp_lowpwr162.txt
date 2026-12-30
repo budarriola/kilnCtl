@@ -1,0 +1,24 @@
+set lowpwr162: rows base 162 before 162 after 162
+  base                   DONE 10 FAULT 149 SHORT 1 UNFIN 2 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 12
+  before (mean 0.85)     DONE 10 FAULT 52 SHORT 98 UNFIN 2 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 12
+  after (highest 0.90)   DONE 13 FAULT 50 SHORT 95 UNFIN 4 | over-fire rows (above +0.35 cone and hotter than base): 3 (worst +2.23 s6h_6_0_0.9__slide0.1_1000_1); any row above +0.35: 15
+  rows that differ after vs before: 19
+    s6h_6_0_0.9__nstuck_1000_1: before FAULT 18.524 h -17.21/-15.18/-17.16 -> after FAULT 18.691 h -16.41/-14.30/-16.34 (base FAULT 18.524 h -17.21/-15.18/-17.16)
+    s6h_6_0_0.9__nstuck_1000_2: before FAULT 18.785 h -16.00/-14.12/-15.53 -> after FAULT 18.952 h -15.46/-13.55/-14.45 (base FAULT 18.785 h -16.00/-14.12/-15.53)
+    s6h_6_0_0.9__slide0.1_1000_0: before FAULT 21.409 h -5.34/-5.16/-6.01 -> after DONE 24.765 h +1.66/+0.25/-0.17 (base FAULT 18.952 h -14.88/-13.13/-14.97)
+    s6h_6_0_0.9__slide0.1_1000_1: before SHORT 22.262 h -4.39/-2.46/-4.19 -> after DONE 24.692 h -0.12/+2.23/-0.10 (base FAULT 18.952 h -14.95/-12.99/-14.97)
+    s6h_6_0_0.9__slide0.1_1000_2: before SHORT 22.786 h -3.23/-2.76/-1.94 -> after DONE 24.905 h -0.24/+0.25/+1.86 (base FAULT 22.786 h -3.23/-2.76/-1.94)
+    s6h_10_0_0.9__nstuck_700_0: before FAULT 8.798 h -66.48/-69.12/-69.14 -> after FAULT 8.631 h -70.14/-71.04/-71.05 (base FAULT 8.631 h -70.14/-71.04/-71.05)
+    s6h_10_0_0.9__nstuck_700_1: before FAULT 8.808 h -69.01/-66.15/-68.99 -> after FAULT 8.642 h -70.88/-69.62/-70.87 (base FAULT 8.642 h -70.88/-69.62/-70.87)
+    s6h_10_0_0.9__nstuck_700_2: before FAULT 8.804 h -69.12/-69.08/-66.16 -> after FAULT 8.637 h -70.97/-70.94/-69.70 (base FAULT 8.637 h -70.97/-70.94/-69.70)
+    s6h_10_0_0.9__slide0.1_1000_0: before SHORT 25.245 h -0.02/-4.13/-4.25 -> after SHORT 13.631 h -16.50/-14.67/-14.64 (base FAULT 12.298 h -23.30/-21.86/-21.79)
+    s6h_10_0_0.9__slide0.1_1000_1: before SHORT 18.189 h -13.45/-10.57/-13.43 -> after SHORT 19.856 h -11.37/-7.78/-11.39 (base FAULT 11.975 h -24.99/-24.86/-24.89)
+    s6h_6_0_0.8__nstuck_1000_1: before SHORT 26.556 h -15.12/-15.04/-15.12 -> after SHORT 26.723 h -14.84/-14.52/-14.85 (base FAULT 26.556 h -15.12/-15.04/-15.12)
+    s6h_6_0_0.8__nstuck_1000_2: before SHORT 26.551 h -15.13/-15.11/-15.06 -> after FAULT 26.884 h -14.62/-14.63/-13.94 (base FAULT 26.551 h -15.13/-15.11/-15.06)
+    s6h_6_0_0.8__slide0.1_700_0: before SHORT 24.377 h -8.50/-14.18/-14.33 -> after FAULT 27.210 h -3.26/-9.78/-9.94 (base FAULT 24.377 h -8.50/-14.18/-14.33)
+    s6h_6_0_0.8__slide0.3_1000_2: before SHORT 27.320 h -13.91/-13.91/-13.62 -> after SHORT 27.820 h -13.16/-13.12/-12.32 (base FAULT 27.320 h -13.91/-13.91/-13.62)
+    s6h_6_0_0.7__nstuck_1000_1: before FAULT 37.612 h -13.65/-13.66/-13.69 -> after SHORT 38.112 h -13.30/-12.91/-13.33 (base FAULT 37.612 h -13.65/-13.66/-13.69)
+    s6h_6_0_0.7__nstuck_1000_2: before FAULT 37.623 h -13.64/-13.68/-13.72 -> after SHORT 38.123 h -13.31/-13.33/-13.05 (base FAULT 37.623 h -13.64/-13.68/-13.72)
+    s6h_6_0_0.7__slide0.1_1000_0: before SHORT 39.184 h -12.30/-12.58/-12.60 -> after UNFIN 40.000 h -11.18/-11.81/-11.82 (base FAULT 39.184 h -12.30/-12.58/-12.60)
+    s6h_6_0_0.7__slide0.3_1000_1: before FAULT 37.740 h -13.57/-13.54/-13.60 -> after UNFIN 40.000 h -12.09/-10.03/-12.12 (base FAULT 37.740 h -13.57/-13.54/-13.60)
+    s6h_6_0_0.7__slide0.3_1000_2: before FAULT 37.917 h -13.43/-13.47/-13.36 -> after FAULT 39.917 h -12.16/-12.15/-10.24 (base FAULT 37.917 h -13.43/-13.47/-13.36)

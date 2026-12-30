@@ -1,0 +1,73 @@
+key,plant,cone,pwr,ct,model,seed,br,fault,state,detail,zone,trip_h,end_h,cones,peak
+large_3z_04_1.0_1_1_0_nom,large_3z,04,1.0,1,1,0,nom,,FINISHED,,,,15.353,-0.01/+0.06/+0.02,1050/1051/1050
+large_3z_04_1.0_0_1_0_nom,large_3z,04,1.0,0,1,0,nom,,FINISHED,,,,15.353,-0.01/+0.06/+0.02,1050/1051/1050
+large_3z_04_0.9_1_1_0_nom,large_3z,04,0.9,1,1,0,nom,,FINISHED,,,,16.444,+0.04/+0.04/+0.03,1049/1049/1049
+large_3z_04_0.9_0_1_0_nom,large_3z,04,0.9,0,1,0,nom,,FINISHED,,,,16.444,+0.04/+0.04/+0.03,1049/1049/1049
+large_3z_04_0.8_1_1_0_nom,large_3z,04,0.8,1,1,0,nom,,FINISHED,,,,24.404,+0.15/-0.15/-0.15,1052/1044/1044
+large_3z_04_0.8_0_1_0_nom,large_3z,04,0.8,0,1,0,nom,,FINISHED,,,,24.404,+0.15/-0.15/-0.15,1052/1044/1044
+large_3z_04_0.7_1_1_0_nom,large_3z,04,0.7,1,1,0,nom,,FINISHED,,,,30.089,-0.27/-0.26/-0.24,1038/1038/1038
+large_3z_04_0.7_0_1_0_nom,large_3z,04,0.7,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),2,23.118,23.118,-6.20/-6.15/-6.20,920/921/920
+large_3z_6_1.0_1_1_0_nom,large_3z,6,1.0,1,1,0,nom,,FINISHED,,,,23.273,+0.03/+0.05/+0.06,1200/1200/1200
+large_3z_6_1.0_0_1_0_nom,large_3z,6,1.0,0,1,0,nom,,FINISHED,,,,23.273,+0.03/+0.05/+0.06,1200/1200/1200
+large_3z_6_0.9_1_1_0_nom,large_3z,6,0.9,1,1,0,nom,,FINISHED,,,,24.754,-0.18/+0.21/-0.18,1196/1200/1196
+large_3z_6_0.9_0_1_0_nom,large_3z,6,0.9,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),2,18.952,18.952,-15.01/-13.13/-14.97,1022/1043/1019
+large_3z_6_0.8_1_1_0_nom,large_3z,6,0.8,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,39.261,39.261,-2.12/-2.13/-2.12,1160/1161/1161
+large_3z_6_0.8_0_1_0_nom,large_3z,6,0.8,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),2,36.283,36.283,-5.07/-5.10/-5.11,1110/1110/1109
+large_3z_6_0.7_1_1_0_nom,large_3z,6,0.7,1,1,0,nom,,UNFINISHED,,,,40.000,-11.33/-11.38/-11.40,1046/1045/1044
+large_3z_6_0.7_0_1_0_nom,large_3z,6,0.7,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,39.151,39.151,-12.60/-12.64/-12.65,1012/1012/1011
+large_3z_10_1.0_1_1_0_nom,large_3z,10,1.0,1,1,0,nom,,FINISHED,,,,20.566,+0.08/+0.08/+0.08,1261/1261/1262
+large_3z_10_1.0_0_1_0_nom,large_3z,10,1.0,0,1,0,nom,,FINISHED,,,,20.566,+0.08/+0.08/+0.08,1261/1261/1262
+large_3z_10_0.9_1_1_0_nom,large_3z,10,0.9,1,1,0,nom,,FINISHED,,,,22.939,+0.27/+0.27/+0.26,1256/1257/1257
+large_3z_10_0.9_0_1_0_nom,large_3z,10,0.9,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,11.798,11.798,-26.35/-26.37/-26.27,1016/1016/1017
+large_3z_10_0.8_1_1_0_nom,large_3z,10,0.8,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),1,22.922,22.922,-8.78/-8.83/-8.75,1156/1154/1156
+large_3z_10_0.8_0_1_0_nom,large_3z,10,0.8,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),2,14.476,14.476,-27.02/-27.07/-27.10,1002/1002/1001
+large_3z_10_0.7_1_1_0_nom,large_3z,10,0.7,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),2,37.597,37.597,-8.62/-8.61/-8.61,1152/1152/1152
+large_3z_10_0.7_0_1_0_nom,large_3z,10,0.7,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,12.426,12.426,-50.26/-50.20/-50.23,836/837/836
+large_1z_04_1.0_1_1_0_nom,large_1z,04,1.0,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,9.226,-18.66/+0.00/+0.00,722/0/0
+large_1z_04_1.0_0_1_0_nom,large_1z,04,1.0,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,9.226,9.226,-18.66/+0.00/+0.00,722/0/0
+large_1z_04_0.9_1_1_0_nom,large_1z,04,0.9,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,9.107,9.107,-26.18/+0.00/+0.00,628/0/0
+large_1z_04_0.9_0_1_0_nom,large_1z,04,0.9,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,9.107,9.107,-26.18/+0.00/+0.00,628/0/0
+large_1z_04_0.8_1_1_0_nom,large_1z,04,0.8,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,6.631,6.631,-49.07/+0.00/+0.00,428/0/0
+large_1z_04_0.8_0_1_0_nom,large_1z,04,0.8,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,6.631,6.631,-49.07/+0.00/+0.00,428/0/0
+large_1z_04_0.7_1_1_0_nom,large_1z,04,0.7,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,5.999,5.999,-inf/+0.00/+0.00,357/0/0
+large_1z_04_0.7_0_1_0_nom,large_1z,04,0.7,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,5.999,5.999,-inf/+0.00/+0.00,357/0/0
+large_1z_6_1.0_1_1_0_nom,large_1z,6,1.0,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,8.911,-47.36/+0.00/+0.00,729/0/0
+large_1z_6_1.0_0_1_0_nom,large_1z,6,1.0,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,8.911,8.911,-47.36/+0.00/+0.00,729/0/0
+large_1z_6_0.9_1_1_0_nom,large_1z,6,0.9,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,8.016,8.016,-60.73/+0.00/+0.00,642/0/0
+large_1z_6_0.9_0_1_0_nom,large_1z,6,0.9,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,8.016,8.016,-60.73/+0.00/+0.00,642/0/0
+large_1z_6_0.8_1_1_0_nom,large_1z,6,0.8,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,5.536,5.536,-100.16/+0.00/+0.00,458/0/0
+large_1z_6_0.8_0_1_0_nom,large_1z,6,0.8,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,5.536,5.536,-100.16/+0.00/+0.00,458/0/0
+large_1z_6_0.7_1_1_0_nom,large_1z,6,0.7,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,3.992,3.992,-inf/+0.00/+0.00,332/0/0
+large_1z_6_0.7_0_1_0_nom,large_1z,6,0.7,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,3.992,3.992,-inf/+0.00/+0.00,332/0/0
+large_1z_10_1.0_1_1_0_nom,large_1z,10,1.0,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,9.914,-55.94/+0.00/+0.00,804/0/0
+large_1z_10_1.0_0_1_0_nom,large_1z,10,1.0,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,9.914,9.914,-55.94/+0.00/+0.00,804/0/0
+large_1z_10_0.9_1_1_0_nom,large_1z,10,0.9,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,8.298,-83.80/+0.00/+0.00,661/0/0
+large_1z_10_0.9_0_1_0_nom,large_1z,10,0.9,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,8.298,8.298,-83.80/+0.00/+0.00,661/0/0
+large_1z_10_0.8_1_1_0_nom,large_1z,10,0.8,1,1,0,nom,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,,21.298,-26.17/+0.00/+0.00,990/0/0
+large_1z_10_0.8_0_1_0_nom,large_1z,10,0.8,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,21.298,21.298,-26.17/+0.00/+0.00,990/0/0
+large_1z_10_0.7_1_1_0_nom,large_1z,10,0.7,1,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,8.228,8.228,-130.00/+0.00/+0.00,491/0/0
+large_1z_10_0.7_0_1_0_nom,large_1z,10,0.7,0,1,0,nom,,FAULT,guard 1 (G1 heating failed),0,8.228,8.228,-130.00/+0.00/+0.00,491/0/0
+small_3z_04_1.0_1_1_0_nom,small_3z,04,1.0,1,1,0,nom,,FINISHED,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062
+small_3z_04_1.0_0_1_0_nom,small_3z,04,1.0,0,1,0,nom,,FINISHED,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062
+small_3z_04_0.9_1_1_0_nom,small_3z,04,0.9,1,1,0,nom,,FINISHED,,,,9.889,-0.04/-0.04/-0.03,1061/1061/1061
+small_3z_04_0.9_0_1_0_nom,small_3z,04,0.9,0,1,0,nom,,FINISHED,,,,9.889,-0.04/-0.04/-0.03,1061/1061/1061
+small_3z_04_0.8_1_1_0_nom,small_3z,04,0.8,1,1,0,nom,,FINISHED,,,,9.865,-0.06/-0.06/-0.06,1061/1061/1060
+small_3z_04_0.8_0_1_0_nom,small_3z,04,0.8,0,1,0,nom,,FINISHED,,,,9.865,-0.06/-0.06/-0.06,1061/1061/1060
+small_3z_04_0.7_1_1_0_nom,small_3z,04,0.7,1,1,0,nom,,FINISHED,,,,9.867,-0.10/-0.10/-0.09,1060/1059/1060
+small_3z_04_0.7_0_1_0_nom,small_3z,04,0.7,0,1,0,nom,,FINISHED,,,,9.867,-0.10/-0.10/-0.09,1060/1059/1060
+small_3z_6_1.0_1_1_0_nom,small_3z,6,1.0,1,1,0,nom,,UNFINISHED,,,,24.000,-20.09/-20.07/-20.07,939/938/939
+small_3z_6_1.0_0_1_0_nom,small_3z,6,1.0,0,1,0,nom,,FAULT,guard 3 (G3 runaway/weld),1,0.246,0.246,-inf/-inf/-inf,77/49/81
+small_3z_6_0.9_1_1_0_nom,small_3z,6,0.9,1,1,0,nom,,UNFINISHED,,,,24.000,-26.38/-26.39/-26.37,873/873/873
+small_3z_6_0.9_0_1_0_nom,small_3z,6,0.9,0,1,0,nom,,FAULT,guard 3 (G3 runaway/weld),2,0.251,0.251,-inf/-inf/-inf,75/46/75
+small_3z_6_0.8_1_1_0_nom,small_3z,6,0.8,1,1,0,nom,,UNFINISHED,,,,24.000,-35.49/-35.51/-35.49,799/798/799
+small_3z_6_0.8_0_1_0_nom,small_3z,6,0.8,0,1,0,nom,,FAULT,guard 3 (G3 runaway/weld),2,0.252,0.252,-inf/-inf/-inf,69/43/69
+small_3z_6_0.7_1_1_0_nom,small_3z,6,0.7,1,1,0,nom,,UNFINISHED,,,,24.000,-12.19/-12.26/-12.26,1048/1046/1047
+small_3z_6_0.7_0_1_0_nom,small_3z,6,0.7,0,1,0,nom,,FAULT,guard 3 (G3 runaway/weld),2,0.254,0.254,-inf/-inf/-inf,63/40/63
+small_3z_10_1.0_1_1_0_nom,small_3z,10,1.0,1,1,0,nom,,FINISHED,,,,15.384,-0.25/-0.25/-0.25,1279/1279/1279
+small_3z_10_1.0_0_1_0_nom,small_3z,10,1.0,0,1,0,nom,,FAULT,guard 3 (G3 runaway/weld),0,0.450,0.450,-inf/-inf/-inf,59/75/38
+small_3z_10_0.9_1_1_0_nom,small_3z,10,0.9,1,1,0,nom,,FINISHED,,,,15.086,-0.29/-0.30/-0.30,1279/1279/1279
+small_3z_10_0.9_0_1_0_nom,small_3z,10,0.9,0,1,0,nom,,FAULT,guard 3 (G3 runaway/weld),0,0.453,0.453,-inf/-inf/-inf,56/70/44
+small_3z_10_0.8_1_1_0_nom,small_3z,10,0.8,1,1,0,nom,,FINISHED,,,,14.776,-0.31/-0.31/-0.30,1278/1278/1278
+small_3z_10_0.8_0_1_0_nom,small_3z,10,0.8,0,1,0,nom,,FAULT,guard 3 (G3 runaway/weld),1,0.475,0.475,-inf/-inf/-inf,44/74/44
+small_3z_10_0.7_1_1_0_nom,small_3z,10,0.7,1,1,0,nom,,FAULT,guard 4 (G4 drift),2,14.697,14.697,-5.42/-5.40/-5.36,1208/1207/1207
+small_3z_10_0.7_0_1_0_nom,small_3z,10,0.7,0,1,0,nom,,FAULT,guard 3 (G3 runaway/weld),1,0.461,0.461,-inf/-inf/-inf,43/59/43

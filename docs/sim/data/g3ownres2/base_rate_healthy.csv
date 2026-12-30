@@ -1,0 +1,73 @@
+plant,cone,pct,start,ct,seed,noise,extra,state,guard,trip_s,trip_zone,end_h,cones,msg
+ok3_B,04,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,1370,1,0.381,-inf/-inf/-inf,heat commanded off 480s but temperature rose 25.0C (rate 2.78C/min) --
+ok3_B,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,1360,1,0.378,-inf/-inf/-inf,heat commanded off 480s but temperature rose 19.5C (rate 2.29C/min) --
+ok3_B,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,FAULT,guard 3,1420,1,0.394,-inf/-inf/-inf,heat commanded off 480s but temperature rose 26.2C (rate 2.99C/min) --
+ok3_B,04,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,1400,1,0.389,-inf/-inf/-inf,heat commanded off 600s but temperature rose 26.4C (rate 2.48C/min) --
+ok3_B,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,1360,1,0.378,-inf/-inf/-inf,heat commanded off 480s but temperature rose 20.4C (rate 2.36C/min) --
+ok3_B,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,FAULT,guard 3,1440,1,0.400,-inf/-inf/-inf,heat commanded off 560s but temperature rose 29.7C -- possible welded 
+ok3_B,10,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,1315,1,0.365,-inf/-inf/-inf,heat commanded off 485s but temperature rose 30.9C -- possible welded 
+ok3_B,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,1360,1,0.378,-inf/-inf/-inf,heat commanded off 480s but temperature rose 27.9C (rate 3.18C/min) --
+ok3_B,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,FAULT,guard 3,1328,1,0.369,-inf/-inf/-inf,heat commanded off 448s but temperature rose 30.0C -- possible welded 
+ok3_B,10,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,1285,1,0.357,-inf/-inf/-inf,heat commanded off 485s but temperature rose 30.9C -- possible welded 
+ok3_B,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,1420,1,0.394,-inf/-inf/-inf,heat commanded off 540s but temperature rose 28.9C (rate 2.46C/min) --
+ok3_B,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,FAULT,guard 3,1378,1,0.383,-inf/-inf/-inf,heat commanded off 498s but temperature rose 31.1C -- possible welded 
+ok2_B,04,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_B,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_B,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_B,04,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_B,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_B,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_B,10,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_B,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_B,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_B,10,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_B,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_B,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_atnm,04,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_atnm,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_atnm,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_atnm,04,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_atnm,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,1801,1,0.500,-inf/-inf/-inf,heat commanded off 1800s but temperature rose 22.8C (rate 2.01C/min) -
+ok3_atnm,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_atnm,10,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_atnm,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_atnm,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_atnm,10,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_atnm,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_atnm,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_Lnm,04,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_Lnm,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_Lnm,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_Lnm,04,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_Lnm,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_Lnm,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_Lnm,10,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_Lnm,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_Lnm,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_Lnm,10,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_Lnm,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,4960,1,1.378,-inf/-inf/-inf,heat commanded off 480s but temperature rose 9.3C (rate 1.39C/min) -- 
+ok2_Lnm,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_L,04,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,11177,1,3.105,-inf/-inf/-inf,heat commanded off 357s but temperature rose 20.0C -- possible welded 
+ok3_L,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_L,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,FAULT,guard 3,11321,1,3.145,-inf/-inf/-inf,heat commanded off 361s but temperature rose 20.0C -- possible welded 
+ok3_L,04,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,989,1,0.275,-inf/-inf/-inf,heat commanded off 988s but temperature rose 10.1C (rate 1.51C/min) --
+ok3_L,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_L,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,FAULT,guard 3,989,1,0.275,-inf/-inf/-inf,heat commanded off 988s but temperature rose 8.7C (rate 1.42C/min) -- 
+ok3_L,10,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,1169,1,0.325,-inf/-inf/-inf,heat commanded off 1168s but temperature rose 21.8C (rate 2.16C/min) -
+ok3_L,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok3_L,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,FAULT,guard 3,1169,1,0.325,-inf/-inf/-inf,heat commanded off 1168s but temperature rose 21.4C (rate 2.04C/min) -
+ok3_L,10,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,989,1,0.275,-inf/-inf/-inf,heat commanded off 988s but temperature rose 17.6C (rate 2.26C/min) --
+ok3_L,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,1460,2,0.406,-inf/-inf/-inf,heat commanded off 660s but temperature rose 18.2C (rate 1.27C/min) --
+ok3_L,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,FAULT,guard 3,989,1,0.275,-inf/-inf/-inf,heat commanded off 988s but temperature rose 17.2C (rate 2.19C/min) --
+ok2_L,04,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_L,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_L,04,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_L,04,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,989,1,0.275,-inf/-inf/-inf,heat commanded off 988s but temperature rose 9.5C (rate 1.37C/min) -- 
+ok2_L,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_L,04,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,FAULT,guard 3,989,1,0.275,-inf/-inf/-inf,heat commanded off 988s but temperature rose 9.3C (rate 1.52C/min) -- 
+ok2_L,10,100,18,0,0x1234567,1,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_L,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_L,10,100,18,0,0x1234567,1,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_L,10,100,18,0,0x1234567,3,HW_WIN_MS=30000;HW_MINON_MS=10000;RX_MAX_H=4,FAULT,guard 3,989,1,0.275,-inf/-inf/-inf,heat commanded off 988s but temperature rose 16.6C (rate 1.68C/min) --
+ok2_L,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=10000;RX_MAX_H=4,UNFINISHED,,,,4.000,-inf/-inf/-inf,
+ok2_L,10,100,18,0,0x1234567,3,HW_WIN_MS=60000;HW_MINON_MS=20000;RX_MAX_H=4,FAULT,guard 3,989,1,0.275,-inf/-inf/-inf,heat commanded off 988s but temperature rose 16.4C (rate 1.67C/min) --

@@ -77,6 +77,9 @@ bool profiles_favorites_is(uint8_t id);
  * ESP_ERR_INVALID_ARG and changes nothing. */
 esp_err_t profiles_favorites_set(uint8_t id, bool favorite);
 
+/* Replaces both masks in one commit (backup restore). Same refusals as profiles_favorites_set(). */
+esp_err_t profiles_favorites_set_masks(const profiles_slot_bitmap_t *user, uint32_t builtin);
+
 /* Read-only dual-write status for GET /api/cfgfs; same contract as
  * unit_pref_get_dualwrite_status(). Any output pointer may be NULL. */
 void profiles_favorites_get_dualwrite_status(bool *file_valid, uint32_t *file_rev, bool *nvs_valid, uint32_t *nvs_rev,

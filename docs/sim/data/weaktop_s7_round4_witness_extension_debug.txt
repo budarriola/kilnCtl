@@ -1,0 +1,23 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## weaktop study (owner_real, wizard settings autotune gains, ramp assist + dwell lock on; wzr = the executor's WP-WZ weak-zone release)
+
+### 7. two variants on every phase 1 row (offset of the TRUE field S, bottom / mid / top, in cones against the PLANNED heat work; end of hold in h, * = the heating was ended by the rule)
+| case | plan vs chart (cone-10 units) | local-cone unit (x) | off: bot / mid / top (local cones) | h | A zero-excess: bot / mid / top | h | B equal-miss + cap 0.30: bot / mid / top | h | trips off / A / B | B, cone-10 units |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+  E3p truth: Ku 0.09622 (run 0.15744) Tu 120 s (run 66) L_own 33 29 30 s (run 25 13 15)
+  u_cp = 0.311 0.318 0.378 at 29132 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.580) dwell 6600 s K_i err 0.002 w_i err 0.001 k' 0.0734 0.1593 0.1111
+  owner: ticks=56002 (15.6 h) state=5 flags=0x40108 cp_tick=29131 peak=1121 tau_climb=36035 s reason="relay measured: four settled cycles (cap suppressed 0)"
+  [autotune variant 0 top ratio 0.00: state 5, 15.56 h, flags 0x40108, Kp 0.0189 / 0.0189 / 0.0219, Ti 238 / 238 / 238 s]
+WZRFIN t 63162 s seg 2 sp 1285.0 dwelling 1 reason 2 E 0.300 S 0.613 held 14980
+DBG slow cone 10, a witness look extends the peak dwell by 20 min (plan scored without it): finish at 17.545 h, end 17.545 h, reading-based (n=1) +1.97 / +1.99 / +1.15, node (n=2) +2.12 / +1.61 / +0.40, load (n=3) +1.29 / +0.83 / -0.19, true S +1.98 / +2.00 / +1.16
+| slow cone 10, a witness look extends the peak dwell by 20 min (plan scored without it) | +0.03 | 1.00 | +2.85 / +2.97 / +0.83 | 16.53 | +1.67 / +1.69 / +0.85 | 17.27* | +1.94 / +1.96 / +1.12 | 17.55* | 0 / 2 / 4 | B in cone-10 units +1.94 / +1.96 / +1.12 |
+  (the same row scored against the EXTENDED plan, local cones: off +1.67 / +1.79 / -0.36, B +0.76 / +0.78 / -0.06)
+COAST slow cone 10, a witness look extends the peak dwell by 20 min (plan scored without it) A forecast +0.020 / +0.010 / +0.012 actual +0.066 / +0.024 / +0.022 local cone
+COAST slow cone 10, a witness look extends the peak dwell by 20 min (plan scored without it) B forecast +0.019 / +0.008 / +0.011 actual +0.064 / +0.023 / +0.021 local cone
+unit: plain cone 10 plan: the rule's cone = firing cone 33 to 34, ln F per cone 0.517
+unit: C10RPL plan: the rule's cone = firing cone 35 to 36, ln F per cone 1.293
+
+done (2 harness checks, 0 failed)

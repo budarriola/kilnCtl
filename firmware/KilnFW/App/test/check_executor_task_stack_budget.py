@@ -138,7 +138,12 @@ ROOT = "executor_task_entry"
 # UNMODELED_OVERHEAD_BYTES below are unchanged: the static deepest path and
 # its unmodelled-overhead figure did not change, only the declared stack the
 # same path now has more room within.
-STACK_BYTES = 6144
+# 6144 -> 7168, 2026-12-16: static path sat exactly at CEILING_BYTES (3424 B) with 1500 B honest
+# free and the walk cannot follow indirect calls; PSRAM-heap stack so no DRAM cost. CEILING_BYTES
+# and UNMODELED_OVERHEAD_BYTES unchanged (the static path did not change). Honest free is now 2524 B.
+# main() cross-checks this mirror against the literal in profile_executor_start.c.
+STACK_BYTES = 7168
+SRC_FILE = os.path.join(REPO_ROOT, "firmware", "KilnFW", "App", "drivers", "control", "profile_executor_start.c")
 
 # See "CEILING, not a headroom-fraction budget" above and the 2026-09-10
 # UPDATE in the module docstring -- the post-2026-09-10-fix worst case
@@ -156,7 +161,11 @@ STACK_BYTES = 6144
 # 2026-10-09 (stack analyser review F2): the nvs_save -> zones_autosave_job edge is now dropped everywhere except the
 # bx_flash_worker root (stack_budget_lib.WORKER_ONLY_EDGES), so the executor measures 3408 B (was 3920 B). Lowered to it.
 # 2026-10-15: re-measured 3424 B (was 3408 B) on current dev; honest free 1500 B (24.4%).
-CEILING_BYTES = 3424
+# 2026-12-20 g3lag: thermal_guard_input_t grew by the guard 3 context fields (response_time_s, other_zones_duty,
+# full_power_rate_c_per_min, ct_evidence, ct_veto, ct_stale, ct_current_a, ct_weld_threshold_a), which lives in
+# executor_task_entry's frame; the executor path is now 3440 B (3488 B before the probe/fill helpers were made noinline
+# with one link read per tick); honest free 2508 B (35.0 %) of 7168 B. Raised by 16 B: coordinator ruling.
+CEILING_BYTES = 3440
 
 # See "UNMODELED_OVERHEAD_BYTES" above -- this task's own live-measured figure,
 # not the httpd checker's 1800 B placeholder.
@@ -205,6 +214,25 @@ def main():
     ceiling = args.ceiling_bytes if args.ceiling_bytes is not None else CEILING_BYTES
     overhead = args.overhead_bytes if args.overhead_bytes is not None else UNMODELED_OVERHEAD_BYTES
     stack_bytes = args.stack_bytes
+
+    # Mirror check: STACK_BYTES must equal the real xTaskCreate literal (skipped when overridden).
+    if args.stack_bytes == STACK_BYTES:
+        import re
+        try:
+            txt = open(SRC_FILE, encoding="utf-8", errors="replace").read()
+        except OSError as exc:
+            print(f"check_executor_task_stack_budget: FAIL -- cannot read {SRC_FILE}: {exc}")
+            return 1
+        m = re.search(r'executor_task_entry,\s*"profile_executor",\s*(\d+)', txt)
+        r = re.search(r'stack_margin_register\(\s*"profile_executor",\s*&s_exec\.task,\s*(\d+)', txt)
+        if not m or not r:
+            print("check_executor_task_stack_budget: FAIL -- profile_executor stack literals not found in "
+                  "profile_executor_start.c")
+            return 1
+        if int(m.group(1)) != STACK_BYTES or int(r.group(1)) != STACK_BYTES:
+            print(f"check_executor_task_stack_budget: FAIL -- STACK_BYTES {STACK_BYTES} != firmware "
+                  f"create literal {m.group(1)} / stack_margin_register literal {r.group(1)}")
+            return 1
 
     total, path = base.deepest(args.root, frames, calls)
     base.indeterminate_note("check_executor_task_stack_budget", [args.root], frames, calls, dropped)

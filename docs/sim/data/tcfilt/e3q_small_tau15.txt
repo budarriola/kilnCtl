@@ -1,0 +1,42 @@
+== small_tau15 none
+  small_tau15: ticks=52374 (14.5 h) state=5 flags=0x10010C cp_tick=33869 peak=1116 tau_climb=445 s est_cp=18780 s  reason="zone 1: 835.1C is over the relay limit: Quick result"
+  small_tau15: ticks=52776 (14.7 h) state=5 flags=0x10010C cp_tick=33869 peak=1117 tau_climb=231 s est_cp=18780 s  reason="zone 1: 818.8C is over the relay limit: Quick result"
+  small_tau15: ticks=52610 (14.6 h) state=5 flags=0x10010C cp_tick=33729 peak=1116 tau_climb=631 s est_cp=18780 s  reason="zone 1: 835.2C is over the relay limit: Quick result"
+  small_tau15: ticks=52401 (14.6 h) state=5 flags=0x10010C cp_tick=33869 peak=1127 tau_climb=445 s est_cp=18780 s  reason="zone 1: 834.9C is over the relay limit: Quick result"
+  small_tau15: ticks=52779 (14.7 h) state=5 flags=0x10010C cp_tick=33869 peak=1117 tau_climb=231 s est_cp=18780 s  reason="zone 1: 821.0C is over the relay limit: Quick result"
+  small_tau15: ticks=52642 (14.6 h) state=5 flags=0x10010C cp_tick=33729 peak=1130 tau_climb=631 s est_cp=18780 s  reason="zone 1: 837.3C is over the relay limit: Quick result"
+== small_tau15 lp10
+  small_tau15: ticks=50221 (14.0 h) state=5 flags=0x10010C cp_tick=34369 peak=1126 tau_climb=786 s est_cp=18540 s  reason="zone 1: 844.4C is over the relay limit: Quick result"
+  small_tau15: ticks=52241 (14.5 h) state=5 flags=0x10010C cp_tick=34469 peak=1113 tau_climb=480 s est_cp=18780 s  reason="zone 1: 842.8C is over the relay limit: Quick result"
+  small_tau15: ticks=52552 (14.6 h) state=5 flags=0x10010C cp_tick=33859 peak=1115 tau_climb=790 s est_cp=18780 s  reason="zone 1: 839.8C is over the relay limit: Quick result"
+  small_tau15: ticks=50265 (14.0 h) state=5 flags=0x10010C cp_tick=34369 peak=1126 tau_climb=786 s est_cp=18540 s  reason="zone 1: 841.6C is over the relay limit: Quick result"
+  small_tau15: ticks=52252 (14.5 h) state=5 flags=0x10010C cp_tick=34469 peak=1113 tau_climb=480 s est_cp=18780 s  reason="zone 1: 831.7C is over the relay limit: Quick result"
+  small_tau15: ticks=52662 (14.6 h) state=5 flags=0x10010C cp_tick=33859 peak=1144 tau_climb=790 s est_cp=18780 s  reason="zone 1: 826.3C is over the relay limit: Quick result"
+== small_tau15 lp20
+  small_tau15: ticks=52788 (14.7 h) state=5 flags=0x10010C cp_tick=34969 peak=1113 tau_climb=592 s est_cp=18780 s  reason="zone 1: 857.5C is over the relay limit: Quick result"
+  small_tau15: ticks=52190 (14.5 h) state=5 flags=0x10010C cp_tick=35149 peak=1113 tau_climb=455 s est_cp=18780 s  reason="zone 1: 864.6C is over the relay limit: Quick result"
+  small_tau15: ticks=24590 (6.8 h) state=5 flags=0x4000 cp_tick=0 peak=546 tau_climb=0 s est_cp=0 s  reason="zone 1: element weak or dead, or too slow for the 16 h limit: early stop on the projected r
+  small_tau15: ticks=52980 (14.7 h) state=5 flags=0x10010C cp_tick=34969 peak=1145 tau_climb=592 s est_cp=18780 s  reason="zone 1: 813.9C is over the relay limit: Quick result"
+  small_tau15: ticks=52392 (14.6 h) state=5 flags=0x10010C cp_tick=35149 peak=1163 tau_climb=455 s est_cp=18780 s  reason="zone 1: 826.2C is over the relay limit: Quick result"
+  small_tau15: ticks=24590 (6.8 h) state=5 flags=0x4000 cp_tick=0 peak=546 tau_climb=0 s est_cp=0 s  reason="zone 1: element weak or dead, or too slow for the 16 h limit: early stop on the projected r
+== small_tau15 noise8
+  small_tau15: ticks=52420 (14.6 h) state=5 flags=0x10010C cp_tick=33569 peak=1115 tau_climb=226 s est_cp=18780 s  reason="zone 1: 826.6C is over the relay limit: Quick result"
+  small_tau15: ticks=53141 (14.8 h) state=5 flags=0x10010C cp_tick=33739 peak=1117 tau_climb=500 s est_cp=18780 s  reason="zone 1: 835.0C is over the relay limit: Quick result"
+  small_tau15: ticks=52664 (14.6 h) state=5 flags=0x10010C cp_tick=33479 peak=1116 tau_climb=575 s est_cp=18780 s  reason="zone 1: 828.4C is over the relay limit: Quick result"
+  small_tau15: ticks=52453 (14.6 h) state=5 flags=0x10010C cp_tick=33569 peak=1131 tau_climb=226 s est_cp=18780 s  reason="zone 1: 842.9C is over the relay limit: Quick result"
+  small_tau15: ticks=53152 (14.8 h) state=5 flags=0x10010C cp_tick=33739 peak=1119 tau_climb=500 s est_cp=18780 s  reason="zone 1: 838.8C is over the relay limit: Quick result"
+  small_tau15: ticks=52683 (14.6 h) state=5 flags=0x10010C cp_tick=33479 peak=1121 tau_climb=575 s est_cp=18780 s  reason="zone 1: 836.2C is over the relay limit: Quick result"
+== small_tau15 noise8_lp10
+  small_tau15: ticks=52363 (14.5 h) state=5 flags=0x10010C cp_tick=34179 peak=1115 tau_climb=557 s est_cp=18780 s  reason="zone 1: 840.6C is over the relay limit: Quick result"
+  small_tau15: ticks=52469 (14.6 h) state=5 flags=0x10010C cp_tick=34229 peak=1115 tau_climb=277 s est_cp=18780 s  reason="zone 1: 822.4C is over the relay limit: Quick result"
+  small_tau15: ticks=55030 (15.3 h) state=5 flags=0x41010C cp_tick=33829 peak=1114 tau_climb=660 s est_cp=18660 s  reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+  small_tau15: ticks=52374 (14.5 h) state=5 flags=0x10010C cp_tick=34179 peak=1115 tau_climb=557 s est_cp=18780 s  reason="zone 1: 842.4C is over the relay limit: Quick result"
+  small_tau15: ticks=52482 (14.6 h) state=5 flags=0x10010C cp_tick=34229 peak=1115 tau_climb=277 s est_cp=18780 s  reason="zone 1: 828.7C is over the relay limit: Quick result"
+  small_tau15: ticks=55030 (15.3 h) state=5 flags=0x41010C cp_tick=33829 peak=1114 tau_climb=660 s est_cp=18660 s  reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+== small_tau15 noise8_lp20
+  small_tau15: ticks=53573 (14.9 h) state=5 flags=0x10010C cp_tick=34779 peak=1120 tau_climb=669 s est_cp=18720 s  reason="zone 1: 850.5C is over the relay limit: Quick result"
+  small_tau15: ticks=27710 (7.7 h) state=5 flags=0x4000 cp_tick=0 peak=629 tau_climb=0 s est_cp=0 s  reason="zone 1: element weak or dead, or too slow for the 16 h limit: early stop on the projected r
+  small_tau15: ticks=24460 (6.8 h) state=5 flags=0x4000 cp_tick=0 peak=547 tau_climb=0 s est_cp=0 s  reason="zone 1: element weak or dead, or too slow for the 16 h limit: early stop on the projected r
+  small_tau15: ticks=53779 (14.9 h) state=5 flags=0x10010C cp_tick=34779 peak=1161 tau_climb=669 s est_cp=18720 s  reason="zone 1: 823.1C is over the relay limit: Quick result"
+  small_tau15: ticks=27710 (7.7 h) state=5 flags=0x4000 cp_tick=0 peak=629 tau_climb=0 s est_cp=0 s  reason="zone 1: element weak or dead, or too slow for the 16 h limit: early stop on the projected r
+  small_tau15: ticks=24460 (6.8 h) state=5 flags=0x4000 cp_tick=0 peak=547 tau_climb=0 s est_cp=0 s  reason="zone 1: element weak or dead, or too slow for the 16 h limit: early stop on the projected r

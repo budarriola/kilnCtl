@@ -33,7 +33,7 @@ Still open from this round:
       element tripped at 64 s against a configured 60 s window, where it
       previously took the hardcoded 300 s. The per-zone field is exposed in Settings > Zones
       and reads as "how long heat may be commanded without a response", but it
-      only feeds guard 2 (already at/above setpoint and falling). The
+      only feeds guard 2 (inside the arrival band and falling; since 2026-12-14 confirmed by a second 120 s window, and never while above setpoint). The
       heating-failed case -- the one that matters when an element dies -- uses
       the hardcoded `PROGRESS_WINDOW_S` (300 s) and cannot be configured at
       all. Either wire the field to both or rename it.
@@ -415,7 +415,7 @@ severity.
       `profile_executor` uses, and nothing else clears an arbitrary source, so
       one autotune trip or one 10-second executor stall blocks all heat
       board-wide until reboot -- and masks any later, different fault. DONE
-      -- `autotune_engine.c:1009-1035` (this was around line 3193 before
+      -- `autotune_engine.c` (this was around line 3193 before
       later edits shifted the file) clears a stale zone/global fault
       source on the next autotune start, and
       `profile_executor_relay_io.c:555-568`'s `clear_this_runs_faults()`

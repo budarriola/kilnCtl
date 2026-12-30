@@ -13,6 +13,7 @@
 
 #include "esp_log.h"
 
+#include "zone_output_setup.h" /* ONESETUP */
 #include "zones_config_accessors.h"
 
 bool reload_zone_config(uint8_t zi)
@@ -66,6 +67,7 @@ bool reload_zone_config(uint8_t zi)
         force_zone_relay_off(zi);
         z->control_mode = mode;
         pid_reset(&z->pid_state);
+        ridethru_gap_forget(z); /* TCGAP rule B */
         z->fuzzy_prev_effective_ki = 0.0f; /* no bump-transfer history to carry into a cold start */
         /* cooling_limited is a PID/PID_FUZZY-only diagnostic (see its field
          * comment, and profile_executor_internal.h's legal-state rule 2) --
@@ -94,7 +96,8 @@ bool reload_zone_config(uint8_t zi)
      * over from there -- instead of the step change a cold integral would
      * produce halfway up a ramp. */
     float kp = 0.0f, ki = 0.0f, kd = 0.0f;
-    if (zones_config_get_pid(zi, &kp, &ki, &kd) &&
+    /* E3g (Q7): an executor autotune run keeps its RAM gains; the stored ones are never adopted mid-run. */
+    if (!s_exec.at_run && zones_config_get_pid(zi, &kp, &ki, &kd) &&
         (kp != z->pid_cfg.kp || ki != z->pid_cfg.ki || kd != z->pid_cfg.kd)) {
         ESP_LOGI(PE_TAG, "zone %u PID gains reloaded mid-firing: kp %.4g->%.4g, ki %.4g->%.4g, kd %.4g->%.4g",
                  zi, (double)z->pid_cfg.kp, (double)kp, (double)z->pid_cfg.ki, (double)ki,
@@ -108,7 +111,7 @@ bool reload_zone_config(uint8_t zi)
         if (!mode_changed &&
             (z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY)) {
             if (z->actual_valid) {
-                seed_bumpless_with_ff(z, zi, z->duty);
+                seed_bumpless_with_ff(z, zi, exec_reseed_duty(z));
                 /* Reseeded off the BASE gains (u_desired's split assumes
                  * cfg.ki, not whatever cell the fuzzy layer last picked), so
                  * that's the "previous effective Ki" hazard-3's bump-transfer
@@ -120,6 +123,7 @@ bool reload_zone_config(uint8_t zi)
                  * after the sensor recovers. A cold restart costs one
                  * transient; a poisoned integral costs the rest of the run. */
                 pid_reset(&z->pid_state);
+                ridethru_gap_forget(z); /* TCGAP rule B */
                 z->fuzzy_prev_effective_ki = 0.0f;
             }
         }
@@ -148,10 +152,11 @@ bool reload_zone_config(uint8_t zi)
         if (!mode_changed &&
             (z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY)) {
             if (z->actual_valid) {
-                seed_bumpless_with_ff(z, zi, z->duty);
+                seed_bumpless_with_ff(z, zi, exec_reseed_duty(z));
                 z->fuzzy_prev_effective_ki = z->pid_cfg.ki; /* see the gain-reload path above */
             } else {
                 pid_reset(&z->pid_state); /* same reasoning as the gain path above */
+                ridethru_gap_forget(z); /* TCGAP rule B */
                 z->fuzzy_prev_effective_ki = 0.0f;
             }
         }
@@ -161,11 +166,11 @@ bool reload_zone_config(uint8_t zi)
     /* Same 0-means-not-configured substitution as run(), applied before the
      * comparison so an operator clearing a field back to blank reads as
      * "returned to the default", not as a spurious change every reload. */
-    float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
-    if (zones_config_get_heater_cfg(zi, &window_ms, &min_on_ms, &min_off_ms)) {
-        uint32_t w = (window_ms > 0.0f) ? (uint32_t)window_ms : HEATER_WINDOW_MS;
-        uint32_t on = (min_on_ms > 0.0f) ? (uint32_t)min_on_ms : HEATER_MIN_ON_MS;
-        uint32_t off = (min_off_ms > 0.0f) ? (uint32_t)min_off_ms : HEATER_MIN_OFF_MS;
+    {
+        const heater_output_cfg_t hc = zone_heater_cfg_for_zone(zi);
+        uint32_t w = hc.window_ms;
+        uint32_t on = hc.min_on_ms;
+        uint32_t off = hc.min_off_ms;
         if (w != z->heater_cfg.window_ms || on != z->heater_cfg.min_on_ms || off != z->heater_cfg.min_off_ms) {
             ESP_LOGI(PE_TAG, "zone %u heater timing reloaded mid-firing: window %lu->%lums, min_on %lu->%lums, "
                           "min_off %lu->%lums (current window finishes on the old values)",
@@ -222,11 +227,9 @@ bool reload_zone_config(uint8_t zi)
      * own guard_cfg build above, and the same loud-logging-per-field
      * discipline as every other guard threshold in this function. */
     {
-        float wd_window_s = 0.0f, wd_rate = 0.0f, off_settle_s = 0.0f, runaway_rate = 0.0f;
-        float runaway_margin = 0.0f, drift_period_s = 0.0f, debounce_ticks = 0.0f, frozen_window_s = 0.0f;
-        if (zones_config_get_guard_thresholds(zi, &wd_window_s, &wd_rate, &off_settle_s, &runaway_rate,
-                                              &runaway_margin, &drift_period_s, &debounce_ticks,
-                                              &frozen_window_s)) {
+        thermal_guard_cfg_t nc; /* ONESETUP: what a fresh start would load: the same function */
+        zone_guard_cfg_for_zone(zi, true, &nc);
+        {
 #define RELOAD_GUARD_FIELD(field, new_val, fmt)                                                          \
             if ((new_val) != z->guard_cfg.field) {                                                       \
                 ESP_LOGW(PE_TAG, "OPERATOR ACTION MID-FIRING: zone %u guard " #field " " fmt " -> " fmt,     \
@@ -234,28 +237,22 @@ bool reload_zone_config(uint8_t zi)
                 z->guard_cfg.field = (new_val);                                                           \
                 changed = true;                                                                           \
             }
-            RELOAD_GUARD_FIELD(wrong_dir_window_s, wd_window_s, "%.1f")
-            RELOAD_GUARD_FIELD(wrong_dir_rate_c_per_min, wd_rate, "%.3f")
-            RELOAD_GUARD_FIELD(off_settle_s, off_settle_s, "%.1f")
-            RELOAD_GUARD_FIELD(runaway_rate_c_per_min, runaway_rate, "%.3f")
-            RELOAD_GUARD_FIELD(runaway_margin_c, runaway_margin, "%.1f")
-            RELOAD_GUARD_FIELD(drift_period_s, drift_period_s, "%.1f")
-            RELOAD_GUARD_FIELD(sensor_fault_debounce_ticks, debounce_ticks, "%.0f")
-            RELOAD_GUARD_FIELD(frozen_window_s, frozen_window_s, "%.1f")
+            RELOAD_GUARD_FIELD(wrong_dir_window_s, nc.wrong_dir_window_s, "%.1f")
+            RELOAD_GUARD_FIELD(wrong_dir_rate_c_per_min, nc.wrong_dir_rate_c_per_min, "%.3f")
+            RELOAD_GUARD_FIELD(off_settle_s, nc.off_settle_s, "%.1f")
+            RELOAD_GUARD_FIELD(runaway_rate_c_per_min, nc.runaway_rate_c_per_min, "%.3f")
+            RELOAD_GUARD_FIELD(runaway_margin_c, nc.runaway_margin_c, "%.1f")
+            RELOAD_GUARD_FIELD(drift_period_s, nc.drift_period_s, "%.1f")
+            RELOAD_GUARD_FIELD(sensor_fault_debounce_ticks, nc.sensor_fault_debounce_ticks, "%.0f")
+            RELOAD_GUARD_FIELD(frozen_window_s, nc.frozen_window_s, "%.1f")
             {
-                /* The five v8 overrides reload mid-firing on exactly the same
-                 * terms as the eight above -- an operator who widens a window
-                 * during a run must see it take effect, and must see it
-                 * logged. */
-                float progress_duty_min = 0.0f, progress_window_s = 0.0f, drift_hysteresis_c = 0.0f;
-                float frozen_eps_c = 0.0f, cross_zone_period_s = 0.0f;
-                if (zones_config_get_guard_extra(zi, &progress_duty_min, &progress_window_s,
-                                                 &drift_hysteresis_c, &frozen_eps_c, &cross_zone_period_s)) {
-                    RELOAD_GUARD_FIELD(progress_duty_min, progress_duty_min, "%.3f")
-                    RELOAD_GUARD_FIELD(progress_window_s, progress_window_s, "%.1f")
-                    RELOAD_GUARD_FIELD(drift_hysteresis_c, drift_hysteresis_c, "%.1f")
-                    RELOAD_GUARD_FIELD(frozen_eps_c, frozen_eps_c, "%.3f")
-                    RELOAD_GUARD_FIELD(cross_zone_period_s, cross_zone_period_s, "%.1f")
+                /* The five v8 overrides reload mid-firing on exactly the same terms as the eight above: an operator who widens a window during a run must see it take effect, and logged. */
+                {
+                    RELOAD_GUARD_FIELD(progress_duty_min, nc.progress_duty_min, "%.3f")
+                    RELOAD_GUARD_FIELD(progress_window_s, nc.progress_window_s, "%.1f")
+                    RELOAD_GUARD_FIELD(drift_hysteresis_c, nc.drift_hysteresis_c, "%.1f")
+                    RELOAD_GUARD_FIELD(frozen_eps_c, nc.frozen_eps_c, "%.3f")
+                    RELOAD_GUARD_FIELD(cross_zone_period_s, nc.cross_zone_period_s, "%.1f")
                 }
             }
 #undef RELOAD_GUARD_FIELD
@@ -302,7 +299,15 @@ bool reload_zone_config(uint8_t zi)
             (s_exec.segment_index < s_exec.profile.segment_count)
                 ? &s_exec.profile.segments[s_exec.segment_index]
                 : NULL;
-        bool now_infeasible = have_ceiling && seg && seg->ramp_c_per_hr > ceiling;
+        /* coolgate: the ceiling limits heating only; the previous ZONE_RAMP target (run start for the first) gives the direction. */
+        float prev_c = s_exec.run_start_c;
+        for (uint8_t pi = s_exec.segment_index; pi > 0u; pi--) {
+            if (s_exec.profile.segments[pi - 1u].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) {
+                prev_c = s_exec.profile.segments[pi - 1u].target_c;
+                break;
+            }
+        }
+        bool now_infeasible = have_ceiling && seg && seg->ramp_c_per_hr > ceiling && profile_seg_rises(prev_c, seg->target_c);
         if (now_infeasible && !z->max_ramp_warned) {
             ESP_LOGW(PE_TAG, "OPERATOR ACTION MID-FIRING: zone %u max_ramp_c_per_hr lowered to %.1f, below the "
                           "current segment's %.1f C/hr -- the running ramp is UNCHANGED, this only flags that "

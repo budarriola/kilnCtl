@@ -91,6 +91,25 @@ typedef enum {
     EVENT_CODE_FIRING_RAMP_LAG_STARTED = 5,
     EVENT_CODE_FIRING_RAMP_LAG_CLEARED = 6,
 
+    /* WITNESS_CONE.md sec 7 (WP7b; the emitters are WP9's apply route). note is at most 15 characters
+     * (witness_record.h's witness_rec_note_* formatters build them):
+     *   WITNESS (7): one per observed set per apply (record-only and anchoring included), zone = the set's zone,
+     *     arg = (new_dwell_min << 16) | old_dwell_min, note "<cone> <g><f><u> <dT>[r]" or "<cone> <g><f><u> a<t_x>".
+     *   WITNESS_LEARN (8): per learned-offset change, arg = new offset in 0.1 C, note "z2 +3.0 n5" / "z2 +9.0 big" /
+     *     "z2 undo" / "z2 reset" / "z2 cal".
+     *   WITNESS_TRIM (9): per zone trim change, arg = new trim in 0.1 C, note "seg4 +6.0". */
+    EVENT_CODE_FIRING_WITNESS = 7,
+    EVENT_CODE_FIRING_WITNESS_LEARN = 8,
+    EVENT_CODE_FIRING_WITNESS_TRIM = 9,
+
+    /* g4follow (owner 2026-12-23): guard 4's hand-off. WARN, `zone` = the zone that stopped climbing at its rail and now follows a peer, arg 0, note
+     * "g4 stall z2>z1" (telemetry_format_g4_follow_note: zone 2 now driven from zone 1; "g4 stall z2" while no followed zone is known). The cause is not known. */
+    EVENT_CODE_FIRING_G4_FOLLOW = 10,
+
+    /* LEADBACK round 3 (review): a finish-short verdict was deferred because the lead back-off was holding a zone back: all zones now get full heat and the firing takes longer. WARN, `zone` = the zone of the verdict, arg 0,
+     * note "lb off z2". Once per run. G4SAG-R1: the same event, note "creep z2", when the firing is put off because the zone still creeps toward its peak (PLATEAU-KNIFE). */
+    EVENT_CODE_FIRING_LEADBACK_DEFER = 11,
+
     EVENT_CODE_TUNE_STARTED = 16,
     EVENT_CODE_TUNE_DONE = 17,
     EVENT_CODE_TUNE_ABORTED = 18,
@@ -103,6 +122,13 @@ typedef enum {
     /* FQ-01: SYSTEM source, first record of each boot. arg = boot_history seq (0 if unknown).
      * Decoders start a new boot segment here even if uptime did not decrease. */
     EVENT_CODE_SYS_BOOT = 33,
+    /* AUDIT5 LOW-6: SYSTEM source, appended by GET /api/logs/firing and /api/logs/autotune after the last record when records were
+     * unreadable (zero-length prefix or bad magic) and left out. arg = how many. */
+    EVENT_CODE_SYS_LOG_SKIPPED = 34,
+    /* AGEFW-2: SYSTEM source, written once when the element ageing result changes to one of the warning states (one zone weaker, a step in one zone,
+     * wiring changed: WARN) or back from one (INFO, note "elements ok", "all weaker -15%", "z2 no result", "measuring" or "record cleared"). zone = the zone named, else EVENT_LOG_ZONE_NONE; arg = percent; note "step z2 -40%" /
+     * "weak z3 -30%" / "swap?". A measurement report only; nothing in control reads it. */
+    EVENT_CODE_SYS_ELEMENTS = 35,
 } event_log_code_t;
 
 /* 0xFF in the `zone` field means "not zone-specific" (a global/run-level
@@ -135,6 +161,14 @@ void event_log_encode(const event_log_event_t *ev, uint8_t out[EVENT_LOG_RECORD_
  * refuse that record with a clear message instead of misreading garbage as
  * a valid event. `out->note` is always NUL-terminated on success. */
 bool event_log_decode(const uint8_t in[EVENT_LOG_RECORD_SIZE], event_log_event_t *out);
+
+/* AUDIT5 LOW-6, pure: true when `n` bytes at `rec` are exactly one record this build can decode. The log
+ * download sends only these; anything else (zero length, wrong size, bad magic) is counted and replaced by one
+ * marker at the end. A zero-length chunk must never reach httpd_resp_send_chunk (it ends the response). */
+bool event_log_stream_record_ok(const uint8_t *rec, size_t n);
+
+/* AUDIT5 LOW-6, pure: the marker record (SYSTEM / EVENT_CODE_SYS_LOG_SKIPPED, arg = `skipped`). */
+void event_log_encode_skipped_marker(uint32_t skipped, uint8_t out[EVENT_LOG_RECORD_SIZE]);
 
 /* Device-only: encodes `ev` and appends it to the flash-backed store for
  * `kind` via the internal-stack flash worker (log_store_write_event(),

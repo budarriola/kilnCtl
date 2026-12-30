@@ -1,0 +1,3 @@
+plant,pwr,env,state,detail,end_h,cones,peak
+ok3_1z,1.0,{},FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",11.632,-0.19/+0.00/+0.00,1187.0
+ok3_1z,0.9,{},FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",12.525,-3.79/+0.00/+0.00,1130.0

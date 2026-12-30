@@ -348,7 +348,7 @@ inspection, but a future edit to `kArmedSuffix` or to
    re-investigated, status unchanged.
 4. **CLOSED.** `firmware/KilnFW/CMakeLists.txt` now carries
    `idf_build_set_property(COMPILE_OPTIONS "$<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration>" APPEND)`,
-   and the `zones_config_convert.c:656` `snprintf` site now has `#include <stdio.h>`
+   and the (since deleted) `zones_config_convert.c` `snprintf` site had `#include <stdio.h>`
    with a comment naming exactly this class. Landed in `3e0b2fa4` ("Move the
    safety-link write machinery out of drivers/http/ into drivers/safety/"),
    confirmed present in the 2026-09-16 follow-up pass's `origin/main` checkout.

@@ -1,0 +1,163 @@
+key,plant,cone,ct,pwr,weak,fault,at,zone,start,seed,j7,state,detail,tripzone,end_h,cone_bmt,peakS
+s6h_04_0_0.9__nstuck_700_0___,s6h,04,0,0.9,,nstuck,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,7.950,-19.39/-19.91/-19.95,717/708/707
+s6h_04_0_0.9__nstuck_700_1___,s6h,04,0,0.9,,nstuck,700,1,,,,FAULT,guard 1 (G1 heating failed),1,7.961,-19.97/-19.32/-19.94,707/718/707
+s6h_04_0_0.9__nstuck_700_2___,s6h,04,0,0.9,,nstuck,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,7.956,-19.98/-19.91/-19.35,707/708/718
+s6h_04_0_0.9__nstuck_1000_0___,s6h,04,0,0.9,,nstuck,1000,0,,,,FAULT,guard 1 (G1 heating failed),0,13.860,-2.32/-2.46/-2.44,1011/1004/1004
+s6h_04_0_0.9__nstuck_1000_1___,s6h,04,0,0.9,,nstuck,1000,1,,,,FAULT,guard 1 (G1 heating failed),1,13.855,-2.45/-2.34/-2.44,1004/1010/1004
+s6h_04_0_0.9__nstuck_1000_2___,s6h,04,0,0.9,,nstuck,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,13.865,-2.45/-2.46/-2.32,1004/1004/1011
+s6h_04_0_0.9__slide0.1_700_0___,s6h,04,0,0.9,,slide0.1,700,0,,,,DONE,,,19.217,+2.43/+0.06/-0.01,1110/1049/1047
+s6h_04_0_0.9__slide0.1_700_1___,s6h,04,0,0.9,,slide0.1,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,10.488,-9.51/-8.86/-9.49,866/877/867
+s6h_04_0_0.9__slide0.1_700_2___,s6h,04,0,0.9,,slide0.1,700,2,,,,DONE,,,18.845,+0.10/+0.08/+2.36,1049/1049/1108
+s6h_04_0_0.9__slide0.1_1000_0___,s6h,04,0,0.9,,slide0.1,1000,0,,,,DONE,,,17.333,+0.65/+0.03/-0.05,1066/1046/1046
+s6h_04_0_0.9__slide0.1_1000_1___,s6h,04,0,0.9,,slide0.1,1000,1,,,,DONE,,,17.549,+0.03/+0.66/+0.04,1047/1066/1048
+s6h_04_0_0.9__slide0.1_1000_2___,s6h,04,0,0.9,,slide0.1,1000,2,,,,DONE,,,17.105,+0.01/+0.01/+0.60,1047/1047/1065
+s6h_04_0_0.9__slide0.3_700_0___,s6h,04,0,0.9,,slide0.3,700,0,,,,FAULT,guard 1 (G1 heating failed),0,12.847,-3.41/-6.84/-7.23,984/911/903
+s6h_04_0_0.9__slide0.3_700_1___,s6h,04,0,0.9,,slide0.3,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,11.689,-9.25/-6.34/-9.32,869/922/867
+s6h_04_0_0.9__slide0.3_700_2___,s6h,04,0,0.9,,slide0.3,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.370,-8.00/-7.92/-4.50,891/894/960
+s6h_04_0_0.9__slide0.3_1000_0___,s6h,04,0,0.9,,slide0.3,1000,0,,,,DONE,,,17.464,+1.99/+0.08/+0.03,1104/1047/1046
+s6h_04_0_0.9__slide0.3_1000_1___,s6h,04,0,0.9,,slide0.3,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,15.157,-1.17/-0.53/-1.17,1031/1048/1031
+s6h_04_0_0.9__slide0.3_1000_2___,s6h,04,0,0.9,,slide0.3,1000,2,,,,DONE,,,17.343,+0.02/+0.09/+1.91,1047/1049/1103
+s6h_6_0_0.9__nstuck_700_0___,s6h,6,0,0.9,,nstuck,700,0,,,,FAULT,guard 1 (G1 heating failed),0,11.672,-49.91/-48.49/-50.67,719/714/707
+s6h_6_0_0.9__nstuck_700_1___,s6h,6,0,0.9,,nstuck,700,1,,,,FAULT,guard 1 (G1 heating failed),1,11.792,-50.10/-45.04/-49.97,710/752/713
+s6h_6_0_0.9__nstuck_700_2___,s6h,6,0,0.9,,nstuck,700,2,,,,FAULT,guard 1 (G1 heating failed),2,11.682,-50.83/-48.45/-49.52,704/714/722
+s6h_6_0_0.9__nstuck_1000_0___,s6h,6,0,0.9,,nstuck,1000,0,,,,FAULT,guard 4 (G4 drift),0,19.016,-14.14/-12.79/-14.61,1035/1045/1028
+s6h_6_0_0.9__nstuck_1000_1___,s6h,6,0,0.9,,nstuck,1000,1,,,,FAULT,guard 1 (G1 heating failed),1,18.524,-17.21/-15.18/-17.16,997/1021/997
+s6h_6_0_0.9__nstuck_1000_2___,s6h,6,0,0.9,,nstuck,1000,2,,,,FAULT,guard 1 (G1 heating failed),2,18.785,-16.00/-14.12/-15.53,1008/1025/1018
+s6h_6_0_0.9__slide0.1_700_0___,s6h,6,0,0.9,,slide0.1,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,22.082,-1.63/-4.68/-5.67,1180/1129/1122
+s6h_6_0_0.9__slide0.1_700_1___,s6h,6,0,0.9,,slide0.1,700,1,,,,FAULT,guard 1 (G1 heating failed),1,19.908,-9.79/-5.76/-9.90,1083/1130/1080
+s6h_6_0_0.9__slide0.1_700_2___,s6h,6,0,0.9,,slide0.1,700,2,,,,FAULT,guard 1 (G1 heating failed),2,22.135,-4.72/-3.98/-0.81,1138/1145/1195
+s6h_6_0_0.9__slide0.1_1000_0___,s6h,6,0,0.9,,slide0.1,1000,0,,,,FAULT,guard 1 (G1 heating failed),0,21.409,-5.34/-5.16/-6.01,1133/1129/1122
+s6h_6_0_0.9__slide0.1_1000_1___,s6h,6,0,0.9,,slide0.1,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,22.262,-4.39/-2.46/-4.19,1143/1169/1146
+s6h_6_0_0.9__slide0.1_1000_2___,s6h,6,0,0.9,,slide0.1,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,22.786,-3.23/-2.76/-1.94,1156/1160/1177
+s6h_6_0_0.9__slide0.3_700_0___,s6h,6,0,0.9,,slide0.3,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,16.778,-19.90/-25.95/-27.79,962/894/883
+s6h_6_0_0.9__slide0.3_700_1___,s6h,6,0,0.9,,slide0.3,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,18.111,-18.40/-8.30/-18.47,982/1096/980
+s6h_6_0_0.9__slide0.3_700_2___,s6h,6,0,0.9,,slide0.3,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,16.534,-28.61/-26.68/-20.83,875/888/954
+s6h_6_0_0.9__slide0.3_1000_0___,s6h,6,0,0.9,,slide0.3,1000,0,,,,FAULT,guard 1 (G1 heating failed),0,20.529,-6.40/-6.72/-7.98,1126/1113/1100
+s6h_6_0_0.9__slide0.3_1000_1___,s6h,6,0,0.9,,slide0.3,1000,1,,,,FAULT,guard 1 (G1 heating failed),1,20.024,-9.88/-7.59/-9.81,1082/1107/1082
+s6h_6_0_0.9__slide0.3_1000_2___,s6h,6,0,0.9,,slide0.3,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,23.433,-5.40/-4.40/-1.24,1102/1113/1178
+s6h_10_0_0.9__nstuck_700_0___,s6h,10,0,0.9,,nstuck,700,0,,,,FAULT,guard 1 (G1 heating failed),0,8.798,-66.48/-69.12/-69.14,753/731/731
+s6h_10_0_0.9__nstuck_700_1___,s6h,10,0,0.9,,nstuck,700,1,,,,FAULT,guard 1 (G1 heating failed),1,8.808,-69.01/-66.15/-68.99,731/755/731
+s6h_10_0_0.9__nstuck_700_2___,s6h,10,0,0.9,,nstuck,700,2,,,,FAULT,guard 1 (G1 heating failed),2,8.804,-69.12/-69.08/-66.16,731/731/755
+s6h_10_0_0.9__nstuck_1000_0___,s6h,10,0,0.9,,nstuck,1000,0,,,,FAULT,guard 1 (G1 heating failed),0,12.131,-23.18/-23.90/-23.91,1047/1031/1030
+s6h_10_0_0.9__nstuck_1000_1___,s6h,10,0,0.9,,nstuck,1000,1,,,,FAULT,guard 1 (G1 heating failed),1,12.142,-23.83/-23.12/-23.84,1031/1047/1031
+s6h_10_0_0.9__nstuck_1000_2___,s6h,10,0,0.9,,nstuck,1000,2,,,,FAULT,guard 1 (G1 heating failed),2,12.137,-23.86/-23.86/-23.14,1031/1031/1047
+s6h_10_0_0.9__slide0.1_700_0___,s6h,10,0,0.9,,slide0.1,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.631,-22.46/-21.92/-21.92,1048/1050/1050
+s6h_10_0_0.9__slide0.1_700_1___,s6h,10,0,0.9,,slide0.1,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.475,-22.85/-23.46/-22.86,1043/1039/1042
+s6h_10_0_0.9__slide0.1_700_2___,s6h,10,0,0.9,,slide0.1,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.637,-22.00/-22.00/-22.54,1049/1049/1047
+s6h_10_0_0.9__slide0.1_1000_0___,s6h,10,0,0.9,,slide0.1,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,25.245,-0.02/-4.13/-4.25,1236/1175/1176
+s6h_10_0_0.9__slide0.1_1000_1___,s6h,10,0,0.9,,slide0.1,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,18.189,-13.45/-10.57/-13.43,1111/1144/1110
+s6h_10_0_0.9__slide0.1_1000_2___,s6h,10,0,0.9,,slide0.1,1000,2,,,,FAULT,guard 1 (G1 heating failed),2,15.470,-8.30/-8.27/-8.56,1175/1176/1179
+s6h_10_0_0.9__slide0.3_700_0___,s6h,10,0,0.9,,slide0.3,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,16.631,-1.51/-11.08/-11.14,1250/1132/1131
+s6h_10_0_0.9__slide0.3_700_1___,s6h,10,0,0.9,,slide0.3,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,15.808,-14.05/-5.34/-14.05,1104/1207/1105
+s6h_10_0_0.9__slide0.3_700_2___,s6h,10,0,0.9,,slide0.3,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,11.470,-35.08/-35.05/-32.50,942/942/966
+s6h_10_0_0.9__slide0.3_1000_0___,s6h,10,0,0.9,,slide0.3,1000,0,,,,FAULT,guard 1 (G1 heating failed),0,15.964,-3.02/-6.83/-6.88,1233/1179/1179
+s6h_10_0_0.9__slide0.3_1000_1___,s6h,10,0,0.9,,slide0.3,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,18.433,-5.33/+1.72/-5.33,1180/1276/1180
+s6h_10_0_0.9__slide0.3_1000_2___,s6h,10,0,0.9,,slide0.3,1000,2,,,,FAULT,guard 1 (G1 heating failed),2,15.970,-6.86/-6.83/-3.01,1179/1179/1233
+s6h_04_0_0.8__nstuck_700_0___,s6h,04,0,0.8,,nstuck,700,0,,,,FAULT,guard 1 (G1 heating failed),0,12.263,-18.09/-20.31/-20.23,733/700/702
+s6h_04_0_0.8__nstuck_700_1___,s6h,04,0,0.8,,nstuck,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.395,-18.57/-19.32/-19.96,718/717/701
+s6h_04_0_0.8__nstuck_700_2___,s6h,04,0,0.8,,nstuck,700,2,,,,FAULT,guard 1 (G1 heating failed),2,12.397,-18.57/-19.91/-19.18,718/705/719
+s6h_04_0_0.8__nstuck_1000_0___,s6h,04,0,0.8,,nstuck,1000,0,,,,FAULT,guard 1 (G1 heating failed),0,22.004,-2.11/-2.50/-2.50,1011/1001/999
+s6h_04_0_0.8__nstuck_1000_1___,s6h,04,0,0.8,,nstuck,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,22.074,-2.09/-2.38/-2.41,1007/1004/1001
+s6h_04_0_0.8__nstuck_1000_2___,s6h,04,0,0.8,,nstuck,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,27.415,-0.72/-1.06/+4.85,1008/1009/1177
+s6h_04_0_0.8__slide0.1_700_0___,s6h,04,0,0.8,,slide0.1,700,0,,,,DONE,,,23.941,+2.77/-0.07/-0.10,1119/1046/1043
+s6h_04_0_0.8__slide0.1_700_1___,s6h,04,0,0.8,,slide0.1,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,18.992,-5.35/-4.69/-6.36,936/952/922
+s6h_04_0_0.8__slide0.1_700_2___,s6h,04,0,0.8,,slide0.1,700,2,,,,FAULT,guard 1 (G1 heating failed),2,21.769,-2.34/-2.61/-0.39,1004/997/1049
+s6h_04_0_0.8__slide0.1_1000_0___,s6h,04,0,0.8,,slide0.1,1000,0,,,,DONE,,,24.471,+0.61/-0.12/-0.13,1066/1044/1044
+s6h_04_0_0.8__slide0.1_1000_1___,s6h,04,0,0.8,,slide0.1,1000,1,,,,FAULT,guard 1 (G1 heating failed),1,23.022,-0.97/-1.20/-1.26,1032/1028/1028
+s6h_04_0_0.8__slide0.1_1000_2___,s6h,04,0,0.8,,slide0.1,1000,2,,,,DONE,,,24.656,+0.18/-0.10/+0.28,1051/1044/1056
+s6h_04_0_0.8__slide0.3_700_0___,s6h,04,0,0.8,,slide0.3,700,0,,,,FAULT,guard 1 (G1 heating failed),0,20.161,+2.07/-3.90/-3.92,1107/968/968
+s6h_04_0_0.8__slide0.3_700_1___,s6h,04,0,0.8,,slide0.3,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,15.456,-11.80/-10.24/-12.94,819/850/805
+s6h_04_0_0.8__slide0.3_700_2___,s6h,04,0,0.8,,slide0.3,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,15.682,-11.27/-12.28/-9.44,828/814/864
+s6h_04_0_0.8__slide0.3_1000_0___,s6h,04,0,0.8,,slide0.3,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,23.490,+0.01/-0.94/-0.95,1056/1030/1029
+s6h_04_0_0.8__slide0.3_1000_1___,s6h,04,0,0.8,,slide0.3,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,22.241,-1.89/-2.19/-2.22,1012/1006/1005
+s6h_04_0_0.8__slide0.3_1000_2___,s6h,04,0,0.8,,slide0.3,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,22.915,-1.21/-1.51/-1.13,1026/1020/1033
+s6h_6_0_0.8__nstuck_700_0___,s6h,6,0,0.8,,nstuck,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,11.131,-49.65/-50.01/-50.01,717/703/703
+s6h_6_0_0.8__nstuck_700_1___,s6h,6,0,0.8,,nstuck,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,11.127,-50.03/-49.68/-50.03,703/717/703
+s6h_6_0_0.8__nstuck_700_2___,s6h,6,0,0.8,,nstuck,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,11.135,-49.99/-49.99/-49.47,703/703/719
+s6h_6_0_0.8__nstuck_1000_0___,s6h,6,0,0.8,,nstuck,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,26.645,-14.87/-14.94/-14.96,1010/1005/1005
+s6h_6_0_0.8__nstuck_1000_1___,s6h,6,0,0.8,,nstuck,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,26.556,-15.12/-15.04/-15.12,1003/1008/1002
+s6h_6_0_0.8__nstuck_1000_2___,s6h,6,0,0.8,,nstuck,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,26.551,-15.13/-15.11/-15.06,1002/1002/1008
+s6h_6_0_0.8__slide0.1_700_0___,s6h,6,0,0.8,,slide0.1,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,24.377,-8.50/-14.18/-14.33,1084/1014/1009
+s6h_6_0_0.8__slide0.1_700_1___,s6h,6,0,0.8,,slide0.1,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,20.258,-20.38/-16.05/-20.36,947/997/948
+s6h_6_0_0.8__slide0.1_700_2___,s6h,6,0,0.8,,slide0.1,700,2,,,,FAULT,guard 1 (G1 heating failed),2,22.753,-17.91/-17.90/-12.64,968/967/1027
+s6h_6_0_0.8__slide0.1_1000_0___,s6h,6,0,0.8,,slide0.1,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,33.296,-5.10/-7.28/-7.35,1117/1083/1081
+s6h_6_0_0.8__slide0.1_1000_1___,s6h,6,0,0.8,,slide0.1,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,31.923,-8.45/-6.82/-8.40,1070/1096/1071
+s6h_6_0_0.8__slide0.1_1000_2___,s6h,6,0,0.8,,slide0.1,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,29.369,-11.12/-11.09/-10.34,1045/1044/1057
+s6h_6_0_0.8__slide0.3_700_0___,s6h,6,0,0.8,,slide0.3,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,16.429,-21.24/-29.34/-29.69,946/862/859
+s6h_6_0_0.8__slide0.3_700_1___,s6h,6,0,0.8,,slide0.3,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,13.907,-36.96/-32.47/-35.99,803/841/808
+s6h_6_0_0.8__slide0.3_700_2___,s6h,6,0,0.8,,slide0.3,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,14.852,-34.51/-34.44/-28.25,821/821/879
+s6h_6_0_0.8__slide0.3_1000_0___,s6h,6,0,0.8,,slide0.3,1000,0,,,,FAULT,guard 1 (G1 heating failed),0,27.062,-14.10/-14.28/-14.30,1016/1011/1012
+s6h_6_0_0.8__slide0.3_1000_1___,s6h,6,0,0.8,,slide0.3,1000,1,,,,FAULT,guard 1 (G1 heating failed),1,28.344,-12.40/-11.08/-12.40,1030/1055/1031
+s6h_6_0_0.8__slide0.3_1000_2___,s6h,6,0,0.8,,slide0.3,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,27.320,-13.91/-13.91/-13.62,1015/1014/1022
+s6h_10_0_0.8__nstuck_700_0___,s6h,10,0,0.8,,nstuck,700,0,,,,FAULT,guard 1 (G1 heating failed),0,8.882,-67.31/-68.71/-68.73,747/732/732
+s6h_10_0_0.8__nstuck_700_1___,s6h,10,0,0.8,,nstuck,700,1,,,,FAULT,guard 1 (G1 heating failed),1,8.892,-68.58/-67.00/-68.60,733/748/733
+s6h_10_0_0.8__nstuck_700_2___,s6h,10,0,0.8,,nstuck,700,2,,,,FAULT,guard 1 (G1 heating failed),2,8.870,-68.78/-68.77/-67.52,732/732/746
+s6h_10_0_0.8__nstuck_1000_0___,s6h,10,0,0.8,,nstuck,1000,0,,,,FAULT,guard 1 (G1 heating failed),0,14.697,-25.64/-26.40/-26.42,1019/1005/1006
+s6h_10_0_0.8__nstuck_1000_1___,s6h,10,0,0.8,,nstuck,1000,1,,,,FAULT,guard 1 (G1 heating failed),1,14.672,-26.45/-25.82/-26.50,1005/1017/1005
+s6h_10_0_0.8__nstuck_1000_2___,s6h,10,0,0.8,,nstuck,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,14.643,-26.55/-26.59/-26.00,1005/1004/1016
+s6h_10_0_0.8__slide0.1_700_0___,s6h,10,0,0.8,,slide0.1,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,11.049,-42.87/-40.83/-40.79,888/901/901
+s6h_10_0_0.8__slide0.1_700_1___,s6h,10,0,0.8,,slide0.1,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,11.058,-40.48/-42.44/-40.49,903/891/904
+s6h_10_0_0.8__slide0.1_700_2___,s6h,10,0,0.8,,slide0.1,700,2,,,,FAULT,guard 1 (G1 heating failed),2,18.037,-6.65/-6.63/-4.06,1177/1178/1210
+s6h_10_0_0.8__slide0.1_1000_0___,s6h,10,0,0.8,,slide0.1,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,14.476,-27.01/-27.07/-27.10,1002/1002/1001
+s6h_10_0_0.8__slide0.1_1000_1___,s6h,10,0,0.8,,slide0.1,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,14.476,-27.02/-27.07/-27.10,1002/1002/1001
+s6h_10_0_0.8__slide0.1_1000_2___,s6h,10,0,0.8,,slide0.1,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,14.476,-27.02/-27.07/-27.09,1002/1002/1001
+s6h_10_0_0.8__slide0.3_700_0___,s6h,10,0,0.8,,slide0.3,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,16.049,-10.51/-20.38/-20.46,1151/1044/1043
+s6h_10_0_0.8__slide0.3_700_1___,s6h,10,0,0.8,,slide0.3,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,10.225,-50.31/-50.45/-50.32,838/840/838
+s6h_10_0_0.8__slide0.3_700_2___,s6h,10,0,0.8,,slide0.3,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,10.370,-49.42/-49.42/-49.26,843/843/847
+s6h_10_0_0.8__slide0.3_1000_0___,s6h,10,0,0.8,,slide0.3,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,14.476,-27.01/-27.07/-27.10,1002/1002/1001
+s6h_10_0_0.8__slide0.3_1000_1___,s6h,10,0,0.8,,slide0.3,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,14.476,-27.02/-27.05/-27.09,1002/1002/1001
+s6h_10_0_0.8__slide0.3_1000_2___,s6h,10,0,0.8,,slide0.3,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,14.476,-27.02/-27.07/-27.09,1002/1002/1001
+s6h_04_0_0.7__nstuck_700_0___,s6h,04,0,0.7,,nstuck,700,0,,,,FAULT,guard 1 (G1 heating failed),0,14.419,-19.69/-20.02/-19.82,710/699/705
+s6h_04_0_0.7__nstuck_700_1___,s6h,04,0,0.7,,nstuck,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,14.527,-19.67/-19.58/-19.66,705/711/705
+s6h_04_0_0.7__nstuck_700_2___,s6h,04,0,0.7,,nstuck,700,2,,,,FAULT,guard 1 (G1 heating failed),2,14.600,-19.65/-19.66/-18.52,703/703/725
+s6h_04_0_0.7__nstuck_1000_0___,s6h,04,0,0.7,,nstuck,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,23.118,-6.20/-6.15/-6.20,920/921/920
+s6h_04_0_0.7__nstuck_1000_1___,s6h,04,0,0.7,,nstuck,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,23.118,-6.20/-6.15/-6.20,920/921/920
+s6h_04_0_0.7__nstuck_1000_2___,s6h,04,0,0.7,,nstuck,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,23.118,-6.20/-6.15/-6.20,920/921/920
+s6h_04_0_0.7__slide0.1_700_0___,s6h,04,0,0.7,,slide0.1,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,19.808,-9.14/-10.76/-10.79,869/839/840
+s6h_04_0_0.7__slide0.1_700_1___,s6h,04,0,0.7,,slide0.1,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,19.461,-11.36/-9.88/-11.34,829/855/830
+s6h_04_0_0.7__slide0.1_700_2___,s6h,04,0,0.7,,slide0.1,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,20.102,-10.46/-10.42/-8.70,843/844/875
+s6h_04_0_0.7__slide0.1_1000_0___,s6h,04,0,0.7,,slide0.1,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,23.118,-6.20/-6.15/-6.20,920/921/920
+s6h_04_0_0.7__slide0.1_1000_1___,s6h,04,0,0.7,,slide0.1,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,23.118,-6.20/-6.15/-6.20,920/921/920
+s6h_04_0_0.7__slide0.1_1000_2___,s6h,04,0,0.7,,slide0.1,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,23.118,-6.20/-6.15/-6.20,920/921/920
+s6h_04_0_0.7__slide0.3_700_0___,s6h,04,0,0.7,,slide0.3,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,16.564,-13.88/-15.81/-15.85,789/760/759
+s6h_04_0_0.7__slide0.3_700_1___,s6h,04,0,0.7,,slide0.3,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,16.673,-15.90/-13.94/-15.89,757/788/757
+s6h_04_0_0.7__slide0.3_700_2___,s6h,04,0,0.7,,slide0.3,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,16.635,-15.85/-15.87/-13.75,758/759/791
+s6h_04_0_0.7__slide0.3_1000_0___,s6h,04,0,0.7,,slide0.3,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,23.118,-6.20/-6.15/-6.20,920/921/920
+s6h_04_0_0.7__slide0.3_1000_1___,s6h,04,0,0.7,,slide0.3,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,23.118,-6.20/-6.15/-6.20,920/921/920
+s6h_04_0_0.7__slide0.3_1000_2___,s6h,04,0,0.7,,slide0.3,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,23.118,-6.20/-6.15/-6.20,920/921/920
+s6h_6_0_0.7__nstuck_700_0___,s6h,6,0,0.7,,nstuck,700,0,,,,FAULT,guard 1 (G1 heating failed),0,13.930,-48.00/-49.13/-49.13,725/705/705
+s6h_6_0_0.7__nstuck_700_1___,s6h,6,0,0.7,,nstuck,700,1,,,,FAULT,guard 1 (G1 heating failed),1,13.926,-49.14/-48.15/-49.14,705/724/705
+s6h_6_0_0.7__nstuck_700_2___,s6h,6,0,0.7,,nstuck,700,2,,,,FAULT,guard 1 (G1 heating failed),2,13.922,-49.16/-49.16/-48.12,705/705/725
+s6h_6_0_0.7__nstuck_1000_0___,s6h,6,0,0.7,,nstuck,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,37.517,-13.70/-13.76/-13.77,1006/1002/1001
+s6h_6_0_0.7__nstuck_1000_1___,s6h,6,0,0.7,,nstuck,1000,1,,,,FAULT,guard 1 (G1 heating failed),1,37.612,-13.65/-13.66/-13.69,1003/1007/1003
+s6h_6_0_0.7__nstuck_1000_2___,s6h,6,0,0.7,,nstuck,1000,2,,,,FAULT,guard 1 (G1 heating failed),2,37.623,-13.64/-13.68/-13.72,1003/1002/1000
+s6h_6_0_0.7__slide0.1_700_0___,s6h,6,0,0.7,,slide0.1,700,0,,,,FAULT,guard 1 (G1 heating failed),0,21.997,-22.44/-26.73/-26.75,923/882/882
+s6h_6_0_0.7__slide0.1_700_1___,s6h,6,0,0.7,,slide0.1,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,20.257,-29.73/-26.33/-29.75,856/887/856
+s6h_6_0_0.7__slide0.1_700_2___,s6h,6,0,0.7,,slide0.1,700,2,,,,FAULT,guard 1 (G1 heating failed),2,21.969,-27.12/-27.10/-22.81,877/878/920
+s6h_6_0_0.7__slide0.1_1000_0___,s6h,6,0,0.7,,slide0.1,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,39.184,-12.30/-12.58/-12.60,1022/1014/1014
+s6h_6_0_0.7__slide0.1_1000_1___,s6h,6,0,0.7,,slide0.1,1000,1,,,,UNFIN,,,40.000,-12.07/-11.57/-12.09,1019/1031/1019
+s6h_6_0_0.7__slide0.1_1000_2___,s6h,6,0,0.7,,slide0.1,1000,2,,,,UNFIN,,,40.000,-11.42/-11.31/-10.85,1044/1046/1053
+s6h_6_0_0.7__slide0.3_700_0___,s6h,6,0,0.7,,slide0.3,700,0,,,,FAULT,guard 1 (G1 heating failed),0,16.563,-35.35/-40.15/-40.17,814/769/770
+s6h_6_0_0.7__slide0.3_700_1___,s6h,6,0,0.7,,slide0.3,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,15.541,-42.92/-40.17/-42.95,754/776/752
+s6h_6_0_0.7__slide0.3_700_2___,s6h,6,0,0.7,,slide0.3,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,16.054,-40.85/-40.77/-37.09,767/768/800
+s6h_6_0_0.7__slide0.3_1000_0___,s6h,6,0,0.7,,slide0.3,1000,0,,,,FAULT,guard 1 (G1 heating failed),0,38.499,-12.63/-13.06/-13.08,1024/1008/1008
+s6h_6_0_0.7__slide0.3_1000_1___,s6h,6,0,0.7,,slide0.3,1000,1,,,,FAULT,guard 1 (G1 heating failed),1,37.740,-13.57/-13.54/-13.60,1003/1007/1003
+s6h_6_0_0.7__slide0.3_1000_2___,s6h,6,0,0.7,,slide0.3,1000,2,,,,FAULT,guard 1 (G1 heating failed),2,37.917,-13.43/-13.47/-13.36,1005/1004/1011
+s6h_10_0_0.7__nstuck_700_0___,s6h,10,0,0.7,,nstuck,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,9.064,-74.85/-75.12/-75.18,707/703/702
+s6h_10_0_0.7__nstuck_700_1___,s6h,10,0,0.7,,nstuck,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,9.075,-75.17/-74.66/-75.12,702/707/702
+s6h_10_0_0.7__nstuck_700_2___,s6h,10,0,0.7,,nstuck,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,9.070,-75.20/-75.09/-74.74,702/703/707
+s6h_10_0_0.7__nstuck_1000_0___,s6h,10,0,0.7,,nstuck,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.426,-50.26/-50.20/-50.23,836/837/836
+s6h_10_0_0.7__nstuck_1000_1___,s6h,10,0,0.7,,nstuck,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.426,-50.26/-50.20/-50.23,836/837/836
+s6h_10_0_0.7__nstuck_1000_2___,s6h,10,0,0.7,,nstuck,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.426,-50.26/-50.20/-50.23,836/837/836
+s6h_10_0_0.7__slide0.1_700_0___,s6h,10,0,0.7,,slide0.1,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,10.295,-64.09/-64.72/-64.76,758/754/753
+s6h_10_0_0.7__slide0.1_700_1___,s6h,10,0,0.7,,slide0.1,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,10.300,-64.69/-63.97/-64.68,754/758/754
+s6h_10_0_0.7__slide0.1_700_2___,s6h,10,0,0.7,,slide0.1,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,10.168,-65.65/-65.56/-64.98,750/749/753
+s6h_10_0_0.7__slide0.1_1000_0___,s6h,10,0,0.7,,slide0.1,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.426,-50.26/-50.20/-50.23,836/837/836
+s6h_10_0_0.7__slide0.1_1000_1___,s6h,10,0,0.7,,slide0.1,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.426,-50.26/-50.20/-50.23,836/837/836
+s6h_10_0_0.7__slide0.1_1000_2___,s6h,10,0,0.7,,slide0.1,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.426,-50.26/-50.20/-50.23,836/837/836
+s6h_10_0_0.7__slide0.3_700_0___,s6h,10,0,0.7,,slide0.3,700,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,10.529,-60.78/-64.16/-64.27,776/756/755
+s6h_10_0_0.7__slide0.3_700_1___,s6h,10,0,0.7,,slide0.3,700,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,9.872,-68.13/-66.53/-68.07,737/745/737
+s6h_10_0_0.7__slide0.3_700_2___,s6h,10,0,0.7,,slide0.3,700,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,9.867,-68.18/-68.15/-66.61,736/735/745
+s6h_10_0_0.7__slide0.3_1000_0___,s6h,10,0,0.7,,slide0.3,1000,0,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.426,-50.26/-50.20/-50.23,836/837/836
+s6h_10_0_0.7__slide0.3_1000_1___,s6h,10,0,0.7,,slide0.3,1000,1,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.426,-50.26/-50.20/-50.23,836/837/836
+s6h_10_0_0.7__slide0.3_1000_2___,s6h,10,0,0.7,,slide0.3,1000,2,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.426,-50.26/-50.20/-50.23,836/837/836

@@ -16,6 +16,8 @@ int g_test_failures = 0;
 int g_test_count = 0;
 
 #include "../drivers/persist/telemetry_format.c"
+#include "../drivers/persist/autotune_event_edge.h"
+#include "../drivers/common/unit_text.h"
 
 // Local mirror of telemetry_log.c's TELEMETRY_LOG_LINE_BUF (320) -- large
 // enough to hold a real 3-zone/full-model line without truncating.
@@ -116,12 +118,12 @@ static void test_firing_all_invalid(void)
 
 static void test_autotune_stepping(void)
 {
-    TEST_SECTION("telemetry_format_autotune() -- STEPPING, no model yet (in-progress line)");
+    TEST_SECTION("telemetry_format_autotune() -- in progress, no model yet (in-progress line)");
 
     autotune_engine_status_t st;
     memset(&st, 0, sizeof(st));
-    st.state = AUTOTUNE_ENGINE_STEPPING;
-    st.method = AUTOTUNE_METHOD_STEP;
+    st.state = AUTOTUNE_ENGINE_ALLZONES;
+    st.method = AUTOTUNE_METHOD_ALLZONES;
     st.zone_index = 1;
     st.elapsed_s = 620;
     st.sample_count = 62;
@@ -140,7 +142,7 @@ static void test_autotune_stepping(void)
     TEST_CHECK(strstr(out, "c=612.30") != NULL, "actual_c present");
     TEST_CHECK(strstr(out, "duty=0.500") != NULL, "commanded duty present");
     // No model fields on an in-progress line -- DONE-only content must be absent.
-    TEST_CHECK(strstr(out, "k=") == NULL, "no fitted-model fields while still STEPPING");
+    TEST_CHECK(strstr(out, "k=") == NULL, "no fitted-model fields while the run is in progress");
 }
 
 static void test_autotune_done_step_model(void)
@@ -223,6 +225,22 @@ static void test_autotune_aborted_sanitizes_reason(void)
         }
         TEST_CHECK(clean, "sanitized reason contains no raw space/tab/quote/'=' that would break key=value parsing");
     }
+}
+
+static void test_autotune_aborted_reason_is_plain_celsius(void)
+{
+    TEST_SECTION("telemetry_format_autotune() -- a guard text with unit markers leaves as plain Celsius, no marker byte");
+
+    autotune_engine_status_t st;
+    memset(&st, 0, sizeof(st));
+    st.state = AUTOTUNE_ENGINE_ABORTED;
+    st.method = AUTOTUNE_METHOD_ALLZONES;
+    snprintf(st.abort_reason, sizeof(st.abort_reason), "zone 1 over limit: 1400.0" UT_ABS ", rate 0.90" UT_DELTA "/min");
+
+    char out[TELEMETRY_LOG_LINE_BUF_TEST];
+    (void)telemetry_format_autotune(&st, out, sizeof(out));
+    TEST_CHECK(strstr(out, "reason=zone_1_over_limit:_1400.0C,_rate_0.90C/min") != NULL, "the numbers stay Celsius with their C");
+    TEST_CHECK(strchr(out, '\x01') == NULL && strchr(out, '\x02') == NULL, "no marker byte in the line");
 }
 
 // ---------------------------------------------------------------------------
@@ -394,19 +412,181 @@ static void test_lag_event_cleared_uses_remembered_prev_fields(void)
               "note[1] must be the REMEMBERED achieved rate (22), not the current-tick 0");
 }
 
+static void test_firing_event_allowed_for_autotune_run(void)
+{
+    TEST_SECTION("E3h: an autotune run (profile id 0xFF) logs no firing STARTED/DONE/PAUSED/RESUMED, but FAULTED is kept");
+    TEST_CHECK(!telemetry_firing_event_allowed(EVENT_CODE_FIRING_STARTED, 0xFF), "STARTED suppressed");
+    TEST_CHECK(!telemetry_firing_event_allowed(EVENT_CODE_FIRING_DONE, 0xFF), "DONE suppressed");
+    TEST_CHECK(!telemetry_firing_event_allowed(EVENT_CODE_FIRING_PAUSED, 0xFF), "PAUSED suppressed");
+    TEST_CHECK(!telemetry_firing_event_allowed(EVENT_CODE_FIRING_RESUMED, 0xFF), "RESUMED suppressed");
+    TEST_CHECK(telemetry_firing_event_allowed(EVENT_CODE_FIRING_FAULTED, 0xFF), "FAULTED is still logged during an autotune run");
+    TEST_CHECK(telemetry_firing_event_allowed(EVENT_CODE_FIRING_STARTED, 0) &&
+                   telemetry_firing_event_allowed(EVENT_CODE_FIRING_DONE, 3),
+               "a normal firing logs everything");
+}
+
+// finshort2: the event note of a drift end (the only persistent record that a guard ended the firing).
+static void test_drift_end_note(void)
+{
+    char n[EVENT_LOG_NOTE_LEN];
+    TEST_SECTION("finshort2: drift end note");
+    (void)telemetry_format_drift_end_note(n, sizeof(n), NULL, 3);
+    TEST_CHECK(strcmp(n, "g4 short z3") == 0, "no existing note: g4 short z3");
+    (void)telemetry_format_drift_end_note(n, sizeof(n), "", 1);
+    TEST_CHECK(strcmp(n, "g4 short z1") == 0, "empty existing note: g4 note alone");
+    (void)telemetry_format_drift_end_note(n, sizeof(n), "dwc=120s", 3);
+    TEST_CHECK(strcmp(n, "g4 short z3") == 0, "existing dwc= note too long to append: the g4 note wins (it is the record that a guard ended the run)");
+    char big[64];
+    (void)telemetry_format_drift_end_note(big, sizeof(big), "dwc=9s", 2);
+    TEST_CHECK(strcmp(big, "dwc=9s g4 short z2") == 0, "with room both are kept, dwc= first");
+    strcpy(n, "dwc=5s");
+    (void)telemetry_format_drift_end_note(n, sizeof(n), n, 2);
+    TEST_CHECK(strcmp(n, "g4 short z2") == 0, "aliased in/out is safe");
+    char tiny[5];
+    size_t l = telemetry_format_drift_end_note(tiny, sizeof(tiny), NULL, 2);
+    TEST_CHECK(l == 4 && tiny[4] == '\0', "a tiny buffer is truncated and terminated");
+    TEST_CHECK(telemetry_format_drift_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
+}
+
+// STALLEND: the event note of a stalled ramp that had the heat work of its cone ("hwend z<n>"), same append rule as the plateau note.
+static void test_heatwork_end_note(void)
+{
+    char n[EVENT_LOG_NOTE_LEN];
+    TEST_SECTION("STALLEND: heat-work end note");
+    (void)telemetry_format_heatwork_end_note(n, sizeof(n), NULL, 2);
+    TEST_CHECK(strcmp(n, "hwend z2") == 0, "no existing note: hwend z2");
+    char big[64];
+    (void)telemetry_format_heatwork_end_note(big, sizeof(big), "dwc=9s", 1);
+    TEST_CHECK(strcmp(big, "dwc=9s hwend z1") == 0, "with room both are kept, dwc= first");
+    strcpy(n, "dwc=5s");
+    (void)telemetry_format_heatwork_end_note(n, sizeof(n), n, 2);
+    TEST_CHECK(n[0] != '\0' && strstr(n, "hwend z2") != NULL, "aliased in/out is safe");
+    char tiny[5];
+    TEST_CHECK(telemetry_format_heatwork_end_note(tiny, sizeof(tiny), NULL, 2) == 4 && tiny[4] == '\0', "a tiny buffer is truncated and terminated");
+    TEST_CHECK(telemetry_format_heatwork_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
+    /* LEADBACK M2: the shared form carries the tags of the 0.30 cone end and the 12 h end */
+    (void)telemetry_format_end_note(n, sizeof(n), NULL, "hwcap", 3);
+    TEST_CHECK(strcmp(n, "hwcap z3") == 0, "LEADBACK: the 0.30 cone end note is hwcap z3");
+    (void)telemetry_format_end_note(big, sizeof(big), "dwc=9s", "slow", 1);
+    TEST_CHECK(strcmp(big, "dwc=9s slow z1") == 0, "LEADBACK: the 12 h end note is slow z1, an existing note kept");
+}
+
+// G4CLIMB: the event note of a plateau end ("plateau z<n>"), an existing dwc= note kept only when both fit.
+static void test_plateau_end_note(void)
+{
+    char n[EVENT_LOG_NOTE_LEN];
+    TEST_SECTION("G4CLIMB: plateau end note");
+    (void)telemetry_format_plateau_end_note(n, sizeof(n), NULL, 2);
+    TEST_CHECK(strcmp(n, "plateau z2") == 0, "no existing note: plateau z2");
+    (void)telemetry_format_plateau_end_note(n, sizeof(n), "dwc=120s", 3);
+    TEST_CHECK(strcmp(n, "plateau z3") == 0, "an existing dwc= note that does not fit: the plateau note wins (the record that a guard ended the run)");
+    char big[64];
+    (void)telemetry_format_plateau_end_note(big, sizeof(big), "dwc=9s", 1);
+    TEST_CHECK(strcmp(big, "dwc=9s plateau z1") == 0, "with room both are kept, dwc= first");
+    strcpy(n, "dwc=5s");
+    (void)telemetry_format_plateau_end_note(n, sizeof(n), n, 2);
+    TEST_CHECK(n[0] != '\0' && strstr(n, "plateau z2") != NULL, "aliased in/out is safe");
+    char tiny[5];
+    TEST_CHECK(telemetry_format_plateau_end_note(tiny, sizeof(tiny), NULL, 2) == 4 && tiny[4] == '\0', "a tiny buffer is truncated and terminated");
+    TEST_CHECK(telemetry_format_plateau_end_note(tiny, 0, NULL, 2) == 0, "cap 0 writes nothing");
+}
+
+// onezone1a: the event note of the guard 1 J7 end ("g1 short z<n>"), an existing dwc= note kept.
+static void test_j7_end_note(void)
+{
+    char n[EVENT_LOG_NOTE_LEN];
+    TEST_SECTION("onezone1a: J7 end note");
+    (void)telemetry_format_j7_end_note(n, sizeof(n), NULL, 1);
+    TEST_CHECK(strcmp(n, "g1 short z1") == 0, "no existing note: g1 short z1");
+    (void)telemetry_format_j7_end_note(n, sizeof(n), "dwc=9s", 2);
+    TEST_CHECK(strcmp(n, "dwc=9s g1s z2") == 0, "an existing dwc= note is kept, compact form when the full one does not fit");
+    char big[64];
+    (void)telemetry_format_j7_end_note(big, sizeof(big), "dwc=9s", 2);
+    TEST_CHECK(strcmp(big, "dwc=9s g1 short z2") == 0, "with room: dwc= first, full note");
+    strcpy(n, "dwc=120s");
+    (void)telemetry_format_j7_end_note(n, sizeof(n), n, 3);
+    TEST_CHECK(strcmp(n, "dwc=120s g1s z3") == 0, "aliased in/out is safe and the result is terminated");
+}
+
+// g4follow: the event note of guard 4's hand-off.
+static void test_g4_follow_note(void)
+{
+    char n[EVENT_LOG_NOTE_LEN];
+    TEST_SECTION("g4follow: hand-off event note");
+    (void)telemetry_format_g4_follow_note(n, sizeof(n), 2, 1);
+    TEST_CHECK(strcmp(n, "g4 stall z2>z1") == 0, "zone 2 now driven from zone 1: g4 stall z2>z1 (names both zones and the cause)");
+    (void)telemetry_format_g4_follow_note(n, sizeof(n), 3, 0);
+    TEST_CHECK(strcmp(n, "g4 stall z3") == 0, "no followed zone known yet: the zone and the cause");
+    (void)telemetry_format_g4_follow_note(n, sizeof(n), 8, 7);
+    TEST_CHECK(strcmp(n, "g4 stall z8>z7") == 0 && strlen(n) < EVENT_LOG_NOTE_LEN, "the widest real case fits the 16-byte note field");
+    (void)telemetry_format_g4_follow_note(n, sizeof(n), 99, 99);
+    TEST_CHECK(strcmp(n, "g4 stall z99>z99") != 0 && n[EVENT_LOG_NOTE_LEN - 1] == '\0', "an absurd zone number is truncated and terminated, never overruns");
+    (void)telemetry_format_g4_follow_note(n, sizeof(n), -4, 200);
+    TEST_CHECK(strcmp(n, "g4 stall z0") == 0, "out of range zones are written as 0 and no followed zone");
+    char tiny[5];
+    size_t l = telemetry_format_g4_follow_note(tiny, sizeof(tiny), 2, 1);
+    TEST_CHECK(l == 4 && tiny[4] == '\0', "a tiny buffer is truncated and terminated");
+    TEST_CHECK(telemetry_format_g4_follow_note(tiny, 0, 2, 1) == 0, "cap 0 writes nothing");
+}
+
+// LEADBACK second review L1: the deferral event is written once per deferral, not again after a pause or at the end.
+static void test_leadback_event_due(void)
+{
+    TEST_SECTION("LEADBACK: the deferral event once per deferral");
+    bool prev = false;
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, false, true) && !prev, "no deferral: no event");
+    TEST_CHECK(telemetry_leadback_event_due(&prev, true, true) && prev, "the flag newly set while running: one event");
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, true, true), "the next poll: no second event");
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, true, false) && prev, "paused (the flag stays set): no event");
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, true, true), "running again after the pause: no second event");
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, true, false) && !telemetry_leadback_event_due(&prev, true, false), "the end of the run (flag kept): no event");
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, false, true) && !prev, "the next run start clears the flag: re-armed");
+    TEST_CHECK(telemetry_leadback_event_due(&prev, true, true), "a deferral in the next run: one event again");
+    prev = false;
+    TEST_CHECK(!telemetry_leadback_event_due(&prev, true, false), "a flag seen while the run is not RUNNING is no event");
+    TEST_CHECK(!telemetry_leadback_event_due(NULL, true, true), "no state, no event");
+}
+
+// B-L3: the autotune event edge. A DONE result restored after a restart is not an event of this boot (it used to log TUNE_STARTED every boot).
+static void test_autotune_event_edge_restored_done_is_silent(void)
+{
+    TEST_SECTION("autotune event edge: a restored DONE logs nothing; a real run still logs started / done / aborted");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_DONE, true) == -1, "IDLE -> DONE restored from flash: no event");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_DONE, AUTOTUNE_ENGINE_DONE, true) == -1, "DONE -> DONE: no event");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_ALLZONES, false) == EVENT_CODE_TUNE_STARTED, "a start logs STARTED");
+    TEST_CHECK(autotune_event_severity(EVENT_CODE_TUNE_DONE, 0u) == EVENT_LOG_SEV_INFO && autotune_event_note(EVENT_CODE_TUNE_DONE, 0u) == NULL, "M1: a plain DONE is an INFO event with no note");
+    TEST_CHECK(autotune_event_severity(EVENT_CODE_TUNE_DONE, AUTOTUNE_AZ_FLAG_TEST_STOP | AUTOTUNE_AZ_FLAG_HR_FIRED) == EVENT_LOG_SEV_WARN &&
+                   strcmp(autotune_event_note(EVENT_CODE_TUNE_DONE, AUTOTUNE_AZ_FLAG_TEST_STOP), "test stop") == 0,
+               "M1: a DONE with the test-stop flag is a WARN event noted test stop");
+    TEST_CHECK(autotune_event_severity(EVENT_CODE_TUNE_ABORTED, 0u) == EVENT_LOG_SEV_WARN && autotune_event_severity(EVENT_CODE_TUNE_STARTED, AUTOTUNE_AZ_FLAG_TEST_STOP) == EVENT_LOG_SEV_INFO,
+               "M1: an abort stays WARN, the flag only matters on DONE");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_ALLZONES, AUTOTUNE_ENGINE_DONE, false) == EVENT_CODE_TUNE_DONE, "a live DONE logs DONE");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_ALLZONES, AUTOTUNE_ENGINE_ABORTED, false) == EVENT_CODE_TUNE_ABORTED, "an abort logs ABORTED");
+    TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_DONE, false) == EVENT_CODE_TUNE_STARTED, "a non-restored IDLE -> DONE keeps the old STARTED edge (only the restored one is silenced)");
+}
+
 int main(void)
 {
+    test_autotune_event_edge_restored_done_is_silent();
     test_firing_well_formed();
     test_firing_all_invalid();
     test_autotune_stepping();
     test_autotune_done_step_model();
     test_autotune_aborted_sanitizes_reason();
+    test_autotune_aborted_reason_is_plain_celsius();
     test_firing_undersized_buffer_never_overflows();
     test_autotune_undersized_buffer_never_overflows();
     test_encode_rate_byte_never_produces_zero();
     test_lag_event_no_edge_returns_none();
     test_lag_event_started_uses_current_fields();
     test_lag_event_cleared_uses_remembered_prev_fields();
+    test_firing_event_allowed_for_autotune_run();
+    test_drift_end_note();
+    test_plateau_end_note();
+    test_heatwork_end_note();
+    test_j7_end_note();
+    test_g4_follow_note();
+    test_leadback_event_due();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

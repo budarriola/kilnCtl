@@ -78,3 +78,16 @@ kilnlink_set_param_status_t kilnlink_set_param_decode(const uint8_t *payload, si
 
     return KILNLINK_SET_PARAM_OK;
 }
+
+bool kilnlink_set_param_clamp_i_present(kilnlink_set_param_t *msg)
+{
+    if (msg == NULL || msg->param_id != 0x0301u || msg->type != KILNLINK_PARAM_TYPE_F32) {
+        return false;
+    }
+    const float v = msg->value.f32_val;
+    if (v == v && v > KILNLINK_I_PRESENT_A_MAX && v < 3.0e38f) {
+        msg->value.f32_val = KILNLINK_I_PRESENT_A_MAX;
+        return true;
+    }
+    return false;
+}

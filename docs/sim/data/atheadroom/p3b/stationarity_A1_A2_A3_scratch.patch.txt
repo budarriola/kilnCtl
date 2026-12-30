@@ -1,0 +1,58 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
+index 1999752cb..ee0442b3d 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
+@@ -1,4 +1,6 @@
+ // autotune_allzones_ident.c -- see the header. Pure functions, doubles, caller buffers, no globals.
++#include <stdio.h>
++#include <stdlib.h>
+ #include "autotune_allzones_ident.h"
+ 
+ #include <math.h>
+@@ -145,6 +147,7 @@ bool aaz_exp_fit_converged(const double *y, int n, int lag, double dt_s, double
+     return aaz_exp_fit_converged_with(y, n, lag, dt_s, tol, &b);
+ }
+ 
++double g_stat_ref = 0.0; /* SCRATCH P3b A3 */
+ bool aaz_stationary(const double *y, int n, double dt_s, double tau_z_s, double tau_floor_s)
+ {
+     if (!y || !(tau_z_s > 0.0) || !(dt_s > 0.0)) return false;
+@@ -155,7 +158,18 @@ bool aaz_stationary(const double *y, int n, double dt_s, double tau_z_s, double
+     for (int k = n - 2 * w; k < n - w; k++) m1 += y[k];
+     for (int k = n - w; k < n; k++) m2 += y[k];
+     m1 /= w, m2 /= w;
+-    return fabs(m2 - m1) < AAZ_STATIONARY_TOL * fabs(m2);
++    /* SCRATCH P3b Part A: KILN_STAT = 1 (A1: max(2 %, 0.005 duty)), 2 (A2: max(2 %, 0.010 duty)), 3 (A3: max(2 %, 2 % of g_stat_ref, the mean of all zones' last window means)). Prints each judgement when KILN_STAT_LOG. */
++    {
++        static int s_c = -1, s_log = 0;
++        if (s_c < 0) { s_c = getenv("KILN_STAT") ? atoi(getenv("KILN_STAT")) : 0; s_log = getenv("KILN_STAT_LOG") != NULL; }
++        double tol = AAZ_STATIONARY_TOL * fabs(m2);
++        if (s_c == 1 && tol < 0.005) tol = 0.005;
++        if (s_c == 2 && tol < 0.010) tol = 0.010;
++        if (s_c == 3 && tol < AAZ_STATIONARY_TOL * g_stat_ref) tol = AAZ_STATIONARY_TOL * g_stat_ref;
++        const bool ok = fabs(m2 - m1) < tol;
++        if (s_log) printf("STAT win %d n %d m1 %.5f m2 %.5f diff %.5f tol2pct %.5f tol %.5f ref %.4f cand %d -> %d\n", w, n, m1, m2, fabs(m2 - m1), AAZ_STATIONARY_TOL * fabs(m2), tol, g_stat_ref, s_c, (int)ok);
++        return ok;
++    }
+ }
+ 
+ bool aaz_dwell_balance(const double *const *u, int nz, int n, double dt_s, double t_hold_c, double t_amb_c,
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index 7957be550..b13ad774a 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -802,6 +802,14 @@ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
+          * and a short-tau kiln would otherwise get fewer than the 6 samples the test needs. */
+         const double span_floor = (double)AZ_BAND_SAMPLES * (double)AAZ_GB_SAMPLE_S / AAZ_STATIONARY_WIN_OF_TAU; /* the window is 0.3 of this: AZ_BAND_SAMPLES samples */
+         const double floor_s = (double)w->hold_tau_s > span_floor ? (double)w->hold_tau_s : span_floor;
++        { /* SCRATCH P3b A3: the mean of all zones' last window means (same window length as this zone's) */
++            extern double g_stat_ref;
++            const double tau_r = floor_s > (double)w->dz.fit[0].tau_s ? floor_s : (double)w->dz.fit[0].tau_s;
++            const int win_r = (int)ceil(AAZ_STATIONARY_WIN_OF_TAU * tau_r / (double)AAZ_GB_SAMPLE_S);
++            double sm = 0.0; int cnt = 0;
++            if (win_r >= 1 && win_r <= n) for (uint8_t z = 0; z < w->nz; z++) { double m = 0.0; for (int j = n - win_r; j < n; j++) m += (double)w->dwell_u[z][j]; sm += m / win_r; cnt++; }
++            g_stat_ref = cnt ? sm / cnt : 0.0;
++        }
+         w->dz_soaked[k] = aaz_stationary(w->dwd, n, (double)AAZ_GB_SAMPLE_S, w->dz.fit[0].tau_s, floor_s);
+         /* ATHEADROOM P2: the mean of the last stationarity window (the same window aaz_stationary compares: 0.3 of max(tau, floor), at least 6 samples). */
+         w->dz_wmean[k] = 0.0;

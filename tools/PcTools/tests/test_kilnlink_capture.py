@@ -664,15 +664,17 @@ def test_update_wire_format_matches_saftyfw_source():
     update_task_text = UPDATE_TASK_C.read_text(encoding="utf-8", errors="replace")
     link_frame_text = LINK_FRAME_H.read_text(encoding="utf-8", errors="replace")
 
-    # CMD_NAMES[0x10..0x14] vs LINK_FRAME_UPDATE_*_CMD.
+    # CMD_NAMES[0x10..0x14] vs KILNLINK_UPDATE_CMD_* (link_frame.h's LINK_FRAME_UPDATE_*_CMD are aliases of these).
+    assert "LINK_FRAME_UPDATE_BEGIN_CMD  KILNLINK_UPDATE_CMD_BEGIN" in link_frame_text, "link_frame.h no longer aliases the shared update commands"
+    kilnlink_update_text = (REPO_ROOT / "firmware" / "CommonFW" / "include" / "kilnlink" / "kilnlink_update.h").read_text(encoding="utf-8", errors="replace")
     cmd_defines = dict(
         (name, int(hexval, 16))
         for name, hexval in re.findall(
-            r"#define\s+LINK_FRAME_UPDATE_([A-Z]+)_CMD\s+0x([0-9A-Fa-f]+)u?",
-            link_frame_text,
+            r"#define\s+KILNLINK_UPDATE_CMD_([A-Z]+)\s+0x([0-9A-Fa-f]+)u?",
+            kilnlink_update_text,
         )
     )
-    assert cmd_defines, "parsed no LINK_FRAME_UPDATE_*_CMD defines from link_frame.h"
+    assert cmd_defines, "parsed no KILNLINK_UPDATE_CMD_* defines from kilnlink_update.h"
     expected_cmd_names = {
         cmd_defines["BEGIN"]: "UPDATE_BEGIN",
         cmd_defines["DATA"]: "UPDATE_DATA",
@@ -721,10 +723,10 @@ def test_update_wire_format_matches_saftyfw_source():
     )
 
     # 16-byte UPDATE_STATUS header length, used by kc._decode_update_status.
-    header_len_m = re.search(r"#define\s+UPDATE_STATUS_HEADER_LEN\s+(\d+)u?", update_task_text)
-    assert header_len_m, "UPDATE_STATUS_HEADER_LEN not found in update_task.c"
+    header_len_m = re.search(r"#define\s+KILNLINK_UPDATE_STATUS_HEADER_LEN\s+(\d+)u?", kilnlink_update_text)
+    assert header_len_m, "KILNLINK_UPDATE_STATUS_HEADER_LEN not found in kilnlink_update.h"
     assert int(header_len_m.group(1)) == 16, (
-        "UPDATE_STATUS_HEADER_LEN in update_task.c is no longer 16 -- "
+        "KILNLINK_UPDATE_STATUS_HEADER_LEN in kilnlink_update.h is no longer 16 -- "
         "kc._decode_update_status's fixed header parsing assumes exactly 16"
     )
 

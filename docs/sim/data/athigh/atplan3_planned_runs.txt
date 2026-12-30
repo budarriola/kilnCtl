@@ -1,0 +1,8 @@
+m00_S.csv
+slow 33000 0.7 1200 -> 993 15.43 CP_NO_CURVE|CLIMB_DONE|DWELL_DONE|RELAY_DONE|T_TEST_PLANNED block=no worst delta vs 910 control 0.08 cone
+slow 33000 stock 1220 -> 1120 14.89 CP_NO_CURVE|CLIMB_DONE|DWELL_DONE|RELAY_DONE|T_TEST_PLANNED block=no worst delta vs 910 control 0.01 cone
+slow 33000 0.7 1220 -> 983 15.73 CP_NO_CURVE|CLIMB_DONE|DWELL_DONE|RELAY_SKIPPED|RELAY_TIME|T_TEST_PLANNED block=yes worst delta vs 910 control 0.03 cone
+slow 33000 stock 1250 -> 1096 14.49 CP_NO_CURVE|CLIMB_DONE|DWELL_DONE|RELAY_DONE|T_TEST_PLANNED block=no worst delta vs 910 control 0.07 cone
+m05_S.csv
+slow 33000 stock 1220 -> 1053 13.77 CP_NO_CURVE|CLIMB_DONE|DWELL_DONE|RELAY_DONE|T_TEST_PLANNED block=no worst delta vs 910 control 0.02 cone
+slow 33000 stock 1250 -> 1033 13.47 CP_NO_CURVE|CLIMB_DONE|DWELL_DONE|RELAY_DONE|T_TEST_PLANNED block=no worst delta vs 910 control 0.07 cone

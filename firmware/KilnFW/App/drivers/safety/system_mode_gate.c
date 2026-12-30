@@ -98,6 +98,16 @@ bool system_mode_gate_check(sys_action_t action, const sys_mode_snapshot_t *snap
             }
             return true;
         }
+        /* CFGOWN: a restore, kiln change, reset or accept is rewriting the zones config as one unit (the setters and
+         * nvs_save() refuse any other task; this is the sentence the page shows). Callers fill restore_in_flight from
+         * zones_config_batch_refuses_writer() / backup_import_restore_in_flight(). */
+        if (snap->restore_in_flight) {
+            if (reason != NULL && reason_cap > 0) {
+                snprintf(reason, reason_cap,
+                         "refused -- a restore or kiln change is in progress; settings are locked until it finishes");
+            }
+            return true;
+        }
         return false;
 
     case SYS_ACTION_FACTORY_RESET:
@@ -134,6 +144,26 @@ bool system_mode_gate_check(sys_action_t action, const sys_mode_snapshot_t *snap
                 snprintf(reason, reason_cap,
                          "refused -- a relay is on or its state is unreadable; relays must be off "
                          "before recovery");
+            }
+            return true;
+        }
+        return false;
+
+    case SYS_ACTION_GPIO_PROBE:
+        // Raw pin control must never be a second way to influence heat: refused while anything may heat (a run,
+        // the commissioning engines folded into autotune by the caller, or a relay that is on or unreadable).
+        if (snap->profile_running || snap->autotune_running) {
+            if (reason != NULL && reason_cap > 0) {
+                snprintf(reason, reason_cap,
+                         "refused -- a firing, autotune or current sweep is active; wait until it ends");
+            }
+            return true;
+        }
+        if (snap->relays_energized) {
+            if (reason != NULL && reason_cap > 0) {
+                snprintf(reason, reason_cap,
+                         "refused -- a relay is on or its state is unreadable; raw pin control needs all "
+                         "relays off");
             }
             return true;
         }

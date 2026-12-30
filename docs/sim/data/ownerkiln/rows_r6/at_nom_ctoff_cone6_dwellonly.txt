@@ -1,0 +1,18 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+autotune: state 7 (NOT DONE) flags 0x0000C, ended at 48081 s (13.36 h), T_test 1222 C, dwell 0 s, peak 1225 C, reason ""
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 11.60 h; actual 13.36 h; est - actual -1.76 h
+  phases: RAMP@1s HOLD@26141s CLIMB@29554s SETTLE@46814s; checkpoint tick 29551, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 12000 s remaining
+  first responses own-relay->+1C bottom/mid/top 160 / 123 / 143 s (raw 203 / 156 / 186); k' x1e3 74.298 / 126.331 / 109.968; max duty-pinned stretch 17930 s
+  result zone 0 (bottom): kind 0 flags 0x00000 K 0 C tau 0 s L 0 s (ff_l 0, l_meas 0) Kp 0.0000 Ti 0 s alpha 0 beta 0
+  result zone 1 (middle): kind 0 flags 0x00000 K 0 C tau 0 s L 0 s (ff_l 0, l_meas 0) Kp 0.0000 Ti 0 s alpha 0 beta 0
+  result zone 2 (top): kind 0 flags 0x00000 K 0 C tau 0 s L 0 s (ff_l 0, l_meas 0) Kp 0.0000 Ti 0 s alpha 0 beta 0
+  detail zone 0: kprime 0 ku 0 tu 0 tan_l 0 l_use 0 shadow kp 0 ti 0 kp*span 0.0
+  detail zone 1: kprime 0 ku 0 tu 0 tan_l 0 l_use 0 shadow kp 0 ti 0 kp*span 0.0
+  detail zone 2: kprime 0 ku 0 tu 0 tan_l 0 l_use 0 shadow kp 0 ti 0 kp*span 0.0
+  hold duty zone 0: 1200 C model 0.000 / true 0.822; 1285 C model 0.000 / true 0.908;
+  hold duty zone 1: 1200 C model 0.000 / true 0.814; 1285 C model 0.000 / true 0.902;
+  hold duty zone 2: 1200 C model 0.000 / true 0.838; 1285 C model 0.000 / true 0.930;
+  guard trips during the autotune (count mode; ESP+Pico): 1
+    false trip t=48081 s (13.36 h) ESP zone 0: G1 heating failed -- heating but rose only 0.98C in 5.0min (need >=2.50C) | rd 1217.7 sp 1222.2 duty 0.90; window 300 s avg duty 0.90 min duty 0.89 rise 0.98; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1218 1226 1207 C]
+RXGAINS none (a result was withheld or has no gains) kinds 0/0/0

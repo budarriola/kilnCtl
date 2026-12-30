@@ -190,6 +190,9 @@ const RULES_SRC =
   'var AUX_RULE_BASE = 8;\nvar AUX_RULE_COUNT = 4;\n' +
   extractRange('function ooIsAuxTarget(z) { return z >= AUX_RULE_BASE && z < AUX_RULE_BASE + AUX_RULE_COUNT; }',
     'function ooIsAuxTarget(z) { return z >= AUX_RULE_BASE && z < AUX_RULE_BASE + AUX_RULE_COUNT; }') + '\n' +
+  extractRange('function unitLabelText(kind) {', '}') + '\n' +
+  extractRange('function unitLabelHtml(kind) {', '}') + '\n' +
+  extractRange('function cFieldVal(el, kind) {', '}') + '\n' +
   extractRange('function ooZoneOptionsHtml(selected) {', '}') + '\n' +
   extractRange('function ooSegmentOptionsHtml(selected) {', '}') + '\n' +
   extractRange('function refreshOoUi() {', '}') + '\n' +
@@ -212,7 +215,7 @@ function buildContext(rules, onOffZones, segmentCount) {
   const sandbox = {
     onOffZones: onOffZones,
     infoIconHtml: function () { return ''; },
-    window: { kcEscapeHtml: function (s) { return String(s); } },
+    window: { kcEscapeHtml: function (s) { return String(s); }, kcUnit: require('./_kcunit_loader.js').loadKcUnit() },
     ooUpdateSummary: function () { /* cosmetic-only, irrelevant to this test's assertions */ },
   };
   vm.createContext(sandbox);
@@ -280,7 +283,7 @@ function buildContext(rules, onOffZones, segmentCount) {
     'temp_source is sent as 1 when a comparison is selected -- ' +
     'profile_resolve_on_off_rule() ignores temp_cmp unless temp_source===1');
   assert(asMap.rule0_temp_cmp === '1', 'temp_cmp round-trips (rule0_temp_cmp)');
-  assert(asMap.rule0_temp_c === '600', 'threshold round-trips in raw Celsius, no kcUnit conversion');
+  assert(asMap.rule0_temp_c === '600', 'threshold round-trips in Celsius (unit left at C here)');
   assert(asMap.rule0_time_start_s === '30', 'time_start_s round-trips');
   assert(asMap.rule0_time_stop_s === '120', 'time_stop_s round-trips');
   assert(asMap.rule0_invert === '0', 'invert round-trips');
@@ -506,7 +509,7 @@ function buildContext(rules, onOffZones, segmentCount) {
   assert(/Aux relay 3 \(not an enabled aux output\)/.test(staleAux) && /data-oo-stale="1"/.test(staleAux) &&
     staleAux.indexOf('Zone 10') === -1,
     'a stale aux rule target is labelled as an aux relay (still flagged stale), never as Zone N');
-  assert(/Zone 6 \(no longer an on\/off zone\)/.test(sb.ooZoneOptionsHtml(6)),
+  assert(/Zone 7 \(no longer an on\/off zone\)/.test(sb.ooZoneOptionsHtml(6)),
     'a stale zone target keeps the zone wording');
 
 })();

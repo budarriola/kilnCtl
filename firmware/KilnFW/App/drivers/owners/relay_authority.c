@@ -235,6 +235,18 @@ void relay_authority_heat_run_active(bool *profile, bool *autotune)
     portEXIT_CRITICAL(&s_heat_claim_mux);
 }
 
+void relay_authority_heat_run_active_manual(bool *profile, bool *autotune)
+{
+    portENTER_CRITICAL(&s_heat_claim_mux);
+    if (profile) {
+        *profile = s_heat_profile_active;
+    }
+    if (autotune) {
+        *autotune = s_heat_autotune_active || s_heat_sweep_active;
+    }
+    portEXIT_CRITICAL(&s_heat_claim_mux);
+}
+
 /* Factory reset in flight -- relay_authority.h's doc comment above these declarations has the "why".
  * Shares s_heat_claim_mux with the heat claims it pairs against. */
 static uint8_t s_reset_in_flight_depth = 0;

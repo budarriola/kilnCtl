@@ -75,6 +75,18 @@ bool stack_margin_register(const char *name, void *task_handle_slot, uint32_t co
     return true;
 }
 
+/* CFGOWN: the zones batch owner, faked as a depth counter (the real one is covered in test_backup_real_stores.c). */
+static int s_batch_depth = 0, s_batch_begins = 0, s_batch_depth_during_apply = -1;
+static bool s_batch_begin_ok = true;
+bool zones_config_batch_begin(void)
+{
+    if (!s_batch_begin_ok) return false;
+    s_batch_begins++;
+    s_batch_depth++;
+    return true;
+}
+void zones_config_batch_end(void) { s_batch_depth--; }
+
 static int s_apply_calls = 0;
 static bool s_apply_result = true;
 static bool s_apply_diverged = false;
@@ -86,6 +98,7 @@ bool kiln_cfg_swap_apply(int32_t target_id, bool ack_no_safety_processor, char *
     (void)target_id;
     (void)ack_no_safety_processor;
     s_apply_calls++;
+    s_batch_depth_during_apply = s_batch_depth;
     s_owner_seen_during_apply = safety_cfg_writer_owner();
     if (reason_out && reason_cap > 0) {
         snprintf(reason_out, reason_cap, "%s", s_apply_result ? "" : "fake refusal");
@@ -98,6 +111,13 @@ bool kiln_cfg_swap_apply(int32_t target_id, bool ack_no_safety_processor, char *
 
 static int s_recover_calls = 0;
 static safety_cfg_writer_t s_owner_seen_during_recover = SAFETY_CFG_WRITER_NONE;
+
+int g_az_dismiss_calls = 0; /* a successful swap dismisses the stored all-zones autotune result */
+bool autotune_engine_az_dismiss(void)
+{
+    g_az_dismiss_calls++;
+    return false;
+}
 
 void kiln_cfg_swap_boot_recover(void)
 {
@@ -166,6 +186,7 @@ static void test_accepted_submit_holds_guard_through_apply_and_releases(void)
 {
     TEST_SECTION("accepted submit claims SWAP up front; the worker releases it on success");
     reset_all();
+    g_az_dismiss_calls = 0;
     char reason[KILN_CFG_SWAP_REASON_MAX];
     TEST_CHECK(kiln_cfg_swap_worker_submit(5, false, reason, sizeof(reason)), "idle guard: submit accepted");
     TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_SWAP,
@@ -181,6 +202,7 @@ static void test_accepted_submit_holds_guard_through_apply_and_releases(void)
     TEST_CHECK(s_apply_calls == 1, "apply ran once");
     TEST_CHECK(s_owner_seen_during_apply == SAFETY_CFG_WRITER_SWAP, "the guard was held across kiln_cfg_swap_apply()");
     TEST_CHECK(state_now() == KILN_CFG_SWAP_JOB_DONE_OK, "success published");
+    TEST_CHECK(g_az_dismiss_calls == 1, "B-M2: a successful swap dismisses the stored all-zones autotune result");
     TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_NONE, "guard released after success");
     TEST_CHECK(safety_cfg_writer_try_claim(SAFETY_CFG_WRITER_SWEEP), "another writer is admitted afterwards");
     (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_SWEEP);
@@ -191,6 +213,7 @@ static void test_failed_and_diverged_apply_release_guard(void)
     TEST_SECTION("failed and diverged applies release the guard too");
     for (int diverged = 0; diverged <= 1; diverged++) {
         reset_all();
+        g_az_dismiss_calls = 0;
         s_apply_result = false;
         s_apply_diverged = diverged != 0;
         char reason[KILN_CFG_SWAP_REASON_MAX];
@@ -199,6 +222,7 @@ static void test_failed_and_diverged_apply_release_guard(void)
         TEST_CHECK(xQueueReceive(s_queue, &job, 0) == pdTRUE, "queued");
         run_swap_job(&job);
         TEST_CHECK(state_now() == KILN_CFG_SWAP_JOB_DONE_FAILED, "failure published");
+        TEST_CHECK(g_az_dismiss_calls == 0, "B-M2: a failed swap leaves the stored all-zones result alone");
         TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_NONE, "guard released after a failed apply");
     }
 }
@@ -256,6 +280,38 @@ static void test_boot_recovery_gives_up_after_bound_and_never_clears_holder(void
                "an unclaimed recovery must not release the other writer's claim");
 }
 
+static void test_zones_batch_owner_around_apply(void)
+{
+    TEST_SECTION("CFGOWN: the swap holds the zones batch owner across the apply and ends it on every outcome");
+    char reason[KILN_CFG_SWAP_REASON_MAX];
+    swap_job_t job;
+    for (int outcome = 0; outcome < 3; outcome++) { /* 0 good, 1 refused, 2 diverged */
+        reset_all();
+        s_batch_depth = 0;
+        s_batch_depth_during_apply = -1;
+        s_apply_result = (outcome == 0);
+        s_apply_diverged = (outcome == 2);
+        TEST_CHECK(kiln_cfg_swap_worker_submit(5, false, reason, sizeof(reason)), "submit accepted");
+        TEST_CHECK(xQueueReceive(s_queue, &job, 0) == pdTRUE, "queued");
+        run_swap_job(&job);
+        TEST_CHECK(s_batch_depth_during_apply == 1, "the batch owner was held during kiln_cfg_swap_apply()");
+        TEST_CHECK(s_batch_depth == 0, "and ended afterwards, whatever the outcome");
+        TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_NONE, "the writer claim is released too");
+    }
+    s_apply_result = true;
+    s_apply_diverged = false;
+    reset_all();
+    s_batch_begin_ok = false;
+    s_apply_calls = 0;
+    TEST_CHECK(kiln_cfg_swap_worker_submit(5, false, reason, sizeof(reason)), "submit accepted");
+    TEST_CHECK(xQueueReceive(s_queue, &job, 0) == pdTRUE, "queued");
+    run_swap_job(&job);
+    TEST_CHECK(s_apply_calls == 0, "another change of the settings is running: the swap does not start");
+    TEST_CHECK(state_now() == KILN_CFG_SWAP_JOB_DONE_FAILED, "and says so (failed, not applied)");
+    TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_NONE, "the writer claim is released on this path too");
+    s_batch_begin_ok = true;
+}
+
 int main(void)
 {
     g_stub_queue_ring_enabled = 1;
@@ -270,6 +326,7 @@ int main(void)
     test_boot_recovery_claims_when_free();
     test_boot_recovery_retries_until_holder_releases();
     test_boot_recovery_gives_up_after_bound_and_never_clears_holder();
+    test_zones_batch_owner_around_apply();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {

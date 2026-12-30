@@ -1,0 +1,208 @@
+three|settle|ATSWMAT ::0:910: first 190/124/117 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID ::0:910 z0 kind 1 flags 0xA8000 kp 0.02146 kpor 0.04069 ti 240.0 tior 314.5 L 33.8 Ltrue 39.6 tu 76.3 tutrue 142.9 shkp 0.01030 shti 9228.6 tanl 611.5 luse nan
+three|settle|ATSWID ::0:910 z1 kind 1 flags 0xA8000 kp 0.02192 kpor 0.04076 ti 240.0 tior 314.5 L 22.1 Ltrue 34.6 tu 76.3 tutrue 142.9 shkp 0.00951 shti 4675.6 tanl 569.0 luse nan
+three|settle|ATSWID ::0:910 z2 kind 1 flags 0xA8000 kp 0.02550 kpor 0.04722 ti 240.0 tior 314.5 L 24.3 Ltrue 35.6 tu 76.3 tutrue 142.9 shkp 0.01138 shti 5419.9 tanl 571.8 luse nan
+three|long|ATSWMAT ::0:910: first 190/124/117 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID ::0:910 z0 kind 1 flags 0xA8000 kp 0.02233 kpor 0.04069 ti 250.2 tior 314.5 L 33.3 Ltrue 39.6 tu 113.7 tutrue 142.9 shkp 0.01033 shti 9350.8 tanl 611.5 luse nan
+three|long|ATSWID ::0:910 z1 kind 1 flags 0xA8000 kp 0.02281 kpor 0.04076 ti 250.2 tior 314.5 L 22.3 Ltrue 34.6 tu 113.7 tutrue 142.9 shkp 0.00954 shti 4733.7 tanl 569.0 luse nan
+three|long|ATSWID ::0:910 z2 kind 1 flags 0xA8000 kp 0.02652 kpor 0.04722 ti 250.2 tior 314.5 L 22.8 Ltrue 35.6 tu 113.7 tutrue 142.9 shkp 0.01141 shti 5483.2 tanl 571.8 luse nan
+three|settle|ATSWMAT ::2:910: first 203/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID ::2:910 z0 kind 1 flags 0xA8000 kp 0.02542 kpor 0.04777 ti 245.0 tior 298.0 L 30.0 Ltrue 37.9 tu 70.2 tutrue 135.5 shkp 0.01360 shti 6373.7 tanl 615.2 luse nan
+three|settle|ATSWID ::2:910 z1 kind 1 flags 0xA8000 kp 0.02558 kpor 0.04785 ti 245.0 tior 298.0 L 17.7 Ltrue 32.7 tu 70.2 tutrue 135.5 shkp 0.01200 shti 3401.6 tanl 589.8 luse nan
+three|settle|ATSWID ::2:910 z2 kind 1 flags 0xA8000 kp 0.02977 kpor 0.05544 ti 245.0 tior 298.0 L 18.4 Ltrue 33.7 tu 70.2 tutrue 135.5 shkp 0.01450 shti 3865.9 tanl 581.0 luse nan
+three|long|ATSWMAT ::2:910: first 203/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID ::2:910 z0 kind 1 flags 0xA8000 kp 0.02517 kpor 0.04777 ti 240.0 tior 298.0 L 30.3 Ltrue 37.9 tu 72.9 tutrue 135.5 shkp 0.01359 shti 6318.8 tanl 615.2 luse nan
+three|long|ATSWID ::2:910 z1 kind 1 flags 0xA8000 kp 0.02530 kpor 0.04785 ti 240.0 tior 298.0 L 18.5 Ltrue 32.7 tu 72.9 tutrue 135.5 shkp 0.01199 shti 3384.9 tanl 589.8 luse nan
+three|long|ATSWID ::2:910 z2 kind 1 flags 0xA8000 kp 0.02949 kpor 0.05544 ti 240.0 tior 298.0 L 19.2 Ltrue 33.7 tu 72.9 tutrue 135.5 shkp 0.01450 shti 3843.6 tanl 581.0 luse nan
+three|settle|ATSWMAT 22000::2:910: first 203/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 22000::2:910 z0 kind 1 flags 0xA8000 kp 0.02542 kpor 0.04777 ti 245.0 tior 298.0 L 30.0 Ltrue 37.9 tu 70.2 tutrue 135.5 shkp 0.01360 shti 6373.7 tanl 615.2 luse nan
+three|settle|ATSWID 22000::2:910 z1 kind 1 flags 0xA8000 kp 0.02558 kpor 0.04785 ti 245.0 tior 298.0 L 17.7 Ltrue 32.7 tu 70.2 tutrue 135.5 shkp 0.01200 shti 3401.6 tanl 589.8 luse nan
+three|settle|ATSWID 22000::2:910 z2 kind 1 flags 0xA8000 kp 0.02977 kpor 0.05544 ti 245.0 tior 298.0 L 18.4 Ltrue 33.7 tu 70.2 tutrue 135.5 shkp 0.01450 shti 3865.9 tanl 581.0 luse nan
+three|long|ATSWMAT 22000::2:910: first 203/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 22000::2:910 z0 kind 1 flags 0xA8000 kp 0.02517 kpor 0.04777 ti 240.0 tior 298.0 L 30.3 Ltrue 37.9 tu 72.9 tutrue 135.5 shkp 0.01359 shti 6318.8 tanl 615.2 luse nan
+three|long|ATSWID 22000::2:910 z1 kind 1 flags 0xA8000 kp 0.02530 kpor 0.04785 ti 240.0 tior 298.0 L 18.5 Ltrue 32.7 tu 72.9 tutrue 135.5 shkp 0.01199 shti 3384.9 tanl 589.8 luse nan
+three|long|ATSWID 22000::2:910 z2 kind 1 flags 0xA8000 kp 0.02949 kpor 0.05544 ti 240.0 tior 298.0 L 19.2 Ltrue 33.7 tu 72.9 tutrue 135.5 shkp 0.01450 shti 3843.6 tanl 581.0 luse nan
+three|settle|ATSWMAT 33000::2:910: first 238/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 33000::2:910 z0 kind 1 flags 0x28001 kp 0.02795 kpor 0.05864 ti 267.5 tior 319.1 L 30.9 Ltrue 40.0 tu 89.3 tutrue 145.1 shkp 0.01392 shti 8981.1 tanl 616.2 luse nan
+three|settle|ATSWID 33000::2:910 z1 kind 1 flags 0xA8001 kp 0.02874 kpor 0.05874 ti 267.5 tior 319.1 L 19.0 Ltrue 35.2 tu 89.3 tutrue 145.1 shkp 0.01318 shti 5198.0 tanl 588.9 luse nan
+three|settle|ATSWID 33000::2:910 z2 kind 1 flags 0xA8001 kp 0.03345 kpor 0.06806 ti 267.5 tior 319.1 L 21.5 Ltrue 36.2 tu 89.3 tutrue 145.1 shkp 0.01577 shti 5887.8 tanl 576.8 luse nan
+three|long|ATSWMAT 33000::2:910: first 238/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 33000::2:910 z0 kind 1 flags 0x28001 kp 0.02566 kpor 0.05864 ti 280.0 tior 319.1 L 31.0 Ltrue 40.0 tu 99.7 tutrue 145.1 shkp 0.01401 shti 9633.5 tanl 616.2 luse nan
+three|long|ATSWID 33000::2:910 z1 kind 1 flags 0xA8001 kp 0.02644 kpor 0.05874 ti 280.0 tior 319.1 L 18.2 Ltrue 35.2 tu 99.7 tutrue 145.1 shkp 0.01323 shti 5311.2 tanl 588.9 luse nan
+three|long|ATSWID 33000::2:910 z2 kind 1 flags 0xA8001 kp 0.03083 kpor 0.06806 ti 280.0 tior 319.1 L 18.6 Ltrue 36.2 tu 99.7 tutrue 145.1 shkp 0.01585 shti 6036.8 tanl 576.8 luse nan
+three|settle|ATSWMAT 33000:0.03,0.7161,0.9502:2:910: first 422/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 33000:0.03,0.7161,0.9502:2:910 z0 kind 1 flags 0x28001 kp 0.02876 kpor 0.06874 ti 300.0 tior 316.6 L 72.7 Ltrue 73.9 tu 112.2 tutrue 143.9 shkp 0.01442 shti 8681.0 tanl 696.8 luse nan
+three|settle|ATSWID 33000:0.03,0.7161,0.9502:2:910 z1 kind 1 flags 0xA8001 kp 0.02798 kpor 0.06694 ti 300.0 tior 316.6 L 16.2 Ltrue 35.2 tu 112.2 tutrue 143.9 shkp 0.01310 shti 5000.8 tanl 588.9 luse nan
+three|settle|ATSWID 33000:0.03,0.7161,0.9502:2:910 z2 kind 1 flags 0xA8001 kp 0.03295 kpor 0.07835 ti 300.0 tior 316.6 L 15.3 Ltrue 36.2 tu 112.2 tutrue 143.9 shkp 0.01595 shti 5820.5 tanl 576.8 luse nan
+three|long|ATSWMAT 33000:0.03,0.7161,0.9502:2:910: first 422/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 33000:0.03,0.7161,0.9502:2:910 z0 kind 1 flags 0x28001 kp 0.02882 kpor 0.06874 ti 295.0 tior 316.6 L 76.2 Ltrue 73.9 tu 101.1 tutrue 143.9 shkp 0.01396 shti 8810.9 tanl 696.8 luse nan
+three|long|ATSWID 33000:0.03,0.7161,0.9502:2:910 z1 kind 1 flags 0xA8001 kp 0.02871 kpor 0.06694 ti 295.0 tior 316.6 L 15.1 Ltrue 35.2 tu 101.1 tutrue 143.9 shkp 0.01304 shti 5141.4 tanl 588.9 luse nan
+three|long|ATSWID 33000:0.03,0.7161,0.9502:2:910 z2 kind 1 flags 0xA8001 kp 0.03372 kpor 0.07835 ti 295.0 tior 316.6 L 16.1 Ltrue 36.2 tu 101.1 tutrue 143.9 shkp 0.01580 shti 5932.2 tanl 576.8 luse nan
+three|settle|ATSWMAT 33000:0.045,0.7161,0.9502:2:910: first 404/147/135 state 5 flags 0x41010C reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+three|settle|ATSWID 33000:0.045,0.7161,0.9502:2:910 z0 kind 3 flags 0x2 kp 0.01442 kpor 0.06827 ti 8561.2 tior 316.7 L 691.0 Ltrue 61.0 tu nan tutrue 144.0 shkp nan shti nan tanl 691.0 luse 172.7
+three|settle|ATSWID 33000:0.045,0.7161,0.9502:2:910 z1 kind 3 flags 0x80002 kp 0.01310 kpor 0.06655 ti 4959.8 tior 316.7 L 588.9 Ltrue 35.2 tu nan tutrue 144.0 shkp nan shti nan tanl 588.9 luse 147.2
+three|settle|ATSWID 33000:0.045,0.7161,0.9502:2:910 z2 kind 3 flags 0x80002 kp 0.01588 kpor 0.07787 ti 5771.5 tior 316.7 L 576.8 Ltrue 36.2 tu nan tutrue 144.0 shkp nan shti nan tanl 576.8 luse 144.2
+three|long|ATSWMAT 33000:0.045,0.7161,0.9502:2:910: first 404/147/135 state 5 flags 0x41010C reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+three|long|ATSWID 33000:0.045,0.7161,0.9502:2:910 z0 kind 3 flags 0x2 kp 0.01440 kpor 0.06827 ti 8518.2 tior 316.7 L 691.0 Ltrue 61.0 tu nan tutrue 144.0 shkp nan shti nan tanl 691.0 luse 172.7
+three|long|ATSWID 33000:0.045,0.7161,0.9502:2:910 z1 kind 3 flags 0x80002 kp 0.01320 kpor 0.06655 ti 5032.3 tior 316.7 L 588.9 Ltrue 35.2 tu nan tutrue 144.0 shkp nan shti nan tanl 588.9 luse 147.2
+three|long|ATSWID 33000:0.045,0.7161,0.9502:2:910 z2 kind 3 flags 0x80002 kp 0.01593 kpor 0.07787 ti 5886.6 tior 316.7 L 576.8 Ltrue 36.2 tu nan tutrue 144.0 shkp nan shti nan tanl 576.8 luse 144.2
+three|settle|ATSWMAT 33000:0.06,0.7161,0.9502:2:910: first 391/147/135 state 5 flags 0x41010E reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+three|settle|ATSWID 33000:0.06,0.7161,0.9502:2:910 z0 kind 3 flags 0x2 kp 0.01439 kpor 0.06780 ti 8533.4 tior 316.8 L 684.9 Ltrue 53.6 tu nan tutrue 144.0 shkp nan shti nan tanl 684.9 luse 171.2
+three|settle|ATSWID 33000:0.06,0.7161,0.9502:2:910 z1 kind 3 flags 0x80002 kp 0.01318 kpor 0.06617 ti 5078.2 tior 316.8 L 588.9 Ltrue 35.2 tu nan tutrue 144.0 shkp nan shti nan tanl 588.9 luse 147.2
+three|settle|ATSWID 33000:0.06,0.7161,0.9502:2:910 z2 kind 3 flags 0x80002 kp 0.01595 kpor 0.07739 ti 5915.3 tior 316.8 L 576.8 Ltrue 36.2 tu nan tutrue 144.0 shkp nan shti nan tanl 576.8 luse 144.2
+three|long|ATSWMAT 33000:0.06,0.7161,0.9502:2:910: first 391/147/135 state 5 flags 0x41030E reason "dwell ended at the 4 h maximum without settling: flagged not soaked"
+three|long|ATSWID 33000:0.06,0.7161,0.9502:2:910 z0 kind 4 flags 0x80 kp nan kpor 0.06780 ti nan tior 316.8 L nan Ltrue 53.6 tu nan tutrue 144.0 shkp nan shti nan tanl nan luse nan
+three|long|ATSWID 33000:0.06,0.7161,0.9502:2:910 z1 kind 4 flags 0x80 kp nan kpor 0.06617 ti nan tior 316.8 L nan Ltrue 35.2 tu nan tutrue 144.0 shkp nan shti nan tanl nan luse nan
+three|long|ATSWID 33000:0.06,0.7161,0.9502:2:910 z2 kind 4 flags 0x80 kp nan kpor 0.07739 ti nan tior 316.8 L nan Ltrue 36.2 tu nan tutrue 144.0 shkp nan shti nan tanl nan luse nan
+three|settle|ATSWMAT 33000:0.10,0.7161,0.9502:2:910: first 377/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 33000:0.10,0.7161,0.9502:2:910 z0 kind 1 flags 0x28001 kp 0.02789 kpor 0.06658 ti 300.0 tior 317.1 L 41.1 Ltrue 46.0 tu 111.5 tutrue 144.2 shkp 0.01439 shti 8448.5 tanl 672.1 luse nan
+three|settle|ATSWID 33000:0.10,0.7161,0.9502:2:910 z1 kind 1 flags 0xA8001 kp 0.02733 kpor 0.06518 ti 300.0 tior 317.1 L 16.6 Ltrue 35.2 tu 111.5 tutrue 144.2 shkp 0.01316 shti 5008.7 tanl 588.9 luse nan
+three|settle|ATSWID 33000:0.10,0.7161,0.9502:2:910 z2 kind 1 flags 0xA8001 kp 0.03193 kpor 0.07615 ti 300.0 tior 317.1 L 15.5 Ltrue 36.2 tu 111.5 tutrue 144.2 shkp 0.01592 shti 5862.5 tanl 576.8 luse nan
+three|long|ATSWMAT 33000:0.10,0.7161,0.9502:2:910: first 377/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 33000:0.10,0.7161,0.9502:2:910 z0 kind 1 flags 0x28001 kp 0.02833 kpor 0.06658 ti 300.0 tior 317.1 L 44.3 Ltrue 46.0 tu 104.7 tutrue 144.2 shkp 0.01432 shti 8421.5 tanl 672.1 luse nan
+three|long|ATSWID 33000:0.10,0.7161,0.9502:2:910 z1 kind 1 flags 0xA8001 kp 0.02777 kpor 0.06518 ti 300.0 tior 317.1 L 17.2 Ltrue 35.2 tu 104.7 tutrue 144.2 shkp 0.01320 shti 5178.3 tanl 588.9 luse nan
+three|long|ATSWID 33000:0.10,0.7161,0.9502:2:910 z2 kind 1 flags 0xA8001 kp 0.03242 kpor 0.07615 ti 300.0 tior 317.1 L 15.6 Ltrue 36.2 tu 104.7 tutrue 144.2 shkp 0.01592 shti 6037.3 tanl 576.8 luse nan
+three|settle|ATSWMAT 22000:0.06,0.7161,0.9502:2:910: first 319/138/123 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 22000:0.06,0.7161,0.9502:2:910 z0 kind 1 flags 0xA8000 kp 0.02953 kpor 0.05561 ti 242.5 tior 295.6 L 56.8 Ltrue 55.1 tu 64.9 tutrue 134.4 shkp 0.01359 shti 6258.9 tanl 676.4 luse nan
+three|settle|ATSWID 22000:0.06,0.7161,0.9502:2:910 z1 kind 1 flags 0xA8000 kp 0.02893 kpor 0.05428 ti 242.5 tior 295.6 L 18.4 Ltrue 32.7 tu 64.9 tutrue 134.4 shkp 0.01184 shti 3325.5 tanl 589.8 luse nan
+three|settle|ATSWID 22000:0.06,0.7161,0.9502:2:910 z2 kind 1 flags 0xA8000 kp 0.03389 kpor 0.06348 ti 242.5 tior 295.6 L 19.0 Ltrue 33.7 tu 64.9 tutrue 134.4 shkp 0.01453 shti 3894.8 tanl 581.0 luse nan
+three|long|ATSWMAT 22000:0.06,0.7161,0.9502:2:910: first 319/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 22000:0.06,0.7161,0.9502:2:910 z0 kind 1 flags 0xA8000 kp 0.02690 kpor 0.05561 ti 272.5 tior 295.6 L 57.3 Ltrue 55.1 tu 76.5 tutrue 134.4 shkp 0.01358 shti 6283.4 tanl 676.4 luse nan
+three|long|ATSWID 22000:0.06,0.7161,0.9502:2:910 z1 kind 1 flags 0xA8000 kp 0.02639 kpor 0.05428 ti 272.5 tior 295.6 L 14.6 Ltrue 32.7 tu 76.5 tutrue 134.4 shkp 0.01184 shti 3314.8 tanl 589.8 luse nan
+three|long|ATSWID 22000:0.06,0.7161,0.9502:2:910 z2 kind 1 flags 0xA8000 kp 0.03095 kpor 0.06348 ti 272.5 tior 295.6 L 13.5 Ltrue 33.7 tu 76.5 tutrue 134.4 shkp 0.01450 shti 3843.4 tanl 581.0 luse nan
+three|settle|ATSWMAT 22000:0.03,0.7161,0.9502:2:910: first 337/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 22000:0.03,0.7161,0.9502:2:910 z0 kind 1 flags 0xA8000 kp 0.03007 kpor 0.05643 ti 242.5 tior 295.3 L 68.1 Ltrue 71.4 tu 64.3 tutrue 134.2 shkp 0.01357 shti 6217.0 tanl 684.6 luse nan
+three|settle|ATSWID 22000:0.03,0.7161,0.9502:2:910 z1 kind 1 flags 0xA8000 kp 0.02934 kpor 0.05495 ti 242.5 tior 295.3 L 18.5 Ltrue 32.7 tu 64.3 tutrue 134.2 shkp 0.01178 shti 3280.8 tanl 589.8 luse nan
+three|settle|ATSWID 22000:0.03,0.7161,0.9502:2:910 z2 kind 1 flags 0xA8000 kp 0.03445 kpor 0.06432 ti 242.5 tior 295.3 L 19.1 Ltrue 33.7 tu 64.3 tutrue 134.2 shkp 0.01448 shti 3835.2 tanl 581.0 luse nan
+three|long|ATSWMAT 22000:0.03,0.7161,0.9502:2:910: first 337/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 22000:0.03,0.7161,0.9502:2:910 z0 kind 1 flags 0xA8000 kp 0.02885 kpor 0.05643 ti 250.0 tior 295.3 L 75.6 Ltrue 71.4 tu 71.6 tutrue 134.2 shkp 0.01360 shti 6294.9 tanl 684.6 luse nan
+three|long|ATSWID 22000:0.03,0.7161,0.9502:2:910 z1 kind 1 flags 0xA8000 kp 0.02816 kpor 0.05495 ti 250.0 tior 295.3 L 17.2 Ltrue 32.7 tu 71.6 tutrue 134.2 shkp 0.01188 shti 3369.4 tanl 589.8 luse nan
+three|long|ATSWID 22000:0.03,0.7161,0.9502:2:910 z2 kind 1 flags 0xA8000 kp 0.03305 kpor 0.06432 ti 250.0 tior 295.3 L 16.8 Ltrue 33.7 tu 71.6 tutrue 134.2 shkp 0.01455 shti 3911.5 tanl 581.0 luse nan
+three|settle|ATSWMAT ::0:1000: first 190/124/117 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID ::0:1000 z0 kind 1 flags 0xA8000 kp 0.02062 kpor 0.04091 ti 240.0 tior 288.3 L 29.3 Ltrue 36.0 tu 68.4 tutrue 131.0 shkp 0.01081 shti 8802.0 tanl 611.5 luse nan
+three|settle|ATSWID ::0:1000 z1 kind 1 flags 0xA8000 kp 0.02099 kpor 0.04099 ti 240.0 tior 288.3 L 17.6 Ltrue 31.9 tu 68.4 tutrue 131.0 shkp 0.00993 shti 4516.8 tanl 569.0 luse nan
+three|settle|ATSWID ::0:1000 z2 kind 1 flags 0xA8000 kp 0.02437 kpor 0.04748 ti 240.0 tior 288.3 L 19.4 Ltrue 32.7 tu 68.4 tutrue 131.0 shkp 0.01188 shti 5244.5 tanl 571.8 luse nan
+three|long|ATSWMAT ::0:1000: first 190/124/117 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID ::0:1000 z0 kind 1 flags 0xA8000 kp 0.02065 kpor 0.04091 ti 240.0 tior 288.3 L 29.3 Ltrue 36.0 tu 68.3 tutrue 131.0 shkp 0.01082 shti 8738.0 tanl 611.5 luse nan
+three|long|ATSWID ::0:1000 z1 kind 1 flags 0xA8000 kp 0.02097 kpor 0.04099 ti 240.0 tior 288.3 L 17.6 Ltrue 31.9 tu 68.3 tutrue 131.0 shkp 0.00991 shti 4495.4 tanl 569.0 luse nan
+three|long|ATSWID ::0:1000 z2 kind 1 flags 0xA8000 kp 0.02436 kpor 0.04748 ti 240.0 tior 288.3 L 19.4 Ltrue 32.7 tu 68.3 tutrue 131.0 shkp 0.01185 shti 5192.1 tanl 571.8 luse nan
+three|settle|ATSWMAT ::2:1000: first 203/138/123 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID ::2:1000 z0 kind 1 flags 0xA8000 kp 0.02400 kpor 0.04732 ti 250.0 tior 273.8 L 24.6 Ltrue 34.7 tu 56.3 tutrue 124.5 shkp 0.01428 shti 6131.2 tanl 615.2 luse nan
+three|settle|ATSWID ::2:1000 z1 kind 1 flags 0xA8000 kp 0.02405 kpor 0.04741 ti 250.0 tior 273.8 L 12.0 Ltrue 30.2 tu 56.3 tutrue 124.5 shkp 0.01255 shti 3313.4 tanl 589.8 luse nan
+three|settle|ATSWID ::2:1000 z2 kind 1 flags 0xA8000 kp 0.02791 kpor 0.05492 ti 250.0 tior 273.8 L 12.4 Ltrue 31.0 tu 56.3 tutrue 124.5 shkp 0.01506 shti 3693.9 tanl 581.0 luse nan
+three|long|ATSWMAT ::2:1000: first 203/138/123 state 5 flags 0x4030C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID ::2:1000 z0 kind 1 flags 0xA8000 kp 0.02316 kpor 0.04732 ti 250.0 tior 273.8 L 24.3 Ltrue 34.7 tu 56.4 tutrue 124.5 shkp 0.01430 shti 6105.8 tanl 615.2 luse nan
+three|long|ATSWID ::2:1000 z1 kind 1 flags 0xA8000 kp 0.02340 kpor 0.04741 ti 250.0 tior 273.8 L 12.1 Ltrue 30.2 tu 56.4 tutrue 124.5 shkp 0.01257 shti 3221.1 tanl 589.8 luse nan
+three|long|ATSWID ::2:1000 z2 kind 1 flags 0xA8000 kp 0.02689 kpor 0.05492 ti 250.0 tior 273.8 L 12.3 Ltrue 31.0 tu 56.4 tutrue 124.5 shkp 0.01507 shti 3706.2 tanl 581.0 luse nan
+three|settle|ATSWMAT 22000::2:1000: first 203/138/123 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 22000::2:1000 z0 kind 1 flags 0xA8000 kp 0.02400 kpor 0.04732 ti 250.0 tior 273.8 L 24.6 Ltrue 34.7 tu 56.3 tutrue 124.5 shkp 0.01428 shti 6131.2 tanl 615.2 luse nan
+three|settle|ATSWID 22000::2:1000 z1 kind 1 flags 0xA8000 kp 0.02405 kpor 0.04741 ti 250.0 tior 273.8 L 12.0 Ltrue 30.2 tu 56.3 tutrue 124.5 shkp 0.01255 shti 3313.4 tanl 589.8 luse nan
+three|settle|ATSWID 22000::2:1000 z2 kind 1 flags 0xA8000 kp 0.02791 kpor 0.05492 ti 250.0 tior 273.8 L 12.4 Ltrue 31.0 tu 56.3 tutrue 124.5 shkp 0.01506 shti 3693.9 tanl 581.0 luse nan
+three|long|ATSWMAT 22000::2:1000: first 203/138/123 state 5 flags 0x4030C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 22000::2:1000 z0 kind 1 flags 0xA8000 kp 0.02316 kpor 0.04732 ti 250.0 tior 273.8 L 24.3 Ltrue 34.7 tu 56.4 tutrue 124.5 shkp 0.01430 shti 6105.8 tanl 615.2 luse nan
+three|long|ATSWID 22000::2:1000 z1 kind 1 flags 0xA8000 kp 0.02340 kpor 0.04741 ti 250.0 tior 273.8 L 12.1 Ltrue 30.2 tu 56.4 tutrue 124.5 shkp 0.01257 shti 3221.1 tanl 589.8 luse nan
+three|long|ATSWID 22000::2:1000 z2 kind 1 flags 0xA8000 kp 0.02689 kpor 0.05492 ti 250.0 tior 273.8 L 12.3 Ltrue 31.0 tu 56.4 tutrue 124.5 shkp 0.01507 shti 3706.2 tanl 581.0 luse nan
+three|settle|ATSWMAT 33000::2:1000: first 238/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 33000::2:1000 z0 kind 1 flags 0xA8000 kp 0.02697 kpor 0.05921 ti 270.0 tior 292.4 L 27.5 Ltrue 36.4 tu 80.2 tutrue 132.9 shkp 0.01525 shti 9476.2 tanl 616.2 luse nan
+three|settle|ATSWID 33000::2:1000 z1 kind 1 flags 0xA8000 kp 0.02708 kpor 0.05932 ti 270.0 tior 292.4 L 15.6 Ltrue 32.3 tu 80.2 tutrue 132.9 shkp 0.01405 shti 5286.9 tanl 588.9 luse nan
+three|settle|ATSWID 33000::2:1000 z2 kind 1 flags 0xA8000 kp 0.03138 kpor 0.06871 ti 270.0 tior 292.4 L 15.8 Ltrue 33.2 tu 80.2 tutrue 132.9 shkp 0.01670 shti 5933.8 tanl 576.8 luse nan
+three|long|ATSWMAT 33000::2:1000: first 238/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 33000::2:1000 z0 kind 1 flags 0xA8000 kp 0.02667 kpor 0.05921 ti 272.5 tior 292.4 L 26.7 Ltrue 36.4 tu 77.7 tutrue 132.9 shkp 0.01522 shti 9355.0 tanl 616.2 luse nan
+three|long|ATSWID 33000::2:1000 z1 kind 1 flags 0xA8000 kp 0.02675 kpor 0.05932 ti 272.5 tior 292.4 L 14.7 Ltrue 32.3 tu 77.7 tutrue 132.9 shkp 0.01408 shti 5375.6 tanl 588.9 luse nan
+three|long|ATSWID 33000::2:1000 z2 kind 1 flags 0xA8000 kp 0.03101 kpor 0.06871 ti 272.5 tior 292.4 L 15.5 Ltrue 33.2 tu 77.7 tutrue 132.9 shkp 0.01667 shti 5906.9 tanl 576.8 luse nan
+three|settle|ATSWMAT 33000:0.03,0.7161,0.9502:2:1000: first 422/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 33000:0.03,0.7161,0.9502:2:1000 z0 kind 1 flags 0x28001 kp 0.03430 kpor 0.06923 ti 245.0 tior 290.2 L 67.9 Ltrue 65.5 tu 65.0 tutrue 131.9 shkp 0.01465 shti 8158.6 tanl 696.8 luse nan
+three|settle|ATSWID 33000:0.03,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8001 kp 0.03390 kpor 0.06744 ti 245.0 tior 290.2 L 18.2 Ltrue 32.3 tu 65.0 tutrue 131.9 shkp 0.01362 shti 4925.2 tanl 588.9 luse nan
+three|settle|ATSWID 33000:0.03,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8001 kp 0.03969 kpor 0.07890 ti 245.0 tior 290.2 L 20.1 Ltrue 33.2 tu 65.0 tutrue 131.9 shkp 0.01638 shti 5524.6 tanl 576.8 luse nan
+three|long|ATSWMAT 33000:0.03,0.7161,0.9502:2:1000: first 422/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 33000:0.03,0.7161,0.9502:2:1000 z0 kind 1 flags 0x28001 kp 0.03444 kpor 0.06923 ti 247.5 tior 290.2 L 67.9 Ltrue 65.5 tu 63.8 tutrue 131.9 shkp 0.01468 shti 8194.8 tanl 696.8 luse nan
+three|long|ATSWID 33000:0.03,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8001 kp 0.03404 kpor 0.06744 ti 247.5 tior 290.2 L 17.9 Ltrue 32.3 tu 63.8 tutrue 131.9 shkp 0.01366 shti 4983.7 tanl 588.9 luse nan
+three|long|ATSWID 33000:0.03,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8001 kp 0.03987 kpor 0.07890 ti 247.5 tior 290.2 L 19.6 Ltrue 33.2 tu 63.8 tutrue 131.9 shkp 0.01650 shti 5718.9 tanl 576.8 luse nan
+three|settle|ATSWMAT 33000:0.045,0.7161,0.9502:2:1000: first 404/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 33000:0.045,0.7161,0.9502:2:1000 z0 kind 1 flags 0x28001 kp 0.03260 kpor 0.06876 ti 255.0 tior 290.3 L 64.4 Ltrue 53.5 tu 73.6 tutrue 131.9 shkp 0.01465 shti 8136.1 tanl 691.0 luse nan
+three|settle|ATSWID 33000:0.045,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8001 kp 0.03227 kpor 0.06706 ti 255.0 tior 290.3 L 16.6 Ltrue 32.3 tu 73.6 tutrue 131.9 shkp 0.01359 shti 4868.6 tanl 588.9 luse nan
+three|settle|ATSWID 33000:0.045,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8001 kp 0.03779 kpor 0.07842 ti 255.0 tior 290.3 L 18.3 Ltrue 33.2 tu 73.6 tutrue 131.9 shkp 0.01648 shti 5676.8 tanl 576.8 luse nan
+three|long|ATSWMAT 33000:0.045,0.7161,0.9502:2:1000: first 404/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 33000:0.045,0.7161,0.9502:2:1000 z0 kind 1 flags 0x28001 kp 0.02957 kpor 0.06876 ti 287.5 tior 290.3 L 55.4 Ltrue 53.5 tu 77.6 tutrue 131.9 shkp 0.01466 shti 8083.0 tanl 691.0 luse nan
+three|long|ATSWID 33000:0.045,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8001 kp 0.02924 kpor 0.06706 ti 287.5 tior 290.3 L 13.6 Ltrue 32.3 tu 77.6 tutrue 131.9 shkp 0.01361 shti 4881.1 tanl 588.9 luse nan
+three|long|ATSWID 33000:0.045,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8001 kp 0.03421 kpor 0.07842 ti 287.5 tior 290.3 L 12.2 Ltrue 33.2 tu 77.6 tutrue 131.9 shkp 0.01647 shti 5696.1 tanl 576.8 luse nan
+three|settle|ATSWMAT 33000:0.06,0.7161,0.9502:2:1000: first 391/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 33000:0.06,0.7161,0.9502:2:1000 z0 kind 1 flags 0x28001 kp 0.02973 kpor 0.06829 ti 287.5 tior 290.4 L 50.5 Ltrue 47.4 tu 77.0 tutrue 132.0 shkp 0.01492 shti 7928.0 tanl 684.9 luse nan
+three|settle|ATSWID 33000:0.06,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8001 kp 0.02900 kpor 0.06669 ti 287.5 tior 290.4 L 13.2 Ltrue 32.3 tu 77.0 tutrue 132.0 shkp 0.01369 shti 4900.7 tanl 588.9 luse nan
+three|settle|ATSWID 33000:0.06,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8001 kp 0.03396 kpor 0.07795 ti 287.5 tior 290.4 L 11.9 Ltrue 33.2 tu 77.0 tutrue 132.0 shkp 0.01656 shti 5658.5 tanl 576.8 luse nan
+three|long|ATSWMAT 33000:0.06,0.7161,0.9502:2:1000: first 391/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 33000:0.06,0.7161,0.9502:2:1000 z0 kind 1 flags 0x28001 kp 0.03111 kpor 0.06829 ti 270.0 tior 290.4 L 47.3 Ltrue 47.4 tu 80.6 tutrue 132.0 shkp 0.01492 shti 8158.2 tanl 684.9 luse nan
+three|long|ATSWID 33000:0.06,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8001 kp 0.03045 kpor 0.06669 ti 270.0 tior 290.4 L 15.4 Ltrue 32.3 tu 80.6 tutrue 132.0 shkp 0.01352 shti 4636.4 tanl 588.9 luse nan
+three|long|ATSWID 33000:0.06,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8001 kp 0.03561 kpor 0.07795 ti 270.0 tior 290.4 L 15.2 Ltrue 33.2 tu 80.6 tutrue 132.0 shkp 0.01641 shti 5447.4 tanl 576.8 luse nan
+three|settle|ATSWMAT 33000:0.10,0.7161,0.9502:2:1000: first 377/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 33000:0.10,0.7161,0.9502:2:1000 z0 kind 1 flags 0x28001 kp 0.03087 kpor 0.06708 ti 272.5 tior 290.6 L 41.0 Ltrue 41.3 tu 71.9 tutrue 132.1 shkp 0.01471 shti 8090.6 tanl 672.1 luse nan
+three|settle|ATSWID 33000:0.10,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8001 kp 0.03054 kpor 0.06570 ti 272.5 tior 290.6 L 15.6 Ltrue 32.3 tu 71.9 tutrue 132.1 shkp 0.01369 shti 5031.8 tanl 588.9 luse nan
+three|settle|ATSWID 33000:0.10,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8001 kp 0.03573 kpor 0.07672 ti 272.5 tior 290.6 L 14.3 Ltrue 33.2 tu 71.9 tutrue 132.1 shkp 0.01647 shti 5691.8 tanl 576.8 luse nan
+three|long|ATSWMAT 33000:0.10,0.7161,0.9502:2:1000: first 377/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 33000:0.10,0.7161,0.9502:2:1000 z0 kind 1 flags 0x28001 kp 0.02704 kpor 0.06708 ti 300.0 tior 290.6 L 39.3 Ltrue 41.3 tu 82.2 tutrue 132.1 shkp 0.01474 shti 8231.7 tanl 672.1 luse nan
+three|long|ATSWID 33000:0.10,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8001 kp 0.02679 kpor 0.06570 ti 300.0 tior 290.6 L 11.3 Ltrue 32.3 tu 82.2 tutrue 132.1 shkp 0.01354 shti 4765.3 tanl 588.9 luse nan
+three|long|ATSWID 33000:0.10,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8001 kp 0.03133 kpor 0.07672 ti 300.0 tior 290.6 L 10.4 Ltrue 33.2 tu 82.2 tutrue 132.1 shkp 0.01641 shti 5582.0 tanl 576.8 luse nan
+three|settle|ATSWMAT 22000:0.06,0.7161,0.9502:2:1000: first 319/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 22000:0.06,0.7161,0.9502:2:1000 z0 kind 1 flags 0xA8000 kp 0.02535 kpor 0.05494 ti 275.0 tior 271.7 L 47.4 Ltrue 48.9 tu 54.0 tutrue 123.5 shkp 0.01414 shti 5837.1 tanl 676.4 luse nan
+three|settle|ATSWID 22000:0.06,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8000 kp 0.02475 kpor 0.05364 ti 275.0 tior 271.7 L 9.6 Ltrue 30.2 tu 54.0 tutrue 123.5 shkp 0.01226 shti 3147.0 tanl 589.8 luse nan
+three|settle|ATSWID 22000:0.06,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8000 kp 0.02898 kpor 0.06271 ti 275.0 tior 271.7 L 7.3 Ltrue 31.0 tu 54.0 tutrue 123.5 shkp 0.01503 shti 3660.9 tanl 581.0 luse nan
+three|long|ATSWMAT 22000:0.06,0.7161,0.9502:2:1000: first 319/138/123 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 22000:0.06,0.7161,0.9502:2:1000 z0 kind 1 flags 0xA8000 kp 0.02689 kpor 0.05494 ti 262.5 tior 271.7 L 53.9 Ltrue 48.9 tu 60.7 tutrue 123.5 shkp 0.01410 shti 5801.8 tanl 676.4 luse nan
+three|long|ATSWID 22000:0.06,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8000 kp 0.02627 kpor 0.05364 ti 262.5 tior 271.7 L 11.0 Ltrue 30.2 tu 60.7 tutrue 123.5 shkp 0.01222 shti 3118.9 tanl 589.8 luse nan
+three|long|ATSWID 22000:0.06,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8000 kp 0.03079 kpor 0.06271 ti 262.5 tior 271.7 L 9.7 Ltrue 31.0 tu 60.7 tutrue 123.5 shkp 0.01505 shti 3677.9 tanl 581.0 luse nan
+three|settle|ATSWMAT 22000:0.03,0.7161,0.9502:2:1000: first 337/138/123 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+three|settle|ATSWID 22000:0.03,0.7161,0.9502:2:1000 z0 kind 1 flags 0xA8000 kp 0.02476 kpor 0.05573 ti 285.0 tior 271.5 L 60.6 Ltrue 64.3 tu 64.9 tutrue 123.4 shkp 0.01407 shti 5741.4 tanl 684.6 luse nan
+three|settle|ATSWID 22000:0.03,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8000 kp 0.02412 kpor 0.05429 ti 285.0 tior 271.5 L 8.9 Ltrue 30.2 tu 64.9 tutrue 123.4 shkp 0.01220 shti 3105.0 tanl 589.8 luse nan
+three|settle|ATSWID 22000:0.03,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8000 kp 0.02827 kpor 0.06351 ti 285.0 tior 271.5 L 5.3 Ltrue 31.0 tu 64.9 tutrue 123.4 shkp 0.01500 shti 3636.1 tanl 581.0 luse nan
+three|long|ATSWMAT 22000:0.03,0.7161,0.9502:2:1000: first 337/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)"
+three|long|ATSWID 22000:0.03,0.7161,0.9502:2:1000 z0 kind 1 flags 0xA8000 kp 0.02569 kpor 0.05573 ti 275.0 tior 271.5 L 62.6 Ltrue 64.3 tu 54.3 tutrue 123.4 shkp 0.01413 shti 5859.6 tanl 684.6 luse nan
+three|long|ATSWID 22000:0.03,0.7161,0.9502:2:1000 z1 kind 1 flags 0xA8000 kp 0.02503 kpor 0.05429 ti 275.0 tior 271.5 L 9.4 Ltrue 30.2 tu 54.3 tutrue 123.4 shkp 0.01229 shti 3181.7 tanl 589.8 luse nan
+three|long|ATSWID 22000:0.03,0.7161,0.9502:2:1000 z2 kind 1 flags 0xA8000 kp 0.02930 kpor 0.06351 ti 275.0 tior 271.5 L 7.3 Ltrue 31.0 tu 54.3 tutrue 123.4 shkp 0.01507 shti 3716.5 tanl 581.0 luse nan
+one|settle|ATSWMAT ::0:910: first 138/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID ::0:910 z0 kind 1 flags 0xA8000 kp 0.02005 kpor 0.04330 ti 285.0 tior 324.9 L 21.3 Ltrue 37.1 tu 85.1 tutrue 147.7 shkp 0.01051 shti 6746.2 tanl 581.8 luse nan
+one|long|ATSWMAT ::0:910: first 138/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID ::0:910 z0 kind 1 flags 0xA8000 kp 0.02268 kpor 0.04330 ti 252.5 tior 324.9 L 25.7 Ltrue 37.1 tu 102.5 tutrue 147.7 shkp 0.01048 shti 6640.3 tanl 581.8 luse nan
+one|settle|ATSWMAT ::2:910: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID ::2:910 z0 kind 1 flags 0xA8000 kp 0.02637 kpor 0.04988 ti 242.5 tior 308.2 L 22.3 Ltrue 35.2 tu 88.9 tutrue 140.1 shkp 0.01364 shti 4812.7 tanl 588.4 luse nan
+one|long|ATSWMAT ::2:910: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID ::2:910 z0 kind 1 flags 0xA8000 kp 0.02526 kpor 0.04988 ti 247.5 tior 308.2 L 20.8 Ltrue 35.2 tu 82.7 tutrue 140.1 shkp 0.01363 shti 4804.2 tanl 588.4 luse nan
+one|settle|ATSWMAT 22000::2:910: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID 22000::2:910 z0 kind 1 flags 0xA8000 kp 0.02637 kpor 0.04988 ti 242.5 tior 308.2 L 22.3 Ltrue 35.2 tu 88.9 tutrue 140.1 shkp 0.01364 shti 4812.7 tanl 588.4 luse nan
+one|long|ATSWMAT 22000::2:910: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID 22000::2:910 z0 kind 1 flags 0xA8000 kp 0.02526 kpor 0.04988 ti 247.5 tior 308.2 L 20.8 Ltrue 35.2 tu 82.7 tutrue 140.1 shkp 0.01363 shti 4804.2 tanl 588.4 luse nan
+one|settle|ATSWMAT 33000::2:910: first 160/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID 33000::2:910 z0 kind 1 flags 0xA8000 kp 0.03185 kpor 0.06273 ti 257.5 tior 329.5 L 25.3 Ltrue 37.6 tu 101.0 tutrue 149.8 shkp 0.01463 shti 7743.9 tanl 584.4 luse nan
+one|long|ATSWMAT 33000::2:910: first 160/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID 33000::2:910 z0 kind 1 flags 0x88000 kp 0.03392 kpor 0.06273 ti 257.3 tior 329.5 L 29.4 Ltrue 37.6 tu 117.0 tutrue 149.8 shkp 0.01461 shti 7717.3 tanl 584.4 luse nan
+one|settle|ATSWMAT ::0:1000: first 138/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID ::0:1000 z0 kind 1 flags 0xA8000 kp 0.02231 kpor 0.04394 ti 237.5 tior 297.4 L 22.6 Ltrue 33.9 tu 89.9 tutrue 135.2 shkp 0.01095 shti 6337.3 tanl 581.8 luse nan
+one|long|ATSWMAT ::0:1000: first 138/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID ::0:1000 z0 kind 1 flags 0xA8000 kp 0.02230 kpor 0.04394 ti 237.5 tior 297.4 L 22.6 Ltrue 33.9 tu 90.0 tutrue 135.2 shkp 0.01092 shti 6282.3 tanl 581.8 luse nan
+one|settle|ATSWMAT ::2:1000: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID ::2:1000 z0 kind 1 flags 0xA8000 kp 0.02497 kpor 0.04988 ti 240.0 tior 282.9 L 17.9 Ltrue 32.3 tu 71.2 tutrue 128.6 shkp 0.01419 shti 4574.1 tanl 588.4 luse nan
+one|long|ATSWMAT ::2:1000: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID ::2:1000 z0 kind 1 flags 0xA8000 kp 0.02514 kpor 0.04988 ti 245.0 tior 282.9 L 17.2 Ltrue 32.3 tu 68.5 tutrue 128.6 shkp 0.01419 shti 4597.3 tanl 588.4 luse nan
+one|settle|ATSWMAT 22000::2:1000: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID 22000::2:1000 z0 kind 1 flags 0xA8000 kp 0.02497 kpor 0.04988 ti 240.0 tior 282.9 L 17.9 Ltrue 32.3 tu 71.2 tutrue 128.6 shkp 0.01419 shti 4574.1 tanl 588.4 luse nan
+one|long|ATSWMAT 22000::2:1000: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID 22000::2:1000 z0 kind 1 flags 0xA8000 kp 0.02514 kpor 0.04988 ti 245.0 tior 282.9 L 17.2 Ltrue 32.3 tu 68.5 tutrue 128.6 shkp 0.01419 shti 4597.3 tanl 588.4 luse nan
+one|settle|ATSWMAT 33000::2:1000: first 160/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID 33000::2:1000 z0 kind 1 flags 0xA8000 kp 0.03090 kpor 0.06391 ti 247.5 tior 301.3 L 22.3 Ltrue 34.4 tu 88.9 tutrue 137.0 shkp 0.01527 shti 7218.0 tanl 584.4 luse nan
+one|long|ATSWMAT 33000::2:1000: first 160/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID 33000::2:1000 z0 kind 1 flags 0xA8000 kp 0.03120 kpor 0.06391 ti 247.5 tior 301.3 L 22.1 Ltrue 34.4 tu 88.1 tutrue 137.0 shkp 0.01524 shti 7086.0 tanl 584.4 luse nan
+one|settle|ATSWMAT ::0:1100: first 138/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID ::0:1100 z0 kind 1 flags 0xA8000 kp 0.02171 kpor 0.04490 ti 240.0 tior 272.3 L 18.2 Ltrue 31.1 tu 72.5 tutrue 123.8 shkp 0.01158 shti 6103.9 tanl 581.8 luse nan
+one|long|ATSWMAT ::0:1100: first 138/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID ::0:1100 z0 kind 1 flags 0xA8000 kp 0.02171 kpor 0.04490 ti 240.0 tior 272.3 L 18.1 Ltrue 31.1 tu 72.4 tutrue 123.8 shkp 0.01156 shti 6045.8 tanl 581.8 luse nan
+one|settle|ATSWMAT ::2:1100: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID ::2:1100 z0 kind 1 flags 0xA8000 kp 0.02413 kpor 0.05028 ti 240.0 tior 259.8 L 13.9 Ltrue 29.7 tu 55.6 tutrue 118.1 shkp 0.01484 shti 4309.5 tanl 588.4 luse nan
+one|long|ATSWMAT ::2:1100: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID ::2:1100 z0 kind 1 flags 0xA8000 kp 0.02412 kpor 0.05028 ti 240.0 tior 259.8 L 13.9 Ltrue 29.7 tu 55.5 tutrue 118.1 shkp 0.01479 shti 4246.8 tanl 588.4 luse nan
+one|settle|ATSWMAT 22000::2:1100: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID 22000::2:1100 z0 kind 1 flags 0xA8000 kp 0.02413 kpor 0.05028 ti 240.0 tior 259.8 L 13.9 Ltrue 29.7 tu 55.6 tutrue 118.1 shkp 0.01484 shti 4309.5 tanl 588.4 luse nan
+one|long|ATSWMAT 22000::2:1100: first 147/0/0 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID 22000::2:1100 z0 kind 1 flags 0xA8000 kp 0.02412 kpor 0.05028 ti 240.0 tior 259.8 L 13.9 Ltrue 29.7 tu 55.5 tutrue 118.1 shkp 0.01479 shti 4246.8 tanl 588.4 luse nan
+one|settle|ATSWMAT 33000::2:1100: first 160/0/0 state 5 flags 0x40108 reason "relay measured: four settled cycles (cap suppressed 0)"
+one|settle|ATSWID 33000::2:1100 z0 kind 1 flags 0xA8000 kp 0.03016 kpor 0.06554 ti 247.5 tior 275.7 L 17.9 Ltrue 31.5 tu 71.3 tutrue 125.3 shkp 0.01614 shti 6867.0 tanl 584.4 luse nan
+one|long|ATSWMAT 33000::2:1100: first 160/0/0 state 5 flags 0x40508 reason "relay measured: four settled cycles (cap suppressed 0)"
+one|long|ATSWID 33000::2:1100 z0 kind 1 flags 0xA8000 kp 0.02990 kpor 0.06554 ti 247.5 tior 275.7 L 17.8 Ltrue 31.5 tu 70.9 tutrue 125.3 shkp 0.01616 shti 6912.3 tanl 584.4 luse nan

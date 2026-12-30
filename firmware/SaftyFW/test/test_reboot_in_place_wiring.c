@@ -58,45 +58,6 @@ static const char *LINK_TASK_CANDIDATES[] = {
     "firmware/SaftyFW/src/tasks/link_task.c",
 };
 
-// Rewrites C comments to spaces, in place. Every scan below runs on stripped
-// text, because these functions are heavily commented and their comments
-// legitimately NAME the very things the code must not DO ("no
-// config_store call", "compare update_task_request_rollback(), which
-// deliberately does"). Scanning raw text would either fail on the comments or
-// force the comments to be written around the test, which is exactly
-// backwards: the comments are the documentation and the test must read the
-// code. Preserves length and line structure so nothing else has to change.
-static void strip_comments(char *text)
-{
-    bool in_block = false;
-    bool in_line = false;
-    for (char *p = text; *p; ++p) {
-        if (in_line) {
-            if (*p == '\n') {
-                in_line = false;
-            } else {
-                *p = ' ';
-            }
-        } else if (in_block) {
-            if (p[0] == '*' && p[1] == '/') {
-                *p++ = ' ';
-                *p = ' ';
-                in_block = false;
-            } else if (*p != '\n') {
-                *p = ' ';
-            }
-        } else if (p[0] == '/' && p[1] == '/') {
-            *p++ = ' ';
-            *p = ' ';
-            in_line = true;
-        } else if (p[0] == '/' && p[1] == '*') {
-            *p++ = ' ';
-            *p = ' ';
-            in_block = true;
-        }
-    }
-}
-
 // Returns a malloc'd copy of the body of the function whose definition line
 // contains `signature`, from its opening brace to the matching closing brace
 // at brace-depth 0. NULL if the signature is absent or the braces never
@@ -155,7 +116,6 @@ static void test_reboot_now_touches_no_configuration(void)
                           "layout moved");
         return;
     }
-    strip_comments(text);
 
     char *body = extract_function_body(text, "void update_task_reboot_now(void)");
     if (!body) {
@@ -219,7 +179,6 @@ static void test_reboot_allowed_is_the_armed_gate_only(void)
         TEST_CHECK(false, "could not locate src/tasks/update_task.c");
         return;
     }
-    strip_comments(text);
 
     char *body = extract_function_body(
         text, "bool update_task_reboot_allowed(const char **out_reason, uint8_t *out_reason_code)");
@@ -265,7 +224,6 @@ static void test_link_task_replies_before_it_reboots(void)
                           "layout moved");
         return;
     }
-    strip_comments(text);
 
     char *body = extract_function_body(text, "static void link_task_handle_reboot(const kilnlink_frame_t *frame)");
     if (!body) {
@@ -325,7 +283,6 @@ static void test_reboot_is_not_a_rollback(void)
         TEST_CHECK(false, "could not locate src/tasks/link_task.c");
         return;
     }
-    strip_comments(text);
 
     char *body = extract_function_body(text, "static void link_task_handle_reboot(const kilnlink_frame_t *frame)");
     if (!body) {
@@ -354,8 +311,133 @@ static void test_reboot_is_not_a_rollback(void)
     free(text);
 }
 
+
+// Owner 2026-11-29 (update with the E-stop pressed): the three Pico update gates must pass the LIVE E-stop
+// level, never a constant, and the S9 / S7-persistence wiring must exist.
+static const char *MAIN_CANDIDATES[] = {
+    "../src/main.c",
+    "src/main.c",
+    "firmware/SaftyFW/src/main.c",
+};
+
+static char *estop_wiring_body(const char *text, const char *sig)
+{
+    char *body = extract_function_body(text, sig);
+    if (body) {
+    }
+    return body;
+}
+
+static const char *SAFETY_CORE_CANDIDATES[] = {
+    "../src/tasks/safety_core.c",
+    "src/tasks/safety_core.c",
+    "firmware/SaftyFW/src/tasks/safety_core.c",
+};
+
+static void test_pending_restore_holds_scratch(void)
+{
+    TEST_SECTION("a pending S7 restore holds flagged S7 in scratch until S7 latches");
+    char *text = read_file_any(SAFETY_CORE_CANDIDATES, 3);
+    TEST_CHECK(text != NULL, "safety_core.c readable");
+    if (!text) {
+        return;
+    }
+    char *set = estop_wiring_body(text, "void safety_core_restore_estop_latch(");
+    char *con = estop_wiring_body(text, "safety_core_restore_consume_if_latched(");
+    TEST_CHECK(set && strstr(set, "boot_reason_hold_estop(true)") != NULL,
+               "restore_estop_latch() arms the boot_reason hold");
+    TEST_CHECK(con && strstr(con, "boot_reason_hold_estop(false)") != NULL,
+               "consume releases the hold only once S7 has latched");
+    free(set);
+    free(con);
+    free(text);
+}
+
+static void test_estop_update_gates_pass_live_level(void)
+{
+    TEST_SECTION("update gates do not depend on the live E-stop level, S9 evidence, S7 persistence");
+    char *text = read_file_any(UPDATE_TASK_CANDIDATES, 3);
+    TEST_CHECK(text != NULL, "update_task.c readable");
+    if (!text) {
+        return;
+    }
+    char *pre = estop_wiring_body(text, "static void update_task_gather_preconditions(");
+    char *rb = estop_wiring_body(text, "bool update_task_request_rollback(");
+    char *ra = estop_wiring_body(text, "bool update_task_reboot_allowed(");
+    char *rn = estop_wiring_body(text, "void update_task_reboot_now(void)");
+    TEST_CHECK(pre && rb && ra && rn, "all four update_task functions extracted");
+    if (pre && rb && ra && rn) {
+        TEST_CHECK(strstr(pre, "update_task_begin_trip_gate_ok(") != NULL &&
+                       strstr(pre, "discrete_task_estop_pressed") == NULL &&
+                       strstr(pre, "thermo_task_get_snapshot") == NULL,
+                   "BEGIN gate does not consult the live E-stop level (M5) or the temperature (M4)");
+        TEST_CHECK(strstr(rb, "update_task_rollback_gate_decide(") != NULL &&
+                       strstr(rb, "discrete_task_estop_pressed") != NULL,
+                   "rollback gate passes the live E-stop level (S7 only rebooted past while pressed, MED-2)");
+        TEST_CHECK(strstr(ra, "update_task_reboot_policy_decide(") != NULL &&
+                       strstr(ra, "discrete_task_estop_pressed") != NULL,
+                   "reboot gate passes the live E-stop level (S7 only rebooted past while pressed, MED-2)");
+        TEST_CHECK(strstr(rb, "safety_core_s9_evidence_building()") != NULL,
+                   "rollback gate refuses while S9 verification is active");
+        TEST_CHECK(strstr(ra, "safety_core_s9_evidence_building()") != NULL,
+                   "reboot gate refuses while S9 verification is active");
+        const char *mark = strstr(rn, "update_task_mark_reboot_for_estop_latch()");
+        const char *reboot = strstr(rn, "hal_wdt_reboot()");
+        TEST_CHECK(mark != NULL && reboot != NULL && mark < reboot,
+                   "reboot_now persists the S7 latch before hal_wdt_reboot()");
+        const char *rmark = strstr(rb, "update_task_mark_reboot_for_estop_latch()");
+        const char *rreboot = strstr(rb, "hal_wdt_reboot()");
+        TEST_CHECK(rmark != NULL && rreboot != NULL && rmark < rreboot,
+                   "rollback persists the S7 latch before hal_wdt_reboot()");
+    }
+    char *mk = estop_wiring_body(text, "static void update_task_mark_reboot_for_estop_latch(");
+    TEST_CHECK(mk != NULL && strstr(mk, "safety_core_get_diag_status(&latched_now") != NULL &&
+                   strstr(mk, "boot_reason_mark_deliberate_reboot((uint32_t)latched_now)") != NULL &&
+                   strstr(mk, "SAFETY_TRIP_ESTOP") == NULL,
+               "mark helper passes the LATCHED reason (any trip, not only S7) read from safety_core");
+    free(mk);
+    free(pre);
+    free(rb);
+    free(ra);
+    free(rn);
+    free(text);
+
+    char *m = read_file_any(MAIN_CANDIDATES, 3);
+    TEST_CHECK(m != NULL, "main.c readable");
+    if (m) {
+        const char *chk = strstr(m, "boot_reason_estop_latched_at_reboot(");
+        const char *rest = strstr(m, "safety_core_restore_estop_latch()");
+        const char *clr = strstr(m, "boot_reason_clear_trip()");
+        TEST_CHECK(chk && rest && clr && chk < rest && rest < clr,
+                   "main.c restores the S7 latch from boot_reason BEFORE boot_reason_clear_trip()");
+        const char *els = rest ? strstr(rest, "else") : NULL;
+        TEST_CHECK(els != NULL && clr != NULL && els < clr && clr - els < 32,
+                   "main.c clears the scratch only in the NOT-restoring branch (a restored latch stays persisted)");
+        /* L5 (PO-01): both fatal hooks drive GPIO6 (K4) low before anything else. */
+        {
+            const char *hooks[2] = {"void vApplicationStackOverflowHook(", "void vApplicationMallocFailedHook("};
+            for (int h = 0; h < 2; h++) {
+                const char *hk = strstr(m, hooks[h]);
+                const char *open = hk ? strchr(hk, '{') : NULL;
+                const char *put = open ? strstr(open, "gpio_put(SAFTYFW_PIN_RELAY, 0)") : NULL;
+                const char *scr = open ? strstr(open, "watchdog_hw->scratch[5]") : NULL;
+                const char *dis = open ? strstr(open, "taskDISABLE_INTERRUPTS()") : NULL;
+                /* the first statement after the opening brace (past a `(void)xTask;` line) */
+                TEST_CHECK(put && scr && dis && put < scr && put < dis,
+                           "L5: fatal hook drives GPIO6 low before the diagnostic write and the spin");
+            }
+        }
+        const char *s9c = strstr(m, "boot_reason_s9_latched_at_watchdog(");
+        const char *s9r = s9c ? strstr(s9c, "safety_core_restore_s9_latch()") : NULL;
+        TEST_CHECK(s9c && s9r && s9r < clr, "main.c restores the S9 latch (L1) before boot_reason_clear_trip()");
+        free(m);
+    }
+}
+
 void run_test_reboot_in_place_wiring(void)
 {
+    test_pending_restore_holds_scratch();
+    test_estop_update_gates_pass_live_level();
     test_reboot_now_touches_no_configuration();
     test_reboot_allowed_is_the_armed_gate_only();
     test_link_task_replies_before_it_reboots();

@@ -24,10 +24,9 @@ if (-not (Test-Path $pyScript)) {
     throw "check_no_exec_status_stack_locals.ps1: expected $pyScript not found -- has it moved?"
 }
 
-$python = "python"
-if (Get-Command python3 -ErrorAction SilentlyContinue) {
-    $python = "python3"
-}
+. (Join-Path $PSScriptRoot "lib_pctools_python.ps1")
+$python = Resolve-RealPython
+if (-not $python) { throw "no real python 3 found (Store shim rejected); install Python or py launcher" }
 
 & $python $pyScript
 $code = $LASTEXITCODE

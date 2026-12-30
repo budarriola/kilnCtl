@@ -52,6 +52,8 @@
 #define READINESS_HTTP_H
 
 #include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -247,6 +249,54 @@ static inline readiness_status_t readiness_guard_max_temp_status(uint8_t thermo_
     return (set_count == thermo_count) ? READY_OK : READY_DELIBERATELY_OFF;
 }
 
+/* WIZ2-R2 M4: item 4 ("control_mode"). The note step 4 carries while a zone added in the wizard still awaits its On/Off choice
+ * (mirrors STEP4_REOPEN_NOTE in setup_wizard_page.html). */
+#define READINESS_STEP4_ZONE_ADDED_NOTE "zone added"
+
+/* WIZ2-R2 M4: "Zone 3 is switched off and will not heat" for the zones in `mask` (bit i = zone i + 1); returns how many zones the
+ * text names (0: out is left alone). One wording for the readiness item, the dashboard start confirmation and the LCD one. */
+static inline unsigned readiness_off_zones_text(char *out, size_t cap, uint8_t mask)
+{
+    unsigned n = 0, first = 0, mid = 0, last = 0;
+    for (unsigned i = 0; i < 8u; i++) {
+        if (mask & (1u << i)) {
+            if (n == 0) first = i + 1u;
+            else if (n == 1) mid = i + 1u;
+            else mid = last;
+            last = i + 1u;
+            n++;
+        }
+    }
+    if (n == 0) return 0;
+    if (n == 1) snprintf(out, cap, "Zone %u is switched off and will not heat", first);
+    else if (n == 2) snprintf(out, cap, "Zones %u and %u are switched off and will not heat", first, last);
+    else if (n == 3) snprintf(out, cap, "Zones %u, %u and %u are switched off and will not heat", first, mid, last);
+    else snprintf(out, cap, "%u zones are switched off and will not heat", n);
+    return n;
+}
+
+/* `heating` = heater zones whose mode is not OFF; `off_heater_mask` = bit i set for a heater zone i with a heater relay and mode
+ * OFF; `zone_added_mark` = step 4 is pending with the zone-added note. All OFF stays not_done (nothing can heat). A zone that is
+ * switched off next to heating ones is named: not_done only while the zone-added mark stands (the user has not chosen yet),
+ * otherwise ok with the same words. Pure, host-tested (test_readiness_commissioning.c). */
+static inline readiness_status_t readiness_control_mode_status(uint8_t thermo_count, uint8_t heating, uint8_t off_heater_mask,
+                                                               bool zone_added_mark, char *detail, size_t cap)
+{
+    if (thermo_count == 0) {
+        snprintf(detail, cap, "set up zones first");
+        return READY_CANNOT_YET;
+    }
+    if (heating == 0) {
+        snprintf(detail, cap, "every zone is OFF -- no firing can heat anything");
+        return READY_NOT_DONE;
+    }
+    if (readiness_off_zones_text(detail, cap, off_heater_mask) == 0) {
+        snprintf(detail, cap, "%u of %u zones can heat (OFF is a valid choice)", (unsigned)heating, (unsigned)thermo_count);
+        return READY_OK;
+    }
+    return zone_added_mark ? READY_NOT_DONE : READY_OK;
+}
+
 /* 2026-09-14 owner decision: "the Pico ceiling must ALWAYS equal the ESP's,
  * there should never be a way that the pico is not armed" and "if a config
  * doesn't land and match on both sides then alarm and dissable heaters."
@@ -305,6 +355,37 @@ static inline readiness_status_t readiness_ceiling_match_status(bool link_up, bo
 static inline readiness_status_t readiness_pico_update_status(bool blocked)
 {
     return blocked ? READY_NOT_DONE : READY_OK;
+}
+
+/* Item class (owner 2026-12-18): "setup" = something the operator configures
+ * once and the setup/commissioning pages can fix; "runtime" = a condition of
+ * the moment (an active safety trip or E-stop latch, a down link, a task not
+ * up) that no setup page can fix. Runtime items must never be listed as
+ * outstanding SETUP work nor carry a setup "Fix this" link; the setup wizard
+ * shows them as a separate runtime notice. PRESENTATION ONLY: the firing
+ * gate (readiness_gate.h) and safety_ready ignore this entirely. Unknown keys
+ * are "setup" so a new item fails closed into the setup list. */
+static inline const char *readiness_item_class(const char *key)
+{
+    static const char *const runtime_keys[] = {
+        "safety_trip", "hardware", "safety_context", "ct_leak_alarm", "startup", "startup_guard9",
+        "crash_report", "recovery_mode", "cfg_fs", "pico_update", "zone_aux_conversion", "safety_link_never_up",
+    };
+    if (key) {
+        for (unsigned i = 0; i < sizeof(runtime_keys) / sizeof(runtime_keys[0]); i++) {
+            if (strcmp(key, runtime_keys[i]) == 0) {
+                return "runtime";
+            }
+        }
+    }
+    return "setup";
+}
+
+/* JSON fragment for append_item: runtime items only; setup items omit "class"
+ * (consumers treat a missing class as setup, fail-closed; saves JSON headroom). */
+static inline const char *readiness_item_class_json(const char *key)
+{
+    return strcmp(readiness_item_class(key), "runtime") == 0 ? ",\"class\":\"runtime\"" : "";
 }
 
 /* Pure decision for the "Safety processor trip status" item (2026-09-08 live
@@ -451,6 +532,13 @@ static inline readiness_status_t readiness_cfg_fs_status(bool mounted)
     return mounted ? READY_OK : READY_NOT_DONE;
 }
 
+/* H1: status of the "storage" item. A loaded zone-zone relay overlap blocks a firing start, so it must read NOT_DONE
+ * even though the config is valid and every section is mounted. Header-inline so a host test can pin it. */
+static inline readiness_status_t readiness_zones_storage_status(bool zones_valid, bool all_mounted, bool has_conflict)
+{
+    return (zones_valid && all_mounted && !has_conflict) ? READY_OK : READY_NOT_DONE;
+}
+
 /* FS-04: detail for the "storage" item when the zone config is not valid. A load fault names itself; no fault
  * means the config was never found (fresh, reset or erased storage), which is a commissioning step, not a fault.
  * Header-inline so a host test can pin the wording. */
@@ -542,6 +630,22 @@ static inline readiness_status_t readiness_safety_context_status(bool link_up, b
         return READY_CANNOT_YET;
     }
     return (diag_context_age_100ms >= READINESS_CONTEXT_STALE_100MS) ? READY_NOT_DONE : READY_OK;
+}
+
+/* Pure decision for the "safety_link_never_up" item (OTA review L7, 2026-12-18): the safety processor has not
+ * been heard from AT ALL since this boot, past a startup grace. `link_up` is the live link, `ever_heard` is
+ * "any status ever arrived since boot" (safety_link_status_t::age_ms != SAFETY_LINK_AGE_NEVER). A link that was up
+ * and later dropped is NOT this item (safety_trip/safety_context already read it as cannot-yet); this one names the
+ * stuck-at-boot case an operator would otherwise read as a plain "link down". WARNING only: the firing gate
+ * already refuses through safety_trip (link down is not a clean read) and safety_ceiling_match, and this item is
+ * not in readiness_gate.h's blocking set. */
+#define READINESS_LINK_NEVER_UP_GRACE_S 30u
+static inline readiness_status_t readiness_safety_link_never_up_status(bool link_up, bool ever_heard, uint32_t uptime_s)
+{
+    if (link_up || ever_heard) {
+        return READY_OK;
+    }
+    return uptime_s < READINESS_LINK_NEVER_UP_GRACE_S ? READY_CANNOT_YET : READY_NOT_DONE;
 }
 
 /* Pure decision for the "startup" item (ROADMAP.md M13 sweep, 2026-10-03):

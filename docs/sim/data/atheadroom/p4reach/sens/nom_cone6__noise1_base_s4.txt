@@ -1,0 +1,3 @@
+  T_test 1222.2 (T* 947.7, true hold max 0.000) dwell 0 s K_i err nan w_i err nan k' nan nan nan
+  owner: ticks=50090 (13.9 h) state=5 flags=0x08C cp_tick=29121 peak=1228 tau_climb=42454 s est_cp=26608 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25709/29122/46258/0/0/50090 reason="zone 3: element weak or dead, or at it
+autotune: state 5 (DONE) flags 0x0008C, ended at 50090 s (13.91 h), T_test 1222 C, dwell 0 s, peak 1228 C, reason "zone 3: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell"

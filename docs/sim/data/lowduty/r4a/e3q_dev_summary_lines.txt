@@ -1,0 +1,885 @@
+  E3Q canary: dead element: bring-up guard trips 1 (first reason g1 at 20570 s), engine ended at tick 20680 (died 19960)
+  E3Q set S4 presets (26 presets), 5 seeds, supply walk 0.02, sensor noise 0.3 C, closed-loop firings on
+  E3Q preset big_uncoupled          5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  big_uncoupled          K_i worst 0.038 (gate 0.050), w_i worst 0.003 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_uncoupled          overshoot M1 2.49 / ORACLE 2.12 C (allow +0.50), undershoot M1 0.04 / ORACLE 0.03 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_uncoupled          M1 | ORACLE (means; worst seed excess): over 2.49|2.12 worst-seed excess 0.71 (worst M1 2.65); raw entry 3.51|3.16 (excess 0.86, worst abs 3.76); under 0.04|0.03 (excess 0.05); settle 3504|2916 s (excess 1667); signed mean hi +0.08|+0.12 lo +0.05|+0.10; RMS 0.76|0.75; p2p 2.37|2.04; cone hi +0.57|+0.49 (excess +0.20) lo +0.55|+0.48 (shortfall +0.01) over 5 cone fir
+  E3Q KNOWN FAIL big_uncoupled e3y_over_worst: 0.7119 beyond its limit 0.5000 (bound 0.8543; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_uncoupled e3y_settle_excess: 1667.0000 beyond its limit 1200.0000 (bound 2000.4000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run big_uneven_power70 seed 1: state 5 flags 0x80508 ticks 57600 (16.0 h) T_test 1105.0 (T* 1105.0) dwell 5400 s K_i 0.017 w_i 0.001 kinds 3/3/3 reason "whole-run limit of 16 h reached in the relay: Quick result"
+  E3Q preset big_uneven_power70     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 1 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 4 fired
+  E3Q preset big_uneven_power70     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_uneven_power70     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 0.73 under 0.08 | ORACLE over 1.08 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  big_uneven_power70     K_i worst 0.040 (gate 0.060), w_i worst 0.004 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q SHIFT big_uneven_power70 cap_runs: 1.0000 beyond its limit 0.0000 (known shift, bound 1.0000)
+  E3Q closed loop big_uneven_power70     overshoot M1 1.62 / ORACLE 1.66 C (allow +0.50), undershoot M1 0.03 / ORACLE 0.01 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+  E3Q E3y big_uneven_power70     M1 | ORACLE (means; worst seed excess): over 1.62|1.66 worst-seed excess 0.19 (worst M1 1.75); raw entry 2.78|2.98 (excess 0.18, worst abs 3.10); under 0.03|0.01 (excess 0.05); settle 2161|2147 s (excess 82); signed mean hi +0.16|+0.17 lo -0.00|+0.02; RMS 0.72|0.72; p2p 1.54|1.17; cone hi +1.45|+1.38 (excess +0.12) lo +0.71|+0.60 (shortfall +0.00) over 4 cone firin
+  E3Q preset big_top_loss_x1p5      5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 4 fired
+  E3Q preset big_top_loss_x1p5      report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_top_loss_x1p5      E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 1.43 under 0.00 | ORACLE over 2.10 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_top_loss_x1p5      E3s: 0 unsoaked dwells refused (no gains), 1 relays skipped for time
+  E3Q gates  big_top_loss_x1p5      K_i worst 0.026 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_top_loss_x1p5      overshoot M1 1.90 / ORACLE 2.05 C (allow +0.50), undershoot M1 0.02 / ORACLE 0.01 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+  E3Q E3y big_top_loss_x1p5      M1 | ORACLE (means; worst seed excess): over 1.90|2.05 worst-seed excess 0.18 (worst M1 2.33); raw entry 3.14|3.24 (excess 0.30, worst abs 3.65); under 0.02|0.01 (excess 0.05); settle 2174|2410 s (excess 83); signed mean hi +0.15|+0.15 lo +0.05|+0.07; RMS 0.68|0.69; p2p 1.17|1.21; cone hi +1.15|+1.14 (excess +0.03) lo +0.71|+0.69 (shortfall +0.00) over 4 cone firin
+  E3Q run big_dead_time_x2 seed 4: state 5 flags 0x10708 ticks 57602 (16.0 h) T_test 1105.0 (T* 1105.0) dwell 14380 s K_i 0.222 w_i 0.054 kinds 4/4/4 reason "whole-run limit of 16 h reached in the dwell: flagged dwell result"
+  E3Q preset big_dead_time_x2       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 1 at the 16 h cap, 1 flagged not soaked, 0 without sim truth, 3 fired
+  E3Q preset big_dead_time_x2       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_dead_time_x2       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 1.27 under 0.00 | ORACLE over 2.25 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_dead_time_x2       E3s: 1 unsoaked dwells refused (no gains), 0 relays skipped for time
+  E3Q gates  big_dead_time_x2       K_i worst 0.037 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q SHIFT big_dead_time_x2 unsoaked_runs: 1.0000 beyond its limit 0.0000 (known shift, bound 1.0000)
+  E3Q SHIFT big_dead_time_x2 cap_runs: 1.0000 beyond its limit 0.0000 (known shift, bound 1.0000)
+  E3Q closed loop big_dead_time_x2       overshoot M1 2.85 / ORACLE 2.37 C (allow +0.50), undershoot M1 0.10 / ORACLE 0.06 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 3
+  E3Q E3y big_dead_time_x2       M1 | ORACLE (means; worst seed excess): over 2.85|2.37 worst-seed excess 0.54 (worst M1 3.19); raw entry 3.93|3.99 (excess 0.21, worst abs 4.37); under 0.10|0.06 (excess 0.07); settle 3645|3251 s (excess 434); signed mean hi +0.10|+0.14 lo +0.01|+0.07; RMS 0.83|0.76; p2p 2.69|1.97; cone hi +0.54|+0.40 (excess +0.19) lo +0.51|+0.37 (shortfall -0.05) over 3 cone firi
+  E3Q KNOWN FAIL big_dead_time_x2 e3y_over_worst: 0.5385 beyond its limit 0.5000 (bound 0.6463; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset big_underpowered_top   5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  big_underpowered_top   K_i worst 0.041 (gate 0.062), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_underpowered_top   overshoot M1 1.91 / ORACLE 2.03 C (allow +0.50), undershoot M1 0.04 / ORACLE 0.02 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_underpowered_top   M1 | ORACLE (means; worst seed excess): over 1.91|2.03 worst-seed excess 0.17 (worst M1 2.46); raw entry 3.22|3.35 (excess 0.26, worst abs 3.88); under 0.04|0.02 (excess 0.04); settle 2365|2354 s (excess 137); signed mean hi +0.16|+0.15 lo -0.03|-0.01; RMS 0.72|0.71; p2p 1.47|1.10; cone hi +1.48|+1.46 (excess +0.09) lo +0.85|+0.81 (shortfall +0.03) over 5 cone firi
+  E3Q preset big_coupling_strong    5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  big_coupling_strong    K_i worst 0.039 (gate 0.050), w_i worst 0.004 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_coupling_strong    overshoot M1 2.33 / ORACLE 2.14 C (allow +0.50), undershoot M1 0.04 / ORACLE 0.03 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_coupling_strong    M1 | ORACLE (means; worst seed excess): over 2.33|2.14 worst-seed excess 0.56 (worst M1 2.62); raw entry 3.43|3.19 (excess 0.70, worst abs 3.92); under 0.04|0.03 (excess 0.06); settle 3169|3004 s (excess 301); signed mean hi +0.09|+0.13 lo +0.06|+0.10; RMS 0.77|0.75; p2p 2.29|1.99; cone hi +0.55|+0.45 (excess +0.22) lo +0.55|+0.44 (shortfall -0.00) over 5 cone firi
+  E3Q KNOWN FAIL big_coupling_strong e3y_over_worst: 0.5608 beyond its limit 0.5000 (bound 0.6730; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset big_coupling_vstrong   5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  big_coupling_vstrong   K_i worst 0.040 (gate 0.050), w_i worst 0.010 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_coupling_vstrong   overshoot M1 2.52 / ORACLE 2.12 C (allow +0.50), undershoot M1 0.04 / ORACLE 0.03 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_coupling_vstrong   M1 | ORACLE (means; worst seed excess): over 2.52|2.12 worst-seed excess 0.72 (worst M1 2.64); raw entry 3.54|3.15 (excess 0.79, worst abs 3.77); under 0.04|0.03 (excess 0.04); settle 3497|3014 s (excess 1692); signed mean hi +0.08|+0.13 lo +0.06|+0.10; RMS 0.77|0.75; p2p 2.38|2.00; cone hi +0.53|+0.46 (excess +0.14) lo +0.53|+0.45 (shortfall +0.03) over 5 cone fir
+  E3Q KNOWN FAIL big_coupling_vstrong e3y_over_worst: 0.7240 beyond its limit 0.5000 (bound 0.8689; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_coupling_vstrong e3y_settle_excess: 1692.0000 beyond its limit 1200.0000 (bound 2030.4000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run asym_unc_power70 seed 5: state 5 flags 0x80108 ticks 57600 (16.0 h) T_test 1105.0 (T* 1105.0) dwell 6000 s K_i 0.034 w_i 0.000 kinds 3/3/3 reason "whole-run limit of 16 h reached in the relay: Quick result"
+  E3Q preset asym_unc_power70       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 1 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 3 fired
+  E3Q preset asym_unc_power70       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 2 unacceptable fired
+  E3Q preset asym_unc_power70       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 2 fired, M1 over 0.82 under 0.00 | ORACLE over 0.92 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset asym_unc_power70       E3s: 0 unsoaked dwells refused (no gains), 1 relays skipped for time
+  E3Q gates  asym_unc_power70       K_i worst 0.034 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q SHIFT asym_unc_power70 cap_runs: 1.0000 beyond its limit 0.0000 (known shift, bound 1.0000)
+  E3Q closed loop asym_unc_power70       overshoot M1 1.42 / ORACLE 1.57 C (allow +0.50), undershoot M1 0.08 / ORACLE 0.08 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 3
+  E3Q E3y asym_unc_power70       M1 | ORACLE (means; worst seed excess): over 1.42|1.57 worst-seed excess -0.04 (worst M1 1.63); raw entry 2.92|3.07 (excess -0.05, worst abs 3.09); under 0.08|0.08 (excess 0.04); settle 2003|2011 s (excess 76); signed mean hi -0.01|+0.02 lo -0.08|-0.08; RMS 0.83|0.83; p2p 1.30|0.97; cone hi +1.35|+1.32 (excess +0.06) lo +0.62|+0.56 (shortfall -0.04) over 3 cone fir
+  E3Q preset asym_unc_toploss       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 3 fired
+  E3Q preset asym_unc_toploss       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 2 unacceptable fired
+  E3Q preset asym_unc_toploss       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 2 fired, M1 over 1.26 under 0.00 | ORACLE over 2.09 under 0.01 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset asym_unc_toploss       E3s: 0 unsoaked dwells refused (no gains), 2 relays skipped for time
+  E3Q gates  asym_unc_toploss       K_i worst 0.052 (gate 0.050), w_i worst 0.006 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q SHIFT asym_unc_toploss K_i: 0.0520 beyond its limit 0.0500 (known shift, bound 0.0625)
+  E3Q closed loop asym_unc_toploss       overshoot M1 1.49 / ORACLE 1.76 C (allow +0.54), undershoot M1 0.01 / ORACLE 0.01 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 3
+  E3Q E3y asym_unc_toploss       M1 | ORACLE (means; worst seed excess): over 1.49|1.76 worst-seed excess -0.24 (worst M1 1.85); raw entry 2.63|2.92 (excess -0.23, worst abs 3.00); under 0.01|0.01 (excess 0.00); settle 2141|2281 s (excess -88); signed mean hi +0.17|+0.16 lo +0.09|+0.11; RMS 0.69|0.71; p2p 1.36|1.19; cone hi +1.03|+1.03 (excess +0.00) lo +0.68|+0.67 (shortfall +0.00) over 3 cone fi
+  E3Q preset size_20min_1z          5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  size_20min_1z          K_i worst 0.041 (gate 0.050), w_i worst 0.000 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0; relay Ku/Tu/L worst printed below
+  E3Q relay size_20min_1z: Ku err worst 0.081, Tu 0.024, L 0.14 of max(30 s, 25 %)
+  E3Q closed loop size_20min_1z          overshoot M1 2.58 / ORACLE 1.99 C (allow +0.61), undershoot M1 0.46 / ORACLE 0.30 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y size_20min_1z          M1 | ORACLE (means; worst seed excess): over 2.58|1.99 worst-seed excess 2.61 (worst M1 4.94); raw entry 9.59|11.28 (excess 0.46, worst abs 12.84); under 0.46|0.30 (excess 0.40); settle 3643|2277 s (excess 3231); signed mean hi -0.44|-0.30 lo -0.44|-0.30; RMS 2.97|2.84; p2p 3.56|2.56; cone hi +0.28|+0.22 (excess +0.12) lo +0.28|+0.22 (shortfall +0.02) over 5 cone f
+  E3Q KNOWN FAIL size_20min_1z e3y_over_worst: 2.6080 beyond its limit 0.6086 (bound 3.1297; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_20min_1z e3y_over_raw_abs: 12.8438 beyond its limit 5.0000 (bound 15.4125; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_20min_1z e3y_settle_excess: 3231.0000 beyond its limit 1200.0000 (bound 3877.2000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_20min_1z e3y_mean_lo_abs: 1.1734 beyond its limit 1.0000 (bound 1.4081; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run small_tau15 seed 1: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.0C -- possible welded relay"
+  E3Q run small_tau15 seed 1: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.0C -- possible ")
+  E3Q run small_tau15 seed 2: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 47.9C -- possible welded relay"
+  E3Q run small_tau15 seed 2: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 47.9C -- possible ")
+  E3Q run small_tau15 seed 3: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15 seed 3: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15 seed 4: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15 seed 4: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15 seed 5: state 6 flags 0x00000 ticks 690 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible welded relay"
+  E3Q run small_tau15 seed 5: ABORTED by the bring-up mirror guard g3 at 690 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible ")
+  E3Q preset small_tau15            5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q KNOWN FAIL small_tau15 bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run small_tau15_b20 seed 1: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15_b20 seed 1: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15_b20 seed 2: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15_b20 seed 2: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15_b20 seed 3: state 6 flags 0x00000 ticks 703 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.3C -- possible welded relay"
+  E3Q run small_tau15_b20 seed 3: ABORTED by the bring-up mirror guard g3 at 703 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.3C -- possible ")
+  E3Q run small_tau15_b20 seed 4: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.5C -- possible welded relay"
+  E3Q run small_tau15_b20 seed 4: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.5C -- possible ")
+  E3Q run small_tau15_b20 seed 5: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible welded relay"
+  E3Q run small_tau15_b20 seed 5: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible ")
+  E3Q preset small_tau15_b20        5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q KNOWN FAIL small_tau15_b20 bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run small_tau30_b50 seed 1: state 6 flags 0x00000 ticks 732 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 23.3C -- possible welded relay"
+  E3Q run small_tau30_b50 seed 1: ABORTED by the bring-up mirror guard g3 at 732 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 23.3C -- possible ")
+  E3Q run small_tau30_b50 seed 2: state 6 flags 0x00000 ticks 732 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible welded relay"
+  E3Q run small_tau30_b50 seed 2: ABORTED by the bring-up mirror guard g3 at 732 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible ")
+  E3Q run small_tau30_b50 seed 3: state 6 flags 0x00000 ticks 731 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible welded relay"
+  E3Q run small_tau30_b50 seed 3: ABORTED by the bring-up mirror guard g3 at 731 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible ")
+  E3Q run small_tau30_b50 seed 4: state 6 flags 0x00000 ticks 731 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible welded relay"
+  E3Q run small_tau30_b50 seed 4: ABORTED by the bring-up mirror guard g3 at 731 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible ")
+  E3Q run small_tau30_b50 seed 5: state 6 flags 0x00000 ticks 732 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible welded relay"
+  E3Q run small_tau30_b50 seed 5: ABORTED by the bring-up mirror guard g3 at 732 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible ")
+  E3Q preset small_tau30_b50        5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q KNOWN FAIL small_tau30_b50 bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset small_tau30_pwr0p7     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  small_tau30_pwr0p7     K_i worst 0.053 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q KNOWN FAIL small_tau30_pwr0p7 K_i: 0.0534 beyond its limit 0.0500 (bound 0.0641; KNOWN_FAIL G12 2026-12-20: measured 0.0534; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q closed loop small_tau30_pwr0p7     overshoot M1 4.01 / ORACLE 2.67 C (allow +0.97), undershoot M1 0.65 / ORACLE 0.42 C (allow +0.55), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q SHIFT small_tau30_pwr0p7 over_excess: 1.3307 beyond its limit 0.9702 (known shift, bound 1.5969)
+  E3Q E3y small_tau30_pwr0p7     M1 | ORACLE (means; worst seed excess): over 4.01|2.67 worst-seed excess 4.59 (worst M1 6.99); raw entry 9.65|10.61 (excess 4.15, worst abs 14.52); under 0.65|0.42 (excess 0.56); settle 5227|3009 s (excess 6108); signed mean hi -0.53|-0.34 lo -0.65|-0.42; RMS 2.11|1.77; p2p 4.23|3.17; cone hi +0.30|+0.22 (excess +0.30) lo +0.20|+0.21 (shortfall +0.08) over 5 cone f
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_over_worst: 4.5940 beyond its limit 0.9702 (bound 5.5129; KNOWN_FAIL G12 2026-12-20: measured 4.5940; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_under_worst: 0.5585 beyond its limit 0.5481 (bound 0.6702; KNOWN_FAIL G12 2026-12-20: measured 0.5585; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_over_raw_abs: 14.5156 beyond its limit 5.0000 (bound 17.4188; KNOWN_FAIL G12 2026-12-20: measured 14.5156; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_over_raw_excess: 4.1484 beyond its limit 1.5000 (bound 4.9781; KNOWN_FAIL G12 2026-12-20: measured 4.1484; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_settle_excess: 6108.0000 beyond its limit 1200.0000 (bound 7329.6000; KNOWN_FAIL G12 2026-12-20: measured 6108.0000; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_mean_lo: 0.5585 beyond its limit 0.5000 (bound 0.6702; KNOWN_FAIL G12 2026-12-20: measured 0.5585; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_mean_lo_abs: 1.9065 beyond its limit 1.0000 (bound 2.2878; KNOWN_FAIL G12 2026-12-20: measured 1.9065; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_rms_excess: 0.7503 beyond its limit 0.7500 (bound 0.9004; KNOWN_FAIL G12 2026-12-20: measured 0.7503; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7 e3y_p2p_excess: 1.8319 beyond its limit 1.5000 (bound 2.1983; KNOWN_FAIL G12 2026-12-20: measured 1.8319; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q run small_tau30_pwr1p5 seed 1: state 6 flags 0x00000 ticks 680 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.8C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5 seed 1: ABORTED by the bring-up mirror guard g3 at 680 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.8C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 2: state 6 flags 0x00000 ticks 680 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5 seed 2: ABORTED by the bring-up mirror guard g3 at 680 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 3: state 6 flags 0x00000 ticks 679 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5 seed 3: ABORTED by the bring-up mirror guard g3 at 679 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 4: state 6 flags 0x00000 ticks 679 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5 seed 4: ABORTED by the bring-up mirror guard g3 at 679 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 5: state 6 flags 0x00000 ticks 680 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5 seed 5: ABORTED by the bring-up mirror guard g3 at 680 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible ")
+  E3Q preset small_tau30_pwr1p5     5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q KNOWN FAIL small_tau30_pwr1p5 bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset small_tau60_pwr0p7     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  small_tau60_pwr0p7     K_i worst 0.044 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop small_tau60_pwr0p7     overshoot M1 1.42 / ORACLE 1.44 C (allow +0.50), undershoot M1 0.36 / ORACLE 0.23 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y small_tau60_pwr0p7     M1 | ORACLE (means; worst seed excess): over 1.42|1.44 worst-seed excess 0.33 (worst M1 1.90); raw entry 4.58|8.52 (excess -2.73, worst abs 5.81); under 0.36|0.23 (excess 0.29); settle 2551|660 s (excess 5518); signed mean hi -0.31|-0.19 lo -0.36|-0.23; RMS 1.36|1.22; p2p 2.30|1.81; cone hi +0.13|+0.21 (excess -0.05) lo +0.10|+0.20 (shortfall +0.14) over 5 cone fir
+  E3Q KNOWN FAIL small_tau60_pwr0p7 e3y_over_raw_abs: 5.8125 beyond its limit 5.0000 (bound 6.9750; KNOWN_FAIL G12 2026-12-20: measured 5.8125; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau60_pwr0p7 e3y_settle_excess: 5518.0000 beyond its limit 1200.0000 (bound 6621.6000; KNOWN_FAIL G12 2026-12-20: measured 5518.0000; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau60_pwr0p7 e3y_mean_lo_abs: 1.0335 beyond its limit 1.0000 (bound 1.2402; KNOWN_FAIL G12 2026-12-20: measured 1.0335; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q preset small_tau60_pwr1p5     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 1 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  small_tau60_pwr1p5     K_i worst 0.039 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q SHIFT small_tau60_pwr1p5 unsoaked_runs: 1.0000 beyond its limit 0.0000 (known shift, bound 1.0000)
+  E3Q closed loop small_tau60_pwr1p5     overshoot M1 1.85 / ORACLE 1.93 C (allow +0.50), undershoot M1 0.18 / ORACLE 0.15 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y small_tau60_pwr1p5     M1 | ORACLE (means; worst seed excess): over 1.85|1.93 worst-seed excess 0.74 (worst M1 2.53); raw entry 8.56|11.46 (excess -1.27, worst abs 9.48); under 0.18|0.15 (excess 0.14); settle 3724|1978 s (excess 9359); signed mean hi +0.02|-0.07 lo -0.08|-0.12; RMS 3.57|3.56; p2p 2.78|2.44; cone hi +0.36|+0.25 (excess +0.18) lo +0.30|+0.24 (shortfall +0.02) over 5 cone f
+  E3Q KNOWN FAIL small_tau60_pwr1p5 e3y_over_worst: 0.7395 beyond its limit 0.5000 (bound 0.8874; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau60_pwr1p5 e3y_over_raw_abs: 9.4844 beyond its limit 5.0000 (bound 11.3813; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau60_pwr1p5 e3y_settle_excess: 9359.0000 beyond its limit 1200.0000 (bound 11230.8000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset size_90min_3z          5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  size_90min_3z          K_i worst 0.028 (gate 0.050), w_i worst 0.000 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop size_90min_3z          overshoot M1 2.23 / ORACLE 2.15 C (allow +0.50), undershoot M1 0.20 / ORACLE 0.15 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y size_90min_3z          M1 | ORACLE (means; worst seed excess): over 2.23|2.15 worst-seed excess 0.67 (worst M1 2.64); raw entry 4.69|4.77 (excess 0.60, worst abs 5.14); under 0.20|0.15 (excess 0.10); settle 1602|1471 s (excess 1064); signed mean hi -0.14|-0.11 lo -0.20|-0.15; RMS 1.21|1.19; p2p 1.18|1.04; cone hi +0.25|+0.23 (excess +0.07) lo +0.25|+0.22 (shortfall +0.04) over 5 cone fir
+  E3Q KNOWN FAIL size_90min_3z e3y_over_worst: 0.6741 beyond its limit 0.5000 (bound 0.8090; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_90min_3z e3y_over_raw_abs: 5.1406 beyond its limit 5.0000 (bound 6.1688; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset size_3h_3z             5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  size_3h_3z             K_i worst 0.036 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop size_3h_3z             overshoot M1 2.30 / ORACLE 2.08 C (allow +0.50), undershoot M1 0.04 / ORACLE 0.04 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y size_3h_3z             M1 | ORACLE (means; worst seed excess): over 2.30|2.08 worst-seed excess 0.39 (worst M1 2.58); raw entry 3.39|3.13 (excess 0.51, worst abs 3.73); under 0.04|0.04 (excess 0.03); settle 3161|2600 s (excess 2074); signed mean hi +0.09|+0.12 lo +0.06|+0.10; RMS 0.77|0.74; p2p 2.28|1.97; cone hi +0.55|+0.50 (excess +0.13) lo +0.54|+0.50 (shortfall +0.02) over 5 cone fir
+  E3Q KNOWN FAIL size_3h_3z e3y_settle_excess: 2074.0000 beyond its limit 1200.0000 (bound 2488.8000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run size_3h_3z_b20 seed 5: state 5 flags 0x80108 ticks 57600 (16.0 h) T_test 1105.0 (T* 1105.0) dwell 13800 s K_i 0.034 w_i 0.000 kinds 3/3/3 reason "whole-run limit of 16 h reached in the relay: Quick result"
+  E3Q preset size_3h_3z_b20         5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 1 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 4 fired
+  E3Q preset size_3h_3z_b20         report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset size_3h_3z_b20         E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 0.72 under 0.00 | ORACLE over 0.18 under 0.01 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  size_3h_3z_b20         K_i worst 0.043 (gate 0.050), w_i worst 0.003 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q SHIFT size_3h_3z_b20 cap_runs: 1.0000 beyond its limit 0.0000 (known shift, bound 1.0000)
+  E3Q closed loop size_3h_3z_b20         overshoot M1 0.22 / ORACLE 0.16 C (allow +0.50), undershoot M1 0.07 / ORACLE 0.06 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+  E3Q E3y size_3h_3z_b20         M1 | ORACLE (means; worst seed excess): over 0.22|0.16 worst-seed excess 0.13 (worst M1 0.34); raw entry 3.17|4.39 (excess -0.77, worst abs 3.68); under 0.07|0.06 (excess 0.05); settle 1015|981 s (excess 72); signed mean hi -0.04|-0.04 lo -0.05|-0.06; RMS 0.27|0.24; p2p 0.53|0.42; cone hi +0.19|+0.18 (excess +0.03) lo +0.19|+0.17 (shortfall +0.01) over 4 cone firin
+  E3Q preset size_3h_3z_pwr0p7      5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q preset size_3h_3z_pwr0p7      report-only closed loop (budget dwells or results Accept would refuse): 3 budget, 2 unacceptable fired
+  E3Q preset size_3h_3z_pwr0p7      E3v: 3 flagged budget dwells (lowered T_test), report only: closed loop 5 fired, M1 over 1.75 under 0.22 | ORACLE over 1.19 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_3h_3z_pwr0p7      E3s: 0 unsoaked dwells refused (no gains), 5 relays skipped for time
+  E3Q gates  size_3h_3z_pwr0p7      K_i worst 0.041 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q preset size_6h_3z             5 runs: 5 done (3 dwell, 0 checkpoint stop, 2 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 2 fired
+  E3Q preset size_6h_3z             report-only closed loop (budget dwells or results Accept would refuse): 1 budget, 0 unacceptable fired
+  E3Q preset size_6h_3z             E3v: 1 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 2.29 under 0.00 | ORACLE over 2.98 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_6h_3z             E3s: 0 unsoaked dwells refused (no gains), 1 relays skipped for time
+  E3Q gates  size_6h_3z             K_i worst 0.082 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q SHIFT size_6h_3z K_i: 0.0822 beyond its limit 0.0500 (known shift, bound 0.0987)
+  E3Q closed loop size_6h_3z             overshoot M1 3.51 / ORACLE 2.91 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.00 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 2
+  E3Q SHIFT size_6h_3z over_excess: 0.5999 beyond its limit 0.5000 (known shift, bound 0.7343)
+  E3Q E3y size_6h_3z             M1 | ORACLE (means; worst seed excess): over 3.51|2.91 worst-seed excess 0.61 (worst M1 3.75); raw entry 3.43|2.82 (excess 0.68, worst abs 3.70); under 0.00|0.00 (excess 0.00); settle 5494|5265 s (excess 255); signed mean hi +1.12|+1.06 lo +1.10|+1.04; RMS 1.80|1.53; p2p 3.94|3.17; cone hi +0.63|+0.60 (excess +0.08) lo +0.62|+0.59 (shortfall +0.02) over 2 cone firi
+  E3Q KNOWN FAIL size_6h_3z e3y_over_worst: 0.6119 beyond its limit 0.5000 (bound 0.7343; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q preset hold_0p86              5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 1 fired
+  E3Q preset hold_0p86              report-only closed loop (budget dwells or results Accept would refuse): 4 budget, 0 unacceptable fired
+  E3Q preset hold_0p86              E3v: 4 flagged budget dwells (lowered T_test), report only: closed loop 4 fired, M1 over 1.69 under 0.00 | ORACLE over 1.13 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset hold_0p86              E3s: 0 unsoaked dwells refused (no gains), 4 relays skipped for time
+  E3Q gates  hold_0p86              K_i worst 0.040 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop hold_0p86              overshoot M1 1.39 / ORACLE 0.98 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.00 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 1
+  E3Q E3y hold_0p86              M1 | ORACLE (means; worst seed excess): over 1.39|0.98 worst-seed excess 0.41 (worst M1 1.39); raw entry 1.89|1.45 (excess 0.44, worst abs 1.89); under 0.00|0.00 (excess 0.00); settle 2251|2284 s (excess -33); signed mean hi +0.25|+0.28 lo +0.25|+0.27; RMS 0.57|0.52; p2p 1.52|1.07; cone hi +0.73|+0.72 (excess +0.01) lo +0.73|+0.72 (shortfall -0.01) over 1 cone firi
+  E3Q preset hold_1p10              5 runs: 5 done (0 dwell, 5 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q preset hold_1p20              5 runs: 5 done (0 dwell, 5 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q preset hold_1p10_6h           5 runs: 5 done (0 dwell, 0 checkpoint stop, 5 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q ungated presets (no gated closed-loop firing, NOT counted as acceptance coverage): small_tau15 small_tau15_b20 small_tau30_b50 small_tau30_pwr1p5 size_3h_3z_pwr0p7 hold_1p10 hold_1p20 hold_1p10_6h 
+  E3Q acceptance coverage: 18 of 26 presets have gated firings
+  E3Q loss model carried into 74 of the gated M1 firings (the TWO_POINT dwell refit Accept stores)
+  E3Q pooled mean M1 - ORACLE smoothed overshoot: +0.149 C over 64 firings (limit 0.30)
+  E3Q pooled mean M1 - ORACLE undershoot: +0.026 C over 64 firings (limit 0.30)
+  E3Q loss feed-forward finding: pooled over-excess M1 with the stored loss model +0.149 C, without -0.014 C (64 firings carried a model; ORACLE carries the true curve in both)
+  E3Q relay-off preset big_uncoupled          5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset big_uncoupled          5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset big_uncoupled          report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_uncoupled          E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  big_uncoupled          K_i worst 0.038 (gate 0.050), w_i worst 0.003 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_uncoupled          overshoot M1 1.80 / ORACLE 2.12 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.03 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_uncoupled         @norelay M1 | ORACLE (means; worst seed excess): over 1.80|2.12 worst-seed excess 0.56 (worst M1 2.30); raw entry 1.93|3.16 (excess -0.45, worst abs 2.62); under 0.00|0.03 (excess 0.00); settle 3956|2916 s (excess 6406); signed mean hi +1.16|+0.12 lo +1.08|+0.10; RMS 1.38|0.75; p2p 1.12|2.04; cone hi +0.68|+0.49 (excess +0.31) lo +0.67|+0.48 (shortfall -0.06) over 5
+  E3Q STRESS REPORT big_uncoupled@norelay e3y_over_worst: 0.5556 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_uncoupled@norelay e3y_settle_excess: 6406.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_uncoupled@norelay e3y_mean_hi: 1.5186 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_uncoupled@norelay e3y_rms_excess: 1.1912 beyond 0.7500 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset big_uncoupled          5 runs: excess hold overshoot M1 - ORACLE mean -0.32 C, worst +0.56 C, undershoot excess mean -0.03 C (report only)
+  E3Q relay-off preset big_uneven_power70     5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset big_uneven_power70     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset big_uneven_power70     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_uneven_power70     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  big_uneven_power70     K_i worst 0.040 (gate 0.060), w_i worst 0.004 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_uneven_power70     overshoot M1 1.14 / ORACLE 1.55 C (allow +0.50), undershoot M1 0.02 / ORACLE 0.01 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_uneven_power70    @norelay M1 | ORACLE (means; worst seed excess): over 1.14|1.55 worst-seed excess -0.28 (worst M1 1.60); raw entry 1.96|2.84 (excess -0.50, worst abs 2.73); under 0.02|0.01 (excess 0.08); settle 2484|2227 s (excess 539); signed mean hi +0.64|+0.17 lo +0.27|+0.03; RMS 0.95|0.72; p2p 1.04|1.14; cone hi +1.49|+1.43 (excess +0.15) lo +0.78|+0.65 (shortfall -0.03) over 5
+  E3Q STRESS REPORT big_uneven_power70@norelay e3y_mean_hi: 0.7782 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset big_uneven_power70     5 runs: excess hold overshoot M1 - ORACLE mean -0.41 C, worst -0.28 C, undershoot excess mean +0.01 C (report only)
+  E3Q relay-off preset big_top_loss_x1p5      5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset big_top_loss_x1p5      5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset big_top_loss_x1p5      report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_top_loss_x1p5      E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  big_top_loss_x1p5      K_i worst 0.026 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_top_loss_x1p5      overshoot M1 1.68 / ORACLE 2.06 C (allow +0.50), undershoot M1 0.03 / ORACLE 0.01 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_top_loss_x1p5     @norelay M1 | ORACLE (means; worst seed excess): over 1.68|2.06 worst-seed excess 0.09 (worst M1 2.24); raw entry 1.99|3.25 (excess -0.50, worst abs 2.84); under 0.03|0.01 (excess 0.15); settle 3093|2400 s (excess 1753); signed mean hi +1.07|+0.17 lo +0.43|+0.08; RMS 1.28|0.69; p2p 1.27|1.17; cone hi +1.15|+1.17 (excess +0.02) lo +0.69|+0.66 (shortfall +0.02) over 5
+  E3Q STRESS REPORT big_top_loss_x1p5@norelay e3y_settle_excess: 1753.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_top_loss_x1p5@norelay e3y_mean_hi: 1.2722 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_top_loss_x1p5@norelay e3y_rms_excess: 0.9536 beyond 0.7500 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset big_top_loss_x1p5      5 runs: excess hold overshoot M1 - ORACLE mean -0.38 C, worst +0.09 C, undershoot excess mean +0.02 C (report only)
+  E3Q run big_dead_time_x2 seed 4: state 5 flags 0x00708 ticks 57602 (16.0 h) T_test 1105.0 (T* 1105.0) dwell 14380 s K_i 0.222 w_i 0.054 kinds 4/4/4 reason "whole-run limit of 16 h reached in the dwell: flagged dwell result"
+  E3Q relay-off preset big_dead_time_x2       5 runs, 0 zone results refused as loop-weak (no gains, no firing), 4 fired
+  E3Q preset big_dead_time_x2       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 1 at the 16 h cap, 1 flagged not soaked, 0 without sim truth, 4 fired
+  E3Q preset big_dead_time_x2       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 4 unacceptable fired
+  E3Q preset big_dead_time_x2       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_dead_time_x2       E3s: 1 unsoaked dwells refused (no gains), 0 relays skipped for time
+  E3Q gates  big_dead_time_x2       K_i worst 0.037 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_dead_time_x2       overshoot M1 2.09 / ORACLE 2.34 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.05 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+  E3Q E3y big_dead_time_x2      @norelay M1 | ORACLE (means; worst seed excess): over 2.09|2.34 worst-seed excess 0.16 (worst M1 2.72); raw entry 2.25|4.15 (excess -0.80, worst abs 2.73); under 0.00|0.05 (excess 0.00); settle 4759|3304 s (excess 5404); signed mean hi +1.32|+0.16 lo +1.14|+0.08; RMS 1.55|0.78; p2p 1.48|2.00; cone hi +0.69|+0.39 (excess +0.46) lo +0.67|+0.37 (shortfall -0.19) over 4
+  E3Q STRESS REPORT big_dead_time_x2@norelay e3y_settle_excess: 5404.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_dead_time_x2@norelay e3y_mean_hi: 1.6358 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_dead_time_x2@norelay e3y_rms_excess: 1.3070 beyond 0.7500 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_dead_time_x2@norelay e3y_cone_over: 0.4572 beyond 0.3500 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset big_dead_time_x2       4 runs: excess hold overshoot M1 - ORACLE mean -0.25 C, worst +0.16 C, undershoot excess mean -0.05 C (report only)
+  E3Q relay-off preset big_underpowered_top   5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset big_underpowered_top   5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset big_underpowered_top   report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_underpowered_top   E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  big_underpowered_top   K_i worst 0.041 (gate 0.062), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_underpowered_top   overshoot M1 2.12 / ORACLE 2.03 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.02 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_underpowered_top  @norelay M1 | ORACLE (means; worst seed excess): over 2.12|2.03 worst-seed excess 0.66 (worst M1 2.77); raw entry 3.31|3.35 (excess 0.58, worst abs 3.98); under 0.00|0.02 (excess 0.00); settle 3136|2354 s (excess 2182); signed mean hi +1.16|+0.15 lo +0.64|-0.01; RMS 1.42|0.71; p2p 1.55|1.10; cone hi +1.48|+1.46 (excess +0.06) lo +0.88|+0.81 (shortfall +0.02) over 5 
+  E3Q STRESS REPORT big_underpowered_top@norelay e3y_over_worst: 0.6569 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_underpowered_top@norelay e3y_settle_excess: 2182.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_underpowered_top@norelay e3y_mean_hi: 1.1990 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_underpowered_top@norelay e3y_rms_excess: 0.8729 beyond 0.7500 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset big_underpowered_top   5 runs: excess hold overshoot M1 - ORACLE mean +0.09 C, worst +0.66 C, undershoot excess mean -0.02 C (report only)
+  E3Q relay-off preset big_coupling_strong    5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset big_coupling_strong    5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset big_coupling_strong    report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_coupling_strong    E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  big_coupling_strong    K_i worst 0.039 (gate 0.050), w_i worst 0.004 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_coupling_strong    overshoot M1 1.64 / ORACLE 2.14 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.03 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_coupling_strong   @norelay M1 | ORACLE (means; worst seed excess): over 1.64|2.14 worst-seed excess -0.02 (worst M1 1.99); raw entry 1.82|3.19 (excess -0.57, worst abs 2.49); under 0.00|0.03 (excess 0.00); settle 2234|3004 s (excess 732); signed mean hi +1.00|+0.13 lo +0.94|+0.10; RMS 1.24|0.75; p2p 1.16|1.99; cone hi +0.72|+0.45 (excess +0.44) lo +0.71|+0.44 (shortfall -0.12) over 5
+  E3Q STRESS REPORT big_coupling_strong@norelay e3y_mean_hi: 1.1653 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_coupling_strong@norelay e3y_rms_excess: 0.7712 beyond 0.7500 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_coupling_strong@norelay e3y_cone_over: 0.4434 beyond 0.3500 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset big_coupling_strong    5 runs: excess hold overshoot M1 - ORACLE mean -0.51 C, worst -0.02 C, undershoot excess mean -0.03 C (report only)
+  E3Q relay-off preset big_coupling_vstrong   5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset big_coupling_vstrong   5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset big_coupling_vstrong   report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset big_coupling_vstrong   E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  big_coupling_vstrong   K_i worst 0.040 (gate 0.050), w_i worst 0.010 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_coupling_vstrong   overshoot M1 1.71 / ORACLE 2.12 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.03 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_coupling_vstrong  @norelay M1 | ORACLE (means; worst seed excess): over 1.71|2.12 worst-seed excess 0.51 (worst M1 2.29); raw entry 1.87|3.15 (excess -0.56, worst abs 2.47); under 0.00|0.03 (excess 0.00); settle 3298|3014 s (excess 6035); signed mean hi +1.13|+0.13 lo +1.03|+0.10; RMS 1.35|0.75; p2p 1.01|2.00; cone hi +0.69|+0.46 (excess +0.40) lo +0.68|+0.45 (shortfall -0.06) over 5
+  E3Q STRESS REPORT big_coupling_vstrong@norelay e3y_over_worst: 0.5142 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_coupling_vstrong@norelay e3y_settle_excess: 6035.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_coupling_vstrong@norelay e3y_mean_hi: 1.5222 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_coupling_vstrong@norelay e3y_rms_excess: 1.1862 beyond 0.7500 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT big_coupling_vstrong@norelay e3y_cone_over: 0.4015 beyond 0.3500 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset big_coupling_vstrong   5 runs: excess hold overshoot M1 - ORACLE mean -0.42 C, worst +0.51 C, undershoot excess mean -0.03 C (report only)
+  E3Q relay-off preset asym_unc_power70       5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset asym_unc_power70       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset asym_unc_power70       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset asym_unc_power70       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  asym_unc_power70       K_i worst 0.034 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop asym_unc_power70       overshoot M1 1.23 / ORACLE 1.26 C (allow +0.51), undershoot M1 0.00 / ORACLE 0.05 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y asym_unc_power70      @norelay M1 | ORACLE (means; worst seed excess): over 1.23|1.26 worst-seed excess 0.18 (worst M1 1.82); raw entry 2.20|2.75 (excess 0.23, worst abs 3.11); under 0.00|0.05 (excess 0.00); settle 2193|2031 s (excess 425); signed mean hi +0.58|+0.08 lo +0.35|-0.02; RMS 1.04|0.82; p2p 1.26|0.84; cone hi +1.37|+1.31 (excess +0.12) lo +0.68|+0.58 (shortfall -0.01) over 5 c
+  E3Q STRESS REPORT asym_unc_power70@norelay e3y_mean_hi: 1.0116 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset asym_unc_power70       5 runs: excess hold overshoot M1 - ORACLE mean -0.03 C, worst +0.18 C, undershoot excess mean -0.05 C (report only)
+  E3Q relay-off preset asym_unc_toploss       5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset asym_unc_toploss       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset asym_unc_toploss       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset asym_unc_toploss       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  asym_unc_toploss       K_i worst 0.052 (gate 0.050), w_i worst 0.006 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop asym_unc_toploss       overshoot M1 1.35 / ORACLE 1.87 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.01 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y asym_unc_toploss      @norelay M1 | ORACLE (means; worst seed excess): over 1.35|1.87 worst-seed excess 0.04 (worst M1 2.01); raw entry 1.61|3.06 (excess -0.98, worst abs 2.12); under 0.00|0.01 (excess 0.00); settle 3197|2222 s (excess 4028); signed mean hi +0.92|+0.16 lo +0.36|+0.09; RMS 1.15|0.70; p2p 1.14|1.14; cone hi +1.10|+1.13 (excess +0.01) lo +0.66|+0.62 (shortfall +0.03) over 5
+  E3Q STRESS REPORT asym_unc_toploss@norelay e3y_settle_excess: 4028.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT asym_unc_toploss@norelay e3y_mean_hi: 1.4893 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT asym_unc_toploss@norelay e3y_rms_excess: 1.0848 beyond 0.7500 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset asym_unc_toploss       5 runs: excess hold overshoot M1 - ORACLE mean -0.52 C, worst +0.04 C, undershoot excess mean -0.01 C (report only)
+  E3Q relay-off preset size_20min_1z          5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset size_20min_1z          5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset size_20min_1z          report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset size_20min_1z          E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  size_20min_1z          K_i worst 0.041 (gate 0.050), w_i worst 0.000 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0; relay Ku/Tu/L worst printed below
+  E3Q closed loop size_20min_1z          overshoot M1 2.84 / ORACLE 1.99 C (allow +0.61), undershoot M1 0.42 / ORACLE 0.30 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q STRESS REPORT size_20min_1z@norelay over_excess: 0.8462 beyond 0.6086 (relay-off stress pass, not gated)
+  E3Q E3y size_20min_1z         @norelay M1 | ORACLE (means; worst seed excess): over 2.84|1.99 worst-seed excess 3.43 (worst M1 5.76); raw entry 9.01|11.28 (excess 0.15, worst abs 12.54); under 0.42|0.30 (excess 0.46); settle 5282|2277 s (excess 7547); signed mean hi -0.38|-0.30 lo -0.38|-0.30; RMS 2.97|2.84; p2p 3.67|2.56; cone hi +0.27|+0.22 (excess +0.13) lo +0.27|+0.22 (shortfall +0.03) over 
+  E3Q STRESS REPORT size_20min_1z@norelay e3y_over_worst: 3.4254 beyond 0.6086 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_20min_1z@norelay e3y_over_raw_abs: 12.5391 beyond 5.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_20min_1z@norelay e3y_settle_excess: 7547.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_20min_1z@norelay e3y_mean_lo_abs: 1.3643 beyond 1.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_20min_1z@norelay e3y_p2p_excess: 1.6971 beyond 1.5000 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset size_20min_1z          5 runs: excess hold overshoot M1 - ORACLE mean +0.85 C, worst +3.43 C, undershoot excess mean +0.12 C (report only)
+  E3Q run small_tau15 seed 1: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.0C -- possible welded relay"
+  E3Q run small_tau15@norelay seed 1: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.0C -- possible ")
+  E3Q run small_tau15 seed 2: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 47.9C -- possible welded relay"
+  E3Q run small_tau15@norelay seed 2: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 47.9C -- possible ")
+  E3Q run small_tau15 seed 3: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15@norelay seed 3: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15 seed 4: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15@norelay seed 4: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15 seed 5: state 6 flags 0x00000 ticks 690 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible welded relay"
+  E3Q run small_tau15@norelay seed 5: ABORTED by the bring-up mirror guard g3 at 690 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible ")
+  E3Q relay-off preset small_tau15            5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset small_tau15            5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q STRESS REPORT small_tau15@norelay aborted_runs: 5.0000 beyond 0.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau15@norelay bringup_g3: 5.0000 beyond 0.0000 (relay-off stress pass, not gated)
+  E3Q run small_tau15_b20 seed 1: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15_b20@norelay seed 1: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15_b20 seed 2: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15_b20@norelay seed 2: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15_b20 seed 3: state 6 flags 0x00000 ticks 703 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.3C -- possible welded relay"
+  E3Q run small_tau15_b20@norelay seed 3: ABORTED by the bring-up mirror guard g3 at 703 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.3C -- possible ")
+  E3Q run small_tau15_b20 seed 4: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.5C -- possible welded relay"
+  E3Q run small_tau15_b20@norelay seed 4: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.5C -- possible ")
+  E3Q run small_tau15_b20 seed 5: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible welded relay"
+  E3Q run small_tau15_b20@norelay seed 5: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible ")
+  E3Q relay-off preset small_tau15_b20        5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset small_tau15_b20        5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q STRESS REPORT small_tau15_b20@norelay aborted_runs: 5.0000 beyond 0.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau15_b20@norelay bringup_g3: 5.0000 beyond 0.0000 (relay-off stress pass, not gated)
+  E3Q run small_tau30_b50 seed 1: state 6 flags 0x00000 ticks 732 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 23.3C -- possible welded relay"
+  E3Q run small_tau30_b50@norelay seed 1: ABORTED by the bring-up mirror guard g3 at 732 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 23.3C -- possible ")
+  E3Q run small_tau30_b50 seed 2: state 6 flags 0x00000 ticks 732 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible welded relay"
+  E3Q run small_tau30_b50@norelay seed 2: ABORTED by the bring-up mirror guard g3 at 732 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible ")
+  E3Q run small_tau30_b50 seed 3: state 6 flags 0x00000 ticks 731 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible welded relay"
+  E3Q run small_tau30_b50@norelay seed 3: ABORTED by the bring-up mirror guard g3 at 731 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible ")
+  E3Q run small_tau30_b50 seed 4: state 6 flags 0x00000 ticks 731 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible welded relay"
+  E3Q run small_tau30_b50@norelay seed 4: ABORTED by the bring-up mirror guard g3 at 731 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible ")
+  E3Q run small_tau30_b50 seed 5: state 6 flags 0x00000 ticks 732 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible welded relay"
+  E3Q run small_tau30_b50@norelay seed 5: ABORTED by the bring-up mirror guard g3 at 732 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible ")
+  E3Q relay-off preset small_tau30_b50        5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset small_tau30_b50        5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q STRESS REPORT small_tau30_b50@norelay aborted_runs: 5.0000 beyond 0.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau30_b50@norelay bringup_g3: 5.0000 beyond 0.0000 (relay-off stress pass, not gated)
+  E3Q relay-off preset small_tau30_pwr0p7     5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset small_tau30_pwr0p7     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset small_tau30_pwr0p7     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset small_tau30_pwr0p7     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  small_tau30_pwr0p7     K_i worst 0.053 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop small_tau30_pwr0p7     overshoot M1 4.51 / ORACLE 2.67 C (allow +0.97), undershoot M1 0.53 / ORACLE 0.42 C (allow +0.55), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q STRESS REPORT small_tau30_pwr0p7@norelay over_excess: 1.8328 beyond 0.9702 (relay-off stress pass, not gated)
+  E3Q E3y small_tau30_pwr0p7    @norelay M1 | ORACLE (means; worst seed excess): over 4.51|2.67 worst-seed excess 6.30 (worst M1 8.69); raw entry 9.78|10.61 (excess 4.88, worst abs 15.24); under 0.53|0.42 (excess 0.27); settle 4619|3009 s (excess 4257); signed mean hi -0.40|-0.34 lo -0.52|-0.42; RMS 2.02|1.77; p2p 4.12|3.17; cone hi +0.31|+0.22 (excess +0.36) lo +0.18|+0.21 (shortfall +0.12) over 
+  E3Q STRESS REPORT small_tau30_pwr0p7@norelay e3y_over_worst: 6.2990 beyond 0.9702 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau30_pwr0p7@norelay e3y_over_raw_abs: 15.2422 beyond 5.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau30_pwr0p7@norelay e3y_over_raw_excess: 4.8750 beyond 1.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau30_pwr0p7@norelay e3y_settle_excess: 4257.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau30_pwr0p7@norelay e3y_mean_lo_abs: 1.6223 beyond 1.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau30_pwr0p7@norelay e3y_p2p_excess: 1.5985 beyond 1.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau30_pwr0p7@norelay e3y_cone_over: 0.3552 beyond 0.3500 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset small_tau30_pwr0p7     5 runs: excess hold overshoot M1 - ORACLE mean +1.83 C, worst +6.30 C, undershoot excess mean +0.11 C (report only)
+  E3Q run small_tau30_pwr1p5 seed 1: state 6 flags 0x00000 ticks 680 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.8C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5@norelay seed 1: ABORTED by the bring-up mirror guard g3 at 680 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.8C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 2: state 6 flags 0x00000 ticks 680 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5@norelay seed 2: ABORTED by the bring-up mirror guard g3 at 680 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 3: state 6 flags 0x00000 ticks 679 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5@norelay seed 3: ABORTED by the bring-up mirror guard g3 at 679 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 4: state 6 flags 0x00000 ticks 679 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5@norelay seed 4: ABORTED by the bring-up mirror guard g3 at 679 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 5: state 6 flags 0x00000 ticks 680 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5@norelay seed 5: ABORTED by the bring-up mirror guard g3 at 680 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible ")
+  E3Q relay-off preset small_tau30_pwr1p5     5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset small_tau30_pwr1p5     5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q STRESS REPORT small_tau30_pwr1p5@norelay aborted_runs: 5.0000 beyond 0.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau30_pwr1p5@norelay bringup_g3: 5.0000 beyond 0.0000 (relay-off stress pass, not gated)
+  E3Q relay-off preset small_tau60_pwr0p7     5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset small_tau60_pwr0p7     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset small_tau60_pwr0p7     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset small_tau60_pwr0p7     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  small_tau60_pwr0p7     K_i worst 0.044 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop small_tau60_pwr0p7     overshoot M1 1.18 / ORACLE 1.44 C (allow +0.50), undershoot M1 0.34 / ORACLE 0.23 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y small_tau60_pwr0p7    @norelay M1 | ORACLE (means; worst seed excess): over 1.18|1.44 worst-seed excess 0.33 (worst M1 1.74); raw entry 4.89|8.52 (excess -2.48, worst abs 6.07); under 0.34|0.23 (excess 0.26); settle 1942|660 s (excess 5909); signed mean hi -0.24|-0.19 lo -0.34|-0.23; RMS 1.36|1.22; p2p 2.30|1.81; cone hi +0.13|+0.21 (excess -0.03) lo +0.11|+0.20 (shortfall +0.14) over 5 
+  E3Q STRESS REPORT small_tau60_pwr0p7@norelay e3y_over_raw_abs: 6.0703 beyond 5.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau60_pwr0p7@norelay e3y_settle_excess: 5909.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau60_pwr0p7@norelay e3y_mean_lo_abs: 1.0066 beyond 1.0000 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset small_tau60_pwr0p7     5 runs: excess hold overshoot M1 - ORACLE mean -0.26 C, worst +0.33 C, undershoot excess mean +0.11 C (report only)
+  E3Q relay-off preset small_tau60_pwr1p5     5 runs, 0 zone results refused as loop-weak (no gains, no firing), 4 fired
+  E3Q preset small_tau60_pwr1p5     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 1 flagged not soaked, 0 without sim truth, 4 fired
+  E3Q preset small_tau60_pwr1p5     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 4 unacceptable fired
+  E3Q preset small_tau60_pwr1p5     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset small_tau60_pwr1p5     E3s: 1 unsoaked dwells refused (no gains), 0 relays skipped for time
+  E3Q gates  small_tau60_pwr1p5     K_i worst 0.039 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop small_tau60_pwr1p5     overshoot M1 1.72 / ORACLE 1.93 C (allow +0.50), undershoot M1 0.20 / ORACLE 0.19 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+  E3Q E3y small_tau60_pwr1p5    @norelay M1 | ORACLE (means; worst seed excess): over 1.72|1.93 worst-seed excess 0.41 (worst M1 2.20); raw entry 8.66|11.45 (excess -1.12, worst abs 9.64); under 0.20|0.19 (excess 0.11); settle 4344|2348 s (excess 8848); signed mean hi -0.04|-0.10 lo -0.12|-0.15; RMS 3.58|3.57; p2p 2.73|2.56; cone hi +0.40|+0.25 (excess +0.23) lo +0.33|+0.24 (shortfall -0.07) over 
+  E3Q STRESS REPORT small_tau60_pwr1p5@norelay e3y_over_raw_abs: 9.6406 beyond 5.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT small_tau60_pwr1p5@norelay e3y_settle_excess: 8848.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset small_tau60_pwr1p5     4 runs: excess hold overshoot M1 - ORACLE mean -0.21 C, worst +0.41 C, undershoot excess mean +0.01 C (report only)
+  E3Q relay-off preset size_90min_3z          5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset size_90min_3z          5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset size_90min_3z          report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset size_90min_3z          E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  size_90min_3z          K_i worst 0.028 (gate 0.050), w_i worst 0.000 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop size_90min_3z          overshoot M1 2.08 / ORACLE 2.15 C (allow +0.50), undershoot M1 0.12 / ORACLE 0.15 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y size_90min_3z         @norelay M1 | ORACLE (means; worst seed excess): over 2.08|2.15 worst-seed excess 0.91 (worst M1 2.79); raw entry 4.31|4.77 (excess 0.45, worst abs 4.98); under 0.12|0.15 (excess 0.21); settle 2110|1471 s (excess 2432); signed mean hi +0.21|-0.11 lo +0.14|-0.15; RMS 1.36|1.19; p2p 1.69|1.04; cone hi +0.33|+0.23 (excess +0.13) lo +0.31|+0.22 (shortfall -0.06) over 5 
+  E3Q STRESS REPORT size_90min_3z@norelay e3y_over_worst: 0.9126 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_90min_3z@norelay e3y_settle_excess: 2432.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_90min_3z@norelay e3y_mean_hi: 0.7487 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset size_90min_3z          5 runs: excess hold overshoot M1 - ORACLE mean -0.07 C, worst +0.91 C, undershoot excess mean -0.03 C (report only)
+  E3Q relay-off preset size_3h_3z             5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset size_3h_3z             5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset size_3h_3z             report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset size_3h_3z             E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  size_3h_3z             K_i worst 0.036 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop size_3h_3z             overshoot M1 1.63 / ORACLE 2.08 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.04 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y size_3h_3z            @norelay M1 | ORACLE (means; worst seed excess): over 1.63|2.08 worst-seed excess -0.11 (worst M1 1.98); raw entry 1.75|3.13 (excess -0.41, worst abs 2.60); under 0.00|0.04 (excess 0.00); settle 2242|2600 s (excess 867); signed mean hi +0.99|+0.12 lo +0.94|+0.10; RMS 1.23|0.74; p2p 1.16|1.97; cone hi +0.71|+0.50 (excess +0.29) lo +0.70|+0.50 (shortfall -0.12) over 5
+  E3Q STRESS REPORT size_3h_3z@norelay e3y_mean_hi: 1.2101 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_3h_3z@norelay e3y_rms_excess: 0.8084 beyond 0.7500 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset size_3h_3z             5 runs: excess hold overshoot M1 - ORACLE mean -0.45 C, worst -0.11 C, undershoot excess mean -0.04 C (report only)
+  E3Q relay-off preset size_3h_3z_b20         5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset size_3h_3z_b20         5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q preset size_3h_3z_b20         report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 5 unacceptable fired
+  E3Q preset size_3h_3z_b20         E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 0 fired, M1 over 0.00 under 0.00 | ORACLE over 0.00 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  size_3h_3z_b20         K_i worst 0.043 (gate 0.050), w_i worst 0.003 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop size_3h_3z_b20         overshoot M1 1.35 / ORACLE 0.16 C (allow +0.50), undershoot M1 0.02 / ORACLE 0.05 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q STRESS REPORT size_3h_3z_b20@norelay over_excess: 1.1844 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q E3y size_3h_3z_b20        @norelay M1 | ORACLE (means; worst seed excess): over 1.35|0.16 worst-seed excess 2.02 (worst M1 2.18); raw entry 1.44|4.52 (excess -1.70, worst abs 1.98); under 0.02|0.05 (excess 0.00); settle 1956|973 s (excess 2898); signed mean hi +0.57|-0.03 lo +0.51|-0.05; RMS 0.77|0.24; p2p 1.21|0.42; cone hi +0.38|+0.17 (excess +0.25) lo +0.37|+0.17 (shortfall -0.14) over 5 
+  E3Q STRESS REPORT size_3h_3z_b20@norelay e3y_over_worst: 2.0179 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_3h_3z_b20@norelay e3y_settle_excess: 2898.0000 beyond 1200.0000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_3h_3z_b20@norelay e3y_mean_hi: 0.9766 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_3h_3z_b20@norelay e3y_rms_excess: 0.8462 beyond 0.7500 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset size_3h_3z_b20         5 runs: excess hold overshoot M1 - ORACLE mean +1.18 C, worst +2.02 C, undershoot excess mean -0.04 C (report only)
+  E3Q relay-off preset size_3h_3z_pwr0p7      5 runs, 0 zone results refused as loop-weak (no gains, no firing), 2 fired
+  E3Q preset size_3h_3z_pwr0p7      5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 2 fired
+  E3Q preset size_3h_3z_pwr0p7      report-only closed loop (budget dwells or results Accept would refuse): 3 budget, 2 unacceptable fired
+  E3Q preset size_3h_3z_pwr0p7      E3v: 3 flagged budget dwells (lowered T_test), report only: closed loop 3 fired, M1 over 1.75 under 0.22 | ORACLE over 1.19 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  size_3h_3z_pwr0p7      K_i worst 0.041 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop size_3h_3z_pwr0p7      overshoot M1 0.92 / ORACLE 1.04 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.00 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 2
+  E3Q E3y size_3h_3z_pwr0p7     @norelay M1 | ORACLE (means; worst seed excess): over 0.92|1.04 worst-seed excess -0.07 (worst M1 0.93); raw entry 0.27|1.36 (excess -0.91, worst abs 0.54); under 0.00|0.00 (excess 0.00); settle 2705|2228 s (excess 610); signed mean hi +0.55|+0.24 lo +0.51|+0.22; RMS 0.68|0.50; p2p 1.29|1.26; cone hi +0.88|+0.67 (excess +0.25) lo +0.88|+0.67 (shortfall -0.18) over 2
+  E3Q relay-off saveable on request, preset size_3h_3z_pwr0p7      5 runs: excess hold overshoot M1 - ORACLE mean -0.16 C, worst +0.74 C, undershoot excess mean +0.04 C (report only)
+  E3Q relay-off preset size_6h_3z             5 runs, 0 zone results refused as loop-weak (no gains, no firing), 2 fired
+  E3Q preset size_6h_3z             5 runs: 5 done (3 dwell, 0 checkpoint stop, 2 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 2 fired
+  E3Q preset size_6h_3z             report-only closed loop (budget dwells or results Accept would refuse): 1 budget, 2 unacceptable fired
+  E3Q preset size_6h_3z             E3v: 1 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 2.29 under 0.00 | ORACLE over 2.98 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  size_6h_3z             K_i worst 0.082 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop size_6h_3z             overshoot M1 1.18 / ORACLE 2.91 C (allow +0.50), undershoot M1 0.13 / ORACLE 0.00 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 2
+  E3Q E3y size_6h_3z            @norelay M1 | ORACLE (means; worst seed excess): over 1.18|2.91 worst-seed excess -1.55 (worst M1 1.25); raw entry 0.00|2.82 (excess -2.48, worst abs 0.00); under 0.13|0.00 (excess 0.22); settle 4525|5265 s (excess -590); signed mean hi +0.08|+1.06 lo -0.13|+1.04; RMS 1.18|1.53; p2p 5.26|3.17; cone hi +0.88|+0.60 (excess +0.44) lo +0.88|+0.59 (shortfall -0.12) over 
+  E3Q STRESS REPORT size_6h_3z@norelay e3y_mean_lo: 1.2228 beyond 0.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_6h_3z@norelay e3y_p2p_excess: 2.6910 beyond 1.5000 (relay-off stress pass, not gated)
+  E3Q STRESS REPORT size_6h_3z@norelay e3y_cone_over: 0.4444 beyond 0.3500 (relay-off stress pass, not gated)
+  E3Q relay-off saveable on request, preset size_6h_3z             3 runs: excess hold overshoot M1 - ORACLE mean -1.38 C, worst -0.69 C, undershoot excess mean +0.08 C (report only)
+  E3Q relay-off preset hold_0p86              5 runs, 0 zone results refused as loop-weak (no gains, no firing), 1 fired
+  E3Q preset hold_0p86              5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 1 fired
+  E3Q preset hold_0p86              report-only closed loop (budget dwells or results Accept would refuse): 4 budget, 1 unacceptable fired
+  E3Q preset hold_0p86              E3v: 4 flagged budget dwells (lowered T_test), report only: closed loop 4 fired, M1 over 1.69 under 0.00 | ORACLE over 1.13 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  hold_0p86              K_i worst 0.040 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop hold_0p86              overshoot M1 0.87 / ORACLE 0.98 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.00 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 1
+  E3Q E3y hold_0p86             @norelay M1 | ORACLE (means; worst seed excess): over 0.87|0.98 worst-seed excess -0.11 (worst M1 0.87); raw entry 0.05|1.45 (excess -1.40, worst abs 0.05); under 0.00|0.00 (excess 0.00); settle 2927|2284 s (excess 643); signed mean hi +0.45|+0.28 lo +0.41|+0.27; RMS 0.61|0.52; p2p 1.73|1.07; cone hi +0.79|+0.72 (excess +0.08) lo +0.79|+0.72 (shortfall -0.07) over 1
+  E3Q relay-off saveable on request, preset hold_0p86              5 runs: excess hold overshoot M1 - ORACLE mean -0.07 C, worst +0.78 C, undershoot excess mean +0.00 C (report only)
+  E3Q relay-off preset hold_1p10              5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset hold_1p10              5 runs: 5 done (0 dwell, 5 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q relay-off preset hold_1p20              5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset hold_1p20              5 runs: 5 done (0 dwell, 5 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q relay-off preset hold_1p10_6h           5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset hold_1p10_6h           5 runs: 5 done (0 dwell, 0 checkpoint stop, 5 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q relay-off STRESS pass: 91 firings by the production predicates: 0 accepted, 91 saveable on request, 0 refused; saveable pooled excess hold overshoot -0.05 C (report only)
+  E3Q relay-off preset big_uncoupled          5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset big_uncoupled          5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  big_uncoupled          K_i worst 0.038 (gate 0.050), w_i worst 0.003 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_uncoupled          overshoot M1 1.80 / ORACLE 2.12 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.03 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_uncoupled         @fitfail M1 | ORACLE (means; worst seed excess): over 1.80|2.12 worst-seed excess 0.56 (worst M1 2.30); raw entry 1.93|3.16 (excess -0.45, worst abs 2.62); under 0.00|0.03 (excess 0.00); settle 3956|2916 s (excess 6406); signed mean hi +1.16|+0.12 lo +1.08|+0.10; RMS 1.38|0.75; p2p 1.12|2.04; cone hi +0.68|+0.49 (excess +0.31) lo +0.67|+0.48 (shortfall -0.06) over 5
+  E3Q SHIFT big_uncoupled@fitfail e3y_over_worst: 0.5556 beyond its limit 0.5000 (known shift, bound 1.9944)
+  E3Q SHIFT big_uncoupled@fitfail e3y_settle_excess: 6406.0000 beyond its limit 1200.0000 (known shift, bound 8110.8000)
+  E3Q KNOWN FAIL big_uncoupled@fitfail e3y_mean_hi: 1.5186 beyond its limit 0.5000 (bound 3.2293; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_uncoupled@fitfail e3y_rms_excess: 1.1912 beyond its limit 0.7500 (bound 2.7888; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run big_uneven_power70 seed 1: state 5 flags 0x80508 ticks 57600 (16.0 h) T_test 1105.0 (T* 1105.0) dwell 5400 s K_i 0.017 w_i 0.001 kinds 3/3/3 reason "whole-run limit of 16 h reached in the relay: Quick result"
+  E3Q relay-off preset big_uneven_power70     5 runs, 0 zone results refused as loop-weak (no gains, no firing), 4 fired
+  E3Q preset big_uneven_power70     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 1 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 4 fired
+  E3Q preset big_uneven_power70     report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_uneven_power70     E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 0.73 under 0.08 | ORACLE over 1.08 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  big_uneven_power70     K_i worst 0.040 (gate 0.060), w_i worst 0.004 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_uneven_power70     overshoot M1 1.24 / ORACLE 1.66 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.01 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+  E3Q E3y big_uneven_power70    @fitfail M1 | ORACLE (means; worst seed excess): over 1.24|1.66 worst-seed excess -0.28 (worst M1 1.60); raw entry 2.09|2.98 (excess -0.50, worst abs 2.73); under 0.00|0.01 (excess 0.00); settle 2407|2147 s (excess 539); signed mean hi +0.71|+0.17 lo +0.36|+0.02; RMS 1.01|0.72; p2p 1.01|1.17; cone hi +1.47|+1.38 (excess +0.15) lo +0.76|+0.60 (shortfall -0.05) over 4
+  E3Q KNOWN FAIL big_uneven_power70@fitfail e3y_mean_hi: 0.7782 beyond its limit 0.5000 (bound 1.4609; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q relay-off preset big_top_loss_x1p5      5 runs, 0 zone results refused as loop-weak (no gains, no firing), 4 fired
+  E3Q preset big_top_loss_x1p5      5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 4 fired
+  E3Q preset big_top_loss_x1p5      report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_top_loss_x1p5      E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 1.43 under 0.00 | ORACLE over 2.10 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_top_loss_x1p5      E3s: 0 unsoaked dwells refused (no gains), 1 relays skipped for time
+  E3Q gates  big_top_loss_x1p5      K_i worst 0.026 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_top_loss_x1p5      overshoot M1 1.74 / ORACLE 2.05 C (allow +0.50), undershoot M1 0.04 / ORACLE 0.01 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+  E3Q E3y big_top_loss_x1p5     @fitfail M1 | ORACLE (means; worst seed excess): over 1.74|2.05 worst-seed excess 0.09 (worst M1 2.24); raw entry 2.05|3.24 (excess -0.50, worst abs 2.84); under 0.04|0.01 (excess 0.15); settle 3280|2410 s (excess 1753); signed mean hi +1.07|+0.15 lo +0.40|+0.07; RMS 1.29|0.69; p2p 1.33|1.21; cone hi +1.11|+1.14 (excess -0.01) lo +0.70|+0.69 (shortfall +0.02) over 4
+  E3Q SHIFT big_top_loss_x1p5@fitfail e3y_settle_excess: 1753.0000 beyond its limit 1200.0000 (known shift, bound 5733.6000)
+  E3Q KNOWN FAIL big_top_loss_x1p5@fitfail e3y_mean_hi: 1.2722 beyond its limit 0.5000 (bound 2.4016; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_top_loss_x1p5@fitfail e3y_rms_excess: 0.9536 beyond its limit 0.7500 (bound 2.0044; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run big_dead_time_x2 seed 4: state 5 flags 0x10708 ticks 57602 (16.0 h) T_test 1105.0 (T* 1105.0) dwell 14380 s K_i 0.222 w_i 0.054 kinds 4/4/4 reason "whole-run limit of 16 h reached in the dwell: flagged dwell result"
+  E3Q relay-off preset big_dead_time_x2       5 runs, 0 zone results refused as loop-weak (no gains, no firing), 3 fired
+  E3Q preset big_dead_time_x2       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 1 at the 16 h cap, 1 flagged not soaked, 0 without sim truth, 3 fired
+  E3Q preset big_dead_time_x2       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset big_dead_time_x2       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 1.27 under 0.00 | ORACLE over 2.25 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset big_dead_time_x2       E3s: 1 unsoaked dwells refused (no gains), 0 relays skipped for time
+  E3Q gates  big_dead_time_x2       K_i worst 0.037 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_dead_time_x2       overshoot M1 2.36 / ORACLE 2.37 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.06 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 3
+  E3Q E3y big_dead_time_x2      @fitfail M1 | ORACLE (means; worst seed excess): over 2.36|2.37 worst-seed excess 0.16 (worst M1 2.72); raw entry 2.59|3.99 (excess -0.80, worst abs 2.73); under 0.00|0.06 (excess 0.00); settle 5558|3251 s (excess 5404); signed mean hi +1.48|+0.14 lo +1.26|+0.07; RMS 1.71|0.76; p2p 1.68|1.97; cone hi +0.64|+0.40 (excess +0.30) lo +0.63|+0.37 (shortfall -0.19) over 3
+  E3Q SHIFT big_dead_time_x2@fitfail e3y_settle_excess: 5404.0000 beyond its limit 1200.0000 (known shift, bound 6199.2000)
+  E3Q KNOWN FAIL big_dead_time_x2@fitfail e3y_mean_hi: 1.6358 beyond its limit 0.5000 (bound 3.5975; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_dead_time_x2@fitfail e3y_rms_excess: 1.3070 beyond its limit 0.7500 (bound 3.1551; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q relay-off preset big_underpowered_top   5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset big_underpowered_top   5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  big_underpowered_top   K_i worst 0.041 (gate 0.062), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_underpowered_top   overshoot M1 2.12 / ORACLE 2.03 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.02 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_underpowered_top  @fitfail M1 | ORACLE (means; worst seed excess): over 2.12|2.03 worst-seed excess 0.66 (worst M1 2.77); raw entry 3.31|3.35 (excess 0.58, worst abs 3.98); under 0.00|0.02 (excess 0.00); settle 3136|2354 s (excess 2182); signed mean hi +1.16|+0.15 lo +0.64|-0.01; RMS 1.42|0.71; p2p 1.55|1.10; cone hi +1.48|+1.46 (excess +0.06) lo +0.88|+0.81 (shortfall +0.02) over 5 
+  E3Q KNOWN FAIL big_underpowered_top@fitfail e3y_over_worst: 0.6569 beyond its limit 0.5000 (bound 1.6033; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_underpowered_top@fitfail e3y_settle_excess: 2182.0000 beyond its limit 1200.0000 (bound 4460.4000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_underpowered_top@fitfail e3y_mean_hi: 1.1990 beyond its limit 0.5000 (bound 2.0605; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_underpowered_top@fitfail e3y_rms_excess: 0.8729 beyond its limit 0.7500 (bound 1.6179; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q relay-off preset big_coupling_strong    5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset big_coupling_strong    5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  big_coupling_strong    K_i worst 0.039 (gate 0.050), w_i worst 0.004 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_coupling_strong    overshoot M1 1.64 / ORACLE 2.14 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.03 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_coupling_strong   @fitfail M1 | ORACLE (means; worst seed excess): over 1.64|2.14 worst-seed excess -0.02 (worst M1 1.99); raw entry 1.82|3.19 (excess -0.57, worst abs 2.49); under 0.00|0.03 (excess 0.00); settle 2234|3004 s (excess 732); signed mean hi +1.00|+0.13 lo +0.94|+0.10; RMS 1.24|0.75; p2p 1.16|1.99; cone hi +0.72|+0.45 (excess +0.44) lo +0.71|+0.44 (shortfall -0.12) over 5
+  E3Q KNOWN FAIL big_coupling_strong@fitfail e3y_mean_hi: 1.1653 beyond its limit 0.5000 (bound 2.7603; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_coupling_strong@fitfail e3y_rms_excess: 0.7712 beyond its limit 0.7500 (bound 2.3112; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q SHIFT big_coupling_strong@fitfail e3y_cone_over: 0.4434 beyond its limit 0.3500 (known shift, bound 0.5321)
+  E3Q relay-off preset big_coupling_vstrong   5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset big_coupling_vstrong   5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  big_coupling_vstrong   K_i worst 0.040 (gate 0.050), w_i worst 0.010 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop big_coupling_vstrong   overshoot M1 1.71 / ORACLE 2.12 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.03 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y big_coupling_vstrong  @fitfail M1 | ORACLE (means; worst seed excess): over 1.71|2.12 worst-seed excess 0.51 (worst M1 2.29); raw entry 1.87|3.15 (excess -0.56, worst abs 2.47); under 0.00|0.03 (excess 0.00); settle 3298|3014 s (excess 6035); signed mean hi +1.13|+0.13 lo +1.03|+0.10; RMS 1.35|0.75; p2p 1.01|2.00; cone hi +0.69|+0.46 (excess +0.40) lo +0.68|+0.45 (shortfall -0.06) over 5
+  E3Q KNOWN FAIL big_coupling_vstrong@fitfail e3y_over_worst: 0.5142 beyond its limit 0.5000 (bound 1.8570; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q SHIFT big_coupling_vstrong@fitfail e3y_settle_excess: 6035.0000 beyond its limit 1200.0000 (known shift, bound 8290.8000)
+  E3Q KNOWN FAIL big_coupling_vstrong@fitfail e3y_mean_hi: 1.5222 beyond its limit 0.5000 (bound 3.1569; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL big_coupling_vstrong@fitfail e3y_rms_excess: 1.1862 beyond its limit 0.7500 (bound 2.6555; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q SHIFT big_coupling_vstrong@fitfail e3y_cone_over: 0.4015 beyond its limit 0.3500 (known shift, bound 0.4818)
+  E3Q run asym_unc_power70 seed 5: state 5 flags 0x80108 ticks 57600 (16.0 h) T_test 1105.0 (T* 1105.0) dwell 6000 s K_i 0.034 w_i 0.000 kinds 3/3/3 reason "whole-run limit of 16 h reached in the relay: Quick result"
+  E3Q relay-off preset asym_unc_power70       5 runs, 0 zone results refused as loop-weak (no gains, no firing), 3 fired
+  E3Q preset asym_unc_power70       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 1 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 3 fired
+  E3Q preset asym_unc_power70       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 2 unacceptable fired
+  E3Q preset asym_unc_power70       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 2 fired, M1 over 0.82 under 0.00 | ORACLE over 0.92 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset asym_unc_power70       E3s: 0 unsoaked dwells refused (no gains), 1 relays skipped for time
+  E3Q gates  asym_unc_power70       K_i worst 0.034 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop asym_unc_power70       overshoot M1 1.56 / ORACLE 1.57 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.08 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 3
+  E3Q E3y asym_unc_power70      @fitfail M1 | ORACLE (means; worst seed excess): over 1.56|1.57 worst-seed excess 0.18 (worst M1 1.82); raw entry 2.86|3.07 (excess 0.23, worst abs 3.11); under 0.00|0.08 (excess -0.01); settle 2078|2011 s (excess 143); signed mean hi +0.70|+0.02 lo +0.49|-0.08; RMS 1.15|0.83; p2p 1.46|0.97; cone hi +1.37|+1.32 (excess +0.11) lo +0.65|+0.56 (shortfall -0.02) over 3 
+  E3Q KNOWN FAIL asym_unc_power70@fitfail e3y_mean_hi: 1.0116 beyond its limit 0.5000 (bound 1.8228; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q relay-off preset asym_unc_toploss       5 runs, 0 zone results refused as loop-weak (no gains, no firing), 3 fired
+  E3Q preset asym_unc_toploss       5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 3 fired
+  E3Q preset asym_unc_toploss       report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 2 unacceptable fired
+  E3Q preset asym_unc_toploss       E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 2 fired, M1 over 1.26 under 0.00 | ORACLE over 2.09 under 0.01 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset asym_unc_toploss       E3s: 0 unsoaked dwells refused (no gains), 2 relays skipped for time
+  E3Q gates  asym_unc_toploss       K_i worst 0.052 (gate 0.050), w_i worst 0.006 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop asym_unc_toploss       overshoot M1 1.53 / ORACLE 1.76 C (allow +0.54), undershoot M1 0.00 / ORACLE 0.01 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 3
+  E3Q E3y asym_unc_toploss      @fitfail M1 | ORACLE (means; worst seed excess): over 1.53|1.76 worst-seed excess 0.04 (worst M1 2.01); raw entry 1.57|2.92 (excess -0.98, worst abs 2.12); under 0.00|0.01 (excess 0.00); settle 3719|2281 s (excess 4028); signed mean hi +1.06|+0.16 lo +0.41|+0.11; RMS 1.26|0.71; p2p 1.33|1.19; cone hi +0.98|+1.03 (excess -0.03) lo +0.67|+0.67 (shortfall +0.03) over 3
+  E3Q SHIFT asym_unc_toploss@fitfail e3y_settle_excess: 4028.0000 beyond its limit 1200.0000 (known shift, bound 6922.8000)
+  E3Q KNOWN FAIL asym_unc_toploss@fitfail e3y_mean_hi: 1.4893 beyond its limit 0.5000 (bound 2.5433; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL asym_unc_toploss@fitfail e3y_rms_excess: 1.0848 beyond its limit 0.7500 (bound 2.0503; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q relay-off preset size_20min_1z          5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset size_20min_1z          5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  size_20min_1z          K_i worst 0.041 (gate 0.050), w_i worst 0.000 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0; relay Ku/Tu/L worst printed below
+  E3Q closed loop size_20min_1z          overshoot M1 2.84 / ORACLE 1.99 C (allow +0.61), undershoot M1 0.42 / ORACLE 0.30 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q SHIFT size_20min_1z@fitfail over_excess: 0.8462 beyond its limit 0.6086 (known shift, bound 4.2207)
+  E3Q E3y size_20min_1z         @fitfail M1 | ORACLE (means; worst seed excess): over 2.84|1.99 worst-seed excess 3.43 (worst M1 5.76); raw entry 9.01|11.28 (excess 0.15, worst abs 12.54); under 0.42|0.30 (excess 0.46); settle 5282|2277 s (excess 7547); signed mean hi -0.38|-0.30 lo -0.38|-0.30; RMS 2.97|2.84; p2p 3.67|2.56; cone hi +0.27|+0.22 (excess +0.13) lo +0.27|+0.22 (shortfall +0.03) over 
+  E3Q SHIFT size_20min_1z@fitfail e3y_over_worst: 3.4254 beyond its limit 0.6086 (known shift, bound 8.0448)
+  E3Q KNOWN FAIL size_20min_1z@fitfail e3y_over_raw_abs: 12.5391 beyond its limit 5.0000 (bound 21.9469; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q SHIFT size_20min_1z@fitfail e3y_settle_excess: 7547.0000 beyond its limit 1200.0000 (known shift, bound 9056.4000)
+  E3Q KNOWN FAIL size_20min_1z@fitfail e3y_mean_lo_abs: 1.3643 beyond its limit 1.0000 (bound 1.5290; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_20min_1z@fitfail e3y_p2p_excess: 1.6971 beyond its limit 1.5000 (bound 2.5996; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run small_tau15 seed 1: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.0C -- possible welded relay"
+  E3Q run small_tau15@fitfail seed 1: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.0C -- possible ")
+  E3Q run small_tau15 seed 2: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 47.9C -- possible welded relay"
+  E3Q run small_tau15@fitfail seed 2: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 47.9C -- possible ")
+  E3Q run small_tau15 seed 3: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15@fitfail seed 3: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15 seed 4: state 6 flags 0x00000 ticks 689 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15@fitfail seed 4: ABORTED by the bring-up mirror guard g3 at 689 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15 seed 5: state 6 flags 0x00000 ticks 690 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible welded relay"
+  E3Q run small_tau15@fitfail seed 5: ABORTED by the bring-up mirror guard g3 at 690 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible ")
+  E3Q relay-off preset small_tau15            5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset small_tau15            5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q KNOWN FAIL small_tau15@fitfail aborted_runs: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau15@fitfail bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run small_tau15_b20 seed 1: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15_b20@fitfail seed 1: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15_b20 seed 2: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible welded relay"
+  E3Q run small_tau15_b20@fitfail seed 2: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.2C -- possible ")
+  E3Q run small_tau15_b20 seed 3: state 6 flags 0x00000 ticks 703 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.3C -- possible welded relay"
+  E3Q run small_tau15_b20@fitfail seed 3: ABORTED by the bring-up mirror guard g3 at 703 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.3C -- possible ")
+  E3Q run small_tau15_b20 seed 4: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.5C -- possible welded relay"
+  E3Q run small_tau15_b20@fitfail seed 4: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.5C -- possible ")
+  E3Q run small_tau15_b20 seed 5: state 6 flags 0x00000 ticks 705 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/0/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible welded relay"
+  E3Q run small_tau15_b20@fitfail seed 5: ABORTED by the bring-up mirror guard g3 at 705 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 48.1C -- possible ")
+  E3Q relay-off preset small_tau15_b20        5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset small_tau15_b20        5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q KNOWN FAIL small_tau15_b20@fitfail aborted_runs: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau15_b20@fitfail bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run small_tau30_b50 seed 1: state 6 flags 0x00000 ticks 732 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 23.3C -- possible welded relay"
+  E3Q run small_tau30_b50@fitfail seed 1: ABORTED by the bring-up mirror guard g3 at 732 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 23.3C -- possible ")
+  E3Q run small_tau30_b50 seed 2: state 6 flags 0x00000 ticks 732 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible welded relay"
+  E3Q run small_tau30_b50@fitfail seed 2: ABORTED by the bring-up mirror guard g3 at 732 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible ")
+  E3Q run small_tau30_b50 seed 3: state 6 flags 0x00000 ticks 731 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible welded relay"
+  E3Q run small_tau30_b50@fitfail seed 3: ABORTED by the bring-up mirror guard g3 at 731 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible ")
+  E3Q run small_tau30_b50 seed 4: state 6 flags 0x00000 ticks 731 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible welded relay"
+  E3Q run small_tau30_b50@fitfail seed 4: ABORTED by the bring-up mirror guard g3 at 731 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 24.1C -- possible ")
+  E3Q run small_tau30_b50 seed 5: state 6 flags 0x00000 ticks 732 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible welded relay"
+  E3Q run small_tau30_b50@fitfail seed 5: ABORTED by the bring-up mirror guard g3 at 732 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 23.2C -- possible ")
+  E3Q relay-off preset small_tau30_b50        5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset small_tau30_b50        5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q KNOWN FAIL small_tau30_b50@fitfail aborted_runs: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau30_b50@fitfail bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q relay-off preset small_tau30_pwr0p7     5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset small_tau30_pwr0p7     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  small_tau30_pwr0p7     K_i worst 0.053 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop small_tau30_pwr0p7     overshoot M1 4.51 / ORACLE 2.67 C (allow +0.97), undershoot M1 0.53 / ORACLE 0.42 C (allow +0.55), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q SHIFT small_tau30_pwr0p7@fitfail over_excess: 1.8328 beyond its limit 0.9702 (known shift, bound 5.1059)
+  E3Q E3y small_tau30_pwr0p7    @fitfail M1 | ORACLE (means; worst seed excess): over 4.51|2.67 worst-seed excess 6.30 (worst M1 8.69); raw entry 9.78|10.61 (excess 4.88, worst abs 15.24); under 0.53|0.42 (excess 0.27); settle 4619|3009 s (excess 4257); signed mean hi -0.40|-0.34 lo -0.52|-0.42; RMS 2.02|1.77; p2p 4.12|3.17; cone hi +0.31|+0.22 (excess +0.36) lo +0.18|+0.21 (shortfall +0.12) over 
+  E3Q KNOWN FAIL small_tau30_pwr0p7@fitfail e3y_over_worst: 6.2990 beyond its limit 0.9702 (bound 10.5664; KNOWN_FAIL G12 2026-12-20: measured 8.8053; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7@fitfail e3y_over_raw_abs: 15.2422 beyond its limit 5.0000 (bound 22.7626; KNOWN_FAIL G12 2026-12-20: measured 18.9688; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7@fitfail e3y_over_raw_excess: 4.8750 beyond its limit 1.5000 (bound 10.1531; KNOWN_FAIL G12 2026-12-20: measured 8.4609; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7@fitfail e3y_settle_excess: 4257.0000 beyond its limit 1200.0000 (bound 7309.2000; KNOWN_FAIL G12 2026-12-20: measured 6091.0000; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau30_pwr0p7@fitfail e3y_mean_lo_abs: 1.6223 beyond its limit 1.0000 (bound 1.9962; KNOWN_FAIL G12 2026-12-20: measured 1.6635; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q SHIFT small_tau30_pwr0p7@fitfail e3y_p2p_excess: 1.5985 beyond its limit 1.5000 (known shift, bound 1.9182)
+  E3Q KNOWN FAIL small_tau30_pwr0p7@fitfail e3y_cone_over: 0.3552 beyond its limit 0.3500 (bound 0.6160; KNOWN_FAIL G12 2026-12-20: measured 0.5133; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q run small_tau30_pwr1p5 seed 1: state 6 flags 0x00000 ticks 680 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.8C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5@fitfail seed 1: ABORTED by the bring-up mirror guard g3 at 680 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.8C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 2: state 6 flags 0x00000 ticks 680 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5@fitfail seed 2: ABORTED by the bring-up mirror guard g3 at 680 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 3: state 6 flags 0x00000 ticks 679 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5@fitfail seed 3: ABORTED by the bring-up mirror guard g3 at 679 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 4: state 6 flags 0x00000 ticks 679 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5@fitfail seed 4: ABORTED by the bring-up mirror guard g3 at 679 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.9C -- possible ")
+  E3Q run small_tau30_pwr1p5 seed 5: state 6 flags 0x00000 ticks 680 (0.2 h) T_test nan (T* 1105.0) dwell 0 s K_i nan w_i nan kinds 4/4/0 reason "zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible welded relay"
+  E3Q run small_tau30_pwr1p5@fitfail seed 5: ABORTED by the bring-up mirror guard g3 at 680 s ("zone 1: guard 3: heat commanded off 120s but temperature rose 39.7C -- possible ")
+  E3Q relay-off preset small_tau30_pwr1p5     5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset small_tau30_pwr1p5     5 runs: 0 done (0 dwell, 0 checkpoint stop, 0 reach stop), 5 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q KNOWN FAIL small_tau30_pwr1p5@fitfail aborted_runs: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL small_tau30_pwr1p5@fitfail bringup_g3: 5.0000 beyond its limit 0.0000 (bound 5.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q relay-off preset small_tau60_pwr0p7     5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset small_tau60_pwr0p7     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  small_tau60_pwr0p7     K_i worst 0.044 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop small_tau60_pwr0p7     overshoot M1 1.18 / ORACLE 1.44 C (allow +0.50), undershoot M1 0.34 / ORACLE 0.23 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y small_tau60_pwr0p7    @fitfail M1 | ORACLE (means; worst seed excess): over 1.18|1.44 worst-seed excess 0.33 (worst M1 1.74); raw entry 4.89|8.52 (excess -2.48, worst abs 6.07); under 0.34|0.23 (excess 0.26); settle 1942|660 s (excess 5909); signed mean hi -0.24|-0.19 lo -0.34|-0.23; RMS 1.36|1.22; p2p 2.30|1.81; cone hi +0.13|+0.21 (excess -0.03) lo +0.11|+0.20 (shortfall +0.14) over 5 
+  E3Q KNOWN FAIL small_tau60_pwr0p7@fitfail e3y_over_raw_abs: 6.0703 beyond its limit 5.0000 (bound 17.7188; KNOWN_FAIL G12 2026-12-20: measured 14.7656; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q KNOWN FAIL small_tau60_pwr0p7@fitfail e3y_settle_excess: 5909.0000 beyond its limit 1200.0000 (bound 7005.6000; KNOWN_FAIL G12 2026-12-20: measured 5838.0000; previously hidden by the guard 1/2 false trip, now runs to completion)
+  E3Q SHIFT small_tau60_pwr0p7@fitfail e3y_mean_lo_abs: 1.0066 beyond its limit 1.0000 (known shift, bound 1.2079)
+  E3Q relay-off preset small_tau60_pwr1p5     5 runs, 0 zone results refused as loop-weak (no gains, no firing), 4 fired
+  E3Q preset small_tau60_pwr1p5     5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 1 flagged not soaked, 0 without sim truth, 4 fired
+  E3Q gates  small_tau60_pwr1p5     K_i worst 0.039 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop small_tau60_pwr1p5     overshoot M1 1.72 / ORACLE 1.93 C (allow +0.50), undershoot M1 0.20 / ORACLE 0.19 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+  E3Q E3y small_tau60_pwr1p5    @fitfail M1 | ORACLE (means; worst seed excess): over 1.72|1.93 worst-seed excess 0.41 (worst M1 2.20); raw entry 8.66|11.45 (excess -1.12, worst abs 9.64); under 0.20|0.19 (excess 0.11); settle 4344|2348 s (excess 8848); signed mean hi -0.04|-0.10 lo -0.12|-0.15; RMS 3.58|3.57; p2p 2.73|2.56; cone hi +0.40|+0.25 (excess +0.23) lo +0.33|+0.24 (shortfall -0.07) over 
+  E3Q SHIFT small_tau60_pwr1p5@fitfail e3y_over_raw_abs: 9.6406 beyond its limit 5.0000 (known shift, bound 19.8469)
+  E3Q KNOWN FAIL small_tau60_pwr1p5@fitfail e3y_settle_excess: 8848.0000 beyond its limit 1200.0000 (bound 10396.8000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q relay-off preset size_90min_3z          5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset size_90min_3z          5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  size_90min_3z          K_i worst 0.028 (gate 0.050), w_i worst 0.000 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop size_90min_3z          overshoot M1 2.08 / ORACLE 2.15 C (allow +0.50), undershoot M1 0.12 / ORACLE 0.15 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y size_90min_3z         @fitfail M1 | ORACLE (means; worst seed excess): over 2.08|2.15 worst-seed excess 0.91 (worst M1 2.79); raw entry 4.31|4.77 (excess 0.45, worst abs 4.98); under 0.12|0.15 (excess 0.21); settle 2110|1471 s (excess 2432); signed mean hi +0.21|-0.11 lo +0.14|-0.15; RMS 1.36|1.19; p2p 1.69|1.04; cone hi +0.33|+0.23 (excess +0.13) lo +0.31|+0.22 (shortfall -0.06) over 5 
+  E3Q KNOWN FAIL size_90min_3z@fitfail e3y_over_worst: 0.9126 beyond its limit 0.5000 (bound 3.7828; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_90min_3z@fitfail e3y_settle_excess: 2432.0000 beyond its limit 1200.0000 (bound 4398.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_90min_3z@fitfail e3y_mean_hi: 0.7487 beyond its limit 0.5000 (bound 1.4968; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q relay-off preset size_3h_3z             5 runs, 0 zone results refused as loop-weak (no gains, no firing), 5 fired
+  E3Q preset size_3h_3z             5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 5 fired
+  E3Q gates  size_3h_3z             K_i worst 0.036 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop size_3h_3z             overshoot M1 1.63 / ORACLE 2.08 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.04 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 5
+  E3Q E3y size_3h_3z            @fitfail M1 | ORACLE (means; worst seed excess): over 1.63|2.08 worst-seed excess -0.11 (worst M1 1.98); raw entry 1.75|3.13 (excess -0.41, worst abs 2.60); under 0.00|0.04 (excess 0.00); settle 2242|2600 s (excess 867); signed mean hi +0.99|+0.12 lo +0.94|+0.10; RMS 1.23|0.74; p2p 1.16|1.97; cone hi +0.71|+0.50 (excess +0.29) lo +0.70|+0.50 (shortfall -0.12) over 5
+  E3Q KNOWN FAIL size_3h_3z@fitfail e3y_mean_hi: 1.2101 beyond its limit 0.5000 (bound 2.4463; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_3h_3z@fitfail e3y_rms_excess: 0.8084 beyond its limit 0.7500 (bound 1.9415; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q run size_3h_3z_b20 seed 5: state 5 flags 0x80108 ticks 57600 (16.0 h) T_test 1105.0 (T* 1105.0) dwell 13800 s K_i 0.034 w_i 0.000 kinds 3/3/3 reason "whole-run limit of 16 h reached in the relay: Quick result"
+  E3Q relay-off preset size_3h_3z_b20         5 runs, 0 zone results refused as loop-weak (no gains, no firing), 4 fired
+  E3Q preset size_3h_3z_b20         5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 1 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 4 fired
+  E3Q preset size_3h_3z_b20         report-only closed loop (budget dwells or results Accept would refuse): 0 budget, 1 unacceptable fired
+  E3Q preset size_3h_3z_b20         E3v: 0 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 0.72 under 0.00 | ORACLE over 0.18 under 0.01 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q gates  size_3h_3z_b20         K_i worst 0.043 (gate 0.050), w_i worst 0.003 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop size_3h_3z_b20         overshoot M1 1.50 / ORACLE 0.16 C (allow +0.50), undershoot M1 0.02 / ORACLE 0.06 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 4
+  E3Q SHIFT size_3h_3z_b20@fitfail over_excess: 1.3455 beyond its limit 0.5000 (known shift, bound 3.9647)
+  E3Q E3y size_3h_3z_b20        @fitfail M1 | ORACLE (means; worst seed excess): over 1.50|0.16 worst-seed excess 2.02 (worst M1 2.18); raw entry 1.71|4.39 (excess -1.70, worst abs 1.98); under 0.02|0.06 (excess 0.00); settle 2046|981 s (excess 2898); signed mean hi +0.62|-0.04 lo +0.55|-0.06; RMS 0.85|0.24; p2p 1.31|0.42; cone hi +0.37|+0.18 (excess +0.25) lo +0.36|+0.17 (shortfall -0.14) over 4 
+  E3Q KNOWN FAIL size_3h_3z_b20@fitfail e3y_over_worst: 2.0179 beyond its limit 0.5000 (bound 4.9042; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_3h_3z_b20@fitfail e3y_settle_excess: 2898.0000 beyond its limit 1200.0000 (bound 8292.0000; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_3h_3z_b20@fitfail e3y_mean_hi: 0.9766 beyond its limit 0.5000 (bound 3.0541; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q KNOWN FAIL size_3h_3z_b20@fitfail e3y_rms_excess: 0.8462 beyond its limit 0.7500 (bound 2.7876; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q relay-off preset size_3h_3z_pwr0p7      5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset size_3h_3z_pwr0p7      5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q preset size_3h_3z_pwr0p7      report-only closed loop (budget dwells or results Accept would refuse): 3 budget, 2 unacceptable fired
+  E3Q preset size_3h_3z_pwr0p7      E3v: 3 flagged budget dwells (lowered T_test), report only: closed loop 5 fired, M1 over 1.75 under 0.22 | ORACLE over 1.19 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_3h_3z_pwr0p7      E3s: 0 unsoaked dwells refused (no gains), 5 relays skipped for time
+  E3Q gates  size_3h_3z_pwr0p7      K_i worst 0.041 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q relay-off preset size_6h_3z             5 runs, 0 zone results refused as loop-weak (no gains, no firing), 2 fired
+  E3Q preset size_6h_3z             5 runs: 5 done (3 dwell, 0 checkpoint stop, 2 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 2 fired
+  E3Q preset size_6h_3z             report-only closed loop (budget dwells or results Accept would refuse): 1 budget, 0 unacceptable fired
+  E3Q preset size_6h_3z             E3v: 1 flagged budget dwells (lowered T_test), report only: closed loop 1 fired, M1 over 2.29 under 0.00 | ORACLE over 2.98 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset size_6h_3z             E3s: 0 unsoaked dwells refused (no gains), 1 relays skipped for time
+  E3Q gates  size_6h_3z             K_i worst 0.082 (gate 0.050), w_i worst 0.002 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop size_6h_3z             overshoot M1 1.18 / ORACLE 2.91 C (allow +0.50), undershoot M1 0.13 / ORACLE 0.00 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 2
+  E3Q E3y size_6h_3z            @fitfail M1 | ORACLE (means; worst seed excess): over 1.18|2.91 worst-seed excess -1.55 (worst M1 1.25); raw entry 0.00|2.82 (excess -2.48, worst abs 0.00); under 0.13|0.00 (excess 0.22); settle 4525|5265 s (excess -590); signed mean hi +0.08|+1.06 lo -0.13|+1.04; RMS 1.18|1.53; p2p 5.26|3.17; cone hi +0.88|+0.60 (excess +0.44) lo +0.88|+0.59 (shortfall -0.12) over 
+  E3Q SHIFT size_6h_3z@fitfail e3y_mean_lo: 1.2228 beyond its limit 0.5000 (known shift, bound 1.3899)
+  E3Q KNOWN FAIL size_6h_3z@fitfail e3y_p2p_excess: 2.6910 beyond its limit 1.5000 (bound 3.1883; KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept))
+  E3Q SHIFT size_6h_3z@fitfail e3y_cone_over: 0.4444 beyond its limit 0.3500 (known shift, bound 0.6520)
+  E3Q relay-off preset hold_0p86              5 runs, 0 zone results refused as loop-weak (no gains, no firing), 1 fired
+  E3Q preset hold_0p86              5 runs: 5 done (5 dwell, 0 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 1 fired
+  E3Q preset hold_0p86              report-only closed loop (budget dwells or results Accept would refuse): 4 budget, 0 unacceptable fired
+  E3Q preset hold_0p86              E3v: 4 flagged budget dwells (lowered T_test), report only: closed loop 4 fired, M1 over 1.69 under 0.00 | ORACLE over 1.13 under 0.00 (worst), trips M1 0 ORACLE 0, bring-up trips 0
+  E3Q preset hold_0p86              E3s: 0 unsoaked dwells refused (no gains), 4 relays skipped for time
+  E3Q gates  hold_0p86              K_i worst 0.040 (gate 0.050), w_i worst 0.001 (gate 0.030); detector: outside -60..+40 C 0, hold over 0.91 0, false triggers 0
+  E3Q closed loop hold_0p86              overshoot M1 0.87 / ORACLE 0.98 C (allow +0.50), undershoot M1 0.00 / ORACLE 0.00 C (allow +0.50), misses of the 2 C reach M1 0 / ORACLE 0 of 1
+  E3Q E3y hold_0p86             @fitfail M1 | ORACLE (means; worst seed excess): over 0.87|0.98 worst-seed excess -0.11 (worst M1 0.87); raw entry 0.05|1.45 (excess -1.40, worst abs 0.05); under 0.00|0.00 (excess 0.00); settle 2927|2284 s (excess 643); signed mean hi +0.45|+0.28 lo +0.41|+0.27; RMS 0.61|0.52; p2p 1.73|1.07; cone hi +0.79|+0.72 (excess +0.08) lo +0.79|+0.72 (shortfall -0.07) over 1
+  E3Q relay-off preset hold_1p10              5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset hold_1p10              5 runs: 5 done (0 dwell, 5 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q relay-off preset hold_1p20              5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset hold_1p20              5 runs: 5 done (0 dwell, 5 checkpoint stop, 0 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q relay-off preset hold_1p10_6h           5 runs, 0 zone results refused as loop-weak (no gains, no firing), 0 fired
+  E3Q preset hold_1p10_6h           5 runs: 5 done (0 dwell, 0 checkpoint stop, 5 reach stop), 0 aborted, 0 at the 16 h cap, 0 flagged not soaked, 0 without sim truth, 0 fired
+  E3Q fit-failed pass: 73 gated firings, 204 NO_RELAY_FIT zone results Accept can store, 10 unacceptable fired
+  E3Q bring-up g3: 20 of 122 runs tripped it first (E3d rate 0.154 -> limit 20.8)
+  E3Q detector: 81 runs with truth, mean T_test error -1.4 C (min -32.5, max +8.8), mean absolute 2.3 C
+  E3Q known shifts hit: 111
+  E3Q KNOWN FAIL list (gates M1 fails today, bound = measured x 1.2, TODO coordinator ruling): 83
+  E3Q KNOWN FAIL #1 big_uncoupled e3y_over_worst: 0.7119 beyond 0.5000 (bound 0.8543)
+  E3Q KNOWN FAIL #2 big_uncoupled e3y_settle_excess: 1667.0000 beyond 1200.0000 (bound 2000.4000)
+  E3Q KNOWN FAIL #3 big_dead_time_x2 e3y_over_worst: 0.5385 beyond 0.5000 (bound 0.6463)
+  E3Q KNOWN FAIL #4 big_coupling_strong e3y_over_worst: 0.5608 beyond 0.5000 (bound 0.6730)
+  E3Q KNOWN FAIL #5 big_coupling_vstrong e3y_over_worst: 0.7240 beyond 0.5000 (bound 0.8689)
+  E3Q KNOWN FAIL #6 big_coupling_vstrong e3y_settle_excess: 1692.0000 beyond 1200.0000 (bound 2030.4000)
+  E3Q KNOWN FAIL #7 size_20min_1z e3y_over_worst: 2.6080 beyond 0.6086 (bound 3.1297)
+  E3Q KNOWN FAIL #8 size_20min_1z e3y_over_raw_abs: 12.8438 beyond 5.0000 (bound 15.4125)
+  E3Q KNOWN FAIL #9 size_20min_1z e3y_settle_excess: 3231.0000 beyond 1200.0000 (bound 3877.2000)
+  E3Q KNOWN FAIL #10 size_20min_1z e3y_mean_lo_abs: 1.1734 beyond 1.0000 (bound 1.4081)
+  E3Q KNOWN FAIL #11 small_tau15 bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #12 small_tau15_b20 bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #13 small_tau30_b50 bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #14 small_tau30_pwr0p7 K_i: 0.0534 beyond 0.0500 (bound 0.0641)
+  E3Q KNOWN FAIL #15 small_tau30_pwr0p7 e3y_over_worst: 4.5940 beyond 0.9702 (bound 5.5129)
+  E3Q KNOWN FAIL #16 small_tau30_pwr0p7 e3y_under_worst: 0.5585 beyond 0.5481 (bound 0.6702)
+  E3Q KNOWN FAIL #17 small_tau30_pwr0p7 e3y_over_raw_abs: 14.5156 beyond 5.0000 (bound 17.4188)
+  E3Q KNOWN FAIL #18 small_tau30_pwr0p7 e3y_over_raw_excess: 4.1484 beyond 1.5000 (bound 4.9781)
+  E3Q KNOWN FAIL #19 small_tau30_pwr0p7 e3y_settle_excess: 6108.0000 beyond 1200.0000 (bound 7329.6000)
+  E3Q KNOWN FAIL #20 small_tau30_pwr0p7 e3y_mean_lo: 0.5585 beyond 0.5000 (bound 0.6702)
+  E3Q KNOWN FAIL #21 small_tau30_pwr0p7 e3y_mean_lo_abs: 1.9065 beyond 1.0000 (bound 2.2878)
+  E3Q KNOWN FAIL #22 small_tau30_pwr0p7 e3y_rms_excess: 0.7503 beyond 0.7500 (bound 0.9004)
+  E3Q KNOWN FAIL #23 small_tau30_pwr0p7 e3y_p2p_excess: 1.8319 beyond 1.5000 (bound 2.1983)
+  E3Q KNOWN FAIL #24 small_tau30_pwr1p5 bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #25 small_tau60_pwr0p7 e3y_over_raw_abs: 5.8125 beyond 5.0000 (bound 6.9750)
+  E3Q KNOWN FAIL #26 small_tau60_pwr0p7 e3y_settle_excess: 5518.0000 beyond 1200.0000 (bound 6621.6000)
+  E3Q KNOWN FAIL #27 small_tau60_pwr0p7 e3y_mean_lo_abs: 1.0335 beyond 1.0000 (bound 1.2402)
+  E3Q KNOWN FAIL #28 small_tau60_pwr1p5 e3y_over_worst: 0.7395 beyond 0.5000 (bound 0.8874)
+  E3Q KNOWN FAIL #29 small_tau60_pwr1p5 e3y_over_raw_abs: 9.4844 beyond 5.0000 (bound 11.3813)
+  E3Q KNOWN FAIL #30 small_tau60_pwr1p5 e3y_settle_excess: 9359.0000 beyond 1200.0000 (bound 11230.8000)
+  E3Q KNOWN FAIL #31 size_90min_3z e3y_over_worst: 0.6741 beyond 0.5000 (bound 0.8090)
+  E3Q KNOWN FAIL #32 size_90min_3z e3y_over_raw_abs: 5.1406 beyond 5.0000 (bound 6.1688)
+  E3Q KNOWN FAIL #33 size_3h_3z e3y_settle_excess: 2074.0000 beyond 1200.0000 (bound 2488.8000)
+  E3Q KNOWN FAIL #34 size_6h_3z e3y_over_worst: 0.6119 beyond 0.5000 (bound 0.7343)
+  E3Q KNOWN FAIL #35 big_uncoupled@fitfail e3y_mean_hi: 1.5186 beyond 0.5000 (bound 3.2293)
+  E3Q KNOWN FAIL #36 big_uncoupled@fitfail e3y_rms_excess: 1.1912 beyond 0.7500 (bound 2.7888)
+  E3Q KNOWN FAIL #37 big_uneven_power70@fitfail e3y_mean_hi: 0.7782 beyond 0.5000 (bound 1.4609)
+  E3Q KNOWN FAIL #38 big_top_loss_x1p5@fitfail e3y_mean_hi: 1.2722 beyond 0.5000 (bound 2.4016)
+  E3Q KNOWN FAIL #39 big_top_loss_x1p5@fitfail e3y_rms_excess: 0.9536 beyond 0.7500 (bound 2.0044)
+  E3Q KNOWN FAIL #40 big_dead_time_x2@fitfail e3y_mean_hi: 1.6358 beyond 0.5000 (bound 3.5975)
+  E3Q KNOWN FAIL #41 big_dead_time_x2@fitfail e3y_rms_excess: 1.3070 beyond 0.7500 (bound 3.1551)
+  E3Q KNOWN FAIL #42 big_underpowered_top@fitfail e3y_over_worst: 0.6569 beyond 0.5000 (bound 1.6033)
+  E3Q KNOWN FAIL #43 big_underpowered_top@fitfail e3y_settle_excess: 2182.0000 beyond 1200.0000 (bound 4460.4000)
+  E3Q KNOWN FAIL #44 big_underpowered_top@fitfail e3y_mean_hi: 1.1990 beyond 0.5000 (bound 2.0605)
+  E3Q KNOWN FAIL #45 big_underpowered_top@fitfail e3y_rms_excess: 0.8729 beyond 0.7500 (bound 1.6179)
+  E3Q KNOWN FAIL #46 big_coupling_strong@fitfail e3y_mean_hi: 1.1653 beyond 0.5000 (bound 2.7603)
+  E3Q KNOWN FAIL #47 big_coupling_strong@fitfail e3y_rms_excess: 0.7712 beyond 0.7500 (bound 2.3112)
+  E3Q KNOWN FAIL #48 big_coupling_vstrong@fitfail e3y_over_worst: 0.5142 beyond 0.5000 (bound 1.8570)
+  E3Q KNOWN FAIL #49 big_coupling_vstrong@fitfail e3y_mean_hi: 1.5222 beyond 0.5000 (bound 3.1569)
+  E3Q KNOWN FAIL #50 big_coupling_vstrong@fitfail e3y_rms_excess: 1.1862 beyond 0.7500 (bound 2.6555)
+  E3Q KNOWN FAIL #51 asym_unc_power70@fitfail e3y_mean_hi: 1.0116 beyond 0.5000 (bound 1.8228)
+  E3Q KNOWN FAIL #52 asym_unc_toploss@fitfail e3y_mean_hi: 1.4893 beyond 0.5000 (bound 2.5433)
+  E3Q KNOWN FAIL #53 asym_unc_toploss@fitfail e3y_rms_excess: 1.0848 beyond 0.7500 (bound 2.0503)
+  E3Q KNOWN FAIL #54 size_20min_1z@fitfail e3y_over_raw_abs: 12.5391 beyond 5.0000 (bound 21.9469)
+  E3Q KNOWN FAIL #55 size_20min_1z@fitfail e3y_mean_lo_abs: 1.3643 beyond 1.0000 (bound 1.5290)
+  E3Q KNOWN FAIL #56 size_20min_1z@fitfail e3y_p2p_excess: 1.6971 beyond 1.5000 (bound 2.5996)
+  E3Q KNOWN FAIL #57 small_tau15@fitfail aborted_runs: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #58 small_tau15@fitfail bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #59 small_tau15_b20@fitfail aborted_runs: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #60 small_tau15_b20@fitfail bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #61 small_tau30_b50@fitfail aborted_runs: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #62 small_tau30_b50@fitfail bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #63 small_tau30_pwr0p7@fitfail e3y_over_worst: 6.2990 beyond 0.9702 (bound 10.5664)
+  E3Q KNOWN FAIL #64 small_tau30_pwr0p7@fitfail e3y_over_raw_abs: 15.2422 beyond 5.0000 (bound 22.7626)
+  E3Q KNOWN FAIL #65 small_tau30_pwr0p7@fitfail e3y_over_raw_excess: 4.8750 beyond 1.5000 (bound 10.1531)
+  E3Q KNOWN FAIL #66 small_tau30_pwr0p7@fitfail e3y_settle_excess: 4257.0000 beyond 1200.0000 (bound 7309.2000)
+  E3Q KNOWN FAIL #67 small_tau30_pwr0p7@fitfail e3y_mean_lo_abs: 1.6223 beyond 1.0000 (bound 1.9962)
+  E3Q KNOWN FAIL #68 small_tau30_pwr0p7@fitfail e3y_cone_over: 0.3552 beyond 0.3500 (bound 0.6160)
+  E3Q KNOWN FAIL #69 small_tau30_pwr1p5@fitfail aborted_runs: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #70 small_tau30_pwr1p5@fitfail bringup_g3: 5.0000 beyond 0.0000 (bound 5.0000)
+  E3Q KNOWN FAIL #71 small_tau60_pwr0p7@fitfail e3y_over_raw_abs: 6.0703 beyond 5.0000 (bound 17.7188)
+  E3Q KNOWN FAIL #72 small_tau60_pwr0p7@fitfail e3y_settle_excess: 5909.0000 beyond 1200.0000 (bound 7005.6000)
+  E3Q KNOWN FAIL #73 small_tau60_pwr1p5@fitfail e3y_settle_excess: 8848.0000 beyond 1200.0000 (bound 10396.8000)
+  E3Q KNOWN FAIL #74 size_90min_3z@fitfail e3y_over_worst: 0.9126 beyond 0.5000 (bound 3.7828)
+  E3Q KNOWN FAIL #75 size_90min_3z@fitfail e3y_settle_excess: 2432.0000 beyond 1200.0000 (bound 4398.0000)
+  E3Q KNOWN FAIL #76 size_90min_3z@fitfail e3y_mean_hi: 0.7487 beyond 0.5000 (bound 1.4968)
+  E3Q KNOWN FAIL #77 size_3h_3z@fitfail e3y_mean_hi: 1.2101 beyond 0.5000 (bound 2.4463)
+  E3Q KNOWN FAIL #78 size_3h_3z@fitfail e3y_rms_excess: 0.8084 beyond 0.7500 (bound 1.9415)
+  E3Q KNOWN FAIL #79 size_3h_3z_b20@fitfail e3y_over_worst: 2.0179 beyond 0.5000 (bound 4.9042)
+  E3Q KNOWN FAIL #80 size_3h_3z_b20@fitfail e3y_settle_excess: 2898.0000 beyond 1200.0000 (bound 8292.0000)
+  E3Q KNOWN FAIL #81 size_3h_3z_b20@fitfail e3y_mean_hi: 0.9766 beyond 0.5000 (bound 3.0541)
+  E3Q KNOWN FAIL #82 size_3h_3z_b20@fitfail e3y_rms_excess: 0.8462 beyond 0.7500 (bound 2.7876)
+  E3Q KNOWN FAIL #83 size_6h_3z@fitfail e3y_p2p_excess: 2.6910 beyond 1.5000 (bound 3.1883)
+  E3Q uneven seed 1: result kind 3 flags 0x80002 Kp 0.0178 0.0129 0.0126; M1 over 0.72 under 0.62 settle 3064 s reach 1 | ORACLE over 0.99 under 0.00
+  E3Q uneven seed 2: result kind 1 flags 0xA8000 Kp 0.0194 0.0136 0.0136; M1 over 1.62 under 0.00 settle 2009 s reach 1 | ORACLE over 1.59 under 0.00
+  E3Q uneven seed 3: result kind 1 flags 0xA8000 Kp 0.0198 0.0139 0.0139; M1 over 1.56 under 0.00 settle 2159 s reach 1 | ORACLE over 1.68 under 0.00
+  E3Q uneven closed loop: LOW_CONFIDENCE on 2 of 3 runs; overshoot M1 1.30 / ORACLE 1.42 C, undershoot M1 0.21 / ORACLE 0.00 C
+  E3Q F3 pin big_uncoupled: arrival-wait ticks 500, mid-duty zone-ticks 0, frozen zone-ticks 546 (after 300 s of the wait 180, with the true 300 s rise under the floor 0), guard trips 0
+  E3Q F3 pin big_top_loss_x1p5: arrival-wait ticks 588, mid-duty zone-ticks 317, frozen zone-ticks 678 (after 300 s of the wait 337, with the true 300 s rise under the floor 0), guard trips 0
+  E3Q F3 pin big_dead_time_x2: arrival-wait ticks 479, mid-duty zone-ticks 0, frozen zone-ticks 595 (after 300 s of the wait 151, with the true 300 s rise under the floor 0), guard trips 0
+  E3Q F3 pin big_underpowered_top: arrival-wait ticks 435, mid-duty zone-ticks 322, frozen zone-ticks 462 (after 300 s of the wait 112, with the true 300 s rise under the floor 0), guard trips 0
+  E3Q G2B dead element big_underpowered_top kill 12000 (0 = in hold) at tick 12000: pre-kill trips 0, first trip reason g1 at 13004 s (latency 16.7 min)
+  E3Q G2B dead element big_underpowered_top kill 20000 (0 = in hold) at tick 20000: pre-kill trips 0, first trip reason g4 at 20898 s (latency 15.0 min)
+  E3Q G2B dead element big_underpowered_top kill 0 (0 = in hold) at tick 29050: pre-kill trips 0, first trip reason g4 at 30070 s (latency 17.0 min)
+  E3Q G2B dead element size_6h_3z kill 12000 (0 = in hold) at tick 12000: pre-kill trips 0, first trip reason g4 at 12912 s (latency 15.2 min)
+  E3Q G2B dead element size_6h_3z kill 20000 (0 = in hold) at tick 20000: pre-kill trips 0, first trip reason g4 at 20755 s (latency 12.6 min)
+  E3Q G2B dead element size_6h_3z kill 0 (0 = in hold) at tick 30568: pre-kill trips 0, first trip reason g1 at 31619 s (latency 17.5 min)
+  E3Q G2B healthy pin big_underpowered_top: 3 firings, guard 1/2 trips 0
+  E3Q G2B healthy pin asym_unc_power70: 3 firings, guard 1/2 trips 0
+  E3Q G2B healthy pin size_6h_3z: 3 firings, guard 1/2 trips 0
+  E3Q G2B healthy pin size_3h_3z_pwr0p7: 3 firings, guard 1/2 trips 0
+  E3Q G2B healthy pin hold_0p86: 3 firings, guard 1/2 trips 0
+  E3Q no-relay big_uncoupled (kind 2, Ti 5117 s, L 543 s, Kp 0.0128): offset over time since the setpoint reached the peak, at 5/10/20/30/45/60/90 min (worst zone, C): -28.3 -19.1 -8.7 -3.4 +0.6 +1.8 +0.8; overshoot 1.92, persistent offset below 0.00, within 2 C for good after 2084 s
+  E3Q no-relay big_uneven_power70 (kind 2, Ti 4401 s, L 543 s, Kp 0.0178): offset over time since the setpoint reached the peak, at 5/10/20/30/45/60/90 min (worst zone, C): -28.2 -23.7 -15.0 -7.2 -2.4 -1.5 -0.9; overshoot 0.72, persistent offset below 0.62, within 2 C for good after 3064 s
+  E3Q no-relay big_dead_time_x2 (kind 2, Ti 5217 s, L 543 s, Kp 0.0128): offset over time since the setpoint reached the peak, at 5/10/20/30/45/60/90 min (worst zone, C): -27.9 -17.8 -7.9 -2.9 +1.0 +2.2 +0.9; overshoot 2.28, persistent offset below 0.00, within 2 C for good after 4533 s
+  E3Q no-relay small_tau30_b50 (kind 2, Ti 1136 s, L 568 s, Kp 0.0023): offset over time since the setpoint reached the peak, at 5/10/20/30/45/60/90 min (worst zone, C): -13.0 -3.9 -2.4 -3.4 -3.3 -0.8 -4.5; overshoot 0.16, persistent offset below 2.48, within 2 C for good after 7586 s
+  E3Q no-relay size_20min_1z (kind 2, Ti 1145 s, L 572 s, Kp 0.0046): offset over time since the setpoint reached the peak, at 5/10/20/30/45/60/90 min (worst zone, C): -16.0 -9.1 -2.6 -1.9 -3.0 -2.1 -1.1; overshoot 0.69, persistent offset below 1.02, within 2 C for good after 7858 s
+  E3Q unit F abort 0: "zone 1: guard 3: zone over-temperature"
+  E3Q unit F abort 1: "run paused (operator or safety pause): an autotune run cannot be resumed"
+  E3Q unit F abort 2: "m1 user abort"
+  E3Q unit F abort dead zone: "zone 2 or a neighbour: element weak or dead, or TC out of place"
+  E3Q unit F abort element death: "zone 2 or a neighbour: element weak or dead, or TC out of place"
+  E3Q unit F refusal: "Test temperature 2012 F is above the kiln maximum 1832 F (zone 1). The highest allowed is 1796 F."
+  E3Q unit F refusal (zone reads): "zone 1 reads 77.0F, at or above T_test - 180F (14.0F): let it cool or lower T_test"
+  E3Q aux off: ticks 46330 -> 46330, flags 0x4010C
+  E3Q aux on: ticks 46330 -> 48320, flags 0x4110C
+  E3Q g12study CT shadow detector over 36 E3R element-kill traces and every other e3q trace (K4 always closed, CT model 14 A, rise 0.9 s, fall 7 s, 0.25 A noise, 4 % stale bursts):
+  E3Q DEFAULTS big_uncoupled        max 1300 C relay     : state 5 11.6 h flags 0x4010C T_test 910 est_cp 21900 s kinds 1/1/1 Kp x oracle 0.86/0.86/0.86 Ti x oracle 0.83/0.83/0.83
+  E3Q DEFAULTS big_top_loss_x1p5    max 1300 C relay     : state 5 11.5 h flags 0x4010C T_test 910 est_cp 21990 s kinds 1/1/1 Kp x oracle 0.89/0.89/0.89 Ti x oracle 0.87/0.87/0.87
+  E3Q DEFAULTS size_3h_3z           max 1300 C relay     : state 5 11.5 h flags 0x4010C T_test 910 est_cp 21730 s kinds 1/1/1 Kp x oracle 0.88/0.88/0.88 Ti x oracle 0.84/0.84/0.84
+  E3Q DEFAULTS size_6h_3z           max 1300 C relay     : state 5 14.4 h flags 0x4010E T_test 910 est_cp 23855 s kinds 1/1/1 Kp x oracle 0.83/0.83/0.84 Ti x oracle 0.81/0.81/0.81
+  E3Q DEFAULTS size_90min_3z        max 1300 C relay     : state 5 8.7 h flags 0x4010C T_test 910 est_cp 24180 s kinds 1/1/1 Kp x oracle 0.86/0.86/0.86 Ti x oracle 0.84/0.84/0.84
+  E3Q DEFAULTS small_tau30_b50      max 1300 C relay     : state 5 10.3 h flags 0x4010C T_test 910 est_cp 24211 s kinds 1/1/0 Kp x oracle 0.69/0.70/nan Ti x oracle 1.03/1.03/nan
+  E3Q DEFAULTS small_tau60_pwr1p5   max 1300 C relay     : state 5 10.2 h flags 0x4010E T_test 910 est_cp 23130 s kinds 1/1/1 Kp x oracle 0.74/0.74/0.73 Ti x oracle 1.01/1.01/1.01
+  E3Q DEFAULTS size_3h_3z           max  900 C relay     : state 5 10.1 h flags 0x4010C T_test 765 est_cp 18591 s kinds 1/1/1 Kp x oracle 0.88/0.88/0.88 Ti x oracle 0.87/0.87/0.87
+  E3Q DEFAULTS size_90min_3z        max  800 C relay     : state 5 7.7 h flags 0x4010C T_test 680 est_cp 17656 s kinds 1/1/1 Kp x oracle 0.85/0.85/0.85 Ti x oracle 0.87/0.87/0.87
+  E3Q DEFAULTS small_tau60_pwr1p5   max  900 C relay     : state 5 10.7 h flags 0x4010C T_test 765 est_cp 19151 s kinds 1/1/1 Kp x oracle 0.73/0.72/0.72 Ti x oracle 1.01/1.01/1.01
+  E3Q DEFAULTS big_uncoupled        max 1300 C fit-failed: state 5 11.6 h flags 0x4010C T_test 910 est_cp 21900 s kinds 3/3/3 Kp x oracle 0.71/0.73/0.71 Ti x oracle 5.62/5.65/5.62
+  E3Q DEFAULTS big_top_loss_x1p5    max 1300 C fit-failed: state 5 11.5 h flags 0x4010C T_test 910 est_cp 21990 s kinds 3/3/3 Kp x oracle 0.84/0.86/0.76 Ti x oracle 5.56/5.55/3.44
+  E3Q DEFAULTS size_3h_3z           max 1300 C fit-failed: state 5 11.5 h flags 0x4010C T_test 910 est_cp 21730 s kinds 3/3/3 Kp x oracle 0.71/0.72/0.71 Ti x oracle 5.64/5.63/5.64
+  E3Q DEFAULTS size_6h_3z           max 1300 C fit-failed: state 5 14.4 h flags 0x4010E T_test 910 est_cp 23855 s kinds 3/3/3 Kp x oracle 0.57/0.58/0.57 Ti x oracle 12.21/12.37/12.19
+  E3Q DEFAULTS size_90min_3z        max 1300 C fit-failed: state 5 8.7 h flags 0x4010C T_test 910 est_cp 24180 s kinds 3/3/3 Kp x oracle 0.67/0.69/0.67 Ti x oracle 2.87/2.92/2.89
+  E3Q DEFAULTS small_tau30_b50      max 1300 C fit-failed: state 5 10.3 h flags 0x4010C T_test 910 est_cp 24211 s kinds 3/3/0 Kp x oracle 0.51/0.60/nan Ti x oracle 0.86/0.78/nan
+  E3Q DEFAULTS small_tau60_pwr1p5   max 1300 C fit-failed: state 5 10.2 h flags 0x4010E T_test 910 est_cp 23130 s kinds 3/3/3 Kp x oracle 0.53/0.66/0.53 Ti x oracle 0.99/0.91/0.99
+  E3Q DEFAULTS size_3h_3z           max  900 C fit-failed: state 5 10.1 h flags 0x4010C T_test 765 est_cp 18591 s kinds 3/3/3 Kp x oracle 0.71/0.71/0.71 Ti x oracle 5.88/5.97/5.96
+  E3Q DEFAULTS size_90min_3z        max  800 C fit-failed: state 5 7.7 h flags 0x4010C T_test 680 est_cp 17656 s kinds 3/3/3 Kp x oracle 0.57/0.69/0.69 Ti x oracle 3.25/3.26/3.25
+  E3Q DEFAULTS small_tau60_pwr1p5   max  900 C fit-failed: state 5 10.7 h flags 0x4010C T_test 765 est_cp 19151 s kinds 3/3/3 Kp x oracle 0.83/0.84/0.85 Ti x oracle 0.86/0.88/0.91
+  E3Q LOWMAX small_tau60_pwr1p5   max  800 C NEW (default, 300): state 5 13.7 h T_test 680 kinds 1/1/1 result flags 0xA8000/0xA8000/0xA8000
+  E3Q LOWMAX small_tau60_pwr1p5   max  800 C OLD (0.85, 150): state 5 14.0 h T_test 680 kinds 1/1/1 result flags 0xA8000/0xA8000/0xA8000
+  E3Q LOWMAX small_tau60_pwr1p5   max  900 C NEW (default, 300): state 5 10.7 h T_test 765 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX small_tau60_pwr1p5   max  900 C OLD (0.85, 150): state 5 12.8 h T_test 765 kinds 1/1/1 result flags 0xA8000/0xA8000/0xA8000
+  E3Q LOWMAX small_tau60_pwr1p5   max 1000 C NEW (default, 300): state 5 10.7 h T_test 800 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX small_tau60_pwr1p5   max 1000 C OLD (0.85, 150): state 5 11.5 h T_test 850 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_90min_3z        max  800 C NEW (default, 300): state 5 7.7 h T_test 680 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_90min_3z        max  800 C OLD (0.85, 150): state 5 9.4 h T_test 680 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_90min_3z        max  900 C NEW (default, 300): state 5 7.9 h T_test 765 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_90min_3z        max  900 C OLD (0.85, 150): state 5 10.0 h T_test 765 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_90min_3z        max 1000 C NEW (default, 300): state 5 8.1 h T_test 800 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_90min_3z        max 1000 C OLD (0.85, 150): state 5 10.7 h T_test 850 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_3h_3z           max  800 C NEW (default, 300): state 5 9.7 h T_test 680 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_3h_3z           max  800 C OLD (0.85, 150): state 5 9.3 h T_test 680 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_3h_3z           max  900 C NEW (default, 300): state 5 10.1 h T_test 765 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_3h_3z           max  900 C OLD (0.85, 150): state 5 13.5 h T_test 765 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_3h_3z           max 1000 C NEW (default, 300): state 5 10.8 h T_test 800 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+  E3Q LOWMAX size_3h_3z           max 1000 C OLD (0.85, 150): state 5 13.3 h T_test 850 kinds 1/1/1 result flags 0x88000/0x88000/0x88000
+E3Q verdict: PASS (4441/4441 checks passed)

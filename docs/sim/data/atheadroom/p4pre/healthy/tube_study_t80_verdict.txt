@@ -1,0 +1,3 @@
+HRC FIRE n=3418 zone 2 level 1120.6 P 0.818 thr 0.80 multi
+done (380 harness checks, 0 failed)
+EXITED 0 after 306 s

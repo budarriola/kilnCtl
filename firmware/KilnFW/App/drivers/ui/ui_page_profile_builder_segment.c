@@ -10,6 +10,7 @@
 #include "ui_page_profile_builder_review.h"
 #include "ui_page_profile_builder_zones.h"
 #include "ui_profile_builder_segment_logic.h"
+#include "ui_page_home_graph.h" /* ui_page_home_format_hm_words: L9 */
 #include "ui_theme.h"
 #include "ui_unit_entry.h"
 #include "ui_topbar.h"
@@ -106,7 +107,7 @@ static void refresh(void)
     snprintf(buf, sizeof(buf), "%.0f %s/hr", (double)unit_pref_convert(seg->ramp_c_per_hr, pref, UNIT_PREF_KIND_RATE),
              unit_pref_suffix(pref));
     lv_label_set_text(s_ramp_val_label, buf);
-    snprintf(buf, sizeof(buf), "%u min", (unsigned)seg->dwell_min);
+    ui_page_home_format_hm_words((uint32_t)seg->dwell_min * 60u, buf, sizeof(buf)); /* L9 */
     lv_label_set_text(s_dwell_val_label, buf);
 
     char title_buf[32];
@@ -387,7 +388,7 @@ lv_obj_t *ui_page_profile_builder_segment_build(void)
 
     s_target_cap_label = lv_obj_get_child(build_card(s_cards_row, "Target", &s_target_val_label, target_card_cb), 0);
     s_ramp_cap_label = lv_obj_get_child(build_card(s_cards_row, "Ramp", &s_ramp_val_label, ramp_card_cb), 0);
-    build_card(s_cards_row, "Dwell min", &s_dwell_val_label, dwell_card_cb);
+    build_card(s_cards_row, "Dwell", &s_dwell_val_label, dwell_card_cb);
 
     lv_obj_t *nav_row2 = lv_obj_create(scr);
     lv_obj_set_width(nav_row2, lv_pct(100));

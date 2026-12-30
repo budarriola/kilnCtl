@@ -1,0 +1,111 @@
+diff --git a/firmware/KilnFW/App/test/sim_plant.c b/firmware/KilnFW/App/test/sim_plant.c
+index 93e3f8fee..ea36e8101 100644
+--- a/firmware/KilnFW/App/test/sim_plant.c
++++ b/firmware/KilnFW/App/test/sim_plant.c
+@@ -673,8 +673,42 @@ static void sim_kiln_sensor_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *
+  * and the supply walk run ONCE per outer tick with the full dt_s, so a change of n during a heat-up
+  * cannot re-space the delay ring. A plant whose poles are all >= 2 dt takes exactly one sub-step:
+  * bit-identical to before. A stiffness needing more than 64 sub-steps sets state->substep_capped. */
++
++/* TCNOISE study (docs/sim/TCNOISE_STUDY.md), host only, DEFAULT OFF. KILN_TCNOISE="zone,A_off,B_on,tau_s[,T0[,seed]]": the reading of that physical zone carries an additive x that follows the zone's own relay:
++ * relay opens -> x = -A (A_off C, +-25 % per edge) at once; relay closes -> x = +B (B_on C median, 20 % of edges 4 x larger), then decays with tau_s; x is scaled by a ramp of the true sensor temperature from T0 to T0+10 C
++ * (default T0 = 940 C, the real onset lies between 846 and 946 C). Real numbers (measured on the owner's kiln 2026-12-26): A 11, B 2.5 (median first sample after closing), tau 15 s. */
++static struct { int init, zone; float a, b, tau, t0; uint32_t seed; } g_tcn;
++static void tcn_init(void)
++{
++    g_tcn.init = 1, g_tcn.zone = -1;
++    const char *e = getenv("KILN_TCNOISE");
++    if (!e || !*e) return;
++    double a = 11, b = 2.5, tau = 15, t0 = 940, seed = 77; int z = 2;
++    if (sscanf(e, "%d,%lf,%lf,%lf,%lf,%lf", &z, &a, &b, &tau, &t0, &seed) < 1) return;
++    g_tcn.zone = z, g_tcn.a = (float)a, g_tcn.b = (float)b, g_tcn.tau = (float)tau, g_tcn.t0 = (float)t0, g_tcn.seed = (uint32_t)seed;
++}
++static float tcn_unit(sim_kiln_state_t *s) { s->tcn_rng = s->tcn_rng * 1664525u + 1013904223u; return (float)((s->tcn_rng >> 8) & 0xFFFFFF) / 16777216.0f; }
++static void tcn_step(sim_kiln_state_t *s, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
++{
++    if (!g_tcn.init) tcn_init();
++    const int z = g_tcn.zone;
++    if (z < 0 || z >= cfg->zone_count || !duty) return;
++    if (s->tcn_rng == 0) s->tcn_rng = g_tcn.seed ? g_tcn.seed : 77u;
++    const bool on = (cfg->ok4.on && cfg->ok4.one_zone ? duty[0] : duty[z]) > 0.5f;
++    float ramp = (s->zone[z].sensor_c - g_tcn.t0) / 10.0f; ramp = ramp < 0.0f ? 0.0f : (ramp > 1.0f ? 1.0f : ramp);
++    if (!s->tcn_have_prev[z]) s->tcn_have_prev[z] = true, s->tcn_prev_on[z] = on;
++    if (on != s->tcn_prev_on[z]) {
++        s->tcn_edges++;
++        const float scale = 0.75f + 0.5f * tcn_unit(s);
++        if (!on) s->tcn_x[z] = -g_tcn.a * scale * ramp;
++        else { const float big = tcn_unit(s) < 0.2f ? 4.0f : 1.0f; s->tcn_x[z] = g_tcn.b * big * (0.5f + tcn_unit(s)) * ramp; }
++        s->tcn_prev_on[z] = on;
++    } else if (on) s->tcn_x[z] *= expf(-dt_s / g_tcn.tau);
++}
++
+ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
+ {
++    tcn_step(state, cfg, duty, dt_s);
+     if (cfg->ok4.on) { /* ownerkiln round 4: one implicit system, no sub-stepping (unconditionally stable); the sensor pipeline (tube) as for every plant */
+         double p[3];
+         ok4_power(state, cfg, duty, p);
+@@ -863,6 +897,7 @@ float sim_kiln_reading_c(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cf
+                         ? state->frozen_c[physical]
+                         : state->zone[physical].sensor_c;
+ 
++    value_c += state->tcn_x[physical]; /* TCNOISE study, 0 unless KILN_TCNOISE is set */
+     if (cfg->ok4.on) value_c -= (float)cfg->ok4.offset_c[physical]; /* ownerkiln round 4: the top thermocouple reads low (reading = bead - offset) */
+ 
+     /* A frozen sensor must read bit-identical for guard 7 to see it, so
+diff --git a/firmware/KilnFW/App/test/sim_plant.h b/firmware/KilnFW/App/test/sim_plant.h
+index 6d0040ab0..cee4c36cc 100644
+--- a/firmware/KilnFW/App/test/sim_plant.h
++++ b/firmware/KilnFW/App/test/sim_plant.h
+@@ -401,6 +401,8 @@ typedef struct {
+     uint32_t          supply_rng;
+     float             comp[SIM_KILN_MAX_ZONES][3]; /* Kahan carries for E, L, S (compensated_accumulation) */
+     double            ok4_t[SIM_OK4_N]; /* ok4 plant node temperatures (cfg->ok4.on only) */
++    /* TCNOISE study (host only, default off, env KILN_TCNOISE): additive reading disturbance that follows the zone's own relay; see sim_plant.c tcn_step */
++    float             tcn_x[SIM_KILN_MAX_ZONES]; bool tcn_prev_on[SIM_KILN_MAX_ZONES]; bool tcn_have_prev[SIM_KILN_MAX_ZONES]; uint32_t tcn_rng; uint32_t tcn_edges;
+     bool              ok4_one_zone;    /* copy of cfg->ok4.one_zone set by sim_kiln_reset: the zone[] views are then [thermocouple section, other, other], the true sections are ok4_t[0..2] bottom / mid / top */
+ } sim_kiln_state_t;
+ 
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index b908f25a0..259b5cf9c 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -726,6 +726,17 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+             tl_on[z] += cmd ? 1.0 : 0.0;
+             duty[z] = sim_relay_lag_step(&s_lag[z], cmd, 0.5f, 1.0f) ? 1.0f : 0.0f;
+         }
++        { /* TCNOISE study (docs/sim/TCNOISE_STUDY.md), default off: RX_TCNTRACE=<csv> one row per 10 s (reading the executor sees, relay as the plant gets it, PID duty, true node) and the relay edge count per zone */
++            static FILE *tcnf; static int tcn_init_done; static long tcn_edges[NZ]; static int tcn_prev[NZ];
++            if (!tcn_init_done) { tcn_init_done = 1; if (getenv("RX_TCNTRACE")) { tcnf = fopen(getenv("RX_TCNTRACE"), "wb"); if (tcnf) fprintf(tcnf, "t,dwell,state,sp,r0,r1,r2,on0,on1,on2,pd0,pd1,pd2,s0,s1,s2,edges0,edges1,edges2\n"); } }
++            if (tcnf) {
++                for (int z = 0; z < nz; z++) { const int on = duty[z] > 0.5f; if (on != tcn_prev[z]) tcn_edges[z]++; tcn_prev[z] = on; }
++                if (((long)t % 10) == 0)
++                    fprintf(tcnf, "%.0f,%d,%d,%.1f,%.2f,%.2f,%.2f,%d,%d,%d,%.4f,%.4f,%.4f,%.1f,%.1f,%.1f,%ld,%ld,%ld\n", t, (int)s_exec.dwelling, (int)s_exec.state, (double)s_exec.target_c, (double)meas[0], (double)meas[1], (double)meas[2],
++                            (int)(duty[0] > 0.5f), nz > 1 ? (int)(duty[1] > 0.5f) : 0, nz > 2 ? (int)(duty[2] > 0.5f) : 0, (double)s_exec.zones[0].duty, nz > 1 ? (double)s_exec.zones[1].duty : 0.0, nz > 2 ? (double)s_exec.zones[2].duty : 0.0,
++                            (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, tcn_edges[0], tcn_edges[1], tcn_edges[2]);
++            }
++        }
+         sim_kiln_step(&s_ps, &s_pc, duty, 1.0f);
+         if (s_shadow) sim_kiln_step(&s_ps2, &s_pc2, duty, 1.0f);
+         if (s_exec.state == PROFILE_EXEC_RUNNING) for (int z = 0; z < nz; z++) { /* HWINDOW instrumentation */
+@@ -826,6 +837,20 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+             }
+         }
+         for (int z = 0; z < nz; z++) meas_pico[z] = meas[z];
++        { /* TCNOISE candidate (b), study prototype, default off: RX_TCNFILT=<zone>[,<blank s>[,<slew C/s>]]: the EXECUTOR's reading of that zone (PID and ESP guards; the Pico keeps the raw reading above) holds its value for <blank> s (default 50)
++           * after an own relay edge, then follows the raw reading with at most <slew> C/s (default 0.2) */
++            static int tcf_zone = -2; static double tcf_blank = 50.0, tcf_slew = 0.2; static float tcf_pv; static bool tcf_have, tcf_prev_on; static double tcf_since = 1e9; static float tcf_held;
++            if (tcf_zone == -2) { tcf_zone = -1; if (getenv("RX_TCNFILT")) { int zz = -1; double b = 50.0, sl = 0.2; if (sscanf(getenv("RX_TCNFILT"), "%d,%lf,%lf", &zz, &b, &sl) >= 1) tcf_zone = zz, tcf_blank = b, tcf_slew = sl; } }
++            if (tcf_zone >= 0 && tcf_zone < nz && isfinite(meas[tcf_zone])) {
++                const int z = tcf_zone; const bool on_now = s_exec.zones[z].relay_commanded_on;
++                if (!tcf_have || meas[z] < 900.0f) { tcf_have = true, tcf_pv = meas[z], tcf_prev_on = on_now, tcf_since = 1e9; goto tcf_done; } /* the filter acts only from 900 C (the detector latches long before that in a real kiln; below it the windows are short and a blank would freeze the reading) */
++                if (on_now != tcf_prev_on) tcf_since = 0.0, tcf_held = tcf_pv, tcf_prev_on = on_now; else tcf_since += 1.0;
++                float target = tcf_since < tcf_blank ? tcf_held : meas[z];
++                float d = target - tcf_pv; const float lim = (float)tcf_slew; d = d > lim ? lim : (d < -lim ? -lim : d);
++                tcf_pv += d; meas[z] = tcf_pv;
++            }
++            tcf_done:;
++        }
+         if (nz == 1) s_j7_read = getenv("RX_J7_SAME") ? NAN : sim_max31856_quantize_tc(sim_kiln_reading_c(s_shadow ? &s_ps2 : &s_ps, s_shadow ? &s_pc2 : &s_pc, 0)); /* one-zone kiln: the Pico's own thermocouple reads the chamber and is not touched by a fault of the zone's thermocouple (RX_J7_SAME=1: it follows the zone reading) */
+         /* RX_EST (rtclosed study, sim only, no production code): the dead zone's reading the EXECUTOR sees is an estimate (live neighbour + learned offset),
+          * so its real PID, guards and end rule run closed loop on it; the Pico keeps the real (open) reading. 1 = additive offset, 2 = ratio of the rise above ambient. */

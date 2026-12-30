@@ -51,6 +51,20 @@ void event_log_encode(const event_log_event_t *ev, uint8_t out[EVENT_LOG_RECORD_
     memcpy(&out[OFF_NOTE], ev->note, note_len); /* remainder already zeroed -> NUL padding */
 }
 
+bool event_log_stream_record_ok(const uint8_t *rec, size_t n)
+{
+    event_log_event_t ev;
+    return rec != NULL && n == EVENT_LOG_RECORD_SIZE && event_log_decode(rec, &ev);
+}
+
+void event_log_encode_skipped_marker(uint32_t skipped, uint8_t out[EVENT_LOG_RECORD_SIZE])
+{
+    event_log_event_t mark = { .severity = EVENT_LOG_SEV_WARN, .source = EVENT_LOG_SRC_SYSTEM,
+                               .code = EVENT_CODE_SYS_LOG_SKIPPED, .zone = EVENT_LOG_ZONE_NONE,
+                               .uptime_s = 0, .arg = (int32_t)skipped };
+    event_log_encode(&mark, out);
+}
+
 bool event_log_decode(const uint8_t in[EVENT_LOG_RECORD_SIZE], event_log_event_t *out)
 {
     if (in[OFF_MAGIC] != EVENT_LOG_RECORD_MAGIC || in[OFF_VERSION] != EVENT_LOG_RECORD_VERSION) {

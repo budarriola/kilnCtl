@@ -136,7 +136,47 @@ static void run_section1_result_checked_and_logged(void)
     free(text);
 }
 
+static const char *SWEEP_TASK_C_CANDIDATES[] = {
+    "../drivers/control/zones_current_sweep_task.c",
+    "App/drivers/control/zones_current_sweep_task.c",
+    "firmware/KilnFW/App/drivers/control/zones_current_sweep_task.c",
+};
+
+static void run_section2_sweep_closes_and_releases_k4(void)
+{
+    TEST_SECTION("the sweep task wires the K4-closing energize and the claim-releasing force-off (source scan)");
+    char *eng = test_read_source_anchored(__FILE__, "../drivers/control/zones_current_sweep_engine.c",
+                                           SWEEP_ENGINE_C_CANDIDATES, 3);
+    char *task = test_read_source_anchored(__FILE__, "../drivers/control/zones_current_sweep_task.c",
+                                            SWEEP_TASK_C_CANDIDATES, 3);
+    TEST_CHECK(eng != NULL && task != NULL, "located the sweep engine and task sources");
+    if (!eng || !task) {
+        free(eng);
+        free(task);
+        return;
+    }
+    TEST_CHECK(strstr(task, ".energize = zone_sweep_hw_energize_k4,") != NULL,
+               "zone_sweep_task() energizes through the K4-closing binding, not the bare relay write");
+    TEST_CHECK(strstr(task, ".force_off = zone_sweep_hw_force_off,") != NULL,
+               "every per-zone exit goes through the claim-releasing force-off");
+    TEST_CHECK(strstr(task, "zone_sweep_hw_force_off(NULL); /* final choke point") != NULL,
+               "the task's final choke point also releases the claim");
+    size_t len = 0;
+    const char *b = find_function_body(eng, "void zone_sweep_hw_force_off(void *ctx)", &len);
+    TEST_CHECK(b != NULL, "found zone_sweep_hw_force_off()");
+    if (b) {
+        char *fn = dup_range(b, len);
+        const char *off = fn ? strstr(fn, "zone_sweep_force_relays_off()") : NULL;
+        const char *rel = fn ? strstr(fn, "heat_enable_release(HEAT_ENABLE_CLAIMANT_SWEEP)") : NULL;
+        TEST_CHECK(off != NULL && rel != NULL && off < rel, "relays off first, then the SWEEP claim is released");
+        free(fn);
+    }
+    free(eng);
+    free(task);
+}
+
 void run_test_zone_sweep_relay_off_wiring(void)
 {
     run_section1_result_checked_and_logged();
+    run_section2_sweep_closes_and_releases_k4();
 }

@@ -243,7 +243,7 @@ static bool mode_gate_refuses(httpd_req_t *req, const char *what, const char *ip
 static bool interlock_refuses(httpd_req_t *req, const char *what, const char *ip)
 {
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason, sizeof(reason));
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(ota_http_req_ack_no_safety(req), reason, sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(TAG, "%s from %s: refused by interlock: %s", what, ip, reason);
         (void)ota_http_send_interlock_refusal(req, gate, reason);
@@ -255,8 +255,8 @@ static bool interlock_refuses(httpd_req_t *req, const char *what, const char *ip
 static bool claim_refuses(httpd_req_t *req, const char *what, const char *ip)
 {
     if (!ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP)) {
-        ESP_LOGW(TAG, "%s from %s: refused, an update is already in progress", what, ip);
-        (void)send_error_json(req, "409 Conflict", "update_in_progress");
+        ESP_LOGW(TAG, "%s from %s: refused, %s", what, ip, ota_http_update_refusal_text());
+        (void)send_error_json(req, "409 Conflict", ota_http_update_refusal_name());
         return true;
     }
     // Claim-first ordering: heat starts test ota_http_heat_blocked_by_update(), which reads the claim, so
@@ -374,6 +374,57 @@ static update_stage_err_t policy_gate(void *vctx, const char *semver, const char
     httpd_resp_set_type(req, "application/json");
     (void)httpd_resp_sendstr(req, s_gate.json);
     return UPDATE_STAGE_ERR_POLICY;
+}
+
+// M6: install-time gate; reuses s_gate (an install and an upload never run at once: both are httpd handlers
+// and the install refuses while the stage is busy).
+typedef struct {
+    const update_install_flags_t *flags;
+    char *msg;
+    size_t cap;
+} recheck_ctx_t;
+
+static update_stage_err_t recheck_gate(void *vctx, const char *semver, const char *commit, const update_image_id_t *id,
+                                       bool dirty)
+{
+    recheck_ctx_t *rc = vctx;
+    memset(&s_gate.ur, 0, sizeof(s_gate.ur));
+    s_gate.ur.version = semver;
+    s_gate.ur.commit = commit;
+    s_gate.ur.dirty = dirty;
+    s_gate.ur.have_image_id = id != NULL;
+    if (id != NULL) {
+        s_gate.ur.image_id = *id;
+    }
+    s_gate.ur.force = rc->flags->force;
+    s_gate.ur.allow_downgrade = rc->flags->allow_downgrade;
+    s_gate.ur.confirm = rc->flags->confirm;
+    update_fetch_running_identity(&s_gate.run, commit);
+    update_decision_t d = update_policy_decide_upload(&s_gate.run, &s_gate.ur);
+    if (d.allowed) {
+        return UPDATE_STAGE_OK;
+    }
+    update_policy_install_refusal_text(&d, rc->msg, rc->cap);
+    return UPDATE_STAGE_ERR_POLICY;
+}
+
+bool update_http_install_recheck(const update_install_flags_t *flags, char *msg, size_t cap)
+{
+    size_t bcap = 0;
+    uint8_t *buf = buf_get(&bcap);
+    update_stage_info_t info = { 0 };
+    update_stage_t *st = update_http_stage();
+    if (update_stage_get_status(st, buf, bcap, &info) != UPDATE_STAGE_OK || !info.staged) {
+        snprintf(msg, cap, "no verified staged image");
+        return false;
+    }
+    recheck_ctx_t rc = { .flags = flags, .msg = msg, .cap = cap };
+    msg[0] = '\0';
+    update_stage_err_t e = update_stage_regate(st, info.semver, info.commit, info.source, recheck_gate, &rc);
+    if (e != UPDATE_STAGE_OK && msg[0] == '\0') {
+        snprintf(msg, cap, "install policy re-check could not read the staged image (%s)", update_stage_err_name(e));
+    }
+    return e == UPDATE_STAGE_OK;
 }
 
 static esp_err_t stage_upload_post_handler(httpd_req_t *req)
@@ -567,7 +618,7 @@ typedef struct {
     const esp_partition_t *app;
     psa_hash_operation_t sha;
     bool sha_active;
-    uint8_t buf[1024]; // on the caller stack (ota_confirm, 5120 B): update_http.c takes no heap buffer
+    uint8_t buf[1024]; // on the caller stack (ota_confirm, 5632 B): update_http.c takes no heap buffer
 } stale_work_t;
 
 static int st_stage_read(void *ctx, uint32_t off, void *data, size_t len)
@@ -653,7 +704,7 @@ static int st_claim_begin(void *ctx)
         // ack_no_safety_processor=true: this only erases a 4 KB header sector, it
         // never writes either processor, so a missing safety processor must not
         // keep a stale stage on the page.
-        if (ota_http_check_interlocks(true, reason, sizeof(reason)) != OTA_INTERLOCK_OK) {
+        if (ota_http_check_update_interlocks(true, reason, sizeof(reason)) != OTA_INTERLOCK_OK) {
             ESP_LOGI(TAG, "stale-stage clear deferred by OTA interlock: %s", reason);
             continue;
         }

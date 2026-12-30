@@ -349,7 +349,7 @@ class WebX03Test(unittest.TestCase):
         with open(C._route_tier_table_path({}), "r", encoding="utf-8") as f:
             text = f.read()
         shells = C.parse_page_shell_uris(text)
-        self.assertEqual(len(shells), 16)
+        self.assertEqual(len(shells), 17)  # 17 since the rates page (cost-r2) joined
         gets = {uri for uri, method, _tier in C.parse_route_tier_table(text) if method == "HTTP_GET"}
         for uri in shells:
             self.assertFalse(uri.startswith("/api/"), uri)

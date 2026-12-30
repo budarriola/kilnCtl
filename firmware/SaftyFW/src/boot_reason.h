@@ -76,6 +76,32 @@ void boot_reason_latch_trip(uint32_t trip_reason);
 // consumed (diagnostic frame / log line).
 void boot_reason_clear_trip(void);
 
+// Owner 2026-11-29: an update/reboot must never erase an S7 (ESTOP) latch. S7 is not otherwise persisted
+// (it re-latches from live GPIO9 after the 50 ms debounce), so a release during a reboot window would lose it.
+// boot_reason_latch_trip() therefore writes S7 as ESTOP | BOOT_REASON_REBOOT_LATCHED_FLAG ALWAYS, and every
+// operator trip clear wipes it (boot_reason_clear_trip, called on an accepted CLEAR_TRIP), so a cleared S7
+// never comes back. Any reboot kind (deliberate, crash, watchdog loop, failed-update rollback) restores a
+// still-latched S7 (fail-safe direction).
+// update_task calls boot_reason_mark_deliberate_reboot(latched reason, 0 = none) IMMEDIATELY before its
+// hal_wdt_reboot(): a latched reason is (re)written (non-S7 reasons unflagged, so the own-TC ride-through
+// boot classification stays non-benign), and the scratch is cleared only when nothing is latched.
+#define BOOT_REASON_REBOOT_LATCHED_FLAG 0x100u
+#define BOOT_REASON_TRIP_ESTOP_VALUE    8u // safety_trip_t SAFETY_TRIP_ESTOP
+void boot_reason_mark_deliberate_reboot(uint32_t latched_reason);
+
+// L1: a watchdog reset must not erase a latched S9 (K4 welded / ineffective, safety_trip_t 10). True when this
+// boot followed a watchdog timeout and scratch held a valid S9 reason; main.c then calls
+// safety_core_restore_s9_latch() so the trip re-latches on the first tick (unclearable by the operator, exactly like a live S9).
+#define BOOT_REASON_TRIP_S9_VALUE 10u // safety_trip_t SAFETY_TRIP_INEFFECTIVE
+bool boot_reason_s9_latched_at_watchdog(const saftyfw_boot_reason_t *b);
+
+// While held (S7 restore pending, S7 not yet latched), latch_trip/clear_trip/mark keep flagged S7 in scratch.
+void boot_reason_hold_estop(bool hold);
+
+// Pure decision for main.c: true iff the scratch holds a valid flagged S7 latch from the previous boot (a
+// power cycle fails the magic check, so it is already false; a watchdog/rollback boot does restore).
+bool boot_reason_estop_latched_at_reboot(const saftyfw_boot_reason_t *b);
+
 #ifdef __cplusplus
 }
 #endif

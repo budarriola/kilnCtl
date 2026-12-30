@@ -304,8 +304,8 @@ class Dash08(unittest.TestCase):
 
 class Dash09(unittest.TestCase):
     H = D._HISTORY_HEADER
-    ROW1 = "0,30.00,25.00,0.500,0,25.00,0,0,25.00,0,0,1"
-    ROW2 = "30,35.00,26.00,0.500,0,25.00,0,0,25.00,0,0,1"
+    ROW1 = "0,30.00,25.00,0.500,0,25.00,0,0,25.00,0,0,1,0.00,0.00,nan"
+    ROW2 = "30,35.00,26.00,0.500,0,25.00,0,0,25.00,0,0,1,1.25,0.00,nan"
 
     def _ctx(self, text, status=200):
         c = mk(texts={"/api/history.csv": (status, text)})
@@ -316,11 +316,22 @@ class Dash09(unittest.TestCase):
         r = run("WEB-DASH-09", self._ctx(f"{self.H}\n{self.ROW1}\n{self.ROW2}\n"))
         self.assertEqual(r.verdict, Verdict.PASS, r.reason)
 
+    def test_old_firmware_header_without_lead_columns_passes(self):
+        old = D._HISTORY_HEADER_OLD
+        self.assertFalse(old.endswith("lead_c"))
+        r1, r2 = self.ROW1.rsplit(",", 3)[0], self.ROW2.rsplit(",", 3)[0]
+        r = run("WEB-DASH-09", self._ctx(f"{old}\n{r1}\n{r2}\n"))
+        self.assertEqual(r.verdict, Verdict.PASS, r.reason)
+
+    def test_lead_columns_trail_zone_mask(self):
+        self.assertTrue(self.H.startswith(D._HISTORY_HEADER_OLD + ",z0_lead_c"))
+        self.assertEqual(self.H.split(",")[D._HISTORY_MASK_COL], "zone_mask")
+
     def test_header_only_fails(self):
         self.assertEqual(run("WEB-DASH-09", self._ctx(self.H + "\n")).verdict, Verdict.FAIL)
 
     def test_no_zone0_fails(self):
-        r1, r2 = self.ROW1[:-1] + "2", self.ROW2[:-1] + "2"
+        r1, r2 = self.ROW1.replace(",1,0.00,0.00,nan", ",2,0.00,0.00,nan"), self.ROW2.replace(",1,1.25,0.00,nan", ",2,1.25,0.00,nan")
         self.assertEqual(run("WEB-DASH-09", self._ctx(f"{self.H}\n{r1}\n{r2}\n")).verdict, Verdict.FAIL)
 
     def test_decreasing_elapsed_fails(self):

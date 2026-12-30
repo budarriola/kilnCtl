@@ -103,8 +103,8 @@ function deleteCountOf(planLines) {
 {
   const lines = [
     'create "New Config"',
-    '"New Config" was the active kiln config in the backup (informational only -- re-apply ' +
-      'from Kiln configs after restore)',
+    '"New Config" was the active kiln config in the backup. It becomes active when the restore brings the zones, ' +
+      'with the restored currents and cone offsets kept; selecting another kiln clears them.',
   ];
   assert(deleteCountOf(lines) === 0, 'a plan with no deletions counts zero');
 }

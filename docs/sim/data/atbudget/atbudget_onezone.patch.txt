@@ -1,0 +1,42 @@
+diff --git a/firmware/KilnFW/App/test/sim_kiln_presets.c b/firmware/KilnFW/App/test/sim_kiln_presets.c
+index ff8fb38fa..e595a753d 100644
+--- a/firmware/KilnFW/App/test/sim_kiln_presets.c
++++ b/firmware/KilnFW/App/test/sim_kiln_presets.c
+@@ -1,6 +1,7 @@
+ #include "sim_kiln_presets.h"
+ 
+ #include <math.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ #include "sim_measured_zone_constants.h"
+@@ -211,9 +212,13 @@ bool sim_kiln_preset_owner(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *out
+     bp.rad_share = p->rad_share;
+     bp.coupling_ratio = p->coupling_ratio;
+     bp.load_mass_mult = p->load_mass_mult > 0.0f ? p->load_mass_mult : 1.0f;
+-    big_geom_t g = {3, (double)p->q_w, 1.0, BIG_SENSOR_BIAS};
+-    if (!build_big(&bp, &g, (double)p->c_tot_j_per_c, NULL, out)) return false;
+-    for (int i = 0; i < 3; i++) {
++    /* ATBUDGET scratch: KILN_PRESET_ONEZONE=1 builds the same kiln as ONE zone: the three zones' loss, capacity and installed power on one element, mean bias and capacity multiplier */
++    const bool one = getenv("KILN_PRESET_ONEZONE") != NULL;
++    big_geom_t g = {one ? 1 : 3, (double)p->q_w * (one ? 3.0 : 1.0), 1.0, BIG_SENSOR_BIAS};
++    if (!build_big(&bp, &g, (double)p->c_tot_j_per_c * (one ? 3.0 : 1.0), NULL, out)) return false;
++    for (int i = 0; i < (one ? 1 : 3); i++) {
++        sim_kiln_owner_params_t q = *p;
++        if (one) { q.power_w[0] = p->power_w[0] + p->power_w[1] + p->power_w[2]; q.zone_c_mult[0] = (p->zone_c_mult[0] + p->zone_c_mult[1] + p->zone_c_mult[2]) / 3.0f; q.bias[0] = (p->bias[0] + p->bias[1] + p->bias[2]) / 3.0f; p = &q; }
+         sim_plant_cfg_t *z = &out->zone[i].plant;
+         z->ambient_c = p->ambient_c;
+         z->heater_power_w = p->power_w[i];
+diff --git a/firmware/KilnFW/App/test/sim_tube_study.c b/firmware/KilnFW/App/test/sim_tube_study.c
+index 3122aae80..23b916221 100644
+--- a/firmware/KilnFW/App/test/sim_tube_study.c
++++ b/firmware/KilnFW/App/test/sim_tube_study.c
+@@ -995,7 +995,7 @@ static bool zones_from_at(const at_out_t *a, sfe_zone_t z[SFE_MAX_ZONES], bool *
+     *fz_on = false;
+     memset(s_fz, 0, sizeof(s_fz));
+     bool ok = a->o.state == AUTOTUNE_ENGINE_DONE;
+-    for (int i = 0; i < NZ; i++) {
++    for (int i = 0; i < (getenv("KILN_PRESET_ONEZONE") ? 1 : NZ) /* ATBUDGET scratch */; i++) {
+         const az_result_t *r = &a->o.res[i];
+         z[i] = d.zone[i];
+         if (!(isfinite(r->kp) && r->kp > 0.0f && isfinite(r->ti_s) && r->ti_s > 0.0f)) { ok = false; continue; }

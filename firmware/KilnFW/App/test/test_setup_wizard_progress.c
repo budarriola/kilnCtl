@@ -119,7 +119,7 @@ static bool nvs_has_progress(void)
 {
     setup_wizard_progress_blob_t b;
     setup_wizard_progress_v3_legacy_t raw;
-    return nvs_v5_read_quiet(&b, &raw);
+    return nvs_current_read_quiet(&b, &raw);
 }
 
 static void test_save_goes_to_cfg_file_not_nvs(void)
@@ -230,8 +230,10 @@ static void test_migration_from_v1(void)
     v1.version = 1;
     v1.steps[3].state = (uint8_t)SETUP_WIZ_STEP_DONE;
     v1.steps[3].ts = 12345;
-    v1.steps[9].state = (uint8_t)SETUP_WIZ_STEP_SKIPPED; /* old step 9: sits above removed old step 8 only, so shifts down ONE slot to new step 8 */
+    v1.steps[9].state = (uint8_t)SETUP_WIZ_STEP_SKIPPED; /* old step 9: CT mapping verification, merged into step 7 (old 7 is pending, so it is dropped) */
     v1.steps[9].ts = 999;
+    v1.steps[10].state = (uint8_t)SETUP_WIZ_STEP_SKIPPED; /* old step 10: shifts down two slots (old 8 and old 9 drop out) to new step 8 */
+    v1.steps[10].ts = 1010;
     v1.steps[12].state = (uint8_t)SETUP_WIZ_STEP_DONE; /* old step 12: first profile & final gate */
     v1.steps[12].ts = 44444;
 
@@ -247,25 +249,26 @@ static void test_migration_from_v1(void)
     esp_err_t err = setup_wizard_progress_start();
     TEST_CHECK(err == ESP_OK, "start() against a v1 blob still returns ESP_OK");
 
-    setup_wizard_step_t s3, s8, s0, s10, s11;
+    setup_wizard_step_t s3, s7, s8, s0, s9, s10;
     setup_wizard_progress_get_step(3, &s3);
+    setup_wizard_progress_get_step(7, &s7);
     setup_wizard_progress_get_step(8, &s8);
     setup_wizard_progress_get_step(0, &s0);
+    setup_wizard_progress_get_step(9, &s9);
     setup_wizard_progress_get_step(10, &s10);
-    setup_wizard_progress_get_step(11, &s11);
     TEST_CHECK(s3.state == SETUP_WIZ_STEP_DONE && s3.ts == 12345, "v1 migration: step 3's state+ts carry forward");
-    TEST_CHECK(s8.state == SETUP_WIZ_STEP_SKIPPED && s8.ts == 999,
-               "v1 migration: old step 9 lands at NEW step 8, shifted down one slot past removed old step 8");
+    TEST_CHECK(s7.state == SETUP_WIZ_STEP_PENDING && s7.ts == 0,
+               "v1 migration: merged step 7 stays PENDING (old 7 pending; old 9's SKIPPED verification is dropped)");
+    TEST_CHECK(s8.state == SETUP_WIZ_STEP_SKIPPED && s8.ts == 1010,
+               "v1 migration: old step 10 lands at NEW step 8, shifted down two slots (old 8 and old 9 gone)");
     TEST_CHECK(s3.note[0] == '\0', "v1 migration: note (did not exist in v1) defaults to empty");
     TEST_CHECK(s0.state == SETUP_WIZ_STEP_PENDING, "v1 migration: an untouched v1 step still reads PENDING");
-    /* Old step 12 sits above BOTH removed slots (8 and 11), so it shifts down
-     * two slots, not one -- same arithmetic the v2 case below documents. The
-     * assertion used to name new step 11 here, left over from the v4 era when
-     * only old step 11 had been removed. */
-    TEST_CHECK(s10.state == SETUP_WIZ_STEP_DONE && s10.ts == 44444,
-               "v1 migration: OLD step 12 (first profile) lands at NEW step 10, shifted down two slots");
-    TEST_CHECK(s11.state == SETUP_WIZ_STEP_PENDING,
-               "v1 migration: new step 11 (authentication) has no v1 counterpart and stays PENDING");
+    /* Old step 12 sits above ALL THREE removed slots (11, 8 and the v5 CT
+     * verification), so it shifts down three slots. */
+    TEST_CHECK(s9.state == SETUP_WIZ_STEP_DONE && s9.ts == 44444,
+               "v1 migration: OLD step 12 (first profile) lands at NEW step 9, shifted down three slots");
+    TEST_CHECK(s10.state == SETUP_WIZ_STEP_PENDING,
+               "v1 migration: new step 10 (authentication) has no v1 counterpart and stays PENDING");
 }
 
 // ---------------------------------------------------------------------
@@ -295,7 +298,9 @@ static void test_migration_from_v2_legacy(void)
     v2.steps[3].ts = 44444;
     v2.steps[8].state = (uint8_t)SETUP_WIZ_STEP_DONE; /* old step 8: CT install -- discarded, folded into step 7 */
     v2.steps[8].ts = 55555;
-    v2.steps[9].state = (uint8_t)SETUP_WIZ_STEP_SKIPPED; /* old step 9: CT mapping verification */
+    v2.steps[7].state = (uint8_t)SETUP_WIZ_STEP_DONE; /* old step 7: safety commissioning, done ... */
+    v2.steps[7].ts = 50505;
+    v2.steps[9].state = (uint8_t)SETUP_WIZ_STEP_SKIPPED; /* old step 9: CT mapping verification, skipped -> merged step takes SKIPPED */
     v2.steps[9].ts = 66666;
     strncpy(v2.steps[9].note, "no CT installed yet", sizeof(v2.steps[9].note) - 1);
     v2.steps[11].state = (uint8_t)SETUP_WIZ_STEP_SKIPPED; /* old step 11: coupling matrix, "optional, deferred" */
@@ -316,21 +321,21 @@ static void test_migration_from_v2_legacy(void)
     esp_err_t err = setup_wizard_progress_start();
     TEST_CHECK(err == ESP_OK, "start() against a v2-legacy (13-step) blob still returns ESP_OK");
 
-    setup_wizard_step_t s3, s8, s10, s11;
+    setup_wizard_step_t s3, s7, s9, s10;
     setup_wizard_progress_get_step(3, &s3);
-    setup_wizard_progress_get_step(8, &s8);
+    setup_wizard_progress_get_step(7, &s7);
+    setup_wizard_progress_get_step(9, &s9);
     setup_wizard_progress_get_step(10, &s10);
-    setup_wizard_progress_get_step(11, &s11);
     TEST_CHECK(s3.state == SETUP_WIZ_STEP_DONE && s3.ts == 44444,
-               "v2-legacy migration: step 3 (below both removed slots) carries forward exactly, at the same index");
-    TEST_CHECK(s8.state == SETUP_WIZ_STEP_SKIPPED && s8.ts == 66666,
-               "v2-legacy migration: old step 9 (CT mapping verification) lands at NEW step 8, shifted down one slot");
-    TEST_CHECK(strcmp(s8.note, "no CT installed yet") == 0, "v2-legacy migration: old step 9's note carries to new step 8");
-    TEST_CHECK(s10.state == SETUP_WIZ_STEP_DONE && s10.ts == 77777,
-               "v2-legacy migration: NEW step 10 gets OLD step 12's data (first profile), shifted down two slots -- "
+               "v2-legacy migration: step 3 (below all removed slots) carries forward exactly, at the same index");
+    TEST_CHECK(s7.state == SETUP_WIZ_STEP_SKIPPED && s7.ts == 66666,
+               "v2-legacy migration: old 7 DONE -> merged step 7 takes old step 9's (CT verification) SKIPPED state+ts");
+    TEST_CHECK(strcmp(s7.note, "no CT installed yet") == 0, "v2-legacy migration: old step 9's note carries to merged step 7");
+    TEST_CHECK(s9.state == SETUP_WIZ_STEP_DONE && s9.ts == 77777,
+               "v2-legacy migration: NEW step 9 gets OLD step 12's data (first profile), shifted down three slots -- "
                "not the old step 11's own (coupling matrix, SKIPPED) data, and not old step 8's (discarded)");
-    TEST_CHECK(s11.state == SETUP_WIZ_STEP_PENDING,
-               "v2-legacy migration: new step 11 (authentication -- did not exist in this era) defaults to PENDING");
+    TEST_CHECK(s10.state == SETUP_WIZ_STEP_PENDING,
+               "v2-legacy migration: new step 10 (authentication -- did not exist in this era) defaults to PENDING");
 }
 
 // ---------------------------------------------------------------------
@@ -369,20 +374,20 @@ static void test_migration_from_v3_legacy(void)
     esp_err_t err = setup_wizard_progress_start();
     TEST_CHECK(err == ESP_OK, "start() against a v3-legacy (14-step) blob still returns ESP_OK");
 
-    setup_wizard_step_t s2, s11;
+    setup_wizard_step_t s2, s10;
     setup_wizard_progress_get_step(2, &s2);
-    setup_wizard_progress_get_step(11, &s11);
+    setup_wizard_progress_get_step(10, &s10);
     TEST_CHECK(s2.state == SETUP_WIZ_STEP_DONE && s2.ts == 11111,
-               "v3-legacy migration: step 2 (below both removed slots) carries forward unchanged");
-    TEST_CHECK(s11.state == SETUP_WIZ_STEP_SKIPPED && s11.ts == 33333,
-               "v3-legacy migration: OLD step 13 (authentication) lands at NEW step 11, shifted down two slots");
-    TEST_CHECK(strcmp(s11.note, "left off") == 0, "v3-legacy migration: step 13's note survives the shift to step 11");
+               "v3-legacy migration: step 2 (below all removed slots) carries forward unchanged");
+    TEST_CHECK(s10.state == SETUP_WIZ_STEP_SKIPPED && s10.ts == 33333,
+               "v3-legacy migration: OLD step 13 (authentication) lands at NEW step 10, shifted down three slots");
+    TEST_CHECK(strcmp(s10.note, "left off") == 0, "v3-legacy migration: step 13's note survives the shift to step 10");
 
     /* Old step 11 (coupling matrix) must be genuinely gone, not merely
-     * unreachable -- SETUP_WIZARD_STEP_COUNT is 12 now, two fewer than v3's
-     * 14, so there is no new index left over for either removed step's old
+     * unreachable -- SETUP_WIZARD_STEP_COUNT is 11 now, three fewer than v3's
+     * 14, so there is no new index left over for any removed step's old
      * data to leak into. */
-    TEST_CHECK(SETUP_WIZARD_STEP_COUNT == 12, "the current step count is 12 -- two fewer than v3's 14");
+    TEST_CHECK(SETUP_WIZARD_STEP_COUNT == 11, "the current step count is 11 -- three fewer than v3's 14");
 }
 
 // ---------------------------------------------------------------------
@@ -405,9 +410,13 @@ static void test_migration_from_v4_legacy(void)
     v4.steps[3].ts = 10101;
     v4.steps[8].state = (uint8_t)SETUP_WIZ_STEP_DONE; /* old step 8: CT install -- discarded */
     v4.steps[8].ts = 20202;
+    v4.steps[7].state = (uint8_t)SETUP_WIZ_STEP_DONE; /* old step 7 done, so the merged step 7 takes old 9's state */
+    v4.steps[7].ts = 9090;
     v4.steps[9].state = (uint8_t)SETUP_WIZ_STEP_SKIPPED; /* old step 9: CT mapping verification */
     v4.steps[9].ts = 30303;
     strncpy(v4.steps[9].note, "pending owner", sizeof(v4.steps[9].note) - 1);
+    v4.steps[10].state = (uint8_t)SETUP_WIZ_STEP_DONE; /* old step 10: shifts down two slots to new step 8 */
+    v4.steps[10].ts = 40404;
 
     hal_kv_handle_t h;
     hal_status_t open_err = hal_kv_open(&h, NVS_NAMESPACE, HAL_KV_MODE_READ_WRITE, NVS_PARTITION);
@@ -421,14 +430,124 @@ static void test_migration_from_v4_legacy(void)
     esp_err_t err = setup_wizard_progress_start();
     TEST_CHECK(err == ESP_OK, "start() against a v4-legacy (13-step) blob still returns ESP_OK");
 
-    setup_wizard_step_t s3, s8;
+    setup_wizard_step_t s3, s7, s8;
     setup_wizard_progress_get_step(3, &s3);
+    setup_wizard_progress_get_step(7, &s7);
     setup_wizard_progress_get_step(8, &s8);
     TEST_CHECK(s3.state == SETUP_WIZ_STEP_DONE && s3.ts == 10101,
-               "v4-legacy migration: step 3 (below the removed slot) carries forward unchanged");
-    TEST_CHECK(s8.state == SETUP_WIZ_STEP_SKIPPED && s8.ts == 30303,
-               "v4-legacy migration: old step 9 (CT mapping verification) lands at NEW step 8, shifted down one slot");
-    TEST_CHECK(strcmp(s8.note, "pending owner") == 0, "v4-legacy migration: old step 9's note carries to new step 8");
+               "v4-legacy migration: step 3 (below the removed slots) carries forward unchanged");
+    TEST_CHECK(s7.state == SETUP_WIZ_STEP_SKIPPED && s7.ts == 30303,
+               "v4-legacy migration: old 7 DONE -> merged step 7 takes old step 9's (CT verification) SKIPPED state+ts");
+    TEST_CHECK(strcmp(s7.note, "pending owner") == 0, "v4-legacy migration: old step 9's note carries to merged step 7");
+    TEST_CHECK(s8.state == SETUP_WIZ_STEP_DONE && s8.ts == 40404,
+               "v4-legacy migration: old step 10 lands at NEW step 8, shifted down two slots");
+}
+
+
+// ---------------------------------------------------------------------
+// Migration from the legacy 12-step (v5) blob, 2026-12-13: "CT mapping
+// verification" (v5 index 8) merges into step 7 (safety processor & CT setup)
+// ---------------------------------------------------------------------
+
+static void stash_v5(const setup_wizard_progress_v5_legacy_t *v5)
+{
+    hal_kv_handle_t h;
+    hal_status_t open_err = hal_kv_open(&h, NVS_NAMESPACE, HAL_KV_MODE_READ_WRITE, NVS_PARTITION);
+    TEST_CHECK(open_err == HAL_OK, "test setup: hal_kv_open for the v5-legacy stash succeeds");
+    TEST_CHECK(hal_kv_set_blob(&h, NVS_KEY_PROGRESS, v5, sizeof(*v5)) == HAL_OK,
+               "test setup: stashing the v5-legacy-shaped (12-step) blob succeeds");
+    hal_kv_commit(&h);
+    hal_kv_close(&h);
+}
+
+static void v5_case(setup_wizard_step_state_t old7, setup_wizard_step_state_t old8, setup_wizard_step_t *s7,
+                    setup_wizard_step_t *s8, setup_wizard_step_t *s10)
+{
+    reset();
+    setup_wizard_progress_start();
+    setup_wizard_progress_v5_legacy_t v5;
+    memset(&v5, 0, sizeof(v5));
+    v5.version = 5;
+    v5.steps[7].state = (uint8_t)old7;
+    v5.steps[7].ts = 7007;
+    strncpy(v5.steps[7].note, "n7", sizeof(v5.steps[7].note) - 1);
+    v5.steps[8].state = (uint8_t)old8;
+    v5.steps[8].ts = 8008;
+    strncpy(v5.steps[8].note, "n8", sizeof(v5.steps[8].note) - 1);
+    v5.steps[9].state = (uint8_t)SETUP_WIZ_STEP_SKIPPED; /* old 9 -> new 8 */
+    v5.steps[9].ts = 9009;
+    strncpy(v5.steps[9].note, "n9", sizeof(v5.steps[9].note) - 1);
+    v5.steps[11].state = (uint8_t)SETUP_WIZ_STEP_DONE; /* old 11 (authentication) -> new 10 */
+    v5.steps[11].ts = 1111;
+    v5.steps[3].state = (uint8_t)SETUP_WIZ_STEP_DONE; /* below the drop: unchanged */
+    v5.steps[3].ts = 303;
+    stash_v5(&v5);
+    apply_defaults();
+    TEST_CHECK(setup_wizard_progress_start() == ESP_OK, "start() against a v5-legacy (12-step) blob returns ESP_OK");
+    setup_wizard_progress_get_step(7, s7);
+    setup_wizard_progress_get_step(8, s8);
+    setup_wizard_progress_get_step(10, s10);
+}
+
+static void test_migration_from_v5_legacy(void)
+{
+    setup_wizard_step_t s7, s8, s10, s3;
+
+    /* old 7 DONE + old 8 DONE -> merged DONE, carrying old 8's ts/note */
+    v5_case(SETUP_WIZ_STEP_DONE, SETUP_WIZ_STEP_DONE, &s7, &s8, &s10);
+    TEST_CHECK(s7.state == SETUP_WIZ_STEP_DONE && s7.ts == 8008 && strcmp(s7.note, "n8") == 0,
+               "v5 merge: old 7 done + old 8 done -> merged step 7 DONE with old 8's ts and note");
+    TEST_CHECK(s8.state == SETUP_WIZ_STEP_SKIPPED && s8.ts == 9009 && strcmp(s8.note, "n9") == 0,
+               "v5 merge: old step 9 shifts down to new step 8 with ts and note");
+    TEST_CHECK(s10.state == SETUP_WIZ_STEP_DONE && s10.ts == 1111, "v5 merge: old step 11 shifts down to new step 10");
+    setup_wizard_progress_get_step(3, &s3);
+    TEST_CHECK(s3.state == SETUP_WIZ_STEP_DONE && s3.ts == 303, "v5 merge: steps below the drop are unchanged");
+
+    /* old 7 DONE + old 8 PENDING -> merged PENDING (the verification was never done) */
+    v5_case(SETUP_WIZ_STEP_DONE, SETUP_WIZ_STEP_PENDING, &s7, &s8, &s10);
+    TEST_CHECK(s7.state == SETUP_WIZ_STEP_PENDING, "v5 merge: old 7 done + old 8 pending -> merged step 7 PENDING");
+
+    /* old 7 DONE + old 8 SKIPPED -> merged SKIPPED (follows the verification step) */
+    v5_case(SETUP_WIZ_STEP_DONE, SETUP_WIZ_STEP_SKIPPED, &s7, &s8, &s10);
+    TEST_CHECK(s7.state == SETUP_WIZ_STEP_SKIPPED && s7.ts == 8008, "v5 merge: old 7 done + old 8 skipped -> merged SKIPPED");
+
+    /* old 7 PENDING (even with old 8 DONE) -> merged PENDING, old 7's own record */
+    v5_case(SETUP_WIZ_STEP_PENDING, SETUP_WIZ_STEP_DONE, &s7, &s8, &s10);
+    TEST_CHECK(s7.state == SETUP_WIZ_STEP_PENDING && s7.ts == 7007 && strcmp(s7.note, "n7") == 0,
+               "v5 merge: old 7 pending -> merged step 7 PENDING (old 8 done must not mark it done)");
+
+    /* old 7 SKIPPED keeps its record */
+    v5_case(SETUP_WIZ_STEP_SKIPPED, SETUP_WIZ_STEP_DONE, &s7, &s8, &s10);
+    TEST_CHECK(s7.state == SETUP_WIZ_STEP_SKIPPED && s7.ts == 7007, "v5 merge: old 7 skipped keeps its own record");
+}
+
+/* A cfg file left by a v5 build (12-step, rev R) must migrate, not be discarded for the frozen NVS copy. */
+static void test_migration_from_v5_cfg_file(void)
+{
+    reset();
+    setup_wizard_progress_start();
+    setup_wizard_progress_v5_legacy_t v5;
+    memset(&v5, 0, sizeof(v5));
+    v5.version = 5;
+    v5.steps[7].state = (uint8_t)SETUP_WIZ_STEP_DONE;
+    v5.steps[8].state = (uint8_t)SETUP_WIZ_STEP_DONE;
+    v5.steps[8].ts = 8008;
+    v5.steps[10].state = (uint8_t)SETUP_WIZ_STEP_DONE; /* old 10 -> new 9 */
+    TEST_CHECK(pref_cfg_fs_save(SETUP_WIZARD_PROGRESS_FILE_PATH, &v5, sizeof(v5), 4) == ESP_OK, "test setup: write a v5 cfg file at rev 4");
+    apply_defaults();
+    setup_wizard_progress_start();
+    setup_wizard_step_t s7, s9;
+    setup_wizard_progress_get_step(7, &s7);
+    setup_wizard_progress_get_step(9, &s9);
+    TEST_CHECK(s7.state == SETUP_WIZ_STEP_DONE && s7.ts == 8008, "v5 cfg file: migrated through the merge rule");
+    TEST_CHECK(s9.state == SETUP_WIZ_STEP_DONE, "v5 cfg file: old step 10 lands at new step 9");
+    bool fv = false, nv = false, div = false;
+    uint32_t fr = 0, nr = 0;
+    setup_wizard_progress_get_dualwrite_status(&fv, &fr, &nv, &nr, &div);
+    TEST_CHECK(fv && fr == 4, "v5 cfg file: rewritten as a valid v6 file at the same rev");
+    TEST_CHECK(setup_wizard_progress_set_step(2, SETUP_WIZ_STEP_DONE, NULL) == ESP_OK, "post-migration save works");
+    setup_wizard_progress_get_dualwrite_status(&fv, &fr, &nv, &nr, &div);
+    TEST_CHECK(fv && fr == 5, "v5 cfg file: next save is rev 5 (monotonic)");
 }
 
 // ---------------------------------------------------------------------
@@ -624,6 +743,8 @@ void run_test_setup_wizard_progress(void)
     test_migration_from_v2_legacy();
     test_migration_from_v3_legacy();
     test_migration_from_v4_legacy();
+    test_migration_from_v5_legacy();
+    test_migration_from_v5_cfg_file();
     test_set_step_rejects_out_of_range_index();
     test_set_step_rejects_invalid_state();
     test_partition_init_failure_degrades_to_defaults();

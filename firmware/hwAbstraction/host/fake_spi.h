@@ -38,7 +38,7 @@ extern "C" {
 
 #define FAKE_SPI_MAX_BUSES        4
 #define FAKE_SPI_MAX_DEVICES      8
-#define FAKE_SPI_TRANSFER_LOG_CAP 64
+#define FAKE_SPI_TRANSFER_LOG_CAP 512
 #define FAKE_SPI_MAX_TX_BYTES     256
 #define FAKE_SPI_MAX_RX_BYTES     256
 /* Max number of distinct scripted rx responses queued per device -- each
@@ -86,6 +86,9 @@ bool fake_spi_device_is_live(const hal_spi_device_t *dev);
  * thermo share one FIFO). index >= fake_spi_transfer_count() returns NULL. */
 size_t fake_spi_transfer_count(void);
 const fake_spi_transfer_record_t *fake_spi_transfer(size_t index);
+/* ZR-34: true once a transfer was dropped because the log hit its cap; log-scanning
+ * assertions must also assert this is false or they are vacuous. Cleared by reset. */
+bool fake_spi_transfer_log_overflowed(void);
 
 /* Enqueues ONE scripted rx response (up to FAKE_SPI_MAX_RX_BYTES) for this
  * device. Each transfer call (hal_spi_transfer/_polling/_async) that
@@ -116,6 +119,8 @@ hal_status_t fake_spi_bus_adopt(hal_spi_bus_t *bus, const hal_spi_bus_t *existin
  * log). Does not affect hal_spi_transfer_async(), which is a distinct
  * completion-timeout path below. */
 void fake_spi_inject_enqueue_timeout(hal_spi_bus_t *bus, int count);
+/* Same, but the first `skip` transfers are accepted normally. */
+void fake_spi_inject_enqueue_timeout_after(hal_spi_bus_t *bus, int skip, int count);
 
 /* Next N pumped async completions on this bus fire with HAL_TIMEOUT instead
  * of HAL_OK, and do NOT latch the wedge (a completion timeout is not the

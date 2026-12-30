@@ -1,0 +1,21 @@
+level rate variant minon : mean/worst read peak, mean/worst true-section peak, n read>=100 (20min,hold), n section>=100 (20min,hold), mean arrival s, of reps ; last-hour mean read/section peak, mean ramp read-over-setpoint
+90 60 base 10000 : 1.93/2.50  10.77/11.20  0,0 3,3  4790 of 3 ; -0.43/20.43  5.30
+90 150 base 10000 : 11.30/12.00  12.83/14.10  3,3 3,3  1920 of 3 ; -0.07/19.53  13.60
+level rate variant minon : mean/worst read peak, mean/worst true-section peak, n read>=100 (20min,hold), n section>=100 (20min,hold), mean arrival s, of reps ; last-hour mean read/section peak, mean ramp read-over-setpoint
+90 60 base 10000 : -2.27/-2.20  17.20/18.10  0,0 3,3  4790 of 3 ; -0.17/20.33  0.60
+90 150 base 10000 : 3.80/4.20  21.43/23.20  0,0 3,3  1920 of 3 ; -0.17/20.27  3.03
+level rate variant minon : mean/worst read peak, mean/worst true-section peak, n read>=100 (20min,hold), n section>=100 (20min,hold), mean arrival s, of reps ; last-hour mean read/section peak, mean ramp read-over-setpoint
+90 60 base 10000 : -1.30/-1.20  16.90/17.80  0,0 3,3  4790 of 3 ; 0.13/20.70  0.10
+90 150 base 10000 : 0.23/0.60  28.37/30.20  0,0 3,3  1920 of 3 ; 0.00/20.70  -0.37
+level rate variant minon : mean/worst read peak, mean/worst true-section peak, n read>=100 (20min,hold), n section>=100 (20min,hold), mean arrival s, of reps ; last-hour mean read/section peak, mean ramp read-over-setpoint
+90 60 base 10000 : -0.50/-0.30  17.90/19.40  0,0 3,3  4790 of 3 ; 0.20/21.13  -0.10
+90 150 base 10000 : -0.07/0.10  30.87/31.00  0,0 3,3  1920 of 3 ; 0.07/21.00  -0.37
+level rate variant minon : mean/worst read peak, mean/worst true-section peak, n read>=100 (20min,hold), n section>=100 (20min,hold), mean arrival s, of reps ; last-hour mean read/section peak, mean ramp read-over-setpoint
+90 60 base 10000 : 0.30/0.40  21.93/22.20  0,0 3,3  4790 of 3 ; 0.40/21.17  -0.10
+90 150 base 10000 : 0.67/1.00  31.50/31.60  0,0 3,3  1920 of 3 ; 0.30/21.17  -0.37
+level rate variant minon : mean/worst read peak, mean/worst true-section peak, n read>=100 (20min,hold), n section>=100 (20min,hold), mean arrival s, of reps ; last-hour mean read/section peak, mean ramp read-over-setpoint
+90 60 base 10000 : 3.83/4.00  11.43/12.00  0,0 3,3  4790 of 3 ; -0.10/20.73  7.23
+90 150 base 10000 : 13.07/13.50  15.43/15.90  3,3 3,3  1920 of 3 ; 2.03/19.43  14.67
+level rate variant minon : mean/worst read peak, mean/worst true-section peak, n read>=100 (20min,hold), n section>=100 (20min,hold), mean arrival s, of reps ; last-hour mean read/section peak, mean ramp read-over-setpoint
+90 60 base 10000 : 5.93/6.30  13.13/13.60  0,0 3,3  4790 of 3 ; 0.73/20.50  9.20
+90 150 base 10000 : 14.60/15.00  17.97/18.30  3,3 3,3  1920 of 3 ; 3.63/20.50  15.77

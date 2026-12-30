@@ -1,0 +1,58 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index c049ea5fa..00399a32b 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2557,6 +2557,7 @@ void executor_task_entry(void *arg)
+                 /* SR-10: positive duty rendered as relay OFF for the whole
+                  * window (below the minimum on-time) still arms guard 3. */
+                 .reading_held = z->tc_held, /* tcdrop L5 */
++                .ct_wait_extra_s = (z->heater_cfg.window_ms > 60000u) ? (float)(z->heater_cfg.window_ms - 60000u) / 1000.0f : 0.0f, /* HWINDOW-G3 */
+                 .relay_held_off = heater_zone_applies_relay && !heat_blocked_for_guards && z->duty > 0.0f &&
+                                   z->heater_state.window_started && z->heater_state.on_ms_this_window == 0 &&
+                                   !z->heater_state.relay_on,
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index f90f7fd81..0f7dd502a 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -350,7 +350,7 @@ static bool guard3_ct_step(thermal_guard_state_t *state, const thermal_guard_inp
+     } else {
+         state->ct_stale_s = 0.0f;
+         if (in->ct_evidence && isfinite(in->ct_current_a) && in->ct_current_a >= in->ct_weld_threshold_a &&
+-            state->off_window_elapsed_s >= GUARD3_CT_WAIT_S) {
++            state->off_window_elapsed_s >= GUARD3_CT_WAIT_S + (in->ct_wait_extra_s > 0.0f ? in->ct_wait_extra_s : 0.0f)) {
+             state->ct_weld_s += in->dt_s;
+             if (state->ct_weld_s >= GUARD3_CT_SUSTAIN_S) {
+                 trip(state, THERMAL_GUARD_TRIP_RUNAWAY,
+@@ -962,6 +962,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+             float delta = in->measurement_c - state->runaway_baseline_c;
+             float runaway_rate_cfg = effective_f(cfg->runaway_rate_c_per_min, RUNAWAY_RATE_C_PER_MIN);
+             float runaway_margin_cfg = effective_f(cfg->runaway_margin_c, RUNAWAY_MARGIN_C);
++            if (in->ct_wait_extra_s > 0.0f && runaway_margin_cfg < GUARD3_MARGIN_DISABLED_C) { /* HWINDOW-G3: heat still committed to the window raises the zone this much after the PID reached 0 */
++                runaway_margin_cfg += (in->full_power_rate_c_per_min > 0.0f ? in->full_power_rate_c_per_min : 6.0f) * in->ct_wait_extra_s / 60.0f;
++            }
+             /* G3MARGIN: a CT seen working this run (ct_veto, the same latch as the rate path) that reads below the weld threshold with fresh data says the
+              * relay is open: a rise above the margin is then heat still arriving (tubed reading, coast), not a weld verdict, and the margin is the
+              * configured one plus THERMAL_GUARD_MARGIN_CT_EXTRA_C (the catch-up does not scale with the user margin; a disabled margin stays disabled). Once
+@@ -1203,7 +1206,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     state->g4c_cur = false;
+                 } else {
+                     state->cool_elapsed_s += in->dt_s;
+-                    if (state->cool_elapsed_s >= GUARD3_CT_WAIT_S) { /* MED-1: current in the first GUARD3_CT_WAIT_S of the window is the cut's decay, neither a showing-current tick nor a proof-clearing one */
++                    if (state->cool_elapsed_s >= GUARD3_CT_WAIT_S + (in->ct_wait_extra_s > 0.0f ? in->ct_wait_extra_s : 0.0f)) { /* MED-1: current in the first GUARD3_CT_WAIT_S of the window is the cut's decay, neither a showing-current tick nor a proof-clearing one */
+                         state->g4c_proof = state->g4c_proof && g4c_have && in->ct_live_stretch && !g4c_cur_tick;
+                         state->g4c_cur = state->g4c_cur || g4c_cur_tick;
+                     }
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 0ed3844c7..2182634f8 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -350,6 +350,9 @@ typedef struct {
+     bool  ct_stale;
+     float ct_current_a;
+     float ct_weld_threshold_a;
++    /* HWINDOW-G3: seconds added to GUARD3_CT_WAIT_S before the CT is judged: the heater window's length beyond 60 s (a window already committed to ON keeps the relay on after the
++     * PID duty reached 0, up to one window). 0 (default, every unit test) = the old 30 s wait. */
++    float ct_wait_extra_s;
+     /* g4ct (fourth review MED-1): the current threshold guard 4's evidence uses: an ABSOLUTE floor (the executor passes GUARD3_CT_MIN_ABS_A), never a ratio of a stored
+      * normal current and not guard 3's ct_weld_threshold_a (which can be the Pico's i_present, half the smallest stored normal). NaN or not above 0 = not supplied:
+      * guard 4 then falls back to ct_weld_threshold_a (unit tests that fill only that field). */

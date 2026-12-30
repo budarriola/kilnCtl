@@ -1,0 +1,113 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
+index 1999752cb..c0cfc267d 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
+@@ -155,7 +155,10 @@ bool aaz_stationary(const double *y, int n, double dt_s, double tau_z_s, double
+     for (int k = n - 2 * w; k < n - w; k++) m1 += y[k];
+     for (int k = n - w; k < n; k++) m2 += y[k];
+     m1 /= w, m2 /= w;
+-    return fabs(m2 - m1) < AAZ_STATIONARY_TOL * fabs(m2);
++    /* AT-HEADROOM P3b: the tolerance is the larger of 2 % of the last mean and a floor in duty (a low-duty zone carried by its neighbours moves by
++     * less than the heater can resolve); a negative, zero or NaN mean fails closed (the comparison is false for NaN, and the mean must be positive). */
++    if (!(m2 > 0.0)) return false;
++    return fabs(m2 - m1) < AAZ_STATIONARY_TOL_EFF(m2);
+ }
+ 
+ bool aaz_dwell_balance(const double *const *u, int nz, int n, double dt_s, double t_hold_c, double t_amb_c,
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.h b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.h
+index c6e48538b..293884d19 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.h
+@@ -37,6 +37,10 @@ extern "C" {
+ /* The plan's own tolerances. */
+ #define AAZ_STATIONARY_TOL 0.02       /* two consecutive 0.3 tau_z windows move less than 2% */
+ #define AAZ_STATIONARY_WIN_OF_TAU 0.3 /* window length as a fraction of tau_z */
++/* AT-HEADROOM P3b: the tolerance is max(2 % of the last window mean, this floor in duty). A zone carried by its neighbours at a low duty (0.22)
++ * moves by less than the heater resolves (2 % of 0.22 is 0.0044; one such zone moved 0.0049 in 51 min), so the pure 2 % rule never accepts it. */
++#define AAZ_STATIONARY_FLOOR_DUTY 0.005
++#define AAZ_STATIONARY_TOL_EFF(mean) ((AAZ_STATIONARY_TOL * (mean)) > AAZ_STATIONARY_FLOOR_DUTY ? (AAZ_STATIONARY_TOL * (mean)) : AAZ_STATIONARY_FLOOR_DUTY)
+ #define AAZ_SAT_DUTY 0.95             /* a ramp / zone at or above this duty is saturated (no k', no relay) */
+ #define AAZ_HEADROOM_DUTY 0.85        /* owner 2026-12-14: the highest T_test keeps every zone's measured hold at or under this */
+ #define AAZ_MISMATCH_TOL 0.15         /* measured vs predicted hold duty at T_test: "model mismatch" */
+diff --git a/firmware/KilnFW/App/test/test_autotune_allzones_ident.c b/firmware/KilnFW/App/test/test_autotune_allzones_ident.c
+index 4e5f30a8c..64d3d4b70 100644
+--- a/firmware/KilnFW/App/test/test_autotune_allzones_ident.c
++++ b/firmware/KilnFW/App/test/test_autotune_allzones_ident.c
+@@ -1717,6 +1717,26 @@ static void test_units(void)
+         double z[540];
+         for (int k = 0; k < 540; k++) z[k] = 0.55 + 0.12 * exp(-k * 10.0 / 600.0) + 0.002 * rng_n(&rg);
+         TEST_CHECK(aaz_stationary(z, 540, 10.0, 600.0, 0.0), "a settled duty is stationary");
++        /* AT-HEADROOM P3b: tolerance = max(2 % of the last window mean, AAZ_STATIONARY_FLOOR_DUTY). Two windows of 18 samples (tau 600 s, dt 10 s): a step
++         * of d at the start of the last window makes the window means differ by exactly d. */
++        {
++            double s[60];
++            const double fl = AAZ_STATIONARY_FLOOR_DUTY;
++            for (int k = 0; k < 60; k++) s[k] = 0.2155 + (k >= 42 ? 0.0049 : 0.0);
++            TEST_CHECK(fl == 0.005 && aaz_stationary(s, 60, 10.0, 600.0, 0.0), "P3b: a low-duty zone (0.22) whose windows differ by 0.0049 is stationary (2 % alone is 0.0044)");
++            for (int k = 0; k < 60; k++) s[k] = 0.2155 + (k >= 42 ? fl + 0.001 : 0.0);
++            TEST_CHECK(!aaz_stationary(s, 60, 10.0, 600.0, 0.0), "P3b: a low-duty zone whose windows differ by FLOOR + 0.001 is not stationary");
++            for (int k = 0; k < 60; k++) s[k] = 0.80 + (k >= 42 ? 0.0159 : 0.0);
++            TEST_CHECK(aaz_stationary(s, 60, 10.0, 600.0, 0.0), "P3b: a high-duty zone (0.80) moving 0.0159 (2 % of 0.8159 is 0.0163) is stationary");
++            for (int k = 0; k < 60; k++) s[k] = 0.80 + (k >= 42 ? 0.0166 : 0.0);
++            TEST_CHECK(!aaz_stationary(s, 60, 10.0, 600.0, 0.0), "P3b: a high-duty zone moving 0.0166 is not stationary: the 2 % rule is unchanged above the floor");
++            for (int k = 0; k < 60; k++) s[k] = 0.0;
++            TEST_CHECK(!aaz_stationary(s, 60, 10.0, 600.0, 0.0), "P3b: a zero mean fails closed (a flat zero series is not stationary)");
++            for (int k = 0; k < 60; k++) s[k] = -0.2 - (k >= 42 ? 0.001 : 0.0);
++            TEST_CHECK(!aaz_stationary(s, 60, 10.0, 600.0, 0.0), "P3b: a negative mean fails closed");
++            for (int k = 0; k < 60; k++) s[k] = (k >= 42 ? NAN : 0.2);
++            TEST_CHECK(!aaz_stationary(s, 60, 10.0, 600.0, 0.0), "P3b: a NaN mean fails closed");
++        }
+         /* hold-curve fit: sign check, recovers a physical curve, refuses a negative beta */
+         {
+             double tt[600], uu[600];
+diff --git a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+index 7235cdeb7..8d428cac2 100644
+--- a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
++++ b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+@@ -8430,6 +8430,7 @@ static void ckpt_clamp_cases(void)
+ 
+ static void test_e3p_result(void);
+ static void test_athr_p2_unconverged(void);
++static void test_athr_p3b_floor(void);
+ static void test_e5_accept_wrapper(void);
+ static void test_az_first_heat_note(void);
+ static void test_az_persist_engine(void);
+@@ -8638,6 +8639,7 @@ void run_test_autotune_engine_prestart(void)
+     test_e3p_refusals_and_bounds();
+     test_e3p_result();
+     test_athr_p2_unconverged();
++    test_athr_p3b_floor();
+     test_e5_accept_wrapper();
+     test_az_persist_engine();
+     test_az_persist_review_fixes();
+@@ -14982,6 +14984,30 @@ static void athr_lcg_series(az_ws_t *w, int k, double tail, double tail_tau, dou
+     }
+ }
+ 
++/* AT-HEADROOM P3b: az_ws_dwell_fit_one and aaz_stationary give the same verdict on the same series (the floor lives in aaz_stationary, the one test). Zone 0 is a
++ * low-duty zone (0.20 plus a short tail) with a step of d over its last 30 samples (the 5 min window floor: AZ_BAND_SAMPLES samples). */
++static void test_athr_p3b_floor(void)
++{
++    TEST_SECTION("ATHEADROOM P3b: the stationarity floor, one rule in both places");
++    static az_ws_t w;
++    const double steps[3] = {0.0040, 0.0075, 0.0};
++    const bool want[3] = {true, false, true};
++    for (int c = 0; c < 3; c++) {
++        const int kinds[3] = {0, 0, 0};
++        athr_make_dwell(&w, kinds);
++        for (uint16_t j = 0; j < AZ_DWELL_N; j++) {
++            const double t = (double)j * 10.0;
++            w.dwell_u[0][j] = (float)(0.20 + 0.05 * exp(-t / 600.0) + (j >= AZ_DWELL_N - 30u ? steps[c] : 0.0));
++        }
++        az_ws_dwell_fit_one(&w, 0);
++        const double tau_w = (double)w.hold_tau_s > w.dz.fit[0].tau_s ? (double)w.hold_tau_s : (double)w.dz.fit[0].tau_s;
++        const double span_floor = (double)AZ_BAND_SAMPLES * 10.0 / AAZ_STATIONARY_WIN_OF_TAU;
++        const bool direct = aaz_stationary(w.dwd, (int)w.dwell_n, 10.0, w.dz.fit[0].tau_s, (double)w.hold_tau_s > span_floor ? (double)w.hold_tau_s : span_floor);
++        printf("  P3b step %.4f: tau %.0f s (window floor %.0f s) mean %.4f direct %d dwell %d\n", steps[c], (double)w.dz.fit[0].tau_s, tau_w, w.dz_wmean[0], direct, w.dz_soaked[0]);
++        TEST_CHECK(w.dz_ok[0] && w.dz_soaked[0] == direct && direct == want[c], "P3b: the dwell fit and aaz_stationary agree, and a 0.20-duty zone moving 0.0040 / 0.0075 / 0 is stationary / not / stationary");
++    }
++}
++
+ static void test_athr_p2_unconverged(void)
+ {
+     TEST_SECTION("ATHEADROOM P2: a stationary zone whose hold duty did not converge no longer makes the dwell NOT_SOAKED");

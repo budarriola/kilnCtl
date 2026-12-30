@@ -34,6 +34,8 @@ int g_test_count = 0;
 
 #include "../drivers/http/dashboard_json.c"
 #include "../drivers/safety/safety_trip_words.h"
+#include "../drivers/control/cooling_estimate.h" /* COOLING: the "cooling" object in the status worst case */
+#include "../drivers/control/run_kinds.h" /* COOLING M1 */
 
 // ---------------------------------------------------------------------------
 // Small helpers: fill a profile_exec_status_t with the WORST-CASE field
@@ -50,7 +52,19 @@ static void fill_worst_case_zone(profile_exec_zone_status_t *z, uint8_t zi)
     z->actual_valid = true;
     z->relay_commanded_on = false;
     z->duty = -1.234f;               /* "%.3f" */
+    /* Heat-work object (~125 B worst case, /api/profile_exec shape only). */
+    z->heatwork.valid = true;
+    z->heatwork.cone = "05HALF";
+    z->heatwork.active = true;
+    z->heatwork.eq_valid = true;
+    z->heatwork.eq_c = -1234.5f;
+    z->heatwork.has_target = true;
+    z->heatwork.target_cone = "05HALF";
+    z->heatwork.pct = 100.0f;
+    z->heatwork.next_cone = "05HALF"; /* widest label, same as cone/target_cone */
+    z->heatwork.next_pct = 100.0f;
     z->control_mode = 255;           /* "%u" on a uint8_t */
+    z->ridethru = 6u; z->ridethru_follow = -128; /* j7ride: rt 2 + rtj7 (bit 4), widest "%d" */
     z->faulted = true;
     /* Fault reason at its full 95-char capacity (96-byte buffer, see
      * profile_executor.h), every character a '"' -- json_escape()'s worst
@@ -59,7 +73,7 @@ static void fill_worst_case_zone(profile_exec_zone_status_t *z, uint8_t zi)
     z->fault_reason[sizeof(z->fault_reason) - 1] = '\0';
     z->fault_guard = 255;
     z->pid_p = -12.3456f; z->pid_i = -12.3456f; z->pid_d = -12.3456f; z->pid_ff = -12.3456f; /* "%.4f" */
-    z->cooling_limited = true;
+    z->cooling_limited = true; z->cool_slow = true;
     z->heat_blocked = true;
     z->heat_blocked_sources = 0xFFFFFFFFu; /* "%lu" worst case */
     /* HP-02 (2026-09-27): relay starvation reporting, same worst-case
@@ -111,11 +125,6 @@ static void fill_worst_case_zone(profile_exec_zone_status_t *z, uint8_t zi)
     z->firing_stats.sample_count = 0xFFFFFFFFu;
     z->firing_stats.excluded_sample_count = 0xFFFFFFFFu;
     z->firing_stats.duration_s = 0xFFFFFFFFu;
-    /* docs/audits/iter_tune_decision_2026-09-07.md prep: start_temp_c is
-     * live-only (profile_exec_zone_status_t, NOT profile_exec_firing_
-     * stats_t -- see that field's own comment for why), same worst-case
-     * magnitude convention as the rest of this helper. */
-    z->start_temp_c = -1234.56f;
     (void)zi;
 }
 
@@ -248,6 +257,59 @@ static void test_exec_status_json_is_complete_and_well_formed_at_3_zones(void)
     json[o < sizeof(json) ? o : sizeof(json) - 1] = '\0';
 
     TEST_CHECK(json_looks_complete(json), "the rendered /api/profile_exec JSON must be complete");
+    TEST_CHECK(strstr(json, "\"actual_valid\":true,\"tc_lag_corr_cc\":-32768,\"cool_slow\":true,\"relay_on\"") != NULL,
+               "exec shape carries the sheath-lag correction in centi-degC at its widest (the page shows measured = actual_c - lag)");
+    {
+        int hw_objects = 0;
+        for (const char *p = json; (p = strstr(p, "\"heatwork\":{\"active\":true,\"cone\":\"05HALF\",\"target_cone\":\"05HALF\",\"pct\":100.0,\"eq_c\":-1234.5,\"next_cone\":\"05HALF\",\"next_pct\":100.0}")) != NULL; p += 20)
+            hw_objects++;
+        TEST_CHECK(hw_objects == 3, "every zone carries the heatwork object with the documented shape");
+        { /* the last cone in the table has no next cone: both next fields are null (the page then shows its plain text) */
+            profile_exec_status_t st3;
+            fill_worst_case_status(&st3);
+            st3.zones[0].heatwork.next_cone = NULL;
+            st3.zones[0].heatwork.next_pct = 0.0f;
+            char j3[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+            size_t o3 = (size_t)snprintf(j3, sizeof(j3), "{");
+            o3 = append_zone_status_json(j3, sizeof(j3), o3, &st3, false);
+            TEST_CHECK(strstr(j3, "\"eq_c\":-1234.5,\"next_cone\":null,\"next_pct\":null}") != NULL, "no next cone: next_cone and next_pct are null");
+        }
+    }
+    {   /* j7ride L4: ridethru 6 = mode 2 with the J7 bit: "rt":2 and the "rtj7":1 flag in every zone; an ordinary zone has no flag */
+        int rtj7 = 0;
+        for (const char *p = json; (p = strstr(p, "\"rt\":2,\"rtf\":-128,\"rtj7\":1")) != NULL; p += 10) rtj7++;
+        TEST_CHECK(rtj7 == 3, "j7ride: a J7 ride-through zone carries \"rt\":2 and \"rtj7\":1 (all 3 worst-case zones)");
+        profile_exec_status_t st2;
+        fill_worst_case_status(&st2);
+        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 2u;
+        char j2[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+        int n2 = snprintf(j2, sizeof(j2), "{");
+        size_t o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = '\0';
+        TEST_CHECK(strstr(j2, "\"rt\":2") != NULL && strstr(j2, "rtj7") == NULL, "j7ride: an ordinary thermocouple ride-through zone has no rtj7 flag");
+        TEST_CHECK(strstr(j2, "rtc") == NULL, "no rtc flag (the time cap was removed)");
+        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 9u;
+        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
+        TEST_CHECK(strstr(j2, "rtc") == NULL, "a stray bit 8 never emits rtc");
+        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 9u; /* g4follow: mode 1 + the cause bit */
+        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
+        TEST_CHECK(strstr(j2, "\"rt\":1") != NULL && strstr(j2, "\"rtg4\":1") != NULL && strstr(j2, "rtj7") == NULL, "g4follow: the hand-off zone carries rtg4 and no rtj7");
+        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 14u; /* J7 form and the cause: the cause wins, one flag */
+        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
+        TEST_CHECK(strstr(j2, "\"rtg4\":1") != NULL && strstr(j2, "rtj7") == NULL, "g4follow: a J7 zone handed off by guard 4 says the guard cause, not the connector");
+        for (uint8_t zi = 0; zi < 3; zi++) st2.zones[zi].ridethru = 1u;
+        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
+        TEST_CHECK(strstr(j2, "rtg4") == NULL, "g4follow: an ordinary lost-thermocouple ride-through never carries rtg4");
+        /* worst case: the cause flag takes the J7 flag's place, same size, so the 192-byte hw_json bound is unchanged */
+        for (uint8_t zi = 0; zi < 3; zi++) { st2.zones[zi].ridethru = 10u; st2.zones[zi].ridethru_follow = -128; }
+        o2 = append_zone_status_json(j2, sizeof(j2), (size_t)n2, &st2, false);
+        j2[o2 < sizeof(j2) ? o2 : sizeof(j2) - 1] = 0;
+        TEST_CHECK(strstr(j2, "\"rt\":2,\"rtf\":-128,\"rtg4\":1") != NULL, "g4follow: rtg4 at the widest follow value");
+    }
     TEST_CHECK(strstr(json, "\"ff_hold_used_matrix\"") != NULL, "must contain ff_hold_used_matrix");
     TEST_CHECK(strstr(json, "\"ff_hold_infeasible\"") != NULL, "must contain ff_hold_infeasible");
     TEST_CHECK(strstr(json, "\"ff_membership_change_count\"") != NULL, "must contain ff_membership_change_count");
@@ -271,13 +333,6 @@ static void test_exec_status_json_is_complete_and_well_formed_at_3_zones(void)
               "needs to see, not just an internal accumulator");
     TEST_CHECK(strstr(json, "\"iae_normalized\"") != NULL, "must contain iae_normalized");
     TEST_CHECK(strstr(json, "\"mean_error_c\"") != NULL, "must contain mean_error_c");
-
-    /* docs/audits/iter_tune_decision_2026-09-07.md prep: start_temp_c is
-     * live-only, present in every zone object, same "not just once at the
-     * end" discipline as firing_stats above. */
-    int start_temp_objects = 0;
-    for (const char *p = json; (p = strstr(p, "\"start_temp_c\":")) != NULL; p += 15) start_temp_objects++;
-    TEST_CHECK(start_temp_objects == 3, "all 3 zones must carry start_temp_c");
 
     /* PID_EXPANSION_PLAN.md sec 7.1/7.4: sustained-lag fields must survive
      * the same worst-case 3-zone render, present in every zone object. */
@@ -614,62 +669,66 @@ static void test_heap_allocated_worst_case_render_matches_stack_sizing(void)
     }
 }
 
-// Task B: the probe and identify STEPPING sub-phases were previously
-// indistinguishable on the wire -- both report state=="stepping" (see
-// autotune_state_name() above, deliberately unchanged: PcTools and this
-// page's own captured .jsonl fixtures match that string literally). The new
-// "sub_phase" field is what a client uses instead. Proves all three cases:
-// probing, identifying, and "no sub-phase" (a plain/relay run, or any state
-// other than STEPPING) -- the last one guards against a field that reads
-// "probe" by leftover memory rather than genuine absence.
-static void test_autotune_status_json_reports_sub_phase_distinctly(void)
+// C2 (owner 2026-12-13): the relay plant-model status fields.
+static void test_autotune_status_json_reports_relay_model_fields(void)
 {
-    TEST_SECTION("dashboard_format_autotune_status_json() -- \"sub_phase\" distinguishes target mode's "
-                 "probe and identify STEPPING sub-phases, without touching the wire-compatible \"state\" "
-                 "string");
+    TEST_SECTION("dashboard_format_autotune_status_json() -- relay_model_ok / relay_model_needs_confirm / relay_t0_c / "
+                 "relay_model_note, finite even before T0 exists");
     autotune_engine_status_t st;
     char json[2048];
-
-    memset(&st, 0, sizeof(st));
-    st.state = AUTOTUNE_ENGINE_STEPPING;
-    st.target_mode = true;
-    st.probe_phase = true;
-    dashboard_format_autotune_status_json(json, sizeof(json), &st);
-    TEST_CHECK(strstr(json, "\"state\":\"stepping\"") != NULL, "state must still read \"stepping\" -- "
-              "wire compatibility with PcTools/main_page.html is not touched");
-    TEST_CHECK(strstr(json, "\"sub_phase\":\"probe\"") != NULL, "PHASE 1 (probe) must report sub_phase=probe");
-
-    memset(&st, 0, sizeof(st));
-    st.state = AUTOTUNE_ENGINE_STEPPING;
-    st.target_mode = true;
-    st.probe_phase = false;
-    dashboard_format_autotune_status_json(json, sizeof(json), &st);
-    TEST_CHECK(strstr(json, "\"sub_phase\":\"identify\"") != NULL,
-              "PHASE 2 (identify) must report sub_phase=identify, distinctly from probe");
-
-    // Negative control: a plain (non-target-mode) STEPPING run has no
-    // sub-phase at all -- must read "", not stale/garbage "probe" or
-    // "identify" from probe_phase's zero-initialized value happening to
-    // match one of the two branches by accident.
-    memset(&st, 0, sizeof(st));
-    st.state = AUTOTUNE_ENGINE_STEPPING;
-    st.target_mode = false;
-    st.probe_phase = false;
-    dashboard_format_autotune_status_json(json, sizeof(json), &st);
-    TEST_CHECK(strstr(json, "\"sub_phase\":\"\"") != NULL,
-              "a plain duty-based run must report sub_phase as an empty string, not a stale probe/identify "
-              "label");
-
-    // Negative control: target_mode still true, but no longer STEPPING
-    // (e.g. DONE) -- sub_phase must clear even though target_mode/probe_
-    // phase fields could still carry meaningful values for other purposes.
     memset(&st, 0, sizeof(st));
     st.state = AUTOTUNE_ENGINE_DONE;
-    st.target_mode = true;
-    st.probe_phase = false;
+    st.method = AUTOTUNE_METHOD_RELAY;
+    st.relay_model_ok = true;
+    st.relay_model_needs_confirm = true;
+    st.relay_t0_c = 63.0f;
+    snprintf(st.relay_model_note, sizeof(st.relay_model_note), "kiln started at 63C (above 40C); model not saved unless confirmed");
     dashboard_format_autotune_status_json(json, sizeof(json), &st);
-    TEST_CHECK(strstr(json, "\"sub_phase\":\"\"") != NULL,
-              "sub_phase must read empty outside STEPPING, even for a target-mode run that just finished");
+    TEST_CHECK(strstr(json, "\"relay_model_ok\":true") && strstr(json, "\"relay_model_needs_confirm\":true") &&
+                   strstr(json, "\"relay_t0_c\":63.0") && strstr(json, "\"relay_model_max_start_c\":40.0") &&
+                   strstr(json, "model not saved unless confirmed"),
+               "model ok + needs confirm + T0 + cut + note are on the wire");
+    memset(&st, 0, sizeof(st));
+    st.relay_t0_c = NAN;
+    dashboard_format_autotune_status_json(json, sizeof(json), &st);
+    TEST_CHECK(strstr(json, "nan") == NULL && strstr(json, "\"relay_model_ok\":false") && strstr(json, "\"relay_t0_c\":0.0"),
+               "an unset T0 (NaN) is written as 0.0, never a bare nan");
+}
+
+// /api/autotune worst case: every free-text field at full length and made of quotes (each escapes to two bytes),
+// every number at its widest. Must fit DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE, the cap the handler allocates, and still
+// end as a closed document.
+static void test_autotune_status_json_worst_case_fits_buffer(void)
+{
+    TEST_SECTION("dashboard_format_autotune_status_json() -- worst-case render fits DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE");
+    static autotune_engine_status_t st;
+    static char json[4096];
+    memset(&st, 0, sizeof(st));
+    st.state = AUTOTUNE_ENGINE_ABORTED;
+    st.method = AUTOTUNE_METHOD_RELAY;
+    st.zone_index = 7; st.elapsed_s = 4294967295u; st.sample_count = 65535u;
+    st.actual_c = -1234.56f; st.actual_valid = true; st.duty = 1.0f;
+    memset(st.abort_reason, '"', sizeof(st.abort_reason) - 1);
+    memset(st.relay.invalid_reason, '"', sizeof(st.relay.invalid_reason) - 1);
+    memset(st.proposed_gains.refusal_reason, '"', sizeof(st.proposed_gains.refusal_reason) - 1);
+    memset(st.relay_model_note, '"', sizeof(st.relay_model_note) - 1);
+    st.model.valid = st.model.settled = st.model.extrapolation_converged = st.model.tau_consistent_with_gain = true;
+    st.model.k_gain_c_per_duty = -99999.999f; st.model.tau_s = -99999.9f; st.model.dead_time_s = -99999.9f;
+    st.model.baseline_c = st.model.final_c = st.model.raw_rise_c = st.model.rise_inf_c = -1234.56f;
+    st.step_ambient_c = -1234.56f;
+    st.proposed_gains.kp = st.proposed_gains.ki = st.proposed_gains.kd = -99999.99999f;
+    st.predicted_max_ramp_c_per_hr = -99999.9f;
+    st.relay.valid = true; st.relay.ku = -99999.99999f; st.relay.tu_s = -99999.9f; st.relay.amplitude_c = -1234.56f;
+    st.relay.cycles_used = -2147483647;
+    st.relay_model_ok = st.relay_model_needs_confirm = true; st.relay_t0_c = -1234.5f;
+    st.external_write_reserved = true; st.external_write_reserved_zone = 255;
+    int n = dashboard_format_autotune_status_json(json, sizeof(json), &st);
+    printf("  /api/autotune worst case: %d of %d bytes\n", n, (int)DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE);
+    TEST_CHECK(n > 0 && n < (int)DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE, "worst-case document fits the handler's buffer with the NUL");
+    TEST_CHECK(n > 2 && json[n - 1] == '}' && json[n - 2] == '"', "and is closed (the escaped note is the last field)");
+    char small[256];
+    int n2 = dashboard_format_autotune_status_json(small, sizeof(small), &st);
+    TEST_CHECK(n2 > 0 && strlen(small) < sizeof(small), "a too-small buffer is truncated safely, never overrun");
 }
 
 // ---------------------------------------------------------------------------
@@ -767,8 +826,8 @@ static bool render_worst_case_status_json(char *json, size_t cap, size_t channel
     STATUS_APPEND(",\"relay_life\":[");
     for (uint8_t r = 0; r < RELAY_CYCLES_COUNT; r++) {
         STATUS_APPEND(
-            "%s{\"relay\":%u,\"type\":\"%s\",\"cycles\":%lu,\"rated\":%s,\"percent\":%s,\"tier\":\"%s\"}",
-            r == 0 ? "" : ",", 4u, "contactor", (unsigned long)0xFFFFFFFFu, "4294967295",
+            "%s{\"relay\":%u,\"type\":\"%s\",\"cycles\":%lu,\"uses\":%lu,\"rated\":%s,\"percent\":%s,\"tier\":\"%s\"}",
+            r == 0 ? "" : ",", 4u, "contactor", (unsigned long)0xFFFFFFFFu, (unsigned long)0xFFFFFFFFu, "4294967295",
             "4294967.30", "error");
     }
     STATUS_APPEND("]");
@@ -783,9 +842,9 @@ static bool render_worst_case_status_json(char *json, size_t cap, size_t channel
     for (size_t i = 0; i < channel_count; i++) {
         STATUS_APPEND(
             "%s{\"channel\":%u,\"temp_c\":%s,\"cj_c\":%s,\"valid\":%s,\"fault_status\":%u,"
-            "\"spi_failed\":%s,\"stale\":%s,\"age_ms\":%s}",
+            "\"spi_failed\":%s,\"stale\":%s,\"age_ms\":%s%s}",
             i == 0 ? "" : ",", 255u, "-1234.56", "-1234.56", "false", 255u, "false", "false",
-            "4294967295");
+            "4294967295", ",\"unassigned\":true");
     }
     STATUS_APPEND("]");
 
@@ -848,6 +907,7 @@ static bool render_worst_case_status_json(char *json, size_t cap, size_t channel
 
     STATUS_APPEND(",\"safety_relay_energized\":%s", "false");
     STATUS_APPEND(",\"safety_heating_enabled\":%s", "false");
+    STATUS_APPEND(",\"safety_tripped\":%s", "false");
     STATUS_APPEND(",\"heat_block_sources\":%lu", (unsigned long)0xFFFFFFFFu);
     {
         char hb_words[160];
@@ -860,6 +920,8 @@ static bool render_worst_case_status_json(char *json, size_t cap, size_t channel
     STATUS_APPEND(",\"link_version_known\":%s", "true");
     STATUS_APPEND(",\"link_version_compatible\":%s", "false");
     STATUS_APPEND(",\"peer_protocol_version\":%u", 65535u);
+    STATUS_APPEND(",\"drdy_provider\":%s", "false");
+    STATUS_APPEND(",\"j7_ride_ready\":%s", "false");
 
     STATUS_APPEND(",\"diag_ever_received\":%s", "true");
     {
@@ -1036,6 +1098,26 @@ static bool render_worst_case_status_json(char *json, size_t cap, size_t channel
         why[sizeof(why) - 1] = '\0';
         STATUS_APPEND(",\"cfg_fs_format_pending\":true");
         STATUS_APPEND(",\"cfg_fs_format_reason\":\"%s\"", why);
+    }
+
+    /* COOLING: the "cooling" object at its widest, produced by the REAL writer (cooling_report_json). */
+    {
+        cooling_report_t cr;
+        memset(&cr, 0, sizeof(cr));
+        cr.info.state = COOLING_COOLING;
+        cr.info.sensor = 2;
+        cr.info.rate_valid = true;
+        cr.info.rate_c_per_h = 192000.0f;
+        cr.info.eta_valid = true;
+        cr.info.eta_s = COOLING_ETA_MAX_S;
+        cr.info.hot_c = -300.0f;
+        cr.info.safe_c = 148.9f;
+        cr.src = 2;
+        for (int i = 0; i < COOLING_TBL_N; i++) cr.tbl_s[i] = COOLING_ETA_MAX_S;
+        char cj[COOLING_JSON_MAX];
+        const size_t cn = cooling_report_json(&cr, cj, sizeof(cj));
+        TEST_CHECK(cn > 0 && cn < COOLING_JSON_MAX, "the cooling object fits COOLING_JSON_MAX at its widest");
+        STATUS_APPEND("%s", cj);
     }
 
     if (extra_field) {
@@ -1473,8 +1555,556 @@ static void test_etag_if_none_match_decision(void)
     TEST_CHECK(!dashboard_etag_matches("\"e40c292c\"", NULL), "no current etag -> 200");
 }
 
+/* ---- WP7b: the witness object and the trim_drop appender ---- */
+static const char *fake_cone_label(int idx)
+{
+    static const char *const names[] = {"5", "6", "05HALF"};
+    return (idx >= 0 && idx < 3) ? names[idx] : NULL;
+}
+
+static size_t render_witness(char *json, size_t cap, const profile_exec_status_t *st)
+{
+    size_t o = (size_t)snprintf(json, cap, "{");
+    o = append_witness_json(json, cap, o, st, fake_cone_label);
+    o = json_append_clamped(json, cap, o, "\"end\":0}");
+    return o;
+}
+
+static void test_witness_json_absent_while_idle(void)
+{
+    TEST_SECTION("append_witness_json -- omitted until a firing has run since boot (IDLE)");
+    static profile_exec_status_t st;
+    memset(&st, 0, sizeof st);
+    st.state = PROFILE_EXEC_IDLE;
+    char json[256];
+    size_t o = 1;
+    json[0] = '{';
+    json[1] = '\0';
+    size_t o2 = append_witness_json(json, sizeof json, o, &st, fake_cone_label);
+    TEST_CHECK(o2 == o && strcmp(json, "{") == 0, "IDLE: nothing is appended");
+}
+
+static void test_witness_json_fields_units_and_nulls(void)
+{
+    TEST_SECTION("append_witness_json -- field names, degC units, null for NaN, add_max, masks");
+    static profile_exec_status_t st;
+    memset(&st, 0, sizeof st);
+    st.state = PROFILE_EXEC_RUNNING;
+    st.witness_seg = 4;
+    st.witness_hot_start = true;
+    st.witness_pre_done = true;
+    st.witness_placed_mask = 0x03;
+    st.witness_observed_mask = 0x02;
+    st.witness_anchored_mask = 0x01;
+    st.witness_scheduled_dwell_min = 10;
+    st.witness_added_min = 30;
+    st.witness_headroom_min = 90;
+    st.witness_net_min = -5;
+    st.witness_seq = 7;
+    st.witness_look_eta_min = -1; /* WP11: the executor's "unknown" */
+    st.witness_pinned_zone = 1;
+    st.witness_cones_frozen = true;
+    st.witness_cone_set[0] = 0;
+    st.witness_cone_set[1] = 1;
+    st.witness_cone_set[2] = 2;
+    st.witness_cone_gen = 3;
+    st.zones[0].active = true;
+    st.zones[0].duty_mean_valid = true;
+    st.zones[0].duty_mean_300s = 0.5f;
+    st.zones[0].own_setpoint_c = 1203.25f;
+    st.zones[0].trim_applied_c = 6.0f;
+    st.zones[1].active = true;
+    st.zones[1].duty_mean_valid = false;      /* no 300 s mean yet -> null */
+    st.zones[1].own_setpoint_c = NAN;         /* NaN -> null, never a bare nan */
+    st.zones[1].trim_applied_c = INFINITY;
+    char json[2048];
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(json_looks_complete(json), "complete, balanced JSON");
+    TEST_CHECK(strstr(json, "\"witness\":{\"setup\":true,\"hot_start\":true,\"pre_done\":true") != NULL, "run flags");
+    TEST_CHECK(strstr(json, "\"scheduled_dwell_min\":10,\"added_min\":30,\"headroom_min\":90,\"net_min\":-5,\"seq\":7,\"cone_gen\":3") != NULL, "minutes, seq and cone_gen");
+    TEST_CHECK(strstr(json, "\"placed_mask\":3,\"observed_mask\":2,\"anchored_mask\":1") != NULL, "masks");
+    TEST_CHECK(strstr(json, "\"seg\":4,") != NULL && strstr(json, "\"pinned_zone\":1,") != NULL, "seg and pinned_zone");
+    TEST_CHECK(strstr(json, "\"look_due\":null,\"look_eta_min\":null,") != NULL, "WP11: no look due: look_due and look_eta_min are null");
+    st.witness_look_due = 1;
+    st.witness_look_eta_min = 0;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"look_due\":\"ramp\",\"look_eta_min\":0,") != NULL, "WP11: a due ramp look is reported with eta 0");
+    st.witness_look_due = 2;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"look_due\":\"late\",") != NULL && json_looks_complete(json), "WP11: a due late look is reported");
+    st.witness_look_due = 0;
+    st.witness_look_eta_min = 12;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"look_due\":null,\"look_eta_min\":12,") != NULL, "WP11: the minutes to the next look");
+    st.witness_look_eta_min = -1;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"look_note\":null,") != NULL, "WP11: no note: look_note is null");
+    st.witness_look_note = 1;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"look_note\":\"step_no_hold\",") != NULL && json_looks_complete(json), "WP11: a step peak with no hold and stretch off says so");
+    st.witness_look_note = 0;
+    st.hold_clock = 0;
+    st.hot_stop_zone = -1;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "hot_stop") == NULL, "CL-03 bound: no stop recorded: no hot_stop keys");
+    st.hot_stop_zone = 1; st.hot_stop_c = 123.46f;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"hold_clock\":0,\"hot_stop_zone\":1,\"hot_stop_c\":123.5,") != NULL, "CL-03 bound: hot_stop_zone / hot_stop_c are in the document (one decimal)");
+    st.hot_stop_zone = -1;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"hold_clock\":0,") != NULL, "hold clock status 0 is in the document");
+    st.hold_clock = 1;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"hold_clock\":1,") != NULL, "hold clock status 1 (timer held, stretched)");
+    st.hold_clock = 2;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"hold_clock\":2,") != NULL && json_looks_complete(json), "hold clock status 2 (timer running, zone late, not stretched)");
+    st.hold_clock = 0;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"cone_set\":[\"5\",\"6\",\"05HALF\"]") != NULL, "cone_set carries the labels in guide, firing, guard order");
+    TEST_CHECK(strstr(json, "{\"zone\":0,\"placed\":true,\"observed\":false,\"anchored\":true,\"duty_mean_300s\":0.500,\"own_setpoint_c\":1203.25,\"trim_applied_c\":6.00}") != NULL,
+               "zone 0: duty mean, own_setpoint_c and trim_applied_c in degC");
+    TEST_CHECK(strstr(json, "{\"zone\":1,\"placed\":true,\"observed\":true,\"anchored\":false,\"duty_mean_300s\":null,\"own_setpoint_c\":null,\"trim_applied_c\":null}") != NULL,
+               "zone 1: an invalid mean and NaN/inf values are null");
+    TEST_CHECK(strstr(json, "nan") == NULL && strstr(json, "inf") == NULL, "never a bare nan or inf");
+    TEST_CHECK(strstr(json, "add_30") == NULL, "no add_30");
+    /* the none cases */
+    st.witness_seg = 0xFF;
+    st.witness_placed_mask = 0;
+    st.witness_pinned_zone = -1;
+    st.witness_cones_frozen = false;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"setup\":false") != NULL && strstr(json, "\"seg\":null,\"pinned_zone\":null,\"cone_set\":null,") != NULL,
+               "before setup: seg, pinned_zone and cone_set are null");
+    TEST_CHECK(json_looks_complete(json), "still complete");
+}
+
+static void test_witness_json_limited_by_add_max(void)
+{
+    TEST_SECTION("witness limited_by string is add_max (JSON name, the limit is 45 min now)");
+    TEST_CHECK(strcmp(witness_limited_by_name(WITNESS_LIM_ADD_MAX), "add_max") == 0, "add_max");
+    for (int i = (int)WITNESS_LIM_NONE; i <= (int)WITNESS_LIM_ADD_MAX; i++)
+        TEST_CHECK(strcmp(witness_limited_by_name((witness_limited_by_t)i), "add_30") != 0, "no reason is called add_30");
+}
+
+/* WP10b: the stub of the route's witness hook (profiles_live_witness_http.c wit_witness_extra) at its worst case: the learned-start / predicted-cones cache
+ * entry fills run 48 + WIT_CACHE_JSON 448 + cone_set_pre 80 = 576 B. One complete `"stub":"xxx...",` member of exactly 576 bytes. */
+static size_t stub_witness_hook_576(char *json, size_t cap, size_t o, const profile_exec_status_t *st)
+{
+    (void)st;
+    char buf[577];
+    const size_t head = strlen("\"stub\":\""), tail = strlen("\",");
+    memset(buf, 'x', sizeof(buf));
+    memcpy(buf, "\"stub\":\"", head);
+    memcpy(buf + 576 - tail, "\",", tail);
+    buf[576] = '\0';
+    if (o + 576 >= cap) return o;
+    memcpy(json + o, buf, 577);
+    return o + 576;
+}
+
+static void test_witness_json_worst_case_fits_budget(void)
+{
+    TEST_SECTION("append_witness_json -- three zones, every field at its longest, fits the +768 B budget and the buffer");
+    static profile_exec_status_t st;
+    fill_worst_case_status(&st);
+    st.state = PROFILE_EXEC_RUNNING;
+    st.witness_seg = 11;
+    st.witness_hot_start = true;
+    st.witness_pre_done = true;
+    st.witness_placed_mask = 0x07;
+    st.witness_observed_mask = 0x07;
+    st.witness_anchored_mask = 0x07;
+    st.witness_scheduled_dwell_min = -1234;
+    st.witness_added_min = -1234;
+    st.witness_headroom_min = -1234;
+    st.witness_net_min = -12345;
+    st.witness_seq = 65535;
+    st.witness_cone_gen = 65535;
+    st.witness_pinned_zone = 2;
+    st.witness_cones_frozen = true;
+    st.witness_look_due = 3;        /* WP11: "followup" is the longest name */
+    st.witness_look_eta_min = 32000; /* the widest eta */
+    st.witness_look_note = 1;        /* "step_no_hold" */
+    for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2; /* longest label: 05HALF */
+    for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        st.zones[z].active = true;
+        st.zones[z].duty_mean_valid = true;
+        st.zones[z].duty_mean_300s = 0.999f;
+        st.zones[z].own_setpoint_c = -1234.56f;
+        st.zones[z].trim_applied_c = -25.0f;
+    }
+    static char json[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+    size_t base = (size_t)snprintf(json, sizeof json, "{");
+    size_t o = append_witness_json(json, sizeof json, base, &st, fake_cone_label); /* hook NULL: the object alone */
+    const size_t wlen0 = o - base + 48; /* + the trim_drop object ("trim_drop":{"mask":255,"why":255,"zone":255},) appended after it */
+    printf("  witness worst case: %zu bytes of the 960 B budget (hook NULL)\n", wlen0);
+    TEST_CHECK(wlen0 + 64 <= 960, "the witness object (+ trim_drop) fits the 960 B added to the profile_exec buffer with margin");
+    /* WP10b: with the route's hook (stubbed at its 576 B worst case) the object plus hook fits 896 + the hook budget */
+    dashboard_json_set_witness_extra(stub_witness_hook_576);
+    base = (size_t)snprintf(json, sizeof json, "{");
+    o = append_witness_json(json, sizeof json, base, &st, fake_cone_label);
+    dashboard_json_set_witness_extra(NULL);
+    const size_t wlen = o - base + 48;
+    printf("  witness worst case with the 576 B hook: %zu bytes of %d\n", wlen, 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET);
+    TEST_CHECK(strstr(json, "\"stub\":\"xxx") != NULL && wlen - wlen0 == 576, "the stub hook's 576 B are in the rendered object");
+    TEST_CHECK(wlen + 64 <= 960 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "the witness object + trim_drop + the 576 B hook fit the buffer budget with 64 B margin");
+    TEST_CHECK(strstr(json, "\"look_due\":\"followup\",\"look_eta_min\":32000,\"look_note\":\"step_no_hold\",") != NULL, "the WP11 look fields are in the worst case");
+    /* a full document: witness + the zones array + the closing brace stays complete inside the real buffer */
+    o = append_zone_status_json(json, sizeof json, o, &st, false);
+    if (o + 1 < sizeof json) json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json), "witness + zones render complete JSON in DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE");
+    /* clamped, never past cap */
+    char small[64];
+    size_t s = append_witness_json(small, sizeof small, 0, &st, fake_cone_label);
+    TEST_CHECK(s <= sizeof small - 1 && strlen(small) == s, "an undersized buffer is clamped and NUL-terminated");
+    dashboard_json_set_witness_extra(NULL);
+}
+
+
+/* M2 (dashclarity review): the WHOLE GET /api/profile_exec document at worst-case widths, rendered by the same
+ * dashboard_json_format_exec_status() the handler calls, for RUNNING with a last_run record and for FAULTED with maximum-length
+ * escaped reasons, at every zone. A zone or the aux array silently dropped by a too-small buffer fails here. */
+static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out_zone_count, bool *out_has_aux)
+{
+    static profile_exec_status_t st;
+    fill_worst_case_status(&st);
+    st.state = faulted ? PROFILE_EXEC_FAULTED : PROFILE_EXEC_RUNNING;
+    st.profile_id = 255; st.zone_mask = 255; st.segment_index = 255; st.segment_count = 255;
+    st.target_c = -1234.56f; st.segment_elapsed_s = 0xFFFFFFFFu; st.dwell_remaining_s = 0xFFFFFFFFu;
+    st.ramp_lock_held = false; st.ramp_lock_lagging_mask = 255;
+    st.ramp_stretch_segment_s = -1234.56f; st.ramp_stretch_total_s = -1234.56f; st.ramp_dwell_credit_applied_s = -1234.56f;
+    st.fault_guard = 255; st.zone_blocked_mask = 255;
+    memset(st.profile_name, '"', sizeof(st.profile_name) - 1); st.profile_name[sizeof(st.profile_name) - 1] = '\0';
+    if (faulted) { memset(st.fault_reason, '"', sizeof(st.fault_reason) - 1); st.fault_reason[sizeof(st.fault_reason) - 1] = '\0'; }
+    else { memset(st.pause_reason, '"', sizeof(st.pause_reason) - 1); st.pause_reason[sizeof(st.pause_reason) - 1] = '\0'; }
+    st.witness_seg = 11; st.witness_hot_start = true; st.witness_pre_done = true;
+    st.witness_placed_mask = 0x07; st.witness_observed_mask = 0x07; st.witness_anchored_mask = 0x07;
+    st.witness_scheduled_dwell_min = -1234; st.witness_added_min = -1234; st.witness_headroom_min = -1234; st.witness_net_min = -12345;
+    st.witness_seq = 65535; st.witness_cone_gen = 4294967295u; st.witness_pinned_zone = 2; st.witness_cones_frozen = true;
+    st.witness_look_due = 3; st.witness_look_eta_min = 32000; st.witness_look_note = 1; st.hold_clock = 2; st.hot_stop_zone = 2; st.hot_stop_c = 9999.9f;
+    for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
+    st.ct_norm_drift_mask = 0x07;
+    for (uint8_t tz = 0; tz < MAX31856_CHANNEL_COUNT; tz++) { st.tc_drop_n[tz] = 65535u; st.tc_drop_s[tz] = 65535u; } /* tcdrop: the widest values */
+    st.tc_fall_mask = 255u; st.tc_held_mask = 255u; /* tcdrop LOW 6: the tags are part of the real worst case */
+    for (uint8_t tz = 0; tz < MAX31856_CHANNEL_COUNT; tz++) st.tc_step_c[tz] = -999; /* tcstep: the widest values are part of the real worst case */
+    st.ct_none_mask = 0x87; /* G12: present in the worst-case document */ st.ct_silent_mask = 7; st.at_warmup_hold = 1; /* NOTICES: the two new conditional keys too */
+    for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        st.zones[z].duty_mean_valid = true; st.zones[z].duty_mean_300s = 0.999f;
+        st.zones[z].own_setpoint_c = -1234.56f; st.zones[z].trim_applied_c = -25.0f;
+        st.ct_norm_drift_a[z] = -1234.5f;
+        if (faulted) st.zones[z].faulted = true;
+    }
+    profile_exec_weak_release_t wr;
+    memset(&wr, 0, sizeof wr);
+    wr.zone = -1; wr.mask = 255; wr.reason = 3; wr.held_s = 99999999.0f; wr.e = -1.234f; wr.s = -1.234f; wr.boot_fs = 1; wr.boot_reason = 7; wr.boot_mask = 255; /* FSNOTICE-REBOOT: part of the worst case */
+    run_state_record_t rec;
+    memset(&rec, 0, sizeof rec);
+    rec.profile_id = 255; rec.zone_mask = 255; rec.segment_index = 255; rec.segment_count = 255; rec.fault_guard = 255;
+    rec.dwelling = 1; rec.weak_mask = 255; rec.weak_reason = 255; rec.target_c = -1234.56f;
+    rec.segment_elapsed_s = 0xFFFFFFFFu; rec.uptime_s = 0xFFFFFFFFu;
+    memset(rec.profile_name, '"', sizeof(rec.profile_name) - 1);
+    memset(rec.fault_reason, '"', sizeof(rec.fault_reason) - 1);
+    dashboard_json_set_witness_extra(stub_witness_hook_576);
+    char plan_ahead[DASHBOARD_JSON_PLAN_AHEAD_MAX]; /* PLAN-LEFT: the worst case, 25 points at full width */
+    size_t pa = 0;
+    plan_ahead[pa++] = '[';
+    for (int pi = 0; pi < 25; pi++) pa += (size_t)snprintf(plan_ahead + pa, sizeof plan_ahead - pa, "%s[4294967295,-1234.5]", pi ? "," : "");
+    plan_ahead[pa++] = ']'; plan_ahead[pa] = '\0';
+    char runs[RUNK_JSON_MAX]; /* COOLING M1: the worst case, 32 pairs of 10-digit seconds, and the autotune test temperature at full width */
+    {
+        runk_list_t rl;
+        runk_clear(&rl);
+        rl.n = RUNK_MAX;
+        for (unsigned ri = 0; ri < RUNK_MAX; ri++) { rl.e[ri].kind = (uint8_t)(ri % 4u); rl.e[ri].s = 4294967295u; }
+        TEST_CHECK(runk_json(&rl, runs, sizeof runs) > 0, "the worst-case run list fits RUNK_JSON_MAX");
+    }
+    size_t n = dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
+                                                 "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
+                                                 runs, -1234.5f);
+    TEST_CHECK(strstr(json, "\"runs\":[0,4294967295,1,4294967295,") != NULL && strstr(json, "\"at_test_c\":-1234.5,") != NULL, "COOLING M1/M3: runs and at_test_c are in the fixed part, at full width");
+    TEST_CHECK(strstr(json, "\"boot_fs\":{\"reason\":\"heatwork_end\",\"mask\":255}") != NULL, "FSNOTICE-REBOOT: the stored finished-short reason and mask are in the weak_release object");
+    wr.boot_reason = 200;
+    dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
+                                      "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
+                                      runs, -1234.5f);
+    TEST_CHECK(strstr(json, "\"boot_fs\":{\"reason\":\"other\",\"mask\":255}") != NULL, "FSNOTICE-REBOOT: a stored reason this build does not know is named other");
+    static const char *const lb_name[4] = {"overfire_end", "slow_end", "tclost_end", "glaze_end"};
+    for (unsigned lb = 0; lb < 4u; lb++) {
+        wr.boot_reason = (uint8_t)(8u + lb);
+        char want[64], wj[900];
+        snprintf(want, sizeof(want), "\"boot_fs\":{\"reason\":\"%s\",", lb_name[lb]);
+        size_t wo = dashboard_exec_append_weak_release_json(wj, sizeof(wj), 0, &wr);
+        wj[wo] = '\0';
+        TEST_CHECK(strstr(wj, want) != NULL, "FSNOTICE-REBOOT: the two LEADBACK end reasons keep their names after a reboot");
+    }
+    wr.boot_reason = 7;
+    dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
+                                      "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
+                                      runs, -1234.5f);
+    dashboard_json_set_witness_extra(NULL);
+    TEST_CHECK(strstr(json, "\"zone_blocked_mask\":") != NULL && strstr(json, ",\"at_hold_max_left_s\":4294967295,\"at_relay_need_s\":4294967290,") != NULL, "ATDWELL-A: the public exec document carries the hold's latest end and testing time (the worst case, 10 digits each, still fits the measured budget)");
+    size_t zc = 0;
+    const char *zs = NULL;
+    for (const char *p = json; (p = strstr(p, "\"zones\":[")) != NULL; p += 9) zs = p; /* the LAST one: witness carries its own zones array */
+    for (const char *p = zs; p && (p = strstr(p, "{\"zone\":")) != NULL; p += 9) zc++;
+    *out_zone_count = zc;
+    *out_has_aux = strstr(json, "\"aux\":[") != NULL;
+    return n;
+}
+
+static void test_plan_ahead_render(void)
+{
+    TEST_SECTION("dashboard_json_render_plan_ahead: points from now, null when unknown or not running");
+    static profile_exec_status_t st;
+    profile_plan_point_t pts[25];
+    char out[DASHBOARD_JSON_PLAN_AHEAD_MAX];
+    memset(&st, 0, sizeof(st));
+    st.state = PROFILE_EXEC_RUNNING;
+    st.segment_count = 2;
+    st.segments[0].target_c = 400.0f; st.segments[0].ramp_c_per_hr = 600.0f; st.segments[0].dwell_min = 60;
+    st.segments[1].target_c = 700.0f; st.segments[1].ramp_c_per_hr = 300.0f; st.segments[1].dwell_min = 60; /* hold extended */
+    st.segment_index = 1; st.dwelling = false; st.target_c = 420.0f;
+    size_t n = dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strcmp(out, "[[0,420.0],[3360,700.0],[6960,700.0]]") == 0 && n == strlen(out), "extended last hold: the points come from the live table, relative to now");
+    st.segment_index = 0; st.dwelling = true; st.target_c = 400.0f; st.dwell_remaining_s = 120;
+    dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strcmp(out, "[[0,400.0],[120,400.0],[3720,700.0],[7320,700.0]]") == 0, "mid-hold: dwell remainder, then the later segments");
+    st.segments[1].ramp_c_per_hr = 0.0f;
+    n = dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strcmp(out, "null") == 0 && n == 4, "a zero-rate segment still ahead: null");
+    st.segments[1].ramp_c_per_hr = 300.0f;
+    st.state = PROFILE_EXEC_DONE;
+    dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strcmp(out, "null") == 0, "done: no future plan");
+    st.state = PROFILE_EXEC_FAULTED;
+    dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strcmp(out, "null") == 0, "faulted: no future plan");
+    st.state = PROFILE_EXEC_PAUSED;
+    dashboard_json_render_plan_ahead(&st, pts, 25, out, sizeof out);
+    TEST_CHECK(strncmp(out, "[[0,400.0]", 10) == 0, "paused: the plan is still given");
+    char tiny[12];
+    dashboard_json_render_plan_ahead(&st, pts, 25, tiny, sizeof tiny);
+    TEST_CHECK(strcmp(tiny, "null") == 0, "a buffer too small gives null, never a truncated plan");
+}
+
+static void test_exec_whole_document_worst_case_fits_buffer(void)
+{
+    TEST_SECTION("GET /api/profile_exec whole document -- RUNNING with last_run, and FAULTED with maximum escaped reasons, all zones + aux present, fits the buffer with margin");
+    static char json[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+    static char big[32768]; /* measure the true worst case without the production cap getting in the way */
+    for (int faulted = 0; faulted < 2; faulted++) {
+        size_t zc = 0; bool aux = false;
+        const size_t true_len = whole_doc_render(big, sizeof big, faulted != 0, &zc, &aux);
+        printf("  /api/profile_exec TRUE worst case (%s, unclamped): %zu bytes\n", faulted ? "FAULTED" : "RUNNING", true_len);
+        TEST_CHECK(true_len + 256 <= (size_t)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, "the unclamped worst-case document plus 256 B of margin fits DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE");
+        size_t n = whole_doc_render(json, sizeof json, faulted != 0, &zc, &aux);
+        printf("  /api/profile_exec worst case (%s): %zu bytes of DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE=%d\n", faulted ? "FAULTED" : "RUNNING",
+               n, (int)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE);
+        TEST_CHECK(json_looks_complete(json), "the whole document is complete, balanced JSON");
+        TEST_CHECK(zc == MAX31856_CHANNEL_COUNT, "every active zone is present in zones[] (none silently dropped)");
+        TEST_CHECK(aux, "the aux array is present");
+        TEST_CHECK(strstr(json, "\"last_run\":{\"present\":true") != NULL, "last_run is present");
+        TEST_CHECK(strstr(json, "\"ct_drift\":7,") != NULL, "ct_drift is present");
+        { /* the web Stop bar reads autotune_active at the top level (public, no login), before total_planned_s */
+            const char *pa = strstr(json, "\"autotune_active\":true,");
+            const char *pt = strstr(json, "\"total_planned_s\"");
+            TEST_CHECK(pa && pt && pa < pt && strstr(pa + 1, "\"autotune_active\"") == NULL, "autotune_active is a top-level key, once");
+            static profile_exec_status_t idle; static char one[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+            memset(&idle, 0, sizeof idle);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "idle", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
+            TEST_CHECK(strstr(one, "\"autotune_active\":false,") != NULL && json_looks_complete(one), "no autotune: autotune_active is false and the document is complete");
+            TEST_CHECK(strstr(one, "finish_short") == NULL, "no missed target: the key is absent");
+            idle.finish_short = true; idle.target_shortfall_c = 12.34f;
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
+            TEST_CHECK(strstr(one, "\"finish_short\":true,\"target_shortfall_c\":12.3,") != NULL && json_looks_complete(one), "a missed target is in the status document");
+            TEST_CHECK(strstr(one, "finish_short_zones") == NULL, "all zones missed or not known: no zone key");
+            idle.finish_short = pe_fs_pack(true, false, 0x05u);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
+            TEST_CHECK(strstr(one, "\"finish_short\":true,\"target_shortfall_c\":12.3,\"finish_short_zones\":5,") != NULL && json_looks_complete(one), "only some zones missed: they are named by mask");
+            idle.finish_short = pe_fs_pack(true, true, 0x01u);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
+            TEST_CHECK(strstr(one, "finish_short") == NULL && json_looks_complete(one), "the run flag is set but the planned heat work was reached: nothing is told");
+        }
+        { /* the page reads st.witness.hold_clock: the key must sit INSIDE the witness object of the whole document, once, before its zones[] */
+            const char *pw = strstr(json, "\"witness\":{");
+            const char *ph = strstr(json, "\"hold_clock\":2,");
+            const char *pz = pw ? strstr(pw, "\"zones\":[") : NULL;
+            TEST_CHECK(pw && ph && pz && pw < ph && ph < pz && strstr(ph + 1, "\"hold_clock\"") == NULL, "hold_clock is inside the witness object (witness.hold_clock), exactly once");
+        }
+        TEST_CHECK(strstr(json, "\"tc_drops\":[65535,65535,65535],\"tc_drop_s\":[65535,65535,65535],\"zones\"") != NULL || strstr(json, "\"tc_drops\":[65535,65535,65535],\"tc_drop_s\":[65535,65535,65535],") != NULL, "tcdrop: the dropout arrays are present (widest values) before the zones");
+        TEST_CHECK(strstr(json, "\"tc_fall\":15,") != NULL && strstr(json, "\"tc_held\":255,\"tc_noise\":7,") != NULL, "tcdrop LOW 6 + TCNOISE: the worst-case document carries tc_fall (the dropout bits only), tc_held and tc_noise (the margin is the real one)");
+        TEST_CHECK(strstr(json, "\"tc_step\":[-999,-999,-999],") != NULL, "tcstep: the worst-case document carries the step sizes (the margin below is the real one)");
+        TEST_CHECK(n + 256 <= (size_t)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, "worst case fits with at least 256 B of margin");
+    }
+    /* the check can fail: the same document into a buffer 40 B short of its own length loses part of the aux array */
+    static char small[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+    size_t zc = 0; bool aux = false;
+    size_t full = whole_doc_render(json, sizeof json, true, &zc, &aux);
+    int aux_full = 0, aux_cut = 0;
+    for (const char *p = json; (p = strstr(p, "\"actuated_on\"")) != NULL; p += 5) aux_full++;
+    (void)whole_doc_render(small, full - 40, true, &zc, &aux);
+    for (const char *p = small; (p = strstr(p, "\"actuated_on\"")) != NULL; p += 5) aux_cut++;
+    TEST_CHECK(aux_full == AUX_OUTPUTS_COUNT && aux_cut < aux_full, "a buffer too small for the worst case loses document content (this test would go red)");
+}
+
+static void test_exec_tail_order_and_full_document(void)
+{
+    TEST_SECTION("append_exec_witness_zones_json -- witness, trim_drop, comma, zones, in that order, real appenders, worst case in the real buffer");
+    static profile_exec_status_t st;
+    fill_worst_case_status(&st);
+    st.state = PROFILE_EXEC_RUNNING;
+    st.witness_seg = 11;
+    st.witness_placed_mask = 0x07;
+    st.witness_observed_mask = 0x07;
+    st.witness_anchored_mask = 0x07;
+    st.witness_scheduled_dwell_min = -1234;
+    st.witness_added_min = -1234;
+    st.witness_headroom_min = -1234;
+    st.witness_net_min = -12345;
+    st.witness_seq = 65535;
+    st.witness_cone_gen = 4294967295u;
+    st.witness_pinned_zone = 2;
+    st.witness_cones_frozen = true;
+    st.witness_look_due = 3;
+    st.witness_look_eta_min = 32000;
+    st.witness_look_note = 1;
+    st.hold_clock = 2;
+    st.hot_stop_zone = 2; st.hot_stop_c = 9999.9f; /* CL-03 bound: the widest value */
+    st.ct_norm_drift_mask = 255; /* ctnormdrift: the widest value */
+    st.ct_none_mask = 255; /* G12: the widest value ("ct_none":255, is the longest form) */
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) st.ct_norm_drift_a[i] = 999.94f;
+    for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
+    for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        st.zones[z].active = true;
+        st.zones[z].duty_mean_valid = true;
+        st.zones[z].duty_mean_300s = 0.999f;
+        st.zones[z].own_setpoint_c = -1234.56f;
+        st.zones[z].trim_applied_c = -25.0f;
+    }
+    static char json[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+    dashboard_json_set_witness_extra(stub_witness_hook_576); /* WP10b: the route's hook at its worst case */
+    size_t o = (size_t)snprintf(json, sizeof json, "{");
+    const size_t base = o;
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 255, 255, 255);
+    dashboard_json_set_witness_extra(NULL);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json), "complete JSON");
+    const char *w = strstr(json, "\"witness\":{");
+    const char *t = strstr(json, "\"trim_drop\":{\"mask\":255,\"why\":255,\"zone\":255},");
+    const char *z = t ? strstr(t, "\"zones\":[") : NULL; /* the witness object has its own zones array: look after trim_drop */
+    TEST_CHECK(w && t && z && w < t && t < z, "order: witness, trim_drop (with its comma), zones");
+    TEST_CHECK(strstr(json, "\"cone_gen\":4294967295") != NULL, "the 32-bit cone generation is not truncated");
+    {
+        const char *cd = strstr(t, "\"ct_drift\":255,\"ct_drift_a\":[");
+        TEST_CHECK(cd != NULL && cd == t + strlen("\"trim_drop\":{\"mask\":255,\"why\":255,\"zone\":255},"), "ctnormdrift: ct_drift sits between trim_drop and zones, worst case 255");
+    }
+    const size_t tail = o - base;
+    printf("  exec tail worst case (witness + trim_drop + zones): %zu bytes; buffer %d\n", tail, (int)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE);
+    {
+        static char zj[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+        size_t zo = (size_t)snprintf(zj, sizeof zj, "{");
+        const size_t zbase = zo;
+        zo = append_zone_status_json(zj, sizeof zj, zo, &st, false);
+        const size_t added = tail - (zo - zbase);
+        printf("  witness + trim_drop added over the zones array: %zu bytes (fixed part grew 768 -> 896)\n", added);
+        TEST_CHECK(added + 64 <= 960 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "witness + trim_drop + the 576 B hook fit the 896 B + hook budget added to the fixed part with 64 B margin");
+    }
+    dashboard_json_set_witness_extra(NULL);
+    /* IDLE: no witness object, the trim_drop and zones still follow */
+    st.state = PROFILE_EXEC_IDLE;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"witness\"") == NULL && strstr(json, "\"trim_drop\":{\"mask\":0") == json + 1,
+               "IDLE: no witness, trim_drop first");
+    TEST_CHECK(strstr(json, "\"ct_drift\":255,") != NULL, "ctnormdrift: the key is always present (the mask comes from the snapshot)");
+    TEST_CHECK(strstr(json, "\"ct_none\":255,\"zones\":[") != NULL, "G12: ct_none is emitted when non-zero, right after ct_drift_a and before the zones");
+    st.ct_none_mask = 0;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "ct_none") == NULL, "G12: ct_none is absent when zero");
+    st.ct_silent_mask = 255;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"ct_silent\":255,\"zones\":[") != NULL, "SENSOR-SILENT: ct_silent is emitted when non-zero, right before the zones");
+    st.ct_silent_mask = 0;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "ct_silent") == NULL, "SENSOR-SILENT: ct_silent is absent when zero");
+    st.ct_norm_drift_mask = 0;
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) st.ct_norm_drift_a[i] = 0.0f;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"ct_drift\":0,\"ct_drift_a\":[0.0,0.0,0.0],\"zones\":[") != NULL, "ctnormdrift: no notice reads 0");
+    st.ct_norm_drift_mask = 5;
+    st.ct_norm_drift_a[0] = 13.04f; st.ct_norm_drift_a[2] = 5.0f; st.ct_norm_drift_a[1] = NAN;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"ct_drift\":5,\"ct_drift_a\":[13.0,0.0,5.0],\"zones\":[") != NULL, "ctnormdrift: the means print with one decimal, NaN prints 0.0");
+    st.tc_drop_n[0] = 2; st.tc_drop_n[1] = 0; st.tc_drop_n[2] = 1; st.tc_drop_s[0] = 7; st.tc_drop_s[1] = 0; st.tc_drop_s[2] = 4;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"ct_drift_a\":[13.0,0.0,5.0],\"tc_drops\":[2,0,1],\"tc_drop_s\":[7,0,4],\"zones\":[") != NULL, "tcdrop: the arrays follow ct_drift_a, before the zones");
+    TEST_CHECK(strstr(json, "tc_step") == NULL, "tcstep: absent when no zone has a persisting step");
+    st.tc_step_c[1] = -60;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"tc_drop_s\":[7,0,4],\"tc_step\":[0,-60,0],\"zones\":[") != NULL, "tcstep: the signed sizes follow the dropout arrays, before the zones");
+    TEST_CHECK(strstr(json, "tc_noise") == NULL, "TCNOISE: absent when no zone's reading follows its own heater");
+    st.tc_fall_mask = (uint8_t)(PE_TC_NOISE_BIT0 << 1); /* zone 2 only, no dropout bit */
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"tc_noise\":2,") != NULL && strstr(json, "tc_fall") == NULL, "TCNOISE: tc_noise carries the zone bits (bit n = zone n+1) and the dropout key tc_fall does not see the noise bits");
+    st.tc_fall_mask = (uint8_t)(PE_TC_NOISE_MASK | 0x01u);
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"tc_fall\":1,") != NULL && strstr(json, "\"tc_noise\":7,") != NULL, "TCNOISE: all three zones latched next to a dropout episode of zone 1: both keys exact");
+}
+
+static void test_trim_drop_json(void)
+{
+    TEST_SECTION("append_trim_drop_json -- mask, why and zone, no trailing comma");
+    char json[96];
+    size_t o = json_append_clamped(json, sizeof json, 0, "{\"ok\":true,");
+    o = append_trim_drop_json(json, sizeof json, o, 5, 2, 0);
+    json_append_clamped(json, sizeof json, o, "}");
+    TEST_CHECK(strcmp(json, "{\"ok\":true,\"trim_drop\":{\"mask\":5,\"why\":2,\"zone\":0}}") == 0, "the start-answer shape");
+    o = append_trim_drop_json(json, sizeof json, 0, 0, 0, 0);
+    TEST_CHECK(strcmp(json, "\"trim_drop\":{\"mask\":0,\"why\":0,\"zone\":0}") == 0, "none dropped");
+}
+
 static void run_test_dashboard_json(void)
 {
+    test_witness_json_absent_while_idle();
+    test_witness_json_fields_units_and_nulls();
+    test_witness_json_limited_by_add_max();
+    test_witness_json_worst_case_fits_budget();
+    test_trim_drop_json();
+    test_exec_tail_order_and_full_document();
+    test_plan_ahead_render();
+    test_exec_whole_document_worst_case_fits_buffer();
     test_json_escape_doubles_every_quote_and_backslash();
     test_json_escape_control_bytes();
     test_control_status_json_is_complete_and_well_formed_at_3_zones();
@@ -1485,7 +2115,8 @@ static void run_test_dashboard_json(void)
     test_json_append_clamped_never_walks_past_cap();
     test_heap_allocated_worst_case_render_matches_stack_sizing();
     test_firing_history_json_is_complete_and_well_formed_at_full_depth();
-    test_autotune_status_json_reports_sub_phase_distinctly();
+    test_autotune_status_json_reports_relay_model_fields();
+    test_autotune_status_json_worst_case_fits_buffer();
     test_status_json_worst_case_render_fits_documented_buffer();
     test_status_json_mutation_shrink_buffer_goes_red();
     test_status_json_mutation_field_creep_goes_red();

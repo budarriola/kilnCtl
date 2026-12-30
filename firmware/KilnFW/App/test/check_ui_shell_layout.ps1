@@ -125,6 +125,12 @@ $required = @(
         Rules = @(
             "width: min(100% - 2rem, var(--kc-shell-max));"
         )
+    },
+    @{
+        File = "rates_page.html"
+        Rules = @(
+            "width: min(100% - 2rem, var(--kc-shell-max));"
+        )
     }
 )
 

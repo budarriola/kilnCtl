@@ -347,6 +347,10 @@ void live_profile_get_dualwrite_status(bool *file_valid, uint32_t *file_rev, boo
  * profile_executor_run.c's call site. Atomic: bumped from the HTTP task,
  * polled from the executor task. */
 uint32_t live_profile_generation(void);
+/* WP10: bumped by a profile delete (and anything else that changes the stored profiles without touching the working copy); read by the witness status
+ * cache so a stale offer is never served after one. */
+void live_profile_note_change(void);
+uint32_t live_profile_change_epoch(void);
 
 #ifdef __cplusplus
 }

@@ -7,30 +7,20 @@
  * factored out for host-testability before this split. */
 
 #include "profile_executor_internal.h"
+#include "pid_range_model.h"
 
 #include <math.h>
+#include <string.h>
 
 #include "esp_log.h"
 
 #include "zones_config_accessors.h"
 
-/* zones_config_get_ease_off_window_mult() (zones_config_json.h/
- * zones_config_accessors.c) and its ZONE_EASE_OFF_WINDOW_MULT_DEFAULT
- * fallback constant -- forward-declared here rather than #include
- * "zones_config_json.h" deliberately: that header pulls in zones_cfg_t and
- * its _Static_assert()-guarded historical layouts (zone_cfg_v9_t..v14_t),
- * which test_profile_executor_prestart.c's host-test translation unit
- * compiles WITHOUT /std:c11 (unlike test_zones_http.c's own build, which
- * does) -- MSVC's default (pre-C11) mode does not recognize _Static_assert
- * as a keyword there, and every one of those asserts breaks the build. A
- * bare prototype and one small constant is a far smaller seam to duplicate
- * than moving a compiler-standard flag around a shared test script. Keep
- * this in sync with zones_config_json.h's own declaration/definition;
- * ZONE_EASE_OFF_WINDOW_MULT_DEFAULT's value (2.0f) must keep matching that
- * header's own #define -- see this field's ZONES_CFG_VERSION 15->16 doc
- * comment there for why. */
-#define ZONE_EASE_OFF_WINDOW_MULT_DEFAULT 2.0f
-bool zones_config_get_ease_off_window_mult(uint8_t zone_index, float *out_mult);
+/* zones_config_get_ease_off_window_mult() and ZONE_EASE_OFF_WINDOW_MULT_DEFAULT come from zones_config_accessors.h above. */
+
+/* The PID range cap is the highest temperature a zone can be set to (the Pico ceiling, CONFIG_PARAMS_ABS_MAX_TEMP_MAX_C, is 2500 C as well and may never be lower). */
+/* (array-size form: this unit also builds in an MSVC host test without /std:c11) */
+typedef char pid_range_max_equals_zone_max_check[((int)PID_RANGE_MODEL_MAX_C == (int)ZONE_MAX_TEMP_C_MAX) ? 1 : -1];
 
 /* Terminal ease-off taper window, as a multiple of a zone's own identified
  * dead time -- see zone_taper_climb_rate()'s doc comment. Was a compile-time
@@ -91,18 +81,79 @@ bool zone_load_model(uint8_t zi)
      * is happening at" available here. */
     bool have = zone_model_at(zi, z->actual_c, &k_dc, &tau_s, &dead_time_s) &&
                 isfinite(k_dc) && isfinite(tau_s) && isfinite(dead_time_s) &&
-                k_dc > 0.0f && tau_s > 0.0f && dead_time_s > 0.0f;
+                k_dc > 0.0f && tau_s > 0.0f && dead_time_s > 0.0f &&
+                !s_exec.at_run; /* E3g (Q3): FF and coupling are off for an executor autotune run, on every reload too */
 
     bool was_enabled = z->ff_enabled;
-    float was_k = z->ff_k_dc, was_tau = z->ff_tau_s, was_dead_time = z->ff_dead_time_s;
+    float stored[10] = {0};
 
+    {
+        uint8_t loss_src = ZONE_LOSS_SOURCE_NONE;
+        float la = 0.0f, lb = 0.0f, lta = 0.0f, ltl = 0.0f, lth = 0.0f;
+        const bool has_loss = have && zones_config_get_loss_model(zi, &loss_src, &la, &lb, &lta, &ltl, &lth) &&
+                              loss_src != ZONE_LOSS_SOURCE_NONE;
+        z->ff_loss_active = has_loss;
+        if (have) {
+            /* Change detection compares what is STORED, not the K evaluated at actual_c (see ff_stored). */
+            float sk = 0.0f, st = 0.0f, sd = 0.0f, probe_k = 0.0f, probe_t = 0.0f, probe_d = 0.0f;
+            (void)zone_model_at(zi, NAN, &sk, &st, &sd); /* NaN: the stored single-K triple */
+            stored[0] = sk; stored[1] = st; stored[2] = sd;
+            if (has_loss) {
+                /* K at a fixed probe temperature moves with the fit temperature and the loss parameters. */
+                (void)zone_model_at(zi, lth, &probe_k, &probe_t, &probe_d);
+                stored[3] = probe_k; stored[4] = (float)loss_src; stored[5] = la; stored[6] = lb;
+                stored[7] = lta; stored[8] = ltl; stored[9] = lth;
+            }
+        }
+    }
     z->ff_enabled = have;
     z->ff_k_dc = have ? k_dc : 0.0f;
     z->ff_tau_s = have ? tau_s : 0.0f;
     z->ff_dead_time_s = have ? dead_time_s : 0.0f;
+    const bool params_changed = memcmp(stored, z->ff_stored, sizeof(stored)) != 0;
+    memcpy(z->ff_stored, stored, sizeof(stored));
 
-    return (z->ff_enabled != was_enabled) || (z->ff_k_dc != was_k) || (z->ff_tau_s != was_tau) ||
-           (z->ff_dead_time_s != was_dead_time);
+    return (z->ff_enabled != was_enabled) || params_changed;
+}
+
+/* E3u: a zone with a persisted model runs with the model-derived PID range (pid_range_model.h, the formula the autotune result used), not the fixed
+ * 25 C. Recomputed only when the setpoint or K moved; an invalid or missing model, or an autotune run's own override, keeps what is set. */
+static void zone_refresh_pid_range(zone_runtime_t *z, float setpoint_c)
+{
+    if (s_exec.at_run || z->range_pinned) return;
+    z->pid_cfg.keep_integral = !z->ff_enabled; /* INTBAND: every call, not only when the range inputs changed (pid_cfg is rebuilt at each start, the range cache is zeroed with the zones) */
+    const float k_e = z->ff_enabled ? z->ff_k_dc : -1.0f, t_e = z->ff_enabled ? z->ff_tau_s : -1.0f, l_e = z->ff_enabled ? z->ff_dead_time_s : -1.0f;
+    const float win_ms = (float)z->heater_cfg.window_ms;
+    if (z->range_sp_c == setpoint_c && z->range_k_dc == k_e && z->range_tau_s == t_e && z->range_l_s == l_e && z->range_win_ms == win_ms && z->pid_cfg.pid_range_c == z->range_out_c) return; /* unchanged, nothing overwrote it */
+    z->range_sp_c = setpoint_c;
+    z->range_k_dc = k_e, z->range_tau_s = t_e, z->range_l_s = l_e, z->range_win_ms = win_ms;
+    if (z->ff_enabled) {
+        const float u = pid_range_hold_duty(z->ff_k_dc, setpoint_c, s_exec.ambient_c);
+        z->pid_cfg.pid_range_c = pid_range_from_model(z->ff_k_dc, z->ff_tau_s, z->ff_dead_time_s, (float)z->heater_cfg.window_ms / 1000.0f, u);
+    } else {
+        z->pid_cfg.pid_range_c = PID_FUNCTIONAL_RANGE_C;
+    }
+    z->range_out_c = z->pid_cfg.pid_range_c;
+}
+
+/* C3: gain and time constant at the commanded setpoint for a zone with a loss model. The model cached by
+ * zone_load_model() was read at the temperature the run started from (or a config reload); the hold duty the
+ * feedforward needs is the one AT the setpoint, which on a two-term loss model is not the same effective K.
+ * A result the same validity test as zone_load_model()'s rejects leaves the cached values in place. */
+void zone_refresh_ff_model_at(uint8_t zi, float setpoint_c)
+{
+    zone_runtime_t *z = &s_exec.zones[zi];
+    if (!z->ff_loss_active) {
+        zone_refresh_pid_range(z, setpoint_c);
+        return;
+    }
+    float k_dc = 0.0f, tau_s = 0.0f, dead_time_s = 0.0f;
+    if (zone_model_at(zi, setpoint_c, &k_dc, &tau_s, &dead_time_s) && isfinite(k_dc) && isfinite(tau_s) &&
+        k_dc > 0.0f && tau_s > 0.0f) {
+        z->ff_k_dc = k_dc;
+        z->ff_tau_s = tau_s;
+    }
+    zone_refresh_pid_range(z, setpoint_c);
 }
 
 /* Cross-zone coupling/feedforward math (Gaussian elimination, the coupled
@@ -194,6 +245,9 @@ static uint16_t s_coupling_prev_membership_sig[MAX31856_CHANNEL_COUNT];
  * having no way to see it at all -- call sites below now call that function
  * directly rather than reading a local static. */
 
+static uint16_t s_hold_sig_diff; /* L7: the signature bits the last solve_hold_for_zone() changed (shield: which zone caused the edge) */
+static uint16_t s_climb_sig_diff;
+
 static float solve_hold_for_zone(const zone_runtime_t *z, uint8_t zi, float setpoint_c, float ambient_c,
                                   bool *out_used_matrix, bool *out_infeasible,
                                   coupling_solve_reason_t *out_reason, bool *out_membership_changed)
@@ -203,10 +257,20 @@ static float solve_hold_for_zone(const zone_runtime_t *z, uint8_t zi, float setp
     bool z_qualifies = zone_qualifies_as_coupling_neighbor(z);
     zone_coupling_hold_cache_t *cache_row = (zi < MAX31856_CHANNEL_COUNT) ? &s_coupling_hold_cache[zi] : &s_coupling_hold_cache[0];
     uint16_t *prev_sig = (zi < MAX31856_CHANNEL_COUNT) ? &s_coupling_prev_membership_sig[zi] : &s_coupling_prev_membership_sig[0];
-    return zone_coupling_solve_hold(z_qualifies, z->ff_k_dc, zi, zone_coupling_use_measured_diag_k_dc(), zones,
-                                    MAX31856_CHANNEL_COUNT, setpoint_c,
+    /* WP6a: one setpoint per zone -- a neighbour is solved at its own (trimmed) setpoint. setpoint_c is the caller's own
+     * (zi's); another zone's is that less zi's applied trim plus its own, i.e. the same base, its own trim. */
+    float sp[MAX31856_CHANNEL_COUNT];
+    for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
+        /* Deliberately the caller's base plus the neighbour's trim, NOT a capped neighbour's own effective_target_c. */
+        sp[j] = (j == zi) ? setpoint_c : setpoint_c - z->trim_applied_c + s_exec.zones[j].trim_applied_c;
+    }
+    const uint16_t sig_before = *prev_sig;
+    const float r = zone_coupling_solve_hold_sp(z_qualifies, z->ff_k_dc, zi, zone_coupling_use_measured_diag_k_dc(), zones,
+                                    MAX31856_CHANNEL_COUNT, sp,
                                     ambient_c, out_used_matrix, out_infeasible, out_reason,
                                     out_membership_changed, cache_row, prev_sig);
+    s_hold_sig_diff = (uint16_t)(sig_before ^ *prev_sig);
+    return r;
 }
 
 /* Climb-term counterpart of solve_hold_for_zone() above -- own cache/
@@ -228,10 +292,13 @@ static float solve_climb_for_zone(const zone_runtime_t *z, uint8_t zi, float rat
     bool z_qualifies = zone_qualifies_as_coupling_neighbor(z);
     zone_coupling_climb_cache_t *cache_row = (zi < MAX31856_CHANNEL_COUNT) ? &s_coupling_climb_cache[zi] : &s_coupling_climb_cache[0];
     uint16_t *prev_sig = (zi < MAX31856_CHANNEL_COUNT) ? &s_coupling_climb_prev_membership_sig[zi] : &s_coupling_climb_prev_membership_sig[0];
-    return zone_coupling_solve_climb(z_qualifies, z->ff_k_dc, z->ff_tau_s, zi, zone_coupling_use_measured_diag_k_dc(),
+    const uint16_t sig_before = *prev_sig;
+    const float r = zone_coupling_solve_climb(z_qualifies, z->ff_k_dc, z->ff_tau_s, zi, zone_coupling_use_measured_diag_k_dc(),
                                      zones, MAX31856_CHANNEL_COUNT,
                                      rate_c_per_s, out_used_matrix, out_infeasible, out_reason,
                                      out_membership_changed, cache_row, prev_sig);
+    s_climb_sig_diff = (uint16_t)(sig_before ^ *prev_sig);
+    return r;
 }
 
 
@@ -293,6 +360,15 @@ float zone_taper_climb_rate(const zone_runtime_t *z, uint8_t zi, float target_c,
 
     float f = dist_s / window_s; /* linear taper, x in (0,1) */
     return rate_c_per_s * f;
+}
+
+/* MED-3: the end point of the climb the terminal ease-off aims at. While ramping in the trim segment the zone's own setpoint ends at the
+ * segment target PLUS its applied trim (an odd zone's trim grows in the ramp), so the taper distance is measured to that; every other case
+ * (no trim applied, other segments, dwelling) is exactly seg->target_c. */
+float zone_taper_segment_target_c(const zone_runtime_t *z, const profile_segment_t *seg)
+{
+    if (s_exec.profile.trim_seg == s_exec.segment_index && !s_exec.dwelling) return seg->target_c + z->trim_applied_c;
+    return seg->target_c;
 }
 
 /* The feedforward duty for one zone, already clamped to [0,1]. Returns exactly
@@ -366,6 +442,7 @@ float zone_feedforward(const zone_runtime_t *z, uint8_t zi, float setpoint_c, fl
         s_exec.zones[zi].ff_climb_infeasible = climb_infeasible;
         s_exec.zones[zi].ff_climb_reason = (uint8_t)climb_reason;
         s_exec.zones[zi].ff_membership_changed = hold_membership_changed || climb_membership_changed;
+        s_exec.zones[zi].ff_membership_diff = (uint16_t)((hold_membership_changed ? s_hold_sig_diff : 0u) | (climb_membership_changed ? s_climb_sig_diff : 0u));
         static bool s_fallback_active[MAX31856_CHANNEL_COUNT];
         static bool s_infeasible_active[MAX31856_CHANNEL_COUNT];
         bool fell_back = !hold_used_matrix;
@@ -524,8 +601,12 @@ float zone_feedforward(const zone_runtime_t *z, uint8_t zi, float setpoint_c, fl
              * just the filter's own cold-start case reached a different
              * way. */
             float neighbour_temp = zn->coupling_filter_init ? zn->coupling_filtered_c : zn->actual_c;
-            float dev = neighbour_temp - setpoint_c;
+            /* WP6a: the neighbour against ITS OWN setpoint (the caller's base plus the neighbour's own applied trim;
+             * zone zi's trim is part of setpoint_c, so it is taken out first). All trims 0: exactly setpoint_c. */
+            float dev = neighbour_temp - (setpoint_c - z->trim_applied_c + zn->trim_applied_c);
+            /* E3u: the bad-reading backstop stays at most the 25 C of before, whatever range the neighbour's model derived */
             float bound = zn->pid_cfg.pid_range_c;
+            if (bound > PID_FUNCTIONAL_RANGE_C) bound = PID_FUNCTIONAL_RANGE_C;
             if (bound > 0.0f) {
                 if (dev > bound) dev = bound;
                 else if (dev < -bound) dev = -bound;
@@ -631,11 +712,12 @@ void seed_bumpless_with_ff(zone_runtime_t *z, uint8_t zi, float u_desired)
      * Same "paired input left shared" class, same fix: call the one owning
      * helper instead of the raw shared field. Inert today (every zone's
      * approach_rate_cap_c_per_hr reads 0.0 live), live once a cap is set. */
+    ridethru_gap_forget(z); /* TCGAP rule B: a reseed during a gap (pause, gain or model reload) stands; the return does not overwrite it */
     float setpoint_c = zone_commanded_setpoint_c(z, zi);
     float rate_c_per_s = s_exec.target_rate_c_per_s;
     if (!s_exec.dwelling && rate_c_per_s != 0.0f) {
         const profile_segment_t *seg = &s_exec.profile.segments[s_exec.segment_index];
-        rate_c_per_s = zone_taper_climb_rate(z, zi, setpoint_c, rate_c_per_s, seg->target_c);
+        rate_c_per_s = zone_taper_climb_rate(z, zi, setpoint_c, rate_c_per_s, zone_taper_segment_target_c(z, seg));
     }
     float ff_hold = 0.0f;
     float u_ff = zone_feedforward(z, zi, setpoint_c, rate_c_per_s, &ff_hold);

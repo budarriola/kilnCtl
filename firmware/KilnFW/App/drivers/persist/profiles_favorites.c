@@ -368,6 +368,43 @@ esp_err_t profiles_favorites_set(uint8_t id, bool favorite)
     return err;
 }
 
+/* Restore: replace both masks in ONE commit (a backup carries the whole set; per-id sets would write the file once each). */
+esp_err_t profiles_favorites_set_masks(const profiles_slot_bitmap_t *user, uint32_t builtin)
+{
+    if (user == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    cfg_save_lock_take(&s_save_lock);
+    if (cfg_save_lock_reset_refused()) {
+        cfg_save_lock_give(&s_save_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_fav_user_unresolved) {
+        (void)favorites_load();
+        if (s_fav_user_unresolved) {
+            cfg_save_lock_give(&s_save_lock);
+            return ESP_ERR_INVALID_STATE;
+        }
+    }
+    profiles_slot_bitmap_t cur_user;
+    uint32_t cur_builtin = 0;
+    profiles_favorites_masks(&cur_user, &cur_builtin);
+    if (memcmp(&cur_user, user, sizeof(cur_user)) == 0 && cur_builtin == builtin && !s_fav_dirty) {
+        cfg_save_lock_give(&s_save_lock);
+        return ESP_OK;
+    }
+    fav_item_t item = { .user = *user, .builtin = builtin };
+    uint32_t new_rev = s_fav_rev + 1;
+    esp_err_t err = pref_cfg_fs_commit(PROFILES_FAVORITES_FILE_PATH, &item, sizeof(item), new_rev, "profile favorites");
+    if (err == ESP_OK) {
+        s_fav_rev = new_rev;
+        fav_publish(user, builtin);
+    }
+    s_fav_dirty = (err != ESP_OK);
+    cfg_save_lock_give(&s_save_lock);
+    return err;
+}
+
 void profiles_favorites_get_dualwrite_status(bool *file_valid, uint32_t *file_rev, bool *nvs_valid, uint32_t *nvs_rev,
                                              bool *diverged)
 {

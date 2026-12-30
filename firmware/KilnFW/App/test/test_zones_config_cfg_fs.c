@@ -100,6 +100,7 @@ static void fill_valid_cfg(zones_cfg_t *cfg, const char *tag, float kp)
     z->pid_kp = kp;
     z->max_temp_c = 1200.0f;
     z->model_k_dc = 12.0f;
+    z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
 }
 
 static void stage(const char *tag, float kp)
@@ -314,11 +315,13 @@ static void test_coupling_matrix_and_gains_round_trip_through_dual_write(void)
     s_zones.cfg.zones[1].thermo_mask = 0x02;
     s_zones.cfg.zones[1].max_temp_c = 1200.0f;
     s_zones.cfg.zones[1].model_k_dc = 31.9669f;
+    s_zones.cfg.zones[1].model_source = ZONE_MODEL_SOURCE_ISOLATED;
     snprintf(s_zones.cfg.zones[2].name, sizeof(s_zones.cfg.zones[2].name), "z2");
     s_zones.cfg.zones[2].relay_mask = 0x04;
     s_zones.cfg.zones[2].thermo_mask = 0x04;
     s_zones.cfg.zones[2].max_temp_c = 1200.0f;
     s_zones.cfg.zones[2].model_k_dc = 31.6810f;
+    s_zones.cfg.zones[2].model_source = ZONE_MODEL_SOURCE_ISOLATED;
     TEST_CHECK(nvs_save() == ESP_OK, "base 3-zone config saves");
 
     // Real-shaped values: §2's adopted coupling matrix (affected][stepped])
@@ -467,9 +470,9 @@ static void test_file_migration_matches_direct_blob_decode_v21(void)
     reset_all();
     TEST_CHECK(cfg_fs_init(SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
 
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     memset(&v21, 0, sizeof(v21));
-    v21.version = 21;
+    v21.version = 22;
     v21.thermo_count = 1;
     v21.relay_count = 1;
     v21.max_simultaneous_relays = 1;
@@ -658,9 +661,9 @@ static void test_file_wins_after_migration_writes_back_to_nvs(void)
     // directly into the file at rev 7 -- same staging technique test 5
     // above uses, bypassing zones_config_cfg_fs_save() (which always writes
     // CURRENT version) because this test wants an old on-disk file version.
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     memset(&v21, 0, sizeof(v21));
-    v21.version = 21;
+    v21.version = 22;
     v21.thermo_count = 1;
     v21.relay_count = 1;
     v21.max_simultaneous_relays = 1;
@@ -733,9 +736,9 @@ static void test_file_won_migration_persist_fault_names_real_file_version(void)
     prime_rev_to_zero();
 
     // Same v21 staging technique as test 8 above.
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     memset(&v21, 0, sizeof(v21));
-    v21.version = 21;
+    v21.version = 22;
     v21.thermo_count = 1;
     v21.relay_count = 1;
     v21.max_simultaneous_relays = 1;
@@ -788,10 +791,10 @@ static void test_file_won_migration_persist_fault_names_real_file_version(void)
 
     TEST_CHECK(zones_config_get_migration_persist_fault(&fault),
               "a file-sourced write-back that lies on both attempts must latch the migration-persist fault");
-    TEST_CHECK(fault.on_disk_version == 21,
+    TEST_CHECK(fault.on_disk_version == 22,
               "THE FIX (a03ead6c): the latched fault must name the FILE blob's real pre-migration version "
-              "(21) -- it used to be hardcoded to 0 on this call site, which read as a meaningless "
-              "\"on-disk v0\" to an operator even though v21 really was on disk, in the file");
+              "(22) -- it used to be hardcoded to 0 on this call site, which read as a meaningless "
+              "\"on-disk v0\" to an operator even though v22 really was on disk, in the file");
     TEST_CHECK(fault.fw_version == ZONES_CFG_VERSION,
               "the latched fault must name the firmware version the migration was TO, not a stale value");
 }
@@ -892,9 +895,9 @@ static void test_file_sourced_writeback_happens_once_not_every_boot(void)
 
     // Same staging as test 8: an old-version (v21) blob in the file, NVS
     // empty, so the first load migrates in RAM and writes back.
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     memset(&v21, 0, sizeof(v21));
-    v21.version = 21;
+    v21.version = 22;
     v21.thermo_count = 1;
     v21.relay_count = 1;
     v21.max_simultaneous_relays = 1;
@@ -986,6 +989,7 @@ static void test_file_cycle_is_normalized_in_ram_and_on_writeback(void)
     cyc.zones[1].thermo_mask = 0x02;
     cyc.zones[1].max_temp_c = 1200.0f;
     cyc.zones[1].model_k_dc = 12.0f;
+    cyc.zones[1].model_source = ZONE_MODEL_SOURCE_ISOLATED;
     for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
         cyc.zones[0].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
         cyc.zones[1].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
@@ -1055,10 +1059,10 @@ static void scratch_oom_disarm(void)
     persist_scratch_test_fail_nth = 0;
 }
 
-static void fill_v21_fixture(zones_cfg_v21_t *v21)
+static void fill_v21_fixture(zones_cfg_v22_t *v21)
 {
     memset(v21, 0, sizeof(*v21));
-    v21->version = 21;
+    v21->version = 22;
     v21->thermo_count = 1;
     v21->relay_count = 1;
     v21->max_simultaneous_relays = 1;
@@ -1204,7 +1208,7 @@ static void test_nvs_conversion_scratch_oom_is_not_corrupt(void)
                  "UNREADABLE fault, leaves the newer file alone (fcdfc823 review HIGH2, NVS side)");
     oom_setup_file_rev5_and_stale_nvs();
     // Replace the stale current-version NVS blob with a v21 one.
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     fill_v21_fixture(&v21);
     {
         hal_kv_handle_t h;
@@ -1240,7 +1244,7 @@ static void test_file_conversion_scratch_oom_does_not_overwrite_file(void)
                  "file is not replaced by the legacy NVS blob (fcdfc823 review HIGH2, file side)");
     reset_all();
     TEST_CHECK(cfg_fs_init(SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
-    zones_cfg_v21_t v21;
+    zones_cfg_v22_t v21;
     fill_v21_fixture(&v21);
     uint8_t filebuf[4 + sizeof(v21)];
     filebuf[0] = 5; filebuf[1] = 0; filebuf[2] = 0; filebuf[3] = 0;
@@ -1344,6 +1348,66 @@ static void test_save_persists_locked_snapshot(void)
     TEST_CHECK(s_zones_cfg_lock_acquires > a1, "persisted_equals_ram snapshots RAM under the lock");
     s_zones.cfg.zones[0].pid_kp += 1.0f;
     TEST_CHECK(!zones_config_persisted_equals_ram(), "an unsaved RAM edit is detected");
+}
+
+// OT-01: a stored (flash) tc link to/from a J7 zone loads normalised in RAM (RAM-only by design, same as the cycle
+// collapse) and that must not read as a RAM-vs-stored divergence.
+static void test_ot01_stale_j7_tc_link_loads_and_persisted_equals_ram(void)
+{
+    TEST_SECTION("OT-01: stored J7 tc link loads as CUSTOM and zones_config_persisted_equals_ram() is true");
+    reset_all();
+    TEST_CHECK(cfg_fs_init(SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    prime_rev_to_zero();
+    zones_cfg_t *c = malloc(sizeof(*c));
+    fill_valid_cfg(c, "j7", 5.0f);
+    c->version = ZONES_CFG_VERSION;
+    c->thermo_count = 2;
+    for (uint8_t z = 0; z < 2; z++)
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) c->zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    c->zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    c->zones[1] = c->zones[0];
+    c->zones[1].thermo_mask = 2;
+    c->zones[1].settings_source[SRC_GROUP_TC] = 0; /* stale link to the J7 zone */
+    TEST_CHECK(zones_config_cfg_fs_save(c, 1) == ESP_OK, "stale file staged");
+    free(c);
+    bool found = false, valid = false;
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    (void)nvs_load(&found, &valid);
+    TEST_CHECK(found && valid, "stale file loads");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "RAM holds the normalised link");
+    TEST_CHECK(zones_config_persisted_equals_ram(), "persisted_equals_ram true despite the stale link in flash");
+}
+
+// Blob import with a stale link into a closed slot, saving enabled: the persisted file holds 255 too.
+static void test_blob_import_collapse_persists_with_saving_enabled(void)
+{
+    TEST_SECTION("import_blob (saving enabled): closed-slot link collapses to Custom and the saved file holds 255");
+    reset_all();
+    TEST_CHECK(cfg_fs_init(SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    prime_rev_to_zero();
+    zones_cfg_t *c = malloc(sizeof(*c));
+    fill_valid_cfg(c, "cl", 5.0f);
+    c->version = ZONES_CFG_VERSION;
+    c->thermo_count = 2;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++)
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) c->zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    c->zones[0].thermo_mask = 1;
+    c->zones[1].thermo_mask = 2;
+    c->zones[0].settings_source[SRC_GROUP_LIMITS] = 2; /* closed slot at count 2 */
+    c->crc32 = zones_config_json_compute_crc(c);
+    char reason[128] = {0};
+    TEST_CHECK(zones_config_import_blob(c, sizeof(*c), reason, sizeof(reason)), "stale-link blob imports");
+    free(c);
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM, "RAM holds 255");
+    TEST_CHECK(nvs_save() == ESP_OK, "save");
+    TEST_CHECK(zones_config_persisted_equals_ram(), "persisted equals RAM");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    bool found = false, valid = false;
+    (void)nvs_load(&found, &valid);
+    TEST_CHECK(found && valid, "saved file loads");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "persisted file holds 255, not the stale link");
 }
 
 // ---------------------------------------------------------------------
@@ -1677,6 +1741,8 @@ void run_test_zones_config_cfg_fs(void)
     test_rejected_file_is_preserved_and_latches_fault();
     test_cfgfs_file_post_validation();
     test_save_persists_locked_snapshot();
+    test_ot01_stale_j7_tc_link_loads_and_persisted_equals_ram();
+    test_blob_import_collapse_persists_with_saving_enabled();
     test_save_crc_writeback_skipped_when_ram_changed();
     test_partition_absent_falls_through_to_nvs_only();
     test_nvs_fallback_then_file_preferred_after_migration();

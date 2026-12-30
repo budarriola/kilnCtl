@@ -231,6 +231,11 @@ typedef struct {
      * consumers apply MAX31856_CONTROL_MAX_AGE_MS only when this is set: a
      * normally-off/one-shot channel legitimately goes without new results. */
     bool continuous;
+    /* j7ride (protocol 20): true conversion counter of this channel, u8, wraps. Advances once per converter
+     * conversion this driver actually consumed, judged by the hardware ~DRDY line only (a usable, non-NaN result
+     * seen with DRDY asserted). Without a DRDY provider it never advances: the timing fallback cannot prove a
+     * new conversion exists. Fits the struct's tail padding (sizeof unchanged). */
+    uint8_t conv_count;
 } MAX31856Reading;
 
 /* "No new conversion this poll" vs "this number is too old to trust" are two
@@ -308,25 +313,43 @@ struct MAX31856Class {
      * through hal_spi_transfer_polling()/hal_spi.h instead of
      * spi_owner_transfer_polling() directly. */
     hal_spi_device_t dev;
-    bool dev_attached; /* hal_spi_device_t has no NULL sentinel of its own
-                         * (opaque backend storage, not a pointer) -- this
-                         * replaces the pre-HAL `ch->dev != NULL` truthiness
-                         * checks used throughout this driver to mean
-                         * "hal_spi_device_attach() has succeeded for this
-                         * channel and never been undone". */
     int cs_gpio;
     int fault_gpio;          /* -1 if this channel's ~FAULT is not wired */
-    uint8_t channel;         /* 0..2, as used on the wire */
-    bool initialized;
 
-    /* Register shadows. CR0/CR1 are read-modify-written constantly (one-shot
-     * trigger, conversion mode, fault clear) and the part gives no way to do a
-     * partial write, so the driver has to remember what it last wrote rather
-     * than read-modify-write over SPI every time. MASK is shadowed for the
-     * READ_FAULTS reply, which reports it alongside SR. */
+    /* ZR-40: every byte-sized member packed together (no padding between).
+     * dev_attached: hal_spi_device_t has no NULL sentinel (opaque backend
+     * storage), so this means "hal_spi_device_attach() has succeeded for this
+     * channel and never been undone". channel is 0..2 as used on the wire.
+     * Register shadows: CR0/CR1 are read-modify-written constantly and the
+     * part has no partial write, so the driver remembers what it last wrote;
+     * MASK is shadowed for the READ_FAULTS reply. result_pending/next_result_due_tick
+     * below: a conversion is on its way. has_good_result: a usable conversion
+     * has been got (last_good_tick). cfg_unconfirmed (ZR-24): a configure step
+     * failed or a repair is pending; the part may hold a different CR0/CR1
+     * than the shadows (never sets has_good_result, refuses one-shot, forces
+     * live_check). discard_active (ZR-30/36): a conversion started under the
+     * OLD configuration may still complete; reads before discard_until_tick
+     * and the first read at/after it are stale. repair_fail_count (ZR-32):
+     * consecutive failed repairs, bounded cycle 3..14 once >= 3 (the live_check match-path
+     * read failure saturates at 14 instead of cycling) (backoff =
+     * count >= 3, see MAX31856_REPAIR_FAST_TRIES). live_armed: false until
+     * the first live_check. live_suspect: one unconfirmed mismatch seen.
+     * logged_fault_status: last SR value that produced a WARN. */
+    uint8_t channel;
     uint8_t cr0_shadow;
     uint8_t cr1_shadow;
     uint8_t mask_shadow;
+    uint8_t repair_fail_count;
+    uint8_t logged_fault_status;
+    bool dev_attached;
+    bool initialized;
+    bool result_pending;
+    bool has_good_result;
+    uint8_t conv_count; /* j7ride: see MAX31856Reading::conv_count */
+    bool cfg_unconfirmed;
+    bool discard_active;
+    bool live_armed;
+    bool live_suspect;
 
     /* Freshness bookkeeping for MAX31856Reading::stale when no DRDY provider
      * is installed -- see MAX31856_read(). result_pending means a conversion
@@ -336,26 +359,17 @@ struct MAX31856Class {
      * esp_timer microseconds: the numbers involved are >= 100ms, tick
      * resolution is far finer than that, and it keeps this driver's component
      * dependencies to the ones every component already has. */
-    bool result_pending;
     TickType_t next_result_due_tick;
 
     /* Tick of the last conversion this channel actually produced a usable
      * number from, for MAX31856Reading::age_ms. Separate from the two fields
      * above on purpose: those track what is COMING, this tracks what was
      * last GOT. has_good_result is false until the first one. */
-    bool has_good_result;
+    TickType_t discard_until_tick;
     TickType_t last_good_tick;
 
-    /* MAX31856_live_check() cadence/bookkeeping. live_armed is false until the
-     * first call, which only arms the clock (no SPI). */
-    bool live_armed;
     uint32_t live_next_due_ms;
-    bool live_suspect;            /* one unconfirmed mismatch seen; re-check pending */
     uint32_t live_mismatch_count; /* cumulative CR0/CR1/MASK mismatches seen */
-
-    /* Last SR value that produced a WARN, so a permanently open thermocouple
-     * logs once instead of once per auto-report tick. */
-    uint8_t logged_fault_status;
 
     SemaphoreHandle_t lock; /* guards the shadows and any multi-transfer sequence */
 };
@@ -510,8 +524,11 @@ esp_err_t MAX31856_set_fault_mask(MAX31856Class *ch, uint8_t mask);
 
 /* Sets CR0.1SHOT. The part starts the conversion when ~CS rises at the end of
  * this transaction and clears the bit itself; the result is not returned here.
- * Poll MAX31856_read() after MAX31856_conversion_time_ms(). No-op-ish but
- * still allowed in automatic mode, where conversions are already running. */
+ * Poll MAX31856_read() after MAX31856_conversion_time_ms(). Allowed in
+ * automatic mode, but its dummy read discards an unread continuous result, so
+ * the next read is stale. Returns ESP_ERR_NOT_FINISHED inside the discard
+ * window (retry in < 1 s) and ESP_ERR_INVALID_STATE when the configuration is
+ * unconfirmed or the channel is not ready. */
 esp_err_t MAX31856_trigger_one_shot(MAX31856Class *ch);
 
 /* One burst read of CJTH..SR (0x0A..0x0F, six registers, one transaction) ->
@@ -600,8 +617,26 @@ esp_err_t MAX31856_read_reg(MAX31856Class *ch, uint8_t reg, uint8_t *buf, size_t
 
 /* Single register write. `reg` is the read (0Xh) address; the 0x80 write bit
  * is added here. Writing CR0/CR1/MASK through this path updates the matching
- * shadow, so a debug poke can't desynchronize the driver from the part. */
+ * shadow, so a debug poke can't desynchronize the driver from the part.
+ * ZR-54: a CR0 change other than ONESHOT (CMODE included) or a CR1 change
+ * always opens the discard window, clears has_good_result and drains a
+ * latched result; a drain failure sets cfg_unconfirmed. Identical writes do
+ * nothing extra.
+ * ZR-55: a failed CR0/CR1 write may still have reached the chip, so it also
+ * opens the window (old shadows vs the intended value), clears has_good_result
+ * and sets cfg_unconfirmed; live_check repairs to the shadow.
+ * ZR-56: a CR0 write with ONESHOT plus a config change starts a one-shot that
+ * latches inside the new window; that result is always discarded (stale), one
+ * valid reading is lost. Safe by design. */
 esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value);
+
+/* ZR-43/48: discard-window length in ticks: ms rounded up to whole ticks plus one
+ * (the current tick is partly gone). Period is a parameter so host tests can
+ * exercise rounding with a period other than 1 ms. */
+static inline uint32_t max31856_discard_ticks(uint32_t ms, uint32_t tick_period_ms)
+{
+    return (ms + tick_period_ms - 1u) / tick_period_ms + 1u;
+}
 
 #ifdef __cplusplus
 }

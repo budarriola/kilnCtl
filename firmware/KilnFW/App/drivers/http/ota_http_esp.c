@@ -24,6 +24,7 @@
                                       * for why this route does not trust
                                       * http_auth_caller_is_admin() alone */
 #include "esp_log.h"
+#include "relay_cycles.h"
 #include "esp_ota_ops.h"
 #include "boot_partition_verify.h"
 #include "esp_partition.h"
@@ -46,7 +47,6 @@
 #include "kilnlink/kilnlink_rollback_result.h" /* KILNLINK_ROLLBACK_RESULT_REASON_* -- ota_pico_rollback_post_handler()'s response mapping */
 #include "kiln_io.h"
 #include "MAX31856.h"
-#include "ota_auth.h"
 #include "ota_pico_relay.h"
 #include "ota_record.h"
 #include "profile_executor.h" /* PROFILE_EXEC_* enum only, not its live state -- see below */
@@ -475,7 +475,7 @@ esp_err_t ota_esp_post_handler(httpd_req_t *req)
     // similar") is set directly via httpd_resp_set_status() rather than
     // httpd_resp_send_err(), which only knows the enum's fixed set.
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason,
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(OTA_HTTP_TAG, "OTA esp update from %s: refused by interlock: %s", ip, reason);
@@ -503,7 +503,7 @@ esp_err_t ota_esp_post_handler(httpd_req_t *req)
         ESP_LOGW(OTA_HTTP_TAG, "OTA esp update from %s: refused, an update is already in progress", ip);
         httpd_resp_set_status(req, "409 Conflict");
         httpd_resp_set_type(req, "text/plain");
-        httpd_resp_send(req, "an update is already in progress", HTTPD_RESP_USE_STRLEN);
+        httpd_resp_send(req, ota_http_update_refusal_text(), HTTPD_RESP_USE_STRLEN);
         return ota_http_refusal_drain(req); // see the comment above
     }
 
@@ -782,7 +782,7 @@ esp_err_t ota_esp_rollback_post_handler(httpd_req_t *req)
     // exactly as disruptive and must be refused under the same conditions
     // (kiln not idle/cool, safety link down, another update in progress, ...).
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason,
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(OTA_HTTP_TAG, "OTA esp rollback from %s: refused by interlock: %s", ip, reason);
@@ -797,7 +797,7 @@ esp_err_t ota_esp_rollback_post_handler(httpd_req_t *req)
         ESP_LOGW(OTA_HTTP_TAG, "OTA esp rollback from %s: refused, an update is already in progress", ip);
         httpd_resp_set_status(req, "409 Conflict");
         httpd_resp_set_type(req, "text/plain");
-        httpd_resp_send(req, "an update is already in progress", HTTPD_RESP_USE_STRLEN);
+        httpd_resp_send(req, ota_http_update_refusal_text(), HTTPD_RESP_USE_STRLEN);
         return ESP_OK;
     }
 
@@ -851,6 +851,8 @@ esp_err_t ota_esp_rollback_post_handler(httpd_req_t *req)
     // the timer fires after 500 ms before rebooting, so the response still goes out
     // first, but a creation failure is now reported as 500 instead of an
     // "ok / rebooting" the board will never act on.
+    /* On this httpd task, not the esp_timer callback (small stack, must not block); the timer then reboots 500 ms later. */
+    relay_cycles_flush_logged("ota_rollback");
     bool task_started = ota_rollback_reboot_schedule() == ESP_OK;
     if (!task_started) {
         ESP_LOGE(OTA_HTTP_TAG, "OTA esp rollback from %s: failed to arm the reboot timer -- "

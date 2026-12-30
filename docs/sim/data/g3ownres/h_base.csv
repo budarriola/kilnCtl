@@ -1,0 +1,17 @@
+plant,cone,pct,start,ct,seed,noise,extra,state,guard,trip_s,trip_zone,end_h,cones,msg
+ok3_at,6,100,18,0,0x1234567,1.0,,FAULT,guard 3,1256,2,0.349,-inf/-inf/-inf,heat commanded off 336s but temperature rose 20.3C -- possible welded 
+ok3_at,6,95,18,0,0x1234567,1.0,,FAULT,guard 3,1349,2,0.375,-inf/-inf/-inf,heat commanded off 369s but temperature rose 20.0C -- possible welded 
+ok3_at,6,100,28,0,0x1234567,1.0,,FAULT,guard 3,1361,2,0.378,-inf/-inf/-inf,heat commanded off 381s but temperature rose 20.0C -- possible welded 
+ok3_L,6,100,18,0,0x1234567,1.0,,FAULT,guard 3,1374,2,0.382,-inf/-inf/-inf,heat commanded off 394s but temperature rose 20.2C -- possible welded 
+ok3_at,6,100,18,0,0x2345678,1.0,,FAULT,guard 3,1271,2,0.353,-inf/-inf/-inf,heat commanded off 351s but temperature rose 20.1C -- possible welded 
+ok3_at,6,95,18,0,0x2345678,1.0,,FAULT,guard 3,1357,2,0.377,-inf/-inf/-inf,heat commanded off 377s but temperature rose 20.1C -- possible welded 
+ok3_at,6,100,28,0,0x2345678,1.0,,FAULT,guard 3,1270,2,0.353,-inf/-inf/-inf,heat commanded off 350s but temperature rose 20.1C -- possible welded 
+ok3_L,6,100,18,0,0x2345678,1.0,,FAULT,guard 3,1276,2,0.354,-inf/-inf/-inf,heat commanded off 356s but temperature rose 20.1C -- possible welded 
+ok3_at,6,100,18,0,0x3456789,1.0,,FAULT,guard 3,1271,2,0.353,-inf/-inf/-inf,heat commanded off 351s but temperature rose 20.1C -- possible welded 
+ok3_at,6,95,18,0,0x3456789,1.0,,FAULT,guard 3,1364,2,0.379,-inf/-inf/-inf,heat commanded off 384s but temperature rose 20.2C -- possible welded 
+ok3_at,6,100,28,0,0x3456789,1.0,,FAULT,guard 3,1262,2,0.351,-inf/-inf/-inf,heat commanded off 342s but temperature rose 20.1C -- possible welded 
+ok3_L,6,100,18,0,0x3456789,1.0,,FAULT,guard 3,1271,2,0.353,-inf/-inf/-inf,heat commanded off 351s but temperature rose 20.0C -- possible welded 
+ok3_at,6,100,18,0,-,-,,FAULT,guard 3,1271,2,0.353,-inf/-inf/-inf,heat commanded off 351s but temperature rose 20.1C -- possible welded 
+ok3_at,6,95,18,0,-,-,,FAULT,guard 3,1373,2,0.381,-inf/-inf/-inf,heat commanded off 393s but temperature rose 20.0C -- possible welded 
+ok3_at,6,100,28,0,-,-,,FAULT,guard 3,1380,2,0.383,-inf/-inf/-inf,heat commanded off 400s but temperature rose 20.0C -- possible welded 
+ok3_L,6,100,18,0,-,-,,FAULT,guard 3,1392,2,0.387,-inf/-inf/-inf,heat commanded off 412s but temperature rose 20.0C -- possible welded 

@@ -2,10 +2,12 @@
 #include "http_auth_http.h" // kiln_http_register() -- WEB_AUTH_PLAN.md section 5
 
 #include <stdint.h>
+#include <math.h>
 #include <stdlib.h>
 
 #include "esp_log.h"
 
+#include "cooling_cfg.h"
 #include "display_power_cfg.h"
 #include "display_power_policy.h"
 #include "http_form.h"
@@ -24,6 +26,8 @@ extern const uint8_t settings_page_html_gz_start[] asm("_binary_settings_page_ht
 extern const uint8_t settings_page_html_gz_end[] asm("_binary_settings_page_html_gz_end");
 extern const uint8_t settings_display_page_html_gz_start[] asm("_binary_settings_display_page_html_gz_start");
 extern const uint8_t settings_display_page_html_gz_end[] asm("_binary_settings_display_page_html_gz_end");
+extern const uint8_t rates_page_html_gz_start[] asm("_binary_rates_page_html_gz_start");
+extern const uint8_t rates_page_html_gz_end[] asm("_binary_rates_page_html_gz_end");
 
 /* Same content-negotiation shape as diagnostics_http.c's send_gz_page():
  * web_client_accepts_gzip() covers the "no Accept-Encoding header" (legal,
@@ -59,6 +63,12 @@ static esp_err_t settings_display_page_get_handler(httpd_req_t *req)
 {
     return send_gz_page(req, "settings_display_page.html", settings_display_page_html_gz_start,
                         settings_display_page_html_gz_end);
+}
+
+/* GET /settings/rates -- the electricity-rate editor (docs/ENERGY_RATES.md, package r2). Static page; the data is GET/POST /api/rates. */
+static esp_err_t settings_rates_page_get_handler(httpd_req_t *req)
+{
+    return send_gz_page(req, "rates_page.html", rates_page_html_gz_start, rates_page_html_gz_end);
 }
 
 /* POST /api/settings/tz -- 2026-08-30, PROFILES.md "Scheduled start +
@@ -147,14 +157,15 @@ static esp_err_t settings_tz_post_handler(httpd_req_t *req)
 #endif
 static esp_err_t settings_display_power_get_handler(httpd_req_t *req)
 {
-    char json[160];
+    char json[192]; /* COOLING: +32 B for safe_open_c */
     int n = snprintf(json, sizeof(json),
                      "{\"brightness_percent\":%u,\"timeout_setting\":%u,\"keep_on_while_firing\":%s,"
-                     "\"display_on_error\":%s,\"brightness_inert\":" SETTINGS_HTTP_BRIGHTNESS_INERT_JSON "}",
+                     "\"display_on_error\":%s,\"brightness_inert\":" SETTINGS_HTTP_BRIGHTNESS_INERT_JSON ",\"safe_open_c\":%.1f}",
                      (unsigned)display_power_cfg_brightness_percent(),
                      (unsigned)display_power_cfg_timeout_setting(),
                      display_power_cfg_keep_on_while_firing() ? "true" : "false",
-                     display_power_cfg_display_on_error() ? "true" : "false");
+                     display_power_cfg_display_on_error() ? "true" : "false",
+                     (double)cooling_cfg_safe_open_dc() / 10.0);
     if (n < 0 || (size_t)n >= sizeof(json)) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "response too large");
         return ESP_OK;
@@ -174,7 +185,7 @@ static esp_err_t settings_display_power_get_handler(httpd_req_t *req)
  * the page's <select> posts the same ordinal display_power_policy.h defines,
  * so there is exactly one place (that header) that has to agree with the
  * dropdown's option order. */
-#define DISPLAY_POWER_BODY_MAX 128
+#define DISPLAY_POWER_BODY_MAX 160
 
 static esp_err_t settings_display_power_post_handler(httpd_req_t *req)
 {
@@ -225,6 +236,23 @@ static esp_err_t settings_display_power_post_handler(httpd_req_t *req)
     }
     bool display_on_error = (field[0] == '1');
 
+    /* COOLING: optional safe opening temperature, degrees C (the page converts from the selected unit), 37.8..148.9 (100..300 F).
+     * Refused (400) outside the range, nothing applied; an unchanged value writes nothing. Checked BEFORE the display settings are
+     * applied so a bad value leaves everything as it was. */
+    int16_t safe_dc = 0;
+    bool have_safe = false;
+    {
+        char sf[16];
+        const int sl = http_form_find_field(body, "safe_open_c", sf, sizeof(sf));
+        if (sl > 0) {
+            if (!cooling_cfg_parse_safe_open_c(sf, &safe_dc)) {
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "the safe opening temperature must be 37.8-148.9 C (100-300 F)");
+                return ESP_OK;
+            }
+            have_safe = true;
+        }
+    }
+
     /* Refuse, never clamp -- same discipline as settings_tz_post_handler.
      * display_power_cfg_set() re-validates independently (defense in
      * depth); these bounds checks exist only to give a clear 400 before
@@ -246,6 +274,12 @@ static esp_err_t settings_display_power_post_handler(httpd_req_t *req)
          * effect for the rest of this boot but a save failed, same
          * "consistent but not-yet-persisted" reporting as the tz handler. */
         return cfg_fs_http_persist_failed_for(req, DISPLAY_POWER_FILE_PATH, err);
+    }
+    if (have_safe) {
+        err = cooling_cfg_set_safe_open_dc(safe_dc);
+        if (err != ESP_OK) {
+            return cfg_fs_http_persist_failed_for(req, COOLING_CFG_FILE_PATH, err);
+        }
     }
 
     httpd_resp_set_type(req, "application/json");
@@ -272,12 +306,16 @@ esp_err_t settings_http_start(void)
      * other *_cfg_start() in this codebase -- logs internally and leaves the
      * safe defaults in place. */
     display_power_cfg_start();
+    (void)cooling_cfg_start(); /* COOLING: the safe opening temperature lives in cooling.dat */
 
     static const httpd_uri_t settings_uri = {
         .uri = "/settings", .method = HTTP_GET, .handler = settings_page_get_handler,
     };
     static const httpd_uri_t display_uri = {
         .uri = "/settings/display", .method = HTTP_GET, .handler = settings_display_page_get_handler,
+    };
+    static const httpd_uri_t rates_uri = {
+        .uri = "/settings/rates", .method = HTTP_GET, .handler = settings_rates_page_get_handler,
     };
     static const httpd_uri_t tz_uri = {
         .uri = "/api/settings/tz", .method = HTTP_POST, .handler = settings_tz_post_handler,
@@ -297,6 +335,11 @@ esp_err_t settings_http_start(void)
     err = kiln_http_register(server, &display_uri);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "httpd_register_uri_handler(/settings/display) failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = kiln_http_register(server, &rates_uri);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "httpd_register_uri_handler(/settings/rates) failed: %s", esp_err_to_name(err));
         return err;
     }
     err = kiln_http_register(server, &tz_uri);

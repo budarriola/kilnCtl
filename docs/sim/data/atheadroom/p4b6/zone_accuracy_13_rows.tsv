@@ -1,0 +1,27 @@
+harness	row	section	preset	variant	T_test_C	flags	state	hours	verdict(engine functions)	kinds(0/1/2)	K_err(z0,z1,z2)	w_err	L_err(stored l_s vs own dead time)
+m1	14	M1 hold-limited kiln (top element x0.78 and x0.74): the c	big_underpowered_top	base	968.2	0x10146	5	15.3	ON_REQUEST	2/2/2	0.0001/0.0003/0.0001	0.0000/0.0002/0.0001	3.8408/3.8446/3.8411
+m1	14	M1 hold-limited kiln (top element x0.78 and x0.74): the c	big_underpowered_top	new	940.2	0x40146	5	14.9	AUTO_SAVEABLE	1/1/1	0.0002/0.0011/0.0019	0.0011/0.0002/0.0007	0.2353/0.2257/0.2249
+m1	15	M1 hold-limited kiln (top element x0.78 and x0.74): the c	big_underpowered_top	base	936.4	0x10146	5	15.5	ON_REQUEST	2/2/2	0.0008/0.0016/0.0015	0.0005/0.0003/0.0001	3.8418/3.8459/3.8420
+m1	15	M1 hold-limited kiln (top element x0.78 and x0.74): the c	big_underpowered_top	new	890.8	0x410146	5	15.3	ON_REQUEST	3/3/3	0.0002/0.0002/0.0018	0.0010/0.0010/0.0010	3.8431/3.8478/3.8433
+m1	16	M1 forced no-fit: every zone without a grey-box store, th	big_underpowered_top	base	925.6	0x10146	5	15.3	ON_REQUEST	2/2/2	0.0003/0.0003/0.0009	0.0007/0.0002/0.0004	3.8421/3.8464/3.8423
+m1	16	M1 forced no-fit: every zone without a grey-box store, th	big_underpowered_top	new	890.8	0x410146	5	15.3	ON_REQUEST	3/3/3	0.0002/0.0002/0.0018	0.0010/0.0010/0.0010	3.8431/3.8478/3.8433
+m1	17	M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62	big_underpowered_top	base	968.2	0x10146	5	15.3	ON_REQUEST	2/2/2	0.0001/0.0003/0.0001	0.0000/0.0002/0.0001	3.8408/3.8446/3.8411
+m1	17	M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62	big_underpowered_top	new	940.2	0x40146	5	14.9	AUTO_SAVEABLE	1/1/1	0.0002/0.0011/0.0019	0.0011/0.0002/0.0007	0.2353/0.2257/0.2249
+m1	18	M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62	big_underpowered_top	base	936.4	0x10146	5	15.5	ON_REQUEST	2/2/2	0.0008/0.0016/0.0015	0.0005/0.0003/0.0001	3.8418/3.8459/3.8420
+m1	18	M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62	big_underpowered_top	new	890.8	0x410146	5	15.3	ON_REQUEST	3/3/3	0.0002/0.0002/0.0018	0.0010/0.0010/0.0010	3.8431/3.8478/3.8433
+m1	19	M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62	big_underpowered_top	base	904.6	0x81014C	5	15.8	ON_REQUEST	2/2/2	0.0008/0.0008/0.0024	0.0004/0.0020/0.0012	3.8427/3.8472/3.8431
+m1	19	M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62	big_underpowered_top	new	872.7	0x410144	5	15.5	ON_REQUEST	3/3/3	0.0003/0.0007/0.0008	0.0005/0.0009/0.0006	3.8436/3.8484/3.8439
+m1	29	M1 dead zone 1 aborts naming zone 1 with relays off; a 50	big_uncoupled	base	913.1	0x81014E	5	15.7	ON_REQUEST	2/2/2	0.0039/0.0016/0.0039	0.0012/0.0012/0.0012	3.7943/3.7942/3.7943
+m1	29	M1 dead zone 1 aborts naming zone 1 with relays off; a 50	big_uncoupled	new	873.5	0x40146	5	15.8	AUTO_SAVEABLE	1/1/1	0.0001/0.0052/0.0001	0.0026/0.0026/0.0026	0.1602/0.1680/0.1633
+e3q	17	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	base	889.8	0x410146	5	15.4	ON_REQUEST	3/3/3	0.0192/0.0234/0.0192	0.0022/0.0022/0.0021	3.8004/3.2833/3.7931
+e3q	17	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	new	869.5	0x410146	5	15.6	ON_REQUEST	3/3/3	0.0175/0.0172/0.0179	0.0001/0.0003/0.0005	3.8007/3.2837/3.7935
+e3q	18	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	base	926.5	0x410144	5	15.7	ON_REQUEST	3/3/3	0.0318/0.0317/0.0313	0.0002/0.0001/0.0003	3.7996/3.2826/3.7924
+e3q	18	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	new	877.8	0x10344	5	16.0	REFUSED	4/4/4	0.0494/0.1017/0.0463	0.0235/0.0251/0.0266	nan/nan/nan
+e3q	19	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	base	895.5	0x81014C	5	15.6	ON_REQUEST	2/2/2	0.0316/0.0297/0.0274	0.0020/0.0001/0.0022	3.8002/3.2831/3.7930
+e3q	19	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	new	876.2	0x80144	5	16.0	REFUSED	3/3/3	0.0307/0.0296/0.0336	0.0002/0.0013/0.0028	3.8006/3.2834/3.7934
+e3q	35	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	base	889.7	0x410146	5	15.4	ON_REQUEST	3/3/3	0.0200/0.0234/0.0208	0.0019/0.0015/0.0011	3.8040/3.2958/3.7921
+e3q	35	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	new	869.2	0x40146	5	15.8	AUTO_SAVEABLE	1/1/1	0.0156/0.0167/0.0140	0.0001/0.0010/0.0018	0.2136/0.1977/0.1920
+e3q	36	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	base	922.5	0xC1014C	5	16.0	ON_REQUEST	3/3/3	0.0280/0.0310/0.0287	0.0016/0.0013/0.0010	3.8033/3.2952/3.7914
+e3q	36	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	new	878.0	0x10344	5	16.0	REFUSED	4/4/4	0.0485/0.0658/0.0566	0.0102/0.0063/0.0024	nan/nan/nan
+e3q	37	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	base	896.1	0x10344	5	16.0	REFUSED	4/4/4	0.0301/0.0151/0.0297	0.0077/0.0075/0.0073	nan/nan/nan
+e3q	37	E3r: dead / dying / weak element and a misplaced or partl	big_uncoupled	new	875.5	0x80144	5	16.0	REFUSED	3/3/3	0.0305/0.0291/0.0441	0.0029/0.0042/0.0113	3.8042/3.2957/3.7924

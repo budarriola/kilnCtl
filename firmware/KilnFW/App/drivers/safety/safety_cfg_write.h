@@ -60,6 +60,26 @@ bool safety_cfg_write_apply_pairs(SafetyLinkClass *link, const safety_cfg_post_p
                                    bool commit, char *reason_out, size_t reason_cap,
                                    safety_ceiling_refusal_class_t *out_class);
 
+/* CT setup's write: like safety_cfg_write_apply_pairs(commit=true) but not refused by the staged latch below.
+ * *acked_out (may be NULL) is true once the Pico ACKed the commit without rejecting it -- from then on a failure
+ * means "not confirmed", and the values must NOT be unstaged. */
+bool safety_cfg_write_apply_pairs_ct_setup(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
+                                           char *reason_out, size_t reason_cap,
+                                           safety_ceiling_refusal_class_t *out_class, bool *acked_out);
+
+/* "CT values staged on the safety processor" latch: set by CT setup when it could not back out values it staged.
+ * While latched (until the Pico boot_id changes, or a CT setup commit lands) every other COMMIT_CONFIG /
+ * volatile-install writer is refused. */
+void safety_cfg_write_ct_staged_latch_set(SafetyLinkClass *link);
+void safety_cfg_write_ct_staged_latch_clear(void);
+bool safety_cfg_write_ct_staged_latched(void);
+
+/* KCFG-STALE: sample the DIAG apply counter before a COMMIT_CONFIG; _persisted_since() then waits (blocking, up to
+ * SAFETY_CFG_PERSIST_WAIT_MS) for a DIAG applied AFTER the mark and reports whether it says persisted. */
+uint32_t safety_cfg_write_diag_mark(SafetyLinkClass *link);
+bool safety_cfg_write_diag_persisted_since(SafetyLinkClass *link, uint32_t mark);
+const char *safety_cfg_write_ct_staged_latch_text(void);
+
 /* Stages, commits, and CONFIRMS-BY-READBACK a single f32 safety-cfg
  * parameter on the Pico -- the same machinery every commissioning write
  * uses, so safety_ceiling_sync.c never needs a second implementation of
@@ -132,6 +152,10 @@ bool safety_cfg_write_apply_package_and_confirm(SafetyLinkClass *link, const kil
                                                  bool volatile_install,
                                                  char *reason_out, size_t reason_cap,
                                                  safety_ceiling_refusal_class_t *out_class);
+
+/* Pairs ct_topology (0x031F) with zone_ct_channel (0x0320-0x0322) when no map is present (0 -> {0,1,2},
+ * 1 -> {2,2,2}); caller map wins, contradictory map -> -1 + msg. Returns the new pair count. */
+int safety_cfg_write_pair_ct_topology(safety_cfg_post_pair_t *pairs, int n, int cap, char *msg, size_t msg_cap);
 
 #ifdef __cplusplus
 }

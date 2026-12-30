@@ -83,6 +83,10 @@ typedef enum {
      * bump for the same reason TRANSFER_ACTIVE was: request-triggered reply, an
      * older ESP reads an out-of-range byte as UNKNOWN. */
     KILNLINK_REBOOT_RESULT_REASON_TRIP_INEFFECTIVE = 4,
+    /* Refused: S7 (E-stop) is latched and the E-stop is released; the new image may not restore the latch, so the
+     * reboot waits until the E-stop is pressed or S7 is cleared. A DEFERRAL for the ESP's Pico update, not a
+     * failure. Added WITHOUT a protocol bump (request-triggered reply; an older ESP reads 5 as UNKNOWN). */
+    KILNLINK_REBOOT_RESULT_REASON_ESTOP_RELEASED = 5,
 } kilnlink_reboot_result_reason_t;
 
 typedef enum {

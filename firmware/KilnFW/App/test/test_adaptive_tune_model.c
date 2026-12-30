@@ -271,9 +271,97 @@ static void test_refinement_improves_gain_estimate_on_known_plant(void)
     TEST_CHECK(fabsf(s_fake_zone_cfg[2].k_dc - true_k3) < fabsf(30.0f - true_k3),
                "zone 3's refined estimate must be closer to the true gain than the prior was");
 
-    // PID gains must also have moved (SIMC recomputed from the new K) --
+    // PID gains must also have moved (rescaled by k_old/k_new, C2) --
     // not just the model triple.
     TEST_CHECK(s_fake_zone_cfg[1].kp > 0.0f, "zone 1 should have gotten nonzero recomputed PID gains");
+}
+
+// C3: dwell harvests at different temperatures on a plant whose gain follows the stored two-term loss model. With the
+// normalisation (each rise carried to the fit temperature by S(T_ref)/S(T_i)) the fit measures the gain AT the fit
+// temperature, so the blended K lands where the true K(T_ref) says; without it the fit mixes gains from 300..1100 C
+// and lands far away. One observation (1100 C) is above loss_t_hi_c (900 C): it follows the extrapolated law.
+static void test_c3_dwell_rise_normalised_to_the_fit_temperature(void)
+{
+    reset_module_state();
+    const float amb = 22.3f, alpha = 4.0e-4f, beta = 1.5e-13f, t_ref = 700.0f;
+    s_c3_loss_source = 1; s_c3_loss_alpha = alpha; s_c3_loss_beta = beta; s_c3_loss_amb = amb;
+    s_c3_loss_lo = 300.0f; s_c3_loss_hi = 900.0f; s_c3_fit_temp = t_ref; s_c3_fit_amb = amb; s_c3_max_temp = 1300.0f;
+    adaptive_tune_zones[1].enabled = true;
+    const float temps[5] = {300.0f, 500.0f, 700.0f, 900.0f, 1100.0f};
+    float k_at[5], duty[5];
+    for (int i = 0; i < 5; i++) {
+        const double tk = temps[i] + 273.15, ak = amb + 273.15;
+        const double u = (double)alpha * (temps[i] - amb) + (double)beta * (tk * tk * tk * tk - ak * ak * ak * ak);
+        k_at[i] = (float)((temps[i] - amb) / u);
+        duty[i] = (float)u;
+    }
+    const float k_true_ref = k_at[2];
+    TEST_CHECK(k_at[0] > 1.3f * k_at[4], "setup: the plant's gain really varies across the dwell temperatures");
+    s_fake_zone_cfg[1].k_dc = 0.85f * k_true_ref; /* the stored model undershoots its own fit-temperature gain */
+    for (int i = 0; i < 5; i++) {
+        feed_settled_dwell(1, amb + k_at[i] * duty[i], amb, duty[i], SETTLE_TICKS, DT_S);
+    }
+    profile_firing_run_record_t rec = make_clean_record(9, 1, 900);
+    adaptive_tune_run_end(&rec, true);
+    TEST_CHECK(adaptive_tune_zones[1].has_applied, "the refinement applied");
+    if (!adaptive_tune_zones[1].has_applied) {
+        printf("  refusal: %s\n", adaptive_tune_zones[1].last_refusal_reason);
+    }
+    const float prior = 0.85f * k_true_ref;
+    const float expect = prior + 0.15f * (k_true_ref - prior);
+    TEST_CHECK(fabsf(s_fake_zone_cfg[1].k_dc - expect) < 0.01f * expect,
+               "normalised fit: the blended K moved 15% of the way to the TRUE gain at the fit temperature");
+    /* What it would be without the normalisation (plain least-squares over the raw rises), for contrast. */
+    float sdu = 0.0f, sdd = 0.0f;
+    for (int i = 0; i < 5; i++) { sdu += (k_at[i] * duty[i]) * duty[i]; sdd += duty[i] * duty[i]; }
+    const float raw_fit = sdu / sdd;
+    const float expect_raw = prior + 0.15f * (raw_fit - prior);
+    TEST_CHECK(fabsf(expect_raw - expect) > 0.03f * expect, "setup: the un-normalised answer would differ measurably");
+}
+
+// C2: adaptive keeps the accepted tuning rule. Gains TL/ZN-style (Ti = Kp/Ki = 80 s, Td = Kd/Kp = 15 s,
+// neither related to tau = 200 s) must keep Ti and Td exactly; Kp scales by k_old/k_new.
+static void test_adaptive_apply_keeps_accepted_rule_ratios(void)
+{
+    reset_module_state();
+    adaptive_tune_zones[1].enabled = true;
+    s_fake_zone_cfg[1].k_dc = 10.0f;
+    s_fake_zone_cfg[1].kp = 3.0f;
+    s_fake_zone_cfg[1].ki = 3.0f / 80.0f;
+    s_fake_zone_cfg[1].kd = 3.0f * 15.0f;
+    const float ambient = 22.3f, true_k = 15.0f;
+    const float duties[4] = {0.20f, 0.50f, 0.80f, 0.35f};
+    for (int i = 0; i < 4; i++) {
+        feed_settled_dwell(1, ambient + true_k * duties[i], ambient, duties[i], SETTLE_TICKS, DT_S);
+    }
+    profile_firing_run_record_t rec = make_clean_record(11, 1, 900);
+    adaptive_tune_run_end(&rec, true);
+    TEST_CHECK(adaptive_tune_zones[1].has_applied, "C2: refinement should have applied");
+    const float k_new = s_fake_zone_cfg[1].k_dc;
+    TEST_CHECK(k_new > 10.0f, "C2: K moved up");
+    TEST_CHECK_NEAR(s_fake_zone_cfg[1].kp, 3.0f * 10.0f / k_new, 1e-4, "C2: Kp scales by exactly k_old/k_new");
+    TEST_CHECK_NEAR(s_fake_zone_cfg[1].kp / s_fake_zone_cfg[1].ki, 80.0f, 1e-2, "C2: Ti = Kp/Ki unchanged (not re-derived to tau)");
+    TEST_CHECK_NEAR(s_fake_zone_cfg[1].kd / s_fake_zone_cfg[1].kp, 15.0f, 1e-3, "C2: Td = Kd/Kp unchanged");
+}
+
+static void test_adaptive_apply_refuses_zero_kp(void)
+{
+    reset_module_state();
+    adaptive_tune_zones[1].enabled = true;
+    s_fake_zone_cfg[1].k_dc = 10.0f;
+    s_fake_zone_cfg[1].kp = 0.0f;
+    s_fake_zone_cfg[1].ki = 0.01f;
+    const float ambient = 22.3f, true_k = 15.0f;
+    const float duties[4] = {0.20f, 0.50f, 0.80f, 0.35f};
+    for (int i = 0; i < 4; i++) {
+        feed_settled_dwell(1, ambient + true_k * duties[i], ambient, duties[i], SETTLE_TICKS, DT_S);
+    }
+    profile_firing_run_record_t rec = make_clean_record(12, 1, 900);
+    adaptive_tune_run_end(&rec, true);
+    TEST_CHECK(!adaptive_tune_zones[1].has_applied, "C2: zero Kp must refuse");
+    TEST_CHECK(s_fake_zone_cfg[1].k_dc == 10.0f, "C2: refusal writes no model");
+    TEST_CHECK(s_fake_zone_cfg[1].kp == 0.0f && s_fake_zone_cfg[1].ki == 0.01f, "C2: refusal writes no gains");
+    TEST_CHECK(strstr(adaptive_tune_zones[1].last_refusal_reason, "Kp") != NULL, "C2: refusal names Kp");
 }
 
 static void test_per_run_move_is_bounded_even_with_many_dwells(void)
@@ -367,6 +455,33 @@ static void test_repeated_accepted_refinements_stay_within_baseline_envelope(voi
     TEST_CHECK(s_fake_zone_cfg[1].autotune_baseline_k_dc == baseline,
                "adaptive_tune's own refinements must NEVER move the baseline anchor itself -- only a fresh "
                "full autotune Accept (autotune_engine_guard.c) may do that");
+}
+
+// E3x: ADAPTIVE_TUNE_K_DC_ABS_MAX is a garbage filter (K is an extrapolated rise), equal to ZONE_MODEL_K_MAX: a refinement of a K above the old 2500 bound is applied,
+// and one whose blend would pass the ceiling is refused naming it (never written above it).
+static void test_k_dc_above_old_2500_bound_refines_and_abs_max_refuses(void)
+{
+    TEST_SECTION("E3x: K 3000 refines (was refused over 2500); a blend past ADAPTIVE_TUNE_K_DC_ABS_MAX is refused");
+    TEST_CHECK(ADAPTIVE_TUNE_K_DC_ABS_MAX == ZONE_MODEL_K_MAX && ADAPTIVE_TUNE_K_DC_ABS_MAX > 2500.0f, "the ceiling is the 5000 garbage filter");
+    for (int pass = 0; pass < 2; pass++) {
+        reset_module_state();
+        adaptive_tune_zones[1].enabled = true;
+        const float prior = pass == 0 ? 3000.0f : 4950.0f;
+        const float truth = pass == 0 ? 3400.0f : 6000.0f;
+        s_fake_zone_cfg[1].k_dc = prior;
+        s_fake_zone_cfg[1].autotune_baseline_k_dc = prior;
+        const float duties[4] = {0.20f, 0.40f, 0.60f, 0.80f};
+        for (int i = 0; i < 4; i++) feed_settled_dwell(1, 22.0f + truth * duties[i], 22.0f, duties[i], SETTLE_TICKS, DT_S);
+        profile_firing_run_record_t rec = make_clean_record(40u + (uint32_t)pass, 1, 900);
+        adaptive_tune_run_end(&rec, true);
+        if (pass == 0) {
+            TEST_CHECK(s_fake_zone_cfg[1].k_dc > 3000.0f && s_fake_zone_cfg[1].k_dc <= 3600.0f + 1e-3f, "K 3000 prior: the refinement is applied (no refusal at the old 2500 bound)");
+        } else {
+            TEST_CHECK(s_fake_zone_cfg[1].k_dc <= ADAPTIVE_TUNE_K_DC_ABS_MAX, "a blend never lands above ADAPTIVE_TUNE_K_DC_ABS_MAX");
+            TEST_CHECK(s_fake_zone_cfg[1].k_dc == prior && strstr(adaptive_tune_zones[1].last_refusal_reason, "absolute K_dc ceiling") != NULL,
+                       "K 4950 prior, truth 6000: the blend past the ceiling is refused naming it");
+        }
+    }
 }
 
 // ADVERSARIAL review 2026-09-11 (opus): the commit that introduced the

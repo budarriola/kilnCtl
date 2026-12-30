@@ -32,46 +32,53 @@ int g_test_count = 0;
 static void test_running_is_active(void)
 {
     TEST_SECTION("heat_owner_active_decide -- RUNNING alone is active");
-    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_RUNNING, false, false, false) == true,
+    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_RUNNING, false, false, false, false) == true,
                "PROFILE_EXEC_RUNNING with no claimants and no danger mode is still active");
 }
 
 static void test_paused_is_active(void)
 {
     TEST_SECTION("heat_owner_active_decide -- PAUSED alone is active (F6)");
-    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_PAUSED, false, false, false) == true,
+    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_PAUSED, false, false, false, false) == true,
                "a PAUSED firing still owns heat (relays may resume without a fresh claim)");
 }
 
 static void test_profile_claimant_held_is_active(void)
 {
     TEST_SECTION("heat_owner_active_decide -- profile claimant held alone is active (F6)");
-    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_IDLE, true, false, false) == true,
+    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_IDLE, true, false, false, false) == true,
                "IDLE executor state with the profile heat-enable claimant held is still active");
 }
 
 static void test_autotune_claimant_held_is_active(void)
 {
     TEST_SECTION("heat_owner_active_decide -- autotune claimant held alone is active (F6)");
-    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_IDLE, false, true, false) == true,
+    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_IDLE, false, true, false, false) == true,
                "IDLE executor state with the autotune heat-enable claimant held is still active");
+}
+
+static void test_test_claimant_held_is_active(void)
+{
+    TEST_SECTION("heat_owner_active_decide -- a held test claimant (guided CT cal) alone is active");
+    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_IDLE, false, false, true, false) == true,
+               "IDLE executor state with the CT-cal heat-enable claimant held is still a heat owner");
 }
 
 static void test_danger_mode_is_active(void)
 {
     TEST_SECTION("heat_owner_active_decide -- danger mode alone is active (F6)");
-    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_IDLE, false, false, true) == true,
+    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_IDLE, false, false, false, true) == true,
                "IDLE executor state with danger mode active is still active");
 }
 
 static void test_all_false_is_inactive(void)
 {
     TEST_SECTION("heat_owner_active_decide -- IDLE/DONE/FAULTED with no claimants, no danger mode is inactive");
-    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_IDLE, false, false, false) == false,
+    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_IDLE, false, false, false, false) == false,
                "IDLE, nothing held, no danger mode -> not active");
-    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_DONE, false, false, false) == false,
+    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_DONE, false, false, false, false) == false,
                "DONE, nothing held, no danger mode -> not active");
-    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_FAULTED, false, false, false) == false,
+    TEST_CHECK(heat_owner_active_decide(PROFILE_EXEC_FAULTED, false, false, false, false) == false,
                "FAULTED, nothing held, no danger mode -> not active");
 }
 
@@ -81,6 +88,7 @@ int main(void)
     test_paused_is_active();
     test_profile_claimant_held_is_active();
     test_autotune_claimant_held_is_active();
+    test_test_claimant_held_is_active();
     test_danger_mode_is_active();
     test_all_false_is_inactive();
 

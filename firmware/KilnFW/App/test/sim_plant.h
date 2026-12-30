@@ -29,7 +29,18 @@ extern "C" {
  * See sim_plant_state_t::delay_truncated below -- the fix is not just the
  * larger capacity, it's making any remaining truncation loud rather than
  * silent. */
+/* Host builds (anything but ESP-IDF, ESP_PLATFORM undefined) get a 512-step ring so 1 s harness steps cover a 360 s
+ * dead time (S1 big-kiln x3 preset); the target firmware build (this file is
+ * compiled into CONFIG_KILNCTL_SIM_PLANT) keeps 128 so no RAM is added.
+ * Truncation stays loud via sim_plant_state_t::delay_truncated, which tests
+ * and drivers must check. */
+#ifndef SIM_PLANT_DELAY_MAX_STEPS
+#if !defined(ESP_PLATFORM)
+#define SIM_PLANT_DELAY_MAX_STEPS 512
+#else
 #define SIM_PLANT_DELAY_MAX_STEPS 128
+#endif
+#endif
 
 /* SCENARIO_SIMULATION.md WI-1: opt-in three-node model (element / bulk
  * load / sensor tip), selected per-plant via sim_plant_cfg_t::node_model.
@@ -75,11 +86,38 @@ typedef struct {
                            * not a measurement (sec 2.1). p=0 is the
                            * centre-mounted reference case (sensor sees only
                            * the bulk). */
+    float c_l_fixed_j_per_c; /* S1: load-node capacity NOT scaled by load_mass_mult
+                              * (refractory/structure), added to c_l_j_per_c*mult.
+                              * 0 (default) keeps the pre-S1 arithmetic bit-identical. */
     float load_mass_mult; /* multiplies c_l_j_per_c only (sec 2.2); a value
                             * of <= 0 is treated as 1.0 (unset), so a caller
                             * building a SIM_NODE_THREE cfg that does not
                             * care about this scenario need not set it. */
+    /* Distributed sensor lag (a thermocouple in a sheath, not a pure transport delay). 0 (default) = the pure delay of sensor_delay_s above,
+     * bit-identical to before. N in 1..SIM_PLANT_DIST_MAX: the delay is replaced by a chain of N equal first-order lags whose total mean delay is
+     * sensor_delay_s (each tau = sensor_delay_s / N), so low-frequency behaviour keeps the same delay and the high-frequency roll-off becomes
+     * gradual (N = 1 one pole, large N approaches the pure delay). The frequency-response truth (sim_kiln_linearise*) follows the same chain. */
+    uint8_t sensor_dist_stages;
+    /* Thermocouple protection tube (docs/sim/TUBE_LAG_STUDY.md). SIM_TUBE_NONE (0, the default) leaves the model
+     * bit-identical to before. SIM_TUBE_TWO_STAGE: the sensor source (the S node, or the element/detached source) is
+     * first passed through a TEMPERATURE-DEPENDENT two-stage tube, then through the delay/lag pipeline above:
+     *   wall node W (ceramic tube, areal capacity rho cp(T) (r_o^2 - r_i^2)/(2 r_o) per outer area) heated by
+     *     natural convection h_conv + radiation eps_t sigma (S^4 - W^4) from the source temperature S;
+     *   wire node B (TC wires + junction inside, areal capacity rho cp(T) d/4) heated by gas conduction across the
+     *     concentric gap 2 k_air(T) / (d ln(d_i/d)) + radiation eps_w sigma (W^4 - B^4) from the inner wall.
+     * A pure cascade (the wires do not load the wall). Every 0 field takes the sim_tube_defaults() value. */
+    uint8_t tube_model;
+    float tube_od_mm;          /* outer diameter, mm (default 13) */
+    float tube_wall_mm;        /* wall thickness, mm (default 2) */
+    float tube_rho_kg_m3;      /* wall density (default 2800, mullite; dense alumina ~3700) */
+    float tube_eps;            /* outer surface emissivity seen by the chamber (default 0.7) */
+    float tube_h_conv_w_m2k;   /* natural convection on the outside (default 6) */
+    float tube_wire_d_mm;      /* TC wire / junction lump diameter, mm (default 3.26, 8 AWG) */
+    float tube_wire_eps;       /* wire emissivity (default 0.6, oxidised alloy) */
 } sim_plant_cfg_t;
+#define SIM_TUBE_NONE 0
+#define SIM_TUBE_TWO_STAGE 1
+#define SIM_PLANT_DIST_MAX 8
 
 typedef struct {
     float element_c;                 /* "true" temperature of the heated mass (node E) */
@@ -94,11 +132,15 @@ typedef struct {
      * after a run and refuse the cell rather than silently proceeding on a
      * shortened dead time -- do not weaken this to a log line. */
     bool  delay_truncated;
+    float dist_c[SIM_PLANT_DIST_MAX]; /* sensor_dist_stages: the lag chain's states */
+    float dist_src_prev;              /* the source the chain was fed on the previous step (first-order hold) */
+    float tube_wall_c;                /* SIM_TUBE_TWO_STAGE: tube wall node */
+    float tube_bead_c;                /* SIM_TUBE_TWO_STAGE: TC wire/junction node inside the tube (what the TC measures) */
 
     /* SIM_NODE_THREE only. Always initialized to ambient_c by
      * sim_plant_reset() regardless of node_model (harmless under
      * SIM_NODE_LEGACY, which never reads them). */
-    float load_c;          /* bulk load node L -- ground truth no real installation can see */
+    float load_c;          /* soak-mass node L (refractory + ware) -- ground truth no real installation can see */
     float sensor_node_c;   /* sensor tip node S, BEFORE the transport delay/lag pipeline below is applied */
 } sim_plant_state_t;
 
@@ -245,11 +287,65 @@ typedef enum {
     SIM_ZONE_FAULT_TC_FROZEN,     /* answers SPI, stopped converting -- guard 7 */
     SIM_ZONE_FAULT_TC_OPEN,       /* reads NaN, i.e. THERMO_FAULT_OPEN -- guard 6 */
 } sim_zone_fault_t;
+/* S1: a weak element is NOT a fault-slot value: sim_kiln_state_t::weak_fraction[]
+ * is independent of fault[], so it coexists with (and survives) any fault
+ * injection, e.g. a later TC fault. See sim_kiln_inject_element_weak(). */
+
+/* S1 (docs/AUTOTUNE_ALL_ZONES.md sec 7.1). SOURCE (0) is the default and
+ * the ORIGINAL model, bit-identical to before S1: coupling_w_per_c[i][j] is W
+ * into zone i per unit of zone j's duty. EXCHANGE reads exchange_w_per_c[i][j]
+ * as a conductance on (T_j - T_i): power into zone i's element is
+ * exchange_w_per_c[i][j] * (T_j - T_i) summed over j (conserves energy when the
+ * matrix is symmetric; coupling_w_per_c is ignored in this mode). */
+typedef enum {
+    SIM_COUPLING_SOURCE = 0,
+    SIM_COUPLING_EXCHANGE = 1,
+} sim_coupling_mode_t;
 
 typedef struct {
     sim_plant_cfg_t plant;             /* per-zone element mass/power/loss/sensor delay+lag */
     float radiative_coeff_w_per_k4;    /* extra loss = coeff * ((T+273.15)^4 - (Tamb+273.15)^4); 0 disables */
+    float extra_loss_w_per_c;          /* S1: additional linear lid/top loss on the element, W per C above ambient; 0 disables */
 } sim_kiln_zone_cfg_t;
+
+/* ownerkiln round 4 plant (docs/sim/OWNERKILN_MODEL.md, design: the Python model docs/sim/data/ownerkiln/fit/model.py). ok4.on == false (the default, every other plant) bypasses
+ * everything: sim_kiln_step / sim_kiln_reading_c / sim_kiln_set_uniform / sim_kiln_reset behave exactly as before. ok4.on: the three zones are ONE coupled implicit system of
+ * SIM_OK4_N nodes (per zone a hot-face node H that gets the heater power and drives the thermocouple, an internal-mass node M, an 8-node cylindrical side wall; a floor slab on
+ * the bottom zone and a lid slab on the top), advanced by one backward-Euler step per sim_kiln_step with conductances frozen at the start of the step (the same scheme as the Python
+ * replay). Node order: H0 H1 H2, M0 M1 M2, side wall z=0..2, floor, lid. The zone plant configs only carry the tube sensor, the heater power and the ambient. */
+#define SIM_OK4_NW 8
+#define SIM_OK4_SLOW (6 + 5 * SIM_OK4_NW) /* first of the three optional slow-store nodes (ownerkiln3): isolated and inert while slow_j_per_k is 0, so every older plant is unchanged */
+#define SIM_OK4_N (SIM_OK4_SLOW + 3)
+typedef struct {
+    bool on;
+    double mass_j_per_k;       /* internal mass M at 600 C (shelves, posts, ware) */
+    double mass_share[3];      /* bottom / mid / top share of M */
+    double hx_w_m2k;           /* convective exchange between neighbouring hot faces, W/m2K on the 0.268 m2 cross section */
+    double fx;                 /* radiative exchange factor (x 4 sigma Tm^3) */
+    double beta0;              /* upward plume share of the heater power at the 8 / (8 + 4 eps sigma T^3) reference */
+    double g_inf_w_per_k;      /* bottom infiltration (air in at the bottom, out at the top) */
+    double a_rad_m2;           /* top radiating opening */
+    double xgrow;              /* growth of both extra losses above 600 C relative to their law (1 = as run) */
+    double wall_rho_mult;      /* ownerkiln2 only: multiplier on the brick density of the wall slabs (0 or 1 = none, the plant of every other generation) */
+    double xg950;              /* ownerkiln2 only: a further factor on that growth above 950 C (0 or 1 = none, the plant of every other generation) */
+    double slow_j_per_k;       /* ownerkiln3 only: a slow heat store per zone (this capacity x the zone's mass share) linked to the internal mass node with the time constant slow_tau_s; 0 = none (every older plant) */
+    double slow_tau_s;
+    double hiloss;             /* brick conductivity growth above 600 C scaled by this */
+    double wall_m;             /* brick thickness (side, floor, lid) */
+    double floor_k_mult, lid_k_mult;
+    double c_face_j_per_k;     /* hot face node capacity (elements + air) */
+    double am_m2_per_kjk;      /* radiating area of the internal mass per kJ/K */
+    double eps_skin;           /* jacket emissivity */
+    double power_slope_per_c[3]; /* heater power falls linearly with the hot face temperature (I(T)/I0), per C, hot face capped at 1400 C */
+    double offset_c[3];        /* reading offset: reading = bead - offset */
+    /* ONEZ-PLANT: the TRUE one-zone variant (sim_kiln_ownerkiln_make_one_zone). one_zone: the cfg has zone_count 1; its duty[0] drives ALL THREE element groups (group z gets
+     * duty[0] x zone[0].heater_power_w x one_zone_share[z] x the same temperature factor as before), the ONE thermocouple is the section tc_node (0 bottom, 1 mid, 2 top) and is
+     * zone 0 of the state (state->zone[0] = that section's face / mass / sensor node), the other two sections fill state->zone[1..2] in section order. The coupled system keeps
+     * all three sections: state->ok4_t[0..2] (face) and [3..5] (mass) stay the TRUE temperature of every section. Faults and weak factors of zone 0 apply to the one relay (all groups). */
+    bool one_zone;
+    int tc_node;
+    double one_zone_share[3];  /* element group z power as a multiple of zone[0].plant.heater_power_w (share[0] = 1) */
+} sim_ok4_cfg_t;
 
 typedef struct {
     int   zone_count;
@@ -271,6 +367,25 @@ typedef struct {
      * map is all zeroes. */
     int   sensor_map[SIM_KILN_MAX_ZONES];
     float sensor_noise_c;              /* peak-to-peak deterministic noise added at read time; 0 disables */
+    /* ---- S1 additions; all-zero == pre-S1 behaviour ---- */
+    sim_coupling_mode_t coupling_mode; /* SIM_COUPLING_SOURCE (default) or SIM_COUPLING_EXCHANGE */
+    float exchange_w_per_c[SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES]; /* EXCHANGE only; [i][i] ignored */
+    /* Supply-power random walk: a common multiplier m on every element's
+     * delivered power, starting at 1, stepping by a seeded deterministic
+     * Gaussian-ish increment with std amp*sqrt(dt/3600) (so std = amp after
+     * 1 h), clamped to [1-2*amp, 1+2*amp]. amp = 0 disables (default);
+     * 0.02 is the plan's +-2% at 1 h scale. Uses its own RNG, never the
+     * sensor-noise one. */
+    float supply_walk_amp;
+    uint32_t supply_walk_seed;         /* 0 selects a fixed default seed */
+    /* Opt-in Kahan-compensated accumulation of the E/L/S node states in
+     * sim_kiln_step(). float32 Euler sticks short of steady state at kiln
+     * temperatures (the per-step change falls below half an ulp near 1100 C:
+     * ~0.1-0.6 C error, ~1 C per unit duty in finite-difference gains), which
+     * is a plant artefact, not physics. Default false keeps the pre-S1 path
+     * bit-identical; every big-kiln preset sets it. */
+    bool compensated_accumulation;
+    sim_ok4_cfg_t ok4;                 /* ownerkiln round 4 plant; ok4.on == false (zero) = every other plant */
 } sim_kiln_cfg_t;
 
 typedef struct {
@@ -283,13 +398,38 @@ typedef struct {
      * channel twice and got two different numbers would be modeling a bug
      * this sim does not have). */
     uint32_t          rng;
+    bool              substep_capped;   /* sim_kiln_step needed more than 64 sub-steps (stiffness estimate): the result is not trustworthy */
+    /* S1 */
+    float             weak_fraction[SIM_KILN_MAX_ZONES]; /* delivered power fraction, 1.0 = healthy; independent of fault[] */
+    float             tc_coupling[SIM_KILN_MAX_ZONES]; /* E3r: fraction of the element's rise a displaced (TC_DETACHED) thermocouple still follows; 0 = the stock DETACHED_TC_COUPLING */
+    float             supply_mult;     /* current supply-walk multiplier (1.0 when disabled) */
+    uint32_t          supply_rng;
+    float             comp[SIM_KILN_MAX_ZONES][3]; /* Kahan carries for E, L, S (compensated_accumulation) */
+    double            ok4_t[SIM_OK4_N]; /* ok4 plant node temperatures (cfg->ok4.on only) */
+    /* TCNOISE study (host only, default off, env KILN_TCNOISE): additive reading disturbance that follows the zone's own relay; see sim_plant.c tcn_step */
+    float             tcn_x[SIM_KILN_MAX_ZONES]; bool tcn_prev_on[SIM_KILN_MAX_ZONES]; bool tcn_have_prev[SIM_KILN_MAX_ZONES]; uint32_t tcn_rng; uint32_t tcn_edges; bool tcn_edge_now;
+    bool              ok4_one_zone;    /* copy of cfg->ok4.one_zone set by sim_kiln_reset: the zone[] views are then [thermocouple section, other, other], the true sections are ok4_t[0..2] bottom / mid / top */
 } sim_kiln_state_t;
 
+/* The TRUE face (sensor node) temperature of section q (0 bottom, 1 mid, 2 top) for trip records and peak tracking: state->zone[q].sensor_node_c for every plant but the one-zone ownerkiln. */
+static inline float sim_kiln_true_section_c(const sim_kiln_state_t *s, int q) { return s->ok4_one_zone ? (float)s->ok4_t[q] : s->zone[q].sensor_node_c; }
+
+/* ok4 only: the jacket (skin) temperature of each of the five slabs (side bottom / mid / top, floor, lid), C. */
+void sim_ok4_skin_c(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, double out[5]);
+
 void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg);
+
+/* Study knob, default off (1, 1): total loss x (1 -> loss_hi from 900 to 1300 C), element power x (1 -> power_hi from 20 to 1300 C). Three-node zones only. */
+void sim_kiln_set_mismatch(float loss_hi, float power_hi);
 
 /* Injects (or with SIM_ZONE_FAULT_NONE, clears) a fault on one physical
  * zone, latching the current reading for TC_FROZEN. */
 void sim_kiln_inject_fault(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone, sim_zone_fault_t fault);
+
+/* S1: ELEMENT_WEAK -- the element delivers only `fraction` (clamped to [0,1],
+ * 1 = healthy) of its power, both into its own zone and into neighbours via
+ * source-gain coupling. Independent of the fault slot. */
+void sim_kiln_inject_element_weak(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone, float fraction);
 
 /* Advances every zone one step. duty[] is one commanded duty per zone, in
  * [0,1] -- what the controller *commanded*, before fault injection rewrites
@@ -307,6 +447,143 @@ float sim_kiln_reading_c(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cf
 /* True element temperature of a physical zone -- the ground truth a real
  * controller never gets to see. For assertions only. */
 float sim_kiln_element_c(const sim_kiln_state_t *state, int zone);
+
+/* ------------------------------------------------------------------------
+ * S1 ground truth. These read the plant's own equations (not a fit), so a
+ * tuner's identification can be scored against them. Zones may be legacy
+ * one-node or SIM_NODE_THREE (E,L eliminated analytically at steady state);
+ * radiative loss, extra lid loss, both coupling modes, faults and the
+ * current supply multiplier (state may be NULL: no faults, multiplier 1) are
+ * honoured (TC_DETACHED reads ambient + 5% of the element rise, as the plant
+ * does; a three-node zone with sensor_tau_s == 0 has a frozen tip node in the
+ * plant, which ground truth does NOT model: use sensor_tau_s > 0).
+ * "Reading" = what the zone's thermocouple settles to (E for a legacy zone,
+ * S for a three-node zone), before sensor_map / noise.
+ * ------------------------------------------------------------------------ */
+
+/* Steady-state element and reading temperatures for constant duty[] (Newton
+ * with a finite-difference Jacobian and backtracking). Returns false if it
+ * does not converge (e.g. an unreachable runaway) -- outputs are then
+ * unspecified. Either output pointer may be NULL. */
+bool sim_kiln_steady_state(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                           float *element_c_out, float *reading_c_out);
+
+typedef struct {
+    int   n;
+    float t_reading_c[SIM_KILN_MAX_ZONES];                          /* steady reading at the hold */
+    /* G_inc[i][j] = d reading_i / d duty_j at the hold (central difference
+     * of the steady state, step 0.01 clamped into [0,1]). */
+    float g_inc[SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES];
+    /* G_sec[i][j] = (reading_i(hold) - reading_i(hold with duty_j = 0)) / hold_j: the
+     * secant gain from zero drive in column j up to the hold. Falls back to
+     * g_inc when hold_j == 0. */
+    float g_sec[SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES];
+    /* Apparent FOPDT of the zone's own reading for a small step in its own
+     * duty with every neighbour's DUTY held (neighbour temperatures respond
+     * through the coupling, as they would in a one-zone-at-a-time step).
+     * Obtained by simulating that step (dt 5 s, compensated accumulation,
+     * supply walk off) from the exact steady state at the hold and applying
+     * the same 28.3% / 63.2% two-point fit the removed pid_autotune.c uses:
+     * tau = 1.5*(t63-t28), L = t63 - tau. This is what a step/relay
+     * identification actually sees, INCLUDING the element-load fast pole,
+     * which is NOT a clean FOPDT on a three-node kiln: the fast element-load pole
+     * (~24% of the step) makes t28 early, so the two-point L can clamp to 0 while
+     * tau_iso_s sits below tau_dom_s. tau_iso_s is that apparent tau.
+     * transport_s = sensor_delay + sensor_lag (+ three-node tip tau): the
+     * pure dead-time part only, reported separately.
+     * tau_dom_s = slowest pole of the whole coupled thermal system
+     * (eigen-analysis of the linearised states). */
+    float tau_iso_s[SIM_KILN_MAX_ZONES];
+    float l_apparent_s[SIM_KILN_MAX_ZONES];   /* clamped at 0 exactly as the removed pid_autotune.c does */
+    float l_raw_s[SIM_KILN_MAX_ZONES];        /* t63 - tau before the clamp; negative when the fast element-load pole
+                                               * makes the early rise look like gain rather than delay */
+    float transport_s[SIM_KILN_MAX_ZONES];
+    float tau_dom_s;
+
+    /* ---- Exact, method-independent truth (frequency response) ----
+     * The two-point fields above (tau_iso_s, l_apparent_s, l_raw_s) are a
+     * DIAGNOSTIC of what a 28.3/63.2% step fit sees on this non-FOPDT plant
+     * (l_raw is large and negative); do not gate an identification on them.
+     * The fields below come from the linearised thermal model at the hold:
+     * G_ij(s) = C (sI - A)^-1 B_j * tip filter * e^(-s*delay) (reading i from
+     * duty j), no simulation. "Own loop" = G_ii; "common mode" = the mean
+     * over zones of the reading response to ALL duties moved together.
+     *   k_*          steady gain (own: G_ii(0); common: mean_i sum_j G_ij(0))
+     *   ku_k_*       Ku*K, K times the ultimate gain (phase -180 deg point)
+     *   tu_*_s       ultimate period 2*pi/wu
+     *   tau_u_*, l_u_*  FOPDT matched at wu: tau = sqrt((K*Ku)^2-1)/wu,
+     *                L = (pi - atan(wu*tau))/wu  (NaN if K*Ku < 1)
+     *   phase_wc_rad[i]  unwrapped phase of zone i's response to the common
+     *                input at the common-mode ultimate frequency wc
+     *   k_climb[i]   initial no-loss climb rate of the READING per unit own duty,
+     *                P_i/(C_e + C_load total) in C/s (x0.05 for a detached TC);
+     *                tau_climb_own = K_own/k'; tau_climb_common = K_common/mean_i k'_common,i
+     *                where k'_common,i adds the additive neighbour power. NOTE the additive
+     *                coupling b[i][j] is taken as zero when zone j's duty has no effect
+     *                (dead, welded, weak 0), which is exactly what the plant does there. */
+    float k_own[SIM_KILN_MAX_ZONES];
+    float ku_k_own[SIM_KILN_MAX_ZONES];
+    float tu_own_s[SIM_KILN_MAX_ZONES];
+    float tau_u_own_s[SIM_KILN_MAX_ZONES];
+    float l_u_own_s[SIM_KILN_MAX_ZONES];
+    float k_common;
+    float ku_k_common;
+    float tu_common_s;
+    float tau_u_common_s;
+    float l_u_common_s;
+    float wc_common_rad_s;
+    float phase_wc_rad[SIM_KILN_MAX_ZONES];
+    float k_climb_c_per_s[SIM_KILN_MAX_ZONES];
+    float tau_climb_own_s[SIM_KILN_MAX_ZONES];
+    float tau_climb_common_s;
+    /* pi + the deepest local minimum of the unwrapped common-mode phase BEFORE the -180 deg crossing
+     * (a "fold": phase dips close to -pi, recovers, and crosses later, so a few % of delay change
+     * moves Tu by tens of %). pi when the phase falls monotonically to -pi. An ill-conditioned
+     * truth has margin < 0.2 rad. */
+    float phase_margin_common_rad;
+    float phase_margin_own_rad[SIM_KILN_MAX_ZONES]; /* same for each zone's own loop */
+} sim_kiln_linearisation_t;
+
+/* Slowest pole time constant of the whole coupled thermal system at the hold
+ * (cheap: no step simulation). */
+bool sim_kiln_slowest_tau(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty, float *tau_out);
+
+/* ---- Protection tube (docs/sim/TUBE_LAG_STUDY.md) ----
+ * sim_tube_defaults: tube_model = SIM_TUBE_TWO_STAGE and the default geometry (13 mm OD, 2 mm wall mullite, 8 AWG wires).
+ * sim_tube_tau_wall_s / sim_tube_tau_wire_s: the small-signal time constant of each stage at a uniform temperature
+ * t_c (capacity / total linearised conductance). tau_eff = wall + wire is the ramp lag per unit rate (the cascade's
+ * mean delay); the 63 % step time is about tau_eff for well-separated stages. NaN when the tube is off. */
+void sim_tube_defaults(sim_plant_cfg_t *p);
+float sim_tube_tau_wall_s(const sim_plant_cfg_t *p, float t_c);
+float sim_tube_tau_wire_s(const sim_plant_cfg_t *p, float t_c);
+
+/* Puts the plant exactly on its steady state for constant duty[] (element,
+ * load, tip, sensor and delay ring), clearing Kahan carries. False if the
+ * steady state does not converge. For starting approach/step tests at a hold
+ * without simulating a multi-tau warm-up. */
+void sim_kiln_set_uniform(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, float temp_c); /* tube study: every node of every zone at temp_c */
+bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty);
+
+/* Fills *out at the hold duty[] (cfg->zone_count zones). False if the steady
+ * state does not converge. */
+bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                        sim_kiln_linearisation_t *out);
+
+/* Frequency-response truth only (tau_dom, t_reading, the exact Ku/Tu/L/climb fields): skips the
+ * G_inc/G_sec finite differences, the simulated step fits and phase_wc_rad, so it is much cheaper.
+ * The skipped fields g_inc, g_sec, transport_s, l_apparent_s, l_raw_s, tau_iso_s and phase_wc_rad
+ * are NaN. Same weights as
+ * sim_kiln_linearise_weighted (NULL = all 1). */
+bool sim_kiln_linearise_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                              const float *weights, sim_kiln_linearisation_t *out);
+
+/* As sim_kiln_linearise, but the common mode drives zone j with weights[j] * u_c (the M1
+ * relay's u_i = w_i u_c, balance weights from the hold duties) instead of all zones equally.
+ * Affects k_common, ku_k_common, tu_common_s, tau_u/l_u_common, phase_wc_rad, phase_margin_common_rad
+ * and tau_climb_common_s (k'_i = sum_j w_j b_ij cap_e/cap, additive neighbour power included).
+ * weights NULL = all 1. Own-loop fields are unaffected. */
+bool sim_kiln_linearise_weighted(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                                 const float *weights, sim_kiln_linearisation_t *out);
 
 /* ------------------------------------------------------------------------
  * G1 (ITER_TUNE_REDESIGN.md sec 6.1/6.2) -- build a sim_plant_cfg_t from

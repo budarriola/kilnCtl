@@ -15,7 +15,7 @@
 #define CONFIG_KILNCTL_WIFI_AP_SSID "kilnctl-test"
 #define CONFIG_KILNCTL_WIFI_AP_DEFAULT_PASSWORD "test1234"
 #define CONFIG_KILNCTL_WIFI_AP_CHANNEL 6
-#define CONFIG_KILNCTL_WIFI_STA_CONNECT_TIMEOUT_MS 15000
+#define CONFIG_KILNCTL_WIFI_STA_CONNECT_TIMEOUT_MS 60000
 
 /* Actually expanded by watchdog_cfg.c's build_twdt_config() -- values match
  * sdkconfig's real CONFIG_ESP_TASK_WDT_TIMEOUT_S=5 /

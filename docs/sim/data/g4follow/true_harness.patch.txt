@@ -1,0 +1,146 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -1633,7 +1633,7 @@
+ bool g4follow_try(uint8_t zi, thermal_guard_state_t *gs);
+ #ifndef ESP_PLATFORM
+ extern int g4follow_hits, g4follow_zone, g4follow_calls; /* host harness only: count of hand-offs, the last zone, and of calls to g4follow_try (pins the call site in the guard-trip branch) */
+-extern bool g4opt_zoneoff[8]; extern void (*g4opt_rt_hook)(int enter); /* g4opt study, host only: option B per-zone latch; hook that swaps in the ride-through model table */
++extern bool g4opt_zoneoff[8]; extern void (*g4opt_rt_hook)(int enter); extern bool (*g4true_elig_hook)(uint8_t zi); extern float g4true_ratio_cap; extern int g4true_max_hits; /* g4true study, host only: eligibility hook, cap of the follow ratio, hand-off count cap */ /* g4opt study, host only: option B per-zone latch; hook that swaps in the ride-through model table */
+ extern int g4follow_off; /* host harness only (RX_G4FOLLOW_OFF): 1 disables the hand-off so dev-equivalent rows can be produced */
+ #endif
+ void guard9_assert_stale_tick_fault(void);
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c b/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
+@@ -228,6 +228,9 @@
+             z->rt_ratio_nb = (int8_t)nb;
+         }
+         float d = 0.0f;
++#ifndef ESP_PLATFORM
++        if (nb >= 0 && !z->rt_no_model && z->rt_g4 && z->rt_ratio > g4true_ratio_cap) d = ridethru_duty(s_exec.zones[nb].duty, g4true_ratio_cap); else /* g4true study: ratio cap of a g4 hand-off */
++#endif
+         if (nb >= 0 && !z->rt_no_model) d = ridethru_duty(s_exec.zones[nb].duty, z->rt_ratio);
+         if (changed) rt_log_follow(zi, nb, nb < 0 || z->rt_no_model);
+         z->rt_follow = (int8_t)nb;
+@@ -569,6 +572,10 @@
+ #ifndef ESP_PLATFORM
+     if (g4follow_off != 2)
+ #endif
++#ifndef ESP_PLATFORM
++    if (g4true_max_hits >= 0 && g4follow_hits >= g4true_max_hits) return false; /* g4true study: hand-off count cap */
++    if (g4true_elig_hook && !g4true_elig_hook(zi)) return false; /* g4true study: eligibility rule under test */
++#endif
+     if (!g4follow_can_follow(zi)) return false; /* no stored model for the zone or its peer: ride-through would give it no heat, so the fault stays */
+     zone_runtime_t *z = &s_exec.zones[zi];
+     z->rt_g4 = true; /* before the entry, so it logs no thermocouple line */
+@@ -591,5 +598,6 @@
+ #ifndef ESP_PLATFORM
+ int g4follow_off = 0, g4follow_hits = 0, g4follow_zone = -1, g4follow_calls = 0;
+ bool g4opt_zoneoff[8];
++bool (*g4true_elig_hook)(uint8_t zi); float g4true_ratio_cap = 1e9f; int g4true_max_hits = -1;
+ void (*g4opt_rt_hook)(int enter);
+ #endif
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -399,6 +399,61 @@
+ }
+ static double s_flt_dur_s = 1.0e12; /* RX_FAULT_DUR=<s>: length of an RX_FAULT=open dropout (default permanent) */
+ 
++
++/* g4true study (host only, default off): per-second history of every zone (reading, true sensor node, executor duty, CT amps) and the eligibility hook of g4follow_try. RX_ELIG=<mask> chooses the
++ * conditions that must ALL hold for a hand-off (bit 128 current at most p8 of the peers, bit 1 tracked-peers, 2 no falling reading, 4 not dead flat, 8 no step, 16 current floor / peer ratio, 64 reading not below the peers' band);
++ * RX_ELP=<p0,p1,...> the constants (defaults g4t_p below); RX_RATIOCAP=<x> caps the follow ratio; RX_MAXHITS=<n> caps hand-offs. Every call writes one G4TRUE_DIAG line (the evidence at the trip). */
++#define GH_N 131072
++static float gh_m[3][GH_N], gh_s[3][GH_N], gh_d[3][GH_N], gh_c[3][GH_N];
++static long gh_t = 0, g4t_ent_t = -1; static int g4t_ent_z = 0;
++static int g4t_mask = 0;
++static double g4t_p[16] = {30.0, 25.0, 10.0, -0.1, 10.0, 1.5, 20.0, 1.5, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0};
++static float gh_slope(int z, int minutes)
++{
++    const long n = (long)minutes * 60; if (n < 10 || gh_t < n) return NAN;
++    double sx = 0, sy = 0, sxx = 0, sxy = 0;
++    for (long i = 0; i < n; i++) { const double x = (double)i / 60.0, y = (double)gh_m[z][(gh_t - n + 1 + i) % GH_N]; sx += x; sy += y; sxx += x * x; sxy += x * y; }
++    return (float)((n * sxy - sx * sy) / (n * sxx - sx * sx));
++}
++static float gh_peer_mean(int zi, long tt, int use_true)
++{
++    double a = 0; int n = 0;
++    for (int j = 0; j < 3; j++) { if (j == zi || !s_exec.zones[j].active || s_exec.zones[j].faulted || s_exec.zones[j].rt_active) continue; a += use_true ? gh_s[j][((tt % GH_N) + GH_N) % GH_N] : gh_m[j][((tt % GH_N) + GH_N) % GH_N]; n++; }
++    return n ? (float)(a / n) : NAN;
++}
++static bool g4true_elig(uint8_t zi)
++{
++    const int z = zi;
++    float dm[5]; const long lags[5] = {0, 600, 1800, 3600, 7200};
++    for (int k = 0; k < 5; k++) dm[k] = (gh_t - lags[k] >= 0) ? gh_m[z][(gh_t - lags[k]) % GH_N] - gh_peer_mean(z, gh_t - lags[k], 0) : NAN;
++    const float sl10 = gh_slope(z, 10), sl30 = gh_slope(z, 30);
++    double mx = -1e9, mn = 1e9, sd = 0, mean = 0; const int W = (int)(g4t_p[4] * 60.0);
++    for (int i = 0; i < W && i <= gh_t; i++) { const double v = gh_m[z][(gh_t - i) % GH_N]; if (v > mx) mx = v; if (v < mn) mn = v; mean += v; }
++    mean /= W; for (int i = 0; i < W && i <= gh_t; i++) { const double v = gh_m[z][(gh_t - i) % GH_N] - mean; sd += v * v; } sd = sqrt(sd / W);
++    double maxstep = 0; for (long i = 0; i < 3600 && i + 60 <= gh_t; i++) { const double dd = fabs((double)gh_m[z][(gh_t - i) % GH_N] - (double)gh_m[z][(gh_t - i - 60) % GH_N]); if (dd > maxstep) maxstep = dd; }
++    double ctz = 0, ctp = 0, ctoff = 0, dz10 = 0, dz60 = 0, dp10 = 0, dp60 = 0; int nz_on = 0, np_on = 0, npeers = 0;
++    for (int i = 0; i < 120; i++) { const float c = gh_c[z][(gh_t - i) % GH_N]; if (c > 0.5f) { ctz += c; nz_on++; } }
++    for (int i = 0; i < 300; i++) { const float c = gh_c[z][(gh_t - i) % GH_N]; if (gh_d[z][(gh_t - i) % GH_N] < 0.05f && c > ctoff) ctoff = c; }
++    for (int i = 0; i < 600; i++) dz10 += gh_d[z][(gh_t - i) % GH_N];
++    for (int i = 0; i < 3600 && i <= gh_t; i++) dz60 += gh_d[z][(gh_t - i) % GH_N];
++    for (int j = 0; j < 3; j++) { if (j == z || !s_exec.zones[j].active || s_exec.zones[j].faulted || s_exec.zones[j].rt_active) continue; npeers++;
++        for (int i = 0; i < 120; i++) { const float c = gh_c[j][(gh_t - i) % GH_N]; if (c > 0.5f) { ctp += c; np_on++; } }
++        for (int i = 0; i < 600; i++) dp10 += gh_d[j][(gh_t - i) % GH_N];
++        for (int i = 0; i < 3600 && i <= gh_t; i++) dp60 += gh_d[j][(gh_t - i) % GH_N]; }
++    ctz = nz_on ? ctz / nz_on : 0.0; ctp = np_on ? ctp / np_on : 0.0; dz10 /= 600.0; dz60 /= (gh_t < 3600 ? gh_t + 1 : 3600); if (npeers) { dp10 /= 600.0 * npeers; dp60 /= (gh_t < 3600 ? gh_t + 1 : 3600) * npeers; }
++    const float pm = gh_peer_mean(z, gh_t, 0), pmS = gh_peer_mean(z, gh_t, 1);
++    bool ok = true;
++    if ((g4t_mask & 1) && !(isfinite(dm[2]) && fabsf(dm[2]) <= (float)g4t_p[1] && isfinite(dm[1]) && fabsf(dm[1]) <= (float)g4t_p[1] + 20.0f)) ok = false; /* tracked the peers 30 and 10 min before the trip, within band p1 */
++    if ((g4t_mask & 2) && !(isfinite(sl10) && sl10 >= (float)g4t_p[3])) ok = false; /* no falling reading */
++    if ((g4t_mask & 4) && !((mx - mn) >= g4t_p[5])) ok = false; /* the reading is not dead flat over p4 minutes (range at least p5 C) */
++    if ((g4t_mask & 8) && !(maxstep <= g4t_p[6])) ok = false; /* no 60 s step above p6 C in the last hour */
++    if ((g4t_mask & 16) && !(ctz >= g4t_p[7] && (g4t_p[8] <= 0.0 || ctz >= g4t_p[8] * ctp))) ok = false; /* absolute current floor p7; p8 = fraction of the live peers' current (0 off) */
++    if ((g4t_mask & 128) && !(ctz >= g4t_p[7] && ctp >= g4t_p[7] && ctz <= g4t_p[8] * ctp)) ok = false; /* weak-element evidence: the zone's own on-current is present (floor p7) and at most p8 of the live peers' mean on-current (their own at least p7) */
++    if ((g4t_mask & 64) && !(isfinite(pm) && (double)s_exec.zones[z].actual_c >= (double)pm - g4t_p[9])) ok = false; /* reading not more than p9 C below the peers' mean */
++    printf("G4TRUE_DIAG t %ld z %d read %.1f trueS %.1f peerRead %.1f peerS %.1f target %.1f dNow %.1f m10 %.1f m30 %.1f m60 %.1f m120 %.1f slope10 %.3f slope30 %.3f sd %.3f range %.2f maxstep60 %.1f ctOn %.1f ctPeerOn %.1f ctOffMax %.1f dutyZ10 %.2f dutyZ60 %.2f dutyP10 %.2f dutyP60 %.2f elig %d\n", gh_t, z, (double)gh_m[z][gh_t % GH_N], (double)gh_s[z][gh_t % GH_N], (double)pm, (double)pmS, (double)s_exec.target_c, (double)dm[0], (double)dm[1], (double)dm[2], (double)dm[3], (double)dm[4], (double)sl10, (double)sl30, sd, mx - mn, maxstep, ctz, ctp, ctoff, dz10, dz60, dp10, dp60, (int)ok);
++    return ok;
++}
++
+ static double rx_off(const rx_row_t *row, const heatwork_state_t *h, int z)
+ {
+     if (row->planf > 0.0 && row->lpc > 0.0 && row->xc >= 0) return log(h[z].f[row->xc] / row->planf) / row->lpc;
+@@ -675,6 +730,7 @@
+             }
+         }
+         for (int z = 0; z < nz; z++) meas_pico[z] = meas[z];
++        gh_t = (long)(t + 0.5); for (int z = 0; z < nz; z++) { gh_m[z][gh_t % GH_N] = meas[z]; gh_s[z][gh_t % GH_N] = s_ps.zone[z].sensor_node_c; gh_d[z][gh_t % GH_N] = s_exec.zones[z].duty; gh_c[z][gh_t % GH_N] = rx_use_ct() ? g_stub_ct_a[z] : 0.0f; }
+         /* RX_EST (rtclosed study, sim only, no production code): the dead zone's reading the EXECUTOR sees is an estimate (live neighbour + learned offset),
+          * so its real PID, guards and end rule run closed loop on it; the Pico keeps the real (open) reading. 1 = additive offset, 2 = ratio of the rise above ambient. */
+         if ((est_mode == 1 || est_mode == 2) && fault == RXF_TC_OPEN) {
+@@ -719,7 +775,7 @@
+                 tr_on[0] = tr_on[1] = tr_on[2] = tr_ct[0] = tr_ct[1] = tr_ct[2] = 0.0, tr_n = 0.0;
+             }
+         }
+-        { static int hits_seen = 0; if (g4follow_hits != hits_seen) { hits_seen = g4follow_hits; printf("G4FOLLOW_ENTER at %.0f s zone %d (true S bot/mid/top %.0f %.0f %.0f C, reading z %.0f C)\n", t, g4follow_zone, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, (double)s_exec.zones[g4follow_zone].actual_c); } }
++        { static int hits_seen = 0; if (g4follow_hits != hits_seen) { hits_seen = g4follow_hits; printf("G4FOLLOW_ENTER at %.0f s zone %d (true S bot/mid/top %.0f %.0f %.0f C, reading z %.0f C)\n", t, g4follow_zone, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c, (double)s_exec.zones[g4follow_zone].actual_c); g4t_ent_t = (long)t + 10; g4t_ent_z = g4follow_zone; } if (g4t_ent_t >= 0 && (long)t == g4t_ent_t) { const zone_runtime_t *ez = &s_exec.zones[g4t_ent_z]; printf("G4TRUE_ENTER_MODEL ratio %.3f follow %d no_model %d duty_z %.2f duty_peer %.2f\n", (double)ez->rt_ratio, (int)ez->rt_follow, (int)ez->rt_no_model, (double)ez->duty, ez->rt_follow >= 0 ? (double)s_exec.zones[ez->rt_follow].duty : -1.0); g4t_ent_t = -1; } }
+         if (rt_at_s >= 0.0 && !rt_forced && t >= rt_at_s && rt_zone >= 0 && rt_zone < nz) {
+             rt_forced = true;
+             const bool ok = ridethru_try_enter((uint8_t)rt_zone);
+@@ -983,7 +1039,7 @@
+ typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
+ static int rx_selfcheck(void)
+ {
+-    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
++    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_ELIG") || getenv("RX_ELDIAG") || getenv("RX_ELP") || getenv("RX_RATIOCAP") || getenv("RX_MAXHITS") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+     _putenv("RX_QUIET=1");
+     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
+     static const rx_sc_row_t rows[] = {
+@@ -1116,6 +1172,11 @@
+         for (int mz = 0; mz < NZ; mz++) g_stub_model_k_dc[mz] = (float)atof(getenv("RX_STUBMODEL")), g_stub_model_tau_s[mz] = 600.0f, g_stub_model_dead_s[mz] = 30.0f;
+         printf("RX_STUBMODEL: k_dc %.0f on all zones\n", atof(getenv("RX_STUBMODEL")));
+     }
++    if (getenv("RX_ELIG")) { g4t_mask = atoi(getenv("RX_ELIG")); g4true_elig_hook = g4true_elig; }
++    else if (getenv("RX_ELDIAG")) g4true_elig_hook = g4true_elig; /* diagnostics only: mask 0 */
++    if (getenv("RX_ELP")) { const char *q = getenv("RX_ELP"); for (int i = 0; i < 11 && *q; i++) { g4t_p[i] = atof(q); while (*q && *q != ',') q++; if (*q == ',') q++; } }
++    if (getenv("RX_RATIOCAP")) g4true_ratio_cap = (float)atof(getenv("RX_RATIOCAP"));
++    if (getenv("RX_MAXHITS")) g4true_max_hits = atoi(getenv("RX_MAXHITS"));
+     if (getenv("RX_RTMODEL") && !rx_rt_load(getenv("RX_RTMODEL"))) return 2; /* g4opt study switch, default off (see rx_rt_hook) */
+     if (getenv("CAPG4_MODE")) { /* capg4 prototypes (default off; need CAPG4_PROTO, the scratch-build patch docs/sim/data/capg4_proto.patch.txt applied on top of c10weak_proto.patch.txt) */
+ #ifndef CAPG4_PROTO

@@ -17,6 +17,7 @@
 #include "esp_log.h"
 
 #include "autotune_engine.h"
+#include "cone_table.h"
 #include "boot_guard.h"
 #include "danger_mode.h"
 #include "dashboard_json.h"
@@ -25,15 +26,19 @@
 #include "ota_http.h"
 #include "profile_executor.h"
 #include "profile_feasibility.h"
+#include "profile_plan_remaining.h"
 #include "profiles_http.h"
 #include "readiness_gate.h"
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "relay_authority.h"
 #include "run_state.h"
+#include "run_kinds.h" /* RUNK_JSON_MAX: COOLING M1 */
 #include "safety_trip_words.h"
 #include "sim_backend.h"
 #include "system_mode_gate.h"
 #include "unit_pref.h"
 #include "watchdog_cfg.h"
+#include "witness_run_store.h" /* WP10: tc_runs in the firing history */
 
 /* ---- Profile executor (TODO.md section 6) --------------------------------- */
 
@@ -47,43 +52,6 @@ static const char *exec_state_name(profile_exec_state_t s)
     case PROFILE_EXEC_FAULTED: return "faulted";
     default: return "unknown";
     }
-}
-
-/* TODO.md 6A.3's "no auto-resume" breadcrumb, appended to /api/profile_exec
- * under its own "last_run" key -- deliberately NOT merged into the live
- * status fields above it. A client that confused the two would show a firing
- * from before the reboot as if it were happening now, which is the one
- * misreading this record must never invite. "present" is false whenever
- * there is nothing to report (first boot, or the operator has acknowledged
- * it), so the banner logic on the page is a single check.
- *
- * uptime_at_write_s, not a timestamp: this board has no RTC and no
- * guaranteed SNTP, so there is no honest absolute time to send. See
- * run_state.h. */
-static size_t append_last_run_json(char *json, size_t cap, size_t o)
-{
-    run_state_record_t rec;
-    int n;
-    if (!run_state_get_boot_record(&rec)) {
-        n = snprintf(json + o, cap - o, "\"last_run\":{\"present\":false},");
-        return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
-    }
-
-    char name_escaped[sizeof(rec.profile_name) * 2 + 1];
-    json_escape(rec.profile_name, name_escaped, sizeof(name_escaped));
-    char reason_escaped[sizeof(rec.fault_reason) * 2 + 1];
-    json_escape(rec.fault_reason, reason_escaped, sizeof(reason_escaped));
-
-    n = snprintf(json + o, cap - o,
-        "\"last_run\":{\"present\":true,\"interrupted\":%s,\"phase\":\"%s\",\"profile_id\":%u,"
-        "\"profile_name\":\"%s\",\"zone_mask\":%u,\"segment_index\":%u,\"segment_count\":%u,"
-        "\"dwelling\":%s,\"target_c\":%.2f,\"segment_elapsed_s\":%lu,\"uptime_at_write_s\":%lu,"
-        "\"fault_guard\":%u,\"fault_reason\":\"%s\"},",
-        run_state_boot_record_interrupted() ? "true" : "false",
-        run_state_phase_name((run_state_phase_t)rec.phase), rec.profile_id, name_escaped, rec.zone_mask,
-        rec.segment_index, rec.segment_count, rec.dwelling ? "true" : "false", (double)rec.target_c,
-        (unsigned long)rec.segment_elapsed_s, (unsigned long)rec.uptime_s, rec.fault_guard, reason_escaped);
-    return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
 }
 
 /* ---- Planned-curve duration model -----------------------------------------
@@ -107,23 +75,23 @@ static size_t append_last_run_json(char *json, size_t cap, size_t o)
  * all of them, not a value one owns and the others borrow. */
 #define PROFILE_PLAN_PREVIEW_AMBIENT_C 20.0f
 
-/* Fills in the four exec-status timing fields from a status snapshot. IDLE
- * reports elapsed 0 and everything else unknown/absent -- there is no run to
- * time. DONE reports remaining 0 exactly (a real, not estimated, answer: the
- * run finished). FAULTED reports remaining unknown -- the run stopped short
- * of the plan with no path back to RUNNING except halt() then a fresh
- * run(), and "time left on a schedule nothing is following anymore" has no
- * honest number. RUNNING/PAUSED report remaining_is_estimate true
- * unconditionally whenever the total is known at all: ramp-lock can always
- * overrun the plan if a zone lags, and this module does not attempt to
- * correct for observed lag (see the report this task asked for) -- it is a
- * plan-only estimate, every time, not just when a lag is currently visible.
+/* Fills in the four exec-status timing fields from a status snapshot. IDLE reports elapsed 0 and everything else
+ * unknown/absent -- there is no run to time.
  *
- * Exported (2026-08-30, TODO.md 10.1a shared-backend rule) so ui_page_home.c's
- * LCD progress bar reads the exact same numbers /api/profile_exec's
- * total_planned_s/elapsed_s/remaining_s/remaining_is_estimate report on the
- * web dashboard, instead of a second copy of this switch drifting apart from
- * it. Declared in dashboard_http.h. */
+ * RUNNING/PAUSED (PLAN-LEFT, 2026-12-25): remaining is the plan still to come from the PRESENT commanded setpoint
+ * (profile_plan_remaining_ex, the same calculation the LCD graph and the web graph's plan_ahead use), never the full plan
+ * minus the elapsed time, which drifts after a ramp-lock wait, a pause, a power-loss resume, a finish-short or a changed
+ * segment. total_planned_s is elapsed + remaining, so bar, "left" text and finish time agree. A wait on a condition (ramp
+ * lock, zones not yet at temperature) is not predicted: the figure simply does not shrink while it waits. remaining is
+ * UNKNOWN (null) when a segment STILL AHEAD has no determinable time (zero ramp rate, open-ended dwell); one already
+ * finished does not matter. It is always flagged an estimate (ramp lock can overrun it).
+ * DONE: remaining 0 exactly, total = elapsed (the run is over; the bar must not fall back to a stale plan total).
+ * FAULTED: remaining unknown (nothing follows the schedule any more); total stays the full plan so the bar keeps the
+ * place where the run stopped.
+ * An all-zones autotune hands the executor open-ended dwells: the engine's own estimate is the only honest remaining time.
+ *
+ * Exported (2026-08-30, TODO.md 10.1a shared-backend rule) so ui_page_home.c's LCD progress bar reads the exact same numbers
+ * /api/profile_exec reports on the web dashboard. Declared in dashboard_http.h. */
 void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_total_planned_s,
                                 uint32_t *out_elapsed_s, int64_t *out_remaining_s, bool *out_remaining_is_estimate)
 {
@@ -137,29 +105,68 @@ void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_to
     }
 
     *out_elapsed_s = st->total_elapsed_s;
-    int64_t total = profile_feasibility_plan_curve(st->segments, st->segment_count, st->run_start_c,
-                                                   NULL, 0, NULL);
-    *out_total_planned_s = total;
+    const bool live = (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED);
+    float left_s = 0.0f;
+    bool known = false;
+    if (live && st->segment_count > 0 && isfinite(st->target_c)) {
+        float sr = 0.0f, sp = NAN, sd = NAN; /* G4SAG-R1 M6: while a deferral lasts, the measured climb from the reading to the peak (profile_plan_remaining_slow) */
+        if (!profile_executor_get_defer_estimate(&sr, &sp, &sd)) sr = 0.0f;
+        (void)profile_plan_remaining_slow(st->segments, st->segment_count, st->segment_index, st->dwelling,
+                                          st->target_c, (float)st->dwell_remaining_s, NULL, 0, &left_s, &known, st->resume_climb_rate_c_per_hr, sr, sp, sd);
+    }
+    if (live && !known && st->profile_id == PROFILE_EXEC_AT_PROFILE_ID) {
+        float est = autotune_engine_get_est_remaining_s();
+        if (est >= 0.0f) {
+            *out_remaining_s = (int64_t)(est + 0.5f);
+            *out_total_planned_s = (int64_t)st->total_elapsed_s + *out_remaining_s;
+            *out_remaining_is_estimate = true;
+            return;
+        }
+    }
 
     switch (st->state) {
     case PROFILE_EXEC_DONE:
+        *out_total_planned_s = (int64_t)st->total_elapsed_s;
         *out_remaining_s = 0;
-        *out_remaining_is_estimate = false;
         break;
     case PROFILE_EXEC_FAULTED:
-        *out_remaining_s = -1;
-        *out_remaining_is_estimate = false;
+        *out_total_planned_s = profile_feasibility_plan_curve(st->segments, st->segment_count, st->run_start_c,
+                                                              NULL, 0, NULL);
         break;
     case PROFILE_EXEC_RUNNING:
     case PROFILE_EXEC_PAUSED:
     default:
-        if (total >= 0) {
-            int64_t rem = total - (int64_t)st->total_elapsed_s;
-            *out_remaining_s = rem > 0 ? rem : 0;
+        if (known) {
+            *out_remaining_s = (int64_t)(left_s + 0.5f);
+            *out_total_planned_s = (int64_t)st->total_elapsed_s + *out_remaining_s;
             *out_remaining_is_estimate = true;
         }
         break;
     }
+}
+
+void dashboard_plan_exec_fields_bar(const profile_exec_status_t *st, int64_t *out_total_planned_s,
+                                    uint32_t *out_elapsed_s, int64_t *out_remaining_s, bool *out_remaining_is_estimate)
+{
+    dashboard_plan_exec_fields(st, out_total_planned_s, out_elapsed_s, out_remaining_s, out_remaining_is_estimate);
+    if (st->profile_id != PROFILE_EXEC_AT_PROFILE_ID || *out_remaining_s < 0) return;
+    uint32_t hold_max = 0u, need = 0u;
+    autotune_engine_get_hold_times_s(&hold_max, &need);
+    if (hold_max == 0u) return;
+    const int64_t cap_left = *out_elapsed_s < 57600u ? 57600 - (int64_t)*out_elapsed_s : 0; /* the 16 h run cap */
+    int64_t late = (int64_t)hold_max + (int64_t)need;
+    if (late > cap_left) late = cap_left;
+    /* One figure on the bar: the latest end of the hold plus the testing, clamped to the cap. The engine's own figure is the EARLIEST end; it is never shown above the latest one
+     * (the dashboard sentence and the Zones page line cap their lower figure the same way), so the bar takes the latest end whether the earliest is below or above it. */
+    *out_remaining_s = late;
+    *out_total_planned_s = (int64_t)*out_elapsed_s + late;
+}
+
+/* append_witness_json()'s cone label lookup (cone_table index -> label); NULL for an index out of range. */
+static const char *witness_cone_label(int idx)
+{
+    const cone_table_entry_t *e = (idx >= 0 && idx < cone_table_count()) ? cone_table_get(idx) : NULL;
+    return e ? e->cone_label : NULL;
 }
 
 esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
@@ -171,13 +178,7 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"out of memory\"}");
     }
     profile_executor_get_status(st);
-
-    char name_escaped[sizeof(st->profile_name) * 2 + 1];
-    json_escape(st->profile_name, name_escaped, sizeof(name_escaped));
-    char reason_escaped[sizeof(st->fault_reason) * 2 + 1];
-    json_escape(st->fault_reason, reason_escaped, sizeof(reason_escaped));
-    char pause_escaped[sizeof(st->pause_reason) * 2 + 1];
-    json_escape(st->pause_reason, pause_escaped, sizeof(pause_escaped));
+    if (st->profile_id == PROFILE_EXEC_AT_PROFILE_ID && st->state == PROFILE_EXEC_RUNNING) st->at_warmup_hold = autotune_engine_get_warmup_hold() ? 1u : 0u; /* ATCANDLE-L5: public, the left time is an upper bound */
 
     int64_t total_planned_s, remaining_s;
     uint32_t elapsed_s;
@@ -268,40 +269,41 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req,
                                   "{\"ok\":false,\"error\":\"out of memory building the response\"}");
     }
-    int n = snprintf(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE,
-        "{\"state\":\"%s\",\"profile_id\":%u,\"profile_name\":\"%s\",\"zone_mask\":%u,"
-        "\"segment_index\":%u,\"segment_count\":%u,\"dwelling\":%s,\"target_c\":%.2f,"
-        "\"segment_elapsed_s\":%lu,\"dwell_remaining_s\":%lu,\"ramp_lock_held\":%s,"
-        "\"ramp_lock_lagging_mask\":%u,\"ramp_stretch_segment_s\":%.2f,\"ramp_stretch_total_s\":%.2f,"
-        "\"ramp_dwell_credit_applied_s\":%.2f,"
-        "\"fault_reason\":\"%s\",\"pause_reason\":\"%s\",\"fault_guard\":%u,\"mode_state_fault_latched\":%s,"
-        "\"mode_state_violation_count\":%lu,\"zone_blocked_mask\":%u,"
-        "\"total_planned_s\":%s,\"elapsed_s\":%lu,\"remaining_s\":%s,\"remaining_is_estimate\":%s,",
-        exec_state_name(st->state), st->profile_id, name_escaped, st->zone_mask, st->segment_index,
-        st->segment_count, st->dwelling ? "true" : "false", (double)st->target_c,
-        (unsigned long)st->segment_elapsed_s, (unsigned long)st->dwell_remaining_s,
-        st->ramp_lock_held ? "true" : "false", st->ramp_lock_lagging_mask,
-        (double)st->ramp_stretch_segment_s, (double)st->ramp_stretch_total_s,
-        (double)st->ramp_dwell_credit_applied_s, reason_escaped, pause_escaped, st->fault_guard,
-        st->mode_state_fault_latched ? "true" : "false", (unsigned long)st->mode_state_violation_count,
-        (unsigned)st->zone_blocked_mask,
-        total_planned_buf, (unsigned long)elapsed_s, remaining_buf, remaining_is_estimate ? "true" : "false");
-    size_t o = (n < 0 || (size_t)n >= DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE)
-                   ? DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE - 1
-                   : (size_t)n;
-    /* last_run BEFORE the zones array on purpose: both appenders stop rather
-     * than overflow, and the zones array is the unbounded-ish one (up to
-     * MAX31856_CHANNEL_COUNT escaped fault reasons). Emitting the fixed-size
-     * breadcrumb first means an unusually verbose fault can never be what
-     * silently drops it from the response. */
-    o = append_last_run_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o);
-    o = append_zone_status_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, st, false);
-    if (o + 1 < DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE) json[o++] = '}';
-    json[o < DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE ? o : DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE - 1] = '\0';
+    profile_exec_weak_release_t wrs;
+    profile_executor_get_weak_release(&wrs);
+    if (st->state == PROFILE_EXEC_IDLE && !autotune_engine_is_active_unlocked() && !autotune_engine_allzones_active_unlocked()) /* the autotune relay phase runs with the executor idle */
+        wrs.boot_fs = run_state_boot_finish_short(&wrs.boot_reason, &wrs.boot_mask) ? 1u : 0u; /* FSNOTICE-REBOOT: the last run's finished-short flag from the run-state record, until the next run starts */
+    run_state_record_t *lr_buf = persist_scratch_alloc(sizeof(*lr_buf)); /* off the httpd task stack (116 B) */
+    run_state_record_t *lr_rec = lr_buf;
+    const bool lr_present = lr_buf != NULL && run_state_get_boot_record(lr_buf);
+    uint8_t tm = 0, tw = 0, tz = 0; /* WP7b (WP5b hand-off): the peak trims the run start dropped (mask, profile_trim_verdict_t why, first zone) */
+    (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
+    /* PLAN-LEFT: plan_ahead text and its point scratch, one off-stack block (the httpd stack has no room for the 200 B array). */
+    char *pa_block = persist_scratch_alloc(sizeof(profile_plan_point_t) * (PROFILE_MAX_SEGMENTS * 2 + 1) + DASHBOARD_JSON_PLAN_AHEAD_MAX + RUNK_JSON_MAX);
+    char *pa_text = NULL;
+    if (pa_block != NULL) {
+        pa_text = pa_block + sizeof(profile_plan_point_t) * (PROFILE_MAX_SEGMENTS * 2 + 1);
+        (void)dashboard_json_render_plan_ahead(st, (profile_plan_point_t *)pa_block, PROFILE_MAX_SEGMENTS * 2 + 1, pa_text,
+                                               DASHBOARD_JSON_PLAN_AHEAD_MAX);
+    }
+    char *runs_text = pa_block != NULL ? pa_block + sizeof(profile_plan_point_t) * (PROFILE_MAX_SEGMENTS * 2 + 1) + DASHBOARD_JSON_PLAN_AHEAD_MAX : NULL;
+    if (runs_text != NULL && profile_executor_get_run_kinds_json(runs_text, RUNK_JSON_MAX) == 0u) runs_text = NULL; /* COOLING M1: what the firing did */
+    const float at_test_c = st->profile_id == PROFILE_EXEC_AT_PROFILE_ID ? autotune_engine_get_test_c() : NAN; /* COOLING M3 */
+    uint32_t at_hold_max = 0u, at_relay_need = 0u;   /* ATDWELL-A: public, so the logged-out dashboard shows the same hold sentence */
+    if (st->profile_id == PROFILE_EXEC_AT_PROFILE_ID) autotune_engine_get_hold_times_s(&at_hold_max, &at_relay_need);
+    size_t o = dashboard_json_format_exec_status(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, st, exec_state_name(st->state),
+                                                 total_planned_buf, elapsed_s, remaining_buf, remaining_is_estimate, pa_text, &wrs,
+                                                 lr_present ? lr_rec : NULL,
+                                                 lr_present && run_state_boot_record_interrupted(),
+                                                 lr_present ? run_state_phase_name((run_state_phase_t)lr_rec->phase) : NULL,
+                                                 tm, tw, tz, witness_cone_label,
+                                                 autotune_engine_allzones_active_unlocked(), at_hold_max, at_relay_need, runs_text, at_test_c);
 
     httpd_resp_set_type(req, "application/json");
     esp_err_t ret = httpd_resp_send(req, json, o);
     free(json);
+    free(pa_block);
+    free(lr_buf);
     free(st);
     return ret;
 }
@@ -504,6 +506,7 @@ esp_err_t control_status_get_handler(httpd_req_t *req)
  * profile can be deleted and its history is still worth showing), so it
  * always answers 200 with an empty "records" array rather than guessing
  * whether the id ever existed. */
+#define FH_TC_RUN_ITEM_MAX 640 /* one run's {"run_started_unix_s":..,"tc_run":[8 items]} */
 esp_err_t firing_history_get_handler(httpd_req_t *req)
 {
     char query[32];
@@ -550,7 +553,8 @@ esp_err_t firing_history_get_handler(httpd_req_t *req)
      * index/braces, rounded up to 600 for headroom), times
      * PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH records, plus a small wrapper. */
     const size_t json_cap = 64 + PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH *
-                             (160 + MAX31856_CHANNEL_COUNT * 600);
+                             (160 + MAX31856_CHANNEL_COUNT * 600) +
+                             PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH * FH_TC_RUN_ITEM_MAX + 32; /* WP10 tc_runs */
     char *json = heap_caps_malloc(json_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (json == NULL) {
         ESP_LOGE(DASH_TAG, "GET /api/firing_history: malloc(%u) failed for the response buffer",
@@ -562,6 +566,30 @@ esp_err_t firing_history_get_handler(httpd_req_t *req)
                                   "{\"ok\":false,\"error\":\"out of memory building the response\"}");
     }
     size_t o = dashboard_format_firing_history_json(json, json_cap, (uint8_t)id, records, record_count);
+    /* WP10: the stored cone-check summary of each run that has one, keyed by run_started_unix_s, appended as a
+     * sibling array. Never fails the response: no stored summary just means no "tc_runs" entries. */
+    if (o >= 2u && json[o - 2u] == ']' && json[o - 1u] == '}') {
+        size_t w = o - 1u; /* overwrite the closing brace */
+        w += (size_t)snprintf(json + w, json_cap - w, ",\"tc_runs\":[");
+        bool first = true;
+        witness_run_ring_t *ring = witness_run_store_load(); /* ONE load per request (heap), then a find per record */
+        for (size_t i = 0; ring != NULL && i < record_count; i++) {
+            witness_tc_sum_t sum;
+            if (!witness_run_ring_find(ring, (uint8_t)id, records[i].run_started_unix_s, &sum)) continue;
+            if (json_cap - w < FH_TC_RUN_ITEM_MAX + 3u) break; /* keep room for one more entry and the closing */
+            /* straight into the response buffer: no stack copy of the items */
+            const int n = snprintf(json + w, json_cap - w, "%s{\"run_started_unix_s\":%lu,\"tc_run\":", first ? "" : ",", (unsigned long)records[i].run_started_unix_s);
+            if (n < 0) break;
+            const size_t k = witness_run_store_items_json(&sum, json + w + (size_t)n, json_cap - w - (size_t)n - 3u);
+            if (k == 0) break;
+            w += (size_t)n + k;
+            json[w++] = '}';
+            first = false;
+        }
+        free(ring);
+        w += (size_t)snprintf(json + w, json_cap - w, "]}");
+        o = w;
+    }
     free(records);
 
     httpd_resp_set_type(req, "application/json");
@@ -623,10 +651,81 @@ esp_err_t firing_history_get_handler(httpd_req_t *req)
  * ~16 bytes) with headroom -- computed off the zone count rather than
  * hand-picked so a future channel-count change can't silently truncate a
  * row. */
-#define HISTORY_CSV_LINE_CAP (64u + 32u * MAX31856_CHANNEL_COUNT)
+#define HISTORY_CSV_LINE_CAP (64u + 40u * MAX31856_CHANNEL_COUNT)
+
+/* WEBGRAPH-C: GET /api/history.csv?whole=1 -- the whole-firing log (kiln_temp_log.h), the same one the LCD graph draws, with its per-zone rows.
+ * Same route, same column names in the same order, one trailing column `phase` (0 no firing, 1 firing, 2 autotune, 3 relay check at the end of
+ * an autotune, 4 cooling after the end). elapsed_s counts from the epoch's start in steps of X-Kiln-Log-Interval. A value that is not known
+ * prints as "nan" exactly like the ring export (a gap in the kiln maximum, a zone without a reading or without a duty, the setpoint outside a
+ * run, every z<N>_lead_c: the log keeps no lag lead). duty is a fraction 0..1 with 3 decimals as in the ring export, the MEAN over the slot.
+ * Response headers: X-Kiln-Log-Epoch (changes when a new log starts within a boot: start second and a counter; not unique across a restart, so a page also starts over when Age goes down), X-Kiln-Log-Interval
+ * (seconds between rows), X-Kiln-Log-Closed (1 once the log has cooled below 60 C and stopped growing), X-Kiln-Log-Age (seconds from the
+ * epoch's start to the moment of the copy: a page places the log on its clock axis with it). httpd_resp_set_hdr() keeps the pointers, so the
+ * header values live in the same heap block as the copy, freed after the last chunk.
+ * The log is copied ONCE under s_exec.lock (one memcpy, at most about 16 KB, well under 1 ms) into PSRAM scratch and formatted from the copy,
+ * so a halving during the download cannot mix two intervals. Out of memory answers 500 as the ring export does. */
+typedef struct {
+    ktl_snapshot_t snap;
+    char epoch[24], interval[16], closed[4], age[16];
+    char line[HISTORY_CSV_LINE_CAP + 32u];
+} history_whole_t;
+
+static __attribute__((noinline)) esp_err_t history_csv_whole(httpd_req_t *req)
+{
+    history_whole_t *w = persist_scratch_alloc(sizeof(*w));
+    if (!w) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+        return ESP_OK;
+    }
+    (void)profile_executor_kiln_log_snapshot(&w->snap);
+    snprintf(w->epoch, sizeof(w->epoch), "%llu", (unsigned long long)w->snap.epoch);
+    snprintf(w->interval, sizeof(w->interval), "%lu", (unsigned long)w->snap.interval_s);
+    snprintf(w->closed, sizeof(w->closed), "%u", w->snap.closed ? 1u : 0u);
+    snprintf(w->age, sizeof(w->age), "%lu", (unsigned long)w->snap.age_s);
+    httpd_resp_set_type(req, "text/csv");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"kiln_history_whole.csv\"");
+    httpd_resp_set_hdr(req, "X-Kiln-Log-Epoch", w->epoch);
+    httpd_resp_set_hdr(req, "X-Kiln-Log-Interval", w->interval);
+    httpd_resp_set_hdr(req, "X-Kiln-Log-Closed", w->closed);
+    httpd_resp_set_hdr(req, "X-Kiln-Log-Age", w->age);
+
+    char *line = w->line;
+    const size_t cap = sizeof(w->line);
+    size_t o = (size_t)snprintf(line, cap, "elapsed_s,desired_c");
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o += (size_t)snprintf(line + o, cap - o, ",z%u_actual_c,z%u_duty,z%u_guard", zi, zi, zi);
+    o += (size_t)snprintf(line + o, cap - o, ",zone_mask");
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o += (size_t)snprintf(line + o, cap - o, ",z%u_lead_c", zi);
+    o += (size_t)snprintf(line + o, cap - o, ",phase\n");
+    esp_err_t err = httpd_resp_send_chunk(req, line, (ssize_t)o);
+    uint8_t phase = 0; /* a missed slot (no sample) carries the phase before it */
+    for (uint32_t i = 0; i < w->snap.count && err == ESP_OK; i++) {
+        const ktl_row_t *r = &w->snap.row[i];
+        if (r->phase != KTL_PH_NONE) phase = r->phase;
+        o = (size_t)snprintf(line, cap, "%lu,%.2f", (unsigned long)(i * w->snap.interval_s), (double)ktl_unpack(w->snap.set_dc[i]));
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            const float duty = (r->duty[zi] == KTL_DUTY_NONE) ? NAN : (float)r->duty[zi] / 100.0f;
+            o += (size_t)snprintf(line + o, cap - o, ",%.2f,%.3f,%u", (double)ktl_unpack(r->z_dc[zi]), (double)duty, (unsigned)r->guard[zi]);
+        }
+        o += (size_t)snprintf(line + o, cap - o, ",%u", (unsigned)r->zmask);
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) o += (size_t)snprintf(line + o, cap - o, ",%.2f", (double)NAN);
+        o += (size_t)snprintf(line + o, cap - o, ",%u\n", (unsigned)phase);
+        err = httpd_resp_send_chunk(req, line, (ssize_t)(o < cap ? o : cap - 1u));
+    }
+    if (err == ESP_OK) httpd_resp_send_chunk(req, NULL, 0);
+    free(w);
+    return ESP_OK;
+}
+
+/* ?whole=1 present (its own noinline frame: the 56 B of query buffers stay out of the handler's frame on the shared httpd stack). */
+static __attribute__((noinline)) bool history_wants_whole(httpd_req_t *req)
+{
+    char q[48], v[8];
+    return httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK && httpd_query_key_value(q, "whole", v, sizeof(v)) == ESP_OK && strcmp(v, "1") == 0;
+}
 
 esp_err_t history_csv_get_handler(httpd_req_t *req)
 {
+    if (history_wants_whole(req)) return history_csv_whole(req);
     profile_history_entry_t *batch = persist_scratch_alloc(sizeof(profile_history_entry_t) * HISTORY_CSV_BATCH);
     char *line = persist_scratch_alloc(HISTORY_CSV_LINE_CAP);
     if (!batch || !line) {
@@ -649,6 +748,11 @@ esp_err_t history_csv_get_handler(httpd_req_t *req)
      * own doc comment (profile_executor.h) for why this is THIS row's mask,
      * not the executor's current-run one. */
     if (o < HISTORY_CSV_LINE_CAP) o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, ",zone_mask");
+    /* histlead: z<N>_actual_c is the MEASURED temperature (same as the tiles); the lag lead trails zone_mask, so every
+     * existing column keeps its name and position. Controller value = z<N>_actual_c + z<N>_lead_c. */
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && o < HISTORY_CSV_LINE_CAP; zi++) {
+        o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, ",z%u_lead_c", zi);
+    }
     if (o < HISTORY_CSV_LINE_CAP) o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, "\n");
     esp_err_t err = httpd_resp_send_chunk(req, line, o < HISTORY_CSV_LINE_CAP ? o : HISTORY_CSV_LINE_CAP - 1);
 
@@ -664,6 +768,9 @@ esp_err_t history_csv_get_handler(httpd_req_t *req)
                                       (double)batch[i].actual_c[zi], (double)batch[i].duty[zi], batch[i].guard[zi]);
             }
             if (o < HISTORY_CSV_LINE_CAP) o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, ",%u", batch[i].zone_mask);
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && o < HISTORY_CSV_LINE_CAP; zi++) {
+                o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, ",%.2f", (double)batch[i].lead_c[zi]);
+            }
             if (o < HISTORY_CSV_LINE_CAP) o += (size_t)snprintf(line + o, HISTORY_CSV_LINE_CAP - o, "\n");
             err = httpd_resp_send_chunk(req, line, o < HISTORY_CSV_LINE_CAP ? o : HISTORY_CSV_LINE_CAP - 1);
         }
@@ -698,13 +805,32 @@ static __attribute__((noinline)) esp_err_t start_send_gate_refusal(httpd_req_t *
 
 static __attribute__((noinline)) esp_err_t start_send_run_failure(httpd_req_t *req, const char *err_msg)
 {
-    char json[192];
+    /* Decision 70: a faulted zone thermocouple ("tc_fault") or the cone latch ("tc_suspect") is a 409 that names its readiness item, so the page
+     * links the zones page; profile_executor_run() is the one place that decides it, for every start path. */
+    const char *gate_item = profile_executor_start_refusal_item();
+    if (gate_item != NULL) return start_send_gate_refusal(req, gate_item, err_msg);
     char err_escaped[128 * 2 + 1];
+    char json[sizeof(err_escaped) + 32]; /* ATWIN M3: the longest legal reply (two 15 character zone names in the guard 8 start text, each escaped) plus the JSON around it fits; no truncation */
     json_escape(err_msg, err_escaped, sizeof(err_escaped));
     int n = snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\"}", err_escaped);
+    if (n < 0) n = 0;
+    if (n >= (int)sizeof(json)) n = (int)sizeof(json) - 1; /* never send bytes behind the buffer */
     httpd_resp_set_status(req, "400 Bad Request");
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, json, n < 0 ? 0 : (size_t)n);
+    return httpd_resp_send(req, json, (size_t)n);
+}
+
+/* WP7b (WP5b hand-off): the start answer names the peak trims the start dropped ({"mask":0,...} when none). static buffer, like err_msg;
+ * noinline so its few locals are not part of the handler's frame while profile_executor_run() (the deep call) runs. */
+static __attribute__((noinline)) esp_err_t start_send_ok(httpd_req_t *req)
+{
+    static char ok_json[96];
+    uint8_t tm = 0, tw = 0, tz = 0;
+    (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
+    size_t ol = json_append_clamped(ok_json, sizeof(ok_json), 0, "{\"ok\":true,");
+    ol = append_trim_drop_json(ok_json, sizeof(ok_json), ol, tm, tw, tz);
+    (void)json_append_clamped(ok_json, sizeof(ok_json), ol, "}");
+    return httpd_resp_sendstr(req, ok_json);
 }
 
 esp_err_t profile_exec_start_post_handler(httpd_req_t *req)
@@ -761,9 +887,10 @@ esp_err_t profile_exec_start_post_handler(httpd_req_t *req)
          * eighteen to find it themselves.
          *
          * No json_escape() here, deliberately: readiness_gate_evaluate()'s
-         * messages are compile-time constants guaranteed free of '"' and '\\'
-         * (see its own comment, enforced by test_readiness_gate.c's
-         * test_messages_are_json_safe()), so escaping would only buy a
+         * messages are guaranteed free of '"' and '\\' (constants, or the
+         * safety_trip_words decode built at runtime; enforced by
+         * test_readiness_gate.c's test_messages_are_json_safe() and the trip
+         * decode loop), so escaping would only buy a
          * doubled ~400-byte scratch buffer on this shared stack -- the exact
          * httpd-stack-blob class CLAUDE.md warns about -- to protect against
          * an input that cannot occur. */
@@ -828,11 +955,21 @@ esp_err_t profile_exec_start_post_handler(httpd_req_t *req)
     if (!profile_executor_run((uint8_t)id, err_msg, sizeof(err_msg))) {
         return start_send_run_failure(req, err_msg);
     }
-    return httpd_resp_sendstr(req, "{\"ok\":true}");
+    return start_send_ok(req);
 }
 
+/* L4: the stop is decided here, from the live state, not from the page's last poll. A FAULTED executor with an all-zones engine still active (its relays
+ * may be closed): the Stop ends the engine only and the executor's fault and trip reason stay, unless the request carries ack=1 (the page's fault-
+ * acknowledge button), which is the explicit "clear this fault". Every other client (PcTools, LCD) sends no flag. Same route, same USER tier. */
 esp_err_t profile_exec_stop_post_handler(httpd_req_t *req)
 {
+    char q[16];
+    char v[4];
+    const bool ack = httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK && httpd_query_key_value(q, "ack", v, sizeof(v)) == ESP_OK && v[0] == '1';
+    if (!ack && profile_executor_state_is_faulted() && autotune_engine_allzones_active()) {
+        autotune_engine_abort_operator("stopped by the operator");
+        return httpd_resp_sendstr(req, "ok");
+    }
     profile_executor_halt();
     return httpd_resp_sendstr(req, "ok");
 }
@@ -851,7 +988,9 @@ esp_err_t profile_exec_resume_post_handler(httpd_req_t *req)
 {
     bool ok = profile_executor_resume();
     if (!ok) {
-        char why[128];
+        /* Static, PSRAM: the full refusal text (up to READINESS_GATE_MSG_CAP) with its " -- resume" tail, and no httpd stack.
+         * httpd runs one worker task, so this handler is never re-entered. */
+        static EXT_RAM_BSS_ATTR char why[READINESS_GATE_MSG_CAP];
         if (profile_executor_resume_refusal(why, sizeof(why))) {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, why);
             return ESP_OK;
@@ -915,6 +1054,11 @@ esp_err_t safety_clear_trip_post_handler(httpd_req_t *req)
         httpd_resp_set_type(req, "application/json");
         return httpd_resp_sendstr(
             req, "{\"ok\":false,\"error\":\"no trip currently latched, or Pico diagnostics are stale\"}");
+    }
+    if (err == SAFETY_LINK_CLEAR_REFUSED_ESTOP) {
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"the E-stop is still pressed -- release it, then clear the trip\"}");
     }
     if (err != ESP_OK) {
         httpd_resp_set_status(req, "500 Internal Server Error");

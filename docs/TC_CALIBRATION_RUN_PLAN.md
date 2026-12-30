@@ -22,9 +22,12 @@ fills those fields from a measurement.
 3. **Ordering is solved analytically, with no second autotune.** The FOPDT fit
    runs on the raw (sheathed) signal, so its apparent dead time is
    `L_app ≈ L_true + tau_s`, since the sheath pole is much faster than the
-   kiln pole. If tau compensation later feeds the control loop, re-derive the
-   gains with `pid_autotune_tune_from_fopdt()` from the stored
-   `(K, tau_k, L_app - tau_s)`. The Accept screen shows both gain sets. A
+   kiln pole. Superseded 2026-12-19 (A1): autotune identifies on the
+   measured (not lag-compensated) temperature and tunes from `L_app` as
+   identified; the "retune from `L_app - tau_s`" step is NOT applied, because
+   it would raise the gains back to what compensated identification gave and
+   over-fire when the configured tau is too large (see AUTOTUNE_ALL_ZONES.md,
+   "Sheath-lag identification"). The Accept screen shows both gain sets. A
    full re-run is suggested only if `tau_s > 0.5 * L_app`: then the
    one-pole-plus-delay approximation is weak.
 4. **Accept is separate per item and nothing is saved before Accept.** That

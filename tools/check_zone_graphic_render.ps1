@@ -126,8 +126,8 @@ function status(opts) {
 /* ---- 2. Zone order is z0 at the TOP, z2 at the BOTTOM ---- */
 (function () {
   var out = renderKilnGraphicHtml(cfg(3), status());
-  var i0 = out.indexOf('>z0 '), i1 = out.indexOf('>z1 '), i2 = out.indexOf('>z2 ');
-  must(i0 >= 0 && i1 > i0 && i2 > i1, 'zone labels must be emitted z0, z1, z2 in order');
+  var i0 = out.indexOf('>z1 '), i1 = out.indexOf('>z2 '), i2 = out.indexOf('>z3 ');
+  must(i0 >= 0 && i1 > i0 && i2 > i1, 'zone labels must be emitted z1, z2, z3 in order');
   /* The labels carry a y coordinate; z0's must be the smallest (topmost). */
   var ys = [];
   var re = /<text class="kg-zonelabel" x="345" y="(\d+)"/g, m;
@@ -158,7 +158,7 @@ function status(opts) {
   var c = cfg(3);
   c.zones = c.zones.filter(function (z) { return z.index !== 1; });
   var out = renderKilnGraphicHtml(c, status());
-  must(out.indexOf('z1 Zone 1 (not reported)') >= 0,
+  must(out.indexOf('z2 Zone 2 (not reported)') >= 0,
     'a zone the response never described must be labelled "not reported"');
 })();
 (function () {
@@ -236,7 +236,7 @@ function status(opts) {
   var out = renderKilnGraphicHtml(c, status());
   must(countOf(out, /class="kg-bracket"/g) === 2,
     'two CT channels in use must draw two brackets, got ' + countOf(out, /class="kg-bracket"/g));
-  must(out.indexOf('>z0,z1<') >= 0, 'a shared CT channel must name every ring it spans');
+  must(out.indexOf('>z1,z2<') >= 0, 'a shared CT channel must name every ring it spans');
 })();
 (function () {
   var out = renderKilnGraphicHtml(cfg(3), status());   /* every ct_mask 0 */
@@ -330,22 +330,20 @@ function status(opts) {
   });
 })();
 
-/* ---- 11. Spare relays (hardware relays at/after relay_count) show a device-type
-   selector; zone-owned ones do not (ZONE_GRAPHIC_PLAN M17, bench finding e35f2108) ---- */
+/* ---- 11. Unowned relays show a device-type selector; zone-owned ones do not
+   (ZONE_GRAPHIC_PLAN M17, bench finding e35f2108; any relay serves any zone, owner 2026-11-27) ---- */
 (function () {
   var esc = function (x) { return String(x); };
   var L = ['Relay0', 'Relay1', 'Relay2', 'Relay3'];
-  var out = relayRowsHtml(L, 3, 7, ['', '', '', 'Vent'], [0, 0, 0, 3], esc);
+  var out = relayRowsHtml(L, 7, ['', '', '', 'Vent'], [0, 0, 0, 3], esc);
   must(countOf(out, /class="relayname[ "]/g) === 4, 'one row per hardware relay (4), got ' + countOf(out, /class="relayname[ "]/g));
-  must(countOf(out, /<select class="relaytypeinput"/g) === 1, 'only the spare relay gets a type select');
-  must(out.indexOf('Relay3 device type') >= 0, 'relay 4 (spare) must offer a device type control');
+  must(countOf(out, /<select class="relaytypeinput"/g) === 1, 'only the unowned relay gets a type select');
+  must(out.indexOf('Relay3 device type') >= 0, 'relay 4 (unowned) must offer a device type control');
   must(/data-relay="3"[\s\S]*<option value="3" selected>valve/.test(out), 'relay 4 must preselect its stored type (valve)');
   must(countOf(out, /type="hidden" class="relaytypeinput"/g) === 3, 'zone-owned relays echo type hidden');
-  var out2 = relayRowsHtml(L, 4, 0, [], [], esc);
+  var out2 = relayRowsHtml(L, 0, [], [], esc);
   must(countOf(out2, /<select class="relaytypeinput"/g) === 4 && out2.indexOf('relayspare') < 0,
-    'with all 4 relays in use and unowned, 4 selects and no spare rows');
-  var out3 = relayRowsHtml(L, 0, 0, [], [], esc);
-  must(countOf(out3, /<select class="relaytypeinput"/g) === 4, 'relay_count 0: all four are spare with selects');
+    'with every relay unowned, 4 selects and no spare rows');
 })();
 
 /* ---- 12. Aux-output rows cover every relay the firmware accepts (1..4), including

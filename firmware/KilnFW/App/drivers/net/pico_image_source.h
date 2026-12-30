@@ -84,6 +84,10 @@ typedef struct {
      * ota_http_pico.c's TODO.md 9.4 warning does exactly this. */
     uint16_t link_protocol_version;
 
+    /* SAFTYFW_IMAGE_CAP_* bits from the image's record_version 3 identity record; 0 when the image carries only
+     * the v2 record (older SaftyFW) -- "no capabilities", never an error. Valid only when `usable`. */
+    uint32_t capability_flags;
+
     /* Why `usable` is false, when it is. Empty string otherwise. */
     char reason[PICO_IMAGE_SOURCE_REASON_MAX];
 } pico_image_source_info_t;
@@ -103,6 +107,12 @@ typedef struct {
  *
  * NULL-safe: a NULL `out` returns false and does nothing. */
 bool pico_image_source_describe(pico_image_source_info_t *out);
+
+/* SAFTYFW_IMAGE_CAP_* bits of the image staged in pico_img (first `length` bytes): the v3 record's flags, but only
+ * when the same image holds a valid v2 record that the v3 record matches (saftyfw_image_identity_v3_matches_v2).
+ * 0 on any read failure, missing/mismatched record or an out-of-range length. No CRC pass. Same static scan buffer
+ * and single-caller rule as pico_image_source_describe(): the relay calls it while it holds the update claim. */
+uint32_t pico_image_source_staged_caps(uint32_t length);
 
 #ifdef __cplusplus
 }

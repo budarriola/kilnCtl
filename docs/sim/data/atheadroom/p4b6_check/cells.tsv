@@ -1,0 +1,33 @@
+bracket	sensors	level	build	state	time	T_test_C	flags	flag_names	kinds	saveable
+low	on	cone6	base	DONE	14 h 30 min	1220	0x80400C	cp_no_curve|climb_done|reach_stop|t_test_budget	REFUSED/REFUSED/REFUSED	no
+low	on	cone6	new	DONE	16 h 00 min	1012	0x10344	cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped	REFUSED/REFUSED/REFUSED	no
+low	on	default	base	DONE	15 h 16 min	948	0x41030E	cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time	REFUSED/REFUSED/REFUSED	no
+low	on	default	new	DONE	15 h 16 min	948	0x41030E	cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time	REFUSED/REFUSED/REFUSED	no
+low	off	cone6	base	DONE	14 h 30 min	1220	0x80400C	cp_no_curve|climb_done|reach_stop|t_test_budget	REFUSED/REFUSED/REFUSED	no
+low	off	cone6	new	DONE	16 h 00 min	1012	0x10344	cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped	REFUSED/REFUSED/REFUSED	no
+low	off	default	base	DONE	15 h 16 min	948	0x41030E	cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time	REFUSED/REFUSED/REFUSED	no
+low	off	default	new	DONE	15 h 16 min	948	0x41030E	cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time	REFUSED/REFUSED/REFUSED	no
+nom	on	cone6	base	DONE	14 h 26 min	1210	0x80008C	cp_no_curve|climb_done|test_stop|t_test_budget	REFUSED/REFUSED/REFUSED	no
+nom	on	cone6	new	DONE	13 h 38 min	976	0x10144	cp_no_curve|hr_fired|dwell_done|relay_skipped	SKIPPED/SKIPPED/SKIPPED	on request
+nom	on	default	base	DONE	14 h 32 min	948	0x5010E	cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done	SKIPPED/SKIPPED/SKIPPED	on request
+nom	on	default	new	DONE	14 h 32 min	948	0x5010E	cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done	SKIPPED/SKIPPED/SKIPPED	on request
+nom	off	cone6	base	NOT DONE	13 h 22 min	1222	0x0000C	cp_no_curve|climb_done	NONE/NONE/NONE	no
+nom	off	cone6	new	DONE	13 h 38 min	976	0x10144	cp_no_curve|hr_fired|dwell_done|relay_skipped	SKIPPED/SKIPPED/SKIPPED	on request
+nom	off	default	base	DONE	14 h 32 min	948	0x5010E	cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done	SKIPPED/SKIPPED/SKIPPED	on request
+nom	off	default	new	DONE	14 h 32 min	948	0x5010E	cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done	SKIPPED/SKIPPED/SKIPPED	on request
+high	on	cone6	base	DONE	14 h 36 min	931	0x10346	cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped	REFUSED/REFUSED/REFUSED	no
+high	on	cone6	new	DONE	14 h 36 min	931	0x10346	cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped	REFUSED/REFUSED/REFUSED	no
+high	on	default	base	DONE	15 h 12 min	948	0x1010E	cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped	SKIPPED/SKIPPED/SKIPPED	on request
+high	on	default	new	DONE	15 h 12 min	948	0x1010E	cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped	SKIPPED/SKIPPED/SKIPPED	on request
+high	off	cone6	base	DONE	14 h 36 min	931	0x10346	cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped	REFUSED/REFUSED/REFUSED	no
+high	off	cone6	new	DONE	14 h 36 min	931	0x10346	cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped	REFUSED/REFUSED/REFUSED	no
+high	off	default	base	DONE	15 h 12 min	948	0x1010E	cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped	SKIPPED/SKIPPED/SKIPPED	on request
+high	off	default	new	DONE	15 h 12 min	948	0x1010E	cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped	SKIPPED/SKIPPED/SKIPPED	on request
+asrun	on	cone6	base	DONE	9 h 59 min	887	0x04000	reach_stop	REFUSED/REFUSED/REFUSED	no
+asrun	on	cone6	new	DONE	9 h 59 min	887	0x04000	reach_stop	REFUSED/REFUSED/REFUSED	no
+asrun	on	default	base	DONE	14 h 56 min	805	0x10146	cp_unconverged|cp_no_curve|hr_fired|dwell_done|relay_skipped	SKIPPED/SKIPPED/SKIPPED	on request
+asrun	on	default	new	DONE	14 h 14 min	779	0x10146	cp_unconverged|cp_no_curve|hr_fired|dwell_done|relay_skipped	SKIPPED/SKIPPED/SKIPPED	on request
+asrun	off	cone6	base	NOT DONE	8 h 59 min	nan	0x00000	none	NONE/NONE/NONE	no
+asrun	off	cone6	new	NOT DONE	8 h 59 min	nan	0x00000	none	NONE/NONE/NONE	no
+asrun	off	default	base	NOT DONE	7 h 46 min	805	0x00046	cp_unconverged|cp_no_curve|hr_fired	NONE/NONE/NONE	no
+asrun	off	default	new	NOT DONE	7 h 29 min	779	0x00046	cp_unconverged|cp_no_curve|hr_fired	NONE/NONE/NONE	no

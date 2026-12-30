@@ -407,6 +407,18 @@ bool safety_ceiling_reconcile_should_attempt(const safety_ceiling_reconcile_back
 void safety_ceiling_reconcile_record_result(safety_ceiling_reconcile_backoff_t *state, int64_t now_us, bool ok,
                                              safety_ceiling_refusal_class_t refusal_class);
 
+/* Owner 2026-12-26 ("don't lock any settings while idle"): a max temperature is a VALUE that can be refused, not a
+ * locked setting. Lowering it below what the kiln currently reads would lower the Pico ceiling (abs_max_temp_c) under
+ * the live temperature: S1 then trips after 3 readings and the trip cannot be cleared until the kiln cools.
+ *
+ * Pure decision: returns true (REFUSE) iff all hold: the new ceiling target is positive (a target of 0 is "no
+ * opinion", nothing is written), the OLD ceiling is known and the new one is strictly lower (an unchanged or raised
+ * ceiling always saves), a live reading is available, and new_target_c < hot_c + SAFETY_CEILING_LIVE_MARGIN_C. An
+ * unknown old ceiling or a missing/faulted/stale reading (hot_valid false) never refuses. */
+#define SAFETY_CEILING_LIVE_MARGIN_C 10.0f
+bool safety_ceiling_policy_lowered_below_live(float old_target_c, bool old_known, float new_target_c,
+                                               bool hot_valid, float hot_c);
+
 #ifdef __cplusplus
 }
 #endif

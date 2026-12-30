@@ -1,0 +1,181 @@
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 1dd3a279c..8e88b0f90 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -296,6 +296,9 @@ static float g4_tail_rise(const thermal_guard_state_t *state, float now_c)
+ static void g1ct_slope_reset(thermal_guard_state_t *state)
+ {
+     state->g1s_n = state->g1s_t = state->g1s_y = state->g1s_tt = state->g1s_ty = 0.0f;
++    state->g1n_blk_sum = state->g1n_blk_t = state->g1n_blk_n = state->g1n_first = state->g1n_first_c = state->g1n_last = state->g1n_last_c = 0.0f;
++    state->g1n_prev = state->g1n_ss = state->g1n_nd = 0.0f;
++    state->g1n_have_first = state->g1n_have_last = state->g1n_have_prev = false;
+ }
+ 
+ void thermal_guard_restart_windows(thermal_guard_state_t *state)
+@@ -691,6 +694,38 @@ static bool g1_probe_tick(thermal_guard_state_t *state, const thermal_guard_cfg_
+ #else
+ #define G1CT_NOINLINE __attribute__((noinline))
+ #endif
++/* G1NOISE (docs/sim/G1NOISE_STUDY.md): on a window whose readings jump about (reading noise, the owner's top thermocouple stepping 5 to 8 C with its own heater) the rise is also taken between the MEAN of the
++ * window's first 60 s and the MEAN of its last whole 60 s (one heater window: the step pattern averages out, noise falls with the square root of 60), scaled from the distance between the two block centres to
++ * the window length, and the window is judged on the larger of that and the end-point rise. A zone that really does not rise has both near zero (a dead element is judged as before); a window judged on the
++ * means can only trip where the end points also trip, so the rule adds no trip. Jumpiness is the rms of the tick-to-tick differences divided by sqrt(2) (white noise: its own rms; a slow limit cycle, a ramp, a
++ * sliding thermocouple: about zero); a quiet window (the sim's 0.3 C peak to peak noise is 0.09 C, the tests' alternating 0.3 C 0.42 C, a resting real thermocouple 0.03 C) keeps the end points alone,
++ * byte for byte as before. Block bookkeeping is in the guard state next to the G-F sums and restarts with them. */
++#define THERMAL_GUARD_G1NOISE_BLOCK_S 60.0f
++#define THERMAL_GUARD_G1NOISE_JUMPY_C 0.5f
++static G1CT_NOINLINE void g1n_tick(thermal_guard_state_t *state, float meas_c, float dt_s)
++{
++    if (state->g1n_have_prev) {
++        const float d = meas_c - state->g1n_prev;
++        state->g1n_ss += d * d, state->g1n_nd += 1.0f;
++    }
++    state->g1n_prev = meas_c, state->g1n_have_prev = true;
++    state->g1n_blk_sum += meas_c, state->g1n_blk_n += 1.0f, state->g1n_blk_t += dt_s;
++    if (state->g1n_blk_t >= THERMAL_GUARD_G1NOISE_BLOCK_S - 0.01f) { /* a block is complete: the first one is the start mean, every later one replaces the last */
++        const float mean = state->g1n_blk_sum / state->g1n_blk_n, centre = state->progress_window_elapsed_s - 0.5f * state->g1n_blk_t;
++        if (!state->g1n_have_first) state->g1n_first = mean, state->g1n_first_c = centre, state->g1n_have_first = true;
++        else state->g1n_last = mean, state->g1n_last_c = centre, state->g1n_have_last = true;
++        state->g1n_blk_sum = state->g1n_blk_t = state->g1n_blk_n = 0.0f;
++    }
++}
++/* The window's rise from the two block means over the window length; -INFINITY when the window is quiet or has no two blocks 0.5 window lengths apart. */
++static G1CT_NOINLINE float g1n_mean_rise(const thermal_guard_state_t *state, float elapsed_s)
++{
++    if (!state->g1n_have_first || !state->g1n_have_last || !(state->g1n_nd >= 2.0f) || !(elapsed_s > 0.0f)) return -INFINITY;
++    if (!(state->g1n_ss >= 2.0f * THERMAL_GUARD_G1NOISE_JUMPY_C * THERMAL_GUARD_G1NOISE_JUMPY_C * state->g1n_nd)) return -INFINITY; /* quiet (a NaN also lands here) */
++    const float span = state->g1n_last_c - state->g1n_first_c;
++    if (!(span >= 0.5f * elapsed_s)) return -INFINITY;
++    return (state->g1n_last - state->g1n_first) * elapsed_s / span;
++}
+ /* Leaf helpers (no locals beyond the loop index): the executor stack budget has no room for a bigger thermal_guard_tick frame. */
+ static G1CT_NOINLINE void g1ct_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+ {
+@@ -700,6 +735,7 @@ static G1CT_NOINLINE void g1ct_tick(thermal_guard_state_t *state, const thermal_
+     if (isfinite(in->measurement_c)) { /* G-F sums: t in minutes from the window start, y relative to the window's first reading */
+         const float t = state->progress_window_elapsed_s / 60.0f, y = in->measurement_c - state->progress_window_start_c;
+         state->g1s_n += 1.0f, state->g1s_t += t, state->g1s_y += y, state->g1s_tt += t * t, state->g1s_ty += t * y;
++        g1n_tick(state, in->measurement_c, in->dt_s);
+     }
+ }
+ /* G-F: least-squares slope of the window's reading in C per minute from the running sums; false (deny) when there are too few samples to define one. */
+@@ -1078,11 +1114,19 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                      * so take the smaller of the two deltas -- never later
+                      * than raw alone. lead_c == 0 leaves delta unchanged. */
+                     float delta_comp = delta + (lead_c - state->progress_window_start_lead_c);
++                    float lead_adj = 0.0f;
+                     if (delta_comp < delta) {
++                        lead_adj = delta_comp - delta;
+                         delta = delta_comp;
+                     }
+                     float elapsed_min = state->progress_window_elapsed_s / 60.0f;
+                     if (climbing) {
++                        /* G1NOISE: guard 1 only (guard 2 below keeps the end points); the same lead term rides on the mean rise. */
++                        const float mean_rise = g1n_mean_rise(state, state->progress_window_elapsed_s) + lead_adj;
++                        if (mean_rise > delta) { /* cap: the means may lift the end points only by what the noise can explain (8 x the tick-to-tick rms); a bigger gap is a real swing (a limit cycle), not noise */
++                            const float cap = delta + 8.0f * sqrtf(state->g1n_ss / (state->g1n_nd > 1.0f ? state->g1n_nd : 1.0f));
++                            delta = mean_rise < cap ? mean_rise : cap;
++                        }
+                         /* Guard 1: heating, below setpoint, must be rising --
+                          * UNLESS the caller has already proven this element
+                          * genuinely heats (in->progress_rise_check_relaxed, see
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 3c5883dab..38c9ac7d3 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -551,6 +551,8 @@ typedef struct {
+     float progress_window_cmd_duty_s; /* round 6: the same sum on the commanded (probe-forced) duty; guard 2 judges this one */
+     float progress_window_ct_s;     /* g1ct: seconds of this window with a fresh, usable CT reading at or above the absolute threshold (ct_g4_threshold_a); the zone element carried current. Reset with the window */
+     float g1s_n, g1s_t, g1s_y, g1s_tt, g1s_ty; /* g1ct gate G-F: least-squares slope of the reading over the guard 1 window as running sums (samples, sum t, sum y, sum t^2, sum t*y; t in minutes from the window start, y relative to the window's first reading). Reset with the window */
++    float g1n_blk_sum, g1n_blk_t, g1n_blk_n, g1n_first, g1n_first_c, g1n_last, g1n_last_c, g1n_prev, g1n_ss, g1n_nd; /* G1NOISE: the open 60 s block (sum, seconds, count), the first complete block's mean and centre, the last complete block's mean and centre (seconds from the window start), the previous reading and the sum of squared tick differences with their count (the jumpiness gate). Reset with the G-F sums */
++    bool g1n_have_first, g1n_have_last, g1n_have_prev;
+     float progress_window_start_sp_c; /* cool: setpoint when this window started; a fall since then is the zone's own programmed fall (guards 1 and 2 judge the reading against it) */
+     float sp_prev_c;                  /* setpoint at the start of the current 60 s block (guard 1/2 window active) */
+     float sp_mark_s;                  /* age of that block, s */
+diff --git a/firmware/KilnFW/App/test/test_thermal_guard.c b/firmware/KilnFW/App/test/test_thermal_guard.c
+index 483b70d39..a96329978 100644
+--- a/firmware/KilnFW/App/test/test_thermal_guard.c
++++ b/firmware/KilnFW/App/test/test_thermal_guard.c
+@@ -688,6 +688,74 @@ static int g3n_run(float rise_c_per_min, float noise_pp, uint32_t seed, int tick
+     return trip_at;
+ }
+ 
++/* G1NOISE (docs/sim/G1NOISE_STUDY.md): on a jumpy window guard 1 judges the larger of the end-point rise and the rise between the means of the window's first and last 60 s, so reading noise (and the
++ * top thermocouple's steps with its own heater) does not turn a healthy slow climb into "heating failed", while a zone that does not rise is judged as before. 1 s ticks, a hot kiln at the rail
++ * (the slow-climb bar of 0.15 C/min, 2.25 C in 15 min). `edge_c`: the reading is edge_c high on the window's first tick (tick 1) and edge_c low on its closing tick (901); `alt_c`: +-alt_c alternating
++ * on every tick (the jumpiness gate wants 0.5 C rms of tick-to-tick scatter, 0.71 C of alternation). */
++static int g1n_run(float rise_c_per_min, float noise_pp, float step_c, float edge_c, float alt_c, uint32_t seed, int ticks)
++{
++    thermal_guard_state_t s;
++    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f, .progress_window_s = 900.0f};
++    thermal_guard_reset(&s);
++    thermal_guard_input_t in = base_input();
++    in.dt_s = 1.0f;
++    in.duty_rail = 1.0f;
++    in.commanded_duty = 1.0f;
++    in.slow_climb_ok = true;
++    in.setpoint_c = 1250.0f;
++    uint32_t rng = seed * 2654435761u + 777u;
++    for (int i = 1; i <= ticks; i++) {
++        const float steps = (step_c > 0.0f && ((i / 30) & 1)) ? step_c : 0.0f; /* a square offset: 30 s on, 30 s off, like a heater window at half duty */
++        const float edge = (i == 1) ? edge_c : ((i == 901) ? -edge_c : 0.0f);
++        in.measurement_c = 1000.0f + rise_c_per_min * (float)i / 60.0f + noise_pp * g3n_uniform(&rng) + steps + edge + ((i & 1) ? alt_c : -alt_c);
++        if (thermal_guard_tick(&s, &cfg, &in)) return s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED ? i : -2;
++    }
++    return -1;
++}
++static void test_g1noise_mean(void)
++{
++    TEST_SECTION("G1NOISE: guard 1 judges the larger of the end-point rise and the 60 s mean rise on a jumpy window");
++    /* a healthy climb (bar 0.15 C/min), 20 seeds, three windows: uniform noise of 0, 2, 3 and 5 C peak to peak and 8 C steps with the heater (30 s on, 30 s off) */
++    const float rise[5] = {0.19f, 0.19f, 0.19f, 0.21f, 0.19f};
++    const float noise[5] = {0.0f, 2.0f, 3.0f, 5.0f, 0.0f};
++    const float step[5] = {0.0f, 0.0f, 0.0f, 0.0f, 8.0f};
++    for (int c = 0; c < 5; c++) {
++        int trips = 0;
++        for (uint32_t seed = 1; seed <= 20; seed++) trips += g1n_run(rise[c], noise[c], step[c], 0.0f, 0.0f, seed, 2700) >= 0;
++        char msg[170];
++        snprintf(msg, sizeof msg, "healthy %.2f C/min climb, %.0f C noise, %.0f C heater steps, 20 seeds, 3 windows: no heating-failed trip (%d)", (double)rise[c], (double)noise[c], (double)step[c], trips);
++        TEST_CHECK(trips == 0, msg);
++    }
++    /* the end points alone would trip: reading 3 C high on the window's first tick and 3 C low on its closing tick, 1 C alternating (0.71 C rms scatter, jumpy): the means carry it; quiet (no alternation): it trips as before */
++    TEST_CHECK(g1n_run(0.21f, 0.0f, 0.0f, 3.0f, 1.0f, 1, 905) < 0, "0.21 C/min climb with a high first and a low closing reading on a jumpy window: no trip (60 s means)");
++    TEST_CHECK(g1n_run(0.21f, 0.0f, 0.0f, 3.0f, 0.0f, 1, 905) == 901, "the same end points on a QUIET window: heating failed at tick 901, the end-point rule is unchanged");
++    /* a zone that does not rise: trips at the first window close without noise, and by the second window for every seed with 3 C noise and with 8 C steps (the end points can only delay it by one window, as before) */
++    TEST_CHECK(g1n_run(0.02f, 0.0f, 0.0f, 0.0f, 0.0f, 1, 2700) == 901, "near-flat zone (0.02 C/min), no noise: heating failed at the first window close (tick 901); a flat reading would be the frozen guard's");
++    int worst = 0, missed = 0;
++    for (uint32_t seed = 1; seed <= 20; seed++) {
++        const int t = g1n_run(0.0f, 3.0f, 0.0f, 0.0f, 0.0f, seed, 2700);
++        if (t < 0) missed++; else if (t > worst) worst = t;
++    }
++    TEST_CHECK(missed == 0 && worst <= 1802, "flat zone with 3 C noise: every one of 20 seeds trips heating failed by the second window");
++    printf("  g1noise flat zone, 3 C noise: latest trip tick %d\n", worst);
++    missed = 0; worst = 0;
++    for (uint32_t seed = 1; seed <= 20; seed++) {
++        const int t = g1n_run(0.0f, 0.0f, 8.0f, 0.0f, 0.0f, seed, 2700);
++        if (t < 0) missed++; else if (t > worst) worst = t;
++    }
++    TEST_CHECK(missed == 0 && worst <= 1802, "flat zone with 8 C heater steps: trips heating failed by the second window");
++    /* a weak climb at 0.06 C/min (well under the 0.15 bar) with 3 C noise still trips */
++    missed = 0;
++    for (uint32_t seed = 1; seed <= 20; seed++) missed += g1n_run(0.06f, 3.0f, 0.0f, 0.0f, 0.0f, seed, 2700) < 0;
++    TEST_CHECK(missed == 0, "climb of 0.06 C/min with 3 C noise: heating failed within three windows for all 20 seeds");
++    /* a noise-free slow climb under the bar trips at the first close, as before (quiet window, end points) */
++    TEST_CHECK(g1n_run(0.10f, 0.0f, 0.0f, 0.0f, 0.0f, 1, 2700) == 901, "noise-free 0.10 C/min climb: heating failed at tick 901");
++    /* the mean rise does not see a reading that slides away from a climbing truth as a climb: a climb of 0.04 C/min (a slide of 0.46 C/min against a 0.5 C/min truth) with 3 C noise trips */
++    missed = 0;
++    for (uint32_t seed = 1; seed <= 20; seed++) missed += g1n_run(0.04f, 3.0f, 0.0f, 0.0f, 0.0f, seed, 2700) < 0;
++    TEST_CHECK(missed == 0, "slow slide (0.04 C/min net) with 3 C noise: heating failed within three windows for all 20 seeds");
++}
++
+ static void test_g3noise_span(void)
+ {
+     TEST_SECTION("G3NOISE: guard 3 rate path over a 180 s span -- no false welded-relay fault under reading noise; a real weld is still caught; span history is reset with the rate state");
+@@ -3021,6 +3089,7 @@ void run_test_thermal_guard(void)
+     test_g3planrise_gap();
+     test_g3early();
+     test_g3noise_span();
++    test_g1noise_mean();
+     test_tcdrop_low4_margin_baseline_not_taken_on_held_tick();
+     g3gate_tests();
+     szct_tests();

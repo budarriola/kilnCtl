@@ -1,0 +1,4 @@
+sim_witness: witness-cone whole-firing simulations (docs/WITNESS_CONE.md sec 9.3)
+sim_witness: D4 withdrawal events over W7/W10/W15/T8: 388
+sim_witness: 304 checks, 0 failed, 1 known MISS(es) reported, 0 resolved-but-listed, 677.9 s
+EXITED 0 after 678 s

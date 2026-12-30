@@ -62,6 +62,13 @@ uint16_t ui_page_profile_picker_format_row_index(uint8_t page, uint8_t slot, uin
  * Used after a delete shrinks id_count out from under the current page. */
 uint8_t ui_page_profile_picker_format_clamp_page(uint8_t page, uint8_t id_count, uint8_t rows_per_page);
 
+/* AUDIT5 LOW-4: a Wi-Fi name as the LCD font can draw it. The default font has plain ASCII only, so every
+ * non-ASCII character (a whole UTF-8 sequence) becomes one '?' and, when anything was replaced, " #xxxx" (a
+ * 4-digit hex code of the real name) is appended so two networks that both show "????" stay tellable apart.
+ * Control characters are replaced too. `out_cap` of 40 or more holds the longest result (32 + 6 + NUL);
+ * a smaller buffer truncates, never overflows. Returns the number of replaced characters. */
+size_t ui_page_profile_picker_format_net_name(const char *ssid, char *out, size_t out_cap);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1660,7 +1660,10 @@ def _recovery_board_state_refusals(host: Optional[str], allow_link_down: bool = 
         return [], [f"board state (profile/ARMED/interlock/link) could not be read: {exc}"], []
     notes: "list[str]" = []
     hazards, unreadable = recovery_flash.board_state_refusals(
-        pf, ota_matrix._read_armed_latch_conditions, allow_link_down=allow_link_down, notes=notes)
+        pf, ota_matrix._read_armed_latch_conditions, allow_link_down=allow_link_down, notes=notes,
+        # Both callers (flash_firmware, flash_recovery) are firmware updates:
+        # owner decision 2026-11-27, temperature does not block one.
+        allow_temperature_interlock=True)
     return hazards, unreadable, notes
 
 

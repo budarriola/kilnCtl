@@ -8,6 +8,7 @@
 #include "esp_http_server.h"
 #include "http_auth_http.h" // kiln_http_register() -- WEB_AUTH_PLAN.md section 5
 
+#include "event_log.h"
 #include "log_store.h"
 #include "wifi_provision_http.h"
 
@@ -47,9 +48,23 @@ static esp_err_t stream_kind(httpd_req_t *req, log_store_kind_t kind)
     esp_err_t err = ESP_OK;
     size_t rec_len = 0;
 
+    size_t bad = 0;
     while (err == ESP_OK && log_store_reader_next(rd, record, LOG_STORE_MAX_RECORD_LEN, &rec_len)) {
         size_t n = rec_len < LOG_STORE_MAX_RECORD_LEN ? rec_len : LOG_STORE_MAX_RECORD_LEN;
+        /* AUDIT5 LOW-6: only whole, recognisable records go out. A 0-byte chunk would END the response
+         * (httpd_resp_send_chunk's terminator) and drop every later record; a wrong-size or wrong-magic one
+         * would make the decoder refuse the stream. Count what is left out and say so at the end. */
+        if (!event_log_stream_record_ok(record, n)) {
+            bad++;
+            continue;
+        }
         err = httpd_resp_send_chunk(req, (const char *)record, n);
+    }
+    bad += log_store_reader_skipped(rd);
+    if (err == ESP_OK && bad > 0) {
+        uint8_t mrec[EVENT_LOG_RECORD_SIZE];
+        event_log_encode_skipped_marker((uint32_t)bad, mrec);
+        err = httpd_resp_send_chunk(req, (const char *)mrec, sizeof(mrec));
     }
 
     log_store_reader_close(rd);

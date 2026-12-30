@@ -1,0 +1,109 @@
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 43503e8c1..1c77261b6 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -5,6 +5,7 @@
+ #include <math.h>
+ #include <stdarg.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ /* Fallback defaults, substituted by effective_f()/effective_ticks() below
+@@ -262,6 +263,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
+     state->progress_window_max_c = 0.0f;
+     state->progress_window_min_duty = 0.0f;
+     state->progress_window_duty_s = 0.0f;
++    state->progress_window_ct_s = 0.0f;
+     state->g2_duty_s = 0.0f;
+     state->g2_armed = false; /* reset-one-side: the armed second check belongs to the window above */
+     state->g2_elapsed_s = 0.0f;
+@@ -381,6 +383,36 @@ static bool g12_window_at_rail(float duty_s, float elapsed_s)
+     return elapsed_s > 0.0f && duty_s >= THERMAL_GUARD_G12_AT_RAIL_FRAC * elapsed_s;
+ }
+ 
++
++/* G1SLOW STUDY (TEMPORARY, removed before the commit): candidate selector read from G1SLOW_MODE. 0 today, 1 CT + peer, 2 CT only, 3 judge only at 0.95 average duty,
++ * 4 best reading of the window, 5 rate floor scaled by the zone's own full-power rate. */
++static int g1s_mode(void)
++{
++    static int m = -1;
++    if (m < 0) { const char *e = getenv("G1SLOW_MODE"); m = e ? atoi(e) : 1; }
++    return m;
++}
++static float g1ct_thr(const thermal_guard_input_t *in)
++{
++    return (isfinite(in->ct_g4_threshold_a) && in->ct_g4_threshold_a > 0.0f) ? in->ct_g4_threshold_a : in->ct_weld_threshold_a;
++}
++#define THERMAL_GUARD_G1CT_ON_FRAC 0.5f
++#define THERMAL_GUARD_G1CT_PEER_C 35.0f
++/* g1ct: the window's element carried current (ct seconds at least half of the window's rail-normalised duty seconds) and another valid, comparable zone reads within PEER_C of this one */
++static bool g1_ct_peer_relief(const thermal_guard_state_t *state, const thermal_guard_input_t *in)
++{
++    const int m = g1s_mode();
++    if (m != 1 && m != 2) return false;
++    if (!(state->progress_window_duty_s > 0.0f) || !(state->progress_window_ct_s >= THERMAL_GUARD_G1CT_ON_FRAC * state->progress_window_duty_s)) return false;
++    if (m == 2) return true;
++    if (!in->peer_c || !in->peer_ok || !isfinite(in->measurement_c)) return false;
++    for (uint8_t i = 0; i < in->peer_count; i++) {
++        if (i == in->peer_index_self || !in->peer_ok[i] || !isfinite(in->peer_c[i])) continue;
++        if (in->peer_is_on_off && in->peer_is_on_off[i]) continue;
++        if (fabsf(in->peer_c[i] - in->measurement_c) <= THERMAL_GUARD_G1CT_PEER_C) return true;
++    }
++    return false;
++}
+ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
+                         const thermal_guard_input_t *in)
+ {
+@@ -499,10 +531,12 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+             state->sp_fall_c_per_min = 0.0f;
+             state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+             state->progress_window_duty_s = 0.0f;
++            state->progress_window_ct_s = 0.0f;
+             state->g2_armed = false;
+         } else {
+             state->progress_window_elapsed_s += in->dt_s;
+             state->progress_window_duty_s += g12_duty_frac(in) * in->dt_s;
++            if (in->ct_evidence && isfinite(in->ct_current_a) && in->ct_current_a >= g1ct_thr(in)) state->progress_window_ct_s += in->dt_s;
+             /* the setpoint's fall as a 60 s BLOCK rate (not per tick: a laggard-following setpoint jitters by a few hundredths of a C per tick) */
+             state->sp_mark_s += in->dt_s;
+             if (state->sp_mark_s >= 60.0f) {
+@@ -568,6 +602,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     state->progress_window_start_lead_c = lead_c;
+                     state->progress_window_elapsed_s = 0.0f;
+                     state->progress_window_duty_s = 0.0f;
++                    state->progress_window_ct_s = 0.0f;
+                     state->progress_window_min_c = in->measurement_c;
+                     state->progress_window_max_c = in->measurement_c;
+                 }
+@@ -740,7 +775,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                          * duty/rate fails every compare = no relief. */
+                         bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
+                                          (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
+-                        if (delta < expected && !g1_relief && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
++                        if (g1s_mode() == 5 && in->full_power_rate_c_per_min > 0.0f && expected > 0.5f * in->full_power_rate_c_per_min * elapsed_min) expected = 0.5f * in->full_power_rate_c_per_min * elapsed_min;
++                        const bool g1s_skip = (g1s_mode() == 3 && (state->progress_window_duty_s < 0.95f * state->progress_window_elapsed_s || state->progress_window_start_sp_c - in->setpoint_c > 0.0f)) || (g1s_mode() == 4 && state->progress_window_max_c - state->progress_window_start_c >= expected);
++                        if (delta < expected && !g1_relief && !g1s_skip && !g1_ct_peer_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
+                             !in->g1_defer) {
+                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,
+                                  "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta,
+@@ -781,6 +818,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     state->progress_window_elapsed_s = 0.0f;
+                     state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+                     state->progress_window_duty_s = 0.0f;
++                    state->progress_window_ct_s = 0.0f;
+                 }
+             }
+         }
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.h b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+index 70ccd8712..bdbcdf7e2 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.h
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.h
+@@ -500,6 +500,7 @@ typedef struct {
+     float progress_window_min_c;
+     float progress_window_max_c;
+     float progress_window_duty_s;   /* g12 gate: sum over the window ticks of (commanded duty / rail) x dt; the window-average duty fraction is this over progress_window_elapsed_s */
++    float progress_window_ct_s;     /* g1ct: seconds of this window with a fresh, usable CT reading at or above the absolute threshold (ct_g4_threshold_a); the zone element carried current. Reset with the window */
+     float progress_window_start_sp_c; /* cool: setpoint when this window started; a fall since then is the zone's own programmed fall (guards 1 and 2 judge the reading against it) */
+     float sp_prev_c;                  /* setpoint at the start of the current 60 s block (guard 1/2 window active) */
+     float sp_mark_s;                  /* age of that block, s */

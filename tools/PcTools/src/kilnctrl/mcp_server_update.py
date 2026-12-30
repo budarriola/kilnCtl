@@ -776,7 +776,8 @@ def _legacy_install_status(host: str) -> Optional[dict]:
             "last_install": {"state": "none", "code": "none", "reason": "none"}, "legacy_precheck": True}
 
 
-def _install_impl(confirm: object, wait_s: float, host: Optional[str], cap_s: float) -> str:
+def _install_impl(confirm: object, wait_s: float, host: Optional[str], cap_s: float,
+                  force: bool = False, allow_downgrade: bool = False, confirm_downgrade: str = "") -> str:
     t0 = time.monotonic()
     # Whole call (initial GET, POST, settle sleep and polling) stays under the
     # caller's silence limit: deadline cap_s from entry, every read clamped to it.
@@ -850,7 +851,7 @@ def _install_impl(confirm: object, wait_s: float, host: Optional[str], cap_s: fl
         _INSTALL_INFLIGHT.add(resolved)
     old_pend = _PENDING_INSTALL.get(resolved)
     try:
-        return _install_confirmed(resolved, before, deadline)
+        return _install_confirmed(resolved, before, deadline, force, allow_downgrade, confirm_downgrade)
     except Exception as exc:  # noqa: BLE001
         cur = _PENDING_INSTALL.get(resolved)
         if cur is not None and cur is not old_pend:
@@ -864,7 +865,8 @@ def _install_impl(confirm: object, wait_s: float, host: Optional[str], cap_s: fl
             _INSTALL_INFLIGHT.discard(resolved)
 
 
-def _install_confirmed(resolved: str, before: dict, deadline: float) -> str:
+def _install_confirmed(resolved: str, before: dict, deadline: float, force: bool = False,
+                       allow_downgrade: bool = False, confirm_downgrade: str = "") -> str:
     if not before.get("staged") or before.get("stage_busy"):
         return f"REFUSED: no verified stage ready (staged={before.get('staged')}, stage_busy={before.get('stage_busy')}) (host={resolved})"
     _EXPIRED_INSTALL.pop(resolved, None)
@@ -876,7 +878,8 @@ def _install_confirmed(resolved: str, before: dict, deadline: float) -> str:
     t_pre = time.monotonic()  # after the read returned: transit time must not count as board time
     post_unknown = False
     try:
-        uhc.start_install(resolved)
+        uhc.start_install(resolved, force=force is True, allow_downgrade=allow_downgrade is True,
+                          confirm_downgrade=confirm_downgrade if isinstance(confirm_downgrade, str) else "")
     except uhc.UpdateHttpError as exc:
         if exc.status is not None:
             return f"FAILED: install refused or lost: {_refusal_text(exc)} (host={resolved})"
@@ -970,7 +973,8 @@ def _install_confirmed(resolved: str, before: dict, deadline: float) -> str:
 
 
 @_core._tool()
-def update_install_staged(confirm: bool = False, wait_s: float = _SYNC_WAIT_CAP_S, host: Optional[str] = None) -> str:
+def update_install_staged(confirm: bool = False, wait_s: float = _SYNC_WAIT_CAP_S, host: Optional[str] = None,
+                          force: bool = False, allow_downgrade: bool = False, confirm_downgrade: str = "") -> str:
     """Install the VERIFIED staged image unattended (POST /api/update/install,
     ROUTE_TIER_ADMIN, form confirm=1). The board writes a one-shot request,
     reboots into the recovery image, which applies the stage (bounded to 3
@@ -994,10 +998,12 @@ def update_install_staged(confirm: bool = False, wait_s: float = _SYNC_WAIT_CAP_
     matches and last_install is ok. The whole install can take about 4 minutes,
     longer than one call: prefer ``update_install_start`` (background job).
     UNKNOWN means it may still be running, so poll again with
-    update_install_staged(confirm=False). FAILED means a recorded failure."""
+    update_install_staged(confirm=False). FAILED means a recorded failure.
+    The board re-runs the full update policy at install time (M6): a stage that needed ``force`` or
+    ``allow_downgrade`` + ``confirm_downgrade`` (the image version) needs the same here, or the board answers 409."""
     if confirm is not True:
         return _install_impl(False, wait_s, host, _SYNC_WAIT_CAP_S)
-    return _install_impl(True, wait_s, host, _SYNC_WAIT_CAP_S)
+    return _install_impl(True, wait_s, host, _SYNC_WAIT_CAP_S, force, allow_downgrade, confirm_downgrade)
 
 
 def classify_install_report(report: str) -> str:
@@ -1012,7 +1018,8 @@ def classify_install_report(report: str) -> str:
 
 
 @_core._tool()
-def update_install_start(confirm: bool = False, host: Optional[str] = None) -> str:
+def update_install_start(confirm: bool = False, host: Optional[str] = None, force: bool = False,
+                        allow_downgrade: bool = False, confirm_downgrade: str = "") -> str:
     """Background twin of `update_install_staged`: returns a job id at once.
 
     The job calls the real install routine with ``confirm`` unchanged, so the
@@ -1032,7 +1039,7 @@ def update_install_start(confirm: bool = False, host: Optional[str] = None) -> s
         return _install_impl(confirm, 0.0, host, _SYNC_WAIT_CAP_S)
     job_id = build_jobs.start_job(
         "update_install_staged",
-        lambda: _install_impl(True, _BG_WAIT_S, host, _BG_WAIT_S),
+        lambda: _install_impl(True, _BG_WAIT_S, host, _BG_WAIT_S, force, allow_downgrade, confirm_downgrade),
         {"host": host, "wait_s": _BG_WAIT_S},
         classify=classify_install_report)
     return (f"bench-job {job_id}: STARTED (update_install_staged). Poll "

@@ -134,9 +134,17 @@ typedef enum {
  * opaque blob in kiln_nvs, a SEPARATE key from kiln_cfg_store's own blob
  * key -- this record's own corruption must never be confused with, or
  * capable of corrupting, the slot store itself. */
+/* Record layout versions. Version 1 is the original layout with no version field (rollback_blob[896]); it is frozen as
+ * kiln_cfg_swap_pending_v1_t in kiln_cfg_swap.c and recognised BY SIZE (load converts it). Version 2 (this struct)
+ * carries rec_version in what was struct padding. When ZONES_CONFIG_BLOB_MAX_SIZE next grows: freeze this struct as
+ * _v2_t in kiln_cfg_swap.c, add a size case to load_pending_ex(), bump KILN_CFG_SWAP_REC_VERSION, and add a fixture
+ * (docs/CONFIG_MIGRATION_CHAIN.md, "kiln-config swap record"). */
+#define KILN_CFG_SWAP_REC_VERSION 2u
+
 typedef struct {
     uint32_t crc32;
     uint8_t marker; /* kiln_cfg_swap_marker_t */
+    uint8_t rec_version; /* KILN_CFG_SWAP_REC_VERSION; fills padding, so every later offset matches version 1 */
     int32_t target_id;
     int32_t previous_active_id;
     uint16_t rollback_blob_len;
@@ -209,6 +217,9 @@ void kiln_cfg_swap_set_link(SafetyLinkClass *link_or_null);
  * (PICO_OPEN: before anything but the raise-first ceiling reaches the Pico)
  * or rolls back, so the persisted marker never lags behind the two sides. */
 #define KILN_CFG_SWAP_REASON_ACTIVE_ID_UNSAVED_PREFIX "Kiln config applied on"
+/* CFGOWN P1: on SUCCESS, reason_out carries this one line when the old kiln's measured heater currents and cone offsets
+ * were cleared because the new configuration is a different kiln. Empty on success otherwise. */
+#define KILN_CFG_SWAP_NOTE_MEASURE_AGAIN "The heater currents and cone offsets of the previous kiln were cleared; measure them again for this kiln."
 bool kiln_cfg_swap_apply(int32_t target_id, bool ack_no_safety_processor, char *reason_out, size_t reason_cap,
                          bool *out_diverged);
 

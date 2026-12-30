@@ -1,0 +1,313 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index f8c354417..509a3a7c2 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -587,6 +587,7 @@ void profile_executor_ncn_run_start(void)
+     EXEC_MASK_CLEAR(g4_sample_mask, 0xFFu);
+     for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; s_exec.g1nc_s[gz] = 0.0f; s_exec.g1nc_od[gz] = 0.0f; plateau_hist_reset(&s_exec.plateau[gz]); }
+     s_exec.ncn_estop = false;
++    profile_executor_g3p_run_start(); /* G3PULSE: the start-of-run sensor pulse is per firing (a resume starts it again) */
+     stallend_reset(&s_exec.stall_end); /* STALLEND: the window is per firing (a resume starts it empty) */
+     g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
+ }
+@@ -621,6 +622,110 @@ static GUARD3_NOINLINE void nocthot_note(thermal_guard_input_t *gin, uint8_t zi,
+     gin->g1_peers_low = !held_off; /* no relief (the zone judges as on dev) when the limit is used up or the peers throttle */
+ }
+ 
++/* G3PULSE (docs/sim/G3PULSE_STUDY.md): proof of the current sensor of a zone that stays passive. In the first GUARD3P_ARM_END_S seconds of a RUNNING firing (cold start, warm start, resume; never an
++ * autotune run, never a paused firing) each driving zone with its own unshared, calibrated current sensor that has not yet shown on-current gets ONE pulse through the normal heater path: the pulse
++ * duty (the minimum on-time plus 1 s over the window) is handed to heater_output_duty() in place of a lower PID duty, so the window renders the minimum on-time. One zone at a time (a zone waits while
++ * another one pulses). The pulse is not relay-on time for the guard 3 latch (g3_on_a, g3_noi_s) and not evidence for guard 4 (g4_seen_mask); guard 3 reads the pulse seconds (and GUARD3P_TAIL_S after) as a stale CT sample, so the pulse current is never a weld verdict and its heat-off window is not restarted. Current of at least the weld threshold in the pulse sets g3p_a: that proves the sensor to guard 3 (ct_veto) for
++ * the rest of the run (as for a zone that fired once), and not at all once a relay-on second below the threshold was seen (g3_noi_s: stricter than the 30 s latch). No current in the pulse: nothing changes (today's behaviour). Executor task only. */
++#define GUARD3P_ARM_END_S 200.0f
++#define GUARD3P_ABOVE_SP_C 3.0f
++#define GUARD3P_MAX_MARGIN_C 50.0f
++#define GUARD3P_MAX_MINON_MS 20000u
++#define GUARD3P_TAIL_S 3.0f
++#define GUARD3P_RUN_CAP_S 40.0f
++static float g3p_duty_value(const zone_runtime_t *z)
++{
++    uint32_t mo = z->heater_cfg.min_on_ms;
++    if (mo < HEATER_MIN_ON_MS_FLOOR) mo = HEATER_MIN_ON_MS_FLOOR;
++    if (mo > GUARD3P_MAX_MINON_MS || z->heater_cfg.window_ms < 3u * mo) return 0.0f; /* a slow relay or a short window: no pulse */
++    return (float)(mo + 1000u) / (float)z->heater_cfg.window_ms;
++}
++void profile_executor_g3p_run_start(void)
++{
++    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
++        s_exec.g3p_state[zi] = 0;
++        s_exec.g3p_t_s[zi] = 0.0f;
++        s_exec.g3p_off_s[zi] = 0.0f;
++        s_exec.g3p_a[zi] = 0.0f;
++        s_exec.g3p_age_s[zi] = 0.0f;
++    }
++}
++static GUARD3_NOINLINE bool g3p_other_pulsing(uint8_t zi)
++{
++    for (uint8_t zj = 0; zj < MAX31856_CHANNEL_COUNT; zj++) if (zj != zi && (s_exec.g3p_state[zj] == 1u || s_exec.g3p_state[zj] == 2u)) return true;
++    return false;
++}
++/* 0 = not now (wait), 1 = pulse this zone, 2 = never (done) */
++static GUARD3_NOINLINE int g3p_decide(const zone_runtime_t *z, uint8_t zi, float duty, bool sensor_ok, float pd)
++{
++    float cur_a = 0.0f, thr_a = 0.0f;
++    const g3ct_t ct = guard3_ct_probe_snap(&s_g3, zi, &cur_a, &thr_a);
++    if (s_exec.g3p_t_s[zi] < 3.0f) return 0; /* the snapshot of the first ticks may be left over from the previous run */
++    if (ct == G3CT_NONE) return 2;
++    if (pd <= 0.0f || z->rt_active || z->faulted || z->monitor_only || z->guard_state.is_tripped) return 2;
++    if (!sensor_ok || z->tc_held || z->heat_blocked) return 0; /* not now: the arming window (GUARD3P_ARM_END_S) decides */
++    if (ct == G3CT_OK && cur_a >= thr_a && !z->relay_commanded_on) return 0; /* current with the relay off: never energize a zone the sensor shows flowing current in (a weld verdict is guard 3's, not a pulse) */
++    if (s_exec.g3_on_a[zi] >= thr_a || (s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u) return 2; /* proven already */
++    if (duty >= pd) return 0; /* the PID asks for at least the pulse now: the heater reads the duty at a window start only, so wait: a zone that heats on its own proves itself (checked above) */
++    float max_c = 0.0f, min_c = 0.0f;
++    (void)zones_config_get_temp_limits(zi, &max_c, &min_c);
++    if (max_c > 0.0f && z->actual_c > max_c - GUARD3P_MAX_MARGIN_C) return 0;
++    if (z->actual_c > zone_commanded_setpoint_c(z, zi) + GUARD3P_ABOVE_SP_C) return 0;
++    if (profile_executor_guard_duty_rail(zi) < pd) return 0; /* the bootstrap limit does not allow it */
++    uint8_t mask = 0;
++    if (!zones_config_get_relay_mask(zi, &mask) || mask == 0) return 2;
++    for (uint8_t zj = 0; zj < MAX31856_CHANNEL_COUNT; zj++) { /* shared relay: no pulse */
++        uint8_t m2 = 0;
++        if (zj != zi && zones_config_get_relay_mask(zj, &m2) && (m2 & mask)) return 2;
++    }
++    if (ct == G3CT_STALE) return 0;
++    return g3p_other_pulsing(zi) ? 0 : 1;
++}
++float exec_g3pulse_duty(zone_runtime_t *z, uint8_t zi, float duty, bool sensor_ok, float dt_s)
++{
++    if (zi >= MAX31856_CHANNEL_COUNT || s_exec.state != PROFILE_EXEC_RUNNING || s_exec.at_run || !(dt_s > 0.0f)) return duty;
++    uint8_t *st = &s_exec.g3p_state[zi];
++    s_exec.g3p_t_s[zi] += dt_s;
++    if (*st >= 2u) return duty;
++    if (s_exec.g3p_t_s[zi] > GUARD3P_ARM_END_S) { *st = 3; return duty; }
++    const float pd = g3p_duty_value(z);
++    const int d = g3p_decide(z, zi, duty, sensor_ok, pd);
++    if (d == 2) { *st = 3; return duty; }
++    if (d == 0) { *st = 0; return duty; }
++    *st = 1;
++    return pd;
++}
++/* after heater_output_duty(): did the window that carries the pulse open? */
++void exec_g3pulse_after(zone_runtime_t *z, uint8_t zi, float dt_s)
++{
++    if (zi >= MAX31856_CHANNEL_COUNT) return;
++    uint8_t *st = &s_exec.g3p_state[zi];
++    if (*st == 1u) {
++        if (z->heater_state.window_elapsed_ms == 0u) { /* a window opened this tick: it carries the pulse, or the pulse was not rendered (give up, nothing else changes) */
++            if (z->heater_state.relay_on) { *st = 2; s_exec.g3p_off_s[zi] = 0.0f; s_exec.g3p_a[zi] = 0.0f; s_exec.g3p_age_s[zi] = 0.0f; } else { *st = 3; }
++        }
++    } else if (*st == 2u) {
++        if (z->heater_state.relay_on) s_exec.g3p_off_s[zi] = 0.0f; else s_exec.g3p_off_s[zi] += dt_s;
++        s_exec.g3p_age_s[zi] += dt_s; /* the run time of the pulse state (the cap) */
++        if (s_exec.g3p_off_s[zi] >= GUARD3P_TAIL_S || s_exec.g3p_age_s[zi] > GUARD3P_RUN_CAP_S) { *st = 3; s_exec.g3p_age_s[zi] = 0.0f; }
++    }
++}
++/* the sampling and the proof, from guard3_fill_input() after the shared evidence was filled (fresh snapshot of this tick) */
++static GUARD3_NOINLINE void g3p_note(thermal_guard_input_t *gin, uint8_t zi, float dt_s)
++{
++    float cur_a = 0.0f, thr_a = 0.0f;
++    const g3ct_t ct = guard3_ct_probe_snap(&s_g3, zi, &cur_a, &thr_a);
++    const zone_runtime_t *z = &s_exec.zones[zi];
++    if (s_exec.g3p_state[zi] == 2u && ct == G3CT_OK && z->relay_commanded_on && cur_a >= thr_a && !(s_exec.g3p_a[zi] >= thr_a)) {
++        s_exec.g3p_a[zi] = cur_a;
++    }
++    if (s_exec.g3p_state[zi] == 3u && s_exec.g3p_a[zi] >= thr_a) {
++        if (s_exec.g3_noi_s[zi] > 0.0f) s_exec.g3p_a[zi] = 0.0f; /* the sensor has shown a relay-on second without current: the proof is gone (a passive zone keeps it for the run, like a zone that fired once) */
++    }
++    if (ct == G3CT_OK && s_exec.g3p_state[zi] == 3u && s_exec.g3p_a[zi] >= thr_a) gin->ct_veto = true;
++    if (s_exec.g3p_state[zi] == 2u) gin->ct_stale = true; /* the pulse current is not a weld: guard 3 reads these seconds (and the 3 s tail) like a stale sample, its heat-off window keeps running (neither counts nor resets) */
++}
++
+ /* g3lag: fills the guard 3 context of the guard input for zone zi (its own noinline frame keeps these locals off the
+  * executor task entry's stack). temp_c is the zone's raw reading; exempt[] the on/off and monitor-only zones. */
+ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_t zi, float temp_c, float dt_s,
+@@ -649,7 +754,8 @@ static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_
+     gin->other_zones_duty = dn > 0 ? dsum / (float)dn : 0.0f;
+     gin->g3_neighbours = dn_plan > 0 && !s_exec.at_run; /* G3PLANRISE: not in an autotune run (its ramp follows the wizard maximum) */
+     /* rtct: while the forced CT window holds the relay off the heater decision is not relay-on time (the hold is decided later this tick, after this fill) */
+-    guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on && !ridethru_window_open(z), z->relay_commanded_on, dt_s);
++    guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on && !ridethru_window_open(z) && s_exec.g3p_state[zi] != 2u, z->relay_commanded_on, dt_s); /* G3PULSE: the pulse is no relay-on time for the latch */
++    g3p_note(gin, zi, dt_s);
+     nocthot_note(gin, zi, dt_s, dmax);
+     nocur_tick(zi, gin, z->relay_commanded_on, dt_s);
+ }
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+index c4fa1e40e..d840c7d42 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -1039,6 +1039,14 @@ typedef struct {
+     struct { boot_pi_t bp; float ramp_rate_c_per_s; bool enabled, unwound, primed; } at_bp[MAX31856_CHANNEL_COUNT];
+     float g3_noi_s[MAX31856_CHANNEL_COUNT]; /* g3lag MED-1: relay-on seconds (fresh link) with CT current below the weld threshold since current was last seen; cleared at start */
+     float g3_on_a[MAX31856_CHANNEL_COUNT]; /* g3lag M1: highest CT current seen with the zone relay on THIS run (cleared at start) */
++    /* G3PULSE (docs/sim/G3PULSE_STUDY.md): one short start-of-run relay pulse per driving zone whose own current sensor is not yet proven, so the CT plausibility of guard 3 (ct_veto) exists for a zone that stays passive.
++     * g3p_state 0 pending, 1 armed (pulse duty handed to the heater), 2 pulse running, 3 done; g3p_t_s run seconds since the run start (per zone); g3p_off_s seconds since the pulse relay opened;
++     * g3p_a highest CT current seen in the pulse; g3p_age_s seconds the pulse state has run (cap). Cleared at every run start (profile_executor_ncn_run_start). Executor task only. */
++    uint8_t g3p_state[MAX31856_CHANNEL_COUNT];
++    float g3p_t_s[MAX31856_CHANNEL_COUNT];
++    float g3p_off_s[MAX31856_CHANNEL_COUNT];
++    float g3p_a[MAX31856_CHANNEL_COUNT];
++    float g3p_age_s[MAX31856_CHANNEL_COUNT];
+     /* ctnormdrift: stored-normal-current drift notice (advice only, never gates or trips). Per zone: seconds the relay has been
+      * on in the current stretch, qualifying on-seconds and amp-seconds of the current 60 s window; ctn_mask bit zi = notice set.
+      * Cleared at every run start (profile_executor_run.c), never by pause/resume. */
+@@ -1510,6 +1518,9 @@ void firing_stats_cache_store(uint8_t profile_id, uint32_t started_unix_s);
+ void apply_relay(uint8_t zi, bool want_on);
+ float profile_executor_guard_commanded_duty(bool heat_blocked, float intended_duty);
+ void profile_executor_ncn_run_start(void); /* L3: run start clears the no-current notice for every zone */
++void profile_executor_g3p_run_start(void); /* G3PULSE: per-firing state of the start-of-run sensor pulse */
++float exec_g3pulse_duty(zone_runtime_t *z, uint8_t zi, float duty, bool sensor_ok, float dt_s); /* G3PULSE: duty handed to the heater (the pulse duty while a pulse is armed) */
++void exec_g3pulse_after(zone_runtime_t *z, uint8_t zi, float dt_s);
+ float profile_executor_guard_duty_rail(uint8_t zi); /* G12: this zone's upper duty limit this tick (guards 1/2 judge at 0.85 of it) */
+ float profile_executor_guard_sanity_rate(float configured_rate_c_per_min, float target_rate_c_per_s);
+ float profile_executor_guard_sanity_rate_ex(float configured_rate_c_per_min, float target_rate_c_per_s,
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index 2268fc5b7..713597c43 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -390,7 +390,8 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+     z->duty_breakdown.final_commanded = boosted_duty;
+     uint32_t elapsed_before = z->heater_state.window_elapsed_ms;
+     bool was_started = z->heater_state.window_started;
+-    *out_want_relay_on = heater_output_duty(&z->heater_state, &z->heater_cfg, boosted_duty, dt_ms);
++    *out_want_relay_on = heater_output_duty(&z->heater_state, &z->heater_cfg, exec_g3pulse_duty(z, zi, boosted_duty, sensor_ok_zi, dt_s), dt_ms); /* G3PULSE: identity unless a start-of-run sensor pulse is armed */
++    exec_g3pulse_after(z, zi, dt_s);
+     /* A fresh window opened this tick iff window_elapsed_ms got reset to 0
+      * -- the only place heater_output_duty() sets it to exactly 0 is the
+      * new-window branch (see its comment); 1Hz ticks against a >=1s window
+diff --git a/firmware/KilnFW/App/test/test_profile_executor_prestart.c b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+index e39b16779..4f5b7962c 100644
+--- a/firmware/KilnFW/App/test/test_profile_executor_prestart.c
++++ b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+@@ -6919,7 +6919,7 @@ static void test_rtct_call_site_order(void)
+         "ridethru_window_apply(z, zones_config_zone_is_tc_less_onoff(zi), s_exec.state == PROFILE_EXEC_RUNNING, s_exec.state == PROFILE_EXEC_PAUSED, heat_blocked_for_guards, &gin, &want_relay_on[zi],",
+         "ridethru_ct_guard_tick(z, zones_config_zone_is_tc_less_onoff(zi), &gin)",
+         "apply_relay(zi, want_relay_on[zi]);",
+-        "guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on && !ridethru_window_open(z), z->relay_commanded_on, dt_s);", /* L3: the plausibility latch does not count a hold as relay-on time */
++        "guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on && !ridethru_window_open(z) && s_exec.g3p_state[zi] != 2u, z->relay_commanded_on, dt_s);", /* L3: the plausibility latch does not count a hold as relay-on time */
+     };
+     const char *pos[6] = {0};
+     for (int i = 0; i < 6; i++) {
+@@ -13898,6 +13898,115 @@ static int g3gate_ticks_to_trip(zone_runtime_t *z, thermal_guard_input_t *in, in
+     for (int t = 1; t <= max_ticks; t++) if (ridethru_ct_guard_tick(z, false, in)) return t;
+     return 0;
+ }
++/* G3PULSE: the start-of-run sensor pulse, through the real exec_g3pulse_duty / heater_output_duty / exec_g3pulse_after / guard3_fill_input. One tick per second; the link current follows the relay of the previous tick. */
++static void g3p_setup(float min_on_ms, float actual_c, float target_c)
++{
++    g3_wiring_reset();
++    s_exec.state = PROFILE_EXEC_RUNNING;
++    s_exec.target_c = target_c;
++    g_stub_relay_mask[0] = 0x01u;
++    zone_runtime_t *z = &s_exec.zones[0];
++    z->active = true;
++    z->heater_cfg.window_ms = 60000u; z->heater_cfg.min_on_ms = (uint32_t)min_on_ms; z->heater_cfg.min_off_ms = 2000u;
++    z->actual_c = actual_c;
++    profile_executor_g3p_run_start();
++}
++static int g3p_run(int secs, float natural_duty, float on_amps, thermal_guard_input_t *last)
++{
++    zone_runtime_t *z = &s_exec.zones[0];
++    int on_ticks = 0;
++    for (int i = 0; i < secs; i++) {
++        const float d = exec_g3pulse_duty(z, 0, natural_duty, true, 1.0f);
++        z->heater_state.relay_on = heater_output_duty(&z->heater_state, &z->heater_cfg, d, 1000u);
++        exec_g3pulse_after(z, 0, 1.0f);
++        g3_link(true, 500u, z->relay_commanded_on ? on_amps : 0.0f, 0.0f, 0.0f);
++        thermal_guard_input_t g = g3_fill(0, z->actual_c);
++        if (last) *last = g;
++        z->relay_commanded_on = z->heater_state.relay_on;
++        if (z->heater_state.relay_on) on_ticks++;
++    }
++    return on_ticks;
++}
++static void test_g3pulse(void)
++{
++    TEST_SECTION("G3PULSE: one start-of-run relay pulse proves the current sensor of a passive zone");
++    thermal_guard_input_t g;
++    g3p_setup(10000.0f, 20.0f, 20.0f);
++    int on = g3p_run(250, 0.0f, 12.0f, &g);
++    TEST_CHECK(on >= 10 && on <= 14, "an unproven passive zone with a working sensor: ONE pulse of the minimum on-time (plus 1 s), 10 to 14 relay-on seconds in 250 s");
++    TEST_CHECK(s_exec.g3p_state[0] == 3u && g.ct_evidence && g.ct_veto, "after the pulse the zone is done and guard 3 has its sensor proof (ct_veto)");
++    TEST_CHECK(s_exec.g3_on_a[0] == 0.0f && !((s_exec.g4_seen_mask & 1u) != 0u) && !g.ct_live_run, "the pulse is no relay-on evidence for the guard 3 latch or for guard 4");
++    on = g3p_run(1500, 0.0f, 12.0f, &g);
++    TEST_CHECK(on == 0, "no second pulse");
++    /* no time expiry: a passive zone keeps the proof for the run (as a zone that fired once keeps its latch) */
++    g = (thermal_guard_input_t){0};
++    g3p_run(20000, 0.0f, 12.0f, &g);
++    TEST_CHECK(g.ct_veto && s_exec.g3_on_a[0] == 0.0f, "20000 s later the passive zone still has the proof (no second pulse, no time expiry)");
++    /* dead sensor after the pulse: a relay-on second with no current drops it */
++    g3p_setup(10000.0f, 20.0f, 20.0f);
++    g3p_run(250, 0.0f, 12.0f, &g);
++    TEST_CHECK(g.ct_veto, "dead-sensor setup: proven by the pulse");
++    s_exec.g3_noi_s[0] = 1.0f; /* the executor latch saw a relay-on second without current */
++    g3p_run(1, 0.0f, 12.0f, &g);
++    TEST_CHECK(!g.ct_veto, "a relay-on second below the threshold after the pulse drops the proof");
++    /* no current in the pulse */
++    g3p_setup(10000.0f, 20.0f, 20.0f);
++    on = g3p_run(250, 0.0f, 0.0f, &g);
++    TEST_CHECK(on >= 10 && s_exec.g3p_state[0] == 3u && !g.ct_veto && s_exec.g3p_a[0] == 0.0f, "a pulse that shows no current leaves the sensor unproven, no veto, no other change");
++    /* the guard feed: guard 3 reads the pulse as a stale CT sample, its commanded duty stays what the PID asked for */
++    g3p_setup(10000.0f, 20.0f, 20.0f);
++    int stale_pulse = 0, stale_other = 0;
++    for (int i = 0; i < 100; i++) {
++        thermal_guard_input_t gi;
++        g3p_run(1, 0.0f, 12.0f, &gi);
++        if (s_exec.g3p_state[0] == 2u) { if (gi.ct_stale) stale_pulse++; } else if (gi.ct_stale) stale_other++;
++    }
++    TEST_CHECK(stale_pulse >= 10 && stale_other == 0, "guard 3 sees the pulse seconds as a stale CT sample (neither counts nor resets), and no other tick");
++    /* cases that never pulse */
++    g3p_setup(10000.0f, 20.0f, 20.0f); s_exec.g3_on_a[0] = 12.0f;
++    TEST_CHECK(g3p_run(250, 0.0f, 12.0f, &g) == 0, "a sensor already proven this run: no pulse");
++    g3p_setup(10000.0f, 20.0f, 20.0f); s_exec.state = PROFILE_EXEC_PAUSED;
++    TEST_CHECK(g3p_run(250, 0.0f, 12.0f, &g) == 0, "a paused firing: no pulse");
++    g3p_setup(10000.0f, 20.0f, 20.0f); s_exec.at_run = true;
++    TEST_CHECK(g3p_run(250, 0.0f, 12.0f, &g) == 0, "an autotune run: no pulse");
++    g3p_setup(10000.0f, 100.0f, 20.0f);
++    TEST_CHECK(g3p_run(250, 0.0f, 12.0f, &g) == 0, "a zone more than 3 C above its setpoint: no pulse");
++    g3p_setup(10000.0f, 20.0f, 20.0f); g_stub_max_temp_c[0] = 40.0f;
++    TEST_CHECK(g3p_run(250, 0.0f, 12.0f, &g) == 0, "a zone within 50 C of its maximum temperature: no pulse");
++    g_stub_max_temp_c[0] = 0.0f;
++    g3p_setup(10000.0f, 20.0f, 20.0f); g_stub_relay_mask[1] = 0x01u; s_exec.zones[1].active = true;
++    TEST_CHECK(g3p_run(250, 0.0f, 12.0f, &g) == 0, "a relay shared with another zone: no pulse");
++    g_stub_relay_mask[1] = 0;
++    g3p_setup(30000.0f, 20.0f, 20.0f);
++    TEST_CHECK(g3p_run(250, 0.0f, 12.0f, &g) == 0, "a slow relay (minimum on-time over 20 s): no pulse");
++    g3p_setup(10000.0f, 20.0f, 20.0f); s_exec.zones[0].rt_active = true;
++    TEST_CHECK(g3p_run(250, 0.0f, 12.0f, &g) == 0, "a zone in ride-through: no pulse");
++    g3p_setup(10000.0f, 20.0f, 20.0f);
++    {
++        int pulsed = 0;
++        for (int i = 0; i < 250; i++) { /* the sensor shows 12 A the whole time with the relay off: a weld suspect, never energized */
++            zone_runtime_t *zz = &s_exec.zones[0];
++            const float d = exec_g3pulse_duty(zz, 0, 0.0f, true, 1.0f);
++            zz->heater_state.relay_on = heater_output_duty(&zz->heater_state, &zz->heater_cfg, d, 1000u);
++            exec_g3pulse_after(zz, 0, 1.0f);
++            g3_link(true, 500u, 12.0f, 0.0f, 0.0f);
++            (void)g3_fill(0, 20.0f);
++            zz->relay_commanded_on = zz->heater_state.relay_on;
++            if (zz->heater_state.relay_on) pulsed++;
++        }
++        TEST_CHECK(pulsed == 0, "current flowing with the relay off: no pulse (a weld suspect is never energized)");
++    }
++    g3p_setup(10000.0f, 20.0f, 20.0f); g3_stub_params(true, 0, 0.0f, true, false);
++    TEST_CHECK(g3p_run(250, 0.0f, 12.0f, &g) == 0 && !g.ct_evidence, "a kiln without a current sensor: no pulse, nothing changes");
++    g3p_setup(10000.0f, 20.0f, 20.0f);
++    TEST_CHECK(g3p_run(250, 0.5f, 12.0f, &g) > 100 && s_exec.g3p_a[0] == 0.0f && s_exec.g3_on_a[0] >= 11.0f, "a driven zone heats on its own (duty 0.5): the normal latch proves it, the pulse never runs");
++    /* a start-of-run call clears it (a resume pulses again) */
++    g3p_setup(10000.0f, 20.0f, 20.0f);
++    g3p_run(250, 0.0f, 12.0f, &g);
++    profile_executor_g3p_run_start();
++    TEST_CHECK(s_exec.g3p_state[0] == 0u && s_exec.g3p_a[0] == 0.0f, "run start clears the pulse state");
++    g3_wiring_done();
++}
+ static void test_g3gate_followups(void)
+ {
+     TEST_SECTION("g3gate follow-ups: other latched reasons, stale ticks, re-entry, pause/resume");
+@@ -25391,6 +25500,7 @@ void run_test_profile_executor_prestart(void)
+     test_guard3_call_sites_in_executor_loop();
+     test_g3gate_executor();
+     test_g3gate_followups();
++    test_g3pulse();
+     test_ct_norm_drift_notice();
+     test_g4f_window_and_rule_e();
+     test_ct_norm_drift_never_gates();

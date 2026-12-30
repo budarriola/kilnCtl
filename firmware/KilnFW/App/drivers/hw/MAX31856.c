@@ -231,10 +231,10 @@ static uint8_t max31856_sample_count(uint8_t cr1)
 
 /* Unlocked core of MAX31856_conversion_time_ms(); the public wrapper takes the
  * mutex. */
-static uint32_t max31856_conv_ms(const MAX31856Class *ch, bool one_shot)
+static uint32_t max31856_conv_ms_raw(uint8_t cr0, uint8_t cr1, bool one_shot)
 {
-    bool filter_50hz = (ch->cr0_shadow & MAX31856_CR0_FILTER_50HZ) != 0;
-    uint32_t samples = max31856_sample_count(ch->cr1_shadow);
+    bool filter_50hz = (cr0 & MAX31856_CR0_FILTER_50HZ) != 0;
+    uint32_t samples = max31856_sample_count(cr1);
     uint32_t base;
     uint32_t adder;
 
@@ -248,6 +248,11 @@ static uint32_t max31856_conv_ms(const MAX31856Class *ch, bool one_shot)
     }
 
     return base + (samples - 1u) * adder;
+}
+
+static uint32_t max31856_conv_ms(const MAX31856Class *ch, bool one_shot)
+{
+    return max31856_conv_ms_raw(ch->cr0_shadow, ch->cr1_shadow, one_shot);
 }
 
 /* Marks "a conversion is on its way, and the earliest its result can exist is
@@ -707,9 +712,9 @@ esp_err_t MAX31856_deinit(MAX31856Class *ch)
      * above: this path frees this driver's own bookkeeping (ch->dev_attached
      * goes false, the channel is fully usable again from this driver's point
      * of view) but leaves the ESP-IDF SPI device slot attached underneath.
-     * MAX31856_deinit() itself is not called anywhere in this firmware today
-     * (grep confirms), so this is not a live leak on any current boot/runtime
-     * path -- flagged rather than silently dropped; add
+     * MAX31856_deinit() is only called from the boot-time init/configure
+     * failure paths (never at runtime: it races lock waiters, ZR-17), so this
+     * is not a live runtime leak -- flagged rather than silently dropped; add
      * hal_spi_device_detach() to interface/hal_spi.h (and every backend) if a
      * real repeated attach/detach cycle is ever needed. */
     if (ch->dev_attached) {
@@ -855,6 +860,66 @@ esp_err_t MAX31856_start_all(MAX31856BusClass *bus, MAX31856Class *channels,
 
 /* --- Configuration ----------------------------------------------------- */
 
+/* ZR-23: ~DRDY is released only by reading the temperature registers, not by
+ * writing CR0. After the part is stopped (or repaired) a conversion that
+ * completed under the OLD configuration would still look fresh; this dummy
+ * burst (the same CJTH..SR read MAX31856_read uses) discards it. Lock held. */
+static esp_err_t max31856_discard_pending_result(MAX31856Class *ch)
+{
+    uint8_t buf[6];
+    return max31856_read_burst(ch, MAX31856_REG_CJTH, buf, sizeof(buf));
+}
+
+#define MAX31856_REPAIR_FAST_TRIES 3u /* ZR-32 */
+#define MAX31856_REPAIR_COUNT_MAX 14u /* ZR-40: bounded cycle 3..14, one log per 12 passes */
+
+/* ZR-40: backoff is derived from the failure count (no separate flag). */
+static bool max31856_repair_backoff(const MAX31856Class *ch)
+{
+    return ch->repair_fail_count >= MAX31856_REPAIR_FAST_TRIES;
+}
+
+/* ZR-30/36: the dummy read does not stop a conversion still in flight under the
+ * old configuration (the datasheet does not say a CR0 write aborts one). Any
+ * DRDY before now + the longest one-shot conversion time of the part's old
+ * config (shadows, or the live config at repair) and the new one is stale.
+ * `other_*` is the second config (intended at configure, live at repair). Lock held. */
+static void max31856_start_discard(MAX31856Class *ch, uint8_t other_cr0, uint8_t other_cr1)
+{
+    uint32_t a = max31856_conv_ms(ch, true);
+    uint32_t b = max31856_conv_ms_raw(other_cr0, other_cr1, true);
+    uint32_t ms = a > b ? a : b;
+    /* ZR-43: round the conversion time up to whole ticks and add one: the current
+     * tick is partly gone, so plain truncation can be a full tick short. */
+    uint32_t ticks = max31856_discard_ticks(ms, (uint32_t)portTICK_PERIOD_MS);
+    TickType_t until = xTaskGetTickCount() + (TickType_t)ticks;
+    /* ZR-42: an open window is never shortened by a later, shorter one. */
+    if (!ch->discard_active || (int32_t)(until - ch->discard_until_tick) > 0) {
+        ch->discard_until_tick = until;
+    }
+    ch->discard_active = true;
+}
+
+/* True strictly before the deadline. Lock held. */
+static bool max31856_discard_before_deadline(const MAX31856Class *ch)
+{
+    return ch->discard_active && (int32_t)(xTaskGetTickCount() - ch->discard_until_tick) < 0;
+}
+
+/* ZR-36: a read inside the window, and the FIRST read at/after the deadline, are
+ * stale (a stale ~DRDY stays asserted until read, so time alone cannot expire
+ * it). That read releases DRDY and closes the window. Lock held. */
+static bool max31856_discard_consume_read(MAX31856Class *ch)
+{
+    if (!ch->discard_active) {
+        return false;
+    }
+    if ((int32_t)(xTaskGetTickCount() - ch->discard_until_tick) >= 0) {
+        ch->discard_active = false;
+    }
+    return true;
+}
+
 esp_err_t MAX31856_configure(MAX31856Class *ch, const MAX31856Config *cfg)
 {
     if (!ch || !cfg) {
@@ -892,33 +957,73 @@ esp_err_t MAX31856_configure(MAX31856Class *ch, const MAX31856Config *cfg)
      * filter bit actually changed, which is cheaper to reason about than
      * comparing against the shadow and conditionally stopping. */
     esp_err_t err = max31856_write_u8(ch, MAX31856_REG_CR0, cr0_stopped);
-    if (err == ESP_OK) {
-        ch->cr0_shadow = cr0_stopped;
-        max31856_disarm_result(ch); /* nothing is converting right now */
+    if (err != ESP_OK) {
+        /* Step 1 failed: nothing was changed as far as the driver knows, so
+         * shadows and the good-result history stay as they were. */
+        ESP_LOGE(TAG, "ch%u: configure step 1 failed: %s", ch->channel, esp_err_to_name(err));
+        max31856_unlock(ch);
+        return err;
+    }
+    max31856_start_discard(ch, cr0_stopped, cr1); /* ZR-30/36: OLD shadows vs the new config */
+    ch->cr0_shadow = cr0_stopped;
+    max31856_disarm_result(ch); /* nothing is converting right now */
+    /* ZR-20: a conversion linearised for the old tc_type must not stay ok
+     * with a real age once the part is stopped for reconfiguration. */
+    ch->has_good_result = false;
 
-        /* Step 2: CR1 while still stopped -- "The Thermocouple Voltage
-         * Conversion Averaging Mode settings should not be changed while
-         * conversions are taking place." */
-        err = max31856_write_u8(ch, MAX31856_REG_CR1, cr1);
-        if (err == ESP_OK) {
-            ch->cr1_shadow = cr1;
-        }
+    const uint8_t cr0_running = (uint8_t)(cr0_stopped | MAX31856_CR0_CMODE);
+    const uint8_t cr0_intended = cfg->auto_convert ? cr0_running : cr0_stopped;
+
+    /* ZR-23: release ~DRDY so a conversion made with the old tc_type is not
+     * reported fresh. A failed dummy read is handled like a failed write. */
+    err = max31856_discard_pending_result(ch);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "ch%u: configure DRDY release read failed: %s; live_check will repair",
+                 ch->channel, esp_err_to_name(err));
+        goto intended_unconfirmed;
     }
 
+    /* Step 2: CR1 while still stopped -- "The Thermocouple Voltage
+     * Conversion Averaging Mode settings should not be changed while
+     * conversions are taking place." */
+    err = max31856_write_u8(ch, MAX31856_REG_CR1, cr1);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "ch%u: configure step 2 (CR1) failed: %s; live_check will repair",
+                 ch->channel, esp_err_to_name(err));
+intended_unconfirmed:
+        /* ZR-17/18/19: no runtime deinit (it races lock waiters). Record the
+         * INTENDED state in the shadows, so MAX31856_live_check sees the part
+         * differ (CR1 unconfirmed, CMODE still off) and rewrites it. Until
+         * then has_good_result is false: age UNKNOWN is not ok. */
+        ch->cr1_shadow = cr1;
+        ch->cr0_shadow = cr0_intended;
+        ch->cfg_unconfirmed = true; /* ZR-24 */
+        ch->repair_fail_count = 0u;
+        max31856_unlock(ch);
+        return err;
+    }
+    ch->cr1_shadow = cr1;
+
     /* Step 3: restore the requested conversion mode. */
-    if (err == ESP_OK && cfg->auto_convert) {
-        uint8_t cr0_running = (uint8_t)(cr0_stopped | MAX31856_CR0_CMODE);
+    if (cfg->auto_convert) {
         err = max31856_write_u8(ch, MAX31856_REG_CR0, cr0_running);
+        /* Intended running value in the shadow either way: on failure the part
+         * still has CMODE off, so live_check mismatches and repairs it. */
+        ch->cr0_shadow = cr0_running;
         if (err == ESP_OK) {
-            ch->cr0_shadow = cr0_running;
             /* The first conversion after CMODE goes high takes the longer
              * 1-shot time, not the steady-state automatic one. */
             max31856_arm_result(ch, true);
+        } else {
+            ch->cfg_unconfirmed = true; /* ZR-24 */
+            ch->repair_fail_count = 0u;
+            ESP_LOGE(TAG, "ch%u: configure step 3 (CR0 run) failed: %s; live_check will repair",
+                     ch->channel, esp_err_to_name(err));
         }
     }
-
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "ch%u: configure failed: %s", ch->channel, esp_err_to_name(err));
+    if (err == ESP_OK) {
+        ch->cfg_unconfirmed = false;
+        ch->repair_fail_count = 0u;
     }
 
     max31856_unlock(ch);
@@ -1129,6 +1234,28 @@ esp_err_t MAX31856_trigger_one_shot(MAX31856Class *ch)
         return ESP_ERR_TIMEOUT;
     }
 
+    /* ZR-24: the part may still hold the old CR1 (tc_type); a conversion now
+     * would carry a real age under the wrong type. live_check repairs first. */
+    /* ZR-30: also refused while a stale conversion may still complete (its
+     * DRDY would be indistinguishable from this one's and gets discarded). */
+    if (ch->cfg_unconfirmed) {
+        max31856_unlock(ch);
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* ZR-39: inside the window is a retry-soon condition, distinct from not ready. */
+    if (max31856_discard_before_deadline(ch)) {
+        max31856_unlock(ch);
+        return ESP_ERR_NOT_FINISHED;
+    }
+    /* ZR-36: release any pending (old-config) result before the new conversion,
+     * so a stale ~DRDY cannot pass for this one. Also closes an expired window. */
+    esp_err_t derr = max31856_discard_pending_result(ch);
+    if (derr != ESP_OK) {
+        max31856_unlock(ch);
+        return derr;
+    }
+    ch->discard_active = false;
+
     /* 1SHOT self-clears in hardware ("This bit self clears to 0"), so it is
      * written on top of the shadow but never stored in it -- otherwise every
      * later CR0 write would re-trigger a conversion. The conversion actually
@@ -1162,11 +1289,14 @@ esp_err_t MAX31856_read(MAX31856Class *ch, MAX31856Reading *out)
     if (!ch) {
         return ESP_ERR_INVALID_ARG;
     }
+    /* j7ride review L1: every answer, including the failure ones, carries the true conversion counter, so a failed
+     * read is never mistaken for a counter that fell back to 0 (the Pico would see N, 0, N as two advances). A plain
+     * u8 read; the writer only increments it under the channel lock. */
+    out->conv_count = ch->conv_count;
     if (!max31856_ready(ch)) {
         return ESP_ERR_INVALID_STATE;
     }
     out->channel = ch->channel;
-    out->continuous = (ch->cr0_shadow & MAX31856_CR0_CMODE) != 0;
 
     /* A finite wait: a caller that cannot get the lock gets the failure answer
      * already staged above (NaN, spi_failed) rather than blocking forever
@@ -1210,6 +1340,7 @@ esp_err_t MAX31856_read(MAX31856Class *ch, MAX31856Reading *out)
     out->tc_temperature_c = max31856_decode_tc(buf[2], buf[3], buf[4]);
     out->fault_status = buf[5];
     out->spi_failed = false;
+    out->continuous = (ch->cr0_shadow & MAX31856_CR0_CMODE) != 0;
 
     /* The transfer succeeded, which says nothing about whether the number it
      * carried means anything. An open thermocouple, an over/undervoltage input
@@ -1241,6 +1372,11 @@ esp_err_t MAX31856_read(MAX31856Class *ch, MAX31856Reading *out)
      * part that has stopped converting altogether. That limitation is why the
      * provider hook exists -- see MAX31856_drdy_provider_t. */
     bool fresh = drdy_known ? drdy_asserted : max31856_result_due(ch);
+    /* ZR-30: the registers were just read (DRDY released); a conversion that
+     * completes inside the discard window belongs to the old configuration. */
+    if (max31856_discard_consume_read(ch)) {
+        fresh = false;
+    }
     out->stale = !fresh;
 
     if (fresh) {
@@ -1260,10 +1396,15 @@ esp_err_t MAX31856_read(MAX31856Class *ch, MAX31856Reading *out)
      * carried a usable number: an open thermocouple keeps answering forever,
      * and letting that refresh the age would hide a dead sensor behind a
      * permanently young reading. */
-    if (fresh && !isnan(out->tc_temperature_c)) {
+    if (fresh && !isnan(out->tc_temperature_c) && !ch->cfg_unconfirmed) {
         ch->last_good_tick = xTaskGetTickCount();
         ch->has_good_result = true;
+        /* j7ride: a TRUE conversion is only proven by the hardware ~DRDY line; the timing fallback never counts. */
+        if (drdy_known && drdy_asserted) {
+            ch->conv_count++;
+        }
     }
+    out->conv_count = ch->conv_count;
     out->age_ms = max31856_age_ms(ch);
 
     max31856_log_faults(ch, out->fault_status);
@@ -1410,6 +1551,13 @@ esp_err_t MAX31856_clear_faults(MAX31856Class *ch)
         return ESP_ERR_TIMEOUT;
     }
 
+    /* ZR-33: the write below carries the CR0 shadow, CMODE included; with an
+     * unconfirmed configuration that could start conversions under the old CR1. */
+    if (ch->cfg_unconfirmed) {
+        max31856_unlock(ch);
+        return ESP_ERR_INVALID_STATE;
+    }
+
     if (!(ch->cr0_shadow & MAX31856_CR0_FAULT_INT)) {
         /* Comparator mode. FAULTCLR "has no effect in comparator mode"; the
          * status bits track the condition and drop on their own. Say so once
@@ -1462,13 +1610,16 @@ MAX31856LiveCheckResult MAX31856_live_check(MAX31856Class *ch, uint32_t now_ms)
     if (!max31856_lock(ch)) {
         return MAX31856_LIVE_SPI_ERROR;
     }
-    if (!ch->live_armed) {
+    /* ZR-24: an unconfirmed configuration is checked on the next call, not at
+     * the next 5 s slot (a pending suspect still waits its 100 ms recheck). */
+    const bool force_due = ch->cfg_unconfirmed && !max31856_repair_backoff(ch); /* ZR-32 */
+    if (!ch->live_armed && !force_due) {
         ch->live_armed = true;
         ch->live_next_due_ms = now_ms + MAX31856_LIVE_CHECK_INTERVAL_MS;
         max31856_unlock(ch);
         return MAX31856_LIVE_NOT_DUE;
     }
-    if ((int32_t)(now_ms - ch->live_next_due_ms) < 0) {
+    if (!(force_due && !ch->live_suspect) && (int32_t)(now_ms - ch->live_next_due_ms) < 0) {
         max31856_unlock(ch);
         return MAX31856_LIVE_NOT_DUE;
     }
@@ -1489,6 +1640,28 @@ MAX31856LiveCheckResult MAX31856_live_check(MAX31856Class *ch, uint32_t now_ms)
                  ((live[2] & MAX31856_MASK_ALL) == (ch->mask_shadow & MAX31856_MASK_ALL));
     if (match) {
         ch->live_suspect = false;
+        if (ch->cfg_unconfirmed) {
+            /* ZR-37: the skipped configure/repair dummy read never released ~DRDY;
+             * do it now and open a discard window. The flag stays set if it fails. */
+            max31856_start_discard(ch, ch->cr0_shadow, ch->cr1_shadow);
+            esp_err_t rerr = max31856_discard_pending_result(ch);
+            if (rerr != ESP_OK) {
+                if (ch->repair_fail_count < MAX31856_REPAIR_COUNT_MAX) {
+                    ch->repair_fail_count++;
+                }
+                max31856_unlock(ch);
+                return MAX31856_LIVE_SPI_ERROR;
+            }
+            ch->cfg_unconfirmed = false;
+            /* ZR-31: the part is right but the result was never re-armed (a
+             * step-3 write that landed yet reported a timeout). */
+            if (ch->cr0_shadow & MAX31856_CR0_CMODE) {
+                max31856_arm_result(ch, true);
+            } else {
+                max31856_disarm_result(ch);
+            }
+        }
+        ch->repair_fail_count = 0u;
         max31856_unlock(ch);
         return MAX31856_LIVE_OK;
     }
@@ -1506,11 +1679,20 @@ MAX31856LiveCheckResult MAX31856_live_check(MAX31856Class *ch, uint32_t now_ms)
     }
     ch->live_suspect = false;
 
-    ch->live_mismatch_count++;
-    ESP_LOGW(TAG, "ch%u: config read-back CR0=0x%02X CR1=0x%02X MASK=0x%02X, expected "
-             "0x%02X/0x%02X/0x%02X -- part reset? reconfiguring",
-             ch->channel, live[0], live[1], live[2], ch->cr0_shadow, ch->cr1_shadow,
-             ch->mask_shadow);
+    /* ZR-32: while repairs keep failing count the episode once per fast try and
+     * log at most every 12th pass. */
+    const bool quiet = max31856_repair_backoff(ch) && (ch->repair_fail_count % 12u) != 0u;
+    if (!max31856_repair_backoff(ch)) {
+        ch->live_mismatch_count++;
+    }
+    if (!quiet) {
+        ESP_LOGW(TAG, "ch%u: config read-back CR0=0x%02X CR1=0x%02X MASK=0x%02X, expected "
+                 "0x%02X/0x%02X/0x%02X -- part reset? reconfiguring",
+                 ch->channel, live[0], live[1], live[2], ch->cr0_shadow, ch->cr1_shadow,
+                 ch->mask_shadow);
+    }
+    /* ZR-30/38: window covers the part's LIVE config as well as the shadows. */
+    max31856_start_discard(ch, live[0], live[1]);
 
     /* Whatever the writes below do, nothing read before them can be trusted as
      * a conversion of the intended configuration: drop the good-result
@@ -1532,14 +1714,28 @@ MAX31856LiveCheckResult MAX31856_live_check(MAX31856Class *ch, uint32_t now_ms)
         err = max31856_write_u8(ch, MAX31856_REG_CR0, cr0_want);
     }
     if (err == ESP_OK) {
+        err = max31856_discard_pending_result(ch); /* ZR-23 */
+    }
+    if (err == ESP_OK) {
+        ch->cfg_unconfirmed = false;
+        ch->repair_fail_count = 0u;
         if (cr0_want & MAX31856_CR0_CMODE) {
             max31856_arm_result(ch, true); /* first conversion takes the long timing */
         } else {
             max31856_disarm_result(ch);
         }
     } else {
-        ESP_LOGE(TAG, "ch%u: reconfigure after mismatch failed: %s", ch->channel,
-                 esp_err_to_name(err));
+        /* ZR-32: stay fail-closed (flag stays set) but back off after 3 tries. */
+        /* ZR-40: bounded cycle 3..14 keeps the every-12th-pass log rate. */
+        if (ch->repair_fail_count >= MAX31856_REPAIR_COUNT_MAX) {
+            ch->repair_fail_count = MAX31856_REPAIR_FAST_TRIES;
+        } else {
+            ch->repair_fail_count++;
+        }
+        if (!quiet) {
+            ESP_LOGE(TAG, "ch%u: reconfigure after mismatch failed: %s", ch->channel,
+                     esp_err_to_name(err));
+        }
     }
     max31856_unlock(ch);
     return (err == ESP_OK) ? MAX31856_LIVE_RECONFIGURED : MAX31856_LIVE_RECONFIG_FAILED;
@@ -1588,6 +1784,29 @@ esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value)
     if (!max31856_lock(ch)) {
         return ESP_ERR_TIMEOUT;
     }
+    /* ZR-33: a CR0 write that turns conversions on while the configuration is
+     * unconfirmed would run them under the old CR1. */
+    if (ch->cfg_unconfirmed && (reg & 0x7Fu) == MAX31856_REG_CR0 &&
+        (value & (MAX31856_CR0_CMODE | MAX31856_CR0_ONESHOT))) {
+        max31856_unlock(ch);
+        return ESP_ERR_INVALID_STATE;
+    }
+    const uint8_t rr = (uint8_t)(reg & 0x7Fu);
+    const uint8_t old_cr0 = ch->cr0_shadow;
+    const uint8_t old_cr1 = ch->cr1_shadow;
+    if (rr == MAX31856_REG_CR0 && (value & MAX31856_CR0_ONESHOT)) {
+        /* ZR-46: same window check and DRDY-releasing dummy read as trigger_one_shot. */
+        if (max31856_discard_before_deadline(ch)) {
+            max31856_unlock(ch);
+            return ESP_ERR_NOT_FINISHED;
+        }
+        esp_err_t derr = max31856_discard_pending_result(ch);
+        if (derr != ESP_OK) {
+            max31856_unlock(ch);
+            return derr;
+        }
+        ch->discard_active = false;
+    }
     esp_err_t err = max31856_write_u8(ch, reg, value);
     if (err == ESP_OK) {
         /* Keep the shadows honest: a debug poke at CR0/CR1/MASK is a real
@@ -1613,6 +1832,42 @@ esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value)
                 break;
             default:
                 break;
+        }
+        /* ZR-54: fail-safe rule. Any CR0 change other than ONESHOT (CMODE
+         * included; the shadow already strips ONESHOT/FAULTCLR) or any CR1
+         * change can leave an old-config conversion running or latched, so
+         * always open the discard window (before the drain: a drain failure
+         * still leaves it open), drop the good result and drain DRDY. */
+        const bool changed = (rr == MAX31856_REG_CR0 && ch->cr0_shadow != old_cr0) ||
+                             (rr == MAX31856_REG_CR1 && value != old_cr1);
+        if (changed) {
+            max31856_start_discard(ch, old_cr0, old_cr1);
+            ch->has_good_result = false;
+            esp_err_t derr = max31856_discard_pending_result(ch);
+            if (derr != ESP_OK) {
+                ch->cfg_unconfirmed = true; /* ZR-24 */
+                max31856_unlock(ch);
+                return derr;
+            }
+        }
+    }
+    if (err != ESP_OK && (rr == MAX31856_REG_CR0 || rr == MAX31856_REG_CR1)) {
+        /* ZR-55: a write reported failed may still have landed (see ZR-31).
+         * Protect like a change: window sized from the old shadows and the
+         * intended value, drop the good result, mark the config unconfirmed
+         * so live_check repairs to the shadow. */
+        const uint8_t int_cr0 =
+            (rr == MAX31856_REG_CR0)
+                ? (uint8_t)(value & ~(MAX31856_CR0_ONESHOT | MAX31856_CR0_FAULTCLR))
+                : old_cr0;
+        const uint8_t int_cr1 = (rr == MAX31856_REG_CR1) ? value : old_cr1;
+        /* ZR-58: an intended value equal to the shadows (no-op, or ONESHOT/
+         * FAULTCLR only, already stripped) cannot change the config: no
+         * protection needed. */
+        if (int_cr0 != old_cr0 || int_cr1 != old_cr1) {
+            max31856_start_discard(ch, int_cr0, int_cr1);
+            ch->has_good_result = false;
+            ch->cfg_unconfirmed = true;
         }
     }
     max31856_unlock(ch);

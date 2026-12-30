@@ -1,0 +1,16 @@
+RXPLANT variant 3 ctot 22000 ct 1 maxramp 300
+RXZ 0 kp 0.0188502053 ki 5.47402466e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1111.6612 tau 11478.5778 dead 217.5 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000888713397 beta 4.51660163e-15 tamb 23.8 tlo 717.2 thi 948.5
+RXZ 1 kp 0.0092487523 ki 1.07020511e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2724.5625 tau 28806.7905 dead 223.75 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000247938674 beta 4.96155344e-14 tamb 23.8 tlo 717.2 thi 948.5
+RXZ 2 kp 0.0187659103 ki 4.60982458e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1182.75581 tau 13569.5042 dead 210 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000698473275 beta 6.12461301e-14 tamb 23.8 tlo 717.2 thi 948.5
+RXPROF 201 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1130 7200 | q4b P1130 H7200
+RXPROF 202 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1130 14400 | q4b P1130 H14400
+RXPROF 203 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1130 21600 | q4b P1130 H21600
+RXPROF 204 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1130 36000 | q4b P1130 H36000
+RXPROF 205 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1150 7200 | q4b P1150 H7200
+RXPROF 206 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1150 14400 | q4b P1150 H14400
+RXPROF 207 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1150 21600 | q4b P1150 H21600
+RXPROF 208 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1150 36000 | q4b P1150 H36000
+RXPROF 209 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1165 7200 | q4b P1165 H7200
+RXPROF 210 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1165 14400 | q4b P1165 H14400
+RXPROF 211 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1165 21600 | q4b P1165 H21600
+RXPROF 212 cone 29 xc 29 lpc 0 planf 0 n 2 | 150 1100 0 60 1165 36000 | q4b P1165 H36000

@@ -1,0 +1,7 @@
+cand plant level | hours saved mean(min..max) | longer | new-ref | new-acc | acc base->cand | cone04 d(band) | cone6 d(band) | cone10 d(band) | trips base->cand | worse?
+A120_60 onez default | -0.00 (-0.00..-0.00) | 0 | 0 | 0 | 6/6->6/6 | +0.00(0.05) | +0.00(0.05) | +0.00(0.05) | firing 0->0 (new-accept rows 0), autotune 0->0 | no
+A120_60 onez cone6 | -0.00 (-0.00..-0.00) | 0 | 0 | 0 | 6/6->6/6 | +0.00(0.05) | +0.00(0.05) | +0.00(0.05) | firing 0->0 (new-accept rows 0), autotune 0->0 | no
+A150_60 onez default | -0.00 (-0.00..-0.00) | 0 | 0 | 0 | 6/6->6/6 | +0.00(0.05) | +0.00(0.05) | +0.00(0.05) | firing 0->0 (new-accept rows 0), autotune 0->0 | no
+A150_60 onez cone6 | -0.00 (-0.00..-0.00) | 0 | 0 | 0 | 6/6->6/6 | +0.00(0.05) | +0.00(0.05) | +0.00(0.05) | firing 0->0 (new-accept rows 0), autotune 0->0 | no
+B45 onez default | +0.66 (+0.47..+0.89) | 0 | 0 | 0 | 6/6->6/6 | +0.00(0.05) | +0.01(0.05) | +0.00(0.05) | firing 0->0 (new-accept rows 0), autotune 0->0 | no
+B45 onez cone6 | +0.78 (+0.66..+0.99) | 0 | 0 | 0 | 6/6->6/6 | +0.00(0.05) | -0.00(0.05) | -0.01(0.05) | firing 0->0 (new-accept rows 0), autotune 0->0 | no

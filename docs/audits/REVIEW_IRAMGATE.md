@@ -27,7 +27,7 @@ firmware path needs a fix before release.
 - ELF check: `s_store` sits at `0x3c2c96b0`, size `0x42ec` (17132 B), in the PSRAM range.
 
 **`persist_scratch_alloc()` swaps.** Every swap is 1:1 `malloc(n)` -> `persist_scratch_alloc(n)` with the same `n`, and each buffer is still released by the same `free()`. The ten sites:
-- `autotune_engine_guard.c:257`
+- `autotune_engine_guard.c`
 - `firing_compare.c:78-80`, frees at 82-84 and 221-223
 - `dashboard_autotune_http.c:547-548`
 - `dashboard_exec_http.c:630-631`

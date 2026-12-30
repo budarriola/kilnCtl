@@ -9,7 +9,7 @@
 > This plan starts once `docs/KILN_PROFILES_PLAN.md` is finished. It does not
 > re-plan anything that plan, `docs/SETUP_WIZARD.md`,
 > `firmware/SaftyFW/docs/CT_COMMISSIONING_PLAN.md`, `docs/ON_OFF_ZONE.md`
-> or `docs/ITER_TUNE_REDESIGN_PLAN.md` already owns; where release depends on
+> already owns; where release depends on
 > one of those, it is named as a dependency rather than duplicated.
 
 ## 0. What "release" means here, and why that changes the bar
@@ -1537,7 +1537,7 @@ and field-upgrade regressions:
   "0 = no fuzzy adjustment, i.e. behaves exactly like classic PID" — 0 lands
   on the OFF side here, not the sentinel-trap shape.
 - **Upgraded board (pre-v10 record, no `fuzzy_strength_pct` field at all):**
-  `zones_config_convert.c:300`'s `convert_zone_v9()` also starts with
+  the (since deleted) `convert_zone_v9()` in `zones_config_convert.c` also starts with
   `memset(d, 0, sizeof(*d))` and deliberately does not touch
   `fuzzy_strength_pct` (its own comment at line 331), so an absent record
   upconverts to 0/OFF, not enabled — the same class of bug the OTA-status and

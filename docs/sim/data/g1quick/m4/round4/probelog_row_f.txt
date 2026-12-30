@@ -1,0 +1,34 @@
+RX_VARIANT overrides the plant: variant 3 (file said 3)
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.01816 ki 0.0000045 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+  zone 1 pid_cfg kp 0.00663 ki 0.0000005 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+  zone 2 pid_cfg kp 0.01984 ki 0.0000051 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+G1PROBELOG t=57401 s zone 1 PROBE START: reading 1189.1 setpoint 1212.8 error 23.7 pid_duty_before 0.455 (applied 0.455) model_hold 0.293
+G1PROBELOG t=57402 s zone 1 window 0 tick 0: guard_duty 1.000 applied_relay_on 1 pid_duty 0.456
+G1PROBELOG t=57403 s zone 1 window 0 tick 1: guard_duty 1.000 applied_relay_on 1 pid_duty 0.455
+G1PROBELOG t=57404 s zone 1 window 0 tick 2: guard_duty 1.000 applied_relay_on 1 pid_duty 0.457
+G1PROBELOG t=57405 s zone 1 window 0 tick 3: guard_duty 1.000 applied_relay_on 1 pid_duty 0.457
+G1PROBELOG t=57406 s zone 1 window 0 tick 4: guard_duty 1.000 applied_relay_on 1 pid_duty 0.456
+G1PROBELOG t=57407 s zone 1 window 0 tick 5: guard_duty 1.000 applied_relay_on 1 pid_duty 0.456
+G1PROBELOG t=57408 s zone 1 window 0 tick 6: guard_duty 1.000 applied_relay_on 1 pid_duty 0.455
+G1PROBELOG t=57409 s zone 1 window 0 tick 7: guard_duty 1.000 applied_relay_on 1 pid_duty 0.456
+G1PROBELOG t=57410 s zone 1 window 0 tick 8: guard_duty 1.000 applied_relay_on 1 pid_duty 0.454
+G1PROBELOG t=57411 s zone 1 window 0 tick 9: guard_duty 1.000 applied_relay_on 1 pid_duty 0.456
+G1PROBELOG t=57756 s zone 1 WINDOW 0 ended after 353 s: start_reading 1189.0 end_reading 1198.5 rise 9.50 rate 1.614 C/min min_duty_seen 1.000 mean_duty 1.000 relief 1 slowclimb_ok_floor_state n/a verdict pass
+G1PROBELOG t=57756 s zone 1 PROBE END after 355 s: reading 1197.9 setpoint 1212.8 error 14.9 reason error under 15 C
+
+ROW h10 cone 6 | variant 3 ctot 22000 | end of run 58803 s = 16.334 h (end of hold 16.334 h) | finished 1 faulted 0 | wall 5.73 s for 58803 ticks
+HWSTAT zone 0 ons 429 on_s 54173 mean_pulse_s 126.3 max_pulse_s 24711 cmd_duty_s 54026 delivered_s 54173 ripple_rms_S 1.410 max_S 12.68 ripple_rms_E 1.410 max_E 12.68 run_s 58802 hold_rms_S 0.448 hold_max_S 3.04 hold_rms_E 0.448 hold_n 3565
+HWSTAT zone 1 ons 950 on_s 31208 mean_pulse_s 32.9 max_pulse_s 324 cmd_duty_s 30506 delivered_s 31208 ripple_rms_S 3.097 max_S 11.80 ripple_rms_E 3.097 max_E 11.80 run_s 58802 hold_rms_S 1.716 hold_max_S 5.30 hold_rms_E 1.716 hold_n 3565
+HWSTAT zone 2 ons 245 on_s 52551 mean_pulse_s 214.5 max_pulse_s 40123 cmd_duty_s 52453 delivered_s 52551 ripple_rms_S 1.985 max_S 11.95 ripple_rms_E 1.985 max_E 11.95 run_s 58802 hold_rms_S 0.202 hold_max_S 0.63 hold_rms_E 0.202 hold_n 3565
+G1PROBE h10 cone 6 starts 1
+RESULT h10 cone 6 hours 16.334 cone_bot_mid_top +0.09 +0.17 -0.73 peakS 1195 1200 1181 trips 0
+PEAK_NODES ownerkiln: peak true and the cone heat work in this run use the SENSOR node = the hot FACE node (elements plus air), peak 1195 1200 1181 C; the internal mass (the ware) peaked at 1194 1199 1181 C
+WZR reason 3 (1 equal miss, 2 lead cap, 3 hold-back cap) E -3.201 S 3.962 held 33101 s n_rel 1 mask 4
+DIAG max lag behind target bot/mid/top 30 26 44 C; seconds lag>46C 0 0 0; ramp lock 10.54 h; stretch 10.17 h; arrival wait 1624 s; weak-zone release mask 4; heating-end request at -0.000 h; ride-through seen 000
+LEADSW flips bot/mid/top 4 4 0 fast(<60s) 0 0 0 held_s 13457 13649 0 lock_h 10.54
+G1DEFER used_s bot/mid/top 0 0 13459 of 21600 dropped 0 0 0
+CONE_RUNEND bot/mid/top +0.09 +0.17 -0.73 (all heat work to the end of the run)
+CONE_TAIL bot/mid/top +0.09 +0.17 -0.73 (heat work to peak - 150 C against the plan through the programmed cool; free cool in the plan 1)
+WZR reason 3 E -3.201 S +3.962 held 33101 s releases 1 mask 4 first release at 14.099 h, heating end (target lowered) at -0.000 h

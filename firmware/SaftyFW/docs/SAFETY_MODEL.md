@@ -159,6 +159,24 @@ two, not a percent. See `CURRENT_SENSE.md` §2.
 
 ### Where the safety temperature comes from
 
+> **2026-11-19 (owner decision, AT-01/AT-02): `tc_source`, `tc_placement_mode` and `borrowed_zone_index` are
+> DEPRECATED and ignored.** The tables and prose below this banner describe the pre-2026-11-19 model and are kept
+> as history only. Current behaviour:
+>
+> - **All-TC over-temp.** S1, S2 and S10 use the hottest of the Pico's own J7 reading and every *working* ESP zone
+>   reading. A zone is working only with a valid context frame, link up, a finite plausible value, no
+>   OPEN/OVUV/TCRANGE bits and a `sample_counter` that advanced within `borrowed_stale_s` (a zone is not working until
+>   its counter advanced once, so there is a startup delay).
+> - **Per-zone S8 and SR-33.** The rate guard and the SR-33 check run per zone as well as on the own TC. The strict
+>   two-window post-trip S8 clear streak stays own-TC only; zones use the whole-hold average in the clear check.
+> - **Own-TC fault ride-through.** An own-IC fault (OPEN/OVUV/TCRANGE with SPI ok) is tolerated for the rest of the
+>   firing, with no time cap, while at least one zone TC works. S5 keeps accumulating and trips at once when no TC
+>   works at all. S13 trips only for: own TC bad and no working zone, or a zone stalled (S5 normally trips first).
+> - **Placement.** The own TC is always treated as in-chamber (`CHAMBER_AGREED`); `EXTERNAL_OVERHEAT` no longer exists.
+>   `LINK_FLAG2_BORROWED` is always false; protocol stays 18.
+> - **Commissioning bits.** The three deprecated fields still carry `fields_set` bits that the commissioning gate
+>   requires, so KilnFW writes them as fixed 0 (server-side forced) -- values are never meaningful.
+
 Two commissioning decisions, both required, both statements about physical
 reality rather than preferences. Full driver detail in `THERMOCOUPLE.md` §3.
 
@@ -826,9 +844,10 @@ context frames arriving  AND  zone sample_counter has not advanced
 
 Defaults: `borrowed_stale_s` = **10 s**, `borrowed_stale_trip_s` = **60 s**.
 
-`sample_counter` is a per-zone byte in the context frame that the ESP increments
-**only when it actually consumes a fresh conversion** from that channel — never
-merely because it built a frame (`firmware/CommonFW/docs/LINK_PROTOCOL.md` §4).
+`sample_counter` is a per-zone byte in the context frame that the ESP advances on every context frame in which every channel in the zone's mask is ok (no fault bits, not NaN, no SPI failure, at most 3 s old for a continuous channel, and for a one-shot channel only with a new conversion); `MEASURED_VALID` means the zone has a usable reading by the same per-channel rule. The Pico S13 stall detector therefore mostly fires for a multi-channel zone with one frozen channel; for a single-channel zone the ESP clears `measured_valid` and holds the counter together. Never advanced merely because a frame was built (`firmware/CommonFW/docs/LINK_PROTOCOL.md` §4).
+
+ZR-21: in the all-TC hottest-of reduction (`context_reduce_hottest_ex`), a multi-channel zone behaves differently per channel failure. (1) A channel with an OPEN, OVUV or TCRANGE bit (`CONTEXT_ZONE_FAULT_MASK` = 0x43, `snapshots.h`): the ESP ORs every mask channel's fault bits into the zone's `tc_fault` (`safety_link_frames.c`), so `context_zone_working` rejects the whole zone at once, not after `stale_s`, even if a sibling channel is healthy; `stalled_any` is NOT set (it requires no mask fault bits), and the zone feeds S1 over-range only if no OPEN/OVUV bit is set (a TCRANGE-only fault still feeds it). This is open for an owner decision (KNOWN_ISSUES ZR-28). A channel with only CJRANGE (0x80) is not ok at the ESP (ZR-15) but the Pico ignores that bit, so it behaves like the FROZEN case (2). (2) A FROZEN channel (no mask fault bit, counter stalls): the ESP judges it not ok after its age passes 3 s, so the zone value is the mean of the remaining ok channels and the counter stops. The zone still counts as working until the counter is `stale_s` old, then it drops out of S1/S2. After that the reduction takes one of two exclusive branches (`else if`): a zone above its type max sets `over_any` (S1 over-range) and NOT `stalled_any`; otherwise it sets `stalled_any` and the S13 warning. Behaviour unchanged.
+*OT-01 (owner 2026-11-28): a zone now uses exactly one thermocouple; multi-channel masks are refused on every write and a legacy stored one cannot fire. The multi-channel behaviour described here applies only to a legacy config until it is re-saved.*
 
 Without it, the failure is undetectable. A MAX31856 on the main board that stops
 converting keeps returning its last value; the ESP forwards it faithfully every
@@ -1245,6 +1264,7 @@ on a later tick). 378/378 host checks pass.
 - [x] E-stop release is honored as a *precondition* for `CLEAR_TRIP` to (`safety_guards_try_clear()` retests via the E-stop check, `safety_guards.c:524-525`)
       succeed on an S7 trip (release alone does not clear it -- see section 6's
       2026-08-27 correction)
+- Owner decision 2026-11-29: durable config writes (full record, ceiling raises, erase-needing) are accepted while ARMED when heat is safe (K4 de-energized per the Pico's own check AND the ESP reports no firing/autotune); refused while heat is possible (HR-02 unchanged). Supersedes "config writes are refused while ARMED".
 - [x] GRACE state evaluates and reports but never energizes K4 (`RELAY_OWNER_CMD_ENERGIZE` only writes GPIO6 high when `s_state == RELAY_OWNER_STATE_ARMED`, `relay_owner.c:90-108`)
 - [x] Context-consuming guards go **inactive** on stale context, never pessimistic (`link_task.c:1278-1286`: accumulators reset when `context_valid` goes false)
 - [x] Correlation windows reset via the staleness path (`context_valid` going false) on any ESP reboot slow enough to matter; direct `boot_id`-change wiring was examined and deliberately rejected as it would only loosen guards (`link_task.c:1271-1298`)

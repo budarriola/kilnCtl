@@ -11,7 +11,7 @@
 
 static const char *TAG = "board_temps_http";
 
-/* {"esp32_c": <float or null>, "thermo_cj_c": [<float or null>, ...]} --
+/* {"esp32_c": <float or null>, "thermo_cj_c": [<float or null>, ...], "cpu_mhz": <int>} --
  * null (not 0) for a field that has no valid reading, unlike
  * dashboard_http.c's status_get_handler() which reports 0 alongside a
  * separate valid:false flag for its channels array. Chosen here instead
@@ -51,7 +51,7 @@ static esp_err_t api_board_temps_get_handler(httpd_req_t *req)
             APPEND("%snull", i == 0 ? "" : ",");
         }
     }
-    APPEND("]}");
+    APPEND("],\"cpu_mhz\":%lu}", (unsigned long)bt.cpu_mhz);
 
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, json, o);

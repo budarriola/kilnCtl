@@ -27,6 +27,8 @@
 #include "kiln_cfg_swap.h" /* kiln_cfg_swap_zone_edits_at_risk() -- LOW-1 refusal */
 #include "zone_settings_source_chain.h"
 #include "cfg_fs_refusal_http.h"
+#include "unit_pref.h"
+#include "../common/unit_text.h" /* a parse refusal may carry a temperature marker (hysteresis default) */
 
 static esp_err_t zones_post_body(httpd_req_t *req);
 /* Portable noinline, same guard as autotune_engine.c: cl.exe (the host tests) rejects the GCC syntax. */
@@ -37,6 +39,22 @@ static esp_err_t zones_post_body(httpd_req_t *req);
 #endif
 static ZONES_POST_NOINLINE esp_err_t zones_post_apply(httpd_req_t *req, char *body);
 static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, char *body, zones_cfg_t *tmp);
+
+/* A parse refusal text may carry a unit marker (UT_DELTA); httpd_resp_send_err() sends plain text, so render it in the
+ * user's unit first. A text without a marker goes out as it is: some are longer than the scratch (heater_window_ms: 179
+ * characters) and their end says what to do. A marked text must fit the scratch. NOINLINE: the 96 B scratch stays off the
+ * handler's own frame. */
+static ZONES_POST_NOINLINE void zones_post_send_refusal(httpd_req_t *req, const char *reason)
+{
+    if (strpbrk(reason, "\x01\x02") == NULL) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, reason);
+        return;
+    }
+    char text[96];
+    snprintf(text, sizeof(text), "%s", reason);
+    unit_text_render_inplace(text, sizeof(text), unit_pref_get() == UNIT_PREF_FAHRENHEIT);
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, text);
+}
 
 /* Tracks the Pico ceiling DOWN to `live_max_temp_c` (the zone maxima now live in RAM, i.e. the
  * persisted ones), best-effort. Two callers: the post-commit LOWER below, and the lost-update 409,
@@ -181,6 +199,7 @@ bool zones_http_zone_restore_after_aux(uint8_t zone)
     s_config_generation++;
     zones_cfg_unlock();
     zones_config_push_all_relay_types();
+    zones_config_apply_channel_tc_types(); /* the restored thermo_mask/tc_type may own other channels */
     bool ok = nvs_save() == ESP_OK;
     aux_saved_zone_drop();
     return ok;
@@ -219,7 +238,8 @@ esp_err_t zones_post_handler(httpd_req_t *req)
      * (its own test asserts !g_probe_interlock_called). */
     {
         sys_mode_snapshot_t mode_snap = { 0 };
-        relay_authority_heat_run_active(&mode_snap.profile_running, &mode_snap.autotune_running);
+        relay_authority_heat_run_active_manual(&mode_snap.profile_running, &mode_snap.autotune_running);
+        mode_snap.restore_in_flight = zones_config_batch_refuses_writer(); /* CFGOWN: batch owner */
         char mode_reason[SYSTEM_MODE_GATE_REASON_MAX];
         mode_reason[0] = '\0';
         if (system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &mode_snap, mode_reason, sizeof(mode_reason))) {
@@ -246,15 +266,11 @@ esp_err_t zones_post_handler(httpd_req_t *req)
             req, KILN_CFG_SWAP_ZONE_EDITS_RISK_TEXT);
     }
 
-    /* ota_http_check_interlocks() is that shared gate rather than a private
-     * profile-is-RUNNING check, deliberately: it also covers a hot zone and
-     * a commanded heater, and reads the kiln's ACTUAL current state rather
-     * than profile_executor's own view (see its doc comment for why that
-     * distinction matters). ota_http_req_ack_no_safety() carries the same
-     * per-request operator acknowledgement every other caller passes, so a
-     * board with no safety processor can still be configured -- saving this
-     * page streams nothing over the link, exactly as backup_http's restore
-     * argues for itself. */
+    /* ota_http_check_interlocks() is the config-write gate (owner 2026-12-26: no settings lock while
+     * idle): no profile, autotune, sweep, calibration or update, and every relay off. No temperature rule, so a hot
+     * kiln can still be reconfigured.
+     * ota_http_req_ack_no_safety() carries the per-request operator
+     * acknowledgement for a down safety link. */
     char interlock_reason[OTA_INTERLOCK_REASON_MAX];
     interlock_reason[0] = '\0';
     ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req),
@@ -294,7 +310,7 @@ static esp_err_t zones_post_body(httpd_req_t *req)
         return ESP_OK;
     }
 
-    /* HEAP (PSRAM), not stack -- ZONES_BODY_MAX+1 (4097B) was the second-
+    /* HEAP (PSRAM), not stack -- ZONES_BODY_MAX+1 was the second-
      * largest transient buffer on the whole httpd_worker task's request
      * path (coordinator review, 2026-08-31), and unlike profile_post_
      * handler's `body` this one genuinely IS read throughout the entire
@@ -379,11 +395,22 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
         free(body);
         return ESP_OK;
     }
-    if (!zones_config_json_parse_u8_field(body, "relay_count", 0, KILN_IO_RELAY_COUNT, &tmp->relay_count)) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "relay_count missing or out of range");
+    if (tmp->thermo_count == 0) { /* OT-01: an explicit write of 0 zones is refused (owner 2026-11-28) */
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "at least one zone is required");
         free(body);
         return ESP_OK;
     }
+    /* relay_count is informational since 2026-11-29 (any relay for any zone): optional, range-checked when
+     * present, and always stored as the hardware count. */
+    if (strstr(body, "\"relay_count\"") != NULL || strstr(body, "relay_count=") != NULL) {
+        uint8_t ignored = 0;
+        if (!zones_config_json_parse_u8_field(body, "relay_count", 0, KILN_IO_RELAY_COUNT, &ignored)) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "relay_count out of range");
+            free(body);
+            return ESP_OK;
+        }
+    }
+    tmp->relay_count = KILN_IO_RELAY_COUNT;
     /* Optional -- unlike thermo_count/relay_count, a missing
      * max_simultaneous_relays means "not set" (0, unlimited), not a
      * rejected request, so existing/older callers that don't send it keep
@@ -454,7 +481,7 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
         }
         const char *err_reason = "invalid timing profile field";
         if (!zones_config_json_parse_timing_profile_fields(body, p, &tmp->timing_profiles[p], &err_reason)) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err_reason);
+            zones_post_send_refusal(req, err_reason);
             free(body);
             return ESP_OK;
         }
@@ -474,40 +501,62 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
          * channel is already set to." */
         if (!zones_http_parse_zone_fields(body, i, tmp->thermo_count, tmp->relay_count, tmp->timing_profile_count,
                                &s_zones.cfg.zones[i], &tmp->zones[i], &err_reason)) {
-            /* The cycle-probe allocation failing is a server fault, not a bad request. */
-            if (strcmp(err_reason, ZONES_HTTP_ERR_OOM) == 0) {
-                /* no 503 httpd_err_code_t exists */
-                (void)httpd_resp_send_custom_err(req, "503 Service Unavailable", err_reason);
-            } else {
-                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err_reason);
-            }
+            zones_post_send_refusal(req, err_reason);
             free(body);
             return ESP_OK;
         }
     }
-    /* zones_http_parse_zone_fields()'s own per-zone chain-walk (above, inside that
-     * function) only ever sees ONE zone's link changing at a time -- it
-     * checks the new link for zone i against every OTHER zone's LIVE stored
-     * value, which is correct for that single write but blind to a
-     * whole-page POST that changes SEVERAL zones' links in the same
-     * request, none of which is a cycle by itself against the old live
-     * config, but which together close one (e.g. z0_settings_source=1 and
-     * z1_settings_source=0 in the same POST when neither zone pointed
-     * anywhere before). tmp->zones[] now holds every zone's fully-assembled
-     * NEW link, so re-walk every zone's chain against THAT -- before the
-     * commit point below, so a rejection here still leaves s_zones
-     * untouched, same "never partially apply" discipline the rest of this
-     * handler follows. Bounded by tmp->thermo_count, same "unused trailing
-     * slot" discipline zones_config_json_settings_source_chain_has_cycle()'s own comment
-     * explains -- a slot past this submission's own thermo_count was never
-     * rendered and never posted to, so it is excluded from this walk
-     * entirely rather than treated as a real link. (It does NOT read back at
-     * a zero-initialized default: zones_http_parse_zone_fields()'s early return for
-     * such a slot does `*z = *current_z`, so tmp->zones[i] carries whatever
-     * settings_source is already LIVE and stored for that zone, not 0 --
-     * still bounded out of this walk on principle, since that live value was
-     * not part of this submission either, but the "reads back as 0" premise
-     * would be wrong if repeated as a reason.) */
+    /* A slot this POST newly opens (live count <= i < new count) that the body does not mention keeps its LIVE
+     * raw byte, and an unopened slot's raw 0 means "copy zone 0": make every unmentioned group Custom instead.
+     * Explicitly posted values (legacy or per-group key) were already parsed and win. Closed-slot links are collapsed below. */
+    for (uint8_t i = 0; i < tmp->thermo_count && i < MAX31856_CHANNEL_COUNT; i++) {
+        char key[40];
+        snprintf(key, sizeof(key), "z%u_settings_source", i);
+        const bool have_legacy = zones_config_json_field_present(body, key);
+        uint8_t legacy_raw = ZONE_SETTINGS_SOURCE_CUSTOM;
+        if (have_legacy && !zones_config_json_parse_u8_field(body, key, 0, 0xFF, &legacy_raw)) {
+            legacy_raw = ZONE_SETTINGS_SOURCE_CUSTOM; /* the parser already refused an unparsable value */
+        }
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            snprintf(key, sizeof(key), "z%u_settings_source_%s", i, SRC_GROUP_NAMES[g]);
+            uint8_t posted = legacy_raw;
+            bool have = have_legacy;
+            if (zones_config_json_field_present(body, key) &&
+                zones_config_json_parse_u8_field(body, key, 0, 0xFF, &posted)) {
+                have = true;
+            }
+            /* Carried (unposted) link: a newly opened slot, or a live link into a slot already closed before this POST
+             * (stale, e.g. from a pre-fix blob import) must not revive on this grow. Posted links are judged only
+             * against the new count below. */
+            const uint8_t carried = tmp->zones[i].settings_source[g];
+            if (!have && (i >= s_zones.cfg.thermo_count ||
+                          (carried != ZONE_SETTINGS_SOURCE_CUSTOM && carried >= s_zones.cfg.thermo_count))) {
+                tmp->zones[i].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+            }
+        }
+    }
+    /* A link into a closed slot (new count <= link < MAX31856_CHANNEL_COUNT) collapses to Custom, posted or carried
+     * from live (a shrink leaves open zones linking into the closed slot, and a later grow would revive it).
+     * Links >= MAX31856_CHANNEL_COUNT were already refused by the parser. */
+    for (uint8_t i = 0; i < tmp->thermo_count && i < MAX31856_CHANNEL_COUNT; i++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            uint8_t src = tmp->zones[i].settings_source[g];
+            if (src != ZONE_SETTINGS_SOURCE_CUSTOM && src >= tmp->thermo_count) {
+                tmp->zones[i].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+            }
+        }
+    }
+    /* This walk on tmp is the ONLY settings_source cycle check for a whole-page POST.
+     * zones_http_parse_zone_fields() does not probe the live links: a per-zone pre-check against the OTHER
+     * zones' LIVE values judged a zone's new link against pre-POST state and falsely refused POSTs whose FINAL
+     * state is acyclic, so a live-link pre-check must not come back. tmp->zones[] holds every zone's
+     * fully-assembled NEW link (an omitted zone keeps its LIVE value, copied in by the parser), so re-walking
+     * every zone's chain against it catches cycles closed by several zones in one POST and cycles closed against
+     * an omitted zone's live link. It runs before the commit point, so a rejection leaves s_zones untouched.
+     * Bounded by tmp->thermo_count: a slot past this submission's thermo_count was neither rendered nor posted
+     * to (the parser's early return carries its live link, not 0), so it is excluded from the walk. */
+    /* OT-01: no tc-group source may name a J7 zone (normalised before the cycle check). */
+    zones_config_json_normalize_tc_source_j7(tmp->zones, tmp->thermo_count);
     for (uint8_t group = 0; group < SRC_GROUP_COUNT; group++) {
         for (uint8_t i = 0; i < tmp->thermo_count && i < MAX31856_CHANNEL_COUNT; i++) {
             if (zones_config_json_settings_source_chain_has_cycle(tmp->zones, group, i, tmp->thermo_count)) {
@@ -549,6 +598,26 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
             }
         } else {
             tmp->pc_link_abort_silence_ms = s_zones.cfg.pc_link_abort_silence_ms;
+        }
+    }
+
+    /* ZONES_CFG_VERSION 29->30: the kiln's inside volume in liters (0 = not entered). OPTIONAL: omitted or blank keeps the
+     * CURRENT live value (a whole-page submit from an older client must not erase it); a present value must be 0 or
+     * 1..5000 L, stored as tenths of a liter. */
+    {
+        char val[16];
+        int len = http_form_find_field(body, "kiln_volume_l", val, sizeof(val));
+        tmp->kiln_volume_dl = s_zones.cfg.kiln_volume_dl;
+        if (len != -1 && len != 0) { /* -2 overflow still hits the 400 */
+            float liters = 0.0f;
+            if (!zones_config_json_parse_float_field(body, "kiln_volume_l", 0.0f, KILN_VOLUME_DL_MAX / 10.0f, &liters) ||
+                (liters != 0.0f && liters < KILN_VOLUME_DL_MIN / 10.0f)) {
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                    "kiln_volume_l must be 0 (not entered) or from 1 to 5000 liters");
+                free(body);
+                return ESP_OK;
+            }
+            tmp->kiln_volume_dl = (uint16_t)lrintf(liters * 10.0f);
         }
     }
 
@@ -641,13 +710,38 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
         }
     }
 
-    /* Spare-relay aux conflict (docs/SPARE_RELAY_ONOFF_PLAN.md WP-2): this handler
-     * commits `s_zones.cfg = tmp` below WITHOUT calling zones_config_json_validate(),
-     * so the aux hook that validate carries never runs here -- the check must be
-     * explicit. A zone may not claim a relay an ENABLED aux output owns. 409, the
-     * same "refused, nothing changed" status the mode gate uses; tmp is a scratch
-     * copy so nothing has been touched yet. Runs against the fully assembled
-     * `tmp` (preserved slots included), before any Pico ceiling write. */
+    /* B1: two zones may not share a relay. 409, nothing changed (this handler commits without
+     * zones_config_json_validate(), so the check is explicit). */
+    {
+        char overlap_buf[96];
+        const char *overlap = zones_config_json_relay_overlap_message(tmp, overlap_buf, sizeof(overlap_buf));
+        if (overlap != NULL) {
+            ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones refused: %s", overlap);
+            httpd_resp_set_status(req, "409 Conflict");
+            httpd_resp_sendstr(req, overlap);
+            free(body);
+            return ESP_OK;
+        }
+    }
+    /* A1/A3/A6: thermocouple rules (one J7 zone, no cal on it, no shared thermocouple). Same 409 and reason as above.
+     * INFO-9: also refuse a J7 zone while the safety processor is unknown or older than protocol 19. */
+    {
+        char tconf_buf[112];
+        const char *tconf = zones_config_json_thermo_conflict_message(tmp, tconf_buf, sizeof(tconf_buf));
+        if (tconf == NULL) {
+            tconf = zones_config_json_j7_peer_refusal(tmp);
+        }
+        if (tconf != NULL) {
+            ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones refused: %s", tconf);
+            httpd_resp_set_status(req, "409 Conflict");
+            httpd_resp_sendstr(req, tconf);
+            free(body);
+            return ESP_OK;
+        }
+    }
+    /* Spare-relay aux conflict (docs/SPARE_RELAY_ONOFF_PLAN.md WP-2): same reason -- validate's aux hook never runs
+     * here. A zone may not claim a relay an ENABLED aux output owns. 409; tmp is a scratch copy so nothing has been
+     * touched yet. Runs against the fully assembled `tmp` (preserved slots included), before any Pico ceiling write. */
     {
         uint8_t aux_conflict = zones_config_json_aux_conflict_mask(tmp);
         if (aux_conflict != 0) {
@@ -721,11 +815,40 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
         ceiling_scratch_t *cs = persist_scratch_alloc(sizeof(*cs));
         safety_ceiling_sync_result_t ceiling_result;
         bool raise_ok;
+        /* Owner 2026-12-26: a max temperature BELOW what the kiln reads now would lower the Pico ceiling under the
+         * live temperature (S1 trip, not clearable until it cools). Refuse that value only; a raise or an unchanged
+         * ceiling always saves, and a missing/faulted/stale reading never refuses. Nothing is written. */
+        if (cs && !safety_ceiling_sync_check_lowered_vs_live(s_hw_safety, new_max_temp_c, MAX31856_CHANNEL_COUNT,
+                                                              cs->ceiling_reason, sizeof(cs->ceiling_reason))) {
+            ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones refused: max temperature below the live reading: %s",
+                     cs->ceiling_reason);
+            size_t o = 0;
+            for (const char *c = cs->ceiling_reason; *c && o + 2 < sizeof(cs->escaped); c++) {
+                if (*c == '"' || *c == '\\') {
+                    cs->escaped[o++] = '\\';
+                }
+                cs->escaped[o++] = *c;
+            }
+            cs->escaped[o] = '\0';
+            int len = snprintf(cs->resp, sizeof(cs->resp),
+                               "{\"ok\":false,\"error\":\"max_temp_below_live\",\"reason\":\"%s\"}", cs->escaped);
+            httpd_resp_set_status(req, "409 Conflict");
+            httpd_resp_set_type(req, "application/json");
+            httpd_resp_send(req, cs->resp, len > 0 && (size_t)len < sizeof(cs->resp) ? (size_t)len : strlen(cs->resp));
+            free(cs);
+            free(body);
+            return ESP_OK;
+        }
         if (!cs) {
-            ESP_LOGE(ZONES_HTTP_TAG, "zones_post_handler: malloc(%u) failed -- refusing the ceiling raise",
+            /* Owner 2026-12-26: never skip the max-temperature value check. Without the scratch there is nowhere to
+             * hold its sentence, so the whole save is refused (nothing written), raise or lowering alike. */
+            ESP_LOGE(ZONES_HTTP_TAG, "zones_post_handler: malloc(%u) failed -- refusing the save (500)",
                      (unsigned)sizeof(*cs));
-            raise_ok = safety_ceiling_sync_guard_raise(s_hw_safety, new_max_temp_c, MAX31856_CHANNEL_COUNT,
-                                                       &ceiling_result, NULL, 0, NULL);
+            httpd_resp_set_status(req, "500 Internal Server Error");
+            httpd_resp_set_type(req, "application/json");
+            httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"out_of_memory\",\"reason\":\"The board is short of memory right now, so nothing was saved. Try again in a moment.\"}");
+            free(body);
+            return ESP_OK;
         } else {
             raise_ok = safety_ceiling_sync_guard_raise(s_hw_safety, new_max_temp_c, MAX31856_CHANNEL_COUNT,
                                                        &ceiling_result, cs->ceiling_reason,
@@ -778,7 +901,7 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
      * the heat claim and then reads the generation under this same lock: either this read sees the
      * claim, or the starter sees this commit's bump and refuses. Leaf spinlock read, nothing else. */
     sys_mode_snapshot_t late_mode = { 0 };
-    relay_authority_heat_run_active(&late_mode.profile_running, &late_mode.autotune_running);
+    relay_authority_heat_run_active_manual(&late_mode.profile_running, &late_mode.autotune_running);
     if (late_mode.profile_running || late_mode.autotune_running) {
         float live_max_temp_c[MAX31856_CHANNEL_COUNT];
         for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
@@ -846,6 +969,7 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
      * operator-visible relay type change takes effect immediately whether
      * or not the NVS write that would make it survive a reboot succeeds. */
     zones_config_push_all_relay_types();
+    zones_config_apply_channel_tc_types();
     esp_err_t err = nvs_save();
     if (err == ESP_OK) {
         /* Review 11 LOW-3, narrowed by persfx MED-2: only a config that actually persisted retires a stale
@@ -901,7 +1025,9 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply(httpd_req_t *req, char *bo
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
         return ESP_OK;
     }
+    safety_ceiling_sync_save_begin(); /* L14: no false ceiling-divergence alarm between the raise and the lower of this save */
     esp_err_t r = zones_post_apply_body(req, body, tmp);
+    safety_ceiling_sync_save_end();
     free(tmp);
     return r;
 }

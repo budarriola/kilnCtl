@@ -265,6 +265,9 @@ static void test_safety_relay_known_gated_on_link_up_in_source(void)
                strstr(dense, "out->diag_trip_seq=sl.diag_trip_seq;") != NULL &&
                strstr(dense, "out->trip_last_seq=sl.trip_last_seq;") != NULL,
                "dashboard_get_status() must copy the DIAG/TRIP_EVENT trip_seq pair trip_is_test binds on");
+    // safety_tripped is the start gate's own definition (relay_authority_start_blocked refuses on it), never the last-trip record.
+    TEST_CHECK(strstr(dense, "out->safety_tripped=relay_authority_pico_tripped(&sl);") != NULL,
+               "safety_tripped must be derived from relay_authority_pico_tripped(), the start gate's predicate");
 
     // The old, buggy line was a bare `out->safety_relay_known = true;` with
     // nothing else on the statement -- reject that shape outright...

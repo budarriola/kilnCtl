@@ -92,6 +92,26 @@ void ui_page_home_rail_format_kiln_watts(bool power_valid, float power_w, char *
  * NULL). Lets the rail write a label only on change (L30). */
 bool ui_page_home_rail_text_changed(const char *current, const char *next);
 
+/* The merged Start/Stop button reads Stop (and Start is not offered) while a firing is active OR an all-zones autotune is active in any phase: in
+ * the relay phase the executor is IDLE, yet the run still heats. */
+bool ui_page_home_stop_offered(bool exec_active, bool allzones_active);
+
+/* L11: Pause/Resume and Edit are offered for a firing that is RUNNING or PAUSED, and never for an autotune (the executor runs it as the autotune pseudo-profile, or the
+ * engine is active): Pause does nothing there and Edit opens "No firing is running." Stop stays. */
+bool ui_page_home_pause_edit_offered(bool running_or_paused, bool exec_id_is_autotune, bool autotune_engine_active);
+
+typedef enum {
+    UI_HOME_STOP_RUN_ENDED = 0, /* no run is active any more: nothing to stop (a halt would only dismiss a fault or a finished run the dialog did not name) */
+    UI_HOME_STOP_RUN_CHANGED,   /* positive evidence of a DIFFERENT run (an autotune dialog against a user firing, a firing dialog against an autotune) */
+    UI_HOME_STOP_HALT,          /* profile_executor_halt(): ends a firing and, for an all-zones autotune, asks the engine to end in every phase */
+    UI_HOME_STOP_ENGINE_ONLY,   /* LOW-2: an autotune dialog while the executor is FAULTED and the engine still active: the engine alone is stopped, the trip stays */
+} ui_home_stop_action_t;
+
+/* What a CONFIRMED Stop does. `dialog_autotune` is what the dialog named when it opened; the rest is read at the confirm: `allzones_now` (engine, locked
+ * read), `exec_active_now` (executor RUNNING/PAUSED) and `exec_id_is_autotune` (that run's id is the autotune bring-up id). The stop is sent unless there is
+ * positive evidence that a different run is active or that no run is active at all. */
+ui_home_stop_action_t ui_page_home_stop_action(bool dialog_autotune, bool allzones_now, bool exec_active_now, bool exec_id_is_autotune, bool exec_faulted_now);
+
 #ifdef __cplusplus
 }
 #endif

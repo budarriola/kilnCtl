@@ -1,0 +1,2 @@
+autotune: state 7 (NOT DONE) flags 0x00000, ended at 32333 s (8.98 h), T_test nan C, dwell 0 s, peak 909 C, reason ""
+  phases: RAMP@1s; checkpoint tick 0, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 30546 s remaining

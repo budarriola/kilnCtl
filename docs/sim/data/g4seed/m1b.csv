@@ -1,0 +1,30 @@
+plant,prof,seed,start,extra,end_s,fin,flt,trip_s,trip_zone,trip_guard,trip_msg,hours,cone
+ok3b_3z,15,1,18,,47719,1,0,,,,,13.255,-0.32/+0.17/-0.95
+ok3b_3z,15,2,18,,34317,0,1,34317,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1108 1109 1101 ,9.533,-5.71/-5.40/-6.18
+ok3b_3z,15,3,18,,34396,0,1,34396,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1108 1110 1102 ,9.554,-5.65/-5.34/-6.11
+ok3b_3z,15,4,18,,68157,1,0,,,,,18.933,-0.28/+0.17/-0.86
+ok3b_3z,15,5,18,,34491,0,1,34491,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1106 1107 1100 ,9.581,-5.69/-5.40/-6.17
+ok3b_3z,15,6,18,,68060,1,0,,,,,18.906,-0.28/+0.17/-0.86
+ok3b_3z,15,7,18,,67893,1,0,,,,,18.859,-0.28/+0.17/-0.86
+ok3b_3z,15,8,18,,67964,1,0,,,,,18.879,-0.28/+0.17/-0.86
+ok3b_3z,15,9,18,,34466,0,1,34466,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1108 1109 1102 ,9.574,-5.63/-5.32/-6.10
+ok3b_3z,15,10,18,,68001,1,0,,,,,18.889,-0.28/+0.17/-0.86
+ok3b_3z,15,11,18,,46464,1,0,,,,,12.907,-0.33/+0.16/-0.94
+ok3b_3z,15,12,18,,34744,0,1,34744,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1108 1109 1101 ,9.651,-5.56/-5.27/-6.03
+ok3b_3z,15,13,18,,67623,1,0,,,,,18.784,-0.28/+0.17/-0.87
+ok3b_3z,15,1,30,,46853,1,0,,,,,13.015,-0.32/+0.17/-0.94
+ok3b_3z,15,1,60,,65958,1,0,,,,,18.322,-0.28/+0.17/-0.87
+ok3b_3z,15,2,30,,67410,1,0,,,,,18.725,-0.28/+0.17/-0.86
+ok3b_3z,15,2,60,,45715,1,0,,,,,12.699,-0.32/+0.16/-0.94
+ok3b_3z,15,3,30,,34189,0,1,34189,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1112 1112 1105 ,9.497,-5.47/-5.15/-5.95
+ok3b_3z,15,3,60,,33501,0,1,33501,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1111 1112 1105 ,9.306,-5.49/-5.16/-5.96
+ok3b_3z,15,4,30,,53677,1,0,,,,,14.910,-0.31/+0.17/-0.93
+ok3b_3z,15,4,60,,45887,1,0,,,,,12.746,-0.32/+0.17/-0.95
+ok3b_3z,15,5,30,,67399,1,0,,,,,18.722,-0.28/+0.17/-0.86
+ok3b_3z,15,5,60,,65918,1,0,,,,,18.311,-0.28/+0.17/-0.87
+ok3b_3z,15,6,30,,52409,1,0,,,,,14.558,-0.31/+0.17/-0.93
+ok3b_3z,15,6,60,,45510,1,0,,,,,12.642,-0.33/+0.16/-0.94
+ok3b_3z,15,7,30,,67430,1,0,,,,,18.731,-0.28/+0.17/-0.86
+ok3b_3z,15,7,60,,66066,1,0,,,,,18.352,-0.28/+0.17/-0.87
+ok3b_3z,15,8,30,,67341,1,0,,,,,18.706,-0.28/+0.17/-0.86
+ok3b_3z,15,8,60,,33576,0,1,33576,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30C from setpoint for 600s after settling [true sensor node 1108 1108 1102 ,9.327,-5.60/-5.30/-6.07

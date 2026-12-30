@@ -352,7 +352,93 @@ void safety_reset_stale_peer_info_if_link_down(SafetyLinkClass *link)
  * state_lock held so the pin and the mask can't disagree. */
 static void safety_apply_fault_locked(SafetyLinkClass *link)
 {
-    hal_gpio_set(link->fault_io, link->fault_sources != 0u);
+    /* H2 (LINKSIL): the SAFETY_LINK bit blocks heat from 1.5 s of quiet, but it only moves the physical line once
+     * the quiet reaches the firing-abort limit (or the link was never confirmed / the peer is incompatible): a Pico
+     * that restarts for a few seconds must not see the line and trip S6a. Every other source is unchanged. */
+    uint32_t line_sources = link->fault_sources;
+    if (link->fault_line_deferred) {
+        line_sources &= ~(uint32_t)SAFETY_FAULT_SRC_SAFETY_LINK;
+    }
+    hal_gpio_set(link->fault_io, line_sources != 0u);
+}
+
+void safety_link_set_fault_line_deferred(SafetyLinkClass *link, bool deferred)
+{
+    if (!link || !link->initialized || !safety_lock(link)) {
+        return;
+    }
+    bool changed = (link->fault_line_deferred != deferred);
+    link->fault_line_deferred = deferred;
+    if (changed) {
+        safety_apply_fault_locked(link);
+    }
+    safety_unlock(link);
+    if (changed && (link->fault_sources & SAFETY_FAULT_SRC_SAFETY_LINK) != 0u) {
+        ESP_LOGW(TAG, "link quiet: isolated fault line %s", deferred ? "held low (heat blocked only)" : "now asserted");
+    }
+}
+
+void safety_link_note_peer_confirmed(SafetyLinkClass *link)
+{
+    if (!link || !link->initialized || !safety_lock(link)) {
+        return;
+    }
+    link->link_ever_confirmed = true;
+    safety_unlock(link);
+}
+
+void safety_link_note_commit_acked(SafetyLinkClass *link)
+{
+    if (!link || !link->initialized || !safety_lock(link)) {
+        return;
+    }
+    link->fw_version_refresh_pending = true;
+    safety_unlock(link);
+}
+
+void safety_link_note_cfg_readback_owed(SafetyLinkClass *link)
+{
+    if (!link || !link->initialized || !safety_lock(link)) {
+        return;
+    }
+    link->cfg_readback_owed = true;
+    link->fw_version_refresh_pending = true;
+    safety_unlock(link);
+}
+
+void safety_link_fw_refresh_settle(SafetyLinkClass *link, uint32_t rx_count_before)
+{
+    if (!link || !link->initialized || !safety_lock(link)) {
+        return;
+    }
+    if (link->fw_version_rx_count != rx_count_before) {
+        link->fw_version_refresh_pending = false;
+    }
+    safety_unlock(link);
+}
+
+bool safety_link_readback_try_due(SafetyLinkClass *link)
+{
+    if (link->cfg_readback_tried && safety_elapsed_ms(link->cfg_readback_last_try_tick) < SAFETY_LINK_READBACK_MIN_GAP_MS) {
+        return false;
+    }
+    link->cfg_readback_tried = true;
+    link->cfg_readback_last_try_tick = xTaskGetTickCount();
+    return true;
+}
+
+bool safety_link_fault_line_asserted(SafetyLinkClass *link)
+{
+    if (!link || !link->initialized || !safety_lock(link)) {
+        return false;
+    }
+    uint32_t line_sources = link->fault_sources;
+    if (link->fault_line_deferred) {
+        line_sources &= ~(uint32_t)SAFETY_FAULT_SRC_SAFETY_LINK;
+    }
+    bool a = line_sources != 0u;
+    safety_unlock(link);
+    return a;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -748,6 +834,75 @@ esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fres
     return ESP_OK;
 }
 
+esp_err_t safety_link_get_power_energy_ex(SafetyLinkClass *link, safety_link_power_energy_t *out)
+{
+    if (!link || !out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    out->power_total_w = NAN;
+    if (!link->initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!safety_lock(link)) {
+        return ESP_FAIL;
+    }
+    const uint32_t age_ms = (uint32_t)(uart_proto_rx_stamp_ms(xTaskGetTickCount()) - link->power_energy_rx_ms);
+    const double e = link->power_energy_wh;
+    const bool valid = link->power_energy_known && safety_link_up_locked(link) && age_ms <= SAFETY_LINK_POWER_FRESH_MS &&
+                       isfinite(e) && e >= 0.0;
+    out->valid = valid;
+    out->energy_wh = valid ? e : 0.0;
+    out->power_total_w = link->cached.power_total_w;
+    out->calibrated = valid && link->cached.power_calibrated;
+    out->mains_configured = valid && link->cached.power_mains_voltage_configured;
+    out->clipped = valid && link->cached.power_any_channel_clipped;
+    safety_unlock(link);
+    return ESP_OK;
+}
+
+esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bool *out_peer_known,
+                                    uint16_t *out_peer_protocol, bool *out_peer_compatible,
+                                    uint8_t *out_flags, float *out_tc_temp_c, uint16_t *out_age_ms)
+{
+    if (!link || !out_link_up || !out_peer_known || !out_peer_protocol || !out_peer_compatible || !out_flags || !out_tc_temp_c ||
+        !out_age_ms) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!link->initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!safety_lock(link)) {
+        return ESP_FAIL;
+    }
+    *out_link_up = safety_link_up_locked(link);
+    *out_peer_known = link->peer_version_known;
+    *out_peer_protocol = link->peer_protocol_version;
+    *out_peer_compatible = link->peer_version_compatible;
+    *out_flags = link->cached.flags;
+    *out_tc_temp_c = link->cached.tc_temp_c;
+    *out_age_ms = safety_age_ms_locked(link);
+    safety_unlock(link);
+    return ESP_OK;
+}
+
+esp_err_t safety_link_get_j7_borrowed(SafetyLinkClass *link, bool *out_known, bool *out_borrowed)
+{
+    if (!link || !out_known || !out_borrowed) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!link->initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!safety_lock(link)) {
+        return ESP_FAIL;
+    }
+    *out_known = link->cached.borrowed_known;
+    *out_borrowed = link->cached.borrowed;
+    safety_unlock(link);
+    return ESP_OK;
+}
+
 esp_err_t safety_link_get_diag_flags(SafetyLinkClass *link, bool *out_ever_received, uint8_t *out_flags,
                                      uint32_t *out_diag_applied)
 {
@@ -1094,8 +1249,10 @@ esp_err_t safety_link_set_fault_source(SafetyLinkClass *link, uint32_t source_ma
         /* Logged on change only: this is called from the poll task on every
          * iteration once the link-loss policy is active, so logging every call
          * would be one line per poll. */
-        ESP_LOGW(TAG, "isolated fault line %s (sources 0x%02X -> 0x%02X)",
-                 (after != 0u) ? "ASSERTED" : "released", (unsigned)before, (unsigned)after);
+        /* L1 (LINKSIL review): the line itself may be held back (fault_line_deferred); the log names the source word, not the pin. */
+        ESP_LOGW(TAG, "fault sources %s (0x%02X -> 0x%02X)%s",
+                 (after != 0u) ? "set" : "released", (unsigned)before, (unsigned)after,
+                 link->fault_line_deferred ? ", isolated line held back (quiet under 30 s)" : "");
     }
     return ESP_OK;
 }
@@ -1147,19 +1304,6 @@ void safety_link_service_pending_fault_deassert(SafetyLinkClass *link)
 esp_err_t safety_link_set_fault(SafetyLinkClass *link, bool assert_fault)
 {
     return safety_link_set_fault_source(link, SAFETY_FAULT_SRC_MANUAL, assert_fault);
-}
-
-bool safety_link_get_fault(SafetyLinkClass *link)
-{
-    if (!link || !link->initialized) {
-        return false;
-    }
-    if (!safety_lock(link)) {
-        return false;
-    }
-    bool asserted = (link->fault_sources != 0u);
-    safety_unlock(link);
-    return asserted;
 }
 
 uint32_t safety_link_get_fault_sources(SafetyLinkClass *link)
@@ -1255,15 +1399,3 @@ esp_err_t safety_link_set_update_in_progress(SafetyLinkClass *link, bool in_prog
     return ESP_OK;
 }
 
-bool safety_link_get_fault_on_link_loss(SafetyLinkClass *link)
-{
-    if (!link || !link->initialized) {
-        return false;
-    }
-    if (!safety_lock(link)) {
-        return false;
-    }
-    bool enabled = link->fault_on_link_loss;
-    safety_unlock(link);
-    return enabled;
-}

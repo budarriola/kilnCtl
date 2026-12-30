@@ -62,7 +62,7 @@ bool danger_mode_request_start(void)
     /* danger_mode_task's own stack is 3072 B (the 2026-10-09 4096 B bump was reverted: measured
      * 800 B static lower bound, 780 B live used; DEV_STACK_ANALYSER_REVIEW_2026-10-09.md Q5), and this is also
      * reachable from the httpd task (diagnostics_http.c calls straight
-     * into this function) -- a 1512-byte profile_exec_status_t stack local
+     * into this function) -- a 1752-byte profile_exec_status_t stack local
      * would be a real bite out of either budget. state_refuses_start()
      * only needs RUNNING/PAUSED, so use profile_executor_get_active_id(),
      * the narrow accessor profile_executor.h recommends for exactly this,
@@ -101,7 +101,9 @@ bool danger_mode_request_start(void)
      * -- so at least one side sees the other: either this refuses, or the run's commit does. The
      * executor-state peek at the top of this function stays as the cheap early refusal. */
     bool heat_profile = false, heat_autotune = false;
-    relay_authority_heat_run_active(&heat_profile, &heat_autotune);
+    /* The _manual reader also reports a zone current sweep and a guided current calibration: leaving the window commands
+     * all relays off, which would cut their sampling short and store a wrong current. */
+    relay_authority_heat_run_active_manual(&heat_profile, &heat_autotune);
     if (heat_profile || heat_autotune) {
         /* K7 review F1: the rollback must not be able to fail -- a failed 50 ms take left the
          * window open under a running firing (relay-route gates bypassed, link-loss drop

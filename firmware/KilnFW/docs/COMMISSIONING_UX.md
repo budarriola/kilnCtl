@@ -259,6 +259,13 @@ calibrate falls straight back to the read-only presentation above — the change
 only ever adds provenance and an escape hatch, never removes a way to set the
 field.
 
+**Wizard step 8 (current CT surface).** The setup wizard shows only `ct_installed` and a topology select (the derived
+value; `ct_topology` is posted only when changed), then a guided CT setup that measures the map, `k_ct`, zero and
+`i_normal` with the clamp meter (`docs/SETUP_WIZARD.md` section 7a). It has no typed `A_fs`/`zero_mv` rows and no per-zone
+map selects. Heat per relay is 10 s settle + 2 s sample, then off, then the page asks for the meter reading. Operator
+waits are bounded (300 s place, 120 s elsewhere). A failed write leaves a latch telling the operator to rerun CT setup or
+power-cycle the kiln. The zones page and `/safety/commissioning` surfaces below are unchanged.
+
 ### 2.3 Safety thermocouple and safety relay configuration — read-only on the zones page
 
 **Exactly which parameters move**, and where each surfaces:
@@ -512,6 +519,13 @@ and safe — change one only with a measurement in hand."*
 ---
 
 ## 5. The write window — the workflow constraint, not a detail
+
+> **Superseded 2026-11-29 (owner decision).** The Pico now accepts durable config
+> commits while ARMED whenever heat is off (K4 de-energized per the Pico's own
+> check, and the ESP reports no firing/autotune). The boot-GRACE-only window
+> described below no longer applies; refusals now mean heat is on or a run is
+> active, and the page tells the operator to stop it rather than power-cycle.
+> The text below is kept as history.
 
 **The fact:** `config_store_write()` refuses whenever the relay owner is ARMED
 (`config_store_flash.c:279`, via `config_store_decide_write()`). ARMED is the

@@ -1,0 +1,4 @@
+## ATFIRSTHEAT ordinary firing from cold: 60 C/h to 100 C, hold 1 h, 150 C/h to 300 C (no feed-forward, PID kp 0.0371 ki 0.0001 kd 0.7476)
+AFHFIRE mode 0 (dev) first_on 221 +1C 354 +5C 517 +20C 1273 | hold100 last 30 min mean err -0.00 sd 0.64 p2p(60 s mean) 2.2 over 2.8 | zone1 relay on-edges 139, all zones 424 | end 3.78 h trips 0
+AFHFIRE mode 2 (b) first_on 161 +1C 292 +5C 500 +20C 1254 | hold100 last 30 min mean err +0.04 sd 0.35 p2p(60 s mean) 1.2 over 3.2 | zone1 relay on-edges 131, all zones 397 | end 3.78 h trips 0
+AFHFIRE mode 3 (c) first_on 221 +1C 354 +5C 517 +20C 1273 | hold100 last 30 min mean err -0.00 sd 0.64 p2p(60 s mean) 2.2 over 2.8 | zone1 relay on-edges 139, all zones 424 | end 3.78 h trips 0

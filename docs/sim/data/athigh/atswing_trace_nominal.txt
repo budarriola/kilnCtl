@@ -1,0 +1,24 @@
+=== v0_c22000_topstock_T910: 16 flips, 8 edges, 3 swing windows
+  h 2.66 uhold 0.383 levels hi/lo z0 0.452/0.265 z1 0.461/0.270 z2 0.536/0.314 dmax 0.383 (first flip)
+  hi-level time per cycle mean 115 s (n=7); lo-level time mean 141 s (n=8)
+  d/dmax/a per cycle edge: d0.100/m0.383/a3.29; d0.200/m0.383/a5.28; d0.333/m0.383/a7.12; d0.383/m0.383/a8.69; d0.383/m0.383/a8.54; d0.383/m0.383/a8.55; d0.383/m0.383/a8.57; d0.383/m0.383/a8.55
+  15-min windows: n=3 swing min 9.97 mean 21.96 max 30.63; bar 5.32; windows under bar: 0
+  end: ('DONE', '9.32', '910', 'relay measured: four settled cycles (cap suppressed 0)')
+=== v0_c22000_topstock_T1100: 14 flips, 7 edges, 6 swing windows
+  h 4.33 uhold 0.524 levels hi/lo z0 0.594/0.404 z1 0.591/0.402 z2 0.685/0.466 dmax 0.386 (first flip)
+  hi-level time per cycle mean 145 s (n=6); lo-level time mean 118 s (n=7)
+  d/dmax/a per cycle edge: d0.100/m0.386/a6.96; d0.200/m0.386/a6.42; d0.386/m0.386/a10.28; d0.386/m0.386/a12.98; d0.386/m0.386/a13.10; d0.386/m0.386/a12.84; d0.386/m0.386/a12.75
+  15-min windows: n=6 swing min 11.53 mean 28.27 max 44.90; bar 8.66; windows under bar: 0
+  end: ('DONE', '12.55', '1100', 'relay measured: four settled cycles (cap suppressed 0)')
+=== v0_c22000_topstock_T1220: 5 flips, 2 edges, 1 swing windows
+  h 4.42 uhold 0.627 levels hi/lo z0 0.691/0.501 z1 0.690/0.500 z2 0.799/0.579 dmax 0.283 (first flip)
+  hi-level time per cycle mean 149 s (n=2); lo-level time mean 171 s (n=2)
+  d/dmax/a per cycle edge: d0.100/m0.283/a7.54; d0.194/m0.283/a6.48
+  15-min windows: n=1 swing min 8.23 mean 8.23 max 8.23; bar 8.85; windows under bar: 1
+  end: ('NOT DONE', '14.34', '1220', 'zone 1: relay guard tripped: relay cycling but only 8.23C swing in 15.0min (need >=8.85C)')
+=== v0_c22000_topstock_T1250: 5 flips, 2 edges, 1 swing windows
+  h 4.37 uhold 0.655 levels hi/lo z0 0.717/0.527 z1 0.717/0.527 z2 0.831/0.610 dmax 0.254 (first flip)
+  hi-level time per cycle mean 150 s (n=2); lo-level time mean 172 s (n=2)
+  d/dmax/a per cycle edge: d0.100/m0.254/a6.94; d0.200/m0.254/a6.44
+  15-min windows: n=1 swing min 8.46 mean 8.46 max 8.46; bar 8.75; windows under bar: 1
+  end: ('NOT DONE', '14.23', '1250', 'zone 1: relay guard tripped: relay cycling but only 8.46C swing in 15.0min (need >=8.75C)')

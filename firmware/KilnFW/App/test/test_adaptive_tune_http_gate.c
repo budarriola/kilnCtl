@@ -98,6 +98,11 @@ void adaptive_tune_get_status(uint8_t zone_index, adaptive_tune_zone_status_t *o
 // ---------------------------------------------------------------------------
 static bool s_test_profile_running = false;
 static bool s_test_autotune_running = false;
+/* CFGOWN: the zones batch owner is not under test here (see test_backup_real_stores.c); the others' refusal is "none". */
+bool zones_config_batch_begin(void) { return true; }
+void zones_config_batch_end(void) {}
+static bool s_test_batch = false;
+bool zones_config_batch_refuses_writer(void) { return s_test_batch; }
 void relay_authority_heat_run_active(bool *profile_running_out, bool *autotune_running_out)
 {
     if (profile_running_out) *profile_running_out = s_test_profile_running;
@@ -250,6 +255,19 @@ static void test_enable_off_allowed_while_profile_running(void)
     TEST_CHECK(s_last_status == 200, "must not be refused");
 }
 
+static void test_enable_refused_during_restore(void)
+{
+    TEST_SECTION("enable_post_handler -- ON and OFF are refused while a restore or kiln change rewrites the settings");
+    for (int on = 0; on < 2; on++) {
+        test_reset();
+        s_test_batch = true;
+        run_enable(1, on != 0);
+        s_test_batch = false;
+        TEST_CHECK(g_stub_set_enabled_calls == 0 && s_last_status == 409, "refused before the live copy changes");
+        TEST_CHECK(strstr(s_last_resp_body, "restore or kiln change") != NULL, "with the plain sentence");
+    }
+}
+
 static void test_enable_off_allowed_while_autotune_running(void)
 {
     TEST_SECTION("enable_post_handler -- enabled=false is ALLOWED even while autotune is running");
@@ -311,6 +329,7 @@ int main(void)
     test_enable_on_refused_while_profile_running();
     test_enable_on_refused_while_autotune_running();
     test_enable_off_allowed_while_profile_running();
+    test_enable_refused_during_restore();
     test_enable_off_allowed_while_autotune_running();
     test_enable_idle_reaches_set_enabled();
     test_revert_refused_while_profile_running();

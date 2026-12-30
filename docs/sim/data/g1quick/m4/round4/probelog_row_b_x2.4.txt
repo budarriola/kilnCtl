@@ -1,0 +1,89 @@
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 0
+  zone 0 pid_cfg kp 0.01010 ki 0.0000021 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+G1PROBELOG t=31381 s zone 0 PROBE START: reading 1125.6 setpoint 1149.2 error 23.6 pid_duty_before 0.610 (applied 0.611) model_hold 0.320
+G1PROBELOG t=31382 s zone 0 window 0 tick 0: guard_duty 1.000 applied_relay_on 1 pid_duty 0.611
+G1PROBELOG t=31383 s zone 0 window 0 tick 1: guard_duty 1.000 applied_relay_on 1 pid_duty 0.611
+G1PROBELOG t=31384 s zone 0 window 0 tick 2: guard_duty 1.000 applied_relay_on 1 pid_duty 0.608
+G1PROBELOG t=31385 s zone 0 window 0 tick 3: guard_duty 1.000 applied_relay_on 1 pid_duty 0.610
+G1PROBELOG t=31386 s zone 0 window 0 tick 4: guard_duty 1.000 applied_relay_on 1 pid_duty 0.611
+G1PROBELOG t=31387 s zone 0 window 0 tick 5: guard_duty 1.000 applied_relay_on 1 pid_duty 0.609
+G1PROBELOG t=31388 s zone 0 window 0 tick 6: guard_duty 1.000 applied_relay_on 1 pid_duty 0.607
+G1PROBELOG t=31389 s zone 0 window 0 tick 7: guard_duty 1.000 applied_relay_on 1 pid_duty 0.606
+G1PROBELOG t=31390 s zone 0 window 0 tick 8: guard_duty 1.000 applied_relay_on 1 pid_duty 0.606
+G1PROBELOG t=31391 s zone 0 window 0 tick 9: guard_duty 1.000 applied_relay_on 1 pid_duty 0.607
+G1PROBELOG t=32282 s zone 0 WINDOW 0 ended after 899 s: start_reading 1125.8 end_reading 1148.6 rise 22.84 rate 1.524 C/min min_duty_seen 1.000 mean_duty 1.000 relief 1 slowclimb_ok_floor_state n/a verdict pass
+G1PROBELOG t=32282 s zone 0 window 1 tick 0: guard_duty 1.000 applied_relay_on 1 pid_duty 0.571
+G1PROBELOG t=32283 s zone 0 window 1 tick 1: guard_duty 1.000 applied_relay_on 1 pid_duty 0.571
+G1PROBELOG t=32284 s zone 0 window 1 tick 2: guard_duty 1.000 applied_relay_on 1 pid_duty 0.573
+G1PROBELOG t=32285 s zone 0 window 1 tick 3: guard_duty 1.000 applied_relay_on 1 pid_duty 0.571
+G1PROBELOG t=32286 s zone 0 window 1 tick 4: guard_duty 1.000 applied_relay_on 1 pid_duty 0.574
+G1PROBELOG t=32287 s zone 0 window 1 tick 5: guard_duty 1.000 applied_relay_on 1 pid_duty 0.571
+G1PROBELOG t=32288 s zone 0 window 1 tick 6: guard_duty 1.000 applied_relay_on 1 pid_duty 0.573
+G1PROBELOG t=32289 s zone 0 window 1 tick 7: guard_duty 1.000 applied_relay_on 1 pid_duty 0.574
+G1PROBELOG t=32290 s zone 0 window 1 tick 8: guard_duty 1.000 applied_relay_on 1 pid_duty 0.574
+G1PROBELOG t=32291 s zone 0 window 1 tick 9: guard_duty 1.000 applied_relay_on 1 pid_duty 0.574
+G1PROBELOG t=32316 s zone 0 WINDOW 1 ended after 33 s: start_reading 1148.1 end_reading 1149.4 rise 1.25 rate 2.270 C/min min_duty_seen 1.000 mean_duty 1.000 relief 1 slowclimb_ok_floor_state n/a verdict pass
+G1PROBELOG t=32316 s zone 0 PROBE END after 935 s: reading 1148.9 setpoint 1163.9 error 15.0 reason error under 15 C
+G1PROBELOG t=33301 s zone 0 PROBE START: reading 1148.2 setpoint 1171.9 error 23.7 pid_duty_before 0.625 (applied 0.624) model_hold 0.332
+G1PROBELOG t=33302 s zone 0 window 0 tick 0: guard_duty 1.000 applied_relay_on 1 pid_duty 0.623
+G1PROBELOG t=33303 s zone 0 window 0 tick 1: guard_duty 1.000 applied_relay_on 1 pid_duty 0.622
+G1PROBELOG t=33304 s zone 0 window 0 tick 2: guard_duty 1.000 applied_relay_on 1 pid_duty 0.624
+G1PROBELOG t=33305 s zone 0 window 0 tick 3: guard_duty 1.000 applied_relay_on 1 pid_duty 0.621
+G1PROBELOG t=33306 s zone 0 window 0 tick 4: guard_duty 1.000 applied_relay_on 1 pid_duty 0.624
+G1PROBELOG t=33307 s zone 0 window 0 tick 5: guard_duty 1.000 applied_relay_on 1 pid_duty 0.623
+G1PROBELOG t=33308 s zone 0 window 0 tick 6: guard_duty 1.000 applied_relay_on 1 pid_duty 0.623
+G1PROBELOG t=33309 s zone 0 window 0 tick 7: guard_duty 1.000 applied_relay_on 1 pid_duty 0.625
+G1PROBELOG t=33310 s zone 0 window 0 tick 8: guard_duty 1.000 applied_relay_on 1 pid_duty 0.625
+G1PROBELOG t=33311 s zone 0 window 0 tick 9: guard_duty 1.000 applied_relay_on 1 pid_duty 0.621
+G1PROBELOG t=34202 s zone 0 WINDOW 0 ended after 899 s: start_reading 1148.3 end_reading 1168.4 rise 20.09 rate 1.341 C/min min_duty_seen 1.000 mean_duty 1.000 relief 1 slowclimb_ok_floor_state n/a verdict pass
+G1PROBELOG t=34202 s zone 0 window 1 tick 0: guard_duty 1.000 applied_relay_on 1 pid_duty 0.614
+G1PROBELOG t=34203 s zone 0 window 1 tick 1: guard_duty 1.000 applied_relay_on 1 pid_duty 0.614
+G1PROBELOG t=34204 s zone 0 window 1 tick 2: guard_duty 1.000 applied_relay_on 1 pid_duty 0.612
+G1PROBELOG t=34205 s zone 0 window 1 tick 3: guard_duty 1.000 applied_relay_on 1 pid_duty 0.613
+G1PROBELOG t=34206 s zone 0 window 1 tick 4: guard_duty 1.000 applied_relay_on 1 pid_duty 0.610
+G1PROBELOG t=34207 s zone 0 window 1 tick 5: guard_duty 1.000 applied_relay_on 1 pid_duty 0.611
+G1PROBELOG t=34208 s zone 0 window 1 tick 6: guard_duty 1.000 applied_relay_on 1 pid_duty 0.609
+G1PROBELOG t=34209 s zone 0 window 1 tick 7: guard_duty 1.000 applied_relay_on 1 pid_duty 0.612
+G1PROBELOG t=34210 s zone 0 window 1 tick 8: guard_duty 1.000 applied_relay_on 1 pid_duty 0.613
+G1PROBELOG t=34211 s zone 0 window 1 tick 9: guard_duty 1.000 applied_relay_on 1 pid_duty 0.610
+G1PROBELOG t=34848 s zone 0 WINDOW 1 ended after 645 s: start_reading 1168.1 end_reading 1182.2 rise 14.11 rate 1.312 C/min min_duty_seen 1.000 mean_duty 1.000 relief 1 slowclimb_ok_floor_state n/a verdict pass
+G1PROBELOG t=34848 s zone 0 PROBE END after 1547 s: reading 1181.8 setpoint 1196.7 error 15.0 reason error under 15 C
+G1PROBELOG t=37549 s zone 0 PROBE START: reading 1183.4 setpoint 1214.9 error 31.5 pid_duty_before 1.000 (applied 1.000) model_hold 0.355
+G1PROBELOG t=37550 s zone 0 window 0 tick 0: guard_duty 1.000 applied_relay_on 0 pid_duty 1.000
+G1PROBELOG t=37551 s zone 0 window 0 tick 1: guard_duty 1.000 applied_relay_on 0 pid_duty 1.000
+G1PROBELOG t=37552 s zone 0 window 0 tick 2: guard_duty 1.000 applied_relay_on 0 pid_duty 1.000
+G1PROBELOG t=37553 s zone 0 window 0 tick 3: guard_duty 1.000 applied_relay_on 0 pid_duty 1.000
+G1PROBELOG t=37554 s zone 0 window 0 tick 4: guard_duty 1.000 applied_relay_on 0 pid_duty 1.000
+G1PROBELOG t=37555 s zone 0 window 0 tick 5: guard_duty 1.000 applied_relay_on 0 pid_duty 1.000
+G1PROBELOG t=37556 s zone 0 window 0 tick 6: guard_duty 1.000 applied_relay_on 0 pid_duty 1.000
+G1PROBELOG t=37557 s zone 0 window 0 tick 7: guard_duty 1.000 applied_relay_on 0 pid_duty 1.000
+G1PROBELOG t=37558 s zone 0 window 0 tick 8: guard_duty 1.000 applied_relay_on 0 pid_duty 1.000
+G1PROBELOG t=37559 s zone 0 window 0 tick 9: guard_duty 1.000 applied_relay_on 0 pid_duty 1.000
+G1PROBELOG t=38450 s zone 0 WINDOW 0 ended after 899 s: start_reading 1183.4 end_reading 1204.3 rise 20.90 rate 1.395 C/min min_duty_seen 1.000 mean_duty 1.000 relief 1 slowclimb_ok_floor_state n/a verdict pass
+G1PROBELOG t=38450 s zone 0 window 1 tick 0: guard_duty 1.000 applied_relay_on 1 pid_duty 0.565
+G1PROBELOG t=38451 s zone 0 window 1 tick 1: guard_duty 1.000 applied_relay_on 1 pid_duty 0.563
+G1PROBELOG t=38452 s zone 0 window 1 tick 2: guard_duty 1.000 applied_relay_on 1 pid_duty 0.564
+G1PROBELOG t=38453 s zone 0 window 1 tick 3: guard_duty 1.000 applied_relay_on 1 pid_duty 0.566
+G1PROBELOG t=38454 s zone 0 window 1 tick 4: guard_duty 1.000 applied_relay_on 1 pid_duty 0.567
+G1PROBELOG t=38455 s zone 0 window 1 tick 5: guard_duty 1.000 applied_relay_on 1 pid_duty 0.563
+G1PROBELOG t=38456 s zone 0 window 1 tick 6: guard_duty 1.000 applied_relay_on 1 pid_duty 0.565
+G1PROBELOG t=38457 s zone 0 window 1 tick 7: guard_duty 1.000 applied_relay_on 1 pid_duty 0.566
+G1PROBELOG t=38458 s zone 0 window 1 tick 8: guard_duty 1.000 applied_relay_on 1 pid_duty 0.565
+G1PROBELOG t=38459 s zone 0 window 1 tick 9: guard_duty 1.000 applied_relay_on 1 pid_duty 0.564
+G1PROBELOG t=38641 s zone 0 WINDOW 1 ended after 190 s: start_reading 1203.9 end_reading 1207.6 rise 3.66 rate 1.154 C/min min_duty_seen 1.000 mean_duty 1.000 relief 1 slowclimb_ok_floor_state n/a verdict pass
+G1PROBELOG t=38641 s zone 0 PROBE END after 1092 s: reading 1207.3 setpoint 1222.2 error 14.9 reason error under 15 C
+
+ROW plain cone 6 (150 C/h, hold 0) | variant 2 ctot 22000 | end of run 38805 s = 10.779 h (end of hold 10.779 h) | finished 1 faulted 0 | wall 3.68 s for 38805 ticks
+HWSTAT zone 0 ons 464 on_s 28725 mean_pulse_s 61.9 max_pulse_s 3164 cmd_duty_s 28735 delivered_s 28725 ripple_rms_S 2.771 max_S 10.03 ripple_rms_E 4.084 max_E 15.70 run_s 38804 hold_rms_S 3.784 hold_max_S 10.01 hold_rms_E 5.398 hold_n 2215
+HWSTAT zone 1 ons 0 on_s 0 mean_pulse_s 0.0 max_pulse_s 0 cmd_duty_s 0 delivered_s 0 ripple_rms_S 0.000 max_S 0.00 ripple_rms_E 0.000 max_E 0.00 run_s 0 hold_rms_S 0.000 hold_max_S 0.00 hold_rms_E 0.000 hold_n 0
+HWSTAT zone 2 ons 0 on_s 0 mean_pulse_s 0.0 max_pulse_s 0 cmd_duty_s 0 delivered_s 0 ripple_rms_S 0.000 max_S 0.00 ripple_rms_E 0.000 max_E 0.00 run_s 0 hold_rms_S 0.000 hold_max_S 0.00 hold_rms_E 0.000 hold_n 0
+G1PROBE plain cone 6 (150 C/h, hold 0) starts 3
+RESULT plain cone 6 (150 C/h, hold 0) hours 10.779 cone_bot_mid_top -0.21 +0.00 +0.00 peakS 1209 0 0 trips 0
+WZR reason 0 (1 equal miss, 2 lead cap, 3 hold-back cap) E nan S nan held 0 s n_rel 0 mask 0
+DIAG max lag behind target bot/mid/top 37 0 0 C; seconds lag>46C 0 0 0; ramp lock 1.41 h; stretch 1.16 h; arrival wait 1323 s; weak-zone release mask 0; heating-end request at -0.000 h; ride-through seen 000
+LEADSW flips bot/mid/top 0 0 0 fast(<60s) 0 0 0 held_s 0 0 0 lock_h 1.41
+G1DEFER used_s bot/mid/top 0 0 0 of 21600 dropped 0 0 0
+CONE_RUNEND bot/mid/top -0.21 +0.00 +0.00 (all heat work to the end of the run)
+CONE_TAIL bot/mid/top -0.21 +0.00 +0.00 (heat work to peak - 150 C against the plan through the programmed cool; free cool in the plan 1)
+WZR reason 0 E +nan S +nan held 0 s releases 0 mask 0 first release at -0.000 h, heating end (target lowered) at -0.000 h

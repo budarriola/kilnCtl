@@ -44,6 +44,13 @@ bool zones_config_get_hyst_c(uint8_t z, float *out) { if (z >= NZ) return false;
 bool zones_config_get_min_on_s(uint8_t z, uint16_t *out) { if (z >= NZ) return false; *out = f_z_min_on[z]; return true; }
 bool zones_config_get_min_off_s(uint8_t z, uint16_t *out) { if (z >= NZ) return false; *out = f_z_min_off[z]; return true; }
 bool zones_config_persisted_equals_ram(void) { return f_persisted_equal; }
+static bool f_overlap;
+bool zones_config_get_live_conflict(char *buf, size_t cap)
+{
+    if (!f_overlap) return false;
+    snprintf(buf, cap, "K3/J8 is assigned to zone 1 and zone 2");
+    return true;
+}
 
 int zones_http_zone_free_for_aux(uint8_t z)
 {
@@ -162,6 +169,10 @@ bool profiles_retarget_zone_to_aux_resume(uint8_t z, uint8_t r, bool tc, profile
 
 /* ---- flags ---- */
 static bool f_profile_running, f_autotune_running;
+/* CFGOWN: the zones batch owner is not under test here (see test_backup_real_stores.c); the others' refusal is "none". */
+bool zones_config_batch_begin(void) { return true; }
+void zones_config_batch_end(void) {}
+bool zones_config_batch_refuses_writer(void) { return false; }
 void relay_authority_heat_run_active(bool *p, bool *a) { *p = f_profile_running; *a = f_autotune_running; }
 static bool f_import_busy, f_convert_busy;
 static int f_busy_raise, f_busy_lower;
@@ -240,6 +251,10 @@ static void test_refusals(void)
     f_profile_running = false; f_autotune_running = true;
     TEST_CHECK(run("move_zone_to_aux=1&confirm=1") == 409 && UNCHANGED(), "autotune running -> 409 mode gate");
     f_autotune_running = false;
+    f_overlap = true;
+    TEST_CHECK(run("move_zone_to_aux=1&confirm=1") == 409 && UNCHANGED(), "M-C: a loaded relay overlap -> 409");
+    TEST_CHECK(strstr(s_reply, "K3/J8 is assigned to zone 1 and zone 2") != NULL, "M-C: 409 names the overlap");
+    f_overlap = false;
     f_z_on_off[1] = false;
     TEST_CHECK(run("move_zone_to_aux=1&confirm=1") == 409 && f_free_calls == 0, "not an on/off zone -> 409");
     f_z_on_off[1] = true;

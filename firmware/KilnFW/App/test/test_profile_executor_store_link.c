@@ -149,8 +149,10 @@ static void pex_store_then_run(uint8_t slot, const profile_t *want, const char *
      * profiles_http_get() (profile_executor_run.c) -- the prestart fixture
      * supplies zone/thermo/relay state; the profile itself comes ONLY from the store. */
     warm_start_test_setup(want, 50.0f); /* its fake profile out is unused: the fake getter is compiled out */
+    s_exec.lb_seg = 3u; s_exec.lb_verdict_mask = 0x07u; s_exec.lb_run_s = 99.0f; s_exec.lb_resp_s = 99.0f; s_exec.lb_need_s = 99.0f; s_exec.lb_gap = true; s_exec.lb_resp_done = true; s_exec.lb_reheat = true; s_exec.lb_defer_tick = true; s_exec.lb_deferred_run = true; s_exec.lb_gap_s = 5.0f; s_exec.lb_gap_n = 2; s_exec.lb_over_s = 7.0f; s_exec.lb_reheat_s = 9.0f; /* LEADBACK: left over from an earlier run */
     bool ok = profile_executor_run(slot, err, sizeof(err));
     TEST_CHECK(ok, "profile_executor_run must start a profile read from the real store");
+    TEST_CHECK(s_exec.lb_seg == 0u && s_exec.lb_verdict_mask == 0u && s_exec.lb_run_s == 0.0f && s_exec.lb_resp_s == 0.0f && s_exec.lb_need_s == 0.0f && !s_exec.lb_gap && !s_exec.lb_resp_done && !s_exec.lb_reheat && !s_exec.lb_defer_tick && !s_exec.lb_deferred_run && s_exec.lb_gap_s == 0.0f && s_exec.lb_gap_n == 0 && s_exec.lb_over_s == 0.0f && s_exec.lb_reheat_s == 0.0f, "LEADBACK: a run start clears the deferral latch, the remembered verdict and every clock");
     if (!ok) {
         printf("  run error: %s\n", err);
         return;
@@ -197,6 +199,126 @@ static void test_store_to_executor_highest_slot_max_segments(void)
     pex_store_then_run(PROFILES_MAX_COUNT - 1, &p, "last slot");
 }
 
+// WP5a, docs/WITNESS_CONE.md sec 11 Q1 (a): trims that validate at start reach the executor; trims that no
+// longer validate (a zone ceiling lowered after the save) are dropped for that firing while the SAVED profile keeps
+// them; zero trims run exactly as before.
+static void test_trims_at_start(void)
+{
+    TEST_SECTION("store -> executor: trims carried when valid, dropped (not blocked) when they no longer validate");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    strncpy(p.name, "TrimStart", PROFILE_NAME_MAX_LEN);
+    p.zone_mask = 0x01;
+    p.segment_count = 3;
+    p.segments[0] = zone_ramp_seg(200.0f, 100.0f, 5);
+    p.segments[1] = zone_ramp_seg(1000.0f, 150.0f, 10);
+    p.segments[2] = zone_ramp_seg(300.0f, 90.0f, 0);
+    p.zone_trim_c[0] = 8.5f;
+    p.trim_seg = 1; /* the peak */
+    pex_store_then_run(4, &p, "trimmed");
+    TEST_CHECK(s_exec.profile.zone_trim_c[0] == 8.5f && s_exec.profile.trim_seg == 1,
+               "valid trims reach the executor's profile copy");
+
+    /* Re-run with the zone ceiling lowered AFTER the save: 1000 + 8.5 > 1005 - 10. The profile still starts. */
+    char err[160] = {0};
+    warm_start_test_setup(&p, 50.0f); /* resets the zone stubs: set the lowered ceiling after it */
+    g_stub_max_temp_c[0] = 1005.0f;
+    TEST_CHECK(profile_executor_run(4, err, sizeof(err)), "a start whose trims no longer validate is NOT refused");
+    TEST_CHECK(s_exec.profile.zone_trim_c[0] == 0.0f && s_exec.profile.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "the executor copy runs with zero trims and trim_seg NONE");
+    TEST_CHECK(s_exec.profile.segments[1].target_c == 1000.0f && s_exec.profile.segment_count == 3,
+               "the schedule itself is untouched");
+    profile_executor_halt();
+    profile_t stored;
+    TEST_CHECK(profiles_http_get(4, &stored) && stored.zone_trim_c[0] == 8.5f && stored.trim_seg == 1,
+               "the saved profile is unchanged");
+
+    {
+        uint8_t m = 0xEE, w = 0xEE, z = 0xEE;
+        TEST_CHECK(profile_executor_get_trim_drop(&m, &w, &z), "the drop record is readable");
+        TEST_CHECK(m == 0x01 && w == PROFILE_TRIM_OVER_CEILING && z == 0,
+                   "the executor recorded the dropped zone mask, the reason and the zone");
+    }
+
+    /* A monitor-only zone drops them too. */
+    warm_start_test_setup(&p, 50.0f);
+    g_stub_max_temp_c[0] = 1300.0f;
+    g_stub_zone_monitor_only[0] = true;
+    bool ran = profile_executor_run(4, err, sizeof(err));
+    g_stub_zone_monitor_only[0] = false;
+    if (ran) {
+        TEST_CHECK(s_exec.profile.zone_trim_c[0] == 0.0f, "a trim on a zone that no longer drives the run is dropped");
+        profile_executor_halt();
+    }
+
+    /* The record is rewritten on every run: a clean start after a dropped one reports nothing dropped. */
+    /* No warm_start_test_setup() here: it re-inits s_exec and would hide a record that is not reset per run. */
+    g_stub_max_temp_c[0] = 1300.0f;
+    s_exec.wzr_finish_req = true; s_exec.wzr_cand = 0x2; s_exec.wzr_cand_seen = 0x2; s_exec.wzr.held_s = 999.0f; s_exec.wzr.near_eval = true; /* weaktop: stale state of an earlier run */
+    s_exec.zones[0].lead_backoff_c = -5.0f;
+    TEST_CHECK(profile_executor_run(4, err, sizeof(err)), "clean start with valid trims");
+    TEST_CHECK(!s_exec.wzr_finish_req && s_exec.wzr_cand == 0 && s_exec.wzr_cand_seen == 0 && s_exec.wzr.held_s == 0.0f && !s_exec.wzr.near_eval && s_exec.zones[0].lead_backoff_c == 0.0f,
+               "weaktop: a run start clears the finish request, the candidate memory, the hold-back counters and the lead offsets");
+    {
+        uint8_t m = 0xEE, w = 0xEE;
+        (void)profile_executor_get_trim_drop(&m, &w, NULL);
+        TEST_CHECK(m == 0 && w == PROFILE_TRIM_OK, "the drop record is reset by the next run (no stale drop)");
+    }
+    profile_executor_halt();
+
+    /* Zero trims: the executor copy is identical to the stored one. */
+    p.zone_trim_c[0] = 0.0f;
+    p.trim_seg = PROFILE_TRIM_SEG_NONE;
+    pex_store_then_run(5, &p, "zero trims");
+    TEST_CHECK(s_exec.profile.zone_trim_c[0] == 0.0f && s_exec.profile.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "zero trims stay zero");
+}
+
+// WP5a review L2: zone 0 is a heater, zone 1 is monitor-only and holds the trim. The run must start (zone 0 drives it)
+// and the trim must be dropped because zone 1 does not drive the run -- i.e. the drive predicate is really consulted.
+static void test_trim_on_monitor_only_zone_with_heater_zone0(void)
+{
+    TEST_SECTION("store -> executor: trim held by a monitor-only zone 1 (zone 0 a heater) starts and is dropped");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    strncpy(p.name, "TrimMon", PROFILE_NAME_MAX_LEN);
+    p.zone_mask = 0x03;
+    p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(200.0f, 100.0f, 5);
+    p.segments[1] = zone_ramp_seg(1000.0f, 150.0f, 10);
+    p.zone_trim_c[1] = 7.0f;
+    p.trim_seg = 1;
+    g_stub_thermo_count = 2;
+    g_stub_max_ramp_c_per_hr[1] = 500.0f;
+    g_stub_max_temp_c[1] = 1300.0f;
+    (void)profiles_http_start();
+    uint8_t out_id = 0xFF, warns = 0;
+    char err[160] = {0};
+    g_stub_max_ramp_c_per_hr[0] = 500.0f;
+    g_stub_max_temp_c[0] = 1300.0f;
+    TEST_CHECK(profiles_http_save(6, &p, &out_id, &warns, err, sizeof(err)), "save ok");
+    warm_start_test_setup(&p, 50.0f);
+    g_stub_max_temp_c[0] = 1300.0f;
+    g_stub_max_temp_c[1] = 1300.0f;
+    g_stub_max_ramp_c_per_hr[0] = 500.0f;
+    g_stub_max_ramp_c_per_hr[1] = 500.0f;
+    g_stub_zone_monitor_only[1] = true;
+    bool ran = profile_executor_run(6, err, sizeof(err));
+    g_stub_zone_monitor_only[1] = false;
+    TEST_CHECK(ran, "the run starts (zone 0 drives it)");
+    if (ran) {
+        uint8_t m = 0, w = 0, z = 0;
+        (void)profile_executor_get_trim_drop(&m, &w, &z);
+        TEST_CHECK(s_exec.profile.zone_trim_c[1] == 0.0f && s_exec.profile.trim_seg == PROFILE_TRIM_SEG_NONE,
+                   "the monitor-only zone's trim is dropped");
+        TEST_CHECK(m == 0x02 && w == PROFILE_TRIM_BAD_ZONE && z == 1, "recorded: zone 1, BAD_ZONE");
+        profile_executor_halt();
+    } else {
+        printf("  run error: %s\n", err);
+    }
+    g_stub_thermo_count = 1;
+}
+
 int main(void)
 {
     g_stub_thermo_count = 1; /* zone 0 configured so the real save accepts zone_mask 0x01 */
@@ -219,6 +341,8 @@ int main(void)
     }
     test_store_to_executor_multi_segment_profile();
     test_store_to_executor_highest_slot_max_segments();
+    test_trims_at_start();
+    test_trim_on_monitor_only_zone_with_heater_zone0();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {
         printf("%d FAILURE(S)\n", g_test_failures);

@@ -1,0 +1,25 @@
+plant,cone,pct,start,ct,seed,noise,extra,state,guard,trip_s,trip_zone,end_h,cones,msg
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=0;RX_FAULT_AT=5,FAULT,guard 3,771,1,0.214,-inf/-inf/-inf,heat commanded off 371s but temperature rose 20.1C -- possible welded 
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=1;RX_FAULT_AT=5,FAULT,guard 3,664,2,0.184,-inf/-inf/-inf,heat commanded off 344s but temperature rose 20.2C -- possible welded 
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=2;RX_FAULT_AT=5,FAULT,guard 3,586,2,0.163,-inf/-inf/-inf,heat commanded off 266s but temperature rose 20.1C -- possible welded 
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=0;RX_FAULT_AT=300,FAULT,guard 3,15208,0,4.224,-50.09/-52.09/-inf,heat commanded off 447s but temperature rose 20.1C -- possible welded 
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=1;RX_FAULT_AT=300,FAULT,guard 3,14207,1,3.946,-inf/-inf/-inf,heat commanded off 406s but temperature rose 20.0C -- possible welded 
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=2;RX_FAULT_AT=300,FAULT,guard 3,13418,2,3.727,-inf/-inf/-inf,heat commanded off 258s but temperature rose 20.0C -- possible welded 
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=0;RX_FAULT_AT=600,FINISHED,,,,11.643,+0.03/+0.04/-0.13,
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=1;RX_FAULT_AT=600,FAULT,guard 3,31588,1,8.774,-2.76/-2.12/-2.79,heat commanded off 1188s but temperature rose 20.1C -- possible welded
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=2;RX_FAULT_AT=600,FINISHED,,,,11.640,-0.00/+0.01/-0.16,
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=0;RX_FAULT_AT=1000,FINISHED,,,,11.693,+0.02/+0.03/-0.13,
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=1;RX_FAULT_AT=1000,FINISHED,,,,10.657,-0.04/+0.36/-0.20,
+ok3_at,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=2;RX_FAULT_AT=1000,FINISHED,,,,11.693,+0.02/+0.03/-0.13,
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=0;RX_FAULT_AT=5,FAULT,guard 3,713,1,0.198,-inf/-inf/-inf,heat commanded off 433s but temperature rose 20.4C -- possible welded 
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=1;RX_FAULT_AT=5,FAULT,guard 3,693,2,0.193,-inf/-inf/-inf,heat commanded off 313s but temperature rose 20.0C -- possible welded 
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=2;RX_FAULT_AT=5,FAULT,guard 3,588,2,0.163,-inf/-inf/-inf,heat commanded off 268s but temperature rose 20.0C -- possible welded 
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=0;RX_FAULT_AT=300,FAULT,guard 3,16088,0,4.469,-46.70/-48.70/-49.54,heat commanded off 487s but temperature rose 20.1C -- possible welded 
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=1;RX_FAULT_AT=300,FAULT,guard 3,14273,1,3.965,-inf/-inf/-inf,heat commanded off 373s but temperature rose 20.1C -- possible welded 
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=2;RX_FAULT_AT=300,FAULT,guard 3,13678,2,3.799,-inf/-inf/-inf,heat commanded off 278s but temperature rose 20.0C -- possible welded 
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=0;RX_FAULT_AT=600,FINISHED,,,,11.072,+0.04/+0.12/-0.12,
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=1;RX_FAULT_AT=600,FAULT,guard 3,29858,1,8.294,-4.72/-4.11/-4.80,heat commanded off 778s but temperature rose 20.0C -- possible welded 
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=2;RX_FAULT_AT=600,FINISHED,,,,11.017,+0.05/+0.12/-0.12,
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=0;RX_FAULT_AT=1000,FINISHED,,,,11.103,+0.04/+0.12/-0.12,
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=1;RX_FAULT_AT=1000,FINISHED,,,,10.409,-0.31/+0.18/-0.34,
+ok3_L,04,100,-,0,-,0.3,RX_FAULT=weld;RX_FAULT_ZONE=2;RX_FAULT_AT=1000,FINISHED,,,,11.103,+0.04/+0.12/-0.12,

@@ -166,6 +166,24 @@ static inline esp_err_t cfg_fs_http_persist_failed_favorites(httpd_req_t *req, c
     return cfg_fs_http_persist_failed_for(req, store, err);
 }
 
+/* The electricity-rate store (energy_rates.dat) gets its own 409 text (rates only, never a cfg format): a rejected file is
+ * cleared by POST /api/cfgfs/discard_rejected?store=energy_rates.dat (the rates page offers it), a boot-time read that
+ * ran out of memory only by a restart. */
+#define CFG_FS_ENERGY_RATES_UNREADABLE_REASON \
+    "the saved rate schedule could not be read at boot, so saving is refused to avoid overwriting it; if the file was " \
+    "rejected, an admin can discard it (the saved schedule is deleted, a copy of the damaged file is kept) and then save again; " \
+    "otherwise restart the controller when no firing is running"
+static inline esp_err_t cfg_fs_http_persist_failed_rates(httpd_req_t *req, const char *store, esp_err_t err)
+{
+    if (cfg_fs_is_available() && cfg_fs_degraded_is(store) && err == ESP_ERR_INVALID_STATE) {
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_set_status(req, "409 Conflict");
+        CFG_FS_SEND_409_REASON(req, -1, CFG_FS_ENERGY_RATES_UNREADABLE_REASON);
+        return ESP_OK;
+    }
+    return cfg_fs_http_persist_failed_for(req, store, err);
+}
+
 /* Handlers with no store/error to name: unmounted -> 503, otherwise 500. Never the unreadable-store 409. */
 static inline esp_err_t cfg_fs_http_persist_failed(httpd_req_t *req)
 {

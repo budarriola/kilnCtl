@@ -264,7 +264,8 @@ static void scan_wiring(void)
                    "F6: loop refreshes s_last_peer_known_ms only while the peer version is known");
         TEST_CHECK(has(loop, len, "link_task_poll_test_trip_reply();"), "loop polls the TEST_TRIP_RESULT reply");
     }
-    TEST_CHECK(strstr(lt, "s_last_peer_known_ms = link_task_now_ms(); // F6: the 30 s unknown-peer grace runs from boot") != NULL,
+    /* TESTAUDIT-7: the scan sees code only, so the second assignment (outside the loop body) is the start-up init. */
+    TEST_CHECK(loop != NULL && strstr(loop + len, "s_last_peer_known_ms = link_task_now_ms();") != NULL,
                "F6: grace timer initialised at start");
     /* (c): exactly one request site in the whole file, inside the ACCEPTED block of the handler. */
     {

@@ -1,0 +1,76 @@
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 77a35e676..ed0815c2f 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -416,6 +416,7 @@ static void rx_publish_readings(const float *meas_c, int nz)
+ /* onezone1a fix round 2 (RX_J7MARGIN=1, default off): the values the J7 end tests on the tick before the run ends (rounded to the second, a trip tick clears the guard state): the J7 newest-bucket minus bucket-three-back
+  * (limit -0.75 C), the guard 1 window's own end-to-end delta (smaller of raw and lead-compensated, limit -1.0 C) and the J7 window rate (limits -0.5 and +0.3 C/min). */
+ static float s_mg_d90, s_mg_wd, s_mg_rate; static int s_mg_nb;
++static double g_pg_tp = -1.0, g_pg_tr = -1.0; /* PAUSEG4: second of the pause / of the resume (-1 none) */
+ static void rx_one_tick(void)
+ {
+     if (getenv("RX_J7MARGIN") && s_exec.state == PROFILE_EXEC_RUNNING) {
+@@ -538,6 +539,10 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+     if (s_ctot > 0.0f) p.c_tot_j_per_c = s_ctot;
+     p.c_tot_j_per_c *= s_ctot_x_sc; /* finshort: the self-check's pinned guard 4 finish-short row (1.0 everywhere else) */
+     if (getenv("RX_CTOT_X")) p.c_tot_j_per_c *= (float)atof(getenv("RX_CTOT_X")); /* capg4 study (sim only): thermal mass times this factor, after the variant and RX_FILE value */
++    if (getenv("RX_PRESET")) { /* PAUSEG4 (as the g3nomodel scratch harness): a named sim_kiln preset instead of the owner plant */
++        if (!sim_kiln_preset_by_name(getenv("RX_PRESET"), &s_pc)) { printf("preset %s failed\n", getenv("RX_PRESET")); return false; }
++        if (getenv("RX_SENSOR_TAU")) for (int z = 0; z < s_pc.zone_count; z++) s_pc.zone[z].plant.sensor_tau_s = (float)atof(getenv("RX_SENSOR_TAU"));
++    } else
+     if (!sim_kiln_preset_owner(&p, &s_pc)) { printf("preset failed\n"); return false; }
+     for (int i = 0; i < s_pc.zone_count; i++) s_pc.zone[i].plant.heater_power_w /= (float)rx_ct_of_t(1105.0);
+     s_pc.sensor_noise_c = 0.3f;
+@@ -677,6 +682,43 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+         g_test_stub_tick += 1000;
+         fake_time_advance_ms(1000);
+         rx_one_tick();
++        /* PAUSEG4 study (docs/sim/PAUSEG4_STUDY.md), default off: RX_PAUSE_AT_C=<C> pauses through the REAL profile_executor_pause() the first time the hottest reading on the way up reaches <C>
++         * (RX_PAUSE_HOLD=1: RX_PAUSE_AT_C ignored, the pause starts RX_PAUSE_DELAY_S after the peak hold dwell began); RX_PAUSE_S=<s> later the REAL profile_executor_resume() is called.
++         * What the HTTP handler and the LCD button call is exactly these two functions, nothing else. One pause per firing. */
++        if (getenv("RX_PAUSE_S")) {
++            static bool pg_paused, pg_done, pg_reg; static double pg_t0, pg_hold0, pg_g4max, pg_lagmax, pg_regs, pg_band; static float pg_r0[NZ];
++            if (t < 1.5) pg_paused = pg_done = pg_reg = false, pg_hold0 = -1.0, pg_g4max = pg_lagmax = 0.0, pg_regs = pg_band = -1.0, g_pg_tp = g_pg_tr = -1.0;
++            float hot = -1e9f; for (int z = 0; z < nz; z++) if (isfinite(meas[z]) && meas[z] > hot) hot = meas[z];
++            bool trig = false;
++            if (!pg_paused && !pg_done && s_exec.state == PROFILE_EXEC_RUNNING) {
++                if (getenv("RX_PAUSE_HOLD")) {
++                    if (s_exec.dwelling && (int)s_exec.segment_index == (int)prof.segment_count - 1 && pg_hold0 < 0.0) pg_hold0 = t;
++                    trig = pg_hold0 >= 0.0 && t - pg_hold0 >= (getenv("RX_PAUSE_DELAY_S") ? atof(getenv("RX_PAUSE_DELAY_S")) : 600.0);
++                } else trig = hot >= (float)atof(getenv("RX_PAUSE_AT_C"));
++            }
++            if (trig) {
++                const bool ok = profile_executor_pause();
++                pg_paused = true, pg_t0 = t, g_pg_tp = t; for (int z = 0; z < nz; z++) pg_r0[z] = meas[z];
++                printf("PAUSEG4 pause t %.0f s ok %d sp %.1f seg %d dwell %d read %.1f %.1f %.1f\n", t, (int)ok, (double)s_exec.target_c, (int)s_exec.segment_index, (int)s_exec.dwelling, (double)meas[0], (double)meas[1], (double)meas[2]);
++            } else if (pg_paused && t - pg_t0 >= atof(getenv("RX_PAUSE_S"))) {
++                const bool ok = profile_executor_resume();
++                pg_paused = false, pg_done = true, g_pg_tr = t;
++                printf("PAUSEG4 resume t %.0f s ok %d sp %.1f read %.1f %.1f %.1f fell %.1f %.1f %.1f\n", t, (int)ok, (double)s_exec.target_c, (double)meas[0], (double)meas[1], (double)meas[2], (double)(pg_r0[0] - meas[0]), (double)(pg_r0[1] - meas[1]), (double)(pg_r0[2] - meas[2]));
++            }
++            if (pg_done && s_exec.state == PROFILE_EXEC_RUNNING) {
++                bool allin = true, allreg = true;
++                for (int z = 0; z < nz; z++) {
++                    const thermal_guard_state_t *gq = &s_exec.zones[z].guard_state; const double lag = (double)s_exec.target_c - (double)meas[z];
++                    if ((double)gq->at_setpoint_elapsed_s > pg_g4max) pg_g4max = (double)gq->at_setpoint_elapsed_s;
++                    if (lag > pg_lagmax) pg_lagmax = lag;
++                    if (lag > 25.0) allin = false;
++                    if ((double)meas[z] < (double)pg_r0[z]) allreg = false;
++                }
++                if (allin && pg_band < 0.0) pg_band = t - g_pg_tr;
++                if (allreg && pg_regs < 0.0) pg_regs = t - g_pg_tr;
++                if (t - g_pg_tr == 900.0 || (pg_regs >= 0.0 && !pg_reg)) { if (pg_regs >= 0.0) pg_reg = true; printf("PAUSEG4 track t+%.0f s g4max %.0f s lagmax %.1f C in_band_after %.0f s regained_after %.0f s\n", t - g_pg_tr, pg_g4max, pg_lagmax, pg_band, pg_regs); }
++            }
++        }
+         /* RX_EST=3|4 (rtclosed study, sim only): the dead zone's relay is driven by the harness, open loop, at the neighbour's commanded duty times the duty ratio
+          * LEARNED before the loss (trailing mean of the one-minute samples, frozen at the loss). 4 also rescales it by the model ratio u_ff(dead)/u_ff(neighbour) at the
+          * setpoint now over the same at the loss (clamped 0.5..1.5). The executor still runs its ride-through (end rule off), its own output for that zone is discarded. */
+@@ -806,7 +848,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+                 log(hw[0].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[1].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0), log(hw[2].f[row->xc >= 0 ? row->xc : row->cone] / tail_planf) / (row->lpc > 0.0 ? row->lpc : 1.0)); ph_seg = (int)s_exec.segment_index; ph_fin = s_exec.wzr_finish_req; ph_low = s_exec.wzr_lowered; }
+         }
+         (void)prev_target;
+-        if ((fault != RXF_NONE && !injected) && (getenv("RX_FAULT_T") ? (t >= atof(getenv("RX_FAULT_T"))) : (getenv("RX_FAULT_HOLD") ? (s_exec.state == PROFILE_EXEC_RUNNING && (int)s_exec.segment_index == peak_seg && s_exec.dwelling && (hold_t0 < 0.0 ? (hold_t0 = t, 0.0) : t - hold_t0) >= fault_delay_s) : (s_ps.zone[fault_zone].sensor_node_c >= fault_at_c)))) {
++        if ((fault != RXF_NONE && !injected) && (getenv("RX_FAULT_PAUSE") ? (g_pg_tp >= 0.0 && t - g_pg_tp >= atof(getenv("RX_FAULT_PAUSE"))) : getenv("RX_FAULT_RESUME") ? (g_pg_tr >= 0.0 && t - g_pg_tr >= atof(getenv("RX_FAULT_RESUME"))) : getenv("RX_FAULT_T") ? (t >= atof(getenv("RX_FAULT_T"))) : (getenv("RX_FAULT_HOLD") ? (s_exec.state == PROFILE_EXEC_RUNNING && (int)s_exec.segment_index == peak_seg && s_exec.dwelling && (hold_t0 < 0.0 ? (hold_t0 = t, 0.0) : t - hold_t0) >= fault_delay_s) : (s_ps.zone[fault_zone].sensor_node_c >= fault_at_c)))) {
+             injected = true, inj_t = t, stuck_c = s_exec.target_c - (getenv("RX_STUCK_BELOW_C") ? (float)atof(getenv("RX_STUCK_BELOW_C")) : 10.0f);
+             if (fault == RXF_DEAD_ELEMENT) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
+             if (fault == RXF_FROZEN) sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_TC_FROZEN);

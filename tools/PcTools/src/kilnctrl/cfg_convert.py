@@ -142,20 +142,42 @@ V4_COUPLING_KEY_PREFIX = "coupling_c"
 # heard of a brand-new additive key still round-trips every OTHER key
 # correctly -- it just cannot explain that one key's fate, which is exactly
 # what the mirror-drift check is for).
+# "witness_offsets": [{"l", "n", "m"}] -- learned cone offsets; "m" is the zone-meaning stamp (firmware keeps an
+# offset on restore only where it equals the restored zone's stamp; absent "m" = cleared). Carried verbatim.
+# "tc_suspect": [{"s", "m"}] -- decision 70 suspect-thermocouple latch (s 0 none / 1 warn / 2 blocks the next start), same stamp rule.
 ADDITIVE_TOP_LEVEL_KEYS = ("relay_cycles", "unit", "ramp_assist", "display_power",
-                           "hidden_builtin_profiles", "tz", "relay_names", "stale_or_unknown_stores")
+                           "hidden_builtin_profiles", "tz", "relay_names", "stale_or_unknown_stores",
+                           "ramp_assist_stretch_max_pct", "witness_offsets", "tc_suspect", "kiln_volume_l",
+                           # COOLING (2026-12-26): the safe opening temperature, tenths of a degree C, carried verbatim.
+                           "cooling_safe_open_dc",
+                           # ROADMAP COST r1: the electricity rate schedule object (GET /api/rates shape), carried verbatim.
+                           "energy_rates",
+                           # BACKUP-GAPS F2/F6: board-wide zone-page settings and favourite profiles, carried verbatim; an older
+                           # backup lacks them and the board then keeps its present values (never written as 0).
+                           "max_simultaneous_relays", "continue_on_zone_trip", "pc_link_abort_silence_ms", "favorite_profiles")
+
+# ELEMENT_AGING C2 (firmware d77dd32d3): ramp-assist stretch cap in percent, firmware range 0..300
+# (RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT), firmware default 100. Top-level, additive, absent in older
+# backups (firmware then keeps its own default, so it is never fabricated here).
+RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT = 300
 
 KNOWN_ADDITIVE_ZONE_KEYS = frozenset({
     "coupling_tau_c", "coupling_dead_time_c", "coupling_diag_k_dc", "settings_source_g",
     "ease_off_window_mult", "approach_rate_cap_c_per_hr", "error_band_c", "rate_band_c_per_s",
     "relay_type", "progress_band_c", "zone_type", "model_fit_temp_c", "model_fit_ambient_c",
-    "coil_power_w", "autotune_baseline_k_dc", "tc_sheath_tau_s", "adaptive_tune_enabled", "tuning_valid",
+    "coil_power_w", "autotune_baseline_k_dc", "tc_sheath_tau_s", "model_source", "loss_source", "loss_alpha", "loss_beta",
+    "loss_t_amb_c", "loss_t_lo_c", "loss_t_hi_c", "adaptive_tune_enabled", "tuning_valid",
     "tuning_method", "tuning_rule", "tuning_settled", "tuning_extrapolation_converged",
     "tuning_tau_consistent", "tuning_baseline_c", "tuning_step_ambient_c", "tuning_raw_rise_c",
     "tuning_rise_inf_c", "normal_current_a", "safety_i_normal_a",
     # 2026-09-16 backup-round-trip-gap closure, group 1/2: ordinary
     # per-zone scalars, same shape as ease_off_window_mult etc. above.
     "failsafe_state", "hyst_c", "min_on_s", "min_off_s",
+    # 2026-12-21 wizsize: the TOP-LEVEL kiln inside volume in liters (ADDITIVE_TOP_LEVEL_KEYS carries it); listed here only because the
+    # mirror-drift check's extraction does not tell a zone key from a top-level key in the same file.
+    "kiln_volume_l",
+    # COOLING (2026-12-26): top-level as well, listed here for the same reason.
+    "cooling_safe_open_dc",
     # Group 3: a zone's index into the top-level timing_profiles[] bundle,
     # and the bundle's own per-entry field vocabulary (the mirror-drift
     # check's extraction regex does not distinguish a per-zone key from a
@@ -188,6 +210,10 @@ KNOWN_ADDITIVE_ZONE_KEYS = frozenset({
     # v7 block in convert() (not per zone); listed here only because the
     # mirror-drift check's extraction regex sees them as emitted keys.
     "thermo_count", "relay_count",
+    # ELEMENT_AGING C2 top-level int 0..300 (see RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT).
+    "ramp_assist_stretch_max_pct",
+    # BACKUP-GAPS F2/F6: top-level (see ADDITIVE_TOP_LEVEL_KEYS).
+    "max_simultaneous_relays", "continue_on_zone_trip", "pc_link_abort_silence_ms", "favorite_profiles",
 })
 
 # Calibration fields this module will NEVER fabricate, default, or derive.
@@ -304,7 +330,42 @@ def load_package(raw: str) -> dict:
     if "version" not in doc:
         raise CfgConvertError("package has no 'version' field")
     _check_forbidden(doc)
+    _check_shape(doc)
     return doc
+
+
+def _check_shape(doc: dict) -> None:
+    """AUDIT5 LOW-2: odd files get one plain error line, never a traceback."""
+    try:
+        int(doc["version"])
+    except (TypeError, ValueError):
+        raise CfgConvertError(f"'version' must be a whole number, got {doc['version']!r}") from None
+    for key in ("zones", "profiles"):
+        if key in doc:
+            if not isinstance(doc[key], list) or not all(isinstance(x, dict) for x in doc[key]):
+                raise CfgConvertError(f"'{key}' must be a list of objects")
+    for i, p in enumerate(doc.get("profiles", [])):
+        segs = p.get("segments", [])
+        if not isinstance(segs, list) or not all(isinstance(x, dict) for x in segs):
+            raise CfgConvertError(f"profile {i}: 'segments' must be a list of objects")
+
+
+def _read_text(path: str) -> str:
+    """Reads a JSON file as text. Accepts UTF-8, UTF-8 with BOM and UTF-16 (what PowerShell's > writes)."""
+    try:
+        data = sys.stdin.buffer.read() if path == "-" else open(path, "rb").read()
+    except OSError as exc:
+        raise CfgConvertError(f"cannot read {path}: {exc.strerror or exc}") from exc
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        enc = "utf-16"
+    elif data[:3] == b"\xef\xbb\xbf":
+        enc = "utf-8-sig"
+    else:
+        enc = "utf-8"
+    try:
+        return data.decode(enc)
+    except UnicodeDecodeError as exc:
+        raise CfgConvertError(f"{path} is not readable text ({enc}): {exc.reason}") from exc
 
 
 def _num_channels(doc: dict) -> int:
@@ -416,6 +477,15 @@ def _convert_profile(profile: dict, source_version: int, target_version: int,
     # through unchanged at every version.
     out = copy.deepcopy(profile)
     if target_version < 6:
+        # AUDIT5 LOW-2: a relay on/off step (seg_kind != 0) has no meaning below v6. Dropping only its keys left it
+        # as target 0 / ramp 0 / dwell 0, which an older board restores as a ramp to 0 C -- the very outcome this
+        # drop is meant to prevent. Refuse the conversion and say which segment.
+        for i, seg in enumerate(out.get("segments", [])):
+            if seg.get("seg_kind", 0) not in (0, None):
+                raise CfgConvertError(
+                    f"{scope} segment {i} is a relay on/off step; BACKUP_FORMAT_VERSION {target_version} cannot "
+                    "express it (an older board would restore it as a ramp to 0 C). Remove that segment from the "
+                    "profile, or convert to version 6 or newer.")
         if out.pop("on_off_rules", None) is not None:
             report.add(scope, "on_off_rules", "dropped", "not representable below BACKUP_FORMAT_VERSION 6")
         for i, seg in enumerate(out.get("segments", [])):
@@ -433,6 +503,10 @@ def convert(doc: dict, target_version: int) -> "tuple[dict, ConversionReport]":
     source_version = int(doc["version"])
     if target_version < 1:
         raise CfgConvertError(f"target version {target_version} is not a valid BACKUP_FORMAT_VERSION (>= 1)")
+    if target_version > BACKUP_FORMAT_VERSION:
+        raise CfgConvertError(
+            f"target version {target_version} is newer than the newest this tool knows ({BACKUP_FORMAT_VERSION}); "
+            "it cannot say what that version looks like")
 
     report = ConversionReport(source_version=source_version, target_version=target_version)
     num_channels = _num_channels(doc)
@@ -490,6 +564,11 @@ def convert(doc: dict, target_version: int) -> "tuple[dict, ConversionReport]":
     # Additive optional top-level keys (relay_cycles wear counters and the
     # preference block backup_export_prefs() writes): never version-gated,
     # carried through unchanged when present.
+    if "ramp_assist_stretch_max_pct" in doc:
+        v = doc["ramp_assist_stretch_max_pct"]
+        if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT:
+            raise CfgConvertError(
+                f"ramp_assist_stretch_max_pct must be an integer 0..{RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT}, got {v!r}")
     for key in ADDITIVE_TOP_LEVEL_KEYS:
         if key in doc:
             out[key] = copy.deepcopy(doc[key])
@@ -557,13 +636,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[list] = None) -> int:
     args = _build_arg_parser().parse_args(argv)
 
-    raw = sys.stdin.read() if args.input == "-" else open(args.input, "r", encoding="utf-8").read()
     try:
+        raw = _read_text(args.input)
         doc = load_package(raw)
         target_version = args.to_version if args.to_version is not None else fetch_board_backup_version(args.to_board)
         out_doc, report = convert(doc, target_version)
     except CfgConvertError as exc:
         print(f"cfg_convert: error: {exc}", file=sys.stderr)
+        return 1
+    except (TypeError, ValueError, KeyError, AttributeError) as exc:
+        print(f"cfg_convert: error: unexpected file layout ({type(exc).__name__}: {exc})", file=sys.stderr)
         return 1
 
     out_text = json.dumps(out_doc, indent=2) + "\n"

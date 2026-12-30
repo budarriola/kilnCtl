@@ -1,0 +1,3 @@
+  detail zone HRC FIRE n=2509 zone 2 level 773.4 P 0.825 thr 0.80 multi
+autotune: state 7 (NOT DONE) flags 0x00046, ended at 27361 s (7.60 h), T_test 773 C, dwell 0 s, peak 790 C, reason ""
+  phases: RAMP@1s HOLD@18231s CLIMB@21824s SETTLE@25091s; checkpoint tick 21821, relay ticks 0; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 13893 s remaining

@@ -1,0 +1,13 @@
+fault,inject_s,dev state,dev trip s,dev guard,dev true C,now state,now trip s,now guard,now true C
+frozen,32616,FAULT,33216,guard 8 (G8 frozen),1146,FAULT,33211,guard 4 (G4 drift),1159
+dead,32616,FAULT,33264,guard 4 (G4 drift),1067,FAULT,33258,guard 4 (G4 drift),1076
+k4,32616,FAULT,33264,guard 4 (G4 drift),1067,FAULT,33258,guard 4 (G4 drift),1076
+frozen,34116,FAULT,34443,guard 1 (G1 heating failed),1153,FAULT,34717,guard 8 (G8 frozen),1180
+dead,34116,FAULT,34443,guard 1 (G1 heating failed),1098,FAULT,34202,guard 1 (G1 heating failed),1139
+k4,34116,FAULT,34443,guard 1 (G1 heating failed),1098,FAULT,34202,guard 1 (G1 heating failed),1139
+frozen,35148,FAULT,34443,guard 1 (G1 heating failed),1146,FAULT,35749,guard 8 (G8 frozen),1189
+dead,35148,FAULT,34443,guard 1 (G1 heating failed),1146,FAULT,35783,guard 4 (G4 drift),1106
+k4,35148,FAULT,34443,guard 1 (G1 heating failed),1146,FAULT,35783,guard 4 (G4 drift),1106
+frozen,36648,FAULT,34443,guard 1 (G1 heating failed),1146,FAULT,37249,guard 8 (G8 frozen),1193
+dead,36648,FAULT,34443,guard 1 (G1 heating failed),1146,FAULT,37282,guard 4 (G4 drift),1112
+k4,36648,FAULT,34443,guard 1 (G1 heating failed),1146,FAULT,37282,guard 4 (G4 drift),1112

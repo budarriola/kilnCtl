@@ -24,7 +24,9 @@ $stderrFile = Join-Path $env:TEMP "kc-ui-smoke-stderr-$PID.txt"
 $proc = Start-Process -FilePath $node.Source -ArgumentList @($script) -NoNewWindow -PassThru `
     -RedirectStandardOutput $stdoutFile -RedirectStandardError $stderrFile
 $null = $proc.Handle  # cache the handle, else ExitCode reads back empty after WaitForExit
-if (-not $proc.WaitForExit(280000)) {
+$pageCount = @(Get-ChildItem -Path (Join-Path $PSScriptRoot '..\drivers') -Recurse -Filter '*_page.html').Count
+$waitMs = 200000 + $pageCount * 8000   # matches the node watchdog (180 s + 8 s per page) plus margin
+if (-not $proc.WaitForExit($waitMs)) {
     try {
         $tk = Start-Process -FilePath taskkill -ArgumentList @('/PID', "$($proc.Id)", '/T', '/F') -NoNewWindow -PassThru
         if (-not $tk.WaitForExit(15000)) { try { $tk.Kill() } catch {} }

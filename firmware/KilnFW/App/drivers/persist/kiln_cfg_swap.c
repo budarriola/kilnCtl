@@ -147,9 +147,62 @@ static uint32_t pending_crc(const kiln_cfg_swap_pending_t *p)
  * caller deciding whether to alarm: an operator's evidence of an
  * interrupted swap must not be silently reinterpreted as "nothing
  * happened" just because it could not be read. */
+/* Frozen version-1 on-flash record (before rec_version, ZONES_CONFIG_BLOB_MAX_SIZE 896). Every board that ever applied a
+ * kiln config holds one of these (a "nothing pending" record after each completed swap). Never edit; it must keep
+ * the exact bytes written by the old firmware. */
+typedef struct {
+    uint32_t crc32;
+    uint8_t marker;
+    int32_t target_id;
+    int32_t previous_active_id;
+    uint16_t rollback_blob_len;
+    uint8_t rollback_blob[896];
+    kiln_pkg_safety_t rollback_pico;
+} kiln_cfg_swap_pending_v1_t;
+
+_Static_assert(offsetof(kiln_cfg_swap_pending_t, target_id) == offsetof(kiln_cfg_swap_pending_v1_t, target_id),
+               "rec_version must live in v1 padding");
+_Static_assert(sizeof(kiln_cfg_swap_pending_v1_t) != sizeof(kiln_cfg_swap_pending_t),
+               "v1 and current records are told apart by size");
+_Static_assert(sizeof(kiln_cfg_swap_pending_v1_t) == 1688u, "the frozen v1 record layout changed (kiln_pkg_safety_t grew?)");
+
+static uint32_t pending_v1_crc(const kiln_cfg_swap_pending_v1_t *p)
+{
+    const uint8_t *base = (const uint8_t *)p;
+    size_t off = offsetof(kiln_cfg_swap_pending_v1_t, marker);
+    return esp_crc32_le(0, base + off, (uint32_t)(sizeof(*p) - off));
+}
+
+/* Converts a v1 record to the current layout IN PLACE (no allocation: an out-of-memory must never turn a readable
+ * record into a spurious UNREADABLE alarm). On entry `out` holds the sizeof(v1) record bytes at its start and zeros
+ * after; every v1 field up to rollback_blob keeps its offset (rec_version fills v1 padding), only rollback_pico moves
+ * (v1 offset 916 -> current 1172) and the widened blob tail is zero. A v1 record whose own CRC fails keeps a
+ * deliberately wrong CRC so the caller's integrity check still reports it corrupt (never laundered into a valid
+ * record). */
+static void convert_pending_v1_in_place(kiln_cfg_swap_pending_t *out)
+{
+    _Static_assert(offsetof(kiln_cfg_swap_pending_v1_t, rollback_blob) == offsetof(kiln_cfg_swap_pending_t, rollback_blob),
+                   "v1 and current rollback_blob offsets must match for the in-place conversion");
+    uint8_t *buf = (uint8_t *)out;
+    const kiln_cfg_swap_pending_v1_t *v1 = (const kiln_cfg_swap_pending_v1_t *)out; /* read before any byte moves */
+    const bool v1_crc_ok = (pending_v1_crc(v1) == v1->crc32);
+    const size_t blob_end_v1 = offsetof(kiln_cfg_swap_pending_v1_t, rollback_blob) + sizeof(((kiln_cfg_swap_pending_v1_t *)0)->rollback_blob);
+    memmove(buf + offsetof(kiln_cfg_swap_pending_t, rollback_pico), buf + offsetof(kiln_cfg_swap_pending_v1_t, rollback_pico),
+            sizeof(kiln_pkg_safety_t));
+    memset(buf + blob_end_v1, 0, offsetof(kiln_cfg_swap_pending_t, rollback_pico) - blob_end_v1);
+    out->rec_version = KILN_CFG_SWAP_REC_VERSION;
+    const uint32_t good = pending_crc(out);
+    out->crc32 = v1_crc_ok ? good : ~good;
+}
+
+/* Set by load_pending_ex() when the record it returned was converted from the v1 layout (boot recovery then rewrites
+ * a converted NONE record in the current layout). */
+static bool s_loaded_legacy_v1 = false;
+
 static bool load_pending_ex(kiln_cfg_swap_pending_t *out, bool *out_existed_but_unreadable)
 {
     memset(out, 0, sizeof(*out));
+    s_loaded_legacy_v1 = false;
     if (out_existed_but_unreadable) {
         *out_existed_but_unreadable = false;
     }
@@ -163,6 +216,15 @@ static bool load_pending_ex(kiln_cfg_swap_pending_t *out, bool *out_existed_but_
     if (err == HAL_NOT_FOUND) {
         memset(out, 0, sizeof(*out));
         return false; /* the ordinary "never attempted a swap" case */
+    }
+    if (err == HAL_OK && len == sizeof(kiln_cfg_swap_pending_v1_t)) {
+        /* Version-1 record (the buffer holds its bytes at the start). */
+        convert_pending_v1_in_place(out);
+        s_loaded_legacy_v1 = true;
+        return true;
+    }
+    if (err == HAL_OK && len == sizeof(*out) && out->rec_version != KILN_CFG_SWAP_REC_VERSION) {
+        err = HAL_IO; /* current size but an unknown record version */
     }
     if (err != HAL_OK || len != sizeof(*out)) {
         memset(out, 0, sizeof(*out));
@@ -249,18 +311,36 @@ static bool save_pending(const kiln_cfg_swap_pending_t *p)
 
 static bool clear_pending(void)
 {
-    kiln_cfg_swap_pending_t none;
-    memset(&none, 0, sizeof(none));
-    none.marker = KILN_CFG_SWAP_MARKER_NONE;
-    none.target_id = KILN_CFG_NO_ACTIVE_ID;
-    none.previous_active_id = KILN_CFG_NO_ACTIVE_ID;
-    none.crc32 = pending_crc(&none);
-    if (!save_pending(&none)) {
+    /* Scratch (PSRAM-first, so not internal RAM: 8 KB floor), not stack: the pending record embeds two
+     * ZONES_CONFIG_BLOB_MAX_SIZE blobs. Transient: freed before return. */
+    kiln_cfg_swap_pending_t *none = (kiln_cfg_swap_pending_t *)persist_scratch_alloc(sizeof(*none));
+    if (none == NULL) {
+        return false;
+    }
+    memset(none, 0, sizeof(*none));
+    none->marker = KILN_CFG_SWAP_MARKER_NONE;
+    none->rec_version = KILN_CFG_SWAP_REC_VERSION;
+    none->target_id = KILN_CFG_NO_ACTIVE_ID;
+    none->previous_active_id = KILN_CFG_NO_ACTIVE_ID;
+    none->crc32 = pending_crc(none);
+    const bool saved = save_pending(none);
+    free(none);
+    if (!saved) {
         return false;
     }
     s_id_unsaved_target = KILN_CFG_NO_ACTIVE_ID;
     s_rollback_id_kept = false;
     return true;
+}
+
+/* L14: one swap runs at a time (the worker); the bracket is closed once, by whoever gets there first. */
+static bool s_swap_bracket_open = false;
+static void swap_bracket_close(void)
+{
+    if (s_swap_bracket_open) {
+        s_swap_bracket_open = false;
+        safety_ceiling_sync_save_end();
+    }
 }
 
 bool kiln_cfg_swap_zone_edits_at_risk(void)
@@ -283,29 +363,35 @@ static bool persist_marker(kiln_cfg_swap_pending_t *p, kiln_cfg_swap_marker_t ma
 
 kiln_cfg_swap_marker_t kiln_cfg_swap_get_marker(int32_t *out_target_id, int32_t *out_previous_active_id)
 {
-    kiln_cfg_swap_pending_t p;
+    /* The record is ~1.9 kB: read it into scratch, never onto this stack (reached from autosave via
+     * safety_link_poll and the zones dispatcher). */
+    kiln_cfg_swap_pending_t *pp = (kiln_cfg_swap_pending_t *)persist_scratch_alloc(sizeof(*pp));
     if (out_target_id) {
         *out_target_id = KILN_CFG_NO_ACTIVE_ID;
     }
     if (out_previous_active_id) {
         *out_previous_active_id = KILN_CFG_NO_ACTIVE_ID;
     }
-    if (!load_pending(&p)) {
-        return KILN_CFG_SWAP_MARKER_NONE;
+    if (pp == NULL) {
+        /* Fail closed: unknown, so report a swap in flight (kiln_cfg_swap_is_pending() then keeps autosave off)
+         * rather than NONE, which would let an autosave overwrite a slot mid-transaction. */
+        return KILN_CFG_SWAP_MARKER_STAGED;
     }
-    if (pending_crc(&p) != p.crc32) {
-        return KILN_CFG_SWAP_MARKER_NONE; /* corrupt -- see kiln_cfg_swap_boot_recover()'s own
-                                           * handling; this read-only accessor deliberately
-                                           * does not distinguish this from "absent" for
-                                           * callers that only want a quick status line. */
+    kiln_cfg_swap_marker_t marker = KILN_CFG_SWAP_MARKER_NONE;
+    /* A record that is absent OR fails its own CRC (H10) reads as NONE here -- see kiln_cfg_swap_boot_recover()'s own
+     * handling; this read-only accessor deliberately does not distinguish the two for callers that only want a quick
+     * status line. */
+    if (load_pending(pp) && pending_crc(pp) == pp->crc32) {
+        if (out_target_id) {
+            *out_target_id = pp->target_id;
+        }
+        if (out_previous_active_id) {
+            *out_previous_active_id = pp->previous_active_id;
+        }
+        marker = (kiln_cfg_swap_marker_t)pp->marker;
     }
-    if (out_target_id) {
-        *out_target_id = p.target_id;
-    }
-    if (out_previous_active_id) {
-        *out_previous_active_id = p.previous_active_id;
-    }
-    return (kiln_cfg_swap_marker_t)p.marker;
+    free(pp);
+    return marker;
 }
 
 /* 2026-09-15 review (review_autosave_rework_5bc9afb5_2026-09-15.md, MEDIUM):
@@ -554,7 +640,7 @@ static bool rollback_ex(SafetyLinkClass *link, const kiln_cfg_swap_pending_t *p,
          * CURRENTLY marked active (the swap's target_id) instead of the
          * slot this blob actually belongs to. */
         kiln_cfg_store_set_autosave_target_override(p->previous_active_id);
-        bool imported = zones_config_import_blob(p->rollback_blob, p->rollback_blob_len, sub, sizeof(sub));
+        bool imported = zones_config_import_blob_tolerant(p->rollback_blob, p->rollback_blob_len, sub, sizeof(sub));
         kiln_cfg_store_set_autosave_target_override(KILN_CFG_AUTOSAVE_OVERRIDE_NONE);
         kiln_cfg_store_unlock();
         if (!imported) {
@@ -771,9 +857,27 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
         return false;
     }
 
+    float target_ceiling = 0.0f;
+    bool have_target_ceiling = false;
+    for (uint16_t i = 0; i < target_pico->count; i++) {
+        if (target_pico->entries[i].param_id == SAFETY_PARAM_ID_ABS_MAX_TEMP_C &&
+            (target_pico->entries[i].flags & KILN_PKG_PARAM_FLAG_SET)) {
+            memcpy(&target_ceiling, &target_pico->entries[i].value_bits, sizeof(target_ceiling));
+            have_target_ceiling = true;
+            break;
+        }
+    }
+    /* Owner 2026-12-26 ("don't lock any settings while idle"): a saved configuration whose ceiling is LOWER than the
+     * kiln reads now would lower the Pico ceiling under the live temperature (S1 trip, not clearable until it cools).
+     * Refuse that value, before anything is snapshotted or written. A raise or an equal ceiling always applies. */
+    if (have_target_ceiling && !safety_ceiling_sync_check_target_vs_live(link, target_ceiling, reason_out, reason_cap)) {
+        return false;
+    }
+
     /* step 2: snapshot R and persist it, marker=STAGED. */
     kiln_cfg_swap_pending_t *p = &scratch->p;
     memset(p, 0, sizeof(*p));
+    p->rec_version = KILN_CFG_SWAP_REC_VERSION;
     p->target_id = target_id;
     kiln_cfg_store_lock();
     p->previous_active_id = kiln_cfg_store_get_active_id();
@@ -783,10 +887,10 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
     if (!exported) {
         return set_reason(reason_out, reason_cap, "could not snapshot the current ESP config for rollback");
     }
-    /* zones_config_export_blob() always writes the same fixed size (see its
-     * own header comment) -- ZONES_CONFIG_BLOB_MAX_SIZE, which is also
-     * target_blob_len's upper bound, so this length is safe to reuse. */
-    p->rollback_blob_len = (uint16_t)ZONES_CONFIG_BLOB_MAX_SIZE;
+    /* zones_config_export_blob() writes exactly zones_config_blob_size() bytes (the rest of the buffer, up to
+     * ZONES_CONFIG_BLOB_MAX_SIZE, is untouched). The re-import decoder requires length == the blob version's own
+     * size, so the record must carry the REAL exported length, never the buffer capacity. */
+    p->rollback_blob_len = (uint16_t)zones_config_blob_size();
     {
         kiln_pkg_pico_source_t src = kiln_pkg_pico_source_default();
         if (!kiln_package_capture_pico_half(&src, &p->rollback_pico)) {
@@ -810,16 +914,6 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
      * rule requires to never disarm the Pico, and the flash path is
      * unconditionally refused while ARMED (the Pico's ordinary running
      * state). */
-    float target_ceiling = 0.0f;
-    bool have_target_ceiling = false;
-    for (uint16_t i = 0; i < target_pico->count; i++) {
-        if (target_pico->entries[i].param_id == SAFETY_PARAM_ID_ABS_MAX_TEMP_C &&
-            (target_pico->entries[i].flags & KILN_PKG_PARAM_FLAG_SET)) {
-            memcpy(&target_ceiling, &target_pico->entries[i].value_bits, sizeof(target_ceiling));
-            have_target_ceiling = true;
-            break;
-        }
-    }
     float current_ceiling = 0.0f;
     bool have_current_ceiling = safety_ceiling_sync_get_current_pico_ceiling(&current_ceiling);
     bool raise_first = have_target_ceiling && (!have_current_ceiling || target_ceiling >= current_ceiling);
@@ -971,6 +1065,10 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
                                   roll_reason);
     }
 
+    /* OT-01: import normalised the J7 tc link; a slot saved before an update holds an older version, which import
+     * migrated, so the compare copy is migrated to the current full-size form too (and its length follows). */
+    target_blob_len = (uint16_t)zones_config_blob_normalize_for_compare(target_blob, target_blob_len,
+                                                                        sizeof(scratch->target_blob));
     kiln_cfg_store_lock();
     uint8_t *readback_blob = scratch->readback_blob;
     bool readback_ok = zones_config_export_blob(readback_blob, sizeof(scratch->readback_blob)) &&
@@ -1034,6 +1132,10 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
      * already agree on content; only the cross-check failed -- it alarms
      * and leaves the pending record at ESP_DONE for boot recovery's
      * "verify then finish" path (section 4.4's ESP_DONE row) to retry. */
+    /* This first pass lowers the Pico ceiling (lower-last) inside the bracket: until it has, the two ceilings differ by design and that must not alarm. The second pass,
+     * outside the bracket, judges the result: a lowering that failed is a real divergence and is latched and alarmed exactly as before. */
+    safety_ceiling_sync_reconcile_on_link_up(link);
+    swap_bracket_close();
     safety_ceiling_sync_reconcile_on_link_up(link);
     char div_reason[KILN_CFG_SWAP_REASON_MAX];
     div_reason[0] = '\0';
@@ -1072,6 +1174,11 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
                  KILN_CFG_SWAP_REASON_ACTIVE_ID_UNSAVED_PREFIX, final_reason);
         return false;
     }
+    /* CFGOWN P1: a different kiln's measured heater currents and cone offsets must not stay as this kiln's. */
+    if (kiln_cfg_store_forget_measurements_if_other_kiln(p->rollback_blob, p->rollback_blob_len, target_blob,
+                                                         target_blob_len)) {
+        snprintf(reason_out, reason_cap, "%s", KILN_CFG_SWAP_NOTE_MEASURE_AGAIN);
+    }
     clear_pending();
     return true;
 }
@@ -1096,8 +1203,13 @@ bool kiln_cfg_swap_apply(int32_t target_id, bool ack_no_safety_processor, char *
         return set_reason(reason_out, reason_cap,
                           "out of memory staging the kiln config swap -- nothing was touched, try again");
     }
+    /* L14: the swap raises the Pico ceiling, commits the ESP side and lowers last; between the steps the two ceilings differ for a moment. That must not raise the
+     * divergence alarm (heat still goes off while they differ, as in a restore). The bracket is closed again before the final identity check (step 10), which must judge. */
+    safety_ceiling_sync_save_begin();
+    s_swap_bracket_open = true;
     bool ok = kiln_cfg_swap_apply_impl(target_id, ack_no_safety_processor, reason_out, reason_cap, out_diverged,
                                        scratch);
+    swap_bracket_close(); /* every early return of the swap lands here with the bracket still open */
     heap_caps_free(scratch);
     return ok;
 }
@@ -1154,6 +1266,7 @@ typedef struct {
     uint8_t target_blob[ZONES_CONFIG_BLOB_MAX_SIZE];
     kiln_pkg_safety_t target_pico;
     uint8_t live_blob[ZONES_CONFIG_BLOB_MAX_SIZE];
+    uint8_t rollback_cmp[ZONES_CONFIG_BLOB_MAX_SIZE];
 } kiln_cfg_swap_finish_scratch_t;
 
 static void KILN_CFG_SWAP_NOINLINE finish_esp_done_impl(SafetyLinkClass *link, const kiln_cfg_swap_pending_t *p,
@@ -1194,6 +1307,18 @@ static void KILN_CFG_SWAP_NOINLINE finish_esp_done_impl(SafetyLinkClass *link, c
         }
         return;
     }
+    target_blob_len = (uint16_t)zones_config_blob_normalize_for_compare(target_blob, target_blob_len,
+                                                                        sizeof(scratch->target_blob)); /* OT-01 */
+    /* The rollback blob can be an older version too (a v1 record converted on load holds a v28 blob): compare it in
+     * the same migrated form, on a scratch copy so the record's own bytes stay what import will restore. */
+    size_t rollback_cmp_len = p->rollback_blob_len;
+    if (rollback_cmp_len > 0 && rollback_cmp_len <= sizeof(scratch->rollback_cmp)) {
+        memcpy(scratch->rollback_cmp, p->rollback_blob, rollback_cmp_len);
+        rollback_cmp_len = zones_config_blob_normalize_for_compare(scratch->rollback_cmp, rollback_cmp_len,
+                                                                   sizeof(scratch->rollback_cmp));
+    } else {
+        rollback_cmp_len = 0;
+    }
     kiln_cfg_store_lock();
     uint8_t *live_blob = scratch->live_blob;
     bool live_ok = zones_config_export_blob(live_blob, sizeof(scratch->live_blob));
@@ -1202,8 +1327,8 @@ static void KILN_CFG_SWAP_NOINLINE finish_esp_done_impl(SafetyLinkClass *link, c
      * rollback that completed but whose final clear failed (rollback()'s
      * LOW-4 path). Nothing is left to finish or undo -- clear the record
      * instead of latching ESP_DONE_UNCONFIRMED over a consistent state. */
-    bool esp_on_r = live_ok && !esp_matches && p->rollback_blob_len > 0 &&
-                    memcmp(live_blob, p->rollback_blob, p->rollback_blob_len) == 0;
+    bool esp_on_r = live_ok && !esp_matches && rollback_cmp_len > 0 &&
+                    memcmp(live_blob, scratch->rollback_cmp, rollback_cmp_len) == 0;
     kiln_cfg_store_unlock();
     bool pico_matches = false;
     bool pico_on_r = false;
@@ -1248,6 +1373,8 @@ static void KILN_CFG_SWAP_NOINLINE finish_esp_done_impl(SafetyLinkClass *link, c
         kiln_cfg_store_lock();
         bool id_saved = kiln_cfg_store_set_active_id_raw(p->target_id, sub, sizeof(sub));
         kiln_cfg_store_unlock();
+        (void)kiln_cfg_store_forget_measurements_if_other_kiln(p->rollback_blob, p->rollback_blob_len, target_blob,
+                                                               target_blob_len);
         /* step 13, same as kiln_cfg_swap_apply()'s own -- best-effort,
          * allowed to fail, never affects the outcome already decided
          * above. */
@@ -1361,6 +1488,13 @@ static void kiln_cfg_swap_boot_recover_impl(kiln_cfg_swap_pending_t *p)
     reason[0] = '\0';
     switch ((kiln_cfg_swap_marker_t)p->marker) {
     case KILN_CFG_SWAP_MARKER_NONE:
+        if (s_loaded_legacy_v1) {
+            /* Version-1 "nothing pending" record: rewrite it in the current layout (best effort -- a failed
+             * rewrite just converts again next boot). */
+            if (!clear_pending()) {
+                ESP_LOGW(TAG, "boot: could not rewrite the version-1 swap record in the current layout");
+            }
+        }
         return;
     case KILN_CFG_SWAP_MARKER_STAGED:
         /* Crashed before PICO_OPEN was persisted. Both sides' config is

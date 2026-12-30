@@ -242,6 +242,19 @@ static void test_zones_config_write_refused_cross_product(void)
     }
 }
 
+static void test_zones_config_write_refused_during_restore(void)
+{
+    TEST_SECTION("CFGOWN: a zones write is refused while a restore or kiln change is rewriting the settings");
+    sys_mode_snapshot_t snap = good_snapshot();
+    char reason[SYSTEM_MODE_GATE_REASON_MAX] = { 0 };
+    TEST_CHECK(!system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, reason, sizeof(reason)), "idle: allowed");
+    snap.restore_in_flight = true;
+    TEST_CHECK(system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, reason, sizeof(reason)), "restore in flight: refused");
+    TEST_CHECK(strstr(reason, "restore or kiln change") != NULL && strstr(reason, "locked until it finishes") != NULL,
+               "with a sentence that says why and until when");
+    TEST_CHECK(strlen(reason) < SYSTEM_MODE_GATE_REASON_MAX - 1, "the sentence is not truncated");
+}
+
 static void test_factory_reset_and_cfgfs_format_refused_cross_product(void)
 {
     TEST_SECTION("SYS_ACTION_FACTORY_RESET / SYS_ACTION_CFGFS_FORMAT -- unconditional refusal (owner Q3, 2026-09-25)");
@@ -409,6 +422,28 @@ static void test_update_settings_write_gate(void)
     TEST_CHECK(system_mode_gate_check(SYS_ACTION_UPDATE_SETTINGS_WRITE, NULL, NULL, 0), "NULL snapshot refuses");
 }
 
+static void test_gpio_probe_gate(void)
+{
+    TEST_SECTION("SYS_ACTION_GPIO_PROBE -- refused while a run is active or any relay is on or unreadable");
+    for (int p = 0; p < 2; p++) {
+        for (int a = 0; a < 2; a++) {
+            for (int r = 0; r < 2; r++) {
+                sys_mode_snapshot_t snap = good_snapshot();
+                snap.profile_running = p != 0;
+                snap.autotune_running = a != 0;
+                snap.relays_energized = r != 0;
+                char reason[SYSTEM_MODE_GATE_REASON_MAX];
+                reason[0] = '\0';
+                bool refused = system_mode_gate_check(SYS_ACTION_GPIO_PROBE, &snap, reason, sizeof(reason));
+                TEST_CHECK(refused == (p || a || r), "probe refused exactly when a run is active or a relay is on");
+                TEST_CHECK(!refused || reason[0] != '\0', "a refusal carries a reason");
+                TEST_CHECK(strchr(reason, '"') == NULL && strchr(reason, '\\') == NULL, "reason is JSON-safe");
+            }
+        }
+    }
+    TEST_CHECK(system_mode_gate_check(SYS_ACTION_GPIO_PROBE, NULL, NULL, 0), "NULL snapshot refuses");
+}
+
 static void test_reason_truncation_is_safe(void)
 {
     TEST_SECTION("system_mode_gate_check -- a too-small reason buffer truncates, never overflows");
@@ -448,11 +483,13 @@ int main(void)
     test_unwired_actions_are_ok_for_now();
     test_start_actions_refuse_only_on_recovery_mode();
     test_zones_config_write_refused_cross_product();
+    test_zones_config_write_refused_during_restore();
     test_factory_reset_and_cfgfs_format_refused_cross_product();
     test_relay_write_refused_while_restore_in_flight();
     test_recovery_boot_gate();
     test_stage_write_gate();
     test_update_settings_write_gate();
+    test_gpio_probe_gate();
     test_reason_truncation_is_safe();
 
     printf("\n%d/%d checks passed\n", g_checks - g_failures, g_checks);

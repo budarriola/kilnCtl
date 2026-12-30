@@ -1,0 +1,22 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+  detail zone HRC FIRE n=2659 zone 0 level 853.2 P 0.744 thr 0.73 multi
+  detail zone HRC DWELL_FINISH soaked 0 dwell_n 1440 t_test 853.2 why dwell ended at the 4 h maximum without settling: flagged not soaked
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7102 wmean 0.7083
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 0 dz_conv 0 u_inf 0.1661 wmean 0.0000
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 0 dz_conv 0 u_inf 0.7133 wmean 0.0000
+autotune: state 5 (DONE) flags 0x40346, ended at 52322 s (14.53 h), T_test 853 C, dwell 14400 s, peak 861 C, reason "relay measured: four settled cycles (cap suppressed 0)"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 9.97 h; actual 14.53 h; est - actual -4.56 h
+  phases: RAMP@1s HOLD@17771s CLIMB@21364s SETTLE@26591s DWELL@36441s RELAY@50543s; checkpoint tick 21361, relay ticks 1779; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 5421 s remaining
+  first responses own-relay->+1C bottom/mid/top 160 / 123 / 143 s (raw 203 / 156 / 186); k' x1e3 74.298 / 126.331 / 109.968; max duty-pinned stretch 9350 s
+  result zone 0 (bottom): kind 4 flags 0x28021 K 1189 C tau 12759 s L 29 s (ff_l 89, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 1 flags 0x428001 K 5085 C tau 58183 s L 32 s (ff_l 92, l_meas 156) Kp 0.0350 Ti 312 s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0xA8021 K 1184 C tau 13242 s L 21 s (ff_l 81, l_meas 186) Kp nan Ti nan s alpha 0.00081 beta 1.84e-14
+  detail zone 0: kprime 0.0932 ku 0.753 tu 134 tan_l 607 l_use nan shadow kp 0.01832 ti 3828 kp*span nan
+  detail zone 1: kprime 0.0874 ku 0.753 tu 134 tan_l 615 l_use nan shadow kp 0.005367 ti 17455 kp*span 29.6
+  detail zone 2: kprime 0.0894 ku 0.753 tu 134 tan_l 578 l_use nan shadow kp 0.01881 ti 3973 kp*span nan
+  hold duty zone 0: 1200 C model nan / true 0.757; 1285 C model nan / true 0.826;
+  hold duty zone 1: 1200 C model nan / true 0.749; 1285 C model nan / true 0.819;
+  hold duty zone 2: 1200 C model 1.051 / true 0.764; 1285 C model 1.142 / true 0.836;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/1/4

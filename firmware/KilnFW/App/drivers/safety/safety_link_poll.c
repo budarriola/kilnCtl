@@ -27,6 +27,7 @@
 #include "driver/uart.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "hal_time.h"
 #include "heat_enable.h"
 #include "ct_leak_alarm_service.h" /* H9 CT alarm, one 2 Hz pass per loop below */
 #include "stack_margin.h"
@@ -34,6 +35,7 @@
 #include "settings.h"
 #include "uart_task_ids.h"
 #include "kiln_cfg_store.h"
+#include "backup_restore_state.h" /* backup_import_restore_in_flight() -- KCFG-STALE */
 #include "config_divergence.h" /* CONFIG_DIVERGENCE_REASON_MAX */
 #include "safety_ceiling_sync.h"
 
@@ -100,6 +102,7 @@ bool uart_log_bridge_relay_safety(uint8_t level, const char *text, uint8_t text_
  * generated on every build... not built this pass"), KilnFW already has
  * this, so the ANNOUNCE_VERSION frame reports real values, not a stub. */
 #include "build_info.h"
+#include "flash_worker.h" /* uart_bridge_ext_post_on_flash_worker() */
 
 
 static const char *TAG = "safety_link";
@@ -170,12 +173,24 @@ static void safety_sync_cfg_cache(SafetyLinkClass *link)
     (void)safety_cfg_store_maybe_refetch(link, live_crc);
 }
 
+/* M2 (LINKSIL): link_up as safety_link_get_status() would report it, for the owed read-back below. */
+static bool safety_link_up_locked_copy(SafetyLinkClass *link)
+{
+    bool up = false;
+    if (safety_lock(link)) {
+        up = safety_link_up_locked(link);
+        safety_unlock(link);
+    }
+    return up;
+}
+
 static void safety_update_health(SafetyLinkClass *link)
 {
     bool up = false;
     bool policy = false;
     bool version_mismatch = false;
     bool version_known = false;
+    bool version_known_incompatible = false;
     bool update_in_progress = false;
     uint16_t age = SAFETY_LINK_AGE_NEVER;
 
@@ -197,6 +212,7 @@ static void safety_update_health(SafetyLinkClass *link)
          * too old". Unknown and incompatible now both assert the fault. */
         version_mismatch = !link->peer_version_known || !link->peer_version_compatible;
         version_known = link->peer_version_known;
+        version_known_incompatible = link->peer_version_known && !link->peer_version_compatible;
         update_in_progress = link->update_in_progress_quiet;
         safety_unlock(link);
     }
@@ -309,6 +325,33 @@ static void safety_update_health(SafetyLinkClass *link)
         link->version_loud_logged = false;
     }
 
+    /* H2 (LINKSIL): the source bit above blocks every relay-on from 1.5 s of quiet, but the isolated line (which
+     * the Pico trips S6a on) only follows it from the firing-abort limit, or when the link was never confirmed this
+     * boot, or when the peer is known incompatible. A restarted Pico must not be tripped by the line. */
+    {
+        bool degraded = !up || version_mismatch;
+        uint64_t now_ms = hal_time_now_ms();
+        if (!degraded) {
+            link->degraded_since_valid = false;
+        } else if (!link->degraded_since_valid) {
+            link->degraded_since_ms = now_ms;
+            link->degraded_since_valid = true;
+        }
+        if (!degraded) {
+            safety_link_note_peer_confirmed(link);
+        }
+        bool confirmed = false;
+        if (safety_lock(link)) {
+            confirmed = link->link_ever_confirmed;
+            safety_unlock(link);
+        }
+        bool incompatible_known = version_known_incompatible;
+        uint64_t degraded_ms = link->degraded_since_valid ? (now_ms - link->degraded_since_ms) : 0u;
+        if (degraded_ms > 0xFFFFFFFFu) degraded_ms = 0xFFFFFFFFu;
+        safety_link_set_fault_line_deferred(
+            link, policy && safety_link_fault_line_deferred_decide(confirmed, incompatible_known, age, (uint32_t)degraded_ms));
+    }
+
     if (policy) {
         safety_link_set_fault_source(link, SAFETY_FAULT_SRC_SAFETY_LINK, !up || version_mismatch);
     }
@@ -322,7 +365,6 @@ static void safety_update_health(SafetyLinkClass *link)
  * unbounded duration of some other caller's flash job (a profile import, a
  * cfg_fs write) would stall the GET_STATUS poll the Pico's S6b LINK_DEAD
  * guard watches for. */
-esp_err_t uart_bridge_ext_post_on_flash_worker(void (*fn)(void *arg));
 
 /* How often to log a refused post. A refusal is a normal "not yet", and the
  * poll below runs every SAFETY_POLL_RECAPTURE_INTERVAL_MS, so logging every
@@ -373,6 +415,12 @@ static void safety_poll_pico_half_recapture_job(void *arg)
     (void)arg;
     char reason[CONFIG_DIVERGENCE_REASON_MAX];
     reason[0] = '\0';
+    if (kiln_cfg_store_pico_half_refresh_owed()) {
+        /* KCFG-STALE: selective merge of the ids an operator-intent commit changed. While a refresh is pending
+         * this job never runs the whole-table autosave (it would be a second, un-selective recapture). */
+        (void)kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason));
+        return;
+    }
     if (!kiln_cfg_store_autosave_from_live_for_dispatcher(NULL, reason, sizeof(reason))) {
         ESP_LOGW("safety_poll", "deferred Pico-half recapture autosave failed: %s",
                  reason[0] ? reason : "(no reason given)");
@@ -385,7 +433,10 @@ static void safety_poll_service_pico_half_recapture(void)
     static bool s_checked_once = false;
 
     TickType_t now = xTaskGetTickCount();
-    if (s_checked_once &&
+    /* FWSLOT-L1: an owed KCFG-STALE refresh is serviced on the very next tick, not after the 5 s housekeeping interval:
+     * until it lands the slot trails the Pico by the operator's own commit. */
+    const bool owed_now = kiln_cfg_store_pico_half_refresh_due_now();
+    if (s_checked_once && !owed_now &&
         (now - s_last_check_ticks) < pdMS_TO_TICKS(SAFETY_POLL_RECAPTURE_INTERVAL_MS)) {
         return;
     }
@@ -394,11 +445,17 @@ static void safety_poll_service_pico_half_recapture(void)
 
     /* Never recapture while still diverged -- autosave_from_live() would
      * just re-defer and re-log. The recapture exists to clear a flag that
-     * was deferred BECAUSE of a divergence, once that divergence is gone. */
-    if (safety_ceiling_sync_is_standing_diverged(NULL, 0)) {
+     * was deferred BECAUSE of a divergence, once that divergence is gone.
+     * KCFG-STALE: except a refresh owed by an ESP-sanctioned commit, which
+     * is the very thing that caused the divergence and bypasses that gate. */
+    const bool refresh_owed = kiln_cfg_store_pico_half_refresh_owed() && !backup_import_restore_in_flight();
+    if (kiln_cfg_store_pico_half_refresh_owed() && !refresh_owed) {
+        return; /* restore in flight: keep the refresh pending, do not run the autosave path either */
+    }
+    if (!refresh_owed && safety_ceiling_sync_is_standing_diverged(NULL, 0)) {
         return;
     }
-    if (!kiln_cfg_store_pico_half_recapture_pending()) {
+    if (!refresh_owed && !kiln_cfg_store_pico_half_recapture_pending()) {
         return;
     }
     /* Second-review MEDIUM: while the safety_cfg_store cache has never been
@@ -450,7 +507,7 @@ static void safety_poll_service_pico_half_recapture(void)
         if (due) {
             ESP_LOGW("safety_poll",
                      "deferred Pico-half recapture not posted to the flash worker: %s "
-                     "(still pending, retrying in %u ms; %u earlier refusal(s) suppressed)",
+                     "(still pending, retrying on the next poll tick (or in %u ms for the normal recapture); %u earlier refusal(s) suppressed)",
                      esp_err_to_name(post_err), (unsigned)SAFETY_POLL_RECAPTURE_INTERVAL_MS,
                      (unsigned)s_suppressed);
             s_last_log_ticks = now;
@@ -582,6 +639,8 @@ void safety_poll_task(void *arg)
          * the same way boot_clear_pending is deferred off safety_apply_diag's.
          * No-op whenever nothing is pending; safe with no module lock held. */
         heat_enable_service_pending_release();
+        /* Independent claim expiry (guided CT cal): drops a wedged run's relays and claim. */
+        heat_enable_service_limits((uint32_t)(hal_time_now_us() / 1000u));
         /* H9 CT alarm: current with every relay off. Self-throttled, no lock held, no task of its own. */
         ct_leak_alarm_service(link);
         safety_poll_service_pico_half_recapture();
@@ -653,11 +712,27 @@ void safety_poll_task(void *arg)
         safety_reset_stale_peer_info_if_link_down(link);
 
         bool peer_version_known = false;
+        bool refresh_version = false;
+        uint32_t version_rx_before = 0u;
+        bool readback_owed = false;
         if (safety_lock(link)) {
             peer_version_known = link->peer_version_known;
+            refresh_version = link->fw_version_refresh_pending;
+            version_rx_before = link->fw_version_rx_count; /* M3: the request stays pending until a FW_VERSION frame is applied */
+            readback_owed = link->cfg_readback_owed;
             safety_unlock(link);
         }
-        if (!peer_version_known) {
+        /* M2 (LINKSIL): a save that ended UNCONFIRMED is read back again, every pass, until a full read works; the cached values and the settings checksum are then right again. */
+        if (readback_owed && safety_link_up_locked_copy(link) && safety_link_readback_try_due(link)) { /* L5 (LINKSIL review): at most one try a second, no limit in number */
+            if (safety_cfg_store_refetch_nonblocking(link, 0u)) {
+                if (safety_lock(link)) {
+                    link->cfg_readback_owed = false;
+                    link->fw_version_refresh_pending = true;
+                    safety_unlock(link);
+                }
+            }
+        }
+        if (!peer_version_known || refresh_version) {
             /* expect_status=false, same as the REQUEST_ENABLE-style calls
              * this parameter already exists for (safety_exchange's own doc
              * comment): folds whatever reply lands within
@@ -671,6 +746,9 @@ void safety_poll_task(void *arg)
              * "retry" this roadmap item asks for, not a separate backoff
              * scheme. */
             (void)safety_exchange(link, fw_version_request, sizeof(fw_version_request), false);
+            if (refresh_version) {
+                safety_link_fw_refresh_settle(link, version_rx_before); /* M3: answered or asked again next pass */
+            }
         }
 
         safety_update_health(link);
@@ -695,13 +773,10 @@ void safety_poll_task(void *arg)
          * reset on the next reply -- poll_period_ms itself (what
          * GET_LINK_STATS reports) is untouched, only how long this
          * particular iteration sleeps. */
-        if (link->no_reply_streak > 0u) {
-            uint32_t backoff_extra = (uint32_t)period * ((1u << (link->no_reply_streak - 1u)) - 1u);
-            if (backoff_extra > SAFETY_LINK_BACKOFF_MAX_EXTRA_MS) {
-                backoff_extra = SAFETY_LINK_BACKOFF_MAX_EXTRA_MS;
-            }
-            sleep_ms += backoff_extra;
-        }
+        /* LINKSIL review: only while the Pico was never confirmed this boot (no Pico fitted). Once it was, a stretched
+         * loop is a safety delay: the 1.5 s heat block, the 30 s line and the return of heat are all decided once per
+         * pass, and the Pico's S3 and S6b need our frames more often than every 5 s. */
+        sleep_ms += safety_link_backoff_extra_ms((uint32_t)period, (uint8_t)link->no_reply_streak, link->link_ever_confirmed);
         /* SAFETY_INBOX_LEN's comment (2026-08-25 measurement): the Pico
          * sustains ~3.7x overproduction against a single per-poll drain, so
          * this gap used to be one flat vTaskDelay() that left the inbox

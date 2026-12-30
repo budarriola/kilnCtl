@@ -911,26 +911,6 @@ class BoardHealthTracker:
 # Autotune refusal / acceptance
 # ---------------------------------------------------------------------------
 
-def autotune_refusal_reason(status: dict) -> "Optional[str]":
-    """None when the fit is clean and acceptable; otherwise the reason,
-    straight from the firmware's own ``refusal``/``refusal_reason`` fields
-    (see dashboard_http.c's ``autotune_refusal_name`` -- "ok" is the only
-    passing value, anything else, including a state that never reached
-    "done", is a refusal this harness must not paper over).
-    """
-    state = status.get("state")
-    if state == "aborted":
-        return f"autotune aborted: {status.get('abort_reason') or '(no reason reported)'}"
-    if state != "done":
-        return f"autotune did not reach 'done' (state={state!r})"
-    if not status.get("model_valid"):
-        return "fitted model is not valid (model_valid=false)"
-    refusal = status.get("refusal")
-    if refusal not in (None, "ok"):
-        return f"gains refused: {refusal} ({status.get('refusal_reason') or 'no detail'})"
-    return None
-
-
 # ---------------------------------------------------------------------------
 # Backup export/import round-trip diff
 # ---------------------------------------------------------------------------
@@ -1095,7 +1075,7 @@ __all__ = [
     "profile_commissioning_requirements", "check_zone_commissioned", "check_zones_commissioned",
     "compute_spread_c", "TrackingSample", "ZoneTrackingStats", "tracking_stats",
     "TrackingThresholds", "CheckResult", "evaluate_zone_tracking", "evaluate_spread",
-    "autotune_refusal_reason", "diff_backup_zones",
+    "diff_backup_zones",
     "StageReport", "RunReport", "now_iso",
     "DEFAULT_MAX_RETRIES", "DEFAULT_RETRY_BACKOFF_S", "DEFAULT_RETRY_BACKOFF_MULTIPLIER",
     "DEFAULT_RETRY_BACKOFF_MAX_S", "RetryPolicy", "retry_backoff_s",

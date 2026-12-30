@@ -189,7 +189,7 @@ experiments, with nothing forcing them to agree.
 *Not verified:* whether flipping that flag would actually improve tracking on
 hardware. `coupling_diag_k_dc` has no writer on this board today
 (`profile_executor_feedforward.c:168`), so the flag cannot simply be flipped —
-`autotune_engine_guard.c:631` would have to populate it first, and it would then be
+`autotune_engine_guard.c` would have to populate it first, and it would then be
 populated from the FOPDT fit, i.e. with the 32 number, not the 38 one. That is a
 second half of the same mismatch.
 
@@ -258,7 +258,7 @@ load-bearing decision — setting it back to `false` no longer restores the mixe
 matrix, it disables the coupled solve. There is no configuration in which the
 two halves can be silently combined again.
 
-`autotune_engine_guard.c:631`'s write was NOT removed. Re-reading it against
+`autotune_engine_guard.c`'s write was NOT removed. Re-reading it against
 `autotune_engine_coupling.c`, the matrix is identified column by column:
 stepping zone *j* fills every `coupling_coeff[i][j]` via
 `zones_config_set_coupling_cell()` and that same trace's direct gain is column

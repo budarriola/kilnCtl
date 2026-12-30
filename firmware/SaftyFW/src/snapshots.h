@@ -14,6 +14,7 @@
 #include <math.h> // isfinite(), context_reduce_zones() F5
 #include <stddef.h> // NULL, for context_reduce_zones()/current_any_present() below
 #include <stdint.h>
+#include <string.h> // memcpy(), context_reduce_hottest_ex() value-identity bits
 
 #ifdef __cplusplus
 extern "C" {
@@ -127,6 +128,10 @@ typedef struct {
 #define CONTEXT_ZONE_FLAG_ACTIVE         0x02u
 #define CONTEXT_ZONE_FLAG_RELAY_ON       0x04u
 #define CONTEXT_ZONE_FLAG_GUARD_TRIPPED  0x08u
+// Protocol 19 (docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md WP-0): mirrors
+// kilnlink_context.h's KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC. The zone's sensor
+// is this Pico's own J7 TC. Hand-kept mirror, pinned by _Static_asserts in tests/test_safety_guards.c.
+#define CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC 0x10u
 
 typedef struct {
     uint8_t zone_index;
@@ -136,6 +141,8 @@ typedef struct {
     uint8_t sample_counter; /* increments only on a fresh conversion -- S13 */
     uint8_t tc_type;        /* THERMO_TC_* */
     uint8_t tc_fault;       /* MAX31856 SR bits */
+    uint8_t conv_counter;   /* protocol 20: true conversion counter (wire byte 13); meaningful only when
+                             * context_snapshot_t::conv_counter_valid (peer >= 20) */
 } context_zone_t;
 
 typedef struct {
@@ -150,7 +157,71 @@ typedef struct {
     uint8_t  recent_window_s;
     uint8_t  zone_count; /* 0..CONTEXT_SNAPSHOT_MAX_ZONES */
     context_zone_t zones[CONTEXT_SNAPSHOT_MAX_ZONES];
+    /* Protocol 19 (WP-B4): true only when the sending ESP announced a protocol >= 19, i.e. each
+     * zone entry's RELAY_ON flag means "a relay in this zone's relay_mask is on". Set by
+     * link_task, not on the wire. false = legacy relay_now_mask & (1u << zone). */
+    bool per_zone_relay_flag;
+    /* Protocol 20 (j7ride): true only when the sending ESP announced protocol >= 20, i.e. each zone's
+     * conv_counter is a real conversion counter. Set by link_task, not on the wire. false = a zone can never be
+     * "proven live" (context_zone_proven) and behaviour is as before protocol 20. */
+    bool conv_counter_valid;
+    /* j7ride: proof-session generation. link_task bumps it on every announce / new ESP session and stamps the current value into each
+     * published frame, so a frame carries the session it was received in. safety_core resets the proof trackers when it sees a new value, so the
+     * counter baseline always comes from the first frame received AFTER the announce, never from a frame of the previous boot. */
+    uint8_t proof_gen;
 } context_snapshot_t;
+
+// Per-zone "commanded on now" for zone index `zone` (S14/S15 summed topology). v19 peer: the zone
+// entry's RELAY_ON flag (false when the zone has no entry). Otherwise, or without a valid
+// context: relay_now_mask bit `zone` as before.
+static inline bool context_zone_relay_on(const context_snapshot_t *ctx, unsigned zone)
+{
+    if (ctx == NULL || !ctx->valid) {
+        return false;
+    }
+    if (!ctx->per_zone_relay_flag) {
+        return (ctx->relay_now_mask & (1u << zone)) != 0u;
+    }
+    uint8_t n = ctx->zone_count;
+    if (n > CONTEXT_SNAPSHOT_MAX_ZONES) {
+        n = CONTEXT_SNAPSHOT_MAX_ZONES;
+    }
+    for (uint8_t i = 0; i < n; i++) {
+        if (ctx->zones[i].zone_index == zone) {
+            return (ctx->zones[i].flags & CONTEXT_ZONE_FLAG_RELAY_ON) != 0u;
+        }
+    }
+    /* LOW-2: no entry for this zone (e.g. the ESP has no thermo bus): fall back to the legacy mask
+     * so S14/S15 are not blinded. */
+    return (ctx->relay_now_mask & (1u << zone)) != 0u;
+}
+
+// Builds the S14/S15 "commanded on now" inputs (pure; safety_core.c calls it). `ct_map` is the
+// 3-byte ct_channel_map (relay id per CT channel, 0..3; anything else, e.g. 0xFF, leaves that
+// channel false), used only when `ct_map_set`. Per-zone flags need only `context_valid`.
+static inline void context_build_commanded_now(const context_snapshot_t *ctx, bool context_valid,
+                                               const uint8_t ct_map[3], bool ct_map_set,
+                                               bool for_ct[3], bool for_zone[3])
+{
+    for (unsigned i = 0; i < 3u; i++) {
+        for_ct[i] = false;
+        for_zone[i] = false;
+    }
+    if (ctx == NULL || !context_valid) {
+        return;
+    }
+    if (ct_map_set && ct_map != NULL) {
+        for (unsigned ch = 0; ch < 3u; ch++) {
+            uint8_t relay_id = ct_map[ch];
+            if (relay_id < 4u) { /* WP B3: relay ids 0..3 (relay_now_mask bits 0..3) */
+                for_ct[ch] = (ctx->relay_now_mask & (1u << relay_id)) != 0u;
+            }
+        }
+    }
+    for (unsigned z = 0; z < 3u; z++) {
+        for_zone[z] = context_zone_relay_on(ctx, z); /* WP-B4 */
+    }
+}
 
 // --- Pure reduction helpers -------------------------------------------------
 // safety_core.c (src/tasks/safety_core.c) needs these to turn the raw structs
@@ -190,12 +261,14 @@ typedef struct {
 // reading the floats, so this never needs to publish NaN to be safe).
 static inline void context_reduce_zones(const context_snapshot_t *ctx, float tc_c,
                                          uint8_t *out_zone_count, float *out_max_setpoint_c,
-                                         float *out_nearest_measured_c)
+                                         float *out_nearest_measured_c, uint8_t *out_s2_only_count)
 {
     uint8_t count = 0;
     float   max_setpoint = 0.0f;
     float   nearest_measured = 0.0f;
     float   nearest_diff = 0.0f; /* meaningful only once count > 0 */
+    uint8_t s2_only = 0;          /* ACTIVE + SOURCE_SAFETY_TC zones: S2 setpoint only */
+    bool    have_max = false;
 
     if (ctx != NULL && ctx->valid) {
         uint8_t n = ctx->zone_count;
@@ -205,7 +278,8 @@ static inline void context_reduce_zones(const context_snapshot_t *ctx, float tc_
         for (uint8_t i = 0; i < n; i++) {
             const context_zone_t *z = &ctx->zones[i];
             bool eligible = (z->flags & CONTEXT_ZONE_FLAG_ACTIVE) != 0u &&
-                            (z->flags & CONTEXT_ZONE_FLAG_MEASURED_VALID) != 0u;
+                            (z->flags & CONTEXT_ZONE_FLAG_MEASURED_VALID) != 0u &&
+                            (z->flags & CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC) == 0u;
             /* Guard review 2026-10-09 F5: a non-finite setpoint/measured
              * float from the wire would poison max_setpoint / nearest (NaN
              * makes every later > comparison false, silencing S2/S10), so
@@ -215,10 +289,22 @@ static inline void context_reduce_zones(const context_snapshot_t *ctx, float tc_
                 eligible = false;
             }
             if (!eligible) {
+                /* WP-0: a J7 zone is never working (the ESP sends it not-measured-valid), but
+                 * its setpoint still bounds S2. Never counted in `count` (S10 nearest,
+                 * working, over, stalled, tcrange). */
+                if ((z->flags & CONTEXT_ZONE_FLAG_ACTIVE) != 0u &&
+                    (z->flags & CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC) != 0u && isfinite(z->setpoint_c)) {
+                    if (!have_max || z->setpoint_c > max_setpoint) {
+                        max_setpoint = z->setpoint_c;
+                        have_max = true;
+                    }
+                    s2_only++;
+                }
                 continue;
             }
-            if (count == 0u || z->setpoint_c > max_setpoint) {
+            if (!have_max || z->setpoint_c > max_setpoint) {
                 max_setpoint = z->setpoint_c;
+                have_max = true;
             }
             float diff = z->measured_c - tc_c;
             if (diff < 0.0f) {
@@ -234,6 +320,9 @@ static inline void context_reduce_zones(const context_snapshot_t *ctx, float tc_
 
     if (out_zone_count) {
         *out_zone_count = count;
+    }
+    if (out_s2_only_count) {
+        *out_s2_only_count = s2_only;
     }
     if (out_max_setpoint_c) {
         *out_max_setpoint_c = max_setpoint;
@@ -436,6 +525,312 @@ static inline bool context_borrowed_type_mismatch(const context_snapshot_t *ctx,
     return false;
 }
 
+// --- AT: every thermocouple is an in-chamber TC (owner decision 2026-11-19) ---
+// tc_source is deprecated. The Pico's own J7 TC and EVERY zone reading in the
+// PUSH_CONTEXT frame (active or idle) feed the over-temperature guards. A zone
+// reading counts as WORKING only when ALL of these hold:
+//   - context_valid (the caller's CONTEXT_MAX_AGE_MS collapse);
+//   - S6b is not active (link up);
+//   - CONTEXT_ZONE_FLAG_MEASURED_VALID is set and measured_c is finite;
+//   - tc_fault has none of OPEN / OVUV / TCRANGE;
+//   - sample_counter advanced within stale_s (per-zone tracker below);
+//   - the value is inside the plausibility range for the zone's tc_type.
+// Anything else is NOT working: it is excluded from the hottest-of reduction
+// (never treated as a safe/cool value) and the guards treat it as "no reading".
+#define CONTEXT_ZONE_FAULT_OPEN    0x01u
+#define CONTEXT_ZONE_FAULT_OVUV    0x02u
+#define CONTEXT_ZONE_FAULT_TCRANGE 0x40u
+#define CONTEXT_ZONE_FAULT_MASK \
+    (CONTEXT_ZONE_FAULT_OPEN | CONTEXT_ZONE_FAULT_OVUV | CONTEXT_ZONE_FAULT_TCRANGE)
+
+typedef bool (*context_plausible_fn)(uint8_t tc_type, float tc_c);
+
+// Per-zone sample_counter tracker, indexed by zone_index (0..MAX-1), not by
+// array position. known is false until the zone has been seen once this boot.
+// j7ride liveness proof (owner 2026-12-20): a forwarded zone is "proven live" only while it is working AND
+//   (b) its true conversion counter advanced within CONTEXT_PROVEN_CONV_WINDOW_MS, and
+//   (c) while heat is requested, its float value changed within CONTEXT_PROVEN_VALUE_WINDOW_S of heat-requested time.
+// Compile-time constants, deliberately not Pico params (no SET_PARAM surface, no range rules; changing them is a
+// firmware change reviewed against the longest-identical-run diagnostic). The converter resolution is 1/128 C and the
+// value is carried exactly in the float, so a live thermocouple changes its reported value whenever the temperature or the
+// converter noise moves it one step; what keeps a healthy zone changing is controller ripple and cold-junction drift.
+// A bit-identical run of 60 heat-requested seconds is treated as a stuck value. That figure is NOT yet measured on a
+// kiln: it is to be confirmed against the longest-identical-run diagnostic (safety_core_zone_longest_identical_s).
+#define CONTEXT_PROVEN_CONV_WINDOW_MS 3000u
+#define CONTEXT_PROVEN_VALUE_WINDOW_S 60.0f
+#define CONTEXT_LONGEST_RUN_MAX_S     65535u
+
+typedef struct {
+    uint8_t  last_counter;
+    bool     known;
+    bool     ever_advanced;
+    uint32_t last_advance_ms;
+    /* j7ride: conversion-counter and value-identity trackers (per zone_index). */
+    uint8_t  last_conv;
+    bool     conv_known;
+    bool     conv_ever_advanced;
+    uint32_t conv_advance_ms;
+    uint32_t last_value_bits; /* bit pattern of the last measured_c, compared bit-for-bit */
+    bool     value_known;
+    uint32_t last_eval_ms;
+    bool     eval_known;
+    float    identical_run_s;    /* heat-requested seconds the value has stayed bit-identical */
+    uint16_t longest_identical_s; /* longest such run seen since boot, saturating (diagnostic) */
+} context_zone_track_t;
+
+/* j7ride: forget the conversion-counter proof (a new ANNOUNCE / ESP session). Capability is re-earned from the first counter advance. */
+static inline void context_zone_track_proof_reset(context_zone_track_t track[CONTEXT_SNAPSHOT_MAX_ZONES])
+{
+    for (uint8_t i = 0; i < CONTEXT_SNAPSHOT_MAX_ZONES; i++) {
+        track[i].conv_known = false;
+        track[i].conv_ever_advanced = false;
+        track[i].value_known = false;
+        track[i].identical_run_s = 0.0f;
+    }
+}
+
+/* j7ride: called each tick with the snapshot's generation. A change forgets the proof (the frame being reduced is then the baseline). */
+static inline bool context_proof_gen_sync(context_zone_track_t track[CONTEXT_SNAPSHOT_MAX_ZONES], uint8_t *last_gen, uint8_t ctx_gen)
+{
+    if (*last_gen == ctx_gen) {
+        return false;
+    }
+    *last_gen = ctx_gen;
+    context_zone_track_proof_reset(track);
+    return true;
+}
+
+/* j7ride: true once any zone's conversion counter has advanced since the last reset (the ESP really has a DRDY provider). */
+static inline bool context_zone_track_conv_capable(const context_zone_track_t track[CONTEXT_SNAPSHOT_MAX_ZONES])
+{
+    for (uint8_t i = 0; i < CONTEXT_SNAPSHOT_MAX_ZONES; i++) {
+        if (track[i].conv_ever_advanced) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* j7ride: the Pico may use the proof only with a valid context, a peer >= 20 AND a real counter advance this session. */
+static inline bool context_proof_capable(bool context_valid, bool conv_counter_valid,
+                                         const context_zone_track_t track[CONTEXT_SNAPSHOT_MAX_ZONES])
+{
+    return context_valid && conv_counter_valid && context_zone_track_conv_capable(track);
+}
+
+typedef struct {
+    float   hot_max_c;     /* hottest WORKING zone reading; meaningless when working_count == 0 */
+    uint8_t working_count; /* zones passing every test above */
+    bool    over_any;      /* MED-2: measured-valid finite zone above its type's max (or out-of-table type), no fault bits */
+    float   over_c;        /* hottest such value */
+    bool    stalled_any;   /* a zone is otherwise good but its sample_counter has not advanced in time */
+    bool    working[CONTEXT_SNAPSHOT_MAX_ZONES]; /* by zone_index */
+    bool    proven[CONTEXT_SNAPSHOT_MAX_ZONES];  /* j7ride: working AND conversion counter live AND value not stuck */
+    uint8_t proven_count;
+    float   proven_hot_max_c; /* hottest proven reading; meaningless when proven_count == 0 */
+    float   c[CONTEXT_SNAPSHOT_MAX_ZONES];       /* measured_c where working[] */
+    bool    open[CONTEXT_SNAPSHOT_MAX_ZONES];     /* M2: valid context, tc_fault has OPEN */
+    bool    tcrange[CONTEXT_SNAPSHOT_MAX_ZONES]; /* valid context, tc_fault has TCRANGE and not OPEN (SR-33) */
+} context_zone_reduction_t;
+
+// Pure single-zone verdict. counter_fresh is the tracker's "advanced within
+// stale_s" fact. plausible may be NULL only in tests that do not care.
+static inline bool context_zone_working(const context_zone_t *z, bool context_valid, bool s6b_active,
+                                         bool counter_fresh, context_plausible_fn plausible)
+{
+    if (z == NULL || !context_valid || s6b_active) {
+        return false;
+    }
+    if ((z->flags & CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC) != 0u) {
+        return false; /* MED-1: the Pico's own J7 echoed back is never an independent zone */
+    }
+    if ((z->flags & CONTEXT_ZONE_FLAG_MEASURED_VALID) == 0u || !isfinite(z->measured_c)) {
+        return false;
+    }
+    if ((z->tc_fault & CONTEXT_ZONE_FAULT_MASK) != 0u) {
+        return false;
+    }
+    if (!counter_fresh) {
+        return false;
+    }
+    if (plausible != NULL && !plausible(z->tc_type, z->measured_c)) {
+        return false;
+    }
+    return true;
+}
+
+// Updates every zone's sample_counter tracker from this tick's context and
+// reduces to the hottest working reading. Trackers are only touched for zones
+// present in the frame; a zone missing from a frame keeps its tracker (a
+// single-tick drop does not forge a fresh "just advanced"). stale_s <= 0 is
+// treated as 10 s.
+static inline void context_reduce_hottest_ex(const context_snapshot_t *ctx, bool context_valid, bool s6b_active,
+                                              uint32_t now_ms, float stale_s,
+                                              context_zone_track_t track[CONTEXT_SNAPSHOT_MAX_ZONES],
+                                              context_plausible_fn plausible, context_plausible_fn above_max,
+                                              context_zone_reduction_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    out->hot_max_c = 0.0f;
+    out->working_count = 0u;
+    out->proven_count = 0u;
+    out->proven_hot_max_c = 0.0f;
+    out->stalled_any = false;
+    out->over_any = false;
+    out->over_c = 0.0f;
+    for (uint8_t i = 0; i < CONTEXT_SNAPSHOT_MAX_ZONES; i++) {
+        out->working[i] = false;
+        out->proven[i] = false;
+        out->c[i] = 0.0f;
+        out->tcrange[i] = false;
+        out->open[i] = false;
+    }
+    if (ctx == NULL || track == NULL) {
+        return;
+    }
+    float stale = (stale_s > 0.0f) ? stale_s : 10.0f;
+    uint8_t n = ctx->zone_count;
+    if (n > CONTEXT_SNAPSHOT_MAX_ZONES) {
+        n = CONTEXT_SNAPSHOT_MAX_ZONES;
+    }
+    bool have_hot = false;
+    bool have_proven_hot = false;
+    /* AT-14: a zone_index appearing more than once in one frame shares one tracker, so two
+     * alternating frozen counters would look fresh forever. Such a zone never counts as working
+     * (its values still feed the S1 over-range path below). */
+    uint32_t seen_mask = 0u, dup_mask = 0u;
+    for (uint8_t i = 0; i < n; i++) {
+        uint8_t zi0 = ctx->zones[i].zone_index;
+        if (zi0 < CONTEXT_SNAPSHOT_MAX_ZONES) {
+            uint32_t bit = 1u << zi0;
+            if ((seen_mask & bit) != 0u) {
+                dup_mask |= bit;
+            }
+            seen_mask |= bit;
+        }
+    }
+    for (uint8_t i = 0; i < n; i++) {
+        const context_zone_t *z = &ctx->zones[i];
+        uint8_t zi = z->zone_index;
+        if (zi >= CONTEXT_SNAPSHOT_MAX_ZONES) {
+            continue;
+        }
+        if ((z->flags & CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC) != 0u) {
+            continue; /* MED-1: J7 entry counts toward S2 setpoint only (context_reduce_zones) */
+        }
+        context_zone_track_t *t = &track[zi];
+        if (context_valid && !t->known) {
+            t->last_counter = z->sample_counter;
+            t->known = true;
+        } else if (context_valid && t->last_counter != z->sample_counter) {
+            t->last_counter = z->sample_counter;
+            t->ever_advanced = true;
+            t->last_advance_ms = now_ms;
+        }
+        bool fresh = t->ever_advanced && (float)(uint32_t)(now_ms - t->last_advance_ms) <= stale * 1000.0f;
+        if ((dup_mask & (1u << zi)) != 0u) {
+            fresh = false;
+        }
+        /* j7ride: conversion-counter + value-identity trackers (touched only on a valid context). */
+        bool proof_live = false;
+        if (context_valid) {
+            if (!t->conv_known) {
+                t->last_conv = z->conv_counter;
+                t->conv_known = true;
+            } else if (t->last_conv != z->conv_counter) {
+                t->last_conv = z->conv_counter;
+                t->conv_ever_advanced = true;
+                t->conv_advance_ms = now_ms;
+            }
+            bool heat = (ctx->flags & (CONTEXT_FLAG_HEAT_REQUESTED | CONTEXT_FLAG_HEAT_OWNER_ACTIVE)) != 0u;
+            float dt_s = 0.0f;
+            if (t->eval_known) {
+                uint32_t d = now_ms - t->last_eval_ms;
+                dt_s = (d > 1000u) ? 1.0f : (float)d / 1000.0f; /* a gap is not identical-value time */
+            }
+            t->last_eval_ms = now_ms;
+            t->eval_known = true;
+            if ((z->flags & CONTEXT_ZONE_FLAG_MEASURED_VALID) != 0u && isfinite(z->measured_c)) {
+                uint32_t bits;
+                memcpy(&bits, &z->measured_c, sizeof(bits));
+                if (!t->value_known || bits != t->last_value_bits) {
+                    t->last_value_bits = bits;
+                    t->value_known = true;
+                    t->identical_run_s = 0.0f;
+                } else if (heat) {
+                    t->identical_run_s += dt_s;
+                    float whole = t->identical_run_s;
+                    uint16_t w = (whole >= (float)CONTEXT_LONGEST_RUN_MAX_S) ? (uint16_t)CONTEXT_LONGEST_RUN_MAX_S : (uint16_t)whole;
+                    if (w > t->longest_identical_s) {
+                        t->longest_identical_s = w;
+                    }
+                }
+            }
+            proof_live = ctx->conv_counter_valid && t->conv_ever_advanced &&
+                         (uint32_t)(now_ms - t->conv_advance_ms) <= CONTEXT_PROVEN_CONV_WINDOW_MS &&
+                         t->identical_run_s <= CONTEXT_PROVEN_VALUE_WINDOW_S;
+        }
+        if (context_valid && (z->tc_fault & CONTEXT_ZONE_FAULT_OPEN) != 0u) {
+            out->open[zi] = true;
+        }
+        /* SR-33 (owner 2026-11-29): OPEN means open circuit, not over-range; OPEN|TCRANGE is not tcrange. */
+        if (context_valid && (z->tc_fault & CONTEXT_ZONE_FAULT_TCRANGE) != 0u &&
+            (z->tc_fault & CONTEXT_ZONE_FAULT_OPEN) == 0u) {
+            out->tcrange[zi] = true;
+        }
+        if (context_zone_working(z, context_valid, s6b_active, fresh, plausible)) {
+            /* AT-11: a duplicate zone_index keeps the hotter working value. */
+            if (!out->working[zi]) {
+                out->working[zi] = true;
+                out->c[zi] = z->measured_c;
+                out->working_count++;
+            } else if (z->measured_c > out->c[zi]) {
+                out->c[zi] = z->measured_c;
+            }
+            if (!have_hot || z->measured_c > out->hot_max_c) {
+                out->hot_max_c = z->measured_c;
+                have_hot = true;
+            }
+            if (proof_live) {
+                if (!out->proven[zi]) {
+                    out->proven[zi] = true;
+                    out->proven_count++;
+                }
+                if (!have_proven_hot || z->measured_c > out->proven_hot_max_c) {
+                    have_proven_hot = true;
+                    out->proven_hot_max_c = z->measured_c;
+                }
+            }
+        } else if (above_max != NULL && context_valid && !s6b_active &&
+                   (z->flags & CONTEXT_ZONE_FLAG_MEASURED_VALID) != 0u && isfinite(z->measured_c) &&
+                   (z->tc_fault & (CONTEXT_ZONE_FAULT_MASK & ~CONTEXT_ZONE_FAULT_TCRANGE)) == 0u &&
+                   above_max(z->tc_type, z->measured_c)) {
+            /* AT-17: a TCRANGE-flagged zone above its max still feeds S1 (a converter running out
+             * of range upward is the hot case); OPEN/OVUV zones stay excluded. */
+            /* MED-2: implausibly HIGH is not dropped; S1 sees it (freshness not required: a
+             * high value is never made safer by being old). */
+            if (!out->over_any || z->measured_c > out->over_c) {
+                out->over_c = z->measured_c;
+            }
+            out->over_any = true;
+        } else if (context_valid && !s6b_active && !fresh &&
+                   (z->flags & CONTEXT_ZONE_FLAG_MEASURED_VALID) != 0u && isfinite(z->measured_c) &&
+                   (z->tc_fault & CONTEXT_ZONE_FAULT_MASK) == 0u) {
+            out->stalled_any = true;
+        }
+    }
+}
+
+static inline void context_reduce_hottest(const context_snapshot_t *ctx, bool context_valid, bool s6b_active,
+                                           uint32_t now_ms, float stale_s,
+                                           context_zone_track_t track[CONTEXT_SNAPSHOT_MAX_ZONES],
+                                           context_plausible_fn plausible, context_zone_reduction_t *out)
+{
+    context_reduce_hottest_ex(ctx, context_valid, s6b_active, now_ms, stale_s, track, plausible, NULL, out);
+}
+
 // --- Link-task boundary getters ---------------------------------------------
 // Declared here, not in link_task.h, for the same isolation reason as the
 // pure functions above -- these three are implemented in link_task.c (their
@@ -495,18 +890,6 @@ uint32_t link_task_get_relay_on_continuous_ms(void);
 // establishes (link_task publishes the raw fact, safety_core decides what
 // "stale" means for it).
 bool link_task_get_firing_ceiling(float *out_firing_max_c);
-
-// The most recently decoded SAFETY_CMD_SET_CLOCK (0x0C) epoch, in Unix
-// milliseconds, if link_frame_clock_epoch_is_plausible() judged it plausible
-// at RX time. Purely diagnostic (LINK_PROTOCOL.md section 4: "no guard may
-// ever read this clock") -- no consumer exists in this codebase yet (nothing
-// here is time-based in a way that needs wall-clock time; trip timestamps
-// stay in milliseconds-since-boot, per Frame D's own fixed wire layout), so
-// this is published for a future log/diag consumer the same "exposed but
-// unconsumed" way link_task_get_context_snapshot() originally was. Returns
-// false (and leaves `*out_epoch_ms` at 0) if no plausible SET_CLOCK has ever
-// been decoded this boot.
-bool link_task_get_wall_clock_epoch_ms(uint64_t *out_epoch_ms);
 
 #ifdef __cplusplus
 }

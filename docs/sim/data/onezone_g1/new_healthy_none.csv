@@ -1,0 +1,751 @@
+key,plant,cone,pwr,ct,j7,noise,step,seed,fault,at,state,detail,trip_s,trueC,end_s,end_h,cone_bmt,cone_err,peakS,inj,trip
+ok3z1_04_1.0_1_none_0_0_1__,ok3z1,04,1.0,1,none,0,0,1,,,DONE,,,,38345,10.651,-0.22/+0.00/+0.00,-0.22,1047/0/0,0,
+ok3z1_04_1.0_1_none_0_5_1__,ok3z1,04,1.0,1,none,0,5,1,,,DONE,,,,37866,10.518,-0.29/+0.00/+0.00,-0.29,1046/0/0,0,
+ok3z1_04_1.0_1_none_0_8_1__,ok3z1,04,1.0,1,none,0,8,1,,,DONE,,,,37324,10.368,-0.42/+0.00/+0.00,-0.42,1047/0/0,0,
+ok3z1_04_1.0_1_none_0_15_1__,ok3z1,04,1.0,1,none,0,15,1,,,DONE,,,,37662,10.462,-0.63/+0.00/+0.00,-0.63,1040/0/0,0,
+ok3z1_04_1.0_1_none_3_0_1__,ok3z1,04,1.0,1,none,3,0,1,,,DONE,,,,38829,10.786,-0.57/+0.00/+0.00,-0.57,1042/0/0,0,
+ok3z1_04_0.9_1_none_0_0_1__,ok3z1,04,0.9,1,none,0,0,1,,,DONE,,,,45241,12.567,-0.47/+0.00/+0.00,-0.47,1042/0/0,0,
+ok3z1_04_0.9_1_none_0_5_1__,ok3z1,04,0.9,1,none,0,5,1,,,DONE,,,,40652,11.292,-0.73/+0.00/+0.00,-0.73,1037/0/0,0,
+ok3z1_04_0.9_1_none_0_8_1__,ok3z1,04,0.9,1,none,0,8,1,,,DONE,,,,39861,11.072,-1.03/+0.00/+0.00,-1.03,1026/0/0,0,
+ok3z1_04_0.9_1_none_0_15_1__,ok3z1,04,0.9,1,none,0,15,1,,,DONE,,,,40280,11.189,-1.25/+0.00/+0.00,-1.25,1020/0/0,0,
+ok3z1_04_0.9_1_none_3_0_1__,ok3z1,04,0.9,1,none,3,0,1,,,DONE,,,,40687,11.302,-0.64/+0.00/+0.00,-0.64,1033/0/0,0,
+ok3z1_04_0.85_1_none_0_0_1__,ok3z1,04,0.85,1,none,0,0,1,,,DONE,,,,45832,12.731,-0.39/+0.00/+0.00,-0.39,1041/0/0,0,
+ok3z1_04_0.85_1_none_0_5_1__,ok3z1,04,0.85,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,41197,11.444,-1.18/+0.00/+0.00,-1.18,1028/0/0,0,
+ok3z1_04_0.85_1_none_0_8_1__,ok3z1,04,0.85,1,none,0,8,1,,,DONE,,,,42663,11.851,-0.91/+0.00/+0.00,-0.91,1026/0/0,0,
+ok3z1_04_0.85_1_none_0_15_1__,ok3z1,04,0.85,1,none,0,15,1,,,DONE,,,,43505,12.085,-1.05/+0.00/+0.00,-1.05,1020/0/0,0,
+ok3z1_04_0.85_1_none_3_0_1__,ok3z1,04,0.85,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,41578,11.549,-0.90/+0.00/+0.00,-0.90,1031/0/0,0,
+ok3z1_04_0.8_1_none_0_0_1__,ok3z1,04,0.8,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49340,13.706,-0.71/+0.00/+0.00,-0.71,1031/0/0,0,
+ok3z1_04_0.8_1_none_0_5_1__,ok3z1,04,0.8,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49340,13.706,-0.84/+0.00/+0.00,-0.84,1027/0/0,0,
+ok3z1_04_0.8_1_none_0_8_1__,ok3z1,04,0.8,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,48440,13.456,-1.18/+0.00/+0.00,-1.18,1023/0/0,0,
+ok3z1_04_0.8_1_none_0_15_1__,ok3z1,04,0.8,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,48440,13.456,-1.32/+0.00/+0.00,-1.32,1017/0/0,0,
+ok3z1_04_0.8_1_none_3_0_1__,ok3z1,04,0.8,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,47095,13.082,-0.86/+0.00/+0.00,-0.86,1030/0/0,0,
+ok3z1_04_0.7_1_none_0_0_1__,ok3z1,04,0.7,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,47830,13.286,-5.34/+0.00/+0.00,-5.34,932/0/0,0,
+ok3z1_04_0.7_1_none_0_5_1__,ok3z1,04,0.7,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,47830,13.286,-5.34/+0.00/+0.00,-5.34,932/0/0,0,
+ok3z1_04_0.7_1_none_0_8_1__,ok3z1,04,0.7,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,47830,13.286,-5.34/+0.00/+0.00,-5.34,932/0/0,0,
+ok3z1_04_0.7_1_none_0_15_1__,ok3z1,04,0.7,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,47830,13.286,-5.34/+0.00/+0.00,-5.34,932/0/0,0,
+ok3z1_04_0.7_1_none_3_0_1__,ok3z1,04,0.7,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,50945,14.151,-5.39/+0.00/+0.00,-5.39,931/0/0,0,
+ok3z1_04_1.0_0_none_0_0_1__,ok3z1,04,1.0,0,none,0,0,1,,,DONE,,,,38345,10.651,-0.22/+0.00/+0.00,-0.22,1047/0/0,0,
+ok3z1_04_1.0_0_none_0_5_1__,ok3z1,04,1.0,0,none,0,5,1,,,DONE,,,,37866,10.518,-0.29/+0.00/+0.00,-0.29,1046/0/0,0,
+ok3z1_04_1.0_0_none_0_8_1__,ok3z1,04,1.0,0,none,0,8,1,,,DONE,,,,37324,10.368,-0.42/+0.00/+0.00,-0.42,1047/0/0,0,
+ok3z1_04_1.0_0_none_0_15_1__,ok3z1,04,1.0,0,none,0,15,1,,,DONE,,,,37662,10.462,-0.63/+0.00/+0.00,-0.63,1040/0/0,0,
+ok3z1_04_1.0_0_none_3_0_1__,ok3z1,04,1.0,0,none,3,0,1,,,DONE,,,,38829,10.786,-0.57/+0.00/+0.00,-0.57,1042/0/0,0,
+ok3z1_04_0.9_0_none_0_0_1__,ok3z1,04,0.9,0,none,0,0,1,,,DONE,,,,45241,12.567,-0.47/+0.00/+0.00,-0.47,1042/0/0,0,
+ok3z1_04_0.9_0_none_0_5_1__,ok3z1,04,0.9,0,none,0,5,1,,,DONE,,,,40652,11.292,-0.73/+0.00/+0.00,-0.73,1037/0/0,0,
+ok3z1_04_0.9_0_none_0_8_1__,ok3z1,04,0.9,0,none,0,8,1,,,DONE,,,,39861,11.072,-1.03/+0.00/+0.00,-1.03,1026/0/0,0,
+ok3z1_04_0.9_0_none_0_15_1__,ok3z1,04,0.9,0,none,0,15,1,,,DONE,,,,40280,11.189,-1.25/+0.00/+0.00,-1.25,1020/0/0,0,
+ok3z1_04_0.9_0_none_3_0_1__,ok3z1,04,0.9,0,none,3,0,1,,,DONE,,,,40687,11.302,-0.64/+0.00/+0.00,-0.64,1033/0/0,0,
+ok3z1_04_0.85_0_none_0_0_1__,ok3z1,04,0.85,0,none,0,0,1,,,DONE,,,,45832,12.731,-0.39/+0.00/+0.00,-0.39,1041/0/0,0,
+ok3z1_04_0.85_0_none_0_5_1__,ok3z1,04,0.85,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,41197,11.444,-1.18/+0.00/+0.00,-1.18,1028/0/0,0,
+ok3z1_04_0.85_0_none_0_8_1__,ok3z1,04,0.85,0,none,0,8,1,,,DONE,,,,42663,11.851,-0.91/+0.00/+0.00,-0.91,1026/0/0,0,
+ok3z1_04_0.85_0_none_0_15_1__,ok3z1,04,0.85,0,none,0,15,1,,,DONE,,,,43505,12.085,-1.05/+0.00/+0.00,-1.05,1020/0/0,0,
+ok3z1_04_0.85_0_none_3_0_1__,ok3z1,04,0.85,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,41578,11.549,-0.90/+0.00/+0.00,-0.90,1031/0/0,0,
+ok3z1_04_0.8_0_none_0_0_1__,ok3z1,04,0.8,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49340,13.706,-0.71/+0.00/+0.00,-0.71,1031/0/0,0,
+ok3z1_04_0.8_0_none_0_5_1__,ok3z1,04,0.8,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49340,13.706,-0.84/+0.00/+0.00,-0.84,1027/0/0,0,
+ok3z1_04_0.8_0_none_0_8_1__,ok3z1,04,0.8,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,48440,13.456,-1.18/+0.00/+0.00,-1.18,1023/0/0,0,
+ok3z1_04_0.8_0_none_0_15_1__,ok3z1,04,0.8,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,48440,13.456,-1.32/+0.00/+0.00,-1.32,1017/0/0,0,
+ok3z1_04_0.8_0_none_3_0_1__,ok3z1,04,0.8,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,47095,13.082,-0.86/+0.00/+0.00,-0.86,1030/0/0,0,
+ok3z1_04_0.7_0_none_0_0_1__,ok3z1,04,0.7,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,47830,13.286,-5.34/+0.00/+0.00,-5.34,932/0/0,0,
+ok3z1_04_0.7_0_none_0_5_1__,ok3z1,04,0.7,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,47830,13.286,-5.34/+0.00/+0.00,-5.34,932/0/0,0,
+ok3z1_04_0.7_0_none_0_8_1__,ok3z1,04,0.7,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,47830,13.286,-5.34/+0.00/+0.00,-5.34,932/0/0,0,
+ok3z1_04_0.7_0_none_0_15_1__,ok3z1,04,0.7,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,47830,13.286,-5.34/+0.00/+0.00,-5.34,932/0/0,0,
+ok3z1_04_0.7_0_none_3_0_1__,ok3z1,04,0.7,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,50945,14.151,-5.39/+0.00/+0.00,-5.39,931/0/0,0,
+ok3z1_6_1.0_1_none_0_0_1__,ok3z1,6,1.0,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40998,11.388,-0.49/+0.00/+0.00,-0.49,1187/0/0,0,
+ok3z1_6_1.0_1_none_0_5_1__,ok3z1,6,1.0,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40998,11.388,-0.51/+0.00/+0.00,-0.51,1183/0/0,0,
+ok3z1_6_1.0_1_none_0_8_1__,ok3z1,6,1.0,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40098,11.138,-0.85/+0.00/+0.00,-0.85,1181/0/0,0,
+ok3z1_6_1.0_1_none_0_15_1__,ok3z1,6,1.0,1,none,0,15,1,,,DONE,,,,40422,11.228,-0.89/+0.00/+0.00,-0.89,1176/0/0,0,
+ok3z1_6_1.0_1_none_3_0_1__,ok3z1,6,1.0,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,38939,10.816,-1.49/+0.00/+0.00,-1.49,1177/0/0,0,
+ok3z1_6_0.9_1_none_0_0_1__,ok3z1,6,0.9,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44259,12.294,-4.05/+0.00/+0.00,-4.05,1128/0/0,0,
+ok3z1_6_0.9_1_none_0_5_1__,ok3z1,6,0.9,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44259,12.294,-3.97/+0.00/+0.00,-3.97,1129/0/0,0,
+ok3z1_6_0.9_1_none_0_8_1__,ok3z1,6,0.9,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44259,12.294,-4.02/+0.00/+0.00,-4.02,1129/0/0,0,
+ok3z1_6_0.9_1_none_0_15_1__,ok3z1,6,0.9,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44259,12.294,-4.00/+0.00/+0.00,-4.00,1129/0/0,0,
+ok3z1_6_0.9_1_none_3_0_1__,ok3z1,6,0.9,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,42788,11.886,-4.45/+0.00/+0.00,-4.45,1125/0/0,0,
+ok3z1_6_0.85_1_none_0_0_1__,ok3z1,6,0.85,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,42778,11.883,-7.26/+0.00/+0.00,-7.26,1087/0/0,0,
+ok3z1_6_0.85_1_none_0_5_1__,ok3z1,6,0.85,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40978,11.383,-7.94/+0.00/+0.00,-7.94,1081/0/0,0,
+ok3z1_6_0.85_1_none_0_8_1__,ok3z1,6,0.85,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40078,11.133,-8.33/+0.00/+0.00,-8.33,1078/0/0,0,
+ok3z1_6_0.85_1_none_0_15_1__,ok3z1,6,0.85,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45478,12.633,-6.46/+0.00/+0.00,-6.46,1094/0/0,0,
+ok3z1_6_0.85_1_none_3_0_1__,ok3z1,6,0.85,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40312,11.198,-8.20/+0.00/+0.00,-8.20,1080/0/0,0,
+ok3z1_6_0.8_1_none_0_0_1__,ok3z1,6,0.8,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45010,12.503,-9.61/+0.00/+0.00,-9.61,1055/0/0,0,
+ok3z1_6_0.8_1_none_0_5_1__,ok3z1,6,0.8,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45010,12.503,-9.61/+0.00/+0.00,-9.61,1055/0/0,0,
+ok3z1_6_0.8_1_none_0_8_1__,ok3z1,6,0.8,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45010,12.503,-9.61/+0.00/+0.00,-9.61,1055/0/0,0,
+ok3z1_6_0.8_1_none_0_15_1__,ok3z1,6,0.8,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45010,12.503,-9.61/+0.00/+0.00,-9.61,1055/0/0,0,
+ok3z1_6_0.8_1_none_3_0_1__,ok3z1,6,0.8,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,42104,11.696,-11.77/+0.00/+0.00,-11.77,1038/0/0,0,
+ok3z1_6_0.7_1_none_0_0_1__,ok3z1,6,0.7,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46656,12.960,-16.80/+0.00/+0.00,-16.80,971/0/0,0,
+ok3z1_6_0.7_1_none_0_5_1__,ok3z1,6,0.7,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46656,12.960,-16.80/+0.00/+0.00,-16.80,971/0/0,0,
+ok3z1_6_0.7_1_none_0_8_1__,ok3z1,6,0.7,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46656,12.960,-16.80/+0.00/+0.00,-16.80,971/0/0,0,
+ok3z1_6_0.7_1_none_0_15_1__,ok3z1,6,0.7,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46656,12.960,-16.80/+0.00/+0.00,-16.80,971/0/0,0,
+ok3z1_6_0.7_1_none_3_0_1__,ok3z1,6,0.7,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,52721,14.645,-18.67/+0.00/+0.00,-18.67,957/0/0,0,
+ok3z1_6_1.0_0_none_0_0_1__,ok3z1,6,1.0,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40998,11.388,-0.49/+0.00/+0.00,-0.49,1187/0/0,0,
+ok3z1_6_1.0_0_none_0_5_1__,ok3z1,6,1.0,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40998,11.388,-0.51/+0.00/+0.00,-0.51,1183/0/0,0,
+ok3z1_6_1.0_0_none_0_8_1__,ok3z1,6,1.0,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40098,11.138,-0.85/+0.00/+0.00,-0.85,1181/0/0,0,
+ok3z1_6_1.0_0_none_0_15_1__,ok3z1,6,1.0,0,none,0,15,1,,,DONE,,,,40422,11.228,-0.89/+0.00/+0.00,-0.89,1176/0/0,0,
+ok3z1_6_1.0_0_none_3_0_1__,ok3z1,6,1.0,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,38939,10.816,-1.49/+0.00/+0.00,-1.49,1177/0/0,0,
+ok3z1_6_0.9_0_none_0_0_1__,ok3z1,6,0.9,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44259,12.294,-4.05/+0.00/+0.00,-4.05,1128/0/0,0,
+ok3z1_6_0.9_0_none_0_5_1__,ok3z1,6,0.9,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44259,12.294,-3.97/+0.00/+0.00,-3.97,1129/0/0,0,
+ok3z1_6_0.9_0_none_0_8_1__,ok3z1,6,0.9,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44259,12.294,-4.02/+0.00/+0.00,-4.02,1129/0/0,0,
+ok3z1_6_0.9_0_none_0_15_1__,ok3z1,6,0.9,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44259,12.294,-4.00/+0.00/+0.00,-4.00,1129/0/0,0,
+ok3z1_6_0.9_0_none_3_0_1__,ok3z1,6,0.9,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,42788,11.886,-4.45/+0.00/+0.00,-4.45,1125/0/0,0,
+ok3z1_6_0.85_0_none_0_0_1__,ok3z1,6,0.85,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,42778,11.883,-7.26/+0.00/+0.00,-7.26,1087/0/0,0,
+ok3z1_6_0.85_0_none_0_5_1__,ok3z1,6,0.85,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40978,11.383,-7.94/+0.00/+0.00,-7.94,1081/0/0,0,
+ok3z1_6_0.85_0_none_0_8_1__,ok3z1,6,0.85,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40078,11.133,-8.33/+0.00/+0.00,-8.33,1078/0/0,0,
+ok3z1_6_0.85_0_none_0_15_1__,ok3z1,6,0.85,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45478,12.633,-6.46/+0.00/+0.00,-6.46,1094/0/0,0,
+ok3z1_6_0.85_0_none_3_0_1__,ok3z1,6,0.85,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40312,11.198,-8.20/+0.00/+0.00,-8.20,1080/0/0,0,
+ok3z1_6_0.8_0_none_0_0_1__,ok3z1,6,0.8,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45010,12.503,-9.61/+0.00/+0.00,-9.61,1055/0/0,0,
+ok3z1_6_0.8_0_none_0_5_1__,ok3z1,6,0.8,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45010,12.503,-9.61/+0.00/+0.00,-9.61,1055/0/0,0,
+ok3z1_6_0.8_0_none_0_8_1__,ok3z1,6,0.8,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45010,12.503,-9.61/+0.00/+0.00,-9.61,1055/0/0,0,
+ok3z1_6_0.8_0_none_0_15_1__,ok3z1,6,0.8,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45010,12.503,-9.61/+0.00/+0.00,-9.61,1055/0/0,0,
+ok3z1_6_0.8_0_none_3_0_1__,ok3z1,6,0.8,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,42104,11.696,-11.77/+0.00/+0.00,-11.77,1038/0/0,0,
+ok3z1_6_0.7_0_none_0_0_1__,ok3z1,6,0.7,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46656,12.960,-16.80/+0.00/+0.00,-16.80,971/0/0,0,
+ok3z1_6_0.7_0_none_0_5_1__,ok3z1,6,0.7,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46656,12.960,-16.80/+0.00/+0.00,-16.80,971/0/0,0,
+ok3z1_6_0.7_0_none_0_8_1__,ok3z1,6,0.7,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46656,12.960,-16.80/+0.00/+0.00,-16.80,971/0/0,0,
+ok3z1_6_0.7_0_none_0_15_1__,ok3z1,6,0.7,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46656,12.960,-16.80/+0.00/+0.00,-16.80,971/0/0,0,
+ok3z1_6_0.7_0_none_3_0_1__,ok3z1,6,0.7,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,52721,14.645,-18.67/+0.00/+0.00,-18.67,957/0/0,0,
+ok3z1_10_1.0_1_none_0_0_1__,ok3z1,10,1.0,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,62581,17.384,-4.51/+0.00/+0.00,-4.51,1199/0/0,0,
+ok3z1_10_1.0_1_none_0_5_1__,ok3z1,10,1.0,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,61106,16.974,-5.01/+0.00/+0.00,-5.01,1196/0/0,0,
+ok3z1_10_1.0_1_none_0_8_1__,ok3z1,10,1.0,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,62103,17.251,-4.93/+0.00/+0.00,-4.93,1196/0/0,0,
+ok3z1_10_1.0_1_none_0_15_1__,ok3z1,10,1.0,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,62403,17.334,-4.70/+0.00/+0.00,-4.70,1197/0/0,0,
+ok3z1_10_1.0_1_none_3_0_1__,ok3z1,10,1.0,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59507,16.530,-5.59/+0.00/+0.00,-5.59,1192/0/0,0,
+ok3z1_10_0.9_1_none_0_0_1__,ok3z1,10,0.9,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59643,16.567,-11.46/+0.00/+0.00,-11.46,1127/0/0,0,
+ok3z1_10_0.9_1_none_0_5_1__,ok3z1,10,0.9,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59643,16.567,-11.45/+0.00/+0.00,-11.45,1128/0/0,0,
+ok3z1_10_0.9_1_none_0_8_1__,ok3z1,10,0.9,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59643,16.567,-11.45/+0.00/+0.00,-11.45,1128/0/0,0,
+ok3z1_10_0.9_1_none_0_15_1__,ok3z1,10,0.9,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,60603,16.834,-11.09/+0.00/+0.00,-11.09,1130/0/0,0,
+ok3z1_10_0.9_1_none_3_0_1__,ok3z1,10,0.9,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53082,14.745,-14.93/+0.00/+0.00,-14.93,1104/0/0,0,
+ok3z1_10_0.85_1_none_0_0_1__,ok3z1,10,0.85,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59885,16.635,-14.68/+0.00/+0.00,-14.68,1094/0/0,0,
+ok3z1_10_0.85_1_none_0_5_1__,ok3z1,10,0.85,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59885,16.635,-14.68/+0.00/+0.00,-14.68,1094/0/0,0,
+ok3z1_10_0.85_1_none_0_8_1__,ok3z1,10,0.85,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59885,16.635,-14.72/+0.00/+0.00,-14.72,1094/0/0,0,
+ok3z1_10_0.85_1_none_0_15_1__,ok3z1,10,0.85,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59885,16.635,-14.76/+0.00/+0.00,-14.76,1093/0/0,0,
+ok3z1_10_0.85_1_none_3_0_1__,ok3z1,10,0.85,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53112,14.753,-18.24/+0.00/+0.00,-18.24,1071/0/0,0,
+ok3z1_10_0.8_1_none_0_0_1__,ok3z1,10,0.8,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59119,16.422,-19.00/+0.00/+0.00,-19.00,1054/0/0,0,
+ok3z1_10_0.8_1_none_0_5_1__,ok3z1,10,0.8,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59119,16.422,-19.00/+0.00/+0.00,-19.00,1054/0/0,0,
+ok3z1_10_0.8_1_none_0_8_1__,ok3z1,10,0.8,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59119,16.422,-19.07/+0.00/+0.00,-19.07,1054/0/0,0,
+ok3z1_10_0.8_1_none_0_15_1__,ok3z1,10,0.8,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59119,16.422,-19.10/+0.00/+0.00,-19.10,1054/0/0,0,
+ok3z1_10_0.8_1_none_3_0_1__,ok3z1,10,0.8,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,56597,15.721,-20.04/+0.00/+0.00,-20.04,1048/0/0,0,
+ok3z1_10_0.7_1_none_0_0_1__,ok3z1,10,0.7,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,66767,18.546,-28.33/+0.00/+0.00,-28.33,974/0/0,0,
+ok3z1_10_0.7_1_none_0_5_1__,ok3z1,10,0.7,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,66767,18.546,-28.33/+0.00/+0.00,-28.33,974/0/0,0,
+ok3z1_10_0.7_1_none_0_8_1__,ok3z1,10,0.7,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,66767,18.546,-28.33/+0.00/+0.00,-28.33,974/0/0,0,
+ok3z1_10_0.7_1_none_0_15_1__,ok3z1,10,0.7,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,66767,18.546,-28.36/+0.00/+0.00,-28.36,974/0/0,0,
+ok3z1_10_0.7_1_none_3_0_1__,ok3z1,10,0.7,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57767,16.046,-32.05/+0.00/+0.00,-32.05,952/0/0,0,
+ok3z1_10_1.0_0_none_0_0_1__,ok3z1,10,1.0,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,62581,17.384,-4.51/+0.00/+0.00,-4.51,1199/0/0,0,
+ok3z1_10_1.0_0_none_0_5_1__,ok3z1,10,1.0,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,61106,16.974,-5.01/+0.00/+0.00,-5.01,1196/0/0,0,
+ok3z1_10_1.0_0_none_0_8_1__,ok3z1,10,1.0,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,62103,17.251,-4.93/+0.00/+0.00,-4.93,1196/0/0,0,
+ok3z1_10_1.0_0_none_0_15_1__,ok3z1,10,1.0,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,62403,17.334,-4.70/+0.00/+0.00,-4.70,1197/0/0,0,
+ok3z1_10_1.0_0_none_3_0_1__,ok3z1,10,1.0,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59507,16.530,-5.59/+0.00/+0.00,-5.59,1192/0/0,0,
+ok3z1_10_0.9_0_none_0_0_1__,ok3z1,10,0.9,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59643,16.567,-11.46/+0.00/+0.00,-11.46,1127/0/0,0,
+ok3z1_10_0.9_0_none_0_5_1__,ok3z1,10,0.9,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59643,16.567,-11.45/+0.00/+0.00,-11.45,1128/0/0,0,
+ok3z1_10_0.9_0_none_0_8_1__,ok3z1,10,0.9,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59643,16.567,-11.45/+0.00/+0.00,-11.45,1128/0/0,0,
+ok3z1_10_0.9_0_none_0_15_1__,ok3z1,10,0.9,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,60603,16.834,-11.09/+0.00/+0.00,-11.09,1130/0/0,0,
+ok3z1_10_0.9_0_none_3_0_1__,ok3z1,10,0.9,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53082,14.745,-14.93/+0.00/+0.00,-14.93,1104/0/0,0,
+ok3z1_10_0.85_0_none_0_0_1__,ok3z1,10,0.85,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59885,16.635,-14.68/+0.00/+0.00,-14.68,1094/0/0,0,
+ok3z1_10_0.85_0_none_0_5_1__,ok3z1,10,0.85,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59885,16.635,-14.68/+0.00/+0.00,-14.68,1094/0/0,0,
+ok3z1_10_0.85_0_none_0_8_1__,ok3z1,10,0.85,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59885,16.635,-14.72/+0.00/+0.00,-14.72,1094/0/0,0,
+ok3z1_10_0.85_0_none_0_15_1__,ok3z1,10,0.85,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59885,16.635,-14.76/+0.00/+0.00,-14.76,1093/0/0,0,
+ok3z1_10_0.85_0_none_3_0_1__,ok3z1,10,0.85,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53112,14.753,-18.24/+0.00/+0.00,-18.24,1071/0/0,0,
+ok3z1_10_0.8_0_none_0_0_1__,ok3z1,10,0.8,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59119,16.422,-19.00/+0.00/+0.00,-19.00,1054/0/0,0,
+ok3z1_10_0.8_0_none_0_5_1__,ok3z1,10,0.8,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59119,16.422,-19.00/+0.00/+0.00,-19.00,1054/0/0,0,
+ok3z1_10_0.8_0_none_0_8_1__,ok3z1,10,0.8,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59119,16.422,-19.07/+0.00/+0.00,-19.07,1054/0/0,0,
+ok3z1_10_0.8_0_none_0_15_1__,ok3z1,10,0.8,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59119,16.422,-19.10/+0.00/+0.00,-19.10,1054/0/0,0,
+ok3z1_10_0.8_0_none_3_0_1__,ok3z1,10,0.8,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,56597,15.721,-20.04/+0.00/+0.00,-20.04,1048/0/0,0,
+ok3z1_10_0.7_0_none_0_0_1__,ok3z1,10,0.7,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,66767,18.546,-28.33/+0.00/+0.00,-28.33,974/0/0,0,
+ok3z1_10_0.7_0_none_0_5_1__,ok3z1,10,0.7,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,66767,18.546,-28.33/+0.00/+0.00,-28.33,974/0/0,0,
+ok3z1_10_0.7_0_none_0_8_1__,ok3z1,10,0.7,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,66767,18.546,-28.33/+0.00/+0.00,-28.33,974/0/0,0,
+ok3z1_10_0.7_0_none_0_15_1__,ok3z1,10,0.7,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,66767,18.546,-28.36/+0.00/+0.00,-28.36,974/0/0,0,
+ok3z1_10_0.7_0_none_3_0_1__,ok3z1,10,0.7,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57767,16.046,-32.05/+0.00/+0.00,-32.05,952/0/0,0,
+ok2z1_04_1.0_1_none_0_0_1__,ok2z1,04,1.0,1,none,0,0,1,,,DONE,,,,40679,11.300,-0.60/+0.00/+0.00,-0.60,1033/0/0,0,
+ok2z1_04_1.0_1_none_0_5_1__,ok2z1,04,1.0,1,none,0,5,1,,,DONE,,,,39134,10.871,-0.65/+0.00/+0.00,-0.65,1037/0/0,0,
+ok2z1_04_1.0_1_none_0_8_1__,ok2z1,04,1.0,1,none,0,8,1,,,DONE,,,,39016,10.838,-0.71/+0.00/+0.00,-0.71,1037/0/0,0,
+ok2z1_04_1.0_1_none_0_15_1__,ok2z1,04,1.0,1,none,0,15,1,,,DONE,,,,39676,11.021,-0.89/+0.00/+0.00,-0.89,1028/0/0,0,
+ok2z1_04_1.0_1_none_3_0_1__,ok2z1,04,1.0,1,none,3,0,1,,,DONE,,,,38838,10.788,-0.53/+0.00/+0.00,-0.53,1042/0/0,0,
+ok2z1_04_0.9_1_none_0_0_1__,ok2z1,04,0.9,1,none,0,0,1,,,DONE,,,,43478,12.077,-0.49/+0.00/+0.00,-0.49,1042/0/0,0,
+ok2z1_04_0.9_1_none_0_5_1__,ok2z1,04,0.9,1,none,0,5,1,,,DONE,,,,40878,11.355,-0.66/+0.00/+0.00,-0.66,1038/0/0,0,
+ok2z1_04_0.9_1_none_0_8_1__,ok2z1,04,0.9,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,39131,10.870,-1.36/+0.00/+0.00,-1.36,1026/0/0,0,
+ok2z1_04_0.9_1_none_0_15_1__,ok2z1,04,0.9,1,none,0,15,1,,,DONE,,,,41067,11.408,-1.16/+0.00/+0.00,-1.16,1021/0/0,0,
+ok2z1_04_0.9_1_none_3_0_1__,ok2z1,04,0.9,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,41618,11.561,-0.61/+0.00/+0.00,-0.61,1033/0/0,0,
+ok2z1_04_0.85_1_none_0_0_1__,ok2z1,04,0.85,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44788,12.441,-0.54/+0.00/+0.00,-0.54,1032/0/0,0,
+ok2z1_04_0.85_1_none_0_5_1__,ok2z1,04,0.85,1,none,0,5,1,,,DONE,,,,45030,12.508,-0.51/+0.00/+0.00,-0.51,1038/0/0,0,
+ok2z1_04_0.85_1_none_0_8_1__,ok2z1,04,0.85,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,42988,11.941,-1.23/+0.00/+0.00,-1.23,1025/0/0,0,
+ok2z1_04_0.85_1_none_0_15_1__,ok2z1,04,0.85,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,42088,11.691,-1.44/+0.00/+0.00,-1.44,1020/0/0,0,
+ok2z1_04_0.85_1_none_3_0_1__,ok2z1,04,0.85,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,43479,12.078,-0.82/+0.00/+0.00,-0.82,1032/0/0,0,
+ok2z1_04_0.8_1_none_0_0_1__,ok2z1,04,0.8,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,50209,13.947,-0.53/+0.00/+0.00,-0.53,1031/0/0,0,
+ok2z1_04_0.8_1_none_0_5_1__,ok2z1,04,0.8,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,50209,13.947,-0.65/+0.00/+0.00,-0.65,1027/0/0,0,
+ok2z1_04_0.8_1_none_0_8_1__,ok2z1,04,0.8,1,none,0,8,1,,,FAULT,guard 1,50209,1017,50209,13.947,-0.72/+0.00/+0.00,-0.72,1025/0/0,0,TRIP h10 cone 04 t=50209 s (13.947 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.44C in 15.0min (need >=2.25C) [true sensor node 1017 1020 1018 C]
+ok2z1_04_0.8_1_none_0_15_1__,ok2z1,04,0.8,1,none,0,15,1,,,FAULT,guard 1,47509,1013,47509,13.197,-1.33/+0.00/+0.00,-1.33,1017/0/0,0,TRIP h10 cone 04 t=47509 s (13.197 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.97C in 15.0min (need >=2.25C) [true sensor node 1013 1017 1015 C]
+ok2z1_04_0.8_1_none_3_0_1__,ok2z1,04,0.8,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,50247,13.957,-0.74/+0.00/+0.00,-0.74,1030/0/0,0,
+ok2z1_04_0.7_1_none_0_0_1__,ok2z1,04,0.7,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53584,14.884,-3.53/+0.00/+0.00,-3.53,963/0/0,0,
+ok2z1_04_0.7_1_none_0_5_1__,ok2z1,04,0.7,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53584,14.884,-3.53/+0.00/+0.00,-3.53,963/0/0,0,
+ok2z1_04_0.7_1_none_0_8_1__,ok2z1,04,0.7,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53584,14.884,-3.53/+0.00/+0.00,-3.53,963/0/0,0,
+ok2z1_04_0.7_1_none_0_15_1__,ok2z1,04,0.7,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53584,14.884,-3.53/+0.00/+0.00,-3.53,963/0/0,0,
+ok2z1_04_0.7_1_none_3_0_1__,ok2z1,04,0.7,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,61729,17.147,-3.82/+0.00/+0.00,-3.82,959/0/0,0,
+ok2z1_04_1.0_0_none_0_0_1__,ok2z1,04,1.0,0,none,0,0,1,,,DONE,,,,40679,11.300,-0.60/+0.00/+0.00,-0.60,1033/0/0,0,
+ok2z1_04_1.0_0_none_0_5_1__,ok2z1,04,1.0,0,none,0,5,1,,,DONE,,,,39134,10.871,-0.65/+0.00/+0.00,-0.65,1037/0/0,0,
+ok2z1_04_1.0_0_none_0_8_1__,ok2z1,04,1.0,0,none,0,8,1,,,DONE,,,,39016,10.838,-0.71/+0.00/+0.00,-0.71,1037/0/0,0,
+ok2z1_04_1.0_0_none_0_15_1__,ok2z1,04,1.0,0,none,0,15,1,,,DONE,,,,39676,11.021,-0.89/+0.00/+0.00,-0.89,1028/0/0,0,
+ok2z1_04_1.0_0_none_3_0_1__,ok2z1,04,1.0,0,none,3,0,1,,,DONE,,,,38838,10.788,-0.53/+0.00/+0.00,-0.53,1042/0/0,0,
+ok2z1_04_0.9_0_none_0_0_1__,ok2z1,04,0.9,0,none,0,0,1,,,DONE,,,,43478,12.077,-0.49/+0.00/+0.00,-0.49,1042/0/0,0,
+ok2z1_04_0.9_0_none_0_5_1__,ok2z1,04,0.9,0,none,0,5,1,,,DONE,,,,40878,11.355,-0.66/+0.00/+0.00,-0.66,1038/0/0,0,
+ok2z1_04_0.9_0_none_0_8_1__,ok2z1,04,0.9,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,39131,10.870,-1.36/+0.00/+0.00,-1.36,1026/0/0,0,
+ok2z1_04_0.9_0_none_0_15_1__,ok2z1,04,0.9,0,none,0,15,1,,,DONE,,,,41067,11.408,-1.16/+0.00/+0.00,-1.16,1021/0/0,0,
+ok2z1_04_0.9_0_none_3_0_1__,ok2z1,04,0.9,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,41618,11.561,-0.61/+0.00/+0.00,-0.61,1033/0/0,0,
+ok2z1_04_0.85_0_none_0_0_1__,ok2z1,04,0.85,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44788,12.441,-0.54/+0.00/+0.00,-0.54,1032/0/0,0,
+ok2z1_04_0.85_0_none_0_5_1__,ok2z1,04,0.85,0,none,0,5,1,,,DONE,,,,45030,12.508,-0.51/+0.00/+0.00,-0.51,1038/0/0,0,
+ok2z1_04_0.85_0_none_0_8_1__,ok2z1,04,0.85,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,42988,11.941,-1.23/+0.00/+0.00,-1.23,1025/0/0,0,
+ok2z1_04_0.85_0_none_0_15_1__,ok2z1,04,0.85,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,42088,11.691,-1.44/+0.00/+0.00,-1.44,1020/0/0,0,
+ok2z1_04_0.85_0_none_3_0_1__,ok2z1,04,0.85,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,43479,12.078,-0.82/+0.00/+0.00,-0.82,1032/0/0,0,
+ok2z1_04_0.8_0_none_0_0_1__,ok2z1,04,0.8,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,50209,13.947,-0.53/+0.00/+0.00,-0.53,1031/0/0,0,
+ok2z1_04_0.8_0_none_0_5_1__,ok2z1,04,0.8,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,50209,13.947,-0.65/+0.00/+0.00,-0.65,1027/0/0,0,
+ok2z1_04_0.8_0_none_0_8_1__,ok2z1,04,0.8,0,none,0,8,1,,,FAULT,guard 1,50209,1017,50209,13.947,-0.72/+0.00/+0.00,-0.72,1025/0/0,0,TRIP h10 cone 04 t=50209 s (13.947 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.44C in 15.0min (need >=2.25C) [true sensor node 1017 1020 1018 C]
+ok2z1_04_0.8_0_none_0_15_1__,ok2z1,04,0.8,0,none,0,15,1,,,FAULT,guard 1,47509,1013,47509,13.197,-1.33/+0.00/+0.00,-1.33,1017/0/0,0,TRIP h10 cone 04 t=47509 s (13.197 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.97C in 15.0min (need >=2.25C) [true sensor node 1013 1017 1015 C]
+ok2z1_04_0.8_0_none_3_0_1__,ok2z1,04,0.8,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,50247,13.957,-0.74/+0.00/+0.00,-0.74,1030/0/0,0,
+ok2z1_04_0.7_0_none_0_0_1__,ok2z1,04,0.7,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53584,14.884,-3.53/+0.00/+0.00,-3.53,963/0/0,0,
+ok2z1_04_0.7_0_none_0_5_1__,ok2z1,04,0.7,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53584,14.884,-3.53/+0.00/+0.00,-3.53,963/0/0,0,
+ok2z1_04_0.7_0_none_0_8_1__,ok2z1,04,0.7,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53584,14.884,-3.53/+0.00/+0.00,-3.53,963/0/0,0,
+ok2z1_04_0.7_0_none_0_15_1__,ok2z1,04,0.7,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53584,14.884,-3.53/+0.00/+0.00,-3.53,963/0/0,0,
+ok2z1_04_0.7_0_none_3_0_1__,ok2z1,04,0.7,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,61729,17.147,-3.82/+0.00/+0.00,-3.82,959/0/0,0,
+ok2z1_6_1.0_1_none_0_0_1__,ok2z1,6,1.0,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46447,12.902,-0.08/+0.00/+0.00,-0.08,1185/0/0,0,
+ok2z1_6_1.0_1_none_0_5_1__,ok2z1,6,1.0,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45547,12.652,-0.34/+0.00/+0.00,-0.34,1182/0/0,0,
+ok2z1_6_1.0_1_none_0_8_1__,ok2z1,6,1.0,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44647,12.402,-0.64/+0.00/+0.00,-0.64,1178/0/0,0,
+ok2z1_6_1.0_1_none_0_15_1__,ok2z1,6,1.0,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,43747,12.152,-0.99/+0.00/+0.00,-0.99,1174/0/0,0,
+ok2z1_6_1.0_1_none_3_0_1__,ok2z1,6,1.0,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40739,11.316,-2.10/+0.00/+0.00,-2.10,1166/0/0,0,
+ok2z1_6_0.9_1_none_0_0_1__,ok2z1,6,0.9,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45957,12.766,-4.83/+0.00/+0.00,-4.83,1117/0/0,0,
+ok2z1_6_0.9_1_none_0_5_1__,ok2z1,6,0.9,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45957,12.766,-4.85/+0.00/+0.00,-4.85,1117/0/0,0,
+ok2z1_6_0.9_1_none_0_8_1__,ok2z1,6,0.9,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,36957,10.266,-8.54/+0.00/+0.00,-8.54,1080/0/0,0,
+ok2z1_6_0.9_1_none_0_15_1__,ok2z1,6,0.9,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,36057,10.016,-9.12/+0.00/+0.00,-9.12,1074/0/0,0,
+ok2z1_6_0.9_1_none_3_0_1__,ok2z1,6,0.9,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40342,11.206,-6.88/+0.00/+0.00,-6.88,1098/0/0,0,
+ok2z1_6_0.85_1_none_0_0_1__,ok2z1,6,0.85,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45263,12.573,-7.56/+0.00/+0.00,-7.56,1081/0/0,0,
+ok2z1_6_0.85_1_none_0_5_1__,ok2z1,6,0.85,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45263,12.573,-7.56/+0.00/+0.00,-7.56,1081/0/0,0,
+ok2z1_6_0.85_1_none_0_8_1__,ok2z1,6,0.85,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45263,12.573,-7.57/+0.00/+0.00,-7.57,1080/0/0,0,
+ok2z1_6_0.85_1_none_0_15_1__,ok2z1,6,0.85,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,43463,12.073,-8.19/+0.00/+0.00,-8.19,1073/0/0,0,
+ok2z1_6_0.85_1_none_3_0_1__,ok2z1,6,0.85,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40312,11.198,-9.72/+0.00/+0.00,-9.72,1062/0/0,0,
+ok2z1_6_0.8_1_none_0_0_1__,ok2z1,6,0.8,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45935,12.760,-10.55/+0.00/+0.00,-10.55,1043/0/0,0,
+ok2z1_6_0.8_1_none_0_5_1__,ok2z1,6,0.8,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45935,12.760,-10.55/+0.00/+0.00,-10.55,1043/0/0,0,
+ok2z1_6_0.8_1_none_0_8_1__,ok2z1,6,0.8,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45935,12.760,-10.55/+0.00/+0.00,-10.55,1043/0/0,0,
+ok2z1_6_0.8_1_none_0_15_1__,ok2z1,6,0.8,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45935,12.760,-10.55/+0.00/+0.00,-10.55,1043/0/0,0,
+ok2z1_6_0.8_1_none_3_0_1__,ok2z1,6,0.8,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,41331,11.481,-13.75/+0.00/+0.00,-13.75,1016/0/0,0,
+ok2z1_6_0.7_1_none_0_0_1__,ok2z1,6,0.7,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49650,13.792,-17.05/+0.00/+0.00,-17.05,967/0/0,0,
+ok2z1_6_0.7_1_none_0_5_1__,ok2z1,6,0.7,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49650,13.792,-17.05/+0.00/+0.00,-17.05,967/0/0,0,
+ok2z1_6_0.7_1_none_0_8_1__,ok2z1,6,0.7,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49650,13.792,-17.05/+0.00/+0.00,-17.05,967/0/0,0,
+ok2z1_6_0.7_1_none_0_15_1__,ok2z1,6,0.7,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49650,13.792,-17.05/+0.00/+0.00,-17.05,967/0/0,0,
+ok2z1_6_0.7_1_none_3_0_1__,ok2z1,6,0.7,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53190,14.775,-19.51/+0.00/+0.00,-19.51,949/0/0,0,
+ok2z1_6_1.0_0_none_0_0_1__,ok2z1,6,1.0,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46447,12.902,-0.08/+0.00/+0.00,-0.08,1185/0/0,0,
+ok2z1_6_1.0_0_none_0_5_1__,ok2z1,6,1.0,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45547,12.652,-0.34/+0.00/+0.00,-0.34,1182/0/0,0,
+ok2z1_6_1.0_0_none_0_8_1__,ok2z1,6,1.0,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,44647,12.402,-0.64/+0.00/+0.00,-0.64,1178/0/0,0,
+ok2z1_6_1.0_0_none_0_15_1__,ok2z1,6,1.0,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,43747,12.152,-0.99/+0.00/+0.00,-0.99,1174/0/0,0,
+ok2z1_6_1.0_0_none_3_0_1__,ok2z1,6,1.0,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40739,11.316,-2.10/+0.00/+0.00,-2.10,1166/0/0,0,
+ok2z1_6_0.9_0_none_0_0_1__,ok2z1,6,0.9,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45957,12.766,-4.83/+0.00/+0.00,-4.83,1117/0/0,0,
+ok2z1_6_0.9_0_none_0_5_1__,ok2z1,6,0.9,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45957,12.766,-4.85/+0.00/+0.00,-4.85,1117/0/0,0,
+ok2z1_6_0.9_0_none_0_8_1__,ok2z1,6,0.9,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,36957,10.266,-8.54/+0.00/+0.00,-8.54,1080/0/0,0,
+ok2z1_6_0.9_0_none_0_15_1__,ok2z1,6,0.9,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,36057,10.016,-9.12/+0.00/+0.00,-9.12,1074/0/0,0,
+ok2z1_6_0.9_0_none_3_0_1__,ok2z1,6,0.9,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40342,11.206,-6.88/+0.00/+0.00,-6.88,1098/0/0,0,
+ok2z1_6_0.85_0_none_0_0_1__,ok2z1,6,0.85,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45263,12.573,-7.56/+0.00/+0.00,-7.56,1081/0/0,0,
+ok2z1_6_0.85_0_none_0_5_1__,ok2z1,6,0.85,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45263,12.573,-7.56/+0.00/+0.00,-7.56,1081/0/0,0,
+ok2z1_6_0.85_0_none_0_8_1__,ok2z1,6,0.85,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45263,12.573,-7.57/+0.00/+0.00,-7.57,1080/0/0,0,
+ok2z1_6_0.85_0_none_0_15_1__,ok2z1,6,0.85,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,43463,12.073,-8.19/+0.00/+0.00,-8.19,1073/0/0,0,
+ok2z1_6_0.85_0_none_3_0_1__,ok2z1,6,0.85,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40312,11.198,-9.72/+0.00/+0.00,-9.72,1062/0/0,0,
+ok2z1_6_0.8_0_none_0_0_1__,ok2z1,6,0.8,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45935,12.760,-10.55/+0.00/+0.00,-10.55,1043/0/0,0,
+ok2z1_6_0.8_0_none_0_5_1__,ok2z1,6,0.8,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45935,12.760,-10.55/+0.00/+0.00,-10.55,1043/0/0,0,
+ok2z1_6_0.8_0_none_0_8_1__,ok2z1,6,0.8,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45935,12.760,-10.55/+0.00/+0.00,-10.55,1043/0/0,0,
+ok2z1_6_0.8_0_none_0_15_1__,ok2z1,6,0.8,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,45935,12.760,-10.55/+0.00/+0.00,-10.55,1043/0/0,0,
+ok2z1_6_0.8_0_none_3_0_1__,ok2z1,6,0.8,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,41331,11.481,-13.75/+0.00/+0.00,-13.75,1016/0/0,0,
+ok2z1_6_0.7_0_none_0_0_1__,ok2z1,6,0.7,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49650,13.792,-17.05/+0.00/+0.00,-17.05,967/0/0,0,
+ok2z1_6_0.7_0_none_0_5_1__,ok2z1,6,0.7,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49650,13.792,-17.05/+0.00/+0.00,-17.05,967/0/0,0,
+ok2z1_6_0.7_0_none_0_8_1__,ok2z1,6,0.7,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49650,13.792,-17.05/+0.00/+0.00,-17.05,967/0/0,0,
+ok2z1_6_0.7_0_none_0_15_1__,ok2z1,6,0.7,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,49650,13.792,-17.05/+0.00/+0.00,-17.05,967/0/0,0,
+ok2z1_6_0.7_0_none_3_0_1__,ok2z1,6,0.7,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53190,14.775,-19.51/+0.00/+0.00,-19.51,949/0/0,0,
+ok2z1_10_1.0_1_none_0_0_1__,ok2z1,10,1.0,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,63174,17.548,-5.70/+0.00/+0.00,-5.70,1185/0/0,0,
+ok2z1_10_1.0_1_none_0_5_1__,ok2z1,10,1.0,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,63174,17.548,-5.71/+0.00/+0.00,-5.71,1185/0/0,0,
+ok2z1_10_1.0_1_none_0_8_1__,ok2z1,10,1.0,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,54174,15.048,-10.74/+0.00/+0.00,-10.74,1145/0/0,0,
+ok2z1_10_1.0_1_none_0_15_1__,ok2z1,10,1.0,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,61974,17.215,-6.22/+0.00/+0.00,-6.22,1182/0/0,0,
+ok2z1_10_1.0_1_none_3_0_1__,ok2z1,10,1.0,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53151,14.764,-10.91/+0.00/+0.00,-10.91,1147/0/0,0,
+ok2z1_10_0.9_1_none_0_0_1__,ok2z1,10,0.9,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,60131,16.703,-12.51/+0.00/+0.00,-12.51,1116/0/0,0,
+ok2z1_10_0.9_1_none_0_5_1__,ok2z1,10,0.9,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,60131,16.703,-12.54/+0.00/+0.00,-12.54,1116/0/0,0,
+ok2z1_10_0.9_1_none_0_8_1__,ok2z1,10,0.9,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,60131,16.703,-12.56/+0.00/+0.00,-12.56,1116/0/0,0,
+ok2z1_10_0.9_1_none_0_15_1__,ok2z1,10,0.9,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,61031,16.953,-12.28/+0.00/+0.00,-12.28,1117/0/0,0,
+ok2z1_10_0.9_1_none_3_0_1__,ok2z1,10,0.9,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,58874,16.354,-13.40/+0.00/+0.00,-13.40,1110/0/0,0,
+ok2z1_10_0.85_1_none_0_0_1__,ok2z1,10,0.85,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59960,16.656,-16.06/+0.00/+0.00,-16.06,1081/0/0,0,
+ok2z1_10_0.85_1_none_0_5_1__,ok2z1,10,0.85,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59960,16.656,-16.06/+0.00/+0.00,-16.06,1081/0/0,0,
+ok2z1_10_0.85_1_none_0_8_1__,ok2z1,10,0.85,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59960,16.656,-16.07/+0.00/+0.00,-16.07,1081/0/0,0,
+ok2z1_10_0.85_1_none_0_15_1__,ok2z1,10,0.85,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59960,16.656,-16.17/+0.00/+0.00,-16.17,1081/0/0,0,
+ok2z1_10_0.85_1_none_3_0_1__,ok2z1,10,0.85,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,58436,16.232,-16.95/+0.00/+0.00,-16.95,1076/0/0,0,
+ok2z1_10_0.8_1_none_0_0_1__,ok2z1,10,0.8,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59169,16.436,-20.01/+0.00/+0.00,-20.01,1045/0/0,0,
+ok2z1_10_0.8_1_none_0_5_1__,ok2z1,10,0.8,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59169,16.436,-20.01/+0.00/+0.00,-20.01,1045/0/0,0,
+ok2z1_10_0.8_1_none_0_8_1__,ok2z1,10,0.8,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59169,16.436,-20.01/+0.00/+0.00,-20.01,1045/0/0,0,
+ok2z1_10_0.8_1_none_0_15_1__,ok2z1,10,0.8,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59169,16.436,-20.04/+0.00/+0.00,-20.04,1044/0/0,0,
+ok2z1_10_0.8_1_none_3_0_1__,ok2z1,10,0.8,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,52447,14.569,-24.19/+0.00/+0.00,-24.19,1018/0/0,0,
+ok2z1_10_0.7_1_none_0_0_1__,ok2z1,10,0.7,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57670,16.019,-29.48/+0.00/+0.00,-29.48,965/0/0,0,
+ok2z1_10_0.7_1_none_0_5_1__,ok2z1,10,0.7,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57670,16.019,-29.48/+0.00/+0.00,-29.48,965/0/0,0,
+ok2z1_10_0.7_1_none_0_8_1__,ok2z1,10,0.7,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57670,16.019,-29.48/+0.00/+0.00,-29.48,965/0/0,0,
+ok2z1_10_0.7_1_none_0_15_1__,ok2z1,10,0.7,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57670,16.019,-29.48/+0.00/+0.00,-29.48,965/0/0,0,
+ok2z1_10_0.7_1_none_3_0_1__,ok2z1,10,0.7,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57764,16.046,-31.77/+0.00/+0.00,-31.77,952/0/0,0,
+ok2z1_10_1.0_0_none_0_0_1__,ok2z1,10,1.0,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,63174,17.548,-5.70/+0.00/+0.00,-5.70,1185/0/0,0,
+ok2z1_10_1.0_0_none_0_5_1__,ok2z1,10,1.0,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,63174,17.548,-5.71/+0.00/+0.00,-5.71,1185/0/0,0,
+ok2z1_10_1.0_0_none_0_8_1__,ok2z1,10,1.0,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,54174,15.048,-10.74/+0.00/+0.00,-10.74,1145/0/0,0,
+ok2z1_10_1.0_0_none_0_15_1__,ok2z1,10,1.0,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,61974,17.215,-6.22/+0.00/+0.00,-6.22,1182/0/0,0,
+ok2z1_10_1.0_0_none_3_0_1__,ok2z1,10,1.0,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53151,14.764,-10.91/+0.00/+0.00,-10.91,1147/0/0,0,
+ok2z1_10_0.9_0_none_0_0_1__,ok2z1,10,0.9,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,60131,16.703,-12.51/+0.00/+0.00,-12.51,1116/0/0,0,
+ok2z1_10_0.9_0_none_0_5_1__,ok2z1,10,0.9,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,60131,16.703,-12.54/+0.00/+0.00,-12.54,1116/0/0,0,
+ok2z1_10_0.9_0_none_0_8_1__,ok2z1,10,0.9,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,60131,16.703,-12.56/+0.00/+0.00,-12.56,1116/0/0,0,
+ok2z1_10_0.9_0_none_0_15_1__,ok2z1,10,0.9,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,61031,16.953,-12.28/+0.00/+0.00,-12.28,1117/0/0,0,
+ok2z1_10_0.9_0_none_3_0_1__,ok2z1,10,0.9,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,58874,16.354,-13.40/+0.00/+0.00,-13.40,1110/0/0,0,
+ok2z1_10_0.85_0_none_0_0_1__,ok2z1,10,0.85,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59960,16.656,-16.06/+0.00/+0.00,-16.06,1081/0/0,0,
+ok2z1_10_0.85_0_none_0_5_1__,ok2z1,10,0.85,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59960,16.656,-16.06/+0.00/+0.00,-16.06,1081/0/0,0,
+ok2z1_10_0.85_0_none_0_8_1__,ok2z1,10,0.85,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59960,16.656,-16.07/+0.00/+0.00,-16.07,1081/0/0,0,
+ok2z1_10_0.85_0_none_0_15_1__,ok2z1,10,0.85,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59960,16.656,-16.17/+0.00/+0.00,-16.17,1081/0/0,0,
+ok2z1_10_0.85_0_none_3_0_1__,ok2z1,10,0.85,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,58436,16.232,-16.95/+0.00/+0.00,-16.95,1076/0/0,0,
+ok2z1_10_0.8_0_none_0_0_1__,ok2z1,10,0.8,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59169,16.436,-20.01/+0.00/+0.00,-20.01,1045/0/0,0,
+ok2z1_10_0.8_0_none_0_5_1__,ok2z1,10,0.8,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59169,16.436,-20.01/+0.00/+0.00,-20.01,1045/0/0,0,
+ok2z1_10_0.8_0_none_0_8_1__,ok2z1,10,0.8,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59169,16.436,-20.01/+0.00/+0.00,-20.01,1045/0/0,0,
+ok2z1_10_0.8_0_none_0_15_1__,ok2z1,10,0.8,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59169,16.436,-20.04/+0.00/+0.00,-20.04,1044/0/0,0,
+ok2z1_10_0.8_0_none_3_0_1__,ok2z1,10,0.8,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,52447,14.569,-24.19/+0.00/+0.00,-24.19,1018/0/0,0,
+ok2z1_10_0.7_0_none_0_0_1__,ok2z1,10,0.7,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57670,16.019,-29.48/+0.00/+0.00,-29.48,965/0/0,0,
+ok2z1_10_0.7_0_none_0_5_1__,ok2z1,10,0.7,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57670,16.019,-29.48/+0.00/+0.00,-29.48,965/0/0,0,
+ok2z1_10_0.7_0_none_0_8_1__,ok2z1,10,0.7,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57670,16.019,-29.48/+0.00/+0.00,-29.48,965/0/0,0,
+ok2z1_10_0.7_0_none_0_15_1__,ok2z1,10,0.7,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57670,16.019,-29.48/+0.00/+0.00,-29.48,965/0/0,0,
+ok2z1_10_0.7_0_none_3_0_1__,ok2z1,10,0.7,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,57764,16.046,-31.77/+0.00/+0.00,-31.77,952/0/0,0,
+large1z_04_1.0_1_none_0_0_1__,large1z,04,1.0,1,none,0,0,1,,,DONE,,,,37076,10.299,-0.05/+0.00/+0.00,-0.05,1058/0/0,0,
+large1z_04_1.0_1_none_0_5_1__,large1z,04,1.0,1,none,0,5,1,,,DONE,,,,36723,10.201,-0.20/+0.00/+0.00,-0.20,1054/0/0,0,
+large1z_04_1.0_1_none_0_8_1__,large1z,04,1.0,1,none,0,8,1,,,DONE,,,,36485,10.135,-0.37/+0.00/+0.00,-0.37,1057/0/0,0,
+large1z_04_1.0_1_none_0_15_1__,large1z,04,1.0,1,none,0,15,1,,,DONE,,,,36426,10.118,-0.54/+0.00/+0.00,-0.54,1048/0/0,0,
+large1z_04_1.0_1_none_3_0_1__,large1z,04,1.0,1,none,3,0,1,,,DONE,,,,36828,10.230,-0.04/+0.00/+0.00,-0.04,1060/0/0,0,
+large1z_04_0.9_1_none_0_0_1__,large1z,04,0.9,1,none,0,0,1,,,DONE,,,,39196,10.888,-0.06/+0.00/+0.00,-0.06,1058/0/0,0,
+large1z_04_0.9_1_none_0_5_1__,large1z,04,0.9,1,none,0,5,1,,,DONE,,,,38710,10.753,-0.25/+0.00/+0.00,-0.25,1057/0/0,0,
+large1z_04_0.9_1_none_0_8_1__,large1z,04,0.9,1,none,0,8,1,,,DONE,,,,38723,10.756,-0.44/+0.00/+0.00,-0.44,1051/0/0,0,
+large1z_04_0.9_1_none_0_15_1__,large1z,04,0.9,1,none,0,15,1,,,DONE,,,,38643,10.734,-0.61/+0.00/+0.00,-0.61,1049/0/0,0,
+large1z_04_0.9_1_none_3_0_1__,large1z,04,0.9,1,none,3,0,1,,,DONE,,,,38960,10.822,-0.06/+0.00/+0.00,-0.06,1058/0/0,0,
+large1z_04_0.85_1_none_0_0_1__,large1z,04,0.85,1,none,0,0,1,,,DONE,,,,40802,11.334,-0.07/+0.00/+0.00,-0.07,1057/0/0,0,
+large1z_04_0.85_1_none_0_5_1__,large1z,04,0.85,1,none,0,5,1,,,DONE,,,,40250,11.181,-0.34/+0.00/+0.00,-0.34,1054/0/0,0,
+large1z_04_0.85_1_none_0_8_1__,large1z,04,0.85,1,none,0,8,1,,,DONE,,,,40335,11.204,-0.43/+0.00/+0.00,-0.43,1051/0/0,0,
+large1z_04_0.85_1_none_0_15_1__,large1z,04,0.85,1,none,0,15,1,,,DONE,,,,40119,11.144,-0.68/+0.00/+0.00,-0.68,1045/0/0,0,
+large1z_04_0.85_1_none_3_0_1__,large1z,04,0.85,1,none,3,0,1,,,DONE,,,,40680,11.300,-0.04/+0.00/+0.00,-0.04,1057/0/0,0,
+large1z_04_0.8_1_none_0_0_1__,large1z,04,0.8,1,none,0,0,1,,,DONE,,,,42964,11.934,-0.06/+0.00/+0.00,-0.06,1057/0/0,0,
+large1z_04_0.8_1_none_0_5_1__,large1z,04,0.8,1,none,0,5,1,,,DONE,,,,42369,11.769,-0.31/+0.00/+0.00,-0.31,1055/0/0,0,
+large1z_04_0.8_1_none_0_8_1__,large1z,04,0.8,1,none,0,8,1,,,DONE,,,,42303,11.751,-0.44/+0.00/+0.00,-0.44,1051/0/0,0,
+large1z_04_0.8_1_none_0_15_1__,large1z,04,0.8,1,none,0,15,1,,,DONE,,,,42243,11.734,-0.67/+0.00/+0.00,-0.67,1045/0/0,0,
+large1z_04_0.8_1_none_3_0_1__,large1z,04,0.8,1,none,3,0,1,,,DONE,,,,42756,11.877,-0.08/+0.00/+0.00,-0.08,1058/0/0,0,
+large1z_04_0.7_1_none_0_0_1__,large1z,04,0.7,1,none,0,0,1,,,DONE,,,,50484,14.023,-0.08/+0.00/+0.00,-0.08,1057/0/0,0,
+large1z_04_0.7_1_none_0_5_1__,large1z,04,0.7,1,none,0,5,1,,,DONE,,,,49977,13.883,-0.31/+0.00/+0.00,-0.31,1052/0/0,0,
+large1z_04_0.7_1_none_0_8_1__,large1z,04,0.7,1,none,0,8,1,,,DONE,,,,49867,13.852,-0.37/+0.00/+0.00,-0.37,1050/0/0,0,
+large1z_04_0.7_1_none_0_15_1__,large1z,04,0.7,1,none,0,15,1,,,DONE,,,,49354,13.709,-0.65/+0.00/+0.00,-0.65,1043/0/0,0,
+large1z_04_0.7_1_none_3_0_1__,large1z,04,0.7,1,none,3,0,1,,,DONE,,,,50705,14.085,-0.03/+0.00/+0.00,-0.03,1056/0/0,0,
+large1z_04_1.0_0_none_0_0_1__,large1z,04,1.0,0,none,0,0,1,,,DONE,,,,37076,10.299,-0.05/+0.00/+0.00,-0.05,1058/0/0,0,
+large1z_04_1.0_0_none_0_5_1__,large1z,04,1.0,0,none,0,5,1,,,DONE,,,,36723,10.201,-0.20/+0.00/+0.00,-0.20,1054/0/0,0,
+large1z_04_1.0_0_none_0_8_1__,large1z,04,1.0,0,none,0,8,1,,,DONE,,,,36485,10.135,-0.37/+0.00/+0.00,-0.37,1057/0/0,0,
+large1z_04_1.0_0_none_0_15_1__,large1z,04,1.0,0,none,0,15,1,,,DONE,,,,36426,10.118,-0.54/+0.00/+0.00,-0.54,1048/0/0,0,
+large1z_04_1.0_0_none_3_0_1__,large1z,04,1.0,0,none,3,0,1,,,DONE,,,,36828,10.230,-0.04/+0.00/+0.00,-0.04,1060/0/0,0,
+large1z_04_0.9_0_none_0_0_1__,large1z,04,0.9,0,none,0,0,1,,,DONE,,,,39196,10.888,-0.06/+0.00/+0.00,-0.06,1058/0/0,0,
+large1z_04_0.9_0_none_0_5_1__,large1z,04,0.9,0,none,0,5,1,,,DONE,,,,38710,10.753,-0.25/+0.00/+0.00,-0.25,1057/0/0,0,
+large1z_04_0.9_0_none_0_8_1__,large1z,04,0.9,0,none,0,8,1,,,DONE,,,,38723,10.756,-0.44/+0.00/+0.00,-0.44,1051/0/0,0,
+large1z_04_0.9_0_none_0_15_1__,large1z,04,0.9,0,none,0,15,1,,,DONE,,,,38643,10.734,-0.61/+0.00/+0.00,-0.61,1049/0/0,0,
+large1z_04_0.9_0_none_3_0_1__,large1z,04,0.9,0,none,3,0,1,,,DONE,,,,38960,10.822,-0.06/+0.00/+0.00,-0.06,1058/0/0,0,
+large1z_04_0.85_0_none_0_0_1__,large1z,04,0.85,0,none,0,0,1,,,DONE,,,,40802,11.334,-0.07/+0.00/+0.00,-0.07,1057/0/0,0,
+large1z_04_0.85_0_none_0_5_1__,large1z,04,0.85,0,none,0,5,1,,,DONE,,,,40250,11.181,-0.34/+0.00/+0.00,-0.34,1054/0/0,0,
+large1z_04_0.85_0_none_0_8_1__,large1z,04,0.85,0,none,0,8,1,,,DONE,,,,40335,11.204,-0.43/+0.00/+0.00,-0.43,1051/0/0,0,
+large1z_04_0.85_0_none_0_15_1__,large1z,04,0.85,0,none,0,15,1,,,DONE,,,,40119,11.144,-0.68/+0.00/+0.00,-0.68,1045/0/0,0,
+large1z_04_0.85_0_none_3_0_1__,large1z,04,0.85,0,none,3,0,1,,,DONE,,,,40680,11.300,-0.04/+0.00/+0.00,-0.04,1057/0/0,0,
+large1z_04_0.8_0_none_0_0_1__,large1z,04,0.8,0,none,0,0,1,,,DONE,,,,42964,11.934,-0.06/+0.00/+0.00,-0.06,1057/0/0,0,
+large1z_04_0.8_0_none_0_5_1__,large1z,04,0.8,0,none,0,5,1,,,DONE,,,,42369,11.769,-0.31/+0.00/+0.00,-0.31,1055/0/0,0,
+large1z_04_0.8_0_none_0_8_1__,large1z,04,0.8,0,none,0,8,1,,,DONE,,,,42303,11.751,-0.44/+0.00/+0.00,-0.44,1051/0/0,0,
+large1z_04_0.8_0_none_0_15_1__,large1z,04,0.8,0,none,0,15,1,,,DONE,,,,42243,11.734,-0.67/+0.00/+0.00,-0.67,1045/0/0,0,
+large1z_04_0.8_0_none_3_0_1__,large1z,04,0.8,0,none,3,0,1,,,DONE,,,,42756,11.877,-0.08/+0.00/+0.00,-0.08,1058/0/0,0,
+large1z_04_0.7_0_none_0_0_1__,large1z,04,0.7,0,none,0,0,1,,,DONE,,,,50484,14.023,-0.08/+0.00/+0.00,-0.08,1057/0/0,0,
+large1z_04_0.7_0_none_0_5_1__,large1z,04,0.7,0,none,0,5,1,,,DONE,,,,49977,13.883,-0.31/+0.00/+0.00,-0.31,1052/0/0,0,
+large1z_04_0.7_0_none_0_8_1__,large1z,04,0.7,0,none,0,8,1,,,DONE,,,,49867,13.852,-0.37/+0.00/+0.00,-0.37,1050/0/0,0,
+large1z_04_0.7_0_none_0_15_1__,large1z,04,0.7,0,none,0,15,1,,,DONE,,,,49354,13.709,-0.65/+0.00/+0.00,-0.65,1043/0/0,0,
+large1z_04_0.7_0_none_3_0_1__,large1z,04,0.7,0,none,3,0,1,,,DONE,,,,50705,14.085,-0.03/+0.00/+0.00,-0.03,1056/0/0,0,
+large1z_6_1.0_1_none_0_0_1__,large1z,6,1.0,1,none,0,0,1,,,DONE,,,,36494,10.137,-0.06/+0.00/+0.00,-0.06,1213/0/0,0,
+large1z_6_1.0_1_none_0_5_1__,large1z,6,1.0,1,none,0,5,1,,,DONE,,,,35826,9.952,-0.47/+0.00/+0.00,-0.47,1210/0/0,0,
+large1z_6_1.0_1_none_0_8_1__,large1z,6,1.0,1,none,0,8,1,,,DONE,,,,35635,9.899,-0.69/+0.00/+0.00,-0.69,1207/0/0,0,
+large1z_6_1.0_1_none_0_15_1__,large1z,6,1.0,1,none,0,15,1,,,DONE,,,,35523,9.867,-1.03/+0.00/+0.00,-1.03,1202/0/0,0,
+large1z_6_1.0_1_none_3_0_1__,large1z,6,1.0,1,none,3,0,1,,,DONE,,,,36308,10.086,-0.01/+0.00/+0.00,-0.01,1213/0/0,0,
+large1z_6_0.9_1_none_0_0_1__,large1z,6,0.9,1,none,0,0,1,,,DONE,,,,40083,11.134,-0.11/+0.00/+0.00,-0.11,1213/0/0,0,
+large1z_6_0.9_1_none_0_5_1__,large1z,6,0.9,1,none,0,5,1,,,DONE,,,,39365,10.935,-0.55/+0.00/+0.00,-0.55,1209/0/0,0,
+large1z_6_0.9_1_none_0_8_1__,large1z,6,0.9,1,none,0,8,1,,,DONE,,,,39065,10.851,-0.81/+0.00/+0.00,-0.81,1206/0/0,0,
+large1z_6_0.9_1_none_0_15_1__,large1z,6,0.9,1,none,0,15,1,,,DONE,,,,38666,10.741,-1.23/+0.00/+0.00,-1.23,1199/0/0,0,
+large1z_6_0.9_1_none_3_0_1__,large1z,6,0.9,1,none,3,0,1,,,DONE,,,,39776,11.049,-0.17/+0.00/+0.00,-0.17,1212/0/0,0,
+large1z_6_0.85_1_none_0_0_1__,large1z,6,0.85,1,none,0,0,1,,,DONE,,,,43306,12.029,-0.08/+0.00/+0.00,-0.08,1213/0/0,0,
+large1z_6_0.85_1_none_0_5_1__,large1z,6,0.85,1,none,0,5,1,,,DONE,,,,42883,11.912,-0.38/+0.00/+0.00,-0.38,1208/0/0,0,
+large1z_6_0.85_1_none_0_8_1__,large1z,6,0.85,1,none,0,8,1,,,DONE,,,,42624,11.840,-0.62/+0.00/+0.00,-0.62,1204/0/0,0,
+large1z_6_0.85_1_none_0_15_1__,large1z,6,0.85,1,none,0,15,1,,,DONE,,,,42295,11.749,-0.94/+0.00/+0.00,-0.94,1199/0/0,0,
+large1z_6_0.85_1_none_3_0_1__,large1z,6,0.85,1,none,3,0,1,,,DONE,,,,43241,12.011,-0.08/+0.00/+0.00,-0.08,1213/0/0,0,
+large1z_6_0.8_1_none_0_0_1__,large1z,6,0.8,1,none,0,0,1,,,DONE,,,,48242,13.401,+0.23/+0.00/+0.00,+0.23,1213/0/0,0,
+large1z_6_0.8_1_none_0_5_1__,large1z,6,0.8,1,none,0,5,1,,,DONE,,,,47653,13.237,-0.14/+0.00/+0.00,-0.14,1208/0/0,0,
+large1z_6_0.8_1_none_0_8_1__,large1z,6,0.8,1,none,0,8,1,,,DONE,,,,47448,13.180,-0.27/+0.00/+0.00,-0.27,1206/0/0,0,
+large1z_6_0.8_1_none_0_15_1__,large1z,6,0.8,1,none,0,15,1,,,DONE,,,,46878,13.022,-0.68/+0.00/+0.00,-0.68,1200/0/0,0,
+large1z_6_0.8_1_none_3_0_1__,large1z,6,0.8,1,none,3,0,1,,,DONE,,,,48147,13.374,+0.19/+0.00/+0.00,+0.19,1211/0/0,0,
+large1z_6_0.7_1_none_0_0_1__,large1z,6,0.7,1,none,0,0,1,,,DONE,,,,65569,18.214,+1.26/+0.00/+0.00,+1.26,1212/0/0,0,
+large1z_6_0.7_1_none_0_5_1__,large1z,6,0.7,1,none,0,5,1,,,DONE,,,,64359,17.878,+0.83/+0.00/+0.00,+0.83,1206/0/0,0,
+large1z_6_0.7_1_none_0_8_1__,large1z,6,0.7,1,none,0,8,1,,,DONE,,,,63650,17.681,+0.56/+0.00/+0.00,+0.56,1203/0/0,0,
+large1z_6_0.7_1_none_0_15_1__,large1z,6,0.7,1,none,0,15,1,,,DONE,,,,62089,17.247,-0.06/+0.00/+0.00,-0.06,1195/0/0,0,
+large1z_6_0.7_1_none_3_0_1__,large1z,6,0.7,1,none,3,0,1,,,DONE,,,,62947,17.485,+0.25/+0.00/+0.00,+0.25,1199/0/0,0,
+large1z_6_1.0_0_none_0_0_1__,large1z,6,1.0,0,none,0,0,1,,,DONE,,,,36494,10.137,-0.06/+0.00/+0.00,-0.06,1213/0/0,0,
+large1z_6_1.0_0_none_0_5_1__,large1z,6,1.0,0,none,0,5,1,,,DONE,,,,35826,9.952,-0.47/+0.00/+0.00,-0.47,1210/0/0,0,
+large1z_6_1.0_0_none_0_8_1__,large1z,6,1.0,0,none,0,8,1,,,DONE,,,,35635,9.899,-0.69/+0.00/+0.00,-0.69,1207/0/0,0,
+large1z_6_1.0_0_none_0_15_1__,large1z,6,1.0,0,none,0,15,1,,,DONE,,,,35523,9.867,-1.03/+0.00/+0.00,-1.03,1202/0/0,0,
+large1z_6_1.0_0_none_3_0_1__,large1z,6,1.0,0,none,3,0,1,,,DONE,,,,36308,10.086,-0.01/+0.00/+0.00,-0.01,1213/0/0,0,
+large1z_6_0.9_0_none_0_0_1__,large1z,6,0.9,0,none,0,0,1,,,DONE,,,,40083,11.134,-0.11/+0.00/+0.00,-0.11,1213/0/0,0,
+large1z_6_0.9_0_none_0_5_1__,large1z,6,0.9,0,none,0,5,1,,,DONE,,,,39365,10.935,-0.55/+0.00/+0.00,-0.55,1209/0/0,0,
+large1z_6_0.9_0_none_0_8_1__,large1z,6,0.9,0,none,0,8,1,,,DONE,,,,39065,10.851,-0.81/+0.00/+0.00,-0.81,1206/0/0,0,
+large1z_6_0.9_0_none_0_15_1__,large1z,6,0.9,0,none,0,15,1,,,DONE,,,,38666,10.741,-1.23/+0.00/+0.00,-1.23,1199/0/0,0,
+large1z_6_0.9_0_none_3_0_1__,large1z,6,0.9,0,none,3,0,1,,,DONE,,,,39776,11.049,-0.17/+0.00/+0.00,-0.17,1212/0/0,0,
+large1z_6_0.85_0_none_0_0_1__,large1z,6,0.85,0,none,0,0,1,,,DONE,,,,43306,12.029,-0.08/+0.00/+0.00,-0.08,1213/0/0,0,
+large1z_6_0.85_0_none_0_5_1__,large1z,6,0.85,0,none,0,5,1,,,DONE,,,,42883,11.912,-0.38/+0.00/+0.00,-0.38,1208/0/0,0,
+large1z_6_0.85_0_none_0_8_1__,large1z,6,0.85,0,none,0,8,1,,,DONE,,,,42624,11.840,-0.62/+0.00/+0.00,-0.62,1204/0/0,0,
+large1z_6_0.85_0_none_0_15_1__,large1z,6,0.85,0,none,0,15,1,,,DONE,,,,42295,11.749,-0.94/+0.00/+0.00,-0.94,1199/0/0,0,
+large1z_6_0.85_0_none_3_0_1__,large1z,6,0.85,0,none,3,0,1,,,DONE,,,,43241,12.011,-0.08/+0.00/+0.00,-0.08,1213/0/0,0,
+large1z_6_0.8_0_none_0_0_1__,large1z,6,0.8,0,none,0,0,1,,,DONE,,,,48242,13.401,+0.23/+0.00/+0.00,+0.23,1213/0/0,0,
+large1z_6_0.8_0_none_0_5_1__,large1z,6,0.8,0,none,0,5,1,,,DONE,,,,47653,13.237,-0.14/+0.00/+0.00,-0.14,1208/0/0,0,
+large1z_6_0.8_0_none_0_8_1__,large1z,6,0.8,0,none,0,8,1,,,DONE,,,,47448,13.180,-0.27/+0.00/+0.00,-0.27,1206/0/0,0,
+large1z_6_0.8_0_none_0_15_1__,large1z,6,0.8,0,none,0,15,1,,,DONE,,,,46878,13.022,-0.68/+0.00/+0.00,-0.68,1200/0/0,0,
+large1z_6_0.8_0_none_3_0_1__,large1z,6,0.8,0,none,3,0,1,,,DONE,,,,48147,13.374,+0.19/+0.00/+0.00,+0.19,1211/0/0,0,
+large1z_6_0.7_0_none_0_0_1__,large1z,6,0.7,0,none,0,0,1,,,DONE,,,,65569,18.214,+1.26/+0.00/+0.00,+1.26,1212/0/0,0,
+large1z_6_0.7_0_none_0_5_1__,large1z,6,0.7,0,none,0,5,1,,,DONE,,,,64359,17.878,+0.83/+0.00/+0.00,+0.83,1206/0/0,0,
+large1z_6_0.7_0_none_0_8_1__,large1z,6,0.7,0,none,0,8,1,,,DONE,,,,63650,17.681,+0.56/+0.00/+0.00,+0.56,1203/0/0,0,
+large1z_6_0.7_0_none_0_15_1__,large1z,6,0.7,0,none,0,15,1,,,DONE,,,,62089,17.247,-0.06/+0.00/+0.00,-0.06,1195/0/0,0,
+large1z_6_0.7_0_none_3_0_1__,large1z,6,0.7,0,none,3,0,1,,,DONE,,,,62947,17.485,+0.25/+0.00/+0.00,+0.25,1199/0/0,0,
+large1z_10_1.0_1_none_0_0_1__,large1z,10,1.0,1,none,0,0,1,,,DONE,,,,53644,14.901,-0.09/+0.00/+0.00,-0.09,1277/0/0,0,
+large1z_10_1.0_1_none_0_5_1__,large1z,10,1.0,1,none,0,5,1,,,DONE,,,,53267,14.796,-0.56/+0.00/+0.00,-0.56,1273/0/0,0,
+large1z_10_1.0_1_none_0_8_1__,large1z,10,1.0,1,none,0,8,1,,,DONE,,,,53312,14.809,-0.89/+0.00/+0.00,-0.89,1270/0/0,0,
+large1z_10_1.0_1_none_0_15_1__,large1z,10,1.0,1,none,0,15,1,,,DONE,,,,53161,14.767,-1.35/+0.00/+0.00,-1.35,1264/0/0,0,
+large1z_10_1.0_1_none_3_0_1__,large1z,10,1.0,1,none,3,0,1,,,DONE,,,,53722,14.923,-0.11/+0.00/+0.00,-0.11,1278/0/0,0,
+large1z_10_0.9_1_none_0_0_1__,large1z,10,0.9,1,none,0,0,1,,,DONE,,,,56706,15.752,-0.06/+0.00/+0.00,-0.06,1276/0/0,0,
+large1z_10_0.9_1_none_0_5_1__,large1z,10,0.9,1,none,0,5,1,,,DONE,,,,56366,15.657,-0.37/+0.00/+0.00,-0.37,1272/0/0,0,
+large1z_10_0.9_1_none_0_8_1__,large1z,10,0.9,1,none,0,8,1,,,DONE,,,,56084,15.579,-0.74/+0.00/+0.00,-0.74,1269/0/0,0,
+large1z_10_0.9_1_none_0_15_1__,large1z,10,0.9,1,none,0,15,1,,,DONE,,,,55778,15.494,-1.33/+0.00/+0.00,-1.33,1263/0/0,0,
+large1z_10_0.9_1_none_3_0_1__,large1z,10,0.9,1,none,3,0,1,,,DONE,,,,56762,15.767,-0.05/+0.00/+0.00,-0.05,1276/0/0,0,
+large1z_10_0.85_1_none_0_0_1__,large1z,10,0.85,1,none,0,0,1,,,DONE,,,,60336,16.760,+0.32/+0.00/+0.00,+0.32,1276/0/0,0,
+large1z_10_0.85_1_none_0_5_1__,large1z,10,0.85,1,none,0,5,1,,,DONE,,,,59848,16.624,-0.08/+0.00/+0.00,-0.08,1272/0/0,0,
+large1z_10_0.85_1_none_0_8_1__,large1z,10,0.85,1,none,0,8,1,,,DONE,,,,59336,16.482,-0.50/+0.00/+0.00,-0.50,1267/0/0,0,
+large1z_10_0.85_1_none_0_15_1__,large1z,10,0.85,1,none,0,15,1,,,DONE,,,,58512,16.253,-1.21/+0.00/+0.00,-1.21,1260/0/0,0,
+large1z_10_0.85_1_none_3_0_1__,large1z,10,0.85,1,none,3,0,1,,,DONE,,,,60242,16.734,+0.24/+0.00/+0.00,+0.24,1273/0/0,0,
+large1z_10_0.8_1_none_0_0_1__,large1z,10,0.8,1,none,0,0,1,,,DONE,,,,65974,18.326,+0.88/+0.00/+0.00,+0.88,1276/0/0,0,
+large1z_10_0.8_1_none_0_5_1__,large1z,10,0.8,1,none,0,5,1,,,DONE,,,,65189,18.108,+0.40/+0.00/+0.00,+0.40,1271/0/0,0,
+large1z_10_0.8_1_none_0_8_1__,large1z,10,0.8,1,none,0,8,1,,,DONE,,,,64737,17.983,+0.11/+0.00/+0.00,+0.11,1268/0/0,0,
+large1z_10_0.8_1_none_0_15_1__,large1z,10,0.8,1,none,0,15,1,,,DONE,,,,63712,17.698,-0.57/+0.00/+0.00,-0.57,1261/0/0,0,
+large1z_10_0.8_1_none_3_0_1__,large1z,10,0.8,1,none,3,0,1,,,DONE,,,,65247,18.124,+0.40/+0.00/+0.00,+0.40,1271/0/0,0,
+large1z_10_0.7_1_none_0_0_1__,large1z,10,0.7,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,84737,23.538,+0.41/+0.00/+0.00,+0.41,1252/0/0,0,
+large1z_10_0.7_1_none_0_5_1__,large1z,10,0.7,1,none,0,5,1,,,DONE,,,,84051,23.348,+0.22/+0.00/+0.00,+0.22,1250/0/0,0,
+large1z_10_0.7_1_none_0_8_1__,large1z,10,0.7,1,none,0,8,1,,,DONE,,,,83079,23.078,-0.07/+0.00/+0.00,-0.07,1248/0/0,0,
+large1z_10_0.7_1_none_0_15_1__,large1z,10,0.7,1,none,0,15,1,,,DONE,,,,84051,23.348,+0.22/+0.00/+0.00,+0.22,1250/0/0,0,
+large1z_10_0.7_1_none_3_0_1__,large1z,10,0.7,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,74126,20.591,-3.41/+0.00/+0.00,-3.41,1217/0/0,0,
+large1z_10_1.0_0_none_0_0_1__,large1z,10,1.0,0,none,0,0,1,,,DONE,,,,53644,14.901,-0.09/+0.00/+0.00,-0.09,1277/0/0,0,
+large1z_10_1.0_0_none_0_5_1__,large1z,10,1.0,0,none,0,5,1,,,DONE,,,,53267,14.796,-0.56/+0.00/+0.00,-0.56,1273/0/0,0,
+large1z_10_1.0_0_none_0_8_1__,large1z,10,1.0,0,none,0,8,1,,,DONE,,,,53312,14.809,-0.89/+0.00/+0.00,-0.89,1270/0/0,0,
+large1z_10_1.0_0_none_0_15_1__,large1z,10,1.0,0,none,0,15,1,,,DONE,,,,53161,14.767,-1.35/+0.00/+0.00,-1.35,1264/0/0,0,
+large1z_10_1.0_0_none_3_0_1__,large1z,10,1.0,0,none,3,0,1,,,DONE,,,,53722,14.923,-0.11/+0.00/+0.00,-0.11,1278/0/0,0,
+large1z_10_0.9_0_none_0_0_1__,large1z,10,0.9,0,none,0,0,1,,,DONE,,,,56706,15.752,-0.06/+0.00/+0.00,-0.06,1276/0/0,0,
+large1z_10_0.9_0_none_0_5_1__,large1z,10,0.9,0,none,0,5,1,,,DONE,,,,56366,15.657,-0.37/+0.00/+0.00,-0.37,1272/0/0,0,
+large1z_10_0.9_0_none_0_8_1__,large1z,10,0.9,0,none,0,8,1,,,DONE,,,,56084,15.579,-0.74/+0.00/+0.00,-0.74,1269/0/0,0,
+large1z_10_0.9_0_none_0_15_1__,large1z,10,0.9,0,none,0,15,1,,,DONE,,,,55778,15.494,-1.33/+0.00/+0.00,-1.33,1263/0/0,0,
+large1z_10_0.9_0_none_3_0_1__,large1z,10,0.9,0,none,3,0,1,,,DONE,,,,56762,15.767,-0.05/+0.00/+0.00,-0.05,1276/0/0,0,
+large1z_10_0.85_0_none_0_0_1__,large1z,10,0.85,0,none,0,0,1,,,DONE,,,,60336,16.760,+0.32/+0.00/+0.00,+0.32,1276/0/0,0,
+large1z_10_0.85_0_none_0_5_1__,large1z,10,0.85,0,none,0,5,1,,,DONE,,,,59848,16.624,-0.08/+0.00/+0.00,-0.08,1272/0/0,0,
+large1z_10_0.85_0_none_0_8_1__,large1z,10,0.85,0,none,0,8,1,,,DONE,,,,59336,16.482,-0.50/+0.00/+0.00,-0.50,1267/0/0,0,
+large1z_10_0.85_0_none_0_15_1__,large1z,10,0.85,0,none,0,15,1,,,DONE,,,,58512,16.253,-1.21/+0.00/+0.00,-1.21,1260/0/0,0,
+large1z_10_0.85_0_none_3_0_1__,large1z,10,0.85,0,none,3,0,1,,,DONE,,,,60242,16.734,+0.24/+0.00/+0.00,+0.24,1273/0/0,0,
+large1z_10_0.8_0_none_0_0_1__,large1z,10,0.8,0,none,0,0,1,,,DONE,,,,65974,18.326,+0.88/+0.00/+0.00,+0.88,1276/0/0,0,
+large1z_10_0.8_0_none_0_5_1__,large1z,10,0.8,0,none,0,5,1,,,DONE,,,,65189,18.108,+0.40/+0.00/+0.00,+0.40,1271/0/0,0,
+large1z_10_0.8_0_none_0_8_1__,large1z,10,0.8,0,none,0,8,1,,,DONE,,,,64737,17.983,+0.11/+0.00/+0.00,+0.11,1268/0/0,0,
+large1z_10_0.8_0_none_0_15_1__,large1z,10,0.8,0,none,0,15,1,,,DONE,,,,63712,17.698,-0.57/+0.00/+0.00,-0.57,1261/0/0,0,
+large1z_10_0.8_0_none_3_0_1__,large1z,10,0.8,0,none,3,0,1,,,DONE,,,,65247,18.124,+0.40/+0.00/+0.00,+0.40,1271/0/0,0,
+large1z_10_0.7_0_none_0_0_1__,large1z,10,0.7,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,84737,23.538,+0.41/+0.00/+0.00,+0.41,1252/0/0,0,
+large1z_10_0.7_0_none_0_5_1__,large1z,10,0.7,0,none,0,5,1,,,DONE,,,,84051,23.348,+0.22/+0.00/+0.00,+0.22,1250/0/0,0,
+large1z_10_0.7_0_none_0_8_1__,large1z,10,0.7,0,none,0,8,1,,,DONE,,,,83079,23.078,-0.07/+0.00/+0.00,-0.07,1248/0/0,0,
+large1z_10_0.7_0_none_0_15_1__,large1z,10,0.7,0,none,0,15,1,,,DONE,,,,84051,23.348,+0.22/+0.00/+0.00,+0.22,1250/0/0,0,
+large1z_10_0.7_0_none_3_0_1__,large1z,10,0.7,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,74126,20.591,-3.41/+0.00/+0.00,-3.41,1217/0/0,0,
+s6h1z_04_1.0_1_none_0_0_1__,s6h1z,04,1.0,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29666,8.241,-23.63/+0.00/+0.00,-23.63,660/0/0,0,
+s6h1z_04_1.0_1_none_0_5_1__,s6h1z,04,1.0,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29666,8.241,-23.63/+0.00/+0.00,-23.63,660/0/0,0,
+s6h1z_04_1.0_1_none_0_8_1__,s6h1z,04,1.0,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29666,8.241,-23.63/+0.00/+0.00,-23.63,660/0/0,0,
+s6h1z_04_1.0_1_none_0_15_1__,s6h1z,04,1.0,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29666,8.241,-23.63/+0.00/+0.00,-23.63,660/0/0,0,
+s6h1z_04_1.0_1_none_3_0_1__,s6h1z,04,1.0,1,none,3,0,1,,,FAULT,guard 1,36874,718,36874,10.243,-18.97/+0.00/+0.00,-18.97,718/0/0,0,TRIP h10 cone 04 t=36874 s (10.243 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.16C in 10.0min (need >=5.00C) [true sensor node 718 181 57 C]
+s6h1z_04_0.9_1_none_0_0_1__,s6h1z,04,0.9,1,none,0,0,1,,,FAULT,guard 1,52693,932,52693,14.637,-5.49/+0.00/+0.00,-5.49,933/0/0,0,TRIP h10 cone 04 t=52693 s (14.637 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.16C in 10.0min (need >=1.50C) [true sensor node 932 282 98 C]
+s6h1z_04_0.9_1_none_0_5_1__,s6h1z,04,0.9,1,none,0,5,1,,,FAULT,guard 1,52693,932,52693,14.637,-5.49/+0.00/+0.00,-5.49,933/0/0,0,TRIP h10 cone 04 t=52693 s (14.637 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.16C in 10.0min (need >=1.50C) [true sensor node 932 282 98 C]
+s6h1z_04_0.9_1_none_0_8_1__,s6h1z,04,0.9,1,none,0,8,1,,,FAULT,guard 1,52693,932,52693,14.637,-5.49/+0.00/+0.00,-5.49,933/0/0,0,TRIP h10 cone 04 t=52693 s (14.637 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.16C in 10.0min (need >=1.50C) [true sensor node 932 282 98 C]
+s6h1z_04_0.9_1_none_0_15_1__,s6h1z,04,0.9,1,none,0,15,1,,,FAULT,guard 1,52693,932,52693,14.637,-5.49/+0.00/+0.00,-5.49,933/0/0,0,TRIP h10 cone 04 t=52693 s (14.637 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.16C in 10.0min (need >=1.50C) [true sensor node 932 282 98 C]
+s6h1z_04_0.9_1_none_3_0_1__,s6h1z,04,0.9,1,none,3,0,1,,,FAULT,guard 1,32750,617,32750,9.097,-27.20/+0.00/+0.00,-27.20,617/0/0,0,TRIP h10 cone 04 t=32750 s (9.097 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.58C in 10.0min (need >=5.00C) [true sensor node 617 147 46 C]
+s6h1z_04_0.85_1_none_0_0_1__,s6h1z,04,0.85,1,none,0,0,1,,,FAULT,guard 1,26570,494,26570,7.381,-40.20/+0.00/+0.00,-40.20,494/0/0,0,TRIP h10 cone 04 t=26570 s (7.381 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.24C in 10.0min (need >=5.00C) [true sensor node 494 108 35 C]
+s6h1z_04_0.85_1_none_0_5_1__,s6h1z,04,0.85,1,none,0,5,1,,,FAULT,guard 1,26570,494,26570,7.381,-40.20/+0.00/+0.00,-40.20,494/0/0,0,TRIP h10 cone 04 t=26570 s (7.381 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.24C in 10.0min (need >=5.00C) [true sensor node 494 108 35 C]
+s6h1z_04_0.85_1_none_0_8_1__,s6h1z,04,0.85,1,none,0,8,1,,,FAULT,guard 1,26570,494,26570,7.381,-40.20/+0.00/+0.00,-40.20,494/0/0,0,TRIP h10 cone 04 t=26570 s (7.381 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.24C in 10.0min (need >=5.00C) [true sensor node 494 108 35 C]
+s6h1z_04_0.85_1_none_0_15_1__,s6h1z,04,0.85,1,none,0,15,1,,,FAULT,guard 1,26570,494,26570,7.381,-40.20/+0.00/+0.00,-40.20,494/0/0,0,TRIP h10 cone 04 t=26570 s (7.381 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.24C in 10.0min (need >=5.00C) [true sensor node 494 108 35 C]
+s6h1z_04_0.85_1_none_3_0_1__,s6h1z,04,0.85,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46140,12.817,-11.71/+0.00/+0.00,-11.71,824/0/0,0,
+s6h1z_04_0.8_1_none_0_0_1__,s6h1z,04,0.8,1,none,0,0,1,,,FAULT,guard 1,23935,431,23935,6.649,-48.70/+0.00/+0.00,-48.70,431/0/0,0,TRIP h10 cone 04 t=23935 s (6.649 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.58C in 10.0min (need >=5.00C) [true sensor node 431 90 31 C]
+s6h1z_04_0.8_1_none_0_5_1__,s6h1z,04,0.8,1,none,0,5,1,,,FAULT,guard 1,23935,431,23935,6.649,-48.70/+0.00/+0.00,-48.70,431/0/0,0,TRIP h10 cone 04 t=23935 s (6.649 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.58C in 10.0min (need >=5.00C) [true sensor node 431 90 31 C]
+s6h1z_04_0.8_1_none_0_8_1__,s6h1z,04,0.8,1,none,0,8,1,,,FAULT,guard 1,23935,431,23935,6.649,-48.70/+0.00/+0.00,-48.70,431/0/0,0,TRIP h10 cone 04 t=23935 s (6.649 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.58C in 10.0min (need >=5.00C) [true sensor node 431 90 31 C]
+s6h1z_04_0.8_1_none_0_15_1__,s6h1z,04,0.8,1,none,0,15,1,,,FAULT,guard 1,23935,431,23935,6.649,-48.70/+0.00/+0.00,-48.70,431/0/0,0,TRIP h10 cone 04 t=23935 s (6.649 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.58C in 10.0min (need >=5.00C) [true sensor node 431 90 31 C]
+s6h1z_04_0.8_1_none_3_0_1__,s6h1z,04,0.8,1,none,3,0,1,,,FAULT,guard 1,29806,536,29806,8.279,-35.33/+0.00/+0.00,-35.33,536/0/0,0,TRIP h10 cone 04 t=29806 s (8.279 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.48C in 10.0min (need >=5.00C) [true sensor node 536 123 40 C]
+s6h1z_04_0.7_1_none_0_0_1__,s6h1z,04,0.7,1,none,0,0,1,,,FAULT,guard 1,20215,334,20215,5.615,,,,0,TRIP h10 cone 04 t=20215 s (5.615 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.27C in 10.0min (need >=5.00C) [true sensor node 334 67 27 C]
+s6h1z_04_0.7_1_none_0_5_1__,s6h1z,04,0.7,1,none,0,5,1,,,FAULT,guard 1,20215,334,20215,5.615,,,,0,TRIP h10 cone 04 t=20215 s (5.615 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.27C in 10.0min (need >=5.00C) [true sensor node 334 67 27 C]
+s6h1z_04_0.7_1_none_0_8_1__,s6h1z,04,0.7,1,none,0,8,1,,,FAULT,guard 1,20215,334,20215,5.615,,,,0,TRIP h10 cone 04 t=20215 s (5.615 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.27C in 10.0min (need >=5.00C) [true sensor node 334 67 27 C]
+s6h1z_04_0.7_1_none_0_15_1__,s6h1z,04,0.7,1,none,0,15,1,,,FAULT,guard 1,20215,334,20215,5.615,,,,0,TRIP h10 cone 04 t=20215 s (5.615 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.27C in 10.0min (need >=5.00C) [true sensor node 334 67 27 C]
+s6h1z_04_0.7_1_none_3_0_1__,s6h1z,04,0.7,1,none,3,0,1,,,FAULT,guard 1,21882,363,21882,6.078,,,,0,TRIP h10 cone 04 t=21882 s (6.078 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.07C in 10.0min (need >=5.00C) [true sensor node 363 75 28 C]
+s6h1z_04_1.0_0_none_0_0_1__,s6h1z,04,1.0,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29666,8.241,-23.63/+0.00/+0.00,-23.63,660/0/0,0,
+s6h1z_04_1.0_0_none_0_5_1__,s6h1z,04,1.0,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29666,8.241,-23.63/+0.00/+0.00,-23.63,660/0/0,0,
+s6h1z_04_1.0_0_none_0_8_1__,s6h1z,04,1.0,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29666,8.241,-23.63/+0.00/+0.00,-23.63,660/0/0,0,
+s6h1z_04_1.0_0_none_0_15_1__,s6h1z,04,1.0,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29666,8.241,-23.63/+0.00/+0.00,-23.63,660/0/0,0,
+s6h1z_04_1.0_0_none_3_0_1__,s6h1z,04,1.0,0,none,3,0,1,,,FAULT,guard 1,36874,718,36874,10.243,-18.97/+0.00/+0.00,-18.97,718/0/0,0,TRIP h10 cone 04 t=36874 s (10.243 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.16C in 10.0min (need >=5.00C) [true sensor node 718 181 57 C]
+s6h1z_04_0.9_0_none_0_0_1__,s6h1z,04,0.9,0,none,0,0,1,,,FAULT,guard 1,52693,932,52693,14.637,-5.49/+0.00/+0.00,-5.49,933/0/0,0,TRIP h10 cone 04 t=52693 s (14.637 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.16C in 10.0min (need >=1.50C) [true sensor node 932 282 98 C]
+s6h1z_04_0.9_0_none_0_5_1__,s6h1z,04,0.9,0,none,0,5,1,,,FAULT,guard 1,52693,932,52693,14.637,-5.49/+0.00/+0.00,-5.49,933/0/0,0,TRIP h10 cone 04 t=52693 s (14.637 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.16C in 10.0min (need >=1.50C) [true sensor node 932 282 98 C]
+s6h1z_04_0.9_0_none_0_8_1__,s6h1z,04,0.9,0,none,0,8,1,,,FAULT,guard 1,52693,932,52693,14.637,-5.49/+0.00/+0.00,-5.49,933/0/0,0,TRIP h10 cone 04 t=52693 s (14.637 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.16C in 10.0min (need >=1.50C) [true sensor node 932 282 98 C]
+s6h1z_04_0.9_0_none_0_15_1__,s6h1z,04,0.9,0,none,0,15,1,,,FAULT,guard 1,52693,932,52693,14.637,-5.49/+0.00/+0.00,-5.49,933/0/0,0,TRIP h10 cone 04 t=52693 s (14.637 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.16C in 10.0min (need >=1.50C) [true sensor node 932 282 98 C]
+s6h1z_04_0.9_0_none_3_0_1__,s6h1z,04,0.9,0,none,3,0,1,,,FAULT,guard 1,32750,617,32750,9.097,-27.20/+0.00/+0.00,-27.20,617/0/0,0,TRIP h10 cone 04 t=32750 s (9.097 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.58C in 10.0min (need >=5.00C) [true sensor node 617 147 46 C]
+s6h1z_04_0.85_0_none_0_0_1__,s6h1z,04,0.85,0,none,0,0,1,,,FAULT,guard 1,26570,494,26570,7.381,-40.20/+0.00/+0.00,-40.20,494/0/0,0,TRIP h10 cone 04 t=26570 s (7.381 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.24C in 10.0min (need >=5.00C) [true sensor node 494 108 35 C]
+s6h1z_04_0.85_0_none_0_5_1__,s6h1z,04,0.85,0,none,0,5,1,,,FAULT,guard 1,26570,494,26570,7.381,-40.20/+0.00/+0.00,-40.20,494/0/0,0,TRIP h10 cone 04 t=26570 s (7.381 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.24C in 10.0min (need >=5.00C) [true sensor node 494 108 35 C]
+s6h1z_04_0.85_0_none_0_8_1__,s6h1z,04,0.85,0,none,0,8,1,,,FAULT,guard 1,26570,494,26570,7.381,-40.20/+0.00/+0.00,-40.20,494/0/0,0,TRIP h10 cone 04 t=26570 s (7.381 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.24C in 10.0min (need >=5.00C) [true sensor node 494 108 35 C]
+s6h1z_04_0.85_0_none_0_15_1__,s6h1z,04,0.85,0,none,0,15,1,,,FAULT,guard 1,26570,494,26570,7.381,-40.20/+0.00/+0.00,-40.20,494/0/0,0,TRIP h10 cone 04 t=26570 s (7.381 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.24C in 10.0min (need >=5.00C) [true sensor node 494 108 35 C]
+s6h1z_04_0.85_0_none_3_0_1__,s6h1z,04,0.85,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,46140,12.817,-11.71/+0.00/+0.00,-11.71,824/0/0,0,
+s6h1z_04_0.8_0_none_0_0_1__,s6h1z,04,0.8,0,none,0,0,1,,,FAULT,guard 1,23935,431,23935,6.649,-48.70/+0.00/+0.00,-48.70,431/0/0,0,TRIP h10 cone 04 t=23935 s (6.649 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.58C in 10.0min (need >=5.00C) [true sensor node 431 90 31 C]
+s6h1z_04_0.8_0_none_0_5_1__,s6h1z,04,0.8,0,none,0,5,1,,,FAULT,guard 1,23935,431,23935,6.649,-48.70/+0.00/+0.00,-48.70,431/0/0,0,TRIP h10 cone 04 t=23935 s (6.649 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.58C in 10.0min (need >=5.00C) [true sensor node 431 90 31 C]
+s6h1z_04_0.8_0_none_0_8_1__,s6h1z,04,0.8,0,none,0,8,1,,,FAULT,guard 1,23935,431,23935,6.649,-48.70/+0.00/+0.00,-48.70,431/0/0,0,TRIP h10 cone 04 t=23935 s (6.649 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.58C in 10.0min (need >=5.00C) [true sensor node 431 90 31 C]
+s6h1z_04_0.8_0_none_0_15_1__,s6h1z,04,0.8,0,none,0,15,1,,,FAULT,guard 1,23935,431,23935,6.649,-48.70/+0.00/+0.00,-48.70,431/0/0,0,TRIP h10 cone 04 t=23935 s (6.649 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.58C in 10.0min (need >=5.00C) [true sensor node 431 90 31 C]
+s6h1z_04_0.8_0_none_3_0_1__,s6h1z,04,0.8,0,none,3,0,1,,,FAULT,guard 1,29806,536,29806,8.279,-35.33/+0.00/+0.00,-35.33,536/0/0,0,TRIP h10 cone 04 t=29806 s (8.279 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.48C in 10.0min (need >=5.00C) [true sensor node 536 123 40 C]
+s6h1z_04_0.7_0_none_0_0_1__,s6h1z,04,0.7,0,none,0,0,1,,,FAULT,guard 1,20215,334,20215,5.615,,,,0,TRIP h10 cone 04 t=20215 s (5.615 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.27C in 10.0min (need >=5.00C) [true sensor node 334 67 27 C]
+s6h1z_04_0.7_0_none_0_5_1__,s6h1z,04,0.7,0,none,0,5,1,,,FAULT,guard 1,20215,334,20215,5.615,,,,0,TRIP h10 cone 04 t=20215 s (5.615 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.27C in 10.0min (need >=5.00C) [true sensor node 334 67 27 C]
+s6h1z_04_0.7_0_none_0_8_1__,s6h1z,04,0.7,0,none,0,8,1,,,FAULT,guard 1,20215,334,20215,5.615,,,,0,TRIP h10 cone 04 t=20215 s (5.615 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.27C in 10.0min (need >=5.00C) [true sensor node 334 67 27 C]
+s6h1z_04_0.7_0_none_0_15_1__,s6h1z,04,0.7,0,none,0,15,1,,,FAULT,guard 1,20215,334,20215,5.615,,,,0,TRIP h10 cone 04 t=20215 s (5.615 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.27C in 10.0min (need >=5.00C) [true sensor node 334 67 27 C]
+s6h1z_04_0.7_0_none_3_0_1__,s6h1z,04,0.7,0,none,3,0,1,,,FAULT,guard 1,21882,363,21882,6.078,,,,0,TRIP h10 cone 04 t=21882 s (6.078 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.07C in 10.0min (need >=5.00C) [true sensor node 363 75 28 C]
+s6h1z_6_1.0_1_none_0_0_1__,s6h1z,6,1.0,1,none,0,0,1,,,FAULT,guard 1,31597,717,31597,8.777,-48.40/+0.00/+0.00,-48.40,722/0/0,0,TRIP h10 cone 6 t=31597 s (8.777 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.21C in 10.0min (need >=5.00C) [true sensor node 717 181 56 C]
+s6h1z_6_1.0_1_none_0_5_1__,s6h1z,6,1.0,1,none,0,5,1,,,FAULT,guard 1,31597,717,31597,8.777,-48.40/+0.00/+0.00,-48.40,722/0/0,0,TRIP h10 cone 6 t=31597 s (8.777 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.21C in 10.0min (need >=5.00C) [true sensor node 717 181 56 C]
+s6h1z_6_1.0_1_none_0_8_1__,s6h1z,6,1.0,1,none,0,8,1,,,FAULT,guard 1,31597,717,31597,8.777,-48.40/+0.00/+0.00,-48.40,722/0/0,0,TRIP h10 cone 6 t=31597 s (8.777 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.21C in 10.0min (need >=5.00C) [true sensor node 717 181 56 C]
+s6h1z_6_1.0_1_none_0_15_1__,s6h1z,6,1.0,1,none,0,15,1,,,FAULT,guard 1,31597,717,31597,8.777,-48.40/+0.00/+0.00,-48.40,722/0/0,0,TRIP h10 cone 6 t=31597 s (8.777 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.21C in 10.0min (need >=5.00C) [true sensor node 717 181 56 C]
+s6h1z_6_1.0_1_none_3_0_1__,s6h1z,6,1.0,1,none,3,0,1,,,FAULT,guard 1,32498,735,32498,9.027,-45.74/+0.00/+0.00,-45.74,740/0/0,0,TRIP h10 cone 6 t=32498 s (9.027 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -5.31C in 10.0min (need >=5.00C) [true sensor node 735 186 58 C]
+s6h1z_6_0.9_1_none_0_0_1__,s6h1z,6,0.9,1,none,0,0,1,,,FAULT,guard 1,27043,608,27043,7.512,-66.19/+0.00/+0.00,-66.19,611/0/0,0,TRIP h10 cone 6 t=27043 s (7.512 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.99C in 10.0min (need >=5.00C) [true sensor node 608 145 45 C]
+s6h1z_6_0.9_1_none_0_5_1__,s6h1z,6,0.9,1,none,0,5,1,,,FAULT,guard 1,27043,608,27043,7.512,-66.19/+0.00/+0.00,-66.19,611/0/0,0,TRIP h10 cone 6 t=27043 s (7.512 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.99C in 10.0min (need >=5.00C) [true sensor node 608 145 45 C]
+s6h1z_6_0.9_1_none_0_8_1__,s6h1z,6,0.9,1,none,0,8,1,,,FAULT,guard 1,27043,608,27043,7.512,-66.19/+0.00/+0.00,-66.19,611/0/0,0,TRIP h10 cone 6 t=27043 s (7.512 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.99C in 10.0min (need >=5.00C) [true sensor node 608 145 45 C]
+s6h1z_6_0.9_1_none_0_15_1__,s6h1z,6,0.9,1,none,0,15,1,,,FAULT,guard 1,27043,608,27043,7.512,-66.19/+0.00/+0.00,-66.19,611/0/0,0,TRIP h10 cone 6 t=27043 s (7.512 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.99C in 10.0min (need >=5.00C) [true sensor node 608 145 45 C]
+s6h1z_6_0.9_1_none_3_0_1__,s6h1z,6,0.9,1,none,3,0,1,,,FAULT,guard 1,26769,602,26769,7.436,-68.01/+0.00/+0.00,-68.01,602/0/0,0,TRIP h10 cone 6 t=26769 s (7.436 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.76C in 10.0min (need >=5.00C) [true sensor node 602 142 45 C]
+s6h1z_6_0.85_1_none_0_0_1__,s6h1z,6,0.85,1,none,0,0,1,,,FAULT,guard 1,22631,520,22631,6.286,-84.99/+0.00/+0.00,-84.99,520/0/0,0,TRIP h10 cone 6 t=22631 s (6.286 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.84C in 10.0min (need >=5.00C) [true sensor node 520 115 37 C]
+s6h1z_6_0.85_1_none_0_5_1__,s6h1z,6,0.85,1,none,0,5,1,,,FAULT,guard 1,22631,520,22631,6.286,-84.99/+0.00/+0.00,-84.99,520/0/0,0,TRIP h10 cone 6 t=22631 s (6.286 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.84C in 10.0min (need >=5.00C) [true sensor node 520 115 37 C]
+s6h1z_6_0.85_1_none_0_8_1__,s6h1z,6,0.85,1,none,0,8,1,,,FAULT,guard 1,22631,520,22631,6.286,-84.99/+0.00/+0.00,-84.99,520/0/0,0,TRIP h10 cone 6 t=22631 s (6.286 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.84C in 10.0min (need >=5.00C) [true sensor node 520 115 37 C]
+s6h1z_6_0.85_1_none_0_15_1__,s6h1z,6,0.85,1,none,0,15,1,,,FAULT,guard 1,22631,520,22631,6.286,-84.99/+0.00/+0.00,-84.99,520/0/0,0,TRIP h10 cone 6 t=22631 s (6.286 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.84C in 10.0min (need >=5.00C) [true sensor node 520 115 37 C]
+s6h1z_6_0.85_1_none_3_0_1__,s6h1z,6,0.85,1,none,3,0,1,,,FAULT,guard 1,24594,549,24594,6.832,-78.38/+0.00/+0.00,-78.38,549/0/0,0,TRIP h10 cone 6 t=24594 s (6.832 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.78C in 10.0min (need >=5.00C) [true sensor node 549 126 40 C]
+s6h1z_6_0.8_1_none_0_0_1__,s6h1z,6,0.8,1,none,0,0,1,,,FAULT,guard 1,21225,481,21225,5.896,-94.12/+0.00/+0.00,-94.12,481/0/0,0,TRIP h10 cone 6 t=21225 s (5.896 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.65C in 10.0min (need >=5.00C) [true sensor node 481 104 34 C]
+s6h1z_6_0.8_1_none_0_5_1__,s6h1z,6,0.8,1,none,0,5,1,,,FAULT,guard 1,21225,481,21225,5.896,-94.12/+0.00/+0.00,-94.12,481/0/0,0,TRIP h10 cone 6 t=21225 s (5.896 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.65C in 10.0min (need >=5.00C) [true sensor node 481 104 34 C]
+s6h1z_6_0.8_1_none_0_8_1__,s6h1z,6,0.8,1,none,0,8,1,,,FAULT,guard 1,21225,481,21225,5.896,-94.12/+0.00/+0.00,-94.12,481/0/0,0,TRIP h10 cone 6 t=21225 s (5.896 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.65C in 10.0min (need >=5.00C) [true sensor node 481 104 34 C]
+s6h1z_6_0.8_1_none_0_15_1__,s6h1z,6,0.8,1,none,0,15,1,,,FAULT,guard 1,21225,481,21225,5.896,-94.12/+0.00/+0.00,-94.12,481/0/0,0,TRIP h10 cone 6 t=21225 s (5.896 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.65C in 10.0min (need >=5.00C) [true sensor node 481 104 34 C]
+s6h1z_6_0.8_1_none_3_0_1__,s6h1z,6,0.8,1,none,3,0,1,,,FAULT,guard 1,21882,489,21882,6.078,-91.11/+0.00/+0.00,-91.11,492/0/0,0,TRIP h10 cone 6 t=21882 s (6.078 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.28C in 10.0min (need >=5.00C) [true sensor node 489 108 35 C]
+s6h1z_6_0.7_1_none_0_0_1__,s6h1z,6,0.7,1,none,0,0,1,,,FAULT,guard 1,15591,355,15591,4.331,,,,0,TRIP h10 cone 6 t=15591 s (4.331 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.26C in 10.0min (need >=5.00C) [true sensor node 355 70 27 C]
+s6h1z_6_0.7_1_none_0_5_1__,s6h1z,6,0.7,1,none,0,5,1,,,FAULT,guard 1,15591,355,15591,4.331,,,,0,TRIP h10 cone 6 t=15591 s (4.331 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.26C in 10.0min (need >=5.00C) [true sensor node 355 70 27 C]
+s6h1z_6_0.7_1_none_0_8_1__,s6h1z,6,0.7,1,none,0,8,1,,,FAULT,guard 1,15591,355,15591,4.331,,,,0,TRIP h10 cone 6 t=15591 s (4.331 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.26C in 10.0min (need >=5.00C) [true sensor node 355 70 27 C]
+s6h1z_6_0.7_1_none_0_15_1__,s6h1z,6,0.7,1,none,0,15,1,,,FAULT,guard 1,15591,355,15591,4.331,,,,0,TRIP h10 cone 6 t=15591 s (4.331 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.26C in 10.0min (need >=5.00C) [true sensor node 355 70 27 C]
+s6h1z_6_0.7_1_none_3_0_1__,s6h1z,6,0.7,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,35442,9.845,-54.25/+0.00/+0.00,-54.25,675/0/0,0,
+s6h1z_6_1.0_0_none_0_0_1__,s6h1z,6,1.0,0,none,0,0,1,,,FAULT,guard 1,31597,717,31597,8.777,-48.40/+0.00/+0.00,-48.40,722/0/0,0,TRIP h10 cone 6 t=31597 s (8.777 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.21C in 10.0min (need >=5.00C) [true sensor node 717 181 56 C]
+s6h1z_6_1.0_0_none_0_5_1__,s6h1z,6,1.0,0,none,0,5,1,,,FAULT,guard 1,31597,717,31597,8.777,-48.40/+0.00/+0.00,-48.40,722/0/0,0,TRIP h10 cone 6 t=31597 s (8.777 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.21C in 10.0min (need >=5.00C) [true sensor node 717 181 56 C]
+s6h1z_6_1.0_0_none_0_8_1__,s6h1z,6,1.0,0,none,0,8,1,,,FAULT,guard 1,31597,717,31597,8.777,-48.40/+0.00/+0.00,-48.40,722/0/0,0,TRIP h10 cone 6 t=31597 s (8.777 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.21C in 10.0min (need >=5.00C) [true sensor node 717 181 56 C]
+s6h1z_6_1.0_0_none_0_15_1__,s6h1z,6,1.0,0,none,0,15,1,,,FAULT,guard 1,31597,717,31597,8.777,-48.40/+0.00/+0.00,-48.40,722/0/0,0,TRIP h10 cone 6 t=31597 s (8.777 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.21C in 10.0min (need >=5.00C) [true sensor node 717 181 56 C]
+s6h1z_6_1.0_0_none_3_0_1__,s6h1z,6,1.0,0,none,3,0,1,,,FAULT,guard 1,32498,735,32498,9.027,-45.74/+0.00/+0.00,-45.74,740/0/0,0,TRIP h10 cone 6 t=32498 s (9.027 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -5.31C in 10.0min (need >=5.00C) [true sensor node 735 186 58 C]
+s6h1z_6_0.9_0_none_0_0_1__,s6h1z,6,0.9,0,none,0,0,1,,,FAULT,guard 1,27043,608,27043,7.512,-66.19/+0.00/+0.00,-66.19,611/0/0,0,TRIP h10 cone 6 t=27043 s (7.512 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.99C in 10.0min (need >=5.00C) [true sensor node 608 145 45 C]
+s6h1z_6_0.9_0_none_0_5_1__,s6h1z,6,0.9,0,none,0,5,1,,,FAULT,guard 1,27043,608,27043,7.512,-66.19/+0.00/+0.00,-66.19,611/0/0,0,TRIP h10 cone 6 t=27043 s (7.512 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.99C in 10.0min (need >=5.00C) [true sensor node 608 145 45 C]
+s6h1z_6_0.9_0_none_0_8_1__,s6h1z,6,0.9,0,none,0,8,1,,,FAULT,guard 1,27043,608,27043,7.512,-66.19/+0.00/+0.00,-66.19,611/0/0,0,TRIP h10 cone 6 t=27043 s (7.512 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.99C in 10.0min (need >=5.00C) [true sensor node 608 145 45 C]
+s6h1z_6_0.9_0_none_0_15_1__,s6h1z,6,0.9,0,none,0,15,1,,,FAULT,guard 1,27043,608,27043,7.512,-66.19/+0.00/+0.00,-66.19,611/0/0,0,TRIP h10 cone 6 t=27043 s (7.512 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.99C in 10.0min (need >=5.00C) [true sensor node 608 145 45 C]
+s6h1z_6_0.9_0_none_3_0_1__,s6h1z,6,0.9,0,none,3,0,1,,,FAULT,guard 1,26769,602,26769,7.436,-68.01/+0.00/+0.00,-68.01,602/0/0,0,TRIP h10 cone 6 t=26769 s (7.436 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.76C in 10.0min (need >=5.00C) [true sensor node 602 142 45 C]
+s6h1z_6_0.85_0_none_0_0_1__,s6h1z,6,0.85,0,none,0,0,1,,,FAULT,guard 1,22631,520,22631,6.286,-84.99/+0.00/+0.00,-84.99,520/0/0,0,TRIP h10 cone 6 t=22631 s (6.286 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.84C in 10.0min (need >=5.00C) [true sensor node 520 115 37 C]
+s6h1z_6_0.85_0_none_0_5_1__,s6h1z,6,0.85,0,none,0,5,1,,,FAULT,guard 1,22631,520,22631,6.286,-84.99/+0.00/+0.00,-84.99,520/0/0,0,TRIP h10 cone 6 t=22631 s (6.286 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.84C in 10.0min (need >=5.00C) [true sensor node 520 115 37 C]
+s6h1z_6_0.85_0_none_0_8_1__,s6h1z,6,0.85,0,none,0,8,1,,,FAULT,guard 1,22631,520,22631,6.286,-84.99/+0.00/+0.00,-84.99,520/0/0,0,TRIP h10 cone 6 t=22631 s (6.286 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.84C in 10.0min (need >=5.00C) [true sensor node 520 115 37 C]
+s6h1z_6_0.85_0_none_0_15_1__,s6h1z,6,0.85,0,none,0,15,1,,,FAULT,guard 1,22631,520,22631,6.286,-84.99/+0.00/+0.00,-84.99,520/0/0,0,TRIP h10 cone 6 t=22631 s (6.286 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.84C in 10.0min (need >=5.00C) [true sensor node 520 115 37 C]
+s6h1z_6_0.85_0_none_3_0_1__,s6h1z,6,0.85,0,none,3,0,1,,,FAULT,guard 1,24594,549,24594,6.832,-78.38/+0.00/+0.00,-78.38,549/0/0,0,TRIP h10 cone 6 t=24594 s (6.832 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.78C in 10.0min (need >=5.00C) [true sensor node 549 126 40 C]
+s6h1z_6_0.8_0_none_0_0_1__,s6h1z,6,0.8,0,none,0,0,1,,,FAULT,guard 1,21225,481,21225,5.896,-94.12/+0.00/+0.00,-94.12,481/0/0,0,TRIP h10 cone 6 t=21225 s (5.896 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.65C in 10.0min (need >=5.00C) [true sensor node 481 104 34 C]
+s6h1z_6_0.8_0_none_0_5_1__,s6h1z,6,0.8,0,none,0,5,1,,,FAULT,guard 1,21225,481,21225,5.896,-94.12/+0.00/+0.00,-94.12,481/0/0,0,TRIP h10 cone 6 t=21225 s (5.896 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.65C in 10.0min (need >=5.00C) [true sensor node 481 104 34 C]
+s6h1z_6_0.8_0_none_0_8_1__,s6h1z,6,0.8,0,none,0,8,1,,,FAULT,guard 1,21225,481,21225,5.896,-94.12/+0.00/+0.00,-94.12,481/0/0,0,TRIP h10 cone 6 t=21225 s (5.896 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.65C in 10.0min (need >=5.00C) [true sensor node 481 104 34 C]
+s6h1z_6_0.8_0_none_0_15_1__,s6h1z,6,0.8,0,none,0,15,1,,,FAULT,guard 1,21225,481,21225,5.896,-94.12/+0.00/+0.00,-94.12,481/0/0,0,TRIP h10 cone 6 t=21225 s (5.896 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.65C in 10.0min (need >=5.00C) [true sensor node 481 104 34 C]
+s6h1z_6_0.8_0_none_3_0_1__,s6h1z,6,0.8,0,none,3,0,1,,,FAULT,guard 1,21882,489,21882,6.078,-91.11/+0.00/+0.00,-91.11,492/0/0,0,TRIP h10 cone 6 t=21882 s (6.078 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.28C in 10.0min (need >=5.00C) [true sensor node 489 108 35 C]
+s6h1z_6_0.7_0_none_0_0_1__,s6h1z,6,0.7,0,none,0,0,1,,,FAULT,guard 1,15591,355,15591,4.331,,,,0,TRIP h10 cone 6 t=15591 s (4.331 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.26C in 10.0min (need >=5.00C) [true sensor node 355 70 27 C]
+s6h1z_6_0.7_0_none_0_5_1__,s6h1z,6,0.7,0,none,0,5,1,,,FAULT,guard 1,15591,355,15591,4.331,,,,0,TRIP h10 cone 6 t=15591 s (4.331 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.26C in 10.0min (need >=5.00C) [true sensor node 355 70 27 C]
+s6h1z_6_0.7_0_none_0_8_1__,s6h1z,6,0.7,0,none,0,8,1,,,FAULT,guard 1,15591,355,15591,4.331,,,,0,TRIP h10 cone 6 t=15591 s (4.331 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.26C in 10.0min (need >=5.00C) [true sensor node 355 70 27 C]
+s6h1z_6_0.7_0_none_0_15_1__,s6h1z,6,0.7,0,none,0,15,1,,,FAULT,guard 1,15591,355,15591,4.331,,,,0,TRIP h10 cone 6 t=15591 s (4.331 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.26C in 10.0min (need >=5.00C) [true sensor node 355 70 27 C]
+s6h1z_6_0.7_0_none_3_0_1__,s6h1z,6,0.7,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,35442,9.845,-54.25/+0.00/+0.00,-54.25,675/0/0,0,
+s6h1z_10_1.0_1_none_0_0_1__,s6h1z,10,1.0,1,none,0,0,1,,,FAULT,guard 1,33649,773,33649,9.347,-60.66/+0.00/+0.00,-60.66,779/0/0,0,TRIP h10 cone 10 t=33649 s (9.347 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.73C in 10.0min (need >=5.00C) [true sensor node 773 180 53 C]
+s6h1z_10_1.0_1_none_0_5_1__,s6h1z,10,1.0,1,none,0,5,1,,,FAULT,guard 1,33649,773,33649,9.347,-60.66/+0.00/+0.00,-60.66,779/0/0,0,TRIP h10 cone 10 t=33649 s (9.347 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.73C in 10.0min (need >=5.00C) [true sensor node 773 180 53 C]
+s6h1z_10_1.0_1_none_0_8_1__,s6h1z,10,1.0,1,none,0,8,1,,,FAULT,guard 1,33649,773,33649,9.347,-60.66/+0.00/+0.00,-60.66,779/0/0,0,TRIP h10 cone 10 t=33649 s (9.347 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.73C in 10.0min (need >=5.00C) [true sensor node 773 180 53 C]
+s6h1z_10_1.0_1_none_0_15_1__,s6h1z,10,1.0,1,none,0,15,1,,,FAULT,guard 1,33649,773,33649,9.347,-60.66/+0.00/+0.00,-60.66,779/0/0,0,TRIP h10 cone 10 t=33649 s (9.347 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.73C in 10.0min (need >=5.00C) [true sensor node 773 180 53 C]
+s6h1z_10_1.0_1_none_3_0_1__,s6h1z,10,1.0,1,none,3,0,1,,,FAULT,guard 1,33363,766,33363,9.268,-62.04/+0.00/+0.00,-62.04,771/0/0,0,TRIP h10 cone 10 t=33363 s (9.268 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.89C in 10.0min (need >=5.00C) [true sensor node 766 178 52 C]
+s6h1z_10_0.9_1_none_0_0_1__,s6h1z,10,0.9,1,none,0,0,1,,,FAULT,guard 1,30411,670,30411,8.447,-81.69/+0.00/+0.00,-81.69,671/0/0,0,TRIP h10 cone 10 t=30411 s (8.447 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.55C in 10.0min (need >=5.00C) [true sensor node 670 151 45 C]
+s6h1z_10_0.9_1_none_0_5_1__,s6h1z,10,0.9,1,none,0,5,1,,,FAULT,guard 1,30411,670,30411,8.447,-81.69/+0.00/+0.00,-81.69,671/0/0,0,TRIP h10 cone 10 t=30411 s (8.447 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.55C in 10.0min (need >=5.00C) [true sensor node 670 151 45 C]
+s6h1z_10_0.9_1_none_0_8_1__,s6h1z,10,0.9,1,none,0,8,1,,,FAULT,guard 1,30411,670,30411,8.447,-81.69/+0.00/+0.00,-81.69,671/0/0,0,TRIP h10 cone 10 t=30411 s (8.447 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.55C in 10.0min (need >=5.00C) [true sensor node 670 151 45 C]
+s6h1z_10_0.9_1_none_0_15_1__,s6h1z,10,0.9,1,none,0,15,1,,,FAULT,guard 1,30411,670,30411,8.447,-81.69/+0.00/+0.00,-81.69,671/0/0,0,TRIP h10 cone 10 t=30411 s (8.447 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.55C in 10.0min (need >=5.00C) [true sensor node 670 151 45 C]
+s6h1z_10_0.9_1_none_3_0_1__,s6h1z,10,0.9,1,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,36423,10.117,-68.79/+0.00/+0.00,-68.79,733/0/0,0,
+s6h1z_10_0.85_1_none_0_0_1__,s6h1z,10,0.85,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29873,8.298,-92.31/+0.00/+0.00,-92.31,625/0/0,0,
+s6h1z_10_0.85_1_none_0_5_1__,s6h1z,10,0.85,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29873,8.298,-92.31/+0.00/+0.00,-92.31,625/0/0,0,
+s6h1z_10_0.85_1_none_0_8_1__,s6h1z,10,0.85,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29873,8.298,-92.31/+0.00/+0.00,-92.31,625/0/0,0,
+s6h1z_10_0.85_1_none_0_15_1__,s6h1z,10,0.85,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29873,8.298,-92.31/+0.00/+0.00,-92.31,625/0/0,0,
+s6h1z_10_0.85_1_none_3_0_1__,s6h1z,10,0.85,1,none,3,0,1,,,FAULT,guard 1,36423,685,36423,10.117,-76.90/+0.00/+0.00,-76.90,692/0/0,0,TRIP h10 cone 10 t=36423 s (10.117 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.70C in 10.0min (need >=5.00C) [true sensor node 685 182 58 C]
+s6h1z_10_0.8_1_none_0_0_1__,s6h1z,10,0.8,1,none,0,0,1,,,FAULT,guard 1,25073,523,25073,6.965,-120.11/+0.00/+0.00,-120.11,523/0/0,0,TRIP h10 cone 10 t=25073 s (6.965 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.10C in 10.0min (need >=5.00C) [true sensor node 523 108 35 C]
+s6h1z_10_0.8_1_none_0_5_1__,s6h1z,10,0.8,1,none,0,5,1,,,FAULT,guard 1,25073,523,25073,6.965,-120.11/+0.00/+0.00,-120.11,523/0/0,0,TRIP h10 cone 10 t=25073 s (6.965 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.10C in 10.0min (need >=5.00C) [true sensor node 523 108 35 C]
+s6h1z_10_0.8_1_none_0_8_1__,s6h1z,10,0.8,1,none,0,8,1,,,FAULT,guard 1,25073,523,25073,6.965,-120.11/+0.00/+0.00,-120.11,523/0/0,0,TRIP h10 cone 10 t=25073 s (6.965 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.10C in 10.0min (need >=5.00C) [true sensor node 523 108 35 C]
+s6h1z_10_0.8_1_none_0_15_1__,s6h1z,10,0.8,1,none,0,15,1,,,FAULT,guard 1,25073,523,25073,6.965,-120.11/+0.00/+0.00,-120.11,523/0/0,0,TRIP h10 cone 10 t=25073 s (6.965 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.10C in 10.0min (need >=5.00C) [true sensor node 523 108 35 C]
+s6h1z_10_0.8_1_none_3_0_1__,s6h1z,10,0.8,1,none,3,0,1,,,FAULT,guard 1,23999,498,23999,6.666,-125.98/+0.00/+0.00,-125.98,505/0/0,0,TRIP h10 cone 10 t=23999 s (6.666 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.78C in 10.0min (need >=5.00C) [true sensor node 498 102 33 C]
+s6h1z_10_0.7_1_none_0_0_1__,s6h1z,10,0.7,1,none,0,0,1,,,FAULT,guard 1,30071,497,30071,8.353,-128.30/+0.00/+0.00,-128.30,497/0/0,0,TRIP h10 cone 10 t=30071 s (8.353 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.26C in 10.0min (need >=5.00C) [true sensor node 497 123 41 C]
+s6h1z_10_0.7_1_none_0_5_1__,s6h1z,10,0.7,1,none,0,5,1,,,FAULT,guard 1,30071,497,30071,8.353,-128.30/+0.00/+0.00,-128.30,497/0/0,0,TRIP h10 cone 10 t=30071 s (8.353 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.26C in 10.0min (need >=5.00C) [true sensor node 497 123 41 C]
+s6h1z_10_0.7_1_none_0_8_1__,s6h1z,10,0.7,1,none,0,8,1,,,FAULT,guard 1,30071,497,30071,8.353,-128.30/+0.00/+0.00,-128.30,497/0/0,0,TRIP h10 cone 10 t=30071 s (8.353 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.26C in 10.0min (need >=5.00C) [true sensor node 497 123 41 C]
+s6h1z_10_0.7_1_none_0_15_1__,s6h1z,10,0.7,1,none,0,15,1,,,FAULT,guard 1,30071,497,30071,8.353,-128.30/+0.00/+0.00,-128.30,497/0/0,0,TRIP h10 cone 10 t=30071 s (8.353 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.26C in 10.0min (need >=5.00C) [true sensor node 497 123 41 C]
+s6h1z_10_0.7_1_none_3_0_1__,s6h1z,10,0.7,1,none,3,0,1,,,FAULT,guard 1,35750,561,35750,9.931,-108.87/+0.00/+0.00,-108.87,561/0/0,0,TRIP h10 cone 10 t=35750 s (9.931 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.89C in 10.0min (need >=5.00C) [true sensor node 561 149 50 C]
+s6h1z_10_1.0_0_none_0_0_1__,s6h1z,10,1.0,0,none,0,0,1,,,FAULT,guard 1,33649,773,33649,9.347,-60.66/+0.00/+0.00,-60.66,779/0/0,0,TRIP h10 cone 10 t=33649 s (9.347 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.73C in 10.0min (need >=5.00C) [true sensor node 773 180 53 C]
+s6h1z_10_1.0_0_none_0_5_1__,s6h1z,10,1.0,0,none,0,5,1,,,FAULT,guard 1,33649,773,33649,9.347,-60.66/+0.00/+0.00,-60.66,779/0/0,0,TRIP h10 cone 10 t=33649 s (9.347 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.73C in 10.0min (need >=5.00C) [true sensor node 773 180 53 C]
+s6h1z_10_1.0_0_none_0_8_1__,s6h1z,10,1.0,0,none,0,8,1,,,FAULT,guard 1,33649,773,33649,9.347,-60.66/+0.00/+0.00,-60.66,779/0/0,0,TRIP h10 cone 10 t=33649 s (9.347 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.73C in 10.0min (need >=5.00C) [true sensor node 773 180 53 C]
+s6h1z_10_1.0_0_none_0_15_1__,s6h1z,10,1.0,0,none,0,15,1,,,FAULT,guard 1,33649,773,33649,9.347,-60.66/+0.00/+0.00,-60.66,779/0/0,0,TRIP h10 cone 10 t=33649 s (9.347 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.73C in 10.0min (need >=5.00C) [true sensor node 773 180 53 C]
+s6h1z_10_1.0_0_none_3_0_1__,s6h1z,10,1.0,0,none,3,0,1,,,FAULT,guard 1,33363,766,33363,9.268,-62.04/+0.00/+0.00,-62.04,771/0/0,0,TRIP h10 cone 10 t=33363 s (9.268 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.89C in 10.0min (need >=5.00C) [true sensor node 766 178 52 C]
+s6h1z_10_0.9_0_none_0_0_1__,s6h1z,10,0.9,0,none,0,0,1,,,FAULT,guard 1,30411,670,30411,8.447,-81.69/+0.00/+0.00,-81.69,671/0/0,0,TRIP h10 cone 10 t=30411 s (8.447 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.55C in 10.0min (need >=5.00C) [true sensor node 670 151 45 C]
+s6h1z_10_0.9_0_none_0_5_1__,s6h1z,10,0.9,0,none,0,5,1,,,FAULT,guard 1,30411,670,30411,8.447,-81.69/+0.00/+0.00,-81.69,671/0/0,0,TRIP h10 cone 10 t=30411 s (8.447 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.55C in 10.0min (need >=5.00C) [true sensor node 670 151 45 C]
+s6h1z_10_0.9_0_none_0_8_1__,s6h1z,10,0.9,0,none,0,8,1,,,FAULT,guard 1,30411,670,30411,8.447,-81.69/+0.00/+0.00,-81.69,671/0/0,0,TRIP h10 cone 10 t=30411 s (8.447 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.55C in 10.0min (need >=5.00C) [true sensor node 670 151 45 C]
+s6h1z_10_0.9_0_none_0_15_1__,s6h1z,10,0.9,0,none,0,15,1,,,FAULT,guard 1,30411,670,30411,8.447,-81.69/+0.00/+0.00,-81.69,671/0/0,0,TRIP h10 cone 10 t=30411 s (8.447 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.55C in 10.0min (need >=5.00C) [true sensor node 670 151 45 C]
+s6h1z_10_0.9_0_none_3_0_1__,s6h1z,10,0.9,0,none,3,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,36423,10.117,-68.79/+0.00/+0.00,-68.79,733/0/0,0,
+s6h1z_10_0.85_0_none_0_0_1__,s6h1z,10,0.85,0,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29873,8.298,-92.31/+0.00/+0.00,-92.31,625/0/0,0,
+s6h1z_10_0.85_0_none_0_5_1__,s6h1z,10,0.85,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29873,8.298,-92.31/+0.00/+0.00,-92.31,625/0/0,0,
+s6h1z_10_0.85_0_none_0_8_1__,s6h1z,10,0.85,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29873,8.298,-92.31/+0.00/+0.00,-92.31,625/0/0,0,
+s6h1z_10_0.85_0_none_0_15_1__,s6h1z,10,0.85,0,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,29873,8.298,-92.31/+0.00/+0.00,-92.31,625/0/0,0,
+s6h1z_10_0.85_0_none_3_0_1__,s6h1z,10,0.85,0,none,3,0,1,,,FAULT,guard 1,36423,685,36423,10.117,-76.90/+0.00/+0.00,-76.90,692/0/0,0,TRIP h10 cone 10 t=36423 s (10.117 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.70C in 10.0min (need >=5.00C) [true sensor node 685 182 58 C]
+s6h1z_10_0.8_0_none_0_0_1__,s6h1z,10,0.8,0,none,0,0,1,,,FAULT,guard 1,25073,523,25073,6.965,-120.11/+0.00/+0.00,-120.11,523/0/0,0,TRIP h10 cone 10 t=25073 s (6.965 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.10C in 10.0min (need >=5.00C) [true sensor node 523 108 35 C]
+s6h1z_10_0.8_0_none_0_5_1__,s6h1z,10,0.8,0,none,0,5,1,,,FAULT,guard 1,25073,523,25073,6.965,-120.11/+0.00/+0.00,-120.11,523/0/0,0,TRIP h10 cone 10 t=25073 s (6.965 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.10C in 10.0min (need >=5.00C) [true sensor node 523 108 35 C]
+s6h1z_10_0.8_0_none_0_8_1__,s6h1z,10,0.8,0,none,0,8,1,,,FAULT,guard 1,25073,523,25073,6.965,-120.11/+0.00/+0.00,-120.11,523/0/0,0,TRIP h10 cone 10 t=25073 s (6.965 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.10C in 10.0min (need >=5.00C) [true sensor node 523 108 35 C]
+s6h1z_10_0.8_0_none_0_15_1__,s6h1z,10,0.8,0,none,0,15,1,,,FAULT,guard 1,25073,523,25073,6.965,-120.11/+0.00/+0.00,-120.11,523/0/0,0,TRIP h10 cone 10 t=25073 s (6.965 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.10C in 10.0min (need >=5.00C) [true sensor node 523 108 35 C]
+s6h1z_10_0.8_0_none_3_0_1__,s6h1z,10,0.8,0,none,3,0,1,,,FAULT,guard 1,23999,498,23999,6.666,-125.98/+0.00/+0.00,-125.98,505/0/0,0,TRIP h10 cone 10 t=23999 s (6.666 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 1.78C in 10.0min (need >=5.00C) [true sensor node 498 102 33 C]
+s6h1z_10_0.7_0_none_0_0_1__,s6h1z,10,0.7,0,none,0,0,1,,,FAULT,guard 1,30071,497,30071,8.353,-128.30/+0.00/+0.00,-128.30,497/0/0,0,TRIP h10 cone 10 t=30071 s (8.353 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.26C in 10.0min (need >=5.00C) [true sensor node 497 123 41 C]
+s6h1z_10_0.7_0_none_0_5_1__,s6h1z,10,0.7,0,none,0,5,1,,,FAULT,guard 1,30071,497,30071,8.353,-128.30/+0.00/+0.00,-128.30,497/0/0,0,TRIP h10 cone 10 t=30071 s (8.353 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.26C in 10.0min (need >=5.00C) [true sensor node 497 123 41 C]
+s6h1z_10_0.7_0_none_0_8_1__,s6h1z,10,0.7,0,none,0,8,1,,,FAULT,guard 1,30071,497,30071,8.353,-128.30/+0.00/+0.00,-128.30,497/0/0,0,TRIP h10 cone 10 t=30071 s (8.353 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.26C in 10.0min (need >=5.00C) [true sensor node 497 123 41 C]
+s6h1z_10_0.7_0_none_0_15_1__,s6h1z,10,0.7,0,none,0,15,1,,,FAULT,guard 1,30071,497,30071,8.353,-128.30/+0.00/+0.00,-128.30,497/0/0,0,TRIP h10 cone 10 t=30071 s (8.353 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 4.26C in 10.0min (need >=5.00C) [true sensor node 497 123 41 C]
+s6h1z_10_0.7_0_none_3_0_1__,s6h1z,10,0.7,0,none,3,0,1,,,FAULT,guard 1,35750,561,35750,9.931,-108.87/+0.00/+0.00,-108.87,561/0/0,0,TRIP h10 cone 10 t=35750 s (9.931 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 3.89C in 10.0min (need >=5.00C) [true sensor node 561 149 50 C]
+s90z1_04_1.0_1_none_0_0_1__,s90z1,04,1.0,1,none,0,0,1,,,DONE,,,,35239,9.789,-0.14/+0.00/+0.00,-0.14,1059/0/0,0,
+s90z1_04_1.0_1_none_0_5_1__,s90z1,04,1.0,1,none,0,5,1,,,DONE,,,,35164,9.768,-0.29/+0.00/+0.00,-0.29,1055/0/0,0,
+s90z1_04_1.0_1_none_0_8_1__,s90z1,04,1.0,1,none,0,8,1,,,DONE,,,,35111,9.753,-0.38/+0.00/+0.00,-0.38,1053/0/0,0,
+s90z1_04_1.0_1_none_0_15_1__,s90z1,04,1.0,1,none,0,15,1,,,DONE,,,,35136,9.760,-0.63/+0.00/+0.00,-0.63,1047/0/0,0,
+s90z1_04_1.0_1_none_3_0_1__,s90z1,04,1.0,1,none,3,0,1,,,DONE,,,,35236,9.788,-0.14/+0.00/+0.00,-0.14,1060/0/0,0,
+s90z1_04_0.9_1_none_0_0_1__,s90z1,04,0.9,1,none,0,0,1,,,DONE,,,,35253,9.793,-0.15/+0.00/+0.00,-0.15,1059/0/0,0,
+s90z1_04_0.9_1_none_0_5_1__,s90z1,04,0.9,1,none,0,5,1,,,DONE,,,,35350,9.819,-0.30/+0.00/+0.00,-0.30,1053/0/0,0,
+s90z1_04_0.9_1_none_0_8_1__,s90z1,04,0.9,1,none,0,8,1,,,FAULT,guard 1,36063,1023,36063,10.018,-0.59/+0.00/+0.00,-0.59,1044/0/0,0,TRIP h10 cone 04 t=36063 s (10.018 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -5.02C in 10.0min (need >=1.50C) [true sensor node 1023 402 190 C]
+s90z1_04_0.9_1_none_0_15_1__,s90z1,04,0.9,1,none,0,15,1,,,DONE,,,,35143,9.762,-0.71/+0.00/+0.00,-0.71,1044/0/0,0,
+s90z1_04_0.9_1_none_3_0_1__,s90z1,04,0.9,1,none,3,0,1,,,DONE,,,,35170,9.769,-0.15/+0.00/+0.00,-0.15,1060/0/0,0,
+s90z1_04_0.85_1_none_0_0_1__,s90z1,04,0.85,1,none,0,0,1,,,DONE,,,,36764,10.212,+0.03/+0.00/+0.00,+0.03,1057/0/0,0,
+s90z1_04_0.85_1_none_0_5_1__,s90z1,04,0.85,1,none,0,5,1,,,DONE,,,,36463,10.129,-0.18/+0.00/+0.00,-0.18,1053/0/0,0,
+s90z1_04_0.85_1_none_0_8_1__,s90z1,04,0.85,1,none,0,8,1,,,DONE,,,,36365,10.101,-0.28/+0.00/+0.00,-0.28,1051/0/0,0,
+s90z1_04_0.85_1_none_0_15_1__,s90z1,04,0.85,1,none,0,15,1,,,DONE,,,,36027,10.008,-0.64/+0.00/+0.00,-0.64,1044/0/0,0,
+s90z1_04_0.85_1_none_3_0_1__,s90z1,04,0.85,1,none,3,0,1,,,DONE,,,,36671,10.186,+0.01/+0.00/+0.00,+0.01,1057/0/0,0,
+s90z1_04_0.8_1_none_0_0_1__,s90z1,04,0.8,1,none,0,0,1,,,FAULT,guard 1,31216,924,31216,8.671,-5.77/+0.00/+0.00,-5.77,934/0/0,0,TRIP h10 cone 04 t=31216 s (8.671 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -12.26C in 10.0min (need >=1.50C) [true sensor node 924 344 153 C]
+s90z1_04_0.8_1_none_0_5_1__,s90z1,04,0.8,1,none,0,5,1,,,FAULT,guard 1,31216,924,31216,8.671,-5.77/+0.00/+0.00,-5.77,934/0/0,0,TRIP h10 cone 04 t=31216 s (8.671 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -12.26C in 10.0min (need >=1.50C) [true sensor node 924 344 153 C]
+s90z1_04_0.8_1_none_0_8_1__,s90z1,04,0.8,1,none,0,8,1,,,FAULT,guard 1,31216,924,31216,8.671,-5.77/+0.00/+0.00,-5.77,934/0/0,0,TRIP h10 cone 04 t=31216 s (8.671 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -12.26C in 10.0min (need >=1.50C) [true sensor node 924 344 153 C]
+s90z1_04_0.8_1_none_0_15_1__,s90z1,04,0.8,1,none,0,15,1,,,FAULT,guard 1,31216,924,31216,8.671,-5.77/+0.00/+0.00,-5.77,934/0/0,0,TRIP h10 cone 04 t=31216 s (8.671 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -12.26C in 10.0min (need >=1.50C) [true sensor node 924 344 153 C]
+s90z1_04_0.8_1_none_3_0_1__,s90z1,04,0.8,1,none,3,0,1,,,FAULT,guard 1,28449,896,28449,7.902,-7.81/+0.00/+0.00,-7.81,896/0/0,0,TRIP h10 cone 04 t=28449 s (7.902 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.84C in 10.0min (need >=5.00C) [true sensor node 896 313 132 C]
+s90z1_04_0.7_1_none_0_0_1__,s90z1,04,0.7,1,none,0,0,1,,,FAULT,guard 1,38469,913,38469,10.686,-5.27/+0.00/+0.00,-5.27,932/0/0,0,TRIP h10 cone 04 t=38469 s (10.686 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -20.12C in 10.0min (need >=1.50C) [true sensor node 913 376 188 C]
+s90z1_04_0.7_1_none_0_5_1__,s90z1,04,0.7,1,none,0,5,1,,,FAULT,guard 1,38469,913,38469,10.686,-5.27/+0.00/+0.00,-5.27,932/0/0,0,TRIP h10 cone 04 t=38469 s (10.686 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -20.12C in 10.0min (need >=1.50C) [true sensor node 913 376 188 C]
+s90z1_04_0.7_1_none_0_8_1__,s90z1,04,0.7,1,none,0,8,1,,,FAULT,guard 1,38469,913,38469,10.686,-5.27/+0.00/+0.00,-5.27,932/0/0,0,TRIP h10 cone 04 t=38469 s (10.686 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -20.12C in 10.0min (need >=1.50C) [true sensor node 913 376 188 C]
+s90z1_04_0.7_1_none_0_15_1__,s90z1,04,0.7,1,none,0,15,1,,,FAULT,guard 1,38469,913,38469,10.686,-5.27/+0.00/+0.00,-5.27,932/0/0,0,TRIP h10 cone 04 t=38469 s (10.686 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -20.12C in 10.0min (need >=1.50C) [true sensor node 913 376 188 C]
+s90z1_04_0.7_1_none_3_0_1__,s90z1,04,0.7,1,none,3,0,1,,,FAULT,guard 1,48070,761,48070,13.353,-15.82/+0.00/+0.00,-15.82,761/0/0,0,TRIP h10 cone 04 t=48070 s (13.353 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.62C in 10.0min (need >=5.00C) [true sensor node 761 308 159 C]
+s90z1_04_1.0_0_none_0_0_1__,s90z1,04,1.0,0,none,0,0,1,,,DONE,,,,35239,9.789,-0.14/+0.00/+0.00,-0.14,1059/0/0,0,
+s90z1_04_1.0_0_none_0_5_1__,s90z1,04,1.0,0,none,0,5,1,,,DONE,,,,35164,9.768,-0.29/+0.00/+0.00,-0.29,1055/0/0,0,
+s90z1_04_1.0_0_none_0_8_1__,s90z1,04,1.0,0,none,0,8,1,,,DONE,,,,35111,9.753,-0.38/+0.00/+0.00,-0.38,1053/0/0,0,
+s90z1_04_1.0_0_none_0_15_1__,s90z1,04,1.0,0,none,0,15,1,,,DONE,,,,35136,9.760,-0.63/+0.00/+0.00,-0.63,1047/0/0,0,
+s90z1_04_1.0_0_none_3_0_1__,s90z1,04,1.0,0,none,3,0,1,,,DONE,,,,35236,9.788,-0.14/+0.00/+0.00,-0.14,1060/0/0,0,
+s90z1_04_0.9_0_none_0_0_1__,s90z1,04,0.9,0,none,0,0,1,,,DONE,,,,35253,9.793,-0.15/+0.00/+0.00,-0.15,1059/0/0,0,
+s90z1_04_0.9_0_none_0_5_1__,s90z1,04,0.9,0,none,0,5,1,,,DONE,,,,35350,9.819,-0.30/+0.00/+0.00,-0.30,1053/0/0,0,
+s90z1_04_0.9_0_none_0_8_1__,s90z1,04,0.9,0,none,0,8,1,,,FAULT,guard 1,36063,1023,36063,10.018,-0.59/+0.00/+0.00,-0.59,1044/0/0,0,TRIP h10 cone 04 t=36063 s (10.018 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -5.02C in 10.0min (need >=1.50C) [true sensor node 1023 402 190 C]
+s90z1_04_0.9_0_none_0_15_1__,s90z1,04,0.9,0,none,0,15,1,,,DONE,,,,35143,9.762,-0.71/+0.00/+0.00,-0.71,1044/0/0,0,
+s90z1_04_0.9_0_none_3_0_1__,s90z1,04,0.9,0,none,3,0,1,,,DONE,,,,35170,9.769,-0.15/+0.00/+0.00,-0.15,1060/0/0,0,
+s90z1_04_0.85_0_none_0_0_1__,s90z1,04,0.85,0,none,0,0,1,,,DONE,,,,36764,10.212,+0.03/+0.00/+0.00,+0.03,1057/0/0,0,
+s90z1_04_0.85_0_none_0_5_1__,s90z1,04,0.85,0,none,0,5,1,,,DONE,,,,36463,10.129,-0.18/+0.00/+0.00,-0.18,1053/0/0,0,
+s90z1_04_0.85_0_none_0_8_1__,s90z1,04,0.85,0,none,0,8,1,,,DONE,,,,36365,10.101,-0.28/+0.00/+0.00,-0.28,1051/0/0,0,
+s90z1_04_0.85_0_none_0_15_1__,s90z1,04,0.85,0,none,0,15,1,,,DONE,,,,36027,10.008,-0.64/+0.00/+0.00,-0.64,1044/0/0,0,
+s90z1_04_0.85_0_none_3_0_1__,s90z1,04,0.85,0,none,3,0,1,,,DONE,,,,36671,10.186,+0.01/+0.00/+0.00,+0.01,1057/0/0,0,
+s90z1_04_0.8_0_none_0_0_1__,s90z1,04,0.8,0,none,0,0,1,,,FAULT,guard 1,31216,924,31216,8.671,-5.77/+0.00/+0.00,-5.77,934/0/0,0,TRIP h10 cone 04 t=31216 s (8.671 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -12.26C in 10.0min (need >=1.50C) [true sensor node 924 344 153 C]
+s90z1_04_0.8_0_none_0_5_1__,s90z1,04,0.8,0,none,0,5,1,,,FAULT,guard 1,31216,924,31216,8.671,-5.77/+0.00/+0.00,-5.77,934/0/0,0,TRIP h10 cone 04 t=31216 s (8.671 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -12.26C in 10.0min (need >=1.50C) [true sensor node 924 344 153 C]
+s90z1_04_0.8_0_none_0_8_1__,s90z1,04,0.8,0,none,0,8,1,,,FAULT,guard 1,31216,924,31216,8.671,-5.77/+0.00/+0.00,-5.77,934/0/0,0,TRIP h10 cone 04 t=31216 s (8.671 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -12.26C in 10.0min (need >=1.50C) [true sensor node 924 344 153 C]
+s90z1_04_0.8_0_none_0_15_1__,s90z1,04,0.8,0,none,0,15,1,,,FAULT,guard 1,31216,924,31216,8.671,-5.77/+0.00/+0.00,-5.77,934/0/0,0,TRIP h10 cone 04 t=31216 s (8.671 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -12.26C in 10.0min (need >=1.50C) [true sensor node 924 344 153 C]
+s90z1_04_0.8_0_none_3_0_1__,s90z1,04,0.8,0,none,3,0,1,,,FAULT,guard 1,28449,896,28449,7.902,-7.81/+0.00/+0.00,-7.81,896/0/0,0,TRIP h10 cone 04 t=28449 s (7.902 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.84C in 10.0min (need >=5.00C) [true sensor node 896 313 132 C]
+s90z1_04_0.7_0_none_0_0_1__,s90z1,04,0.7,0,none,0,0,1,,,FAULT,guard 1,38469,913,38469,10.686,-5.27/+0.00/+0.00,-5.27,932/0/0,0,TRIP h10 cone 04 t=38469 s (10.686 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -20.12C in 10.0min (need >=1.50C) [true sensor node 913 376 188 C]
+s90z1_04_0.7_0_none_0_5_1__,s90z1,04,0.7,0,none,0,5,1,,,FAULT,guard 1,38469,913,38469,10.686,-5.27/+0.00/+0.00,-5.27,932/0/0,0,TRIP h10 cone 04 t=38469 s (10.686 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -20.12C in 10.0min (need >=1.50C) [true sensor node 913 376 188 C]
+s90z1_04_0.7_0_none_0_8_1__,s90z1,04,0.7,0,none,0,8,1,,,FAULT,guard 1,38469,913,38469,10.686,-5.27/+0.00/+0.00,-5.27,932/0/0,0,TRIP h10 cone 04 t=38469 s (10.686 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -20.12C in 10.0min (need >=1.50C) [true sensor node 913 376 188 C]
+s90z1_04_0.7_0_none_0_15_1__,s90z1,04,0.7,0,none,0,15,1,,,FAULT,guard 1,38469,913,38469,10.686,-5.27/+0.00/+0.00,-5.27,932/0/0,0,TRIP h10 cone 04 t=38469 s (10.686 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -20.12C in 10.0min (need >=1.50C) [true sensor node 913 376 188 C]
+s90z1_04_0.7_0_none_3_0_1__,s90z1,04,0.7,0,none,3,0,1,,,FAULT,guard 3,10261,157,10261,2.850,,,,0,TRIP h10 cone 04 t=10261 s (2.850 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 24.9C -- possible welded relay [true sensor node 157 49 27 C]
+s90z1_6_1.0_1_none_0_0_1__,s90z1,6,1.0,1,none,0,0,1,,,FAULT,guard 1,49812,1006,49812,13.837,-16.31/+0.00/+0.00,-16.31,1006/0/0,0,TRIP h10 cone 6 t=49812 s (13.837 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.01C in 10.0min (need >=1.50C) [true sensor node 1006 403 209 C]
+s90z1_6_1.0_1_none_0_5_1__,s90z1,6,1.0,1,none,0,5,1,,,FAULT,guard 1,61623,1085,61623,17.117,-9.00/+0.00/+0.00,-9.00,1085/0/0,0,TRIP h10 cone 6 t=61623 s (17.117 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.52C in 10.0min (need >=1.50C) [true sensor node 1085 444 235 C]
+s90z1_6_1.0_1_none_0_8_1__,s90z1,6,1.0,1,none,0,8,1,,,FAULT,guard 1,58983,1079,58983,16.384,-9.77/+0.00/+0.00,-9.77,1079/0/0,0,TRIP h10 cone 6 t=58983 s (16.384 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.52C in 10.0min (need >=1.50C) [true sensor node 1079 439 231 C]
+s90z1_6_1.0_1_none_0_15_1__,s90z1,6,1.0,1,none,0,15,1,,,FAULT,guard 1,58203,1079,58203,16.168,-9.39/+0.00/+0.00,-9.39,1079/0/0,0,TRIP h10 cone 6 t=58203 s (16.168 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.59C in 10.0min (need >=1.50C) [true sensor node 1079 439 229 C]
+s90z1_6_1.0_1_none_3_0_1__,s90z1,6,1.0,1,none,3,0,1,,,FAULT,guard 1,51494,1023,51494,14.304,-14.56/+0.00/+0.00,-14.56,1023/0/0,0,TRIP h10 cone 6 t=51494 s (14.304 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.39C in 10.0min (need >=1.50C) [true sensor node 1023 412 214 C]
+s90z1_6_0.9_1_none_0_0_1__,s90z1,6,0.9,1,none,0,0,1,,,FAULT,guard 1,46690,918,46690,12.969,-24.50/+0.00/+0.00,-24.50,918/0/0,0,TRIP h10 cone 6 t=46690 s (12.969 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.87C in 10.0min (need >=1.50C) [true sensor node 918 368 190 C]
+s90z1_6_0.9_1_none_0_5_1__,s90z1,6,0.9,1,none,0,5,1,,,FAULT,guard 1,46690,918,46690,12.969,-24.50/+0.00/+0.00,-24.50,918/0/0,0,TRIP h10 cone 6 t=46690 s (12.969 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.87C in 10.0min (need >=1.50C) [true sensor node 918 368 190 C]
+s90z1_6_0.9_1_none_0_8_1__,s90z1,6,0.9,1,none,0,8,1,,,FAULT,guard 1,46690,918,46690,12.969,-24.50/+0.00/+0.00,-24.50,918/0/0,0,TRIP h10 cone 6 t=46690 s (12.969 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.87C in 10.0min (need >=1.50C) [true sensor node 918 368 190 C]
+s90z1_6_0.9_1_none_0_15_1__,s90z1,6,0.9,1,none,0,15,1,,,FAULT,guard 1,46690,918,46690,12.969,-24.50/+0.00/+0.00,-24.50,918/0/0,0,TRIP h10 cone 6 t=46690 s (12.969 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.87C in 10.0min (need >=1.50C) [true sensor node 918 368 190 C]
+s90z1_6_0.9_1_none_3_0_1__,s90z1,6,0.9,1,none,3,0,1,,,FAULT,guard 1,48794,937,48794,13.554,-22.40/+0.00/+0.00,-22.40,937/0/0,0,TRIP h10 cone 6 t=48794 s (13.554 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.56C in 10.0min (need >=1.50C) [true sensor node 937 378 197 C]
+s90z1_6_0.85_1_none_0_0_1__,s90z1,6,0.85,1,none,0,0,1,,,FAULT,guard 1,45850,884,45850,12.736,-28.09/+0.00/+0.00,-28.09,884/0/0,0,TRIP h10 cone 6 t=45850 s (12.736 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.34C in 10.0min (need >=5.00C) [true sensor node 884 354 183 C]
+s90z1_6_0.85_1_none_0_5_1__,s90z1,6,0.85,1,none,0,5,1,,,FAULT,guard 1,45850,884,45850,12.736,-28.09/+0.00/+0.00,-28.09,884/0/0,0,TRIP h10 cone 6 t=45850 s (12.736 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.34C in 10.0min (need >=5.00C) [true sensor node 884 354 183 C]
+s90z1_6_0.85_1_none_0_8_1__,s90z1,6,0.85,1,none,0,8,1,,,FAULT,guard 1,45850,884,45850,12.736,-28.09/+0.00/+0.00,-28.09,884/0/0,0,TRIP h10 cone 6 t=45850 s (12.736 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.34C in 10.0min (need >=5.00C) [true sensor node 884 354 183 C]
+s90z1_6_0.85_1_none_0_15_1__,s90z1,6,0.85,1,none,0,15,1,,,FAULT,guard 1,45850,884,45850,12.736,-28.09/+0.00/+0.00,-28.09,884/0/0,0,TRIP h10 cone 6 t=45850 s (12.736 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.34C in 10.0min (need >=5.00C) [true sensor node 884 354 183 C]
+s90z1_6_0.85_1_none_3_0_1__,s90z1,6,0.85,1,none,3,0,1,,,FAULT,guard 1,46688,898,46688,12.969,-26.20/+0.00/+0.00,-26.20,898/0/0,0,TRIP h10 cone 6 t=46688 s (12.969 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.79C in 10.0min (need >=5.00C) [true sensor node 898 362 188 C]
+s90z1_6_0.8_1_none_0_0_1__,s90z1,6,0.8,1,none,0,0,1,,,FAULT,guard 1,42909,831,42909,11.919,-34.04/+0.00/+0.00,-34.04,831/0/0,0,TRIP h10 cone 6 t=42909 s (11.919 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.48C in 10.0min (need >=5.00C) [true sensor node 831 332 171 C]
+s90z1_6_0.8_1_none_0_5_1__,s90z1,6,0.8,1,none,0,5,1,,,FAULT,guard 1,42909,831,42909,11.919,-34.04/+0.00/+0.00,-34.04,831/0/0,0,TRIP h10 cone 6 t=42909 s (11.919 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.48C in 10.0min (need >=5.00C) [true sensor node 831 332 171 C]
+s90z1_6_0.8_1_none_0_8_1__,s90z1,6,0.8,1,none,0,8,1,,,FAULT,guard 1,42909,831,42909,11.919,-34.04/+0.00/+0.00,-34.04,831/0/0,0,TRIP h10 cone 6 t=42909 s (11.919 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.48C in 10.0min (need >=5.00C) [true sensor node 831 332 171 C]
+s90z1_6_0.8_1_none_0_15_1__,s90z1,6,0.8,1,none,0,15,1,,,FAULT,guard 1,42909,831,42909,11.919,-34.04/+0.00/+0.00,-34.04,831/0/0,0,TRIP h10 cone 6 t=42909 s (11.919 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.48C in 10.0min (need >=5.00C) [true sensor node 831 332 171 C]
+s90z1_6_0.8_1_none_3_0_1__,s90z1,6,0.8,1,none,3,0,1,,,FAULT,guard 1,44829,854,44829,12.453,-31.09/+0.00/+0.00,-31.09,854/0/0,0,TRIP h10 cone 6 t=44829 s (12.453 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.85C in 10.0min (need >=5.00C) [true sensor node 854 343 177 C]
+s90z1_6_0.7_1_none_0_0_1__,s90z1,6,0.7,1,none,0,0,1,,,FAULT,guard 1,39785,742,39785,11.051,-45.50/+0.00/+0.00,-45.50,742/0/0,0,TRIP h10 cone 6 t=39785 s (11.051 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.38C in 10.0min (need >=5.00C) [true sensor node 742 295 151 C]
+s90z1_6_0.7_1_none_0_5_1__,s90z1,6,0.7,1,none,0,5,1,,,FAULT,guard 1,39785,742,39785,11.051,-45.50/+0.00/+0.00,-45.50,742/0/0,0,TRIP h10 cone 6 t=39785 s (11.051 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.38C in 10.0min (need >=5.00C) [true sensor node 742 295 151 C]
+s90z1_6_0.7_1_none_0_8_1__,s90z1,6,0.7,1,none,0,8,1,,,FAULT,guard 1,39785,742,39785,11.051,-45.50/+0.00/+0.00,-45.50,742/0/0,0,TRIP h10 cone 6 t=39785 s (11.051 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.38C in 10.0min (need >=5.00C) [true sensor node 742 295 151 C]
+s90z1_6_0.7_1_none_0_15_1__,s90z1,6,0.7,1,none,0,15,1,,,FAULT,guard 1,39785,742,39785,11.051,-45.50/+0.00/+0.00,-45.50,742/0/0,0,TRIP h10 cone 6 t=39785 s (11.051 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.38C in 10.0min (need >=5.00C) [true sensor node 742 295 151 C]
+s90z1_6_0.7_1_none_3_0_1__,s90z1,6,0.7,1,none,3,0,1,,,FAULT,guard 1,42132,768,42132,11.703,-41.50/+0.00/+0.00,-41.50,768/0/0,0,TRIP h10 cone 6 t=42132 s (11.703 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -2.80C in 10.0min (need >=5.00C) [true sensor node 768 308 159 C]
+s90z1_6_1.0_0_none_0_0_1__,s90z1,6,1.0,0,none,0,0,1,,,FAULT,guard 3,883,64,883,0.245,,,,0,TRIP h10 cone 6 t=883 s (0.245 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 41.6C -- possible welded relay [true sensor node 64 22 20 C]
+s90z1_6_1.0_0_none_0_5_1__,s90z1,6,1.0,0,none,0,5,1,,,FAULT,guard 3,883,64,883,0.245,,,,0,TRIP h10 cone 6 t=883 s (0.245 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 41.6C -- possible welded relay [true sensor node 64 22 20 C]
+s90z1_6_1.0_0_none_0_8_1__,s90z1,6,1.0,0,none,0,8,1,,,FAULT,guard 3,883,64,883,0.245,,,,0,TRIP h10 cone 6 t=883 s (0.245 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 41.6C -- possible welded relay [true sensor node 64 22 20 C]
+s90z1_6_1.0_0_none_0_15_1__,s90z1,6,1.0,0,none,0,15,1,,,FAULT,guard 3,883,64,883,0.245,,,,0,TRIP h10 cone 6 t=883 s (0.245 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 41.6C -- possible welded relay [true sensor node 64 22 20 C]
+s90z1_6_1.0_0_none_3_0_1__,s90z1,6,1.0,0,none,3,0,1,,,FAULT,guard 3,885,64,885,0.246,,,,0,TRIP h10 cone 6 t=885 s (0.246 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 41.2C -- possible welded relay [true sensor node 64 22 20 C]
+s90z1_6_0.9_0_none_0_0_1__,s90z1,6,0.9,0,none,0,0,1,,,FAULT,guard 3,887,60,887,0.246,,,,0,TRIP h10 cone 6 t=887 s (0.246 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 37.0C -- possible welded relay [true sensor node 60 22 20 C]
+s90z1_6_0.9_0_none_0_5_1__,s90z1,6,0.9,0,none,0,5,1,,,FAULT,guard 3,887,60,887,0.246,,,,0,TRIP h10 cone 6 t=887 s (0.246 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 37.0C -- possible welded relay [true sensor node 60 22 20 C]
+s90z1_6_0.9_0_none_0_8_1__,s90z1,6,0.9,0,none,0,8,1,,,FAULT,guard 3,887,60,887,0.246,,,,0,TRIP h10 cone 6 t=887 s (0.246 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 37.0C -- possible welded relay [true sensor node 60 22 20 C]
+s90z1_6_0.9_0_none_0_15_1__,s90z1,6,0.9,0,none,0,15,1,,,FAULT,guard 3,887,60,887,0.246,,,,0,TRIP h10 cone 6 t=887 s (0.246 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 37.0C -- possible welded relay [true sensor node 60 22 20 C]
+s90z1_6_0.9_0_none_3_0_1__,s90z1,6,0.9,0,none,3,0,1,,,FAULT,guard 3,889,59,889,0.247,,,,0,TRIP h10 cone 6 t=889 s (0.247 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 36.7C -- possible welded relay [true sensor node 59 22 20 C]
+s90z1_6_0.85_0_none_0_0_1__,s90z1,6,0.85,0,none,0,0,1,,,FAULT,guard 3,889,57,889,0.247,,,,0,TRIP h10 cone 6 t=889 s (0.247 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 34.5C -- possible welded relay [true sensor node 57 22 20 C]
+s90z1_6_0.85_0_none_0_5_1__,s90z1,6,0.85,0,none,0,5,1,,,FAULT,guard 3,889,57,889,0.247,,,,0,TRIP h10 cone 6 t=889 s (0.247 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 34.5C -- possible welded relay [true sensor node 57 22 20 C]
+s90z1_6_0.85_0_none_0_8_1__,s90z1,6,0.85,0,none,0,8,1,,,FAULT,guard 3,889,57,889,0.247,,,,0,TRIP h10 cone 6 t=889 s (0.247 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 34.5C -- possible welded relay [true sensor node 57 22 20 C]
+s90z1_6_0.85_0_none_0_15_1__,s90z1,6,0.85,0,none,0,15,1,,,FAULT,guard 3,889,57,889,0.247,,,,0,TRIP h10 cone 6 t=889 s (0.247 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 34.5C -- possible welded relay [true sensor node 57 22 20 C]
+s90z1_6_0.85_0_none_3_0_1__,s90z1,6,0.85,0,none,3,0,1,,,FAULT,guard 3,891,57,891,0.247,,,,0,TRIP h10 cone 6 t=891 s (0.247 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 34.5C -- possible welded relay [true sensor node 57 22 20 C]
+s90z1_6_0.8_0_none_0_0_1__,s90z1,6,0.8,0,none,0,0,1,,,FAULT,guard 3,891,55,891,0.247,,,,0,TRIP h10 cone 6 t=891 s (0.247 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 32.2C -- possible welded relay [true sensor node 55 21 20 C]
+s90z1_6_0.8_0_none_0_5_1__,s90z1,6,0.8,0,none,0,5,1,,,FAULT,guard 3,891,55,891,0.247,,,,0,TRIP h10 cone 6 t=891 s (0.247 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 32.2C -- possible welded relay [true sensor node 55 21 20 C]
+s90z1_6_0.8_0_none_0_8_1__,s90z1,6,0.8,0,none,0,8,1,,,FAULT,guard 3,891,55,891,0.247,,,,0,TRIP h10 cone 6 t=891 s (0.247 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 32.2C -- possible welded relay [true sensor node 55 21 20 C]
+s90z1_6_0.8_0_none_0_15_1__,s90z1,6,0.8,0,none,0,15,1,,,FAULT,guard 3,891,55,891,0.247,,,,0,TRIP h10 cone 6 t=891 s (0.247 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 32.2C -- possible welded relay [true sensor node 55 21 20 C]
+s90z1_6_0.8_0_none_3_0_1__,s90z1,6,0.8,0,none,3,0,1,,,FAULT,guard 3,896,54,896,0.249,,,,0,TRIP h10 cone 6 t=896 s (0.249 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 31.3C -- possible welded relay [true sensor node 54 21 20 C]
+s90z1_6_0.7_0_none_0_0_1__,s90z1,6,0.7,0,none,0,0,1,,,FAULT,guard 3,899,50,899,0.250,,,,0,TRIP h10 cone 6 t=899 s (0.250 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 27.0C -- possible welded relay [true sensor node 50 21 20 C]
+s90z1_6_0.7_0_none_0_5_1__,s90z1,6,0.7,0,none,0,5,1,,,FAULT,guard 3,899,50,899,0.250,,,,0,TRIP h10 cone 6 t=899 s (0.250 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 27.0C -- possible welded relay [true sensor node 50 21 20 C]
+s90z1_6_0.7_0_none_0_8_1__,s90z1,6,0.7,0,none,0,8,1,,,FAULT,guard 3,899,50,899,0.250,,,,0,TRIP h10 cone 6 t=899 s (0.250 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 27.0C -- possible welded relay [true sensor node 50 21 20 C]
+s90z1_6_0.7_0_none_0_15_1__,s90z1,6,0.7,0,none,0,15,1,,,FAULT,guard 3,899,50,899,0.250,,,,0,TRIP h10 cone 6 t=899 s (0.250 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 27.0C -- possible welded relay [true sensor node 50 21 20 C]
+s90z1_6_0.7_0_none_3_0_1__,s90z1,6,0.7,0,none,3,0,1,,,FAULT,guard 3,901,50,901,0.250,,,,0,TRIP h10 cone 6 t=901 s (0.250 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 27.5C -- possible welded relay [true sensor node 50 21 20 C]
+s90z1_10_1.0_1_none_0_0_1__,s90z1,10,1.0,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,58107,16.141,-3.35/+0.00/+0.00,-3.35,1216/0/0,0,
+s90z1_10_1.0_1_none_0_5_1__,s90z1,10,1.0,1,none,0,5,1,,,FAULT,guard 1,49203,1139,49203,13.668,-11.91/+0.00/+0.00,-11.91,1149/0/0,0,TRIP h10 cone 10 t=49203 s (13.668 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -11.68C in 10.0min (need >=1.50C) [true sensor node 1139 442 214 C]
+s90z1_10_1.0_1_none_0_8_1__,s90z1,10,1.0,1,none,0,8,1,,,FAULT,guard 1,47223,1068,47223,13.117,-19.51/+0.00/+0.00,-19.51,1071/0/0,0,TRIP h10 cone 10 t=47223 s (13.117 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.16C in 10.0min (need >=1.50C) [true sensor node 1068 416 202 C]
+s90z1_10_1.0_1_none_0_15_1__,s90z1,10,1.0,1,none,0,15,1,,,FAULT,guard 1,50283,1134,50283,13.967,-12.55/+0.00/+0.00,-12.55,1142/0/0,0,TRIP h10 cone 10 t=50283 s (13.967 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -10.22C in 10.0min (need >=1.50C) [true sensor node 1134 445 218 C]
+s90z1_10_1.0_1_none_3_0_1__,s90z1,10,1.0,1,none,3,0,1,,,FAULT,guard 1,49688,1142,49688,13.802,-10.97/+0.00/+0.00,-10.97,1152/0/0,0,TRIP h10 cone 10 t=49688 s (13.802 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -10.61C in 10.0min (need >=1.50C) [true sensor node 1142 448 218 C]
+s90z1_10_0.9_1_none_0_0_1__,s90z1,10,0.9,1,none,0,0,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,54149,15.041,-11.60/+0.00/+0.00,-11.60,1130/0/0,0,
+s90z1_10_0.9_1_none_0_5_1__,s90z1,10,0.9,1,none,0,5,1,,,FAULT,guard 1,45962,1057,45962,12.767,-20.39/+0.00/+0.00,-20.39,1065/0/0,0,TRIP h10 cone 10 t=45962 s (12.767 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -10.34C in 10.0min (need >=1.50C) [true sensor node 1057 409 197 C]
+s90z1_10_0.9_1_none_0_8_1__,s90z1,10,0.9,1,none,0,8,1,,,FAULT,guard 1,44463,1008,44463,12.351,-25.73/+0.00/+0.00,-25.73,1018/0/0,0,TRIP h10 cone 10 t=44463 s (12.351 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.13C in 10.0min (need >=1.50C) [true sensor node 1008 391 187 C]
+s90z1_10_0.9_1_none_0_15_1__,s90z1,10,0.9,1,none,0,15,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,56703,15.751,-11.10/+0.00/+0.00,-11.10,1133/0/0,0,
+s90z1_10_0.9_1_none_3_0_1__,s90z1,10,0.9,1,none,3,0,1,,,FAULT,guard 1,45972,1045,45972,12.770,-20.99/+0.00/+0.00,-20.99,1062/0/0,0,TRIP h10 cone 10 t=45972 s (12.770 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -19.17C in 10.0min (need >=1.50C) [true sensor node 1045 405 194 C]
+s90z1_10_0.85_1_none_0_0_1__,s90z1,10,0.85,1,none,0,0,1,,,FAULT,guard 1,44199,1019,44199,12.277,-25.45/+0.00/+0.00,-25.45,1019/0/0,0,TRIP h10 cone 10 t=44199 s (12.277 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -0.27C in 10.0min (need >=1.50C) [true sensor node 1019 389 185 C]
+s90z1_10_0.85_1_none_0_5_1__,s90z1,10,0.85,1,none,0,5,1,,,FAULT,guard 1,44463,1012,44463,12.351,-25.48/+0.00/+0.00,-25.48,1020/0/0,0,TRIP h10 cone 10 t=44463 s (12.351 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -9.61C in 10.0min (need >=1.50C) [true sensor node 1012 390 186 C]
+s90z1_10_0.85_1_none_0_8_1__,s90z1,10,0.85,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,53554,14.876,-15.89/+0.00/+0.00,-15.89,1087/0/0,0,
+s90z1_10_0.85_1_none_0_15_1__,s90z1,10,0.85,1,none,0,15,1,,,FAULT,guard 4,44822,1012,44822,12.451,-25.42/+0.00/+0.00,-25.42,1020/0/0,0,TRIP h10 cone 10 t=44822 s (12.451 h) zone 0 guard 4 (G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1012 392 188 C]
+s90z1_10_0.85_1_none_3_0_1__,s90z1,10,0.85,1,none,3,0,1,,,FAULT,guard 1,44229,1009,44229,12.286,-25.92/+0.00/+0.00,-25.92,1016/0/0,0,TRIP h10 cone 10 t=44229 s (12.286 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -8.52C in 10.0min (need >=1.50C) [true sensor node 1009 388 185 C]
+s90z1_10_0.8_1_none_0_0_1__,s90z1,10,0.8,1,none,0,0,1,,,FAULT,guard 1,40265,969,40265,11.185,-31.58/+0.00/+0.00,-31.58,969/0/0,0,TRIP h10 cone 10 t=40265 s (11.185 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.18C in 10.0min (need >=1.50C) [true sensor node 969 368 174 C]
+s90z1_10_0.8_1_none_0_5_1__,s90z1,10,0.8,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,50861,14.128,-20.45/+0.00/+0.00,-20.45,1044/0/0,0,
+s90z1_10_0.8_1_none_0_8_1__,s90z1,10,0.8,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,51094,14.193,-20.34/+0.00/+0.00,-20.34,1044/0/0,0,
+s90z1_10_0.8_1_none_0_15_1__,s90z1,10,0.8,1,none,0,15,1,,,FAULT,guard 1,41283,973,41283,11.467,-29.95/+0.00/+0.00,-29.95,981/0/0,0,TRIP h10 cone 10 t=41283 s (11.467 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -9.66C in 10.0min (need >=1.50C) [true sensor node 973 377 180 C]
+s90z1_10_0.8_1_none_3_0_1__,s90z1,10,0.8,1,none,3,0,1,,,FAULT,guard 1,42493,950,42493,11.804,-32.48/+0.00/+0.00,-32.48,965/0/0,0,TRIP h10 cone 10 t=42493 s (11.804 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -15.84C in 10.0min (need >=1.50C) [true sensor node 950 366 173 C]
+s90z1_10_0.7_1_none_0_0_1__,s90z1,10,0.7,1,none,0,0,1,,,FAULT,guard 1,36384,854,36384,10.107,-47.07/+0.00/+0.00,-47.07,858/0/0,0,TRIP h10 cone 10 t=36384 s (10.107 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -6.12C in 10.0min (need >=5.00C) [true sensor node 854 322 150 C]
+s90z1_10_0.7_1_none_0_5_1__,s90z1,10,0.7,1,none,0,5,1,,,FAULT,guard 1,36384,854,36384,10.107,-47.07/+0.00/+0.00,-47.07,858/0/0,0,TRIP h10 cone 10 t=36384 s (10.107 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -6.12C in 10.0min (need >=5.00C) [true sensor node 854 322 150 C]
+s90z1_10_0.7_1_none_0_8_1__,s90z1,10,0.7,1,none,0,8,1,,,FAULT,guard 1,36384,854,36384,10.107,-47.07/+0.00/+0.00,-47.07,858/0/0,0,TRIP h10 cone 10 t=36384 s (10.107 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -6.12C in 10.0min (need >=5.00C) [true sensor node 854 322 150 C]
+s90z1_10_0.7_1_none_0_15_1__,s90z1,10,0.7,1,none,0,15,1,,,FAULT,guard 1,36384,854,36384,10.107,-47.07/+0.00/+0.00,-47.07,858/0/0,0,TRIP h10 cone 10 t=36384 s (10.107 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -6.12C in 10.0min (need >=5.00C) [true sensor node 854 322 150 C]
+s90z1_10_0.7_1_none_3_0_1__,s90z1,10,0.7,1,none,3,0,1,,,FAULT,guard 1,38468,851,38468,10.686,-47.72/+0.00/+0.00,-47.72,854/0/0,0,TRIP h10 cone 10 t=38468 s (10.686 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -3.09C in 10.0min (need >=5.00C) [true sensor node 851 320 149 C]
+s90z1_10_1.0_0_none_0_0_1__,s90z1,10,1.0,0,none,0,0,1,,,FAULT,guard 3,1621,48,1621,0.450,,,,0,TRIP h10 cone 10 t=1621 s (0.450 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 22.3C -- possible welded relay [true sensor node 48 21 20 C]
+s90z1_10_1.0_0_none_0_5_1__,s90z1,10,1.0,0,none,0,5,1,,,FAULT,guard 3,1621,48,1621,0.450,,,,0,TRIP h10 cone 10 t=1621 s (0.450 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 22.3C -- possible welded relay [true sensor node 48 21 20 C]
+s90z1_10_1.0_0_none_0_8_1__,s90z1,10,1.0,0,none,0,8,1,,,FAULT,guard 3,1621,48,1621,0.450,,,,0,TRIP h10 cone 10 t=1621 s (0.450 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 22.3C -- possible welded relay [true sensor node 48 21 20 C]
+s90z1_10_1.0_0_none_0_15_1__,s90z1,10,1.0,0,none,0,15,1,,,FAULT,guard 3,1621,48,1621,0.450,,,,0,TRIP h10 cone 10 t=1621 s (0.450 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 22.3C -- possible welded relay [true sensor node 48 21 20 C]
+s90z1_10_1.0_0_none_3_0_1__,s90z1,10,1.0,0,none,3,0,1,,,FAULT,guard 3,1611,54,1611,0.448,,,,0,TRIP h10 cone 10 t=1611 s (0.448 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 128s but temperature rose 20.6C -- possible welded relay [true sensor node 54 22 20 C]
+s90z1_10_0.9_0_none_0_0_1__,s90z1,10,0.9,0,none,0,0,1,,,FAULT,guard 3,1742,54,1742,0.484,,,,0,TRIP h10 cone 10 t=1742 s (0.484 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 136s but temperature rose 20.3C -- possible welded relay [true sensor node 54 22 20 C]
+s90z1_10_0.9_0_none_0_5_1__,s90z1,10,0.9,0,none,0,5,1,,,FAULT,guard 3,1742,54,1742,0.484,,,,0,TRIP h10 cone 10 t=1742 s (0.484 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 136s but temperature rose 20.3C -- possible welded relay [true sensor node 54 22 20 C]
+s90z1_10_0.9_0_none_0_8_1__,s90z1,10,0.9,0,none,0,8,1,,,FAULT,guard 3,1742,54,1742,0.484,,,,0,TRIP h10 cone 10 t=1742 s (0.484 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 136s but temperature rose 20.3C -- possible welded relay [true sensor node 54 22 20 C]
+s90z1_10_0.9_0_none_0_15_1__,s90z1,10,0.9,0,none,0,15,1,,,FAULT,guard 3,1742,54,1742,0.484,,,,0,TRIP h10 cone 10 t=1742 s (0.484 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 136s but temperature rose 20.3C -- possible welded relay [true sensor node 54 22 20 C]
+s90z1_10_0.9_0_none_3_0_1__,s90z1,10,0.9,0,none,3,0,1,,,FAULT,guard 3,1609,63,1609,0.447,,,,0,TRIP h10 cone 10 t=1609 s (0.447 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 34.9C -- possible welded relay [true sensor node 63 22 20 C]
+s90z1_10_0.85_0_none_0_0_1__,s90z1,10,0.85,0,none,0,0,1,,,FAULT,guard 3,1621,53,1621,0.450,,,,0,TRIP h10 cone 10 t=1621 s (0.450 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 33.9C -- possible welded relay [true sensor node 53 22 20 C]
+s90z1_10_0.85_0_none_0_5_1__,s90z1,10,0.85,0,none,0,5,1,,,FAULT,guard 3,1621,53,1621,0.450,,,,0,TRIP h10 cone 10 t=1621 s (0.450 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 33.9C -- possible welded relay [true sensor node 53 22 20 C]
+s90z1_10_0.85_0_none_0_8_1__,s90z1,10,0.85,0,none,0,8,1,,,FAULT,guard 3,1621,53,1621,0.450,,,,0,TRIP h10 cone 10 t=1621 s (0.450 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 33.9C -- possible welded relay [true sensor node 53 22 20 C]
+s90z1_10_0.85_0_none_0_15_1__,s90z1,10,0.85,0,none,0,15,1,,,FAULT,guard 3,1621,53,1621,0.450,,,,0,TRIP h10 cone 10 t=1621 s (0.450 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 33.9C -- possible welded relay [true sensor node 53 22 20 C]
+s90z1_10_0.85_0_none_3_0_1__,s90z1,10,0.85,0,none,3,0,1,,,FAULT,guard 3,1609,61,1609,0.447,,,,0,TRIP h10 cone 10 t=1609 s (0.447 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 32.8C -- possible welded relay [true sensor node 61 22 20 C]
+s90z1_10_0.8_0_none_0_0_1__,s90z1,10,0.8,0,none,0,0,1,,,FAULT,guard 1,40265,969,40265,11.185,-31.58/+0.00/+0.00,-31.58,969/0/0,0,TRIP h10 cone 10 t=40265 s (11.185 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 0.18C in 10.0min (need >=1.50C) [true sensor node 969 368 174 C]
+s90z1_10_0.8_0_none_0_5_1__,s90z1,10,0.8,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,50861,14.128,-20.45/+0.00/+0.00,-20.45,1044/0/0,0,
+s90z1_10_0.8_0_none_0_8_1__,s90z1,10,0.8,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,51094,14.193,-20.34/+0.00/+0.00,-20.34,1044/0/0,0,
+s90z1_10_0.8_0_none_0_15_1__,s90z1,10,0.8,0,none,0,15,1,,,FAULT,guard 1,41283,973,41283,11.467,-29.95/+0.00/+0.00,-29.95,981/0/0,0,TRIP h10 cone 10 t=41283 s (11.467 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -9.66C in 10.0min (need >=1.50C) [true sensor node 973 377 180 C]
+s90z1_10_0.8_0_none_3_0_1__,s90z1,10,0.8,0,none,3,0,1,,,FAULT,guard 3,1610,58,1610,0.447,,,,0,TRIP h10 cone 10 t=1610 s (0.447 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 29.8C -- possible welded relay [true sensor node 58 22 20 C]
+s90z1_10_0.7_0_none_0_0_1__,s90z1,10,0.7,0,none,0,0,1,,,FAULT,guard 1,36384,854,36384,10.107,-47.07/+0.00/+0.00,-47.07,858/0/0,0,TRIP h10 cone 10 t=36384 s (10.107 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -6.12C in 10.0min (need >=5.00C) [true sensor node 854 322 150 C]
+s90z1_10_0.7_0_none_0_5_1__,s90z1,10,0.7,0,none,0,5,1,,,FAULT,guard 1,36384,854,36384,10.107,-47.07/+0.00/+0.00,-47.07,858/0/0,0,TRIP h10 cone 10 t=36384 s (10.107 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -6.12C in 10.0min (need >=5.00C) [true sensor node 854 322 150 C]
+s90z1_10_0.7_0_none_0_8_1__,s90z1,10,0.7,0,none,0,8,1,,,FAULT,guard 1,36384,854,36384,10.107,-47.07/+0.00/+0.00,-47.07,858/0/0,0,TRIP h10 cone 10 t=36384 s (10.107 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -6.12C in 10.0min (need >=5.00C) [true sensor node 854 322 150 C]
+s90z1_10_0.7_0_none_0_15_1__,s90z1,10,0.7,0,none,0,15,1,,,FAULT,guard 1,36384,854,36384,10.107,-47.07/+0.00/+0.00,-47.07,858/0/0,0,TRIP h10 cone 10 t=36384 s (10.107 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -6.12C in 10.0min (need >=5.00C) [true sensor node 854 322 150 C]
+s90z1_10_0.7_0_none_3_0_1__,s90z1,10,0.7,0,none,3,0,1,,,FAULT,guard 3,1618,53,1618,0.449,,,,0,TRIP h10 cone 10 t=1618 s (0.449 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 26.1C -- possible welded relay [true sensor node 53 22 20 C]

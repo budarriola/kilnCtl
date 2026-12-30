@@ -17,7 +17,7 @@
 #include <string.h>
 
 #include "http_form.h"
-#include "persist_scratch.h" /* persist_scratch_alloc() -- probe copy */
+#include "../common/unit_text.h" /* UT_DELTA in the hysteresis default; zones_http_post.c renders it */
 #include "zone_settings_source_chain.h"
 
 /* Blank-tolerant presence for the guard fields and z%u_xzone: pre-strict-parse these
@@ -176,7 +176,8 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         *err_reason = "zone relay_mask missing or invalid";
         return false;
     }
-    uint8_t valid_bits = relay_count >= 8 ? 0xFF : (uint8_t)((1u << relay_count) - 1u);
+    (void)relay_count; /* any hardware relay may serve any zone (owner 2026-11-29) */
+    uint8_t valid_bits = (uint8_t)((1u << KILN_IO_RELAY_COUNT) - 1u);
     if ((relay_mask_raw & ~valid_bits) != 0) {
         *err_reason = "zone relay_mask references an unconfigured relay";
         return false;
@@ -260,7 +261,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         if (zones_config_json_field_present(body, key)) {
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_HYST_C_MAX, &z->hyst_c) ||
                 (z->hyst_c != 0.0f && z->hyst_c < ZONE_HYST_C_MIN)) {
-                *err_reason = "zone hyst_c out of range (0 = firmware default 2.0 C)";
+                *err_reason = "zone Temperature hysteresis is out of range (0 = firmware default " "2.0" UT_DELTA ")";
                 return false;
             }
         } else {
@@ -357,10 +358,9 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
      * blob that predates this field entirely -- one fallback rule for both
      * an old blob and a client that just doesn't send the key.
      *
-     * A client that DOES know this field and sends it explicitly -- including
-     * an explicit 0, deliberately clearing a zone's thermocouple -- is
-     * honoured exactly as sent; present-but-out-of-range is still an error,
-     * same discipline as relay_mask above. */
+     * A client that DOES know this field and sends it explicitly is held to the OT-01 rule: exactly one
+     * thermocouple (1, 2, 4 or 8). An explicit 0 or several channels is refused, not honoured; a
+     * present-but-invalid value is an error, same discipline as relay_mask above. */
     snprintf(key, sizeof(key), "z%u_thermo_mask", i);
     {
         char probe[8];
@@ -370,10 +370,8 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
                 *err_reason = "zone thermo_mask missing or invalid";
                 return false;
             }
-            uint8_t valid_thermo_bits =
-                thermo_count >= 8 ? 0xFF : (uint8_t)((1u << thermo_count) - 1u);
-            if ((thermo_mask_raw & ~valid_thermo_bits) != 0) {
-                *err_reason = "zone thermo_mask references an unconfigured thermocouple channel";
+            if (!zones_thermo_mask_valid_single_for_type(z->zone_type == (uint8_t)ZONE_TYPE_ON_OFF, thermo_mask_raw)) {
+                *err_reason = zones_thermo_mask_refusal_text(thermo_mask_raw);
                 return false;
             }
             z->thermo_mask = thermo_mask_raw;
@@ -415,7 +413,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
      * anything a real PID loop on this hardware would ever be tuned to. */
     snprintf(key, sizeof(key), "z%u_cal", i);
     if (!zones_config_json_parse_float_field(body, key, ZONE_CAL_OFFSET_MIN_C, ZONE_CAL_OFFSET_MAX_C, &z->cal_offset_c)) {
-        *err_reason = "zone cal_offset_c missing or out of range";
+        *err_reason = "zone Calibration offset is missing or out of range";
         return false;
     }
     /* ZONES_CFG_VERSION 26->27: protection-tube tau, next to the offset it
@@ -537,7 +535,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
     }
     snprintf(key, sizeof(key), "z%u_ramp", i);
     if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_MAX_RAMP_C_PER_HR_MAX, &z->max_ramp_c_per_hr)) {
-        *err_reason = "zone max_ramp_c_per_hr missing or out of range";
+        *err_reason = "zone Max ramp rate is missing or out of range";
         return false;
     }
     /* 0 = "never configured" (profile_executor.c substitutes its own
@@ -546,7 +544,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
      * against a typo. */
     snprintf(key, sizeof(key), "z%u_sanity", i);
     if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_SANITY_RATE_MAX_C_PER_MIN, &z->sanity_rate_c_per_min)) {
-        *err_reason = "zone sanity_rate_c_per_min missing or out of range";
+        *err_reason = "zone Minimum rise rate is missing or out of range";
         return false;
     }
     snprintf(key, sizeof(key), "z%u_mode", i);
@@ -556,17 +554,16 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         return false;
     }
     z->control_mode = mode_raw;
-    /* 1400C ceiling matches PROFILE_TARGET_C_MAX (profiles_http.c) -- a
-     * guard 5 limit tighter than what a profile could ever request would be
-     * a contradiction between the two checks. */
+    /* ZONE_MAX_TEMP_C_MAX is the ceiling (2500 C), above PROFILE_TARGET_C_MAX,
+     * so a guard 5 limit is never tighter than what a profile can request. */
     snprintf(key, sizeof(key), "z%u_maxtemp", i);
     if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_MAX_TEMP_C_MAX, &z->max_temp_c)) {
-        *err_reason = "zone max_temp_c missing or out of range";
+        *err_reason = "zone Max temp is missing or out of range";
         return false;
     }
     snprintf(key, sizeof(key), "z%u_mintemp", i);
     if (!zones_config_json_parse_float_field(body, key, ZONE_MIN_TEMP_C_MIN, ZONE_MIN_TEMP_C_MAX, &z->min_temp_c)) {
-        *err_reason = "zone min_temp_c missing or out of range";
+        *err_reason = "zone Min temp is missing or out of range";
         return false;
     }
     /* 0 = "not configured" (caller substitutes PROFILE_EXECUTOR_DEFAULT_*_MS,
@@ -576,8 +573,12 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
      * min_on/min_off is the same generosity relative to window_ms's own
      * range. */
     snprintf(key, sizeof(key), "z%u_window", i);
-    if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_HEATER_WINDOW_MS_MAX, &z->heater_window_ms)) {
-        *err_reason = "zone heater_window_ms missing or out of range";
+    if (!zones_config_json_parse_float_field(body, key, 0.0f, 3.0e38f, &z->heater_window_ms)) {
+        *err_reason = "zone heater_window_ms missing or not a number";
+        return false;
+    }
+    if (z->heater_window_ms > ZONE_HEATER_WINDOW_MS_USE_MAX) {
+        *err_reason = "Heater window must be between 30 and 60 seconds";
         return false;
     }
     snprintf(key, sizeof(key), "z%u_minon", i);
@@ -637,7 +638,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         char probe[16];
         if (zones_http_field_nonblank(body, key)) {
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_GUARD_RATE_C_PER_MIN_MAX, &z->guard_wrong_dir_rate_c_per_min)) {
-                *err_reason = "zone guard_wrong_dir_rate_c_per_min out of range";
+                *err_reason = "zone Wrong-direction rate is out of range";
                 return false;
             }
         } else { /* blank OR missing */
@@ -661,7 +662,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         char probe[16];
         if (zones_http_field_nonblank(body, key)) {
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_GUARD_RATE_C_PER_MIN_MAX, &z->guard_runaway_rate_c_per_min)) {
-                *err_reason = "zone guard_runaway_rate_c_per_min out of range";
+                *err_reason = "zone Runaway rate is out of range";
                 return false;
             }
         } else { /* blank OR missing */
@@ -673,7 +674,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         char probe[16];
         if (zones_http_field_nonblank(body, key)) {
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_GUARD_MARGIN_C_MAX, &z->guard_runaway_margin_c)) {
-                *err_reason = "zone guard_runaway_margin_c out of range";
+                *err_reason = "zone Runaway margin is out of range";
                 return false;
             }
         } else { /* blank OR missing */
@@ -731,7 +732,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         char probe[16];
         if (zones_http_field_nonblank(body, key)) {
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_CROSS_ZONE_DELTA_C_MAX, &z->cross_zone_max_delta_c)) {
-                *err_reason = "zone cross_zone_max_delta_c out of range";
+                *err_reason = "zone Cross-zone plausibility is out of range";
                 return false;
             }
         } else { /* blank OR missing */
@@ -820,6 +821,37 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         } else {
             z->model_dead_time_s = current_z->model_dead_time_s;
         }
+    }
+    /* C1 (ZONES_CFG_VERSION 27->28): z is built field-by-field, so provenance must be carried
+     * explicitly. No POST key: a model whose three numbers are unchanged keeps its provenance; a
+     * model typed through this endpoint is an isolated fit (the pre-C1 meaning); a cleared model
+     * has none. */
+    if (z->model_k_dc <= 0.0f) {
+        z->model_source = ZONE_MODEL_SOURCE_NONE;
+    } else if (zones_config_model_triple_unchanged(current_z->model_k_dc, current_z->model_tau_s, current_z->model_dead_time_s,
+                                                current_z->model_source, z->model_k_dc, z->model_tau_s,
+                                                z->model_dead_time_s)) {
+        /* the one rule shared with the setter: keep the provenance. (The posted tau/dead time are stored as
+         * posted: GET prints %.9g, so a current client re-posts the exact value; a 1-decimal legacy client
+         * moves them by at most 0.05 s. The omit-preserved drift check forbids a second assignment here.) */
+        z->model_source = current_z->model_source;
+    } else {
+        z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
+    }
+    /* C3 (ZONES_CFG_VERSION 28->29): the loss model has no POST key and is carried from the stored zone (the
+     * whole-page save must not wipe it, the same reset-one-side hazard as autotune_baseline_k_dc above) -- unless
+     * this save changed the stored single-K model, which supersedes the loss model fitted around the old one
+     * (same rule as zones_config_set_model_no_save_checked()). */
+    if (z->model_k_dc > 0.0f &&
+        zones_config_model_triple_unchanged(current_z->model_k_dc, current_z->model_tau_s, current_z->model_dead_time_s,
+                                            current_z->model_source, z->model_k_dc, z->model_tau_s,
+                                            z->model_dead_time_s)) {
+        z->loss_alpha = current_z->loss_alpha;
+        z->loss_beta = current_z->loss_beta;
+        z->loss_t_amb_c = current_z->loss_t_amb_c;
+        z->loss_t_lo_c = current_z->loss_t_lo_c;
+        z->loss_t_hi_c = current_z->loss_t_hi_c;
+        z->loss_source = current_z->loss_source;
     }
     /* PID_EXPANSION_PLAN.md Phase 2/4 (2026-08-30): the fuzzy-PID and
      * cross-zone-coupling fields. OPTIONAL, same "older clients must not
@@ -915,7 +947,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
                                    &z->approach_rate_cap_c_per_hr) ||
                 (z->approach_rate_cap_c_per_hr != 0.0f &&
                  z->approach_rate_cap_c_per_hr < ZONE_APPROACH_RATE_CAP_C_PER_HR_MIN)) {
-                *err_reason = "zone approach_rate_cap_c_per_hr out of range (0 = uncapped)";
+                *err_reason = "zone Approach-rate cap is out of range (0 = uncapped)";
                 return false;
             }
         } else {
@@ -942,7 +974,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_ERROR_BAND_C_MAX,
                                    &z->error_band_c) ||
                 (z->error_band_c != 0.0f && z->error_band_c < ZONE_ERROR_BAND_C_MIN)) {
-                *err_reason = "zone error_band_c out of range (0 = firmware default)";
+                *err_reason = "zone Fuzzy error band is out of range (0 = firmware default)";
                 return false;
             }
         } else {
@@ -955,7 +987,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_RATE_BAND_C_PER_S_MAX,
                                    &z->rate_band_c_per_s) ||
                 (z->rate_band_c_per_s != 0.0f && z->rate_band_c_per_s < ZONE_RATE_BAND_C_PER_S_MIN)) {
-                *err_reason = "zone rate_band_c_per_s out of range (0 = firmware default)";
+                *err_reason = "zone Fuzzy rate band is out of range (0 = firmware default)";
                 return false;
             }
         } else {
@@ -972,7 +1004,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
             if (!zones_config_json_parse_float_field(body, key, 0.0f, ZONE_PROGRESS_BAND_C_MAX,
                                    &z->progress_band_c) ||
                 (z->progress_band_c != 0.0f && z->progress_band_c < ZONE_PROGRESS_BAND_C_MIN)) {
-                *err_reason = "zone progress_band_c out of range (0 = firmware default)";
+                *err_reason = "zone Guard 1 progress/arrival band is out of range (0 = firmware default)";
                 return false;
             }
         } else {
@@ -1069,43 +1101,15 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
                 *err_reason = "zone settings_source references a zone that doesn't exist";
                 return false;
             }
-            /* Self-reference is the degenerate cycle ("zone 1 copies zone
-             * 1"). The zones-POST handler owns the general cycle/disabled-
-             * zone guards for the fully-assembled submission, but this one
-             * case is free to reject here and saves that pass having to
-             * unwind it. */
-            if (src_raw == i) {
+            /* Self-reference is the degenerate cycle ("zone 1 copies zone 1"). OT-01: a J7 zone's tc link is rewritten
+             * to CUSTOM by the normaliser, so it is not a real link. Longer cycles (and links to a J7 zone, which the
+             * normaliser rewrites) are judged on the fully-assembled, normalised tmp by the zones-POST handler's
+             * whole-set walk (every group, every zone), never against the live config here: a live probe would
+             * refuse valid final states (live 0->1 while this POST re-points zone 1). */
+            const bool tc_j7_self = g == SRC_GROUP_TC && zones_thermo_mask_is_safety_tc(z->thermo_mask);
+            if (src_raw == i && !tc_j7_self) {
                 *err_reason = "zone settings_source cannot point at itself";
                 return false;
-            }
-            /* Longer cycle (2-zone, 3-zone, ...): same chain-walk
-             * zones_config_set_settings_source() runs, against the live
-             * s_zones.cfg for every OTHER zone, for THIS group only -- this
-             * is a single-zone write (only slot i's link is changing here),
-             * so any NEW cycle must run through zone i; walking from i
-             * against everyone else's live value for this group is
-             * sufficient, matching the setter's own reasoning. A whole-page
-             * POST that changes several zones' links AT ONCE in a way that
-             * only cycles once every change is applied is caught by the
-             * zones-POST handler's own re-walk of every zone's chain (per
-             * group) across the fully-assembled tmp.zones[], right after
-             * this function's call site's loop and before that handler's
-             * commit point -- see the comment there. */
-            {
-                /* Heap, not stack: zone_cfg_t[3] is well over 1 KB on the httpd stack. */
-                zone_cfg_t *probe = persist_scratch_alloc(sizeof(zone_cfg_t) * MAX31856_CHANNEL_COUNT);
-                if (probe == NULL) {
-                    *err_reason = ZONES_HTTP_ERR_OOM;
-                    return false;
-                }
-                memcpy(probe, s_zones.cfg.zones, sizeof(zone_cfg_t) * MAX31856_CHANNEL_COUNT);
-                probe[i].settings_source[g] = src_raw;
-                bool cycle = zones_config_json_settings_source_chain_has_cycle(probe, g, i, thermo_count);
-                free(probe);
-                if (cycle) {
-                    *err_reason = "zone settings_source would create an inheritance cycle";
-                    return false;
-                }
             }
             z->settings_source[g] = src_raw;
         }

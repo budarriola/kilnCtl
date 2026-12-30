@@ -1,0 +1,10 @@
+# middle-zone duty at the test temperature 586 C (ownerkiln3, autotune seed 0, nominal bracket), host simulation
+# commanded duty = the controller's output, mean of the last 60 min of the dwell: bottom 0.618 middle 0.166 top 0.401
+# delivered duty = the heater on-fraction the engine measures (s_d); zone, dwell samples, u_inf, last-window mean, mean of the last 60 min, mean of the first 60 min, converged, soaked, checkpoint hold duty u_cp
+0 1440 0.6248 0.6238 0.6233 0.6076 1 1 0.4447
+1 1440 0.0679 0.0733 0.0672 0.0916 1 1 0.1102
+2 1440 0.4081 0.4089 0.4085 0.3981 1 1 0.2781
+# two-point loss refit of the middle zone (aaz_loss_two_point needs alpha >= 0 and beta >= 0, i.e. u_cp / u_inf between the radiative and the linear bound):
+#   level 022: T_cp 445 C, T_test 586 C, u_cp 0.110, u_inf 0.068, ratio 1.62, linear bound (445-23)/(586-23) = 0.75   -> refused (the checkpoint hold of the middle zone is unconverged and higher than the dwell value)
+#   default:   T_cp 717 C, T_test 948 C, u_cp 0.227, u_inf 0.250, ratio 0.91, linear bound (717-25)/(948-25) = 0.75   -> refused (the middle zone's duty rises far less than the temperature difference)
+# bottom and top: u_cp 0.445 / 0.278 against u_inf 0.625 / 0.408 at 022 (ratios 0.71 / 0.68, inside the bounds) -> two_point

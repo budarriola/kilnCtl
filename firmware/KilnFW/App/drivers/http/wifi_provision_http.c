@@ -9,6 +9,7 @@
 
 #include "persist_scratch.h" /* persist_scratch_alloc() -- scan_get response */
 #include "esp_heap_caps.h" /* heap_caps_malloc() -- networks_get_handler() below */
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "http_origin_check.h" /* http_captive_location() */
@@ -372,6 +373,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
         .static_dns_field = static_dns_field, .static_dns2_field = static_dns2_field,
         .sta_connected = sta_connected, .ap_password_known = on_ap,
         .ap_password_set = wifi_prov_get_ap_password()[0] != '\0', .ap_pending_teardown = ap_pending_teardown,
+        .join_note = wifi_prov_join_note_name(wifi_prov_get_join_note()),
         .sta_rssi = (int)sta_rssi, .ap_clients = (unsigned)ap_clients,
         .recovery_hint = wifi_prov_saved_nets_recovery_hint(),
     };
@@ -394,7 +396,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
 static esp_err_t scan_get_handler(httpd_req_t *req)
 {
-    static wifi_prov_scan_result_t results[20];
+    static EXT_RAM_BSS_ATTR wifi_prov_scan_result_t results[20]; /* PSRAM: not DMA/ISR, DRAM bss budget */
     size_t count = 0;
     esp_err_t err = wifi_prov_scan(results, sizeof(results) / sizeof(results[0]), &count);
     if (err == ESP_ERR_NOT_SUPPORTED) {
@@ -406,32 +408,21 @@ static esp_err_t scan_get_handler(httpd_req_t *req)
         return ESP_OK;
     }
 
-    /* Bounded by MAX_SCAN entries above, each contributing a fixed-size
-     * chunk -- no per-request allocation sized from anything a client sent,
-     * this is entirely device-controlled. */
-    /* HEAP, not stack (httpd 8 KB stack); freed on every return path. */
-    const size_t json_cap = 20 * 64 + 16;
+    /* HEAP, not stack (httpd 8 KB stack); freed on every return path. AUDIT5 LOW-3: the body comes from
+     * wifi_prov_scan_json_format() (host-tested: 20 names of 32 characters fit; hidden/repeated names left out). */
+    const size_t json_cap = WIFI_PROV_SCAN_JSON_CAP;
     char *json = persist_scratch_alloc(json_cap);
     if (json == NULL) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
         return ESP_OK;
     }
-    size_t o = 0;
-    json[o++] = '[';
-    for (size_t i = 0; i < count; i++) {
-        char ssid_escaped[WIFI_PROV_SSID_MAX_LEN * 2 + 1];
-        json_escape(results[i].ssid, ssid_escaped, sizeof(ssid_escaped));
-        int n = snprintf(json + o, json_cap - o, "%s{\"ssid\":\"%s\",\"rssi\":%d,\"secure\":%s}",
-                         i == 0 ? "" : ",", ssid_escaped, (int)results[i].rssi,
-                         results[i].secure ? "true" : "false");
-        if (n < 0 || (size_t)n >= json_cap - o) {
-            break; /* ran out of room -- stop here rather than overrun */
-        }
-        o += (size_t)n;
+    int body_n = wifi_prov_scan_json_format(results, count, json, json_cap);
+    if (body_n < 0) {
+        free(json);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "scan list too large");
+        return ESP_OK;
     }
-    if (o + 1 < json_cap) {
-        json[o++] = ']';
-    }
+    size_t o = (size_t)body_n;
     httpd_resp_set_type(req, "application/json");
     esp_err_t sent = httpd_resp_send(req, json, o);
     free(json);
@@ -446,11 +437,11 @@ static esp_err_t scan_get_handler(httpd_req_t *req)
 
 static esp_err_t networks_get_handler(httpd_req_t *req)
 {
-    static wifi_prov_saved_network_t saved[NETWORKS_SAVED_MAX];
+    static EXT_RAM_BSS_ATTR wifi_prov_saved_network_t saved[NETWORKS_SAVED_MAX]; /* PSRAM: DRAM bss budget */
     size_t saved_count = 0;
     wifi_prov_get_saved_networks(saved, sizeof(saved) / sizeof(saved[0]), &saved_count);
 
-    static wifi_prov_scan_result_t scanned[20];
+    static EXT_RAM_BSS_ATTR wifi_prov_scan_result_t scanned[20]; /* PSRAM: DRAM bss budget */
     size_t scan_count = 0;
     esp_err_t scan_err = wifi_prov_scan(scanned, sizeof(scanned) / sizeof(scanned[0]), &scan_count);
     if (scan_err != ESP_OK) {
@@ -478,7 +469,8 @@ static esp_err_t networks_get_handler(httpd_req_t *req)
      * class") -- this 2704 B buffer is far too large to add to the same
      * high-water mark those handlers do. Same size and shape as before;
      * only where the buffer lives changed. Freed on every return path. */
-    const size_t json_cap = (20 + NETWORKS_SAVED_MAX) * 96 + 16;
+    /* AUDIT5 LOW-3: 160 B/entry covers a 32-character name escaped to 64 B plus the longest field set. */
+    const size_t json_cap = (20 + NETWORKS_SAVED_MAX) * 160 + 16;
     char *json = heap_caps_malloc(json_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (json == NULL) {
         ESP_LOGE(TAG, "GET /networks: malloc(%u) failed for the response buffer", (unsigned)json_cap);
@@ -538,8 +530,18 @@ static esp_err_t networks_get_handler(httpd_req_t *req)
                 break;
             }
         }
-        if (already_saved) {
-            continue; /* already emitted above with saved:true, in_range:true */
+        if (already_saved || scanned[j].ssid[0] == '\0') {
+            continue; /* already emitted above with saved:true, in_range:true; hidden (empty) names are not listed */
+        }
+        bool repeat = false; /* a mesh lists one name several times */
+        for (size_t k = 0; k < j; k++) {
+            if (strcmp(scanned[k].ssid, scanned[j].ssid) == 0) {
+                repeat = true;
+                break;
+            }
+        }
+        if (repeat) {
+            continue;
         }
 
         bool connected = sta_connected && strcmp(scanned[j].ssid, active_ssid) == 0;
@@ -844,6 +846,12 @@ static esp_err_t provision_post_handler(httpd_req_t *req)
         password_len = 0;
     }
 
+    /* AUDIT5 MEDIUM-1: a WPA password of 1 to 7 characters can never join; say so instead of saving it. */
+    if (!wifi_prov_sta_password_arg_valid(password, (size_t)password_len)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                            "Wi-Fi password must be empty (open network) or 8 to 63 characters");
+        return ESP_OK;
+    }
     esp_err_t err = wifi_prov_add_network(ssid, (size_t)ssid_len, password, (size_t)password_len);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "wifi_prov_add_network failed: %s", esp_err_to_name(err));
@@ -1257,7 +1265,8 @@ esp_err_t wifi_provision_http_start(void)
      * Bumped 180 -> 184, 2026-10-05: after merging WP8 onto WP9 (settings routes) 175 routes
      * were registered, leaving 5 spare against 180; 184 restores the ~9-slot headroom. */
     /* Bumped 184 -> 190, 2026-10-13: POST /api/update/install and GET /api/update/status. */
-    config.max_uri_handlers = 190;
+    /* Bumped 190 -> 200, 2026-12-24: 187 routes against 190 left 3 spare; GET /api/run_energy (COST e2) would leave 2. */
+    config.max_uri_handlers = 200;
     /* Default (4096) is tight for the largest POST handlers on this server:
      * zones_post_handler (zones_http.c) alone stacks a 2561-byte body
      * buffer plus a ~170-byte zones_cfg_t scratch copy on top of whatever

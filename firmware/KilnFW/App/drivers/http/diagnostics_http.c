@@ -16,6 +16,7 @@
 
 #include "MAX31856.h"
 #include "cfg_fs.h"
+#include "flash_worker.h" /* uart_bridge_ext_run_on_flash_worker(), uart_bridge_ext_is_on_flash_worker() */
 #include "cfg_fs_refusal_http.h"
 #include "cfg_fs_mount.h"
 #include "cfg_fs_status.h"
@@ -31,7 +32,6 @@
 #include "dashboard_http.h"
 #include "aux_outputs_cfg.h"
 #include "ct_verify_store.h"
-#include "iter_tune_store.h"
 #include "live_profile.h"
 #include "profiles_favorites.h"
 #include "setup_wizard_progress.h"
@@ -368,10 +368,8 @@ overflow:
 }
 
 /* Own copy of dashboard_http.c's json_escape() -- that one is `static` to its
- * own TU, and duplicating six lines is cheaper (and matches this codebase's
- * existing precedent, e.g. run_state.c/ota_record.c/crash_report.c's three
- * independent nvs_partition_init() copies) than introducing a shared header
- * for one tiny helper. */
+ * own TU, and this one is a thin wrapper over the shared
+ * kiln_json_escape_ctl(), so there is nothing left to duplicate. */
 static void json_escape(const char *src, char *out, size_t out_cap)
 {
     kiln_json_escape_ctl(src, out, out_cap);
@@ -891,6 +889,7 @@ static esp_err_t watchdog_cfg_post_handler(httpd_req_t *req)
         char reason[SYSTEM_MODE_GATE_REASON_MAX];
         reason[0] = '\0';
         relay_authority_heat_run_active(&snap.profile_running, &snap.autotune_running);
+        snap.restore_in_flight = zones_config_batch_refuses_writer(); /* CFGOWN: batch owner */
         if (system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, reason, sizeof(reason))) {
             return system_mode_gate_http_send_refusal(req, reason);
         }
@@ -999,9 +998,17 @@ static esp_err_t relay_cycles_reset_post_handler(httpd_req_t *req)
      * bytes; sized with headroom rather than to the exact byte. */
     char json[256];
     int n;
+    relay_cycles_budget_t after;
+    relay_cycles_budget((uint8_t)relay, &after);
     if (ok) {
         n = snprintf(json, sizeof(json), "{\"ok\":true,\"relay\":%ld,\"cycles\":0}", relay);
         httpd_resp_set_status(req, "200 OK");
+    } else if (before.cycles != 0u && after.cycles >= before.cycles) {
+        /* Refused before anything was copied: a regular save held the save lock. The count is unchanged. */
+        n = snprintf(json, sizeof(json),
+            "{\"ok\":false,\"error\":\"not reset -- the counts are being saved right now, try again\",\"relay\":%ld}",
+            relay);
+        httpd_resp_set_status(req, "503 Service Unavailable");
     } else {
         /* relay_cycles_reset() only fails on a persist error (the flash
          * worker was unreachable, or the write itself failed) -- the index
@@ -1169,9 +1176,9 @@ static esp_err_t relay_cycles_restore_post_handler(httpd_req_t *req)
  * already establishes just above. */
 static esp_err_t ramp_assist_get_handler(httpd_req_t *req)
 {
-    char json[64];
-    int n = snprintf(json, sizeof(json), "{\"enabled\":%s}",
-                     ramp_assist_cfg_enabled() ? "true" : "false");
+    char json[96];
+    int n = snprintf(json, sizeof(json), "{\"enabled\":%s,\"stretch_max_pct\":%u}",
+                     ramp_assist_cfg_enabled() ? "true" : "false", (unsigned)ramp_assist_cfg_stretch_max_pct());
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, json, n < 0 ? 0 : (size_t)n);
 }
@@ -1206,26 +1213,46 @@ static esp_err_t ramp_assist_post_handler(httpd_req_t *req)
     }
     body[received] = '\0';
 
-    char val[4];
+    /* Both fields optional (at least one required); an absent one keeps its stored value. */
+    char val[8];
+    bool enabled = ramp_assist_cfg_enabled();
+    uint16_t pct = ramp_assist_cfg_stretch_max_pct();
     int val_len = http_form_find_field(body, "enabled", val, sizeof(val));
-    if (!http_form_is_bool01(val, val_len)) {
+    bool have_enabled = val_len != -1;
+    if (have_enabled) {
+        if (!http_form_is_bool01(val, val_len)) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "\"enabled\" must be 0 or 1");
+            return ESP_OK;
+        }
+        enabled = (val[0] == '1');
+    }
+    int pct_len = http_form_find_field(body, "stretch_max_pct", val, sizeof(val));
+    bool have_pct = pct_len != -1;
+    if (have_pct) {
+        unsigned v = 0;
+        bool ok = pct_len >= 1 && pct_len <= 3;
+        for (int i = 0; ok && i < pct_len; i++) {
+            ok = val[i] >= '0' && val[i] <= '9';
+            v = v * 10u + (unsigned)(val[i] - '0');
+        }
+        if (!ok || v > RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "\"stretch_max_pct\" must be 0..300");
+            return ESP_OK;
+        }
+        pct = (uint16_t)v;
+    }
+    if (!have_enabled && !have_pct) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "\"enabled\" must be 0 or 1");
         return ESP_OK;
     }
-    bool enabled = (val[0] == '1');
 
-    esp_err_t err = ramp_assist_cfg_set_enabled(enabled);
+    esp_err_t err = ramp_assist_cfg_set_all(enabled, pct);
     if (err != ESP_OK) {
         return cfg_fs_http_persist_failed_for(req, RAMP_ASSIST_FILE_PATH, err);
     }
     char json[96];
-    int n;
-    if (err == ESP_OK) {
-        n = snprintf(json, sizeof(json), "{\"ok\":true,\"enabled\":%s}", enabled ? "true" : "false");
-    } else {
-        n = snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\"}", esp_err_to_name(err));
-        httpd_resp_set_status(req, "500 Internal Server Error");
-    }
+    int n = snprintf(json, sizeof(json), "{\"ok\":true,\"enabled\":%s,\"stretch_max_pct\":%u}",
+                     enabled ? "true" : "false", (unsigned)pct);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, json, n < 0 ? 0 : (size_t)n);
 }
@@ -1359,7 +1386,7 @@ static esp_err_t danger_start_post_handler(httpd_req_t *req)
          * same manual-status pattern crash_report_ack_post_handler() above
          * already uses for its own 409. */
         httpd_resp_set_status(req, "409 Conflict");
-        httpd_resp_sendstr(req, "refused -- a firing is currently running or paused");
+        httpd_resp_sendstr(req, "refused -- a firing, an autotune or a current measurement is active");
         return ESP_OK;
     }
 
@@ -1598,7 +1625,7 @@ static uint32_t cfgfs_read_zones_nvs_rev(void)
  * esp_err name)/dual_write_window (filled)/nvs_only/nvs_permanent sections
  * ~770 B, and the 11 real root files (zones.json, kiln_configs.json,
  * unit_pref.dat, ki_base.dat, ramp_assist.dat, tz.dat, display_power.dat,
- * iter_tune.bin, relay_cycles.dat, relay_names.dat, zone_normals.dat) with
+ * relay_cycles.dat, relay_names.dat, zone_normals.dat) with
  * multi-digit sizes ~470 B. Measured total: 3153 B (3123 B rendered plus 30 B
  * for the longest esp_err name), which would leave only ~0 B in the old 3072 B
  * buffer, so the buffer is now 4608 B (CFG_FS_STATUS_HANDLER_JSON_BUF; raised from
@@ -1843,15 +1870,8 @@ static esp_err_t cfgfs_status_get_handler(httpd_req_t *req)
         aux_outputs_cfg_get_dualwrite_status(&file_valid, &file_rev, &nvs_valid, &nvs_rev, &diverged);
         cfgfs_add_item(items, &n_items, "aux_outputs", file_valid, file_rev, nvs_valid, nvs_rev, diverged);
     }
-    /* Owner decision 2026-10-07: iter_tune closed like zones/profiles/prefs;
-     * favorites, ct_verify, setup-wizard progress and the live-edit record moved
+    /* Owner decision 2026-10-07: favorites, ct_verify, setup-wizard progress and the live-edit record moved
      * to cfg (cfg-only writes, NVS read fallback). */
-    {
-        bool file_valid = false, nvs_valid = false, diverged = false;
-        uint32_t file_rev = 0, nvs_rev = 0;
-        iter_tune_store_get_dualwrite_status(&file_valid, &file_rev, &nvs_valid, &nvs_rev, &diverged);
-        cfgfs_add_item(items, &n_items, "iter_tune", file_valid, file_rev, nvs_valid, nvs_rev, diverged);
-    }
     {
         bool file_valid = false, nvs_valid = false, diverged = false;
         uint32_t file_rev = 0, nvs_rev = 0;
@@ -1997,9 +2017,6 @@ static void cfgfs_file_write_job(void *arg)
     job->result = cfg_fs_write_atomic(job->name, job->bytes, job->len);
 }
 
-extern esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
-extern bool uart_bridge_ext_is_on_flash_worker(void);
-
 /* POST /api/cfgfs/file?name=<file>[&raw=1] (ROUTE_TIER_ADMIN, restore primitive).
  * Audit M7: the body is validated by the firmware's own loader for that file
  * (cfgfs_file_check_write) BEFORE anything is written; a failure answers 400
@@ -2031,6 +2048,7 @@ static esp_err_t cfgfs_file_post_handler(httpd_req_t *req)
     {
         sys_mode_snapshot_t mode_snap = { 0 };
         relay_authority_heat_run_active(&mode_snap.profile_running, &mode_snap.autotune_running);
+        mode_snap.restore_in_flight = zones_config_batch_refuses_writer(); /* CFGOWN: batch owner */
         char mode_reason[SYSTEM_MODE_GATE_REASON_MAX];
         mode_reason[0] = '\0';
         if (system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &mode_snap, mode_reason, sizeof(mode_reason))) {

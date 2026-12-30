@@ -1,0 +1,11 @@
+ATSWMAT 33000:0.03,0.7161,0.9502:2:1100: first 422/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)" | windows 6 | min swing/h 0.87 | bar/h 0.30 | 8s
+ATSWMAT 33000:0.045,0.7161,0.9502:2:1100: first 404/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)" | windows 6 | min swing/h 0.88 | bar/h 0.30 | 7s
+ATSWMAT 33000:0.06,0.7161,0.9502:2:1100: first 391/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)" | windows 3 | min swing/h 1.19 | bar/h 0.30 | 7s
+ATSWMAT 33000:0.06,0.7161,0.9502:2:1000: first 391/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)" | windows 6 | min swing/h 1.17 | bar/h 0.30 | 6s
+ATSWMAT 33000:0.10,0.7161,0.9502:2:1000: first 377/147/135 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)" | windows 6 | min swing/h 1.33 | bar/h 0.30 | 7s
+ATSWMAT 33000:0.06,0.7161,0.9502:2:1222: first 391/147/135 state 5 flags 0x404010C reason "relay measured: four settled cycles (cap suppressed 0)" | windows 6 | min swing/h 1.01 | bar/h 0.30 | 6s
+ATSWMAT 22000:0.06,0.7161,0.9502:2:1222: first 319/138/123 state 5 flags 0x40144 reason "relay measured: four settled cycles (cap suppressed 0)" | windows 6 | min swing/h 0.87 | bar/h 0.30 | 6s
+ATSWMAT 33000:0.06,0.7161,0.9502:2:910: first 391/147/135 state 5 flags 0x41030E reason "dwell ended at the 4 h maximum without settling: flagged not soaked" | windows 0 | min swing/h nan | bar/h nan | 6s
+ATSWMAT 33000:0.03,0.7161,0.9502:2:910: first 422/147/135 state 5 flags 0x4010C reason "relay measured: four settled cycles (cap suppressed 0)" | windows 3 | min swing/h 1.27 | bar/h 0.30 | 6s
+ATSWMAT 22000:0.06,0.7161,0.9502:2:910: first 319/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)" | windows 6 | min swing/h 2.03 | bar/h 0.30 | 6s
+ATSWMAT ::2:910: first 203/138/123 state 5 flags 0x4010E reason "relay measured: four settled cycles (cap suppressed 0)" | windows 9 | min swing/h 3.89 | bar/h 0.30 | 6s

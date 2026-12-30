@@ -496,23 +496,6 @@ static void test_pref_cfg_fs(void)
         TEST_CHECK(!rok2, "MED-3: I/O error + retired-NVS store: no adoption");
         TEST_CHECK(rok3, "MED-3 control: the ordinary resolve still adopts the NVS copy (stale is harmless there)");
     }
-    {
-        char p[300];
-        snprintf(p, sizeof(p), "%s/big.bin", BASE);
-        FILE *f = fopen(p, "wb");
-        uint8_t hdr[4 + BIG + 3];
-        memset(hdr, 0, sizeof(hdr));
-        hdr[4] = 2;
-        fwrite(hdr, 1, sizeof(hdr), f);
-        fclose(f);
-        uint8_t ver = 0;
-        TEST_CHECK(pref_cfg_fs_probe_newer_wrong_size("big.bin", BIG, 0, 1, &ver) && ver == 2,
-                   "newer-version wrong-size file detected");
-        arm_oom(4 + PREF_CFG_FS_MAX_LARGE_ITEM + 64, 1);
-        bool pn = pref_cfg_fs_probe_newer_wrong_size("big.bin", BIG, 0, 1, &ver);
-        disarm_oom();
-        TEST_CHECK(pn, "K10-11: probe_newer alloc failure answers 'cannot decide' (newer), so the file is kept");
-    }
 }
 
 static ct_verify_blob_t good_blob(void)

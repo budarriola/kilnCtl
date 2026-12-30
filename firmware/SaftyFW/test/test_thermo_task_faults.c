@@ -36,6 +36,7 @@
 #include "../src/safety_guards.h"
 #include "../src/tasks/tick_timing.h"
 #include "../src/tasks/thermo_task.h"
+#include "../src/tasks/sensor_reverify.h"
 
 #define TEST_CS_GPIO    11u
 #define TEST_FAULT_GPIO 12u
@@ -60,7 +61,7 @@ typedef struct {
     drdy_mode_t drdy;
 } step_t;
 
-#define MAX_STEPS 40
+#define MAX_STEPS 180
 
 static const step_t   *s_steps;
 static unsigned        s_nsteps;
@@ -474,7 +475,20 @@ static void test_tc_sheath_lead(void)
  * thermo_task runs) produces the lead and the real safety_guards_tick() judges
  * S1 against abs_max 1250 C at the 0.1 s tick. Times are seconds after the
  * stick: true crossing, S1 on raw (tau 0) and S1 with tau_set. */
-static void s1_stuck_on(float tau_true, float tau_set, float *t_true, float *t_raw, float *t_comp)
+/* A tube whose lag falls with temperature as on a heavier tube geometry (93/43/28/21 s at 600/900/1100/1250 C): a fixed table, not the production cap. */
+static float heavy_tube_tau_s(float t_c)
+{
+    static const float tt[4] = {600.0f, 900.0f, 1100.0f, 1250.0f};
+    static const float ss[4] = {93.0f, 43.0f, 28.0f, 21.0f};
+    if (t_c <= tt[0]) return ss[0];
+    if (t_c >= tt[3]) return ss[3];
+    for (int i = 1; i < 4; i++) {
+        if (t_c <= tt[i]) return ss[i - 1] + (ss[i] - ss[i - 1]) * (t_c - tt[i - 1]) / (tt[i] - tt[i - 1]);
+    }
+    return ss[3];
+}
+
+static void s1_stuck_on(float tau_true, float tau_set, float *t_true, float *t_raw, float *t_comp, float *T_raw, float *T_comp)
 {
     safety_guard_cfg_t cfg = guard_cfg();
     cfg.abs_max_temp_c = 1250.0f;
@@ -489,7 +503,9 @@ static void s1_stuck_on(float tau_true, float tau_set, float *t_true, float *t_r
     for (int i = 0; i < 40000; i++) {
         float t = (float)i * dt;
         T += (0.5f - (T - 20.0f) / 3000.0f) * dt;
-        Tj = tau_true > 0.0f ? Tj + (T - Tj) * (dt / tau_true) : T;
+        /* a FIXED-lag plant (a constant, or the heavy-tube table when tau_true < 0), never the production function */
+        float tau_p = tau_true < 0.0f ? heavy_tube_tau_s(Tj) : tau_true;
+        Tj = tau_p > 0.0f ? Tj + (T - Tj) * (dt / tau_p) : T;
         float est = tc_lag_comp_step(&lag, tau_set, Tj, true, dt, NULL);
         safety_guard_input_t in;
         memset(&in, 0, sizeof(in));
@@ -498,39 +514,81 @@ static void s1_stuck_on(float tau_true, float tau_set, float *t_true, float *t_r
         in.cj_c = 25.0f;
         in.dt_s = dt;
         in.current_sensing_commissioned = true;
-        in.sample_counter_advancing = true;
         in.link_up = true;
         if (*t_true < 0.0f && T >= 1250.0f) *t_true = t;
         if (*t_raw < 0.0f && safety_guards_tick(&g_raw, &cfg, &in) && g_raw.reason == SAFETY_TRIP_OVERTEMP)
-            *t_raw = t;
+            { *t_raw = t; *T_raw = T; }
         in.tc_lead_c = est - Tj;
         if (*t_comp < 0.0f && safety_guards_tick(&g_comp, &cfg, &in) && g_comp.reason == SAFETY_TRIP_OVERTEMP)
-            *t_comp = t;
+            { *t_comp = t; *T_comp = T; }
         if (*t_true >= 0.0f && *t_raw >= 0.0f && *t_comp >= 0.0f) break;
     }
 }
 
-static void test_tc_sheath_s1_sim(void)
+/* Pins the Pico side of the lead cap (param 0x010B = 60, and 90 / 240 above 60 s). A flat hold, then a steady ramp: the lead follows the two-stage filter response
+ * tau_eff * r * (1 - e^-x (1 + x)), x = t / tf, tf = clamp(tau_eff / 4, 5, 60). At 450-550 C tau_eff is 60 s (tf 15); above 1250 C it is 15 s (tf 5), so the
+ * same ramp gives about 26 x r at 500 C and 14 x r at 1260 C -- the old fixed 60 s lead would give 26 x r at both. (The harness stops delivering
+ * valid samples after about 200 steps, so the ramp is observed in its transient.) */
+static void test_tc_sheath_cap_pin(void)
 {
-    TEST_SECTION("thermo_task + safety_guards -- S1 stuck-on sim with TC sheath lag");
-    static const float taus[] = {60.0f, 180.0f, 300.0f};
-    printf("  S1 stuck-on tau_true tau_set | true_cross raw_trip comp_trip (s)\n");
-    for (unsigned ti = 0; ti < 3; ti++) {
-        float tt = taus[ti];
-        const float sets[] = {tt, 0.5f * tt, 1.5f * tt};
-        for (int k = 0; k < 3; k++) {
-            float tx, tr, tc;
-            s1_stuck_on(tt, sets[k], &tx, &tr, &tc);
-            printf("              %7.0f  %6.0f | %10.1f %8.1f %9.1f\n", (double)tt, (double)sets[k], (double)tx,
-                   (double)tr, (double)tc);
-            TEST_CHECK(tx >= 0.0f && tr >= 0.0f && tc >= 0.0f, "S1 sim: everything crosses");
-            TEST_CHECK(tc <= tr, "S1 sim: with the lead, S1 never trips later than raw");
-            TEST_CHECK(tr > tx, "S1 sim: raw S1 trips after the true crossing (the sheath lag)");
-            if (k == 0) {
-                TEST_CHECK(tc - tx < (tr - tx) / 3.0f + 5.0f, "S1 sim: correct tau removes most of the trip delay");
-            }
+    TEST_SECTION("thermo_task loop -- TC sheath lead cap at 0x010B = 60 (60 s lead at 500 C, 15 s lead above 1250 C)");
+    const float starts[] = {450.0f, 1260.0f, 1260.0f, 1260.0f};
+    const uint16_t settings[] = {60u, 60u, 90u, 240u};
+    const float want_tau[] = {60.0f, 15.0f, 22.5f, 22.5f};
+    const float want_tf[] = {15.0f, 5.0f, 5.625f, 5.625f};
+    enum { FLAT = 20 };
+    static step_t st[MAX_STEPS];
+    for (unsigned k = 0; k < 4; k++) {
+        setup_chip(true);
+        tt_stub_set_tc_sheath_tau_s(settings[k]);
+        for (unsigned i = 0; i < MAX_STEPS - 10; i++)
+            st[i] = good_step(starts[k] + (i < FLAT ? 0.0f : 0.25f * (float)(i - FLAT + 1)));
+        const unsigned n = MAX_STEPS - 10;
+        run_steps(st, n);
+        float dt_s = (float)(uint32_t)(s_out[n - 1].timestamp_ms - s_out[n - 2].timestamp_ms) / 1000.0f;
+        float rate = 0.25f / dt_s;
+        TEST_CHECK(s_out[n - 1].valid && dt_s > 0.0f, "the ramp was delivered");
+        /* two observation times: early in the ramp the lead is about 8 t^2 r / tau (it separates a 60 s from a 45 s tau), late it
+         * approaches tau r (it separates 60 s from 15 s) */
+        const unsigned obs[] = {FLAT + 50, n};
+        for (unsigned o = 0; o < 2; o++) {
+            float x = ((float)(obs[o] - FLAT) * dt_s) / want_tf[k];
+            float want = want_tau[k] * rate * (1.0f - expf(-x) * (1.0f + x));
+            float got = s_out[obs[o] - 1].tc_lead_c;
+            printf("  start %.0f C, step %u: dt %.3f s, lead %.3f C, want %.3f C (tau_eff %.0f s)\n", (double)starts[k], obs[o], (double)dt_s,
+                   (double)got, (double)want, (double)want_tau[k]);
+            TEST_CHECK_NEAR(got, want, 0.08f * want,
+                            k == 0 ? "0x010B 60 at 500 C: the lead is the 60 s lead"
+                                   : (k == 1 ? "0x010B 60 above 1250 C: the lead is the capped 15 s lead"
+                                             : (k == 2 ? "0x010B 90 above 1250 C: the lead is the 22.5 s lead" : "0x010B 240 above 1250 C: acts as 90, the 22.5 s lead")));
         }
     }
+    tt_stub_set_tc_sheath_tau_s(0u);
+}
+
+static void test_tc_sheath_s1_sim(void)
+{
+    TEST_SECTION("thermo_task + safety_guards -- S1 stuck-on sim with TC sheath lag (fixed-lag plants)");
+    /* Plants are constants (or the heavy table), never tc_lag_comp_effective_tau_s. The lead is capped at 1250 C, so a tube that lags more than
+     * the cap there is compensated less than its lag: the invariant is that S1 with the lead never trips later than S1 on the raw reading, and
+     * the cost is the true temperature at each trip (printed). */
+    printf("  S1 stuck-on tube setting | true_cross raw_trip comp_trip (s) | true T at raw / comp trip (C)\n");
+    static const struct { float tube; float set; const char *name; } rows[] = {
+        {60.0f, 60.0f, "fixed 60"}, {300.0f, 300.0f, "fixed 300"}, {-1.0f, 60.0f, "heavy"}, {-1.0f, 90.0f, "heavy"},
+    };
+    float heavy_comp[2] = {0, 0}, heavy_T[2] = {0, 0};
+    for (unsigned k = 0; k < 4; k++) {
+        float tx, tr, tc, Tr = 0.0f, Tc = 0.0f;
+        s1_stuck_on(rows[k].tube, rows[k].set, &tx, &tr, &tc, &Tr, &Tc);
+        printf("  %-9s %9.0f | %10.1f %8.1f %9.1f | %8.1f %8.1f\n", rows[k].name, (double)rows[k].set, (double)tx, (double)tr, (double)tc, (double)Tr, (double)Tc);
+        TEST_CHECK(tx >= 0.0f && tr >= 0.0f && tc >= 0.0f, "S1 sim: everything crosses");
+        TEST_CHECK(tc <= tr, "S1 sim: with the lead, S1 never trips later than raw");
+        TEST_CHECK(tr > tx, "S1 sim: raw S1 trips after the true crossing (the sheath lag)");
+        TEST_CHECK(Tc <= Tr, "S1 sim: the true temperature at the compensated trip is no higher than at the raw trip");
+        if (k >= 2) { heavy_comp[k - 2] = tc; heavy_T[k - 2] = Tc; }
+    }
+    TEST_CHECK(heavy_comp[1] < heavy_comp[0], "S1 sim, heavy tube: a setting of 90 trips earlier than 60");
+    TEST_CHECK(heavy_T[1] < heavy_T[0], "S1 sim, heavy tube: the true temperature at the trip is lower with 90 than with 60");
 }
 
 static void test_recovery_after_fault_clears(void)
@@ -643,6 +701,63 @@ static void test_snapshot_stamped_from_hardware_timer(void)
                "timestamp_ms carries the hardware-timer clock, not the tick-derived one");
 }
 
+// sensor_reverify wiring in the REAL thermo_task loop (400b385f5 review).
+static void test_reverify_wiring(void)
+{
+    TEST_SECTION("thermo_task loop -- sensor_reverify wiring (configure BEFORE sample counting)");
+    // (b) forced reapply path: configure() must be preceded by on_configure(), else the latch
+    // can never settle (cfg_gen stays behind note_gen).
+    {
+        setup_chip(true);
+        sensor_reverify_reset_for_test();
+        sensor_reverify_note();
+        uint8_t readback[2] = { 0x00u, 0x23u };
+        (void)fake_spi_script_rx(max31856_spi_device_for_test(), readback, sizeof(readback));
+        thermo_task_request_tc_type_reapply();
+        step_t steps[4] = { good_step(100.0f), good_step(100.0f), good_step(100.0f), good_step(100.0f) };
+        run_steps(steps, 4);
+        TEST_CHECK(s_out[3].valid, "precondition: reapplied channel publishes valid samples");
+        TEST_CHECK(!sensor_reverify_pending(),
+                   "forced reapply: on_configure runs before configure, 2 verified samples settle the latch");
+    }
+    // (b) nothing configured after the note => stays pending however many samples arrive.
+    {
+        setup_chip(true);
+        sensor_reverify_reset_for_test();
+        sensor_reverify_note();
+        step_t steps[4] = { good_step(100.0f), good_step(100.0f), good_step(100.0f), good_step(100.0f) };
+        run_steps(steps, 4);
+        TEST_CHECK(sensor_reverify_pending(), "no configure since the note: latch never settles from old-config samples");
+    }
+    // (c) samples that are not valid+verified must not count: faulted samples after a reapply.
+    {
+        setup_chip(true);
+        sensor_reverify_reset_for_test();
+        sensor_reverify_note();
+        uint8_t readback[2] = { 0x00u, 0x23u };
+        (void)fake_spi_script_rx(max31856_spi_device_for_test(), readback, sizeof(readback));
+        thermo_task_request_tc_type_reapply();
+        step_t steps[4] = { sr_step(100.0f, 0x01u), sr_step(100.0f, 0x01u), sr_step(100.0f, 0x01u),
+                            sr_step(100.0f, 0x01u) };
+        run_steps(steps, 4);
+        TEST_CHECK(!s_out[3].valid, "precondition: faulted samples are invalid");
+        TEST_CHECK(sensor_reverify_pending(), "invalid samples never count toward verification");
+    }
+    // (c) reapply whose CR1 readback mismatches: unverified, never settles.
+    {
+        setup_chip(true);
+        sensor_reverify_reset_for_test();
+        sensor_reverify_note();
+        uint8_t readback[2] = { 0x00u, 0x00u };
+        (void)fake_spi_script_rx(max31856_spi_device_for_test(), readback, sizeof(readback));
+        thermo_task_request_tc_type_reapply();
+        step_t steps[3] = { good_step(100.0f), good_step(100.0f), good_step(100.0f) };
+        run_steps(steps, 3);
+        TEST_CHECK(sensor_reverify_pending(), "unverified CR1 readback never settles the latch");
+    }
+    sensor_reverify_reset_for_test();
+}
+
 void run_test_thermo_task_faults(void)
 {
     test_healthy_baseline();
@@ -655,9 +770,11 @@ void run_test_thermo_task_faults(void)
     test_drdy_silence_and_missed_edge();
     test_tc_offset();
     test_tc_sheath_lead();
+    test_tc_sheath_cap_pin();
     test_tc_sheath_s1_sim();
     test_recovery_after_fault_clears();
     test_stale_publish_never_reads_good();
     test_stuck_reading_documented();
     test_snapshot_stamped_from_hardware_timer();
+    test_reverify_wiring();
 }

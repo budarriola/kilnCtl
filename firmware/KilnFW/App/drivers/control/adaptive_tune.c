@@ -1,8 +1,8 @@
 // adaptive_tune.c -- PID_EXPANSION_PLAN.md Phase 7d: refine a zone's
 // steady-state gain (K_dc) from the settled DWELLS every ordinary firing
 // already produces, and, if the operator has opted in, quietly recompute
-// that zone's PID gains from the refined model through the SAME SIMC path
-// autotune's Accept uses (pid_autotune_tune_from_fopdt()). See adaptive_
+// that zone's PID gains by the K ratio (Kp, Ki, Kd all x k_old/k_new), keeping
+// the accepted tuning rule (C2). See adaptive_
 // tune.h for the full scope note.
 //
 // 2026-09-01 split (see adaptive_tune_internal.h's own top comment for the
@@ -647,6 +647,24 @@ void adaptive_tune_run_end(const profile_firing_run_record_t *rec, bool clean)
         return;
     }
     memset(plans, 0, sizeof(*plans));
+    // ELEMENT_AGING C6: read the executor's stretch_total_s (read-only snapshot, s_exec.lock taken and
+    // released inside the call, strictly before adaptive_tune_lock below -- the module's lock order).
+    // A 1.5 KB status struct is heap, not executor-task stack. Unreadable (no memory) = not excluded.
+    bool run_stretch_excluded = false;
+    float run_stretch_s = 0.0f;
+    bool run_finish_short_only = false; /* excluded because the run finished short, not because it was stretched: the logged reason says which */
+    if (clean) {
+        profile_exec_status_t *est = (profile_exec_status_t *)persist_scratch_alloc(sizeof(*est));
+        if (est) {
+            profile_executor_get_status(est);
+            // ramp_stretch_total_s is the sum of ramp-lock stretch and arrival-gate wait (status.c).
+            run_stretch_s = est->ramp_stretch_total_s;
+            bool finish_short = (est->finish_short & PE_FS_RUN) != 0u; /* the internal run flag, also when the user is told nothing */
+            free(est);
+            run_stretch_excluded = adaptive_tune_run_stretch_excluded(run_stretch_s, rec->duration_s) || finish_short;
+            run_finish_short_only = finish_short && !adaptive_tune_run_stretch_excluded(run_stretch_s, rec->duration_s);
+        }
+    }
     adaptive_tune_zone_plan_t *zone_plans;
     adaptive_tune_coupled_plan_t *coupled_plans;
     adaptive_tune_ensure_lock();
@@ -691,6 +709,15 @@ void adaptive_tune_run_end(const profile_firing_run_record_t *rec, bool clean)
             skip_reason = "zone not active in this profile's zone mask -- not used as training data";
         } else if (!clean) {
             skip_reason = "run was faulted or stopped early -- not used as training data";
+        } else if (run_stretch_excluded) {
+            if (run_finish_short_only) {
+                snprintf(excluded_reason_buf, sizeof(excluded_reason_buf), "run finished short of its target (finish-short flag) -- not used as training data");
+            } else {
+                snprintf(excluded_reason_buf, sizeof(excluded_reason_buf),
+                         "run stretched %.0f s (>%.0f%% of planned) -- not used as training data", (double)run_stretch_s,
+                         (double)(ADAPTIVE_TUNE_STRETCH_EXCLUDE_FRAC * 100.0f));
+            }
+            skip_reason = excluded_reason_buf;
         } else {
             uint32_t total = zr->stats.sample_count + zr->stats.excluded_sample_count;
             if (total > 0 &&
@@ -1004,10 +1031,55 @@ static void adaptive_tune_migrate_enable_flags(void)
     hal_kv_close(&h);
 }
 
+// ELEMENT_AGING_PLAN C6 one-shot (owner 2026-11-19: ON by default, existing boards included): switch
+// adaptive tune ON for every zone that already holds an accepted STEP model, once. Marker in the same
+// adap_tune namespace as the U2 migration; written only after every write succeeded, so a partial
+// failure retries whole. After the marker is set an operator's OFF is never overridden. Direct hal_kv
+// access for the same boot-order reason as adaptive_tune_migrate_enable_flags().
+// "Accepted STEP model" = model_k_dc > 0 and autotune_baseline_k_dc > 0 (the baseline is written only
+// by a full STEP Accept or the first learner refine) -- there is no per-zone tuning_method getter.
+static void adaptive_tune_migrate_c6_enable(void)
+{
+    hal_kv_handle_t h;
+    if (hal_kv_open(&h, ADAPTIVE_TUNE_NVS_NAMESPACE, HAL_KV_MODE_READ_WRITE, ADAPTIVE_TUNE_NVS_PARTITION) != HAL_OK) {
+        return;
+    }
+    uint8_t done = 0;
+    if (hal_kv_get_u8(&h, ADAPTIVE_TUNE_NVS_KEY_C6_MIGRATED, &done) == HAL_OK && done) {
+        hal_kv_close(&h);
+        return;
+    }
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        float k = 0.0f, t = 0.0f, d = 0.0f, base = 0.0f;
+        bool has_model = zones_config_get_model(zi, &k, &t, &d) && k > 0.0f &&
+                         zones_config_get_autotune_baseline_k_dc(zi, &base) && base > 0.0f;
+        if (!has_model || zones_config_get_adaptive_tune_enabled(zi)) {
+            continue;
+        }
+        if (!zones_config_set_adaptive_tune_enabled(zi, true)) {
+            ESP_LOGE(ADAPTIVE_TUNE_TAG, "C6 migrate: zone %u enable write failed -- retry next boot (marker not set)",
+                     (unsigned)zi);
+            hal_kv_close(&h);
+            return;
+        }
+        ESP_LOGW(ADAPTIVE_TUNE_TAG, "C6 migrate: zone %u has an accepted step model -- adaptive tune switched ON (one-shot)",
+                 (unsigned)zi);
+    }
+    hal_status_t m = hal_kv_set_u8(&h, ADAPTIVE_TUNE_NVS_KEY_C6_MIGRATED, 1);
+    if (m == HAL_OK) {
+        m = hal_kv_commit(&h);
+    }
+    if (m != HAL_OK) {
+        ESP_LOGE(ADAPTIVE_TUNE_TAG, "C6 migrate: marker write failed: %s -- retry next boot", hal_status_to_name(m));
+    }
+    hal_kv_close(&h);
+}
+
 void adaptive_tune_load_enable_flags(void)
 {
     adaptive_tune_ensure_lock();
     adaptive_tune_migrate_enable_flags();
+    adaptive_tune_migrate_c6_enable();
     xSemaphoreTake(adaptive_tune_lock, portMAX_DELAY);
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         adaptive_tune_zones[zi].enabled = zones_config_get_adaptive_tune_enabled(zi);
@@ -1042,7 +1114,7 @@ void adaptive_tune_load_enable_flags(void)
 // this board every time) -- and, same as adaptive_tune_set_enabled() just
 // above, dispatched OUTSIDE the lock.
 //
-// RE-ENTRANCY, not just lock order: autotune_engine_accept() -- this
+// RE-ENTRANCY, not just lock order: the former one-zone accept -- this
 // function's only caller -- can itself already be running ON the flash-safe
 // worker task when reached over the UART bridge (uart_bridge_ext.c's
 // AUTOTUNE_CMD_ACCEPT runs the whole switch body, including this call, on
@@ -1126,6 +1198,32 @@ void adaptive_tune_clear_ki_baseline(uint8_t zone_index)
     }
 }
 
+bool adaptive_tune_k_dc_ratio(uint8_t zone_index, float *out)
+{
+    if (out) {
+        *out = 0.0f;
+    }
+    float k_dc, tau_s, dead_time_s, baseline;
+    if (!out || zone_index >= MAX31856_CHANNEL_COUNT || !zones_config_get_model(zone_index, &k_dc, &tau_s, &dead_time_s) ||
+        !(k_dc > 0.0f) || !zones_config_get_autotune_baseline_k_dc(zone_index, &baseline) || !(baseline > 0.0f)) {
+        return false;
+    }
+    *out = k_dc / baseline;
+    return true;
+}
+
+bool adaptive_tune_run_stretch_excluded(float stretch_total_s, uint32_t duration_s)
+{
+    if (!(stretch_total_s > 0.0f)) {
+        return false;
+    }
+    float planned_s = (float)duration_s - stretch_total_s;
+    if (planned_s < 1.0f) {
+        planned_s = 1.0f;
+    }
+    return stretch_total_s > ADAPTIVE_TUNE_STRETCH_EXCLUDE_FRAC * planned_s;
+}
+
 bool adaptive_tune_get_enabled(uint8_t zone_index)
 {
     if (zone_index >= MAX31856_CHANNEL_COUNT) {
@@ -1198,6 +1296,13 @@ void adaptive_tune_get_status(uint8_t zone_index, adaptive_tune_zone_status_t *o
     out->ki_applied = z->ki_applied;
     strncpy(out->ki_refusal_reason, z->ki_refusal_reason, sizeof(out->ki_refusal_reason) - 1);
     out->revert_available = z->revert_available;
+    float kr = 0.0f;
+    if (adaptive_tune_k_dc_ratio(zone_index, &kr)) {
+        out->k_dc_ratio_known = true;
+        out->k_dc_ratio = kr;
+        out->elements_weak = kr < ADAPTIVE_TUNE_K_RATIO_WEAK;
+        out->k_dc_frozen = kr < ADAPTIVE_TUNE_K_RATIO_FREEZE;
+    }
     xSemaphoreGive(adaptive_tune_lock);
 }
 
@@ -1246,7 +1351,7 @@ adaptive_tune_revert_result_t adaptive_tune_revert(uint8_t zone_index, char *rea
     // never nested the other way, same order every other call site in this
     // module keeps.
     /* Only state (RUNNING/PAUSED) is needed here -- use the narrow accessor
-     * profile_executor.h recommends rather than a 1512-byte profile_exec_
+     * profile_executor.h recommends rather than a 1752-byte profile_exec_
      * status_t stack local. This is reachable from the httpd task
      * (adaptive_tune_http.c's revert POST handler calls straight into this
      * function on its own 8192-byte stack). */
@@ -1280,7 +1385,7 @@ adaptive_tune_revert_result_t adaptive_tune_revert(uint8_t zone_index, char *rea
     }
     {
         // F2: the snapshot only applies while the live zone still holds exactly what the adaptive
-        // commit left. Any other writer since (Accept, PID POST, UART, iter_tune restore, backup
+        // commit left. Any other writer since (Accept, PID POST, UART, backup
         // import, kiln_cfg apply) makes it stale; reverting would overwrite their newer values.
         float lkp, lki, lkd, lk, lt, ld;
         const bool have = zones_config_get_pid(zone_index, &lkp, &lki, &lkd) &&
@@ -1301,6 +1406,7 @@ adaptive_tune_revert_result_t adaptive_tune_revert(uint8_t zone_index, char *rea
     z->write_in_flight = true;
     float kp = z->revert_kp, ki = z->revert_ki, kd = z->revert_kd;
     float k_dc = z->revert_k_dc, tau_s = z->revert_tau_s, dead_time_s = z->revert_dead_time_s;
+    const uint8_t revert_model_source = z->revert_model_source;
     bool base_valid = z->revert_ki_baseline_valid;
     float base_val = z->revert_ki_baseline;
     const float expect[3] = {z->revert_expect_kp, z->revert_expect_ki, z->revert_expect_kd};
@@ -1315,7 +1421,7 @@ adaptive_tune_revert_result_t adaptive_tune_revert(uint8_t zone_index, char *rea
     // F1/F3: one atomic model + gains write (single claim check, single lock section). The expected
     // prior is the adaptive-applied pair, so a writer landing since the check above is detected.
     zones_set_result_t wr = zones_config_set_model_and_pid_checked(zone_index, k_dc, tau_s, dead_time_s, kp, ki, kd,
-                                                                   expect);
+                                                                   expect, revert_model_source);
     bool ok = (wr == ZONES_SET_OK || wr == ZONES_SET_SAVE_FAILED);
     if (!ok) {
         xSemaphoreTake(adaptive_tune_lock, portMAX_DELAY);

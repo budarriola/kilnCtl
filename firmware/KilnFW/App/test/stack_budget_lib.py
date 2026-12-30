@@ -119,6 +119,7 @@ CALLX_RE = re.compile(r"\bcallx(?:0|4|8|12)\b")
 # screen_idle and lvgl. parse() keys on the symbol TYPE (zero_size_marker_addrs()), not on
 # names: three aliases share _stext's address and a name list missed one (REVIEW_XIPLAND LOW-1).
 L32R_RE = re.compile(r"\tl32r\t(a\d+),\s*[0-9a-f]+(?: <[^>]*>)? \(([0-9a-f]+) <([^>]+)>\)")
+WFR_RE = re.compile(r"\twfr\tf\d+,\s*(a\d+)\b")
 CALLX_REG_RE = re.compile(r"\tcallx(?:0|4|8|12)\t(a\d+)")
 _INSN_RE = re.compile(r"^[0-9a-f]+:\t[0-9a-f ]+\t(\S+)\s+(a\d+)\b")
 _NON_WRITING = ("s32", "s16", "s8", "ssi", "ssx", "b", "j", "call", "ret", "nop", "memw",
@@ -156,6 +157,13 @@ class LongCallTracker:
             if ent is None:
                 return None
             return sorted(ent[0]), ent[1]
+        m = WFR_RE.search(line)
+        if m:
+            # `wfr fN, aM` moves the register into the FPU: the l32r literal was a float
+            # constant whose bit pattern happens to equal a flash address (40.0f = 0x42200000),
+            # not a call target. Drop only that register's pending literals.
+            self.regs.pop(m.group(1), None)
+            return None
         m = _INSN_RE.match(line)
         if m and self.regs and (m.group(1).startswith(_WRITING_EXCEPTIONS)
                                 or not m.group(1).startswith(_NON_WRITING)):
@@ -170,6 +178,208 @@ class LongCallTracker:
 # really part of the current function from a line objdump merely PRINTED
 # under that function's caption -- see symbol_sizes() below.
 LINE_ADDR_RE = re.compile(r"^([0-9a-f]+):\t")
+
+
+# MISALIGNED-AFTER-TRANSFER (2026-12-16). A function's symbol size can cover literal pools / pad
+# bytes placed after an unconditional `j`/`ret`; objdump's linear sweep then decodes the pad as
+# instructions and can stay misaligned for several instructions, so the REAL code that a branch
+# targets (mbedtls_ecp_group_load: `j 421701cf`, but the sweep has a line at 421701cd/421701d0)
+# is shown as garbage: a fabricated `call12 uart_protocol_rx_task` appeared there and a real call
+# in the span would be missed. A taken branch's target is a true instruction boundary, so
+# preprocess() re-disassembles from every such mid-instruction target that follows an
+# unconditional transfer and splices the aligned lines in until the two decodes resync.
+#
+# A wrong splice DROPS live code (a false negative: the dangerous direction for a stack gate), so
+# a splice is taken only when ALL of these hold (each is covered by its own test):
+#   header   the replaced span crosses no function header
+#   span     the replaced span is at most 16 lines
+#   pad      the gap between the end of the transfer and the target is 0..3 bytes (real pad), so
+#            no live instruction can sit between them
+#   rdbr     no branch found in ANY re-decoded text lands in [transfer end, target): live code
+#            there would be reachable only through a branch the misaligned sweep never showed
+#            (__dtoa_engine 0x421b56dc, hostap_recv_mgmt 0x42178cac)
+#   tgt      no branch of the sweep lands on a line of the replaced span
+#   end      the splice ends at the END of the re-decode's first unconditional transfer (or at
+#            the first resync, if earlier); the sweep is kept from there on
+#   garbage  the re-decoded lines used hold no `ill`/`.byte`/`ee.*` (a re-decode from a bogus target ran into data:
+#            lmacProcessTxError 0x421969df; pad after the transfer is legitimate)
+#   source   at least one branch to the target comes from a line that is not itself inside a span
+#            replaced in the same pass (a branch decoded out of garbage cannot vouch for a target)
+#   jx       the function has no `jx` (jump table: case blocks have no explicit branch)
+# Passes repeat until stable; still changing after the cap is an ElfParseError. The result is
+# cached next to the ELF (sha256 of the input text + of this source).
+_UNCOND_RE = re.compile(r"\t(?:j|ret(?:w)?(?:\.n)?)(?:\s|$)")
+_JX_RE = re.compile(r"\tjx\s")
+# Mnemonics a sweep only produces when it is decoding data: `ill`, stray `.byte`, and the ESP32-S3
+# `ee.*` vector ops (never emitted by this C code).
+_GARBAGE_RE = re.compile(r"\t(?:ill|\.byte|\.short|\.word|ee\.\w+)\b")
+_BRANCH_TGT_RE = re.compile(r"\t(?:j(?:\.l)?|b[\w.]*|loop[\w.]*)\s+(?:a\d+, )?(?:[-\w]+, )?([0-9a-f]{8})\b")
+_REALIGN_MAX_PASSES = 32
+_REALIGN_MAX_SPAN_LINES = 16
+_REALIGN_MAX_PAD_BYTES = 3
+
+
+def _insn_len(line):
+    """Byte length of the instruction on a disassembly line (from its raw-bytes column)."""
+    parts = line.split("\t")
+    return len(parts[1].replace(" ", "")) // 2 if len(parts) > 1 else 0
+
+
+def _realign_cache_path(elf):
+    return elf + ".sbpre.gz"
+
+
+def _realign_cache_key(elf, out):
+    """sha256 of the INPUT objdump text plus sha256 of this module's own source (no hand-bumped
+    version number) plus the ELF's size and mtime."""
+    import hashlib
+    st = os.stat(elf)
+    with open(os.path.abspath(__file__), "rb") as f:
+        src = hashlib.sha256(f.read()).hexdigest()
+    return (f"{hashlib.sha256(out.encode('utf-8', 'surrogateescape')).hexdigest()}|{src}|"
+            f"{os.path.abspath(elf)}|{st.st_mtime_ns}|{st.st_size}")
+
+
+def preprocess(objdump, elf, out):
+    """Repeat _realign_once until nothing changes (a splice can expose the next misaligned
+    target: the redecode from one target is linear and does not know the following one).
+    Cached per ELF (sha256 of the input text + of this source) next to the ELF."""
+    import gzip
+    key = None
+    try:
+        key = _realign_cache_key(elf, out)
+        with gzip.open(_realign_cache_path(elf), "rt", encoding="utf-8", newline="") as f:
+            if f.readline().rstrip("\n") == key:
+                return f.read()
+    except (OSError, ValueError, EOFError):
+        pass
+    for _ in range(_REALIGN_MAX_PASSES):
+        out, changed = _realign_once(objdump, elf, out)
+        if not changed:
+            break
+    else:
+        raise ElfParseError(
+            f"{elf}: objdump realignment still changing after {_REALIGN_MAX_PASSES} passes; "
+            "refusing to report a depth from an unstable decode")
+    if key is not None:
+        try:
+            tmp = f"{_realign_cache_path(elf)}.{os.getpid()}.tmp"
+            with gzip.open(tmp, "wt", encoding="utf-8", newline="") as f:
+                f.write(key + "\n")
+                f.write(out)
+            os.replace(tmp, _realign_cache_path(elf))
+        except OSError:
+            pass
+    return out
+
+
+def _realign_once(objdump, elf, out):
+    """One realignment pass (see MISALIGNED-AFTER-TRANSFER above). Shared by both walkers."""
+    import bisect
+    lines = out.splitlines()
+    addr_of = []   # (addr, line index) of every instruction line, in order
+    hdr = []       # line indexes of function headers
+    for i, ln in enumerate(lines):
+        la = LINE_ADDR_RE.match(ln)
+        if la:
+            addr_of.append((int(la.group(1), 16), i))
+        elif FN_RE.match(ln):
+            hdr.append(i)
+    if not addr_of:
+        return out, False
+    addrs = [x for x, _ in addr_of]
+    aset = set(addrs)
+    tgts, jx_funcs, src_of = set(), set(), {}
+    for i, ln in enumerate(lines):
+        b = _BRANCH_TGT_RE.search(ln)
+        if b:
+            tgts.add(int(b.group(1), 16))
+            src_of.setdefault(int(b.group(1), 16), []).append(i)
+        if _JX_RE.search(ln):
+            jx_funcs.add(bisect.bisect_right(hdr, i))
+    cands = []   # (target, index into addr_of of the straddling line, index of the transfer)
+    for t in sorted(tgts):
+        if t in aset or t < addrs[0] or t > addrs[-1]:
+            continue
+        k = bisect.bisect_left(addrs, t) - 1
+        if k < 0 or t - addrs[k] > 3 or bisect.bisect_right(hdr, addr_of[k][1]) in jx_funcs:
+            continue   # not inside a decoded instruction, or a jump-table function
+        q = k - 1   # the nearest transfer BEFORE the straddling line
+        for _ in range(64):
+            if q < 0 or _UNCOND_RE.search(lines[addr_of[q][1]]):
+                break
+            q -= 1
+        if q >= 0 and _UNCOND_RE.search(lines[addr_of[q][1]]):
+            cands.append((t, k, q))
+
+    def redecode(c):
+        try:
+            r = subprocess.run([objdump, "-d", f"--start-address=0x{c[0]:x}",
+                                f"--stop-address=0x{c[0] + 0x80:x}", elf],
+                               capture_output=True, text=True)
+        except OSError:
+            return None
+        return r.stdout if r.returncode == 0 else None
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as ex:
+        texts = list(ex.map(redecode, cands))
+    news = []
+    rd_tgts = set()   # branch targets seen in ANY re-decoded text
+    for txt in texts:
+        new = [x for x in (txt or "").splitlines() if LINE_ADDR_RE.match(x)]
+        news.append(new)
+        for x in new:
+            b = _BRANCH_TGT_RE.search(x)
+            if b:
+                rd_tgts.add(int(b.group(1), 16))
+    fixes = []   # (first line index replaced, first line index kept, new lines, target)
+    for (t, k, q), new in zip(cands, news):
+        end_q = addrs[q] + _insn_len(lines[addr_of[q][1]])
+        if not 0 <= t - end_q <= _REALIGN_MAX_PAD_BYTES:                       # pad
+            continue
+        if any(end_q <= r < t for r in rd_tgts):                                # rdbr
+            continue
+        for n, x in enumerate(new):
+            a = int(LINE_ADDR_RE.match(x).group(1), 16)
+            j = bisect.bisect_left(addrs, a)
+            if a > t and j < len(addrs) and addrs[j] == a:
+                use = new[:n]           # the two decodes agree again here
+            elif _UNCOND_RE.search(x):
+                # End the splice at the END of the re-decode's first unconditional transfer: what
+                # follows it in the re-decode may be misaligned again while the sweep is already
+                # aligned (live code reached only from a branch inside the re-decode). Keep the
+                # sweep lines from there on; later passes realign them under the same guards.
+                use = new[:n + 1]
+                j = bisect.bisect_left(addrs, a + _insn_len(x))
+                if j >= len(addrs):
+                    break
+            else:
+                continue
+            lo, hi = addr_of[q][1] + 1, addr_of[j][1]
+            span = lines[lo:hi]
+            if (hi - lo <= _REALIGN_MAX_SPAN_LINES                               # span
+                    and not any(FN_RE.match(x2) for x2 in span)                  # header
+                    and not any(addrs[x2] in tgts for x2 in range(q + 1, j))     # tgt
+                    and not any(_GARBAGE_RE.search(x2) for x2 in use)):          # garbage
+                fixes.append((lo, hi, use, t))
+            break
+    # source: a target is vouched for only by a branch outside every span replaced in this pass
+    while True:
+        spans = [(f[0], f[1]) for f in fixes]
+        ok = [f for f in fixes
+              if any(not any(lo <= si < hi for lo, hi in spans) for si in src_of.get(f[3], ()))]
+        if len(ok) == len(fixes):
+            break
+        fixes = ok
+    last_hi, keep = -1, []
+    for fx in sorted(fixes, key=lambda f: f[:2]):
+        if fx[0] >= last_hi:   # drop overlapping fixes
+            keep.append(fx)
+            last_hi = fx[1]
+    for lo, hi, new, _t in reversed(keep):
+        lines[lo:hi] = new
+    return "\n".join(lines), bool(keep)
 
 
 def symbol_sizes(objdump, elf):
@@ -391,7 +601,7 @@ def parse(objdump, elf):
             f"but objdump could not disassemble it (corrupt/truncated/wrong format). objdump "
             f"stderr:\n{result.stderr.strip()}"
         )
-    out = result.stdout
+    out = preprocess(objdump, elf, result.stdout)
     sizes, marker_addrs = _read_symtab(objdump, elf)
     frames, calls, names, name_addrs, indirect = {}, {}, {}, {}, {}
     pending_lc = {}   # cur -> {(addr, name)}: long-call literals, filtered after the pass

@@ -33,6 +33,7 @@
  * full "every symbol whose linkage changed, and why" accounting. */
 
 #include "ui_page_home.h"
+#include "cooling_text.h" /* cooling_text_lead_t (ui_home_cool_refresh) */
 
 #include <stdio.h>
 #include <stdint.h>
@@ -60,9 +61,15 @@
 #include "heat_enable.h" /* heat_enable_is_granted() -- one of the gesture's three
                             * live preconditions. */
 #include "ui_page_home_graph.h"
+#include "time_sync.h"
+#include "esp_attr.h"
+#include <time.h>
 #include "ui_page_home_rail.h"
 #include "run_state.h"
 #include "ui_theme.h"
+#include "ui_label_util.h"
+
+void ui_home_chart_sig_reset(void);
 #include "ui_topbar.h"
 #include "wifi_status_ui.h"
 #include "zones_config_accessors.h"
@@ -76,14 +83,19 @@ extern const char *UI_HOME_TAG;
 
 /* ---- chart geometry / point-count constants, shared by build + chart +
  * refresh ------------------------------------------------------------- */
+/* Heights shared by ui_page_home.c (build, layout asserts) and ui_page_home_refresh.c (the TCNOISE line is as high as the progress block it alternates with):
+ * the one-line notice strip (16 px font + 2 x 3 px pad) and the progress block (pad 4 + track 8 + gap 2 + label 16). */
+#define UI_PAGE_HOME_STRIP_HEIGHT_PX (16 + 6)
+#define UI_PAGE_HOME_PROGRESS_WRAP_PX (UI_THEME_PADDING_PX / 2 + 8 + 2 + 16)
 #define UI_PAGE_HOME_REFRESH_MS 1000
-#define UI_PAGE_HOME_CHART_POINTS 30
+#define UI_PAGE_HOME_CHART_POINTS 120 /* 2026-12-25: was 30; at a 12 h axis one bucket is 6 min, so the curve ends within 3 min of now */
 #define UI_PAGE_HOME_Y_TICK_COUNT 6
 #define UI_PAGE_HOME_X_TICK_COUNT 4
 #define UI_PAGE_HOME_LEGEND_ROWS 2
 #define UI_PAGE_HOME_PLAN_COLOR_HEX 0x9966cc
-#define UI_PAGE_HOME_PLAN_DASH_WIDTH_PX 6
-#define UI_PAGE_HOME_PLAN_DASH_GAP_PX   4
+#define UI_PAGE_HOME_AVG_LINE_WIDTH_PX 4
+#define UI_PAGE_HOME_PLAN_LINE_WIDTH_PX 2
+#define UI_PAGE_HOME_X_ROW_PX 16 /* bottom padding of the chart: the time-axis row lives there, below the plot */
 
 /* ---- shared widget/state statics, built once in ui_page_home_build() and
  * read/written by refresh.c and (for a few) actions.c / chart.c ---------- */
@@ -105,8 +117,7 @@ extern int32_t s_ui_home_chart_axis_lo, s_ui_home_chart_axis_hi;
 extern bool s_ui_home_chart_y_ticks_visible;
 extern bool s_ui_home_axis_hold_have;
 extern int32_t s_ui_home_axis_hold_lo, s_ui_home_axis_hold_hi;
-extern bool s_ui_home_axis_hold_prev_active;
-extern uint32_t s_ui_home_axis_hold_prev_elapsed_s;
+extern uint32_t s_ui_home_axis_hold_epoch_s; /* the log epoch (its start second) the hold belongs to */
 extern lv_obj_t *s_ui_home_chart_x_tick_labels[UI_PAGE_HOME_X_TICK_COUNT];
 extern lv_obj_t *s_ui_home_chart_legend_row[UI_PAGE_HOME_LEGEND_ROWS];
 extern lv_obj_t *s_ui_home_chart_legend_swatch[UI_PAGE_HOME_LEGEND_ROWS];
@@ -129,6 +140,16 @@ extern lv_obj_t *s_ui_home_edit_btn;
 extern lv_obj_t *s_ui_home_edit_btn_label;
 extern ui_topbar_t s_ui_home_topbar;
 extern lv_obj_t *s_ui_home_status_label;
+
+/* LCD-COOL (owner 2026-12-26): the cooling banner above the graph row (ui_page_home_cool.c). Hidden = zero height. While it shows, the progress
+ * block, the lag/finish-short notice and the rail's watts line give way; a trip strip or a standing-divergence notice hides it. */
+#define UI_PAGE_HOME_COOL_BANNER_LINES 3
+#define UI_PAGE_HOME_COOL_BANNER_PX (UI_PAGE_HOME_COOL_BANNER_LINES * 16 + 6) /* montserrat_14 line 16 px, 3 px padding top and bottom */
+extern lv_obj_t *s_ui_home_cool_banner;
+extern bool s_ui_home_cool_visible;
+void ui_home_cool_refresh(const profile_exec_status_t *st, bool trip_or_divergence_visible, cooling_text_lead_t lead);
+/* LCDFIX: true while the kiln is cooling (the cooling service has a cooling report); *hot_c is its hottest reading. For the silent-safety-processor line, which then says both facts. */
+bool ui_home_cool_hot_now(float *hot_c);
 
 /* UI_PLAN.md 6.1 -- selected-profile name left of Start, tap opens the
  * profile picker page ("profile_picker", pick mode). Grows to absorb
@@ -159,7 +180,6 @@ void ui_home_profile_picked_cb(uint8_t profile_id);
 
 /* ---- helpers, defined in ui_page_home.c or ui_page_home_actions.c, used
  * from another file in the split -------------------------------------- */
-void ui_home_format_duration(uint32_t seconds, char *out, size_t out_cap);
 float ui_home_freezing_point_disp(unit_pref_t unit);
 
 /* ---- actions.c: Start/Stop/Pause handling, confirm dialogs, topbar menu
@@ -192,7 +212,12 @@ void ui_home_chart_y_tick_draw_event_cb(lv_event_t *e);
 void ui_home_chart_set_y_ticks(int32_t axis_lo, int32_t axis_hi, unit_pref_t unit);
 void ui_home_chart_hide_y_ticks(void);
 void ui_home_chart_set_x_ticks(float horizon_s, bool has_span);
-void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_planned);
+void ui_home_chart_set_legend_name(bool live);
+void ui_home_chart_draw_live(bool relay_phase);
+void ui_home_whole_axis_apply(float lo, float hi, unit_pref_t unit, bool firing, uint32_t epoch_s);
+ui_home_graph_mode_t ui_home_graph_mode_now(profile_exec_state_t state);
+void ui_home_chart_refresh_if_changed(void);
+void ui_home_chart_set_legend(bool has_span, bool has_actual_multi, bool has_planned, bool top_right);
 
 /* ---- refresh.c: the 1 Hz timer callback, called directly once from
  * ui_page_home_build() to paint real numbers before the first tick ------ */

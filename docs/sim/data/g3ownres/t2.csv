@@ -1,0 +1,33 @@
+plant,cone,pct,start,ct,seed,noise,extra,state,guard,trip_s,trip_zone,end_h,cones,msg
+ok3_at,6,100,18,0,-,-,G3O_C=0.2;G3O_CAP=6;G3O_FRAC=0.75,FAULT,guard 3,1403,2,0.390,-inf/-inf/-inf,heat commanded off 483s but temperature rose 24.6C -- possible welded 
+ok3_at,6,95,18,0,-,-,G3O_C=0.2;G3O_CAP=6;G3O_FRAC=0.75,FINISHED,,,,22.002,-0.32/+0.20/-0.86,
+ok3_at,6,100,28,0,-,-,G3O_C=0.2;G3O_CAP=6;G3O_FRAC=0.75,FINISHED,,,,19.356,-0.24/+0.15/-0.81,
+ok3_L,6,100,18,0,-,-,G3O_C=0.2;G3O_CAP=6;G3O_FRAC=0.75,FINISHED,,,,18.121,-0.26/+0.18/-0.84,
+ok3_at,6,100,18,0,-,-,G3O_C=0.3;G3O_CAP=8;G3O_FRAC=0.75,FAULT,guard 3,1533,2,0.426,-inf/-inf/-inf,heat commanded off 613s but temperature rose 28.1C -- possible welded 
+ok3_at,6,95,18,0,-,-,G3O_C=0.3;G3O_CAP=8;G3O_FRAC=0.75,FINISHED,,,,22.002,-0.32/+0.20/-0.86,
+ok3_at,6,100,28,0,-,-,G3O_C=0.3;G3O_CAP=8;G3O_FRAC=0.75,FINISHED,,,,19.356,-0.24/+0.15/-0.81,
+ok3_L,6,100,18,0,-,-,G3O_C=0.3;G3O_CAP=8;G3O_FRAC=0.75,FINISHED,,,,18.121,-0.26/+0.18/-0.84,
+ok3_at,6,100,18,0,-,-,G3O_C=0.3;G3O_CAP=10;G3O_FRAC=0.75,FAULT,guard 3,1550,2,0.431,-inf/-inf/-inf,heat commanded off 630s but temperature rose 28.5C -- possible welded 
+ok3_at,6,95,18,0,-,-,G3O_C=0.3;G3O_CAP=10;G3O_FRAC=0.75,FINISHED,,,,22.002,-0.32/+0.20/-0.86,
+ok3_at,6,100,28,0,-,-,G3O_C=0.3;G3O_CAP=10;G3O_FRAC=0.75,FINISHED,,,,19.356,-0.24/+0.15/-0.81,
+ok3_L,6,100,18,0,-,-,G3O_C=0.3;G3O_CAP=10;G3O_FRAC=0.75,FINISHED,,,,18.121,-0.26/+0.18/-0.84,
+ok3_at,6,100,18,0,-,-,G3O_C=0.4;G3O_CAP=8;G3O_FRAC=0.75,FAULT,guard 3,1533,2,0.426,-inf/-inf/-inf,heat commanded off 613s but temperature rose 28.1C -- possible welded 
+ok3_at,6,95,18,0,-,-,G3O_C=0.4;G3O_CAP=8;G3O_FRAC=0.75,FINISHED,,,,22.002,-0.32/+0.20/-0.86,
+ok3_at,6,100,28,0,-,-,G3O_C=0.4;G3O_CAP=8;G3O_FRAC=0.75,FINISHED,,,,19.356,-0.24/+0.15/-0.81,
+ok3_L,6,100,18,0,-,-,G3O_C=0.4;G3O_CAP=8;G3O_FRAC=0.75,FINISHED,,,,18.121,-0.26/+0.18/-0.84,
+ok3_at,6,100,18,0,-,-,G3O_C=0.4;G3O_CAP=10;G3O_FRAC=0.75,FINISHED,,,,19.454,-0.24/+0.15/-0.81,
+ok3_at,6,95,18,0,-,-,G3O_C=0.4;G3O_CAP=10;G3O_FRAC=0.75,FINISHED,,,,22.002,-0.32/+0.20/-0.86,
+ok3_at,6,100,28,0,-,-,G3O_C=0.4;G3O_CAP=10;G3O_FRAC=0.75,FINISHED,,,,19.356,-0.24/+0.15/-0.81,
+ok3_L,6,100,18,0,-,-,G3O_C=0.4;G3O_CAP=10;G3O_FRAC=0.75,FINISHED,,,,18.121,-0.26/+0.18/-0.84,
+ok3_at,6,100,18,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.65,FINISHED,,,,19.454,-0.24/+0.15/-0.81,
+ok3_at,6,95,18,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.65,FINISHED,,,,22.002,-0.32/+0.20/-0.86,
+ok3_at,6,100,28,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.65,FINISHED,,,,19.356,-0.24/+0.15/-0.81,
+ok3_L,6,100,18,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.65,FINISHED,,,,18.121,-0.26/+0.18/-0.84,
+ok3_at,6,100,18,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.6,FAULT,guard 3,1271,2,0.353,-inf/-inf/-inf,heat commanded off 351s but temperature rose 20.1C -- possible welded 
+ok3_at,6,95,18,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.6,FINISHED,,,,22.002,-0.32/+0.20/-0.86,
+ok3_at,6,100,28,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.6,FINISHED,,,,19.356,-0.24/+0.15/-0.81,
+ok3_L,6,100,18,0,-,-,G3O_C=0.4;G3O_CAP=12;G3O_FRAC=0.6,FINISHED,,,,18.121,-0.26/+0.18/-0.84,
+ok3_at,6,100,18,0,-,-,G3O_C=1.0;G3O_CAP=8;G3O_FRAC=0.65,FAULT,guard 3,1533,2,0.426,-inf/-inf/-inf,heat commanded off 613s but temperature rose 28.1C -- possible welded 
+ok3_at,6,95,18,0,-,-,G3O_C=1.0;G3O_CAP=8;G3O_FRAC=0.65,FINISHED,,,,22.002,-0.32/+0.20/-0.86,
+ok3_at,6,100,28,0,-,-,G3O_C=1.0;G3O_CAP=8;G3O_FRAC=0.65,FINISHED,,,,19.356,-0.24/+0.15/-0.81,
+ok3_L,6,100,18,0,-,-,G3O_C=1.0;G3O_CAP=8;G3O_FRAC=0.65,FINISHED,,,,18.121,-0.26/+0.18/-0.84,

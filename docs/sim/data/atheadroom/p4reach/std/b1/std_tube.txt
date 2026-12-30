@@ -1,0 +1,817 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## Part 1: tube time constant vs temperature
+
+10 mm OD / 1.5 mm wall / 14 AWG wires
+
+| T (C) | tau wall (s) | tau wires (s) | tau_eff = sum (s) | sim 63% step (s) | sim ramp lag at 100 C/h (s) |
+|---|---|---|---|---|---|
+| 20 | 286 | 64 | 350 | 354 | 359 |
+| 50 | 264 | 58 | 322 | 325 | 331 |
+| 120 | 209 | 46 | 255 | 257 | 263 |
+| 300 | 104 | 28 | 132 | 134 | 133 |
+| 600 | 37 | 13 | 50 | 52 | 49 |
+| 900 | 16 | 7 | 23 | 24 | 22 |
+| 1100 | 10 | 5 | 15 | 16 | 14 |
+| 1250 | 8 | 4 | 12 | 12 | 11 |
+
+13 mm OD / 2 mm wall / 2.0 mm wires (owner preset, calibrated)
+
+| T (C) | tau wall (s) | tau wires (s) | tau_eff = sum (s) | sim 63% step (s) | sim ramp lag at 100 C/h (s) |
+|---|---|---|---|---|---|
+| 20 | 380 | 96 | 476 | 483 | 493 |
+| 50 | 351 | 86 | 437 | 442 | 455 |
+| 120 | 277 | 68 | 345 | 349 | 360 |
+| 300 | 138 | 39 | 177 | 180 | 180 |
+| 600 | 48 | 18 | 66 | 68 | 66 |
+| 900 | 21 | 9 | 31 | 32 | 30 |
+| 1100 | 14 | 7 | 20 | 21 | 19 |
+| 1250 | 10 | 5 | 15 | 16 | 14 |
+
+13 mm OD / 2 mm wall / 8 AWG wires
+
+| T (C) | tau wall (s) | tau wires (s) | tau_eff = sum (s) | sim 63% step (s) | sim ramp lag at 100 C/h (s) |
+|---|---|---|---|---|---|
+| 20 | 380 | 169 | 549 | 571 | 574 |
+| 50 | 351 | 151 | 502 | 521 | 527 |
+| 120 | 277 | 119 | 396 | 410 | 415 |
+| 300 | 138 | 67 | 205 | 214 | 209 |
+| 600 | 48 | 30 | 78 | 83 | 78 |
+| 900 | 21 | 16 | 37 | 39 | 36 |
+| 1100 | 14 | 11 | 24 | 26 | 23 |
+| 1250 | 10 | 8 | 18 | 20 | 17 |
+
+17 mm OD / 2.5 mm wall / 8 AWG wires
+
+| T (C) | tau wall (s) | tau wires (s) | tau_eff = sum (s) | sim 63% step (s) | sim ramp lag at 100 C/h (s) |
+|---|---|---|---|---|---|
+| 20 | 479 | 206 | 685 | 711 | 727 |
+| 50 | 442 | 183 | 625 | 647 | 665 |
+| 120 | 349 | 140 | 490 | 506 | 521 |
+| 300 | 174 | 76 | 249 | 259 | 257 |
+| 600 | 61 | 32 | 93 | 98 | 93 |
+| 900 | 27 | 16 | 43 | 45 | 42 |
+| 1100 | 17 | 11 | 28 | 30 | 27 |
+| 1250 | 13 | 9 | 21 | 22 | 20 |
+
+## Part 2/3a: calibration and the all-zones autotune per configuration
+
+### bare, tau 0
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 600 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3660 wmean 0.3667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3708 wmean 0.3702
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4327 wmean 0.4333
+  u_cp = 0.238 0.235 0.282 at 25182 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 6000 s K_i err 0.003 w_i err 0.003 k' 0.1633 0.1661 0.1394
+  owner: ticks=48512 (13.5 h) state=5 flags=0x40108 cp_tick=25181 peak=936 tau_climb=19663 s est_cp=17490 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22669/25182/30564/38589/44291/48512 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### tube, tau 0
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3658 wmean 0.3667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3679 wmean 0.3678
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4323 wmean 0.4300
+  E3p truth: Ku 0.06095 (run 0.08506) Tu 154 s (run 110) L_own 39 39 39 s (run 28 27 26)
+  u_cp = 0.250 0.251 0.295 at 24122 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.004 w_i err 0.001 k' 0.1618 0.1630 0.1380
+  owner: ticks=37842 (10.5 h) state=5 flags=0x40108 cp_tick=24121 peak=928 tau_climb=16495 s est_cp=17930 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/21369/24122/29504/30579/35681/37842 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### tube, tau 60
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3667 wmean 0.3667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3695 wmean 0.3700
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4334 wmean 0.4333
+  E3p truth: Ku 0.06095 (run 0.08421) Tu 154 s (run 111) L_own 39 39 39 s (run 28 27 26)
+  u_cp = 0.249 0.250 0.297 at 23592 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.000 w_i err 0.000 k' 0.1607 0.1604 0.1371
+  owner: ticks=37762 (10.5 h) state=5 flags=0x40108 cp_tick=23591 peak=928 tau_climb=16625 s est_cp=18170 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/21079/23592/28974/30619/35721/37762 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### tube, tau(T)
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3667 wmean 0.3667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3690 wmean 0.3667
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4332 wmean 0.4333
+  E3p truth: Ku 0.06095 (run 0.11388) Tu 154 s (run 85) L_own 39 39 39 s (run 22 21 20)
+  u_cp = 0.246 0.249 0.292 at 24872 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.002 w_i err 0.001 k' 0.1610 0.1617 0.1354
+  owner: ticks=40022 (11.1 h) state=5 flags=0x40108 cp_tick=24871 peak=931 tau_climb=16756 s est_cp=17800 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22419/24872/30254/31949/37051/40022 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### fixed60 plant, tau 0
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 660 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3666 wmean 0.3653
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3690 wmean 0.3733
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4328 wmean 0.4300
+  E3p truth: Ku 0.03438 (run 0.04198) Tu 440 s (run 389) L_own 114 110 110 s (run 104 96 96)
+  u_cp = 0.250 0.252 0.293 at 25202 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 6600 s K_i err 0.001 w_i err 0.001 k' 0.1591 0.1558 0.1366
+  owner: ticks=46812 (13.0 h) state=5 flags=0x40108 cp_tick=25201 peak=924 tau_climb=17023 s est_cp=17470 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22089/25202/30584/36689/42991/46812 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+| config | state | T_test | dwell s | first response own-relay->+1C (s) bot/mid/top (raw) | k' x1e3 bot/mid/top | first Kp bot/mid/top | bring-up trips (ESP/Pico) | first trip | reason |
+|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 5 flags 0x40108 | 910 | 6000 | 23 (23) / 23 (23) / 23 (23) | 151.047 / 153.322 / 127.407 | 0.0147 / 0.0145 / 0.0174 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| tube, tau 0 | 5 flags 0x40108 | 910 | 5400 | 152 (152) / 140 (140) / 146 (146) | 131.608 / 135.178 / 121.063 | 0.0169 / 0.0164 / 0.0184 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| tube, tau 60 | 5 flags 0x40108 | 910 | 5400 | 118 (152) / 102 (140) / 117 (146) | 134.228 / 137.625 / 121.096 | 0.0166 / 0.0161 / 0.0184 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| tube, tau(T) | 5 flags 0x40108 | 910 | 5400 | 98 (152) / 88 (140) / 92 (146) | 139.865 / 136.338 / 128.380 | 0.0159 / 0.0163 / 0.0173 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| fixed60 plant, tau 0 | 5 flags 0x40108 | 910 | 6600 | 132 (132) / 131 (131) / 131 (131) | 134.826 / 129.828 / 125.565 | 0.0165 / 0.0171 / 0.0177 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+  bare, tau 0 at 25 min: setpoint 46.3, raw readings 34.4 / 37.2 / 38.1, mean relay duty 0.087 / 0.066 / 0.093
+  bare, tau 0 worst raw rise after heat-off per zone: 7.6 C at 14 s / 10.3 C at 15 s / 8.8 C at 14 s
+  bare, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 13.64 C, on raw 13.64 C
+  tube, tau 0 at 25 min: setpoint 46.3, raw readings 39.9 / 39.1 / 38.4, mean relay duty 0.147 / 0.133 / 0.151
+  tube, tau 0 worst raw rise after heat-off per zone: 5.0 C at 208 s / 2.0 C at 79 s / 2.6 C at 196 s
+  tube, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 3.70 C, on raw 3.70 C
+  tube, tau 60 at 25 min: setpoint 46.3, raw readings 38.2 / 37.8 / 36.9, mean relay duty 0.131 / 0.125 / 0.143
+  tube, tau 60 worst raw rise after heat-off per zone: 3.9 C at 143 s / 2.7 C at 109 s / 2.6 C at 196 s
+  tube, tau 60 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 7.91 C, on raw 3.34 C
+  tube, tau(T) at 25 min: setpoint 46.3, raw readings 28.6 / 30.5 / 28.5, mean relay duty 0.093 / 0.099 / 0.099
+  tube, tau(T) worst raw rise after heat-off per zone: 4.3 C at 178 s / 4.8 C at 171 s / 3.0 C at 196 s
+  tube, tau(T) dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 8.02 C, on raw 3.36 C
+  fixed60 plant, tau 0 at 25 min: setpoint 46.3, raw readings 32.2 / 42.6 / 29.4, mean relay duty 0.098 / 0.113 / 0.101
+  fixed60 plant, tau 0 worst raw rise after heat-off per zone: 7.9 C at 127 s / 9.0 C at 132 s / 7.7 C at 150 s
+  fixed60 plant, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 2.26 C, on raw 2.26 C
+
+| config | zone | kind | K id / true | tau id (s) | L id (s) / L true (s) | Kp id / oracle | Ti id / oracle | tube tau_eff at T_test (s) |
+|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 0 | 3 | 2451 / 2447 | 16318 | 429 / 21 | 0.0101 / 0.0320 | 4896 / 183 | 0 |
+| bare, tau 0 | 1 | 3 | 2419 / 2427 | 16623 | 834 / 21 | 0.0089 / 0.0323 | 4987 / 183 | 0 |
+| bare, tau 0 | 2 | 3 | 2073 / 2069 | 16392 | 428 / 21 | 0.0119 / 0.0379 | 4918 / 183 | 0 |
+| tube, tau 0 | 0 | 1 | 2452 / 2447 | 14996 | 28 / 39 | 0.0167 / 0.0260 | 243 / 339 | 30 |
+| tube, tau 0 | 1 | 1 | 2438 / 2427 | 14984 | 27 / 39 | 0.0168 / 0.0263 | 243 / 339 | 30 |
+| tube, tau 0 | 2 | 1 | 2075 / 2069 | 14980 | 26 / 39 | 0.0198 / 0.0308 | 243 / 339 | 30 |
+| tube, tau 60 | 0 | 1 | 2446 / 2447 | 15008 | 28 / 39 | 0.0166 / 0.0260 | 243 / 339 | 30 |
+| tube, tau 60 | 1 | 1 | 2428 / 2427 | 14977 | 27 / 39 | 0.0167 / 0.0263 | 243 / 339 | 30 |
+| tube, tau 60 | 2 | 1 | 2070 / 2069 | 14992 | 26 / 39 | 0.0196 / 0.0308 | 243 / 339 | 30 |
+| tube, tau(T) | 0 | 1 | 2446 / 2447 | 14996 | 22 / 39 | 0.0147 / 0.0260 | 282 / 339 | 30 |
+| tube, tau(T) | 1 | 1 | 2431 / 2427 | 14897 | 21 / 39 | 0.0148 / 0.0263 | 282 / 339 | 30 |
+| tube, tau(T) | 2 | 1 | 2071 / 2069 | 14640 | 20 / 39 | 0.0174 / 0.0308 | 282 / 339 | 30 |
+| fixed60 plant, tau 0 | 0 | 1 | 2447 / 2447 | 15078 | 104 / 114 | 0.0128 / 0.0147 | 855 / 969 | 0 |
+| fixed60 plant, tau 0 | 1 | 1 | 2431 / 2427 | 15020 | 96 / 110 | 0.0129 / 0.0148 | 855 / 969 | 0 |
+| fixed60 plant, tau 0 | 2 | 1 | 2072 / 2069 | 15342 | 96 / 110 | 0.0151 / 0.0174 | 855 / 969 | 0 |
+
+## Part 2a/3b: firings with the accepted gains: false trips, cone result at the end of the hold
+
+(the schedule ends at the hold: free cool, heat off; the cooling tail is the extra cones in the 60 min after)
+
+Offsets are cones vs the 60 C/h, no-hold reference, bottom / middle / top zone, at the end of the hold. "S" = true field (tip node), "meas" = the thermocouple reading, "@C" = cone node (120 s lag of the mean of element and load, as sim_witness builds it), "@L" = load node. Hold = seconds from the setpoint reaching the peak to the end. S60 over = max over zones of the 60 s mean of S above the programmed peak; ripple = S peak to peak around its 60 s mean.
+
+| config | cone | arm | peak (C) | reached | S | meas | @C | @L | cooling tail S (60 min) | hold (s) | S60 over peak (C) | ripple p2p (C) | false trips, heating | false trips, controlled cool | first false trip | max true S (C) | max raw+lead (C) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 06 | hold 0 | 997.8 | yes | -0.02 / -0.01 / -0.04 | -0.03 / -0.02 / -0.06 | -0.21 / -0.41 / -0.44 | -0.58 / -0.78 / -0.81 | +0.04 / +0.03 / +0.04 | 0 | -2.2 | 16.0 | 0 | 0 | - | 1002 | 1002 |
+| bare, tau 0 | 06 | hold 10 | 992.0 | yes | +0.02 / +0.02 / -0.01 | +0.01 / +0.02 / -0.02 | -0.14 / -0.34 / -0.37 | -0.49 / -0.69 / -0.72 | +0.02 / +0.02 / +0.02 | 607 | -0.3 | 16.1 | 0 | 0 | - | 999 | 999 |
+| bare, tau 0 | 06 | hold 10 plain (control, all-zones hold clock) | 992.0 | yes | +0.33 / +0.34 / +0.31 | +0.33 / +0.34 / +0.31 | +0.25 / +0.13 / +0.11 | +0.02 / -0.15 / -0.18 | +0.01 / +0.01 / +0.01 | 2178 | +2.1 | 16.1 | 0 | 0 | - | 1002 | 1002 |
+| bare, tau 0 | 06 | hold 0 witness (1 s dwell) | 997.8 | yes | -0.03 / -0.02 / -0.05 | -0.05 / -0.03 / -0.06 | -0.22 / -0.42 / -0.45 | -0.59 / -0.79 / -0.81 | +0.05 / +0.02 / +0.04 | 1 | -2.7 | 16.0 | 0 | 0 | - | 1002 | 1002 |
+| bare, tau 0 | 04 | hold 0 | 1062.8 | yes | -0.03 / -0.03 / -0.03 | -0.04 / -0.04 / -0.04 | -0.17 / -0.34 / -0.33 | -0.46 / -0.62 / -0.62 | +0.03 / +0.03 / +0.02 | 0 | -2.8 | 15.9 | 0 | 0 | - | 1067 | 1066 |
+| bare, tau 0 | 04 | hold 10 | 1056.8 | yes | -0.01 / -0.01 / -0.02 | -0.01 / -0.01 / -0.03 | -0.13 / -0.29 / -0.29 | -0.41 / -0.57 / -0.57 | +0.02 / +0.02 / +0.02 | 598 | -0.9 | 16.3 | 0 | 0 | - | 1063 | 1063 |
+| bare, tau 0 | 04 | hold 10 plain (control, all-zones hold clock) | 1056.8 | yes | +0.51 / +0.53 / +0.48 | +0.51 / +0.52 / +0.48 | +0.40 / +0.23 / +0.20 | +0.07 / -0.08 / -0.10 | +0.01 / +0.01 / +0.01 | 2650 | +1.9 | 16.3 | 0 | 0 | - | 1066 | 1066 |
+| bare, tau 0 | 04 | hold 0 witness (1 s dwell) | 1062.8 | yes | -0.05 / -0.04 / -0.03 | -0.05 / -0.04 / -0.04 | -0.19 / -0.34 / -0.33 | -0.47 / -0.63 / -0.62 | +0.03 / +0.03 / +0.02 | 1 | -3.3 | 15.9 | 0 | 0 | - | 1066 | 1066 |
+| bare, tau 0 | 6 | hold 0 | 1222.2 | yes | +0.16 / +0.23 / +0.17 | +0.14 / +0.21 / +0.16 | -0.06 / -0.19 / -0.21 | -0.35 / -0.48 / -0.51 | +0.15 / +0.10 / +0.11 | 0 | -1.7 | 14.7 | 0 | 0 | - | 1227 | 1227 |
+| bare, tau 0 | 6 | hold 10 | 1212.8 | yes | +0.06 / +0.10 / +0.06 | +0.04 / +0.09 / +0.05 | -0.09 / -0.23 / -0.24 | -0.38 / -0.52 / -0.53 | +0.11 / +0.09 / +0.09 | 602 | -0.8 | 15.5 | 0 | 0 | - | 1219 | 1219 |
+| bare, tau 0 | 6 | hold 10 plain (control, all-zones hold clock) | 1212.8 | yes | +1.23 / +1.28 / +1.22 | +1.23 / +1.27 / +1.22 | +1.04 / +0.77 / +0.73 | +0.44 / +0.16 / +0.12 | +0.07 / +0.04 / +0.05 | 2858 | +1.0 | 15.7 | 0 | 0 | - | 1221 | 1221 |
+| bare, tau 0 | 6 | hold 0 witness (1 s dwell) | 1222.2 | yes | +0.17 / +0.24 / +0.20 | +0.15 / +0.22 / +0.18 | -0.05 / -0.18 / -0.20 | -0.35 / -0.48 / -0.50 | +0.15 / +0.10 / +0.11 | 0 | -1.3 | 14.6 | 0 | 0 | - | 1227 | 1227 |
+| bare, tau 0 | 10 | hold 0 | 1285.0 | yes | +0.23 / +0.34 / +0.25 | +0.21 / +0.32 / +0.23 | -0.06 / -0.23 / -0.27 | -0.47 / -0.64 / -0.68 | +0.13 / +0.10 / +0.11 | 0 | -0.9 | 13.2 | 0 | 0 | - | 1290 | 1290 |
+| bare, tau 0 | 10 | hold 10 | 1276.2 | yes | +0.12 / +0.21 / +0.13 | +0.10 / +0.19 / +0.11 | -0.09 / -0.27 / -0.30 | -0.49 / -0.67 / -0.70 | +0.11 / +0.07 / +0.08 | 597 | -0.1 | 14.0 | 0 | 0 | - | 1283 | 1283 |
+| bare, tau 0 | 10 | hold 10 plain (control, all-zones hold clock) | 1276.2 | yes | +1.35 / +1.41 / +1.35 | +1.34 / +1.40 / +1.34 | +1.10 / +0.74 / +0.70 | +0.29 / -0.03 / -0.05 | +0.07 / +0.04 / +0.05 | 2456 | +0.8 | 14.6 | 0 | 0 | - | 1284 | 1284 |
+| bare, tau 0 | 10 | hold 0 witness (1 s dwell) | 1285.0 | yes | +0.25 / +0.34 / +0.26 | +0.23 / +0.32 / +0.24 | -0.05 / -0.23 / -0.26 | -0.46 / -0.64 / -0.67 | +0.15 / +0.09 / +0.10 | 1 | -0.8 | 13.2 | 0 | 0 | - | 1290 | 1290 |
+  bare, tau 0, arm hold 0: worst over-fire +0.34 cone, worst under-fire -0.04 cone (S, all zones and cones)
+  bare, tau 0, arm hold 10: worst over-fire +0.21 cone, worst under-fire -0.02 cone (S, all zones and cones)
+  bare, tau 0, arm hold 10 plain (control, all-zones hold clock): worst over-fire +1.41 cone, worst under-fire +0.31 cone (S, all zones and cones)
+  bare, tau 0, arm hold 0 witness (1 s dwell): worst over-fire +0.34 cone, worst under-fire -0.05 cone (S, all zones and cones)
+  bare, tau 0: cone 06, programmed 500 C/h cool: guard 4 trips 0 (all trips 0)
+  bare, tau 0: cone 10, 500 C/h cool to 800 C then a 30 min hold: guard 4 trips 0 (all trips 0), the setpoint reached 800 C at 37621 s, the run ended 1798 s later (hold 1800 s: the hold waited -2 s)
+| tube, tau 0 | 06 | hold 0 | 997.8 | yes | -0.03 / -0.01 / -0.02 | -0.08 / -0.08 / -0.07 | -0.22 / -0.43 / -0.43 | -0.59 / -0.80 / -0.80 | +0.05 / +0.03 / +0.03 | 0 | -0.5 | 16.8 | 0 | 0 | - | 1004 | 999 |
+| tube, tau 0 | 06 | hold 10 | 992.0 | yes | +0.02 / +0.03 / +0.02 | -0.01 / -0.01 / -0.01 | -0.13 / -0.34 / -0.34 | -0.49 / -0.69 / -0.69 | +0.02 / +0.02 / +0.02 | 598 | +0.6 | 16.7 | 0 | 0 | - | 1000 | 995 |
+| tube, tau 0 | 06 | hold 10 plain (control, all-zones hold clock) | 992.0 | yes | +0.07 / +0.09 / +0.08 | +0.05 / +0.05 / +0.05 | -0.04 / -0.24 / -0.24 | -0.40 / -0.59 / -0.59 | +0.03 / +0.02 / +0.02 | 803 | +0.9 | 16.7 | 0 | 0 | - | 1000 | 995 |
+| tube, tau 0 | 06 | hold 0 witness (1 s dwell) | 997.8 | yes | -0.03 / -0.01 / -0.02 | -0.08 / -0.07 / -0.07 | -0.22 / -0.43 / -0.43 | -0.59 / -0.80 / -0.80 | +0.05 / +0.03 / +0.03 | 1 | -1.0 | 16.6 | 0 | 0 | - | 1004 | 999 |
+| tube, tau 0 | 04 | hold 0 | 1062.8 | yes | -0.02 / -0.01 / -0.01 | -0.05 / -0.04 / -0.05 | -0.16 / -0.32 / -0.32 | -0.45 / -0.61 / -0.61 | +0.03 / +0.03 / +0.03 | 0 | -1.0 | 16.2 | 0 | 0 | - | 1069 | 1064 |
+| tube, tau 0 | 04 | hold 10 | 1056.8 | yes | +0.02 / +0.03 / +0.02 | -0.01 / -0.01 / -0.01 | -0.10 / -0.26 / -0.26 | -0.38 / -0.54 / -0.54 | +0.03 / +0.02 / +0.02 | 598 | +0.5 | 16.9 | 0 | 0 | - | 1065 | 1060 |
+| tube, tau 0 | 04 | hold 10 plain (control, all-zones hold clock) | 1056.8 | yes | +0.12 / +0.13 / +0.12 | +0.09 / +0.09 / +0.09 | -0.02 / -0.17 / -0.17 | -0.29 / -0.45 / -0.45 | +0.02 / +0.03 / +0.02 | 861 | +0.7 | 16.9 | 0 | 0 | - | 1065 | 1060 |
+| tube, tau 0 | 04 | hold 0 witness (1 s dwell) | 1062.8 | yes | -0.02 / -0.00 / -0.01 | -0.05 / -0.04 / -0.05 | -0.16 / -0.32 / -0.32 | -0.45 / -0.61 / -0.61 | +0.04 / +0.03 / +0.02 | 1 | -1.1 | 15.9 | 0 | 0 | - | 1069 | 1064 |
+| tube, tau 0 | 6 | hold 0 | 1222.2 | yes | +0.10 / +0.11 / +0.09 | +0.05 / +0.06 / +0.06 | -0.09 / -0.25 / -0.25 | -0.38 / -0.55 / -0.55 | +0.15 / +0.10 / +0.11 | 0 | -1.1 | 14.4 | 0 | 0 | - | 1227 | 1225 |
+| tube, tau 0 | 6 | hold 10 | 1212.8 | yes | +0.03 / +0.03 / +0.02 | -0.01 / -0.01 / -0.01 | -0.11 / -0.27 / -0.27 | -0.40 / -0.56 / -0.56 | +0.12 / +0.09 / +0.10 | 598 | +0.9 | 15.4 | 0 | 0 | - | 1221 | 1218 |
+| tube, tau 0 | 6 | hold 10 plain (control, all-zones hold clock) | 1212.8 | yes | +0.29 / +0.30 / +0.29 | +0.26 / +0.26 / +0.26 | +0.06 / -0.13 / -0.13 | -0.26 / -0.42 / -0.42 | +0.10 / +0.09 / +0.08 | 970 | +1.0 | 15.5 | 0 | 0 | - | 1221 | 1218 |
+| tube, tau 0 | 6 | hold 0 witness (1 s dwell) | 1222.2 | yes | +0.11 / +0.11 / +0.10 | +0.06 / +0.07 / +0.06 | -0.08 / -0.25 / -0.25 | -0.38 / -0.54 / -0.54 | +0.14 / +0.11 / +0.12 | 0 | -1.3 | 15.0 | 0 | 0 | - | 1227 | 1225 |
+| tube, tau 0 | 10 | hold 0 | 1285.0 | yes | +0.09 / +0.10 / +0.08 | +0.04 / +0.04 / +0.03 | -0.13 / -0.36 / -0.36 | -0.54 / -0.76 / -0.77 | +0.14 / +0.11 / +0.10 | 0 | -0.9 | 12.7 | 0 | 0 | - | 1290 | 1287 |
+| tube, tau 0 | 10 | hold 10 | 1276.2 | yes | +0.03 / +0.04 / +0.02 | -0.01 / -0.01 / -0.01 | -0.14 / -0.36 / -0.36 | -0.54 / -0.76 / -0.76 | +0.11 / +0.09 / +0.09 | 597 | +0.8 | 14.3 | 0 | 0 | - | 1283 | 1281 |
+| tube, tau 0 | 10 | hold 10 plain (control, all-zones hold clock) | 1276.2 | yes | +0.36 / +0.36 / +0.35 | +0.32 / +0.32 / +0.31 | +0.05 / -0.19 / -0.19 | -0.37 / -0.59 / -0.59 | +0.09 / +0.08 / +0.08 | 959 | +0.9 | 14.5 | 0 | 0 | - | 1284 | 1281 |
+| tube, tau 0 | 10 | hold 0 witness (1 s dwell) | 1285.0 | yes | +0.10 / +0.10 / +0.09 | +0.05 / +0.05 / +0.04 | -0.13 / -0.35 / -0.35 | -0.54 / -0.76 / -0.76 | +0.14 / +0.10 / +0.11 | 1 | -1.0 | 13.2 | 0 | 0 | - | 1289 | 1287 |
+  tube, tau 0, arm hold 0: worst over-fire +0.11 cone, worst under-fire -0.03 cone (S, all zones and cones)
+  tube, tau 0, arm hold 10: worst over-fire +0.04 cone, worst under-fire +0.02 cone (S, all zones and cones)
+  tube, tau 0, arm hold 10 plain (control, all-zones hold clock): worst over-fire +0.36 cone, worst under-fire +0.07 cone (S, all zones and cones)
+  tube, tau 0, arm hold 0 witness (1 s dwell): worst over-fire +0.11 cone, worst under-fire -0.03 cone (S, all zones and cones)
+| tube, tau 60 | 06 | hold 0 | 997.8 | yes | -0.05 / -0.03 / -0.05 | -0.10 / -0.10 / -0.10 | -0.24 / -0.46 / -0.45 | -0.61 / -0.82 / -0.82 | +0.06 / +0.04 / +0.03 | 0 | -1.4 | 16.4 | 0 | 0 | - | 1004 | 999 |
+| tube, tau 60 | 06 | hold 10 | 992.0 | yes | +0.01 / +0.02 / +0.01 | -0.02 / -0.02 / -0.03 | -0.15 / -0.35 / -0.35 | -0.50 / -0.71 / -0.71 | +0.03 / +0.02 / +0.02 | 609 | +0.5 | 16.7 | 0 | 0 | - | 1000 | 995 |
+| tube, tau 60 | 06 | hold 10 plain (control, all-zones hold clock) | 992.0 | yes | +0.47 / +0.48 / +0.48 | +0.46 / +0.46 / +0.46 | +0.40 / +0.29 / +0.29 | +0.17 / +0.06 / +0.06 | +0.01 / +0.01 / +0.01 | 3541 | +0.8 | 16.7 | 0 | 0 | - | 1000 | 995 |
+| tube, tau 60 | 06 | hold 0 witness (1 s dwell) | 997.8 | yes | -0.05 / -0.03 / -0.05 | -0.10 / -0.10 / -0.09 | -0.24 / -0.45 / -0.45 | -0.61 / -0.82 / -0.82 | +0.06 / +0.03 / +0.04 | 1 | -1.7 | 16.4 | 0 | 0 | - | 1004 | 999 |
+| tube, tau 60 | 04 | hold 0 | 1062.8 | yes | -0.03 / -0.02 / -0.03 | -0.06 / -0.06 / -0.06 | -0.17 / -0.33 / -0.34 | -0.46 / -0.62 / -0.62 | +0.03 / +0.03 / +0.03 | 0 | -1.8 | 16.2 | 0 | 0 | - | 1068 | 1064 |
+| tube, tau 60 | 04 | hold 10 | 1056.8 | yes | +0.01 / +0.02 / +0.01 | -0.02 / -0.02 / -0.02 | -0.11 / -0.27 / -0.27 | -0.39 / -0.55 / -0.55 | +0.03 / +0.02 / +0.03 | 600 | +0.5 | 16.6 | 0 | 0 | - | 1065 | 1060 |
+| tube, tau 60 | 04 | hold 10 plain (control, all-zones hold clock) | 1056.8 | yes | +0.65 / +0.67 / +0.66 | +0.63 / +0.63 / +0.63 | +0.55 / +0.39 / +0.39 | +0.23 / +0.06 / +0.06 | +0.01 / +0.01 / +0.01 | 3694 | +0.8 | 16.6 | 0 | 0 | - | 1065 | 1061 |
+| tube, tau 60 | 04 | hold 0 witness (1 s dwell) | 1062.8 | yes | -0.02 / -0.01 / -0.02 | -0.05 / -0.05 / -0.05 | -0.17 / -0.33 / -0.33 | -0.45 / -0.61 / -0.61 | +0.04 / +0.03 / +0.02 | 13 | -1.3 | 16.2 | 0 | 0 | - | 1068 | 1064 |
+| tube, tau 60 | 6 | hold 0 | 1222.2 | yes | +0.08 / +0.09 / +0.08 | +0.04 / +0.04 / +0.04 | -0.09 / -0.26 / -0.26 | -0.39 / -0.56 / -0.56 | +0.15 / +0.10 / +0.11 | 0 | -1.3 | 14.4 | 0 | 0 | - | 1227 | 1224 |
+| tube, tau 60 | 6 | hold 10 | 1212.8 | yes | +0.01 / +0.01 / +0.00 | -0.01 / -0.02 / -0.02 | -0.12 / -0.28 / -0.28 | -0.41 / -0.57 / -0.57 | +0.12 / +0.09 / +0.10 | 598 | +0.4 | 15.3 | 0 | 0 | - | 1220 | 1216 |
+| tube, tau 60 | 6 | hold 10 plain (control, all-zones hold clock) | 1212.8 | yes | +1.22 / +1.21 / +1.21 | +1.19 / +1.18 / +1.19 | +1.02 / +0.70 / +0.72 | +0.42 / +0.10 / +0.11 | +0.06 / +0.05 / +0.05 | 2849 | +0.7 | 15.8 | 0 | 0 | - | 1221 | 1217 |
+| tube, tau 60 | 6 | hold 0 witness (1 s dwell) | 1222.2 | yes | +0.09 / +0.10 / +0.09 | +0.05 / +0.05 / +0.05 | -0.09 / -0.26 / -0.26 | -0.39 / -0.55 / -0.55 | +0.15 / +0.10 / +0.11 | 0 | -1.3 | 14.5 | 0 | 0 | - | 1227 | 1224 |
+| tube, tau 60 | 10 | hold 0 | 1285.0 | yes | +0.07 / +0.08 / +0.06 | +0.02 / +0.03 / +0.01 | -0.14 / -0.37 / -0.37 | -0.55 / -0.77 / -0.77 | +0.14 / +0.11 / +0.11 | 0 | -1.2 | 13.0 | 0 | 0 | - | 1289 | 1287 |
+| tube, tau 60 | 10 | hold 10 | 1276.2 | yes | +0.01 / +0.01 / +0.00 | -0.02 / -0.02 / -0.02 | -0.15 / -0.37 / -0.37 | -0.55 / -0.77 / -0.77 | +0.11 / +0.08 / +0.09 | 597 | +0.2 | 14.2 | 0 | 0 | - | 1282 | 1280 |
+| tube, tau 60 | 10 | hold 10 plain (control, all-zones hold clock) | 1276.2 | yes | +1.82 / +1.78 / +1.82 | +1.80 / +1.75 / +1.80 | +1.59 / +1.13 / +1.19 | +0.79 / +0.34 / +0.39 | +0.05 / +0.04 / +0.04 | 3655 | +1.1 | 15.0 | 0 | 0 | - | 1283 | 1280 |
+| tube, tau 60 | 10 | hold 0 witness (1 s dwell) | 1285.0 | yes | +0.08 / +0.09 / +0.07 | +0.03 / +0.04 / +0.03 | -0.14 / -0.36 / -0.36 | -0.55 / -0.77 / -0.77 | +0.15 / +0.10 / +0.11 | 1 | -0.8 | 13.6 | 0 | 0 | - | 1289 | 1287 |
+  tube, tau 60, arm hold 0: worst over-fire +0.09 cone, worst under-fire -0.05 cone (S, all zones and cones)
+  tube, tau 60, arm hold 10: worst over-fire +0.02 cone, worst under-fire +0.00 cone (S, all zones and cones)
+  tube, tau 60, arm hold 10 plain (control, all-zones hold clock): worst over-fire +1.82 cone, worst under-fire +0.47 cone (S, all zones and cones)
+  tube, tau 60, arm hold 0 witness (1 s dwell): worst over-fire +0.10 cone, worst under-fire -0.05 cone (S, all zones and cones)
+  tube, tau 60: cone 06, programmed 500 C/h cool: guard 4 trips 0 (all trips 0)
+  tube, tau 60: cone 10, 500 C/h cool to 800 C then a 30 min hold: guard 4 trips 0 (all trips 0), the setpoint reached 800 C at 37621 s, the run ended 1798 s later (hold 1800 s: the hold waited -2 s)
+| tube, tau(T) | 06 | hold 0 | 997.8 | yes | -0.05 / -0.03 / -0.05 | -0.10 / -0.10 / -0.10 | -0.24 / -0.46 / -0.45 | -0.61 / -0.82 / -0.82 | +0.06 / +0.04 / +0.03 | 0 | -1.1 | 16.8 | 0 | 0 | - | 1004 | 1004 |
+| tube, tau(T) | 06 | hold 10 | 992.0 | yes | +0.01 / +0.02 / +0.01 | -0.03 / -0.03 / -0.03 | -0.15 / -0.35 / -0.35 | -0.51 / -0.71 / -0.71 | +0.03 / +0.02 / +0.02 | 605 | +0.2 | 16.8 | 0 | 0 | - | 1000 | 999 |
+| tube, tau(T) | 06 | hold 10 plain (control, all-zones hold clock) | 992.0 | yes | +0.34 / +0.35 / +0.34 | +0.33 / +0.33 / +0.32 | +0.26 / +0.15 / +0.15 | +0.04 / -0.12 / -0.12 | +0.01 / +0.01 / +0.01 | 2367 | +0.8 | 16.8 | 0 | 0 | - | 1000 | 1000 |
+| tube, tau(T) | 06 | hold 0 witness (1 s dwell) | 997.8 | yes | -0.05 / -0.02 / -0.04 | -0.09 / -0.09 / -0.09 | -0.24 / -0.45 / -0.45 | -0.61 / -0.82 / -0.82 | +0.06 / +0.03 / +0.04 | 6 | -1.3 | 16.4 | 0 | 0 | - | 1004 | 1003 |
+| tube, tau(T) | 04 | hold 0 | 1062.8 | yes | -0.03 / -0.02 / -0.02 | -0.06 / -0.06 / -0.06 | -0.17 / -0.34 / -0.33 | -0.46 / -0.62 / -0.62 | +0.03 / +0.03 / +0.03 | 0 | -1.2 | 16.7 | 0 | 0 | - | 1069 | 1069 |
+| tube, tau(T) | 04 | hold 10 | 1056.8 | yes | +0.01 / +0.02 / +0.00 | -0.02 / -0.02 / -0.02 | -0.12 / -0.27 / -0.27 | -0.40 / -0.55 / -0.55 | +0.03 / +0.02 / +0.03 | 600 | +0.2 | 16.6 | 0 | 0 | - | 1065 | 1065 |
+| tube, tau(T) | 04 | hold 10 plain (control, all-zones hold clock) | 1056.8 | yes | +0.65 / +0.66 / +0.65 | +0.63 / +0.63 / +0.63 | +0.55 / +0.38 / +0.38 | +0.22 / +0.06 / +0.06 | +0.01 / +0.01 / +0.01 | 3659 | +0.8 | 16.6 | 0 | 0 | - | 1065 | 1066 |
+| tube, tau(T) | 04 | hold 0 witness (1 s dwell) | 1062.8 | yes | -0.02 / -0.02 / -0.02 | -0.06 / -0.06 / -0.06 | -0.17 / -0.33 / -0.33 | -0.46 / -0.62 / -0.62 | +0.03 / +0.02 / +0.03 | 1 | -1.2 | 16.4 | 0 | 0 | - | 1068 | 1069 |
+| tube, tau(T) | 6 | hold 0 | 1222.2 | yes | +0.09 / +0.10 / +0.08 | +0.04 / +0.04 / +0.04 | -0.09 / -0.26 / -0.26 | -0.39 / -0.55 / -0.55 | +0.15 / +0.10 / +0.11 | 0 | -1.2 | 14.4 | 0 | 0 | - | 1227 | 1228 |
+| tube, tau(T) | 6 | hold 10 | 1212.8 | yes | +0.01 / +0.01 / +0.00 | -0.02 / -0.02 / -0.02 | -0.12 / -0.28 / -0.28 | -0.41 / -0.57 / -0.57 | +0.11 / +0.09 / +0.10 | 598 | +0.2 | 15.4 | 0 | 0 | - | 1220 | 1221 |
+| tube, tau(T) | 6 | hold 10 plain (control, all-zones hold clock) | 1212.8 | yes | +1.20 / +1.20 / +1.20 | +1.18 / +1.17 / +1.18 | +1.01 / +0.69 / +0.70 | +0.40 / +0.08 / +0.09 | +0.06 / +0.05 / +0.05 | 2809 | +0.6 | 15.8 | 0 | 0 | - | 1221 | 1222 |
+| tube, tau(T) | 6 | hold 0 witness (1 s dwell) | 1222.2 | yes | +0.09 / +0.10 / +0.09 | +0.05 / +0.05 / +0.05 | -0.09 / -0.25 / -0.26 | -0.39 / -0.55 / -0.55 | +0.15 / +0.10 / +0.11 | 0 | -0.9 | 14.4 | 0 | 0 | - | 1227 | 1228 |
+| tube, tau(T) | 10 | hold 0 | 1285.0 | yes | +0.07 / +0.08 / +0.07 | +0.03 / +0.03 / +0.02 | -0.14 / -0.37 / -0.37 | -0.55 / -0.77 / -0.77 | +0.14 / +0.11 / +0.11 | 0 | -1.1 | 12.7 | 0 | 0 | - | 1289 | 1290 |
+| tube, tau(T) | 10 | hold 10 | 1276.2 | yes | +0.01 / +0.01 / +0.00 | -0.02 / -0.02 / -0.02 | -0.15 / -0.37 / -0.37 | -0.55 / -0.77 / -0.77 | +0.11 / +0.09 / +0.09 | 597 | +0.1 | 14.6 | 0 | 0 | - | 1282 | 1284 |
+| tube, tau(T) | 10 | hold 10 plain (control, all-zones hold clock) | 1276.2 | yes | +1.29 / +1.28 / +1.28 | +1.26 / +1.24 / +1.26 | +1.04 / +0.60 / +0.63 | +0.23 / -0.10 / -0.08 | +0.06 / +0.05 / +0.05 | 2454 | +0.7 | 15.0 | 0 | 0 | - | 1283 | 1284 |
+| tube, tau(T) | 10 | hold 0 witness (1 s dwell) | 1285.0 | yes | +0.09 / +0.09 / +0.07 | +0.04 / +0.04 / +0.03 | -0.13 / -0.36 / -0.36 | -0.54 / -0.77 / -0.77 | +0.14 / +0.12 / +0.10 | 1 | -1.0 | 12.9 | 0 | 0 | - | 1289 | 1290 |
+  tube, tau(T), arm hold 0: worst over-fire +0.10 cone, worst under-fire -0.05 cone (S, all zones and cones)
+  tube, tau(T), arm hold 10: worst over-fire +0.02 cone, worst under-fire +0.00 cone (S, all zones and cones)
+  tube, tau(T), arm hold 10 plain (control, all-zones hold clock): worst over-fire +1.29 cone, worst under-fire +0.34 cone (S, all zones and cones)
+  tube, tau(T), arm hold 0 witness (1 s dwell): worst over-fire +0.10 cone, worst under-fire -0.05 cone (S, all zones and cones)
+| fixed60 plant, tau 0 | 06 | hold 0 | 997.8 | yes | -0.01 / -0.00 / -0.00 | -0.08 / -0.08 / -0.08 | -0.13 / -0.34 / -0.34 | -0.50 / -0.71 / -0.71 | +0.06 / +0.04 / +0.04 | 0 | -1.4 | 3.2 | 0 | 0 | - | 998 | 998 |
+| fixed60 plant, tau 0 | 06 | hold 10 | 992.0 | yes | +0.02 / +0.02 / +0.02 | -0.02 / -0.03 / -0.02 | -0.08 / -0.28 / -0.28 | -0.43 / -0.64 / -0.64 | +0.04 / +0.03 / +0.03 | 598 | +0.2 | 3.4 | 0 | 0 | - | 993 | 993 |
+| fixed60 plant, tau 0 | 06 | hold 10 plain (control, all-zones hold clock) | 992.0 | yes | +0.03 / +0.02 / +0.02 | -0.01 / -0.02 / -0.01 | -0.07 / -0.27 / -0.27 | -0.42 / -0.63 / -0.62 | +0.04 / +0.03 / +0.03 | 623 | +0.3 | 3.4 | 0 | 0 | - | 994 | 993 |
+| fixed60 plant, tau 0 | 06 | hold 0 witness (1 s dwell) | 997.8 | yes | -0.00 / -0.00 / -0.00 | -0.08 / -0.08 / -0.08 | -0.13 / -0.34 / -0.34 | -0.50 / -0.71 / -0.71 | +0.06 / +0.04 / +0.04 | 1 | -1.2 | 3.4 | 0 | 0 | - | 998 | 998 |
+| fixed60 plant, tau 0 | 04 | hold 0 | 1062.8 | yes | +0.01 / -0.00 / +0.01 | -0.05 / -0.06 / -0.05 | -0.09 / -0.26 / -0.25 | -0.38 / -0.55 / -0.54 | +0.06 / +0.05 / +0.05 | 0 | -1.4 | 3.2 | 0 | 0 | - | 1062 | 1063 |
+| fixed60 plant, tau 0 | 04 | hold 10 | 1056.8 | yes | +0.03 / +0.02 / +0.02 | -0.01 / -0.02 / -0.02 | -0.06 / -0.22 / -0.22 | -0.34 / -0.49 / -0.50 | +0.05 / +0.03 / +0.04 | 598 | +0.3 | 3.2 | 0 | 0 | - | 1058 | 1058 |
+| fixed60 plant, tau 0 | 04 | hold 10 plain (control, all-zones hold clock) | 1056.8 | yes | +0.06 / +0.05 / +0.05 | +0.02 / +0.01 / +0.01 | -0.03 / -0.19 / -0.19 | -0.31 / -0.47 / -0.47 | +0.04 / +0.04 / +0.03 | 683 | +0.5 | 3.2 | 0 | 0 | - | 1058 | 1058 |
+| fixed60 plant, tau 0 | 04 | hold 0 witness (1 s dwell) | 1062.8 | yes | +0.01 / +0.00 / +0.00 | -0.05 / -0.05 / -0.05 | -0.09 / -0.26 / -0.26 | -0.38 / -0.54 / -0.54 | +0.06 / +0.05 / +0.05 | 1 | -1.3 | 3.1 | 0 | 0 | - | 1062 | 1062 |
+| fixed60 plant, tau 0 | 6 | hold 0 | 1222.2 | yes | +0.17 / +0.17 / +0.17 | +0.05 / +0.05 / +0.05 | -0.02 / -0.18 / -0.18 | -0.32 / -0.48 / -0.48 | +0.20 / +0.14 / +0.15 | 0 | -0.9 | 2.9 | 0 | 0 | - | 1222 | 1222 |
+| fixed60 plant, tau 0 | 6 | hold 10 | 1212.8 | yes | +0.07 / +0.07 / +0.07 | -0.01 / -0.01 / -0.01 | -0.06 / -0.22 / -0.21 | -0.35 / -0.51 / -0.50 | +0.15 / +0.12 / +0.13 | 598 | +0.2 | 3.1 | 0 | 0 | - | 1214 | 1214 |
+| fixed60 plant, tau 0 | 6 | hold 10 plain (control, all-zones hold clock) | 1212.8 | yes | +0.09 / +0.09 / +0.09 | +0.00 / -0.00 / +0.00 | -0.05 / -0.21 / -0.20 | -0.34 / -0.50 / -0.49 | +0.15 / +0.12 / +0.12 | 627 | +0.3 | 3.1 | 0 | 0 | - | 1214 | 1214 |
+| fixed60 plant, tau 0 | 6 | hold 0 witness (1 s dwell) | 1222.2 | yes | +0.18 / +0.18 / +0.18 | +0.05 / +0.06 / +0.07 | -0.02 / -0.18 / -0.18 | -0.31 / -0.48 / -0.47 | +0.19 / +0.14 / +0.15 | 0 | -0.8 | 3.0 | 0 | 0 | - | 1222 | 1222 |
+| fixed60 plant, tau 0 | 10 | hold 0 | 1285.0 | yes | +0.18 / +0.18 / +0.19 | +0.03 / +0.03 / +0.04 | -0.04 / -0.27 / -0.27 | -0.45 / -0.68 / -0.67 | +0.20 / +0.16 / +0.15 | 0 | -0.8 | 2.5 | 0 | 0 | - | 1285 | 1285 |
+| fixed60 plant, tau 0 | 10 | hold 10 | 1276.2 | yes | +0.09 / +0.08 / +0.09 | -0.01 / -0.02 / -0.01 | -0.08 / -0.30 / -0.29 | -0.48 / -0.69 / -0.69 | +0.15 / +0.13 / +0.13 | 597 | +0.5 | 2.7 | 0 | 0 | - | 1278 | 1278 |
+| fixed60 plant, tau 0 | 10 | hold 10 plain (control, all-zones hold clock) | 1276.2 | yes | +0.10 / +0.09 / +0.09 | -0.01 / -0.01 / -0.01 | -0.07 / -0.29 / -0.29 | -0.47 / -0.69 / -0.69 | +0.15 / +0.13 / +0.12 | 602 | +0.5 | 2.7 | 0 | 0 | - | 1278 | 1278 |
+| fixed60 plant, tau 0 | 10 | hold 0 witness (1 s dwell) | 1285.0 | yes | +0.19 / +0.19 / +0.19 | +0.04 / +0.04 / +0.04 | -0.04 / -0.27 / -0.27 | -0.45 / -0.67 / -0.67 | +0.20 / +0.16 / +0.15 | 1 | -0.7 | 2.5 | 0 | 0 | - | 1285 | 1285 |
+  fixed60 plant, tau 0, arm hold 0: worst over-fire +0.19 cone, worst under-fire -0.01 cone (S, all zones and cones)
+  fixed60 plant, tau 0, arm hold 10: worst over-fire +0.09 cone, worst under-fire +0.02 cone (S, all zones and cones)
+  fixed60 plant, tau 0, arm hold 10 plain (control, all-zones hold clock): worst over-fire +0.10 cone, worst under-fire +0.02 cone (S, all zones and cones)
+  fixed60 plant, tau 0, arm hold 0 witness (1 s dwell): worst over-fire +0.19 cone, worst under-fire -0.00 cone (S, all zones and cones)
+
+## Weak zone: size_3h_3z, bottom element at 0.80 power (reduced: cone 10 only; KILN_TUBE_PART=weak for all cones)
+
+| cone | arm | hold (s) | S bottom / middle / top | trips |
+|---|---|---|---|---|
+| 10 | hold 10 witness (B2) | 597 | -0.27 / +0.06 / +0.06 | 0 |
+| 10 | hold 10 plain | 1456 | +0.28 / +0.82 / +0.82 | 0 |
+| 10 | hold 0 witness (1 s dwell) | 10 | -0.25 / +0.05 / +0.06 | 0 |
+| 10 | hold 0 plain (1 s dwell) | 1089 | +0.57 / +1.22 / +1.23 | 0 |
+  hold 10 witness (B2): worst over +0.06, worst under -0.27 cone
+  hold 10 plain: worst over +0.82, worst under +0.28 cone
+  hold 0 witness (1 s dwell): worst over +0.06, worst under -0.25 cone
+  hold 0 plain (1 s dwell): worst over +1.23, worst under +0.57 cone
+
+## Part 3c: low-temperature holds with the gains identified at T_test
+
+| config | hold | worst reading overshoot, 60 s mean (C) | worst TRUE overshoot, 60 s mean (C) | 2nd-half raw p2p, 60 s mean (C) | tube tau_eff there (s) |
+|---|---|---|---|---|---|
+| bare, tau 0 | 120 C | 1.6 | 1.6 | 12.4 | 0 |
+| bare, tau 0 | 200 C | 2.9 | 2.9 | 8.3 | 0 |
+| bare, tau 0 | 300 C | 2.5 | 2.5 | 8.0 | 0 |
+| bare, tau 0 | 600 C | 2.5 | 2.5 | 5.1 | 0 |
+| tube, tau 0 | 120 C | 3.4 | 9.0 | 6.8 | 345 |
+| tube, tau 0 | 200 C | 2.4 | 7.6 | 4.3 | 257 |
+| tube, tau 0 | 300 C | 2.9 | 6.1 | 5.2 | 177 |
+| tube, tau 0 | 600 C | 1.7 | 1.8 | 1.6 | 66 |
+| tube, tau 60 | 120 C | 1.7 | 7.5 | 2.5 | 345 |
+| tube, tau 60 | 200 C | 2.3 | 6.2 | 3.0 | 257 |
+| tube, tau 60 | 300 C | 2.9 | 4.8 | 2.7 | 177 |
+| tube, tau 60 | 600 C | 1.8 | 1.8 | 1.6 | 66 |
+| tube, tau(T) | 120 C | 6.0 | 7.4 | 3.0 | 345 |
+| tube, tau(T) | 200 C | 7.8 | 7.7 | 3.8 | 257 |
+| tube, tau(T) | 300 C | 8.8 | 8.7 | 5.2 | 177 |
+| tube, tau(T) | 600 C | 2.1 | 1.9 | 1.5 | 66 |
+| fixed60 plant, tau 0 | 120 C | 6.7 | 6.7 | 10.7 | 0 |
+| fixed60 plant, tau 0 | 200 C | 5.5 | 5.5 | 9.5 | 0 |
+| fixed60 plant, tau 0 | 300 C | 6.1 | 6.1 | 11.4 | 0 |
+| fixed60 plant, tau 0 | 600 C | 1.8 | 1.8 | 1.6 | 0 |
+
+## Part 3d: reading error (true field minus reading) on the middle zone while ramping
+
+| config | rate (C/h) | T (C) | true - raw (C) | true - controller reading (C) |
+|---|---|---|---|---|
+| tube, tau 0 | 60 | 100 | +12.4 | +12.4 |
+| tube, tau 0 | 60 | 300 | +2.5 | +2.6 |
+| tube, tau 0 | 60 | 600 | +1.4 | +1.4 |
+| tube, tau 0 | 60 | 900 | +0.8 | +0.8 |
+| tube, tau 0 | 60 | 1100 | +0.6 | +0.6 |
+| tube, tau 0 | 60 | 1250 | +0.7 | +0.8 |
+| tube, tau 0 | 150 | 100 | +19.1 | +19.2 |
+| tube, tau 0 | 150 | 300 | +8.6 | +8.6 |
+| tube, tau 0 | 150 | 600 | +3.5 | +3.6 |
+| tube, tau 0 | 150 | 900 | +2.4 | +2.5 |
+| tube, tau 0 | 150 | 1100 | +1.6 | +1.6 |
+| tube, tau 0 | 150 | 1250 | +1.6 | +1.6 |
+| tube, tau 0 | 300 | 100 | +62.3 | +62.5 |
+| tube, tau 0 | 300 | 300 | +16.9 | +17.0 |
+| tube, tau 0 | 300 | 600 | +7.4 | +7.5 |
+| tube, tau 0 | 300 | 900 | +4.0 | +4.1 |
+| tube, tau 0 | 300 | 1100 | +5.9 | +6.0 |
+| tube, tau 0 | 300 | 1250 | +4.7 | +4.8 |
+| tube, tau 60 | 60 | 100 | +9.0 | +8.4 |
+| tube, tau 60 | 60 | 300 | +3.4 | +2.4 |
+| tube, tau 60 | 60 | 600 | +1.6 | +0.8 |
+| tube, tau 60 | 60 | 900 | +0.8 | +0.3 |
+| tube, tau 60 | 60 | 1100 | +0.6 | +0.3 |
+| tube, tau 60 | 60 | 1250 | +0.9 | +0.6 |
+| tube, tau 60 | 150 | 100 | +16.0 | +13.7 |
+| tube, tau 60 | 150 | 300 | +7.7 | +5.3 |
+| tube, tau 60 | 150 | 600 | +3.6 | +1.0 |
+| tube, tau 60 | 150 | 900 | +2.0 | +0.8 |
+| tube, tau 60 | 150 | 1100 | +1.6 | +0.8 |
+| tube, tau 60 | 150 | 1250 | +1.5 | +0.8 |
+| tube, tau 60 | 300 | 100 | +54.1 | +46.7 |
+| tube, tau 60 | 300 | 300 | +16.9 | +11.9 |
+| tube, tau 60 | 300 | 600 | +7.0 | +1.7 |
+| tube, tau 60 | 300 | 900 | +4.3 | +1.6 |
+| tube, tau 60 | 300 | 1100 | +4.8 | +1.4 |
+| tube, tau 60 | 300 | 1250 | +4.5 | +2.2 |
+| tube, tau(T) | 60 | 100 | +10.4 | +8.5 |
+| tube, tau(T) | 60 | 300 | +8.2 | +10.5 |
+| tube, tau(T) | 60 | 600 | +1.4 | +0.2 |
+| tube, tau(T) | 60 | 900 | +0.8 | +0.3 |
+| tube, tau(T) | 60 | 1100 | +0.6 | +0.3 |
+| tube, tau(T) | 60 | 1250 | +0.9 | +0.7 |
+| tube, tau(T) | 150 | 100 | +17.2 | +0.7 |
+| tube, tau(T) | 150 | 300 | +8.3 | -0.2 |
+| tube, tau(T) | 150 | 600 | +3.5 | +0.5 |
+| tube, tau(T) | 150 | 900 | +2.6 | +1.2 |
+| tube, tau(T) | 150 | 1100 | +1.5 | +0.8 |
+| tube, tau(T) | 150 | 1250 | +1.0 | +0.5 |
+| tube, tau(T) | 300 | 100 | +29.7 | -1.5 |
+| tube, tau(T) | 300 | 300 | +18.1 | -0.5 |
+| tube, tau(T) | 300 | 600 | +7.7 | +1.5 |
+| tube, tau(T) | 300 | 900 | +4.1 | +1.6 |
+| tube, tau(T) | 300 | 1100 | +5.0 | +1.5 |
+| tube, tau(T) | 300 | 1250 | +4.6 | +2.7 |
+
+## Part 2b: real faults: detection and true temperature
+
+(cone 10 schedule at 150 C/h, 60 C/h last 100 C, 1 h peak hold, then a PROGRAMMED 500 C/h cool to 600 C, kept explicitly for these rows (not the cone tables' free cool); the first trip opens K4; CT columns: the prototype per-zone CT evidence, 20 s)
+
+| config | fault | zone | at | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field after cut (C) | max element after cut (C) | false trips before | CT weld evidence (s) | CT no-current evidence (s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | welded SSR | 0 | 13 C | ESP G3 runaway z0 | 162 | 67 | 91 | 64 | 67 | 91 | 0 | 38 | 280 |
+| bare, tau 0 | welded SSR | 0 | 600 C | ESP G3 runaway z0 | 375 | 658 | 680 | 656 | 658 | 680 | 0 | 24 | 395 |
+| bare, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 620 | 1289 | 1305 | 1288 | 1289 | 1305 | 0 | 139 | 640 |
+| bare, tau 0 | all SSRs stuck on | 0 | peak 1285 | ESP G5 max temp z1 | 125 | 1302 | 1308 | 1298 | 1302 | 1308 | 0 | 73 | 145 |
+| bare, tau 0 | dead element | 0 | 600 C | ESP G4 drift z0 | 931 | 556 | 555 | 557 | 556 | 555 | 0 | -1 | 56 |
+| bare, tau 0 | K4 open (all heat lost) | 0 | 600 C | ESP G4 drift z2 | 773 | 558 | 557 | 559 | 558 | 557 | 0 | -1 | 20 |
+| bare, tau 0 | TC pulled out | 0 | 600 C | ESP G4 drift z0 | 621 | 681 | 703 | 13 | 681 | 703 | 0 | -1 | 641 |
+| bare, tau 0 | TC pulled out | 1 | 1000 C | ESP G4 drift z1 | 621 | 1052 | 1059 | 13 | 1052 | 1059 | 0 | -1 | 641 |
+| bare, tau 0 | TC shorted at head | 0 | 600 C | ESP G4 drift z0 | 601 | 679 | 701 | 40 | 679 | 701 | 0 | -1 | 621 |
+| bare, tau 0 | TC shorted at head | 1 | 1000 C | ESP G4 drift z1 | 601 | 1052 | 1060 | 55 | 1053 | 1060 | 0 | -1 | 621 |
+| tube, tau 0 | welded SSR | 0 | 13 C | ESP G3 runaway z0 | 461 | 114 | 138 | 53 | 114 | 138 | 0 | 37 | 481 |
+| tube, tau 0 | welded SSR | 0 | 600 C | ESP G3 runaway z0 | 244 | 642 | 664 | 632 | 642 | 664 | 0 | 21 | 264 |
+| tube, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 678 | 1292 | 1307 | 1290 | 1292 | 1307 | 0 | 130 | 698 |
+| tube, tau 0 | all SSRs stuck on | 0 | peak 1285 | ESP G5 max temp z1 | 157 | 1302 | 1309 | 1298 | 1302 | 1309 | 0 | 52 | 177 |
+| tube, tau 0 | dead element | 0 | 600 C | ESP G1 heating failed z0 | 987 | 554 | 553 | 557 | 554 | 553 | 0 | -1 | 54 |
+| tube, tau 0 | K4 open (all heat lost) | 0 | 600 C | ESP G1 heating failed z2 | 851 | 555 | 554 | 558 | 555 | 554 | 0 | -1 | 20 |
+| tube, tau 0 | TC pulled out | 0 | 600 C | ESP G4 drift z0 | 639 | 680 | 702 | 93 | 680 | 702 | 0 | -1 | 659 |
+| tube, tau 0 | TC pulled out | 1 | 1000 C | ESP G4 drift z1 | 626 | 1052 | 1060 | 105 | 1052 | 1060 | 0 | -1 | 646 |
+| tube, tau 0 | TC shorted at head | 0 | 600 C | ESP G4 drift z0 | 601 | 678 | 700 | 40 | 679 | 700 | 0 | -1 | 621 |
+| tube, tau 0 | TC shorted at head | 1 | 1000 C | ESP G4 drift z1 | 601 | 1052 | 1060 | 55 | 1052 | 1060 | 0 | -1 | 621 |
+| tube, tau 60 | welded SSR | 0 | 13 C | ESP G3 runaway z0 | 396 | 104 | 128 | 43 | 104 | 128 | 0 | 37 | 420 |
+| tube, tau 60 | welded SSR | 0 | 600 C | ESP G3 runaway z0 | 202 | 637 | 659 | 626 | 637 | 659 | 0 | 22 | 253 |
+| tube, tau 60 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 670 | 1292 | 1308 | 1290 | 1292 | 1308 | 0 | 134 | 690 |
+| tube, tau 60 | all SSRs stuck on | 0 | peak 1285 | ESP G5 max temp z1 | 141 | 1301 | 1308 | 1297 | 1301 | 1308 | 0 | 52 | 172 |
+| tube, tau 60 | dead element | 0 | 600 C | ESP G1 heating failed z0 | 976 | 554 | 553 | 557 | 554 | 553 | 0 | -1 | 54 |
+| tube, tau 60 | K4 open (all heat lost) | 0 | 600 C | ESP G4 drift z2 | 898 | 554 | 552 | 557 | 554 | 552 | 0 | -1 | 20 |
+| tube, tau 60 | TC pulled out | 0 | 600 C | ESP G4 drift z0 | 638 | 683 | 705 | 93 | 683 | 705 | 0 | -1 | 658 |
+| tube, tau 60 | TC pulled out | 1 | 1000 C | ESP G4 drift z1 | 626 | 1053 | 1061 | 105 | 1053 | 1061 | 0 | -1 | 646 |
+| tube, tau 60 | TC shorted at head | 0 | 600 C | ESP G4 drift z0 | 601 | 679 | 700 | 40 | 679 | 700 | 0 | -1 | 621 |
+| tube, tau 60 | TC shorted at head | 1 | 1000 C | ESP G4 drift z1 | 601 | 1053 | 1061 | 55 | 1053 | 1061 | 0 | -1 | 621 |
+| tube, tau(T) | welded SSR | 0 | 13 C | ESP G3 runaway z0 | 352 | 97 | 121 | 37 | 97 | 121 | 0 | 37 | 640 |
+| tube, tau(T) | welded SSR | 0 | 600 C | ESP G3 runaway z0 | 207 | 637 | 659 | 626 | 637 | 659 | 0 | 21 | 252 |
+| tube, tau(T) | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 669 | 1292 | 1308 | 1290 | 1292 | 1308 | 0 | 135 | 689 |
+| tube, tau(T) | all SSRs stuck on | 0 | peak 1285 | ESP G5 max temp z1 | 141 | 1301 | 1308 | 1297 | 1301 | 1308 | 0 | 52 | 172 |
+| tube, tau(T) | dead element | 0 | 600 C | ESP G1 heating failed z0 | 980 | 554 | 553 | 556 | 554 | 553 | 0 | -1 | 53 |
+| tube, tau(T) | K4 open (all heat lost) | 0 | 600 C | ESP G4 drift z2 | 889 | 554 | 552 | 557 | 554 | 552 | 0 | -1 | 20 |
+| tube, tau(T) | TC pulled out | 0 | 600 C | ESP G4 drift z0 | 638 | 681 | 702 | 93 | 681 | 702 | 0 | -1 | 658 |
+| tube, tau(T) | TC pulled out | 1 | 1000 C | ESP G4 drift z1 | 626 | 1053 | 1061 | 106 | 1053 | 1061 | 0 | -1 | 646 |
+| tube, tau(T) | TC shorted at head | 0 | 600 C | ESP G4 drift z0 | 601 | 678 | 700 | 40 | 678 | 700 | 0 | -1 | 621 |
+| tube, tau(T) | TC shorted at head | 1 | 1000 C | ESP G4 drift z1 | 601 | 1053 | 1061 | 55 | 1053 | 1061 | 0 | -1 | 621 |
+| fixed60 plant, tau 0 | welded SSR | 0 | 13 C | ESP G3 runaway z0 | 305 | 81 | 114 | 60 | 82 | 114 | 0 | 37 | 520 |
+| fixed60 plant, tau 0 | welded SSR | 0 | 600 C | ESP G3 runaway z0 | 414 | 661 | 690 | 647 | 662 | 690 | 0 | 20 | 434 |
+| fixed60 plant, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 841 | 1302 | 1320 | 1295 | 1302 | 1320 | 0 | 260 | 861 |
+| fixed60 plant, tau 0 | all SSRs stuck on | 0 | peak 1285 | ESP G5 max temp z1 | 294 | 1307 | 1317 | 1299 | 1307 | 1317 | 0 | 52 | 314 |
+| fixed60 plant, tau 0 | dead element | 0 | 600 C | ESP G4 drift z0 | 1099 | 558 | 556 | 562 | 558 | 556 | 0 | -1 | 48 |
+| fixed60 plant, tau 0 | K4 open (all heat lost) | 0 | 600 C | ESP G1 heating failed z2 | 933 | 560 | 557 | 564 | 560 | 557 | 0 | -1 | 20 |
+| fixed60 plant, tau 0 | TC pulled out | 0 | 600 C | ESP G4 drift z0 | 721 | 683 | 711 | 13 | 684 | 711 | 0 | -1 | 741 |
+| fixed60 plant, tau 0 | TC pulled out | 1 | 1000 C | ESP G4 drift z1 | 721 | 1060 | 1072 | 13 | 1060 | 1072 | 0 | -1 | 741 |
+| fixed60 plant, tau 0 | TC shorted at head | 0 | 600 C | ESP G4 drift z0 | 601 | 678 | 706 | 40 | 679 | 706 | 0 | -1 | 621 |
+| fixed60 plant, tau 0 | TC shorted at head | 1 | 1000 C | ESP G4 drift z1 | 601 | 1055 | 1067 | 55 | 1055 | 1067 | 0 | -1 | 621 |
+
+## Part 2b2: a zone welded on at the start of a programmed 500 C/h cool
+
+| config | cool from | weld fraction | CT | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field after cut (C) | false trips before |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 1250 C | 1.0 | off | ESP G3 runaway z0 | 240 | 1272 | 1288 | 1271 | 1273 | 0 |
+| bare, tau 0 | 1250 C | 0.5 | off | PICO S3 load stuck on (CT) z-1 | 630 | 1233 | 1237 | 1233 | 1233 | 0 |
+| bare, tau 0 | 1250 C | 0.5 | on | ESP G3 runaway z0 | 89 | 1244 | 1248 | 1244 | 1244 | 0 |
+| bare, tau 0 | 600 C | 1.0 | off | ESP G3 runaway z0 | 120 | 637 | 659 | 634 | 637 | 0 |
+| bare, tau 0 | 600 C | 0.5 | off | PICO S3 load stuck on (CT) z-1 | 243 | 619 | 629 | 618 | 619 | 0 |
+| bare, tau 0 | 600 C | 0.5 | on | ESP G3 runaway z0 | 89 | 612 | 622 | 610 | 612 | 0 |
+| tube, tau 60 | 1250 C | 1.0 | off | ESP G3 runaway z0 | 164 | 1270 | 1286 | 1268 | 1270 | 0 |
+| tube, tau 60 | 1250 C | 0.5 | off | PICO S3 load stuck on (CT) z-1 | 647 | 1234 | 1238 | 1235 | 1234 | 0 |
+| tube, tau 60 | 1250 C | 0.5 | on | ESP G3 runaway z0 | 89 | 1246 | 1250 | 1247 | 1246 | 0 |
+| tube, tau 60 | 600 C | 1.0 | off | ESP G3 runaway z0 | 127 | 637 | 659 | 620 | 637 | 0 |
+| tube, tau 60 | 600 C | 0.5 | off | PICO S3 load stuck on (CT) z-1 | 173 | 616 | 626 | 611 | 616 | 0 |
+| tube, tau 60 | 600 C | 0.5 | on | ESP G3 runaway z0 | 89 | 611 | 621 | 603 | 611 | 0 |
+
+## Part 2b3: guard 4 time to trip with a partial weld during a programmed 500 C/h cool from 1250 C (analytic plant, K 2200 C, tau 14600 s; heat off, weld fraction w; the setpoint reaches 100 C at 2.3 h)
+
+| w | exact model | model tau x3 | no model (tau 43200 s) |
+|---|---|---|---|
+| 0.5 | 0.22 h at 1243 C | 0.72 h at 1229 C | 0.72 h at 1229 C |
+| 0.3 | 3.40 h at 926 C | 8.90 h at 743 C | 8.73 h at 746 C |
+| 0.1 | 10.26 h at 320 C | 15.60 h at 262 C | 15.60 h at 262 C |
+
+## Part 2b4 (g12study): blind thermocouple, element delivering heat, NOMINAL-GAINS reference tune (G1QUICK: the kiln's own autotune gains are the g1quick rows below; zone 0 reading frozen at the injection; 1200 C hold = 1 h hold, then a programmed 500 C/h cool)
+
+| config | reading | injected at | CT | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field before the cut (C) | max true field after cut (C) | false trips before |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | frozen exact | 300 C ramp | off | ESP G7 frozen z0 | 601 | 377 | 400 | 289 | 377 | 377 | 0 |
+| bare, tau 0 | frozen exact | 300 C ramp | on | ESP G7 frozen z0 | 601 | 377 | 400 | 289 | 377 | 377 | 0 |
+| bare, tau 0 | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | off | ESP G7 frozen z0 | 601 | 1204 | 1208 | 1201 | 1208 | 1204 | 0 |
+| bare, tau 0 | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | on | ESP G7 frozen z0 | 601 | 1204 | 1208 | 1201 | 1208 | 1204 | 0 |
+| bare, tau 0 | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G7 frozen z0 | 601 | 1185 | 1203 | 1144 | 1185 | 1185 | 0 |
+| bare, tau 0 | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G7 frozen z0 | 601 | 1185 | 1203 | 1144 | 1185 | 1185 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 957 | 425 | 447 | 290 | 425 | 425 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 957 | 425 | 447 | 290 | 425 | 425 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | off | PICO S2 over setpoint z-1 | 7844 | 1027 | 1023 | 1201 | 1209 | 1027 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | on | PICO S2 over setpoint z-1 | 7844 | 1027 | 1023 | 1201 | 1209 | 1027 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1040 | 1214 | 1231 | 1144 | 1214 | 1214 | 0 |
+| tube, tau(T) | frozen exact | 300 C ramp | off | ESP G7 frozen z0 | 601 | 378 | 401 | 288 | 378 | 378 | 0 |
+| tube, tau(T) | frozen exact | 300 C ramp | on | ESP G7 frozen z0 | 601 | 378 | 401 | 288 | 378 | 378 | 0 |
+| tube, tau(T) | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | off | ESP G7 frozen z0 | 601 | 1219 | 1231 | 1197 | 1219 | 1219 | 0 |
+| tube, tau(T) | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | on | ESP G7 frozen z0 | 601 | 1219 | 1231 | 1197 | 1219 | 1219 | 0 |
+| tube, tau(T) | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G7 frozen z0 | 601 | 1187 | 1204 | 1142 | 1187 | 1187 | 0 |
+| tube, tau(T) | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G7 frozen z0 | 601 | 1187 | 1204 | 1142 | 1187 | 1187 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 992 | 429 | 452 | 288 | 429 | 429 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | off | PICO S2 over setpoint z-1 | 8082 | 1329 | 1318 | 1197 | 1439 | 1329 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | on | PICO S2 over setpoint z-1 | 8082 | 1329 | 1318 | 1197 | 1439 | 1329 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 868 | 1204 | 1221 | 1142 | 1204 | 1204 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 868 | 1204 | 1221 | 1142 | 1204 | 1204 | 0 |
+
+## Part 2b5 (g12study): CT evidence for 'heat commanded, no current' (shadow detector, cumulative usable relay-on seconds N; CT model 14 A, rise 0.9 s, fall 7 s, noise 0.25 A, 4 % stale bursts of 1-4 s; threshold 3 A, 3 s K4 holdoff)
+
+| config | fault | injected at | thermal guard that tripped (delay s) | N=5 | N=10 | N=15 | N=20 | N=30 | N=45 | N=60 | false fires before |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| tube, tau(T) | dead element | 300 C ramp | ESP G1 heating failed (1069) | 47 | 52 | 57 | 103 | 113 | 169 | 186 | 0 |
+| tube, tau(T) | dead element | 900 C ramp | ESP G4 drift (838) | 36 | 45 | 50 | 59 | 95 | 114 | 129 | 0 |
+| tube, tau(T) | dead element | 1 h hold at 1200 C | ESP G4 drift (766) | 20 | 25 | 36 | 41 | 78 | 93 | 108 | 0 |
+| tube, tau(T) | K4 open (all heat lost) | 300 C ramp | ESP G1 heating failed (990) | 13 | 18 | 23 | 65 | 78 | 129 | 145 | 0 |
+| tube, tau(T) | K4 open (all heat lost) | 1 h hold at 1200 C | ESP G4 drift (703) | 15 | 21 | 26 | 41 | 66 | 87 | 102 | 0 |
+
+## Part 2b6 (g12study): shadow detector latency against the duty (60 s window, 10 s minimum on; element dead from a random phase; worst / median over 20 phases; seconds after the fault)
+
+| duty | N=5 | N=10 | N=15 | N=20 | N=30 | N=45 | N=60 |
+|---|---|---|---|---|---|---|---|
+| 0.17 | 75 / 39 | 120 / 95 | 180 / 122 | 234 / 158 | 318 / 251 | 437 / 383 | 575 / 508 |
+| 0.25 | 61 / 38 | 75 / 44 | 120 / 93 | 135 / 101 | 200 / 161 | 295 / 223 | 376 / 308 |
+| 0.50 | 48 / 23 | 53 / 32 | 58 / 46 | 75 / 54 | 107 / 86 | 143 / 117 | 180 / 155 |
+| 0.75 | 32 / 15 | 40 / 21 | 45 / 31 | 51 / 43 | 63 / 56 | 92 / 76 | 113 / 106 |
+| 1.00 | 17 / 14 | 24 / 20 | 29 / 25 | 39 / 30 | 49 / 41 | 66 / 57 | 82 / 74 |
+
+## Part 2b7 (g12study): healthy stress for the shadow detector (false fires over 4 h per row, a pause / re-close of K4 with the latch already set every 20 min)
+
+| duty | K4 close latency (s) | detector knows K4 | stale p | CT noise (A) | N=5 | N=10 | N=15 | N=20 | N=30 | N=45 | N=60 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.17 | 1 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.17 | 3 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.17 | 8 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.17 | 3 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.17 | 8 | no | 0.04 | 0.25 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.17 | 3 | yes | 0.30 | 0.80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 1 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 3 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 8 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 3 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 8 | no | 0.04 | 0.25 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 3 | yes | 0.30 | 0.80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 1 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 3 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 8 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 3 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 8 | no | 0.04 | 0.25 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 3 | yes | 0.30 | 0.80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 1 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 3 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 8 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 3 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 8 | no | 0.04 | 0.25 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 3 | yes | 0.30 | 0.80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 1 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 3 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 8 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 3 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 8 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 3 | yes | 0.30 | 0.80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## Part 2b8 (g12study phase 2): half-power zone (one of two elements opens), guards 1/2 with the duty-at-rail gate (gate) against the unmodified guards (base)
+
+| preset | injected at | guards | tripped by (delay s) | true field max (C) | cone/peak reached |
+|---|---|---|---|---|---|
+| small_tau30 | 300 C ramp | gate | ESP G3 runaway (165) | 334 | cut |
+| small_tau30 | 300 C ramp | base | ESP G3 runaway (165) | 334 | cut |
+| small_tau30 | hold at the peak | gate | ESP G1 heating failed (283) | 939 | cut |
+| small_tau30 | hold at the peak | base | ESP G1 heating failed (283) | 939 | cut |
+| size_90min_3z | 300 C ramp | gate | ESP G4 drift (26895) | 1000 | cut |
+| size_90min_3z | 300 C ramp | base | ESP G4 drift (26895) | 1000 | cut |
+| size_90min_3z | hold at the peak | gate | ESP G1 heating failed (1138) | 1007 | cut |
+| size_90min_3z | hold at the peak | base | ESP G1 heating failed (538) | 1007 | cut |
+| size_3h_3z | 300 C ramp | gate | none: the run finishes short | 964 | ran to the end |
+| size_3h_3z | 300 C ramp | base | ESP G1 heating failed (475) | 308 | cut |
+| size_3h_3z | hold at the peak | gate | ESP G1 heating failed (1010) | 1002 | cut |
+| size_3h_3z | hold at the peak | base | ESP G1 heating failed (410) | 1002 | cut |
+
+## Part 2b4b (G1QUICK): blind thermocouple judged with the kiln's OWN autotune gains (known weakness pinned, must not get worse)
+
+| plant | gains | reading | row | CT | detected by | delay (s) | true field at trip (C) | max true field (C) |
+|---|---|---|---|---|---|---|---|---|
+
+(bare 3-zone, tau 0: stored result kind z0 3 z1 3 z2 3, expected 3 = QUICK)
+
+(bare 3-zone, tau 0: own autotune gains) z0 Kp 0.0101 Ti 4896 L 167; z1 Kp 0.0089 Ti 4987 L 268; z2 Kp 0.0119 Ti 4918 L 167;
+| bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G3 runaway z1 | 8463 | true at trip 771 | max true 773 |
+| bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 9958 | true at trip 865 | max true 867 |
+| bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 1938 | true at trip 1244 | max true 1244 |
+| bare 3-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 1938 | true at trip 1244 | max true 1244 |
+
+(tube 3-zone, tau(T): stored result kind z0 1 z1 1 z2 1, expected 1 = FULL)
+
+(tube 3-zone, tau(T): own autotune gains) z0 Kp 0.0147 Ti 282 L 82; z1 Kp 0.0148 Ti 282 L 81; z2 Kp 0.0174 Ti 283 L 80;
+| tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G1 heating failed z0 | 1003 | true at trip 429 | max true 429 |
+| tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 1003 | true at trip 429 | max true 429 |
+| tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 868 | true at trip 1202 | max true 1202 |
+| tube 3-zone, tau(T) | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 868 | true at trip 1202 | max true 1202 |
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3821 wmean 0.3833
+  u_cp = 0.251 nan nan at 24330 s
+  T_test 910.0 (T* 1105.0, true hold max 0.387) dwell 5400 s K_i err 0.013 w_i err 0.000 k' 0.1553 nan nan
+  owner: ticks=36266 (10.1 h) state=5 flags=0x100108 cp_tick=24329 peak=922 tau_climb=18585 s est_cp=18342 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22479/24330/29712/30699/35799/36266 reason="zone 1: 876.1C is over the relay limit: Quick result"
+
+(large one-zone, tau 0: stored result kind z0 3, expected 3 = QUICK)
+
+(large one-zone, tau 0: own autotune gains) z0 Kp 0.0105 Ti 4883 L 167;
+| large one-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT off | ESP G1 heating failed z0 | 9865 | true at trip 956 | max true 956 |
+| large one-zone, tau 0 | own gains | frozen +0.3 C noise | 300 C ramp | CT on | ESP G1 heating failed z0 | 9865 | true at trip 956 | max true 956 |
+| large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT off | ESP G1 heating failed z0 | 1936 | true at trip 1246 | max true 1246 |
+| large one-zone, tau 0 | own gains | frozen +0.3 C noise | 1150 C row | CT on | ESP G1 heating failed z0 | 1936 | true at trip 1246 | max true 1246 |
+
+## Part 2c: S1 / guard 5 true overshoot from the tube lag (all zones stuck on from a 1250 C hold)
+
+| config | reading rate at the trip (C/min) | true field when the first S1/G5 trips (C) | element then (C) | max true field after cut (C) | delay from true 1300 C to trip (s, negative = before) | lead at the trip (C) |
+|---|---|---|---|---|---|---|
+| bare, tau 0 | 3.03 | 1301.0 | 1308 | 1301.1 | 20 | 0.00 |
+| tube, tau 0 | 3.03 | 1301.7 | 1308 | 1301.7 | 33 | 0.00 |
+| tube, tau 60 | 3.03 | 1300.9 | 1308 | 1301.0 | 18 | 0.80 |
+| tube, tau(T) | 3.03 | 1301.0 | 1308 | 1301.0 | 19 | 0.72 |
+| fixed60 plant, tau 0 | 3.03 | 1306.0 | 1315 | 1306.0 | 120 | 0.00 |
+| tube, tau 60 (pre-cap fixed lead) | 3.05 | 1298.6 | 1305 | 1298.7 | nan | 3.25 |
+
+## Part 4a: production guard 3 (rate settle max(off_settle 120, 300, 2 x response), margin 20 C from 120 s); k = 0: wizard only (no model, no first response), k = 1: production mapping
+
+| config | k | settle used bot/mid/top (s) | bring-up (autotune) false trips | low-T schedule false trips | weld at 13 C: delay s / true at trip C | weld at 600 C | weld at 1250 C | stuck-on at peak (all) |
+|---|---|---|---|---|---|---|---|---|
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3658 wmean 0.3667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3679 wmean 0.3678
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4323 wmean 0.4300
+  E3p truth: Ku 0.06095 (run 0.08506) Tu 154 s (run 110) L_own 39 39 39 s (run 28 27 26)
+  u_cp = 0.250 0.251 0.295 at 24122 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.004 w_i err 0.001 k' 0.1618 0.1630 0.1380
+  owner: ticks=37842 (10.5 h) state=5 flags=0x40108 cp_tick=24121 peak=928 tau_climb=16495 s est_cp=17930 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/21369/24122/29504/30579/35681/37842 reason="relay measured: four settled cycles (cap suppressed 0)"
+| tube, tau 0 | 0.0 | 300 / 300 / 300 | 0 | 0 | 461 / 114 (G3 runaway, margin) | 244 / 642 (G3 runaway, margin) | 821 / 1299 (G3 runaway, margin) | 157 / 1302 (G5 max temp) |
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3658 wmean 0.3667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3679 wmean 0.3678
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4323 wmean 0.4300
+  E3p truth: Ku 0.06095 (run 0.08506) Tu 154 s (run 110) L_own 39 39 39 s (run 28 27 26)
+  u_cp = 0.250 0.251 0.295 at 24122 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.004 w_i err 0.001 k' 0.1618 0.1630 0.1380
+  owner: ticks=37842 (10.5 h) state=5 flags=0x40108 cp_tick=24121 peak=928 tau_climb=16495 s est_cp=17930 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/21369/24122/29504/30579/35681/37842 reason="relay measured: four settled cycles (cap suppressed 0)"
+| tube, tau 0 | 1.0 | 304 / 300 / 300 | 0 | 0 | 461 / 114 (G3 runaway, margin) | 244 / 642 (G3 runaway, margin) | 678 / 1292 (G3 runaway, rate) | 157 / 1302 (G5 max temp) |
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3667 wmean 0.3667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3695 wmean 0.3700
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4334 wmean 0.4333
+  E3p truth: Ku 0.06095 (run 0.08421) Tu 154 s (run 111) L_own 39 39 39 s (run 28 27 26)
+  u_cp = 0.249 0.250 0.297 at 23592 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.000 w_i err 0.000 k' 0.1607 0.1604 0.1371
+  owner: ticks=37762 (10.5 h) state=5 flags=0x40108 cp_tick=23591 peak=928 tau_climb=16625 s est_cp=18170 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/21079/23592/28974/30619/35721/37762 reason="relay measured: four settled cycles (cap suppressed 0)"
+| tube, tau 60 | 0.0 | 300 / 300 / 300 | 0 | 0 | 396 / 104 (G3 runaway, margin) | 202 / 637 (G3 runaway, margin) | 810 / 1299 (G3 runaway, margin) | 141 / 1301 (G5 max temp) |
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3667 wmean 0.3667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3695 wmean 0.3700
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4334 wmean 0.4333
+  E3p truth: Ku 0.06095 (run 0.08421) Tu 154 s (run 111) L_own 39 39 39 s (run 28 27 26)
+  u_cp = 0.249 0.250 0.297 at 23592 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.000 w_i err 0.000 k' 0.1607 0.1604 0.1371
+  owner: ticks=37762 (10.5 h) state=5 flags=0x40108 cp_tick=23591 peak=928 tau_climb=16625 s est_cp=18170 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/21079/23592/28974/30619/35721/37762 reason="relay measured: four settled cycles (cap suppressed 0)"
+| tube, tau 60 | 1.0 | 300 / 300 / 300 | 0 | 0 | 396 / 104 (G3 runaway, margin) | 202 / 637 (G3 runaway, margin) | 670 / 1292 (G3 runaway, rate) | 141 / 1301 (G5 max temp) |
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3667 wmean 0.3667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3690 wmean 0.3667
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4332 wmean 0.4333
+  E3p truth: Ku 0.06095 (run 0.11388) Tu 154 s (run 85) L_own 39 39 39 s (run 22 21 20)
+  u_cp = 0.246 0.249 0.292 at 24872 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.002 w_i err 0.001 k' 0.1610 0.1617 0.1354
+  owner: ticks=40022 (11.1 h) state=5 flags=0x40108 cp_tick=24871 peak=931 tau_climb=16756 s est_cp=17800 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22419/24872/30254/31949/37051/40022 reason="relay measured: four settled cycles (cap suppressed 0)"
+| tube, tau(T) | 0.0 | 300 / 300 / 300 | 0 | 0 | 352 / 97 (G3 runaway, margin) | 207 / 637 (G3 runaway, margin) | 810 / 1299 (G3 runaway, margin) | 141 / 1301 (G5 max temp) |
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3667 wmean 0.3667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3690 wmean 0.3667
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4332 wmean 0.4333
+  E3p truth: Ku 0.06095 (run 0.11388) Tu 154 s (run 85) L_own 39 39 39 s (run 22 21 20)
+  u_cp = 0.246 0.249 0.292 at 24872 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.002 w_i err 0.001 k' 0.1610 0.1617 0.1354
+  owner: ticks=40022 (11.1 h) state=5 flags=0x40108 cp_tick=24871 peak=931 tau_climb=16756 s est_cp=17800 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22419/24872/30254/31949/37051/40022 reason="relay measured: four settled cycles (cap suppressed 0)"
+| tube, tau(T) | 1.0 | 300 / 300 / 300 | 0 | 0 | 352 / 97 (G3 runaway, margin) | 207 / 637 (G3 runaway, margin) | 669 / 1292 (G3 runaway, rate) | 141 / 1301 (G5 max temp) |
+
+## g4below: permanent false-low step -200 C, guard 4 at dev's time
+  pin falselow -200 C step, J7 zone                trip=1 reason=4(G4 drift) z=1 t=615 inj=21133 rt=0 held=1/15 peak=962
+  pin falselow -200 C step, one-zone kiln          trip=1 reason=4(G4 drift) z=0 t=601 inj=21156 rt=0 held=0/0 peak=964
+
+## g4below row 2: slow BRTF6, weak release
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 600 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3664 wmean 0.3667
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3691 wmean 0.3680
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4269 wmean 0.4267
+  E3p truth: Ku 0.09436 (run 0.08843) Tu 143 s (run 125) L_own 40 35 36 s (run 34 22 24)
+  u_cp = 0.230 0.241 0.286 at 22772 s
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 6000 s K_i err 0.005 w_i err 0.003 k' 0.0737 0.1595 0.1106
+  owner: ticks=45902 (12.8 h) state=5 flags=0x40108 cp_tick=22771 peak=927 tau_climb=39780 s est_cp=20198 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/19659/22772/29715/38139/43841/45902 reason="relay measured: four settled cycles (cap suppressed 0)"
+  [autotune variant 0 top ratio 0.00: state 5, 12.75 h, flags 0x40108, Kp 0.0197 / 0.0199 / 0.0230, Ti 274 / 274 / 274 s]
+| slow BRTF6 (g4below pin) | -0.42 | 1.00 | tail +1.65 / +2.49 / +1.48 ; hold +2.00 / +2.66 / +1.59 | 8.08 | tail -0.97 / -0.05 / -0.72 ; hold -0.76 / +0.08 / -0.64 | 7.18* | tail -0.74 / +0.13 / -0.53 ; hold -0.52 / +0.26 / -0.45 | 7.24* | 0 (0) / 0 (0) / 0 (0) | engagements A / B 13 / 13 | B label-cone local (old unit) -0.22 / +0.11 / -0.19 |
+COAST slow BRTF6 (g4below pin) A forecast +0.128 / +0.050 / +0.062 actual +0.129 / +0.040 / +0.038 local cone
+COAST slow BRTF6 (g4below pin) B forecast +0.126 / +0.048 / +0.060 actual +0.127 / +0.041 / +0.037 local cone
+
+## g4ct: weld at the start of the 500 C/h cool from 600 C, by current-sensor class (tube, tau 60, guard 4 alone)
+  g4ct weld row: no sensor                                detected by ESP G4 drift at +1333 s
+  g4ct weld row: live sensor                              detected by ESP G3 runaway at +89 s
+  g4ct weld row: live, died at 1000 s (latch dropped)     detected by ESP G4 drift at +1333 s
+  g4ct weld row: sensor reads zero from the start         detected by ESP G4 drift at +1333 s
+
+## tube floor pins (placeholder PID, real rate, tube tau(T) plant, 600 s climbing-window floor)
+tube floor pin: placeholder PID plain 1200 hold 1 h: 0 false trip events
+tube floor pin: dead element 600 C: tripped 1, pico 0, delay 575 s (want 573), false trips 0
+tube floor pin: K4 open 600 C: tripped 1, pico 0, delay 557 s (want 557), false trips 0
+tube floor pin: noisy frozen 1150 C: tripped 1, pico 0, delay 701 s (want 701), false trips 0
+tube floor pin: dead element 1200 C hold: tripped 1, pico 0, delay 632 s (want 631), false trips 0
+tube floor pin: half power 1200 C hold: tripped 1, pico 0, delay 632 s (want 631), false trips 0
+tube floor pin: bare placeholder PID: dead element 600 C (300 s window, no tube floor): delay 311 s (want 310)
+tube floor pin: bare placeholder PID: dead element 1200 C hold (300 s window, no tube floor): delay 315 s (want 314)
+
+## g12study: CT shadow detector, false fires over every firing of this run (266 firings, 9022364 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## endrule2 pins (slow variant; the full study is KILN_TUBE_PART=wtop)
+  TRIPS of this run (3, first 3 listed):
+    false trip t=67051 s (18.63 h) ESP zone 2: G1 heating failed -- heating but rose only 1.61C in 15.0min (need >=7.50C) | rd 1261.2 sp 1281.0 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 1.82; slow_climb_ok 0 g1_defer 0 finish_short 0 [true sensor node 1279 1281 1261 C]
+    false trip t=68513 s (19.03 h) ESP zone 2: G2 wrong direction -- heating commanded but temperature falling 1.27C/min (2nd window) | rd 1248.4 sp 1248.5 duty 0.94; window 120 s avg duty 0.87 min duty 0.79 rise -2.47; slow_climb_ok 0 g1_defer 0 finish_short 0 [true sensor node 1248 1245 1250 C]
+    false trip t=68754 s (19.10 h) ESP zone 2: G2 wrong direction -- heating commanded but temperature falling 1.62C/min (2nd window) | rd 1242.3 sp 1243.2 duty 0.94; window 120 s avg duty 0.85 min duty 0.76 rise -3.02; slow_climb_ok 0 g1_defer 0 finish_short 0 [true sensor node 1243 1240 1245 C]
+  TRIPS of this run (1, first 1 listed):
+    false trip t=70651 s (19.63 h) ESP zone 2: G1 heating failed -- heating but rose only 1.75C in 15.0min (need >=7.50C) | rd 1259.8 sp 1272.0 duty 1.00; window 900 s avg duty 1.00 min duty 0.99 rise 1.77; slow_climb_ok 0 g1_defer 0 finish_short 0 [true sensor node 1272 1275 1260 C]
+  (C10COOL heating end: setpoint after the end 1265.7 C, lowest reading 1255.7 C, schedule setpoint 1283.9 C)
+| slow C10COOL | +0.04 | 0.82 | tail +1.51 / +1.56 / -0.35 ; hold +2.13 / +2.18 / -0.12 | 18.57 | tail +0.77 / +0.87 / -0.11 ; hold +1.23 / +1.33 / +0.27 | 19.46 | tail +0.16 / +0.19 / -0.63 ; hold +0.84 / +0.86 / -0.05 | 19.16* | 3 (0) / 1 (0) / 0 (0) | engagements A / B 11 / 11 | B label-cone local (old unit) +1.05 / +1.08 / +0.36 |
+COAST slow C10COOL B forecast +0.212 / +0.237 / +0.212 actual +0.235 / +0.234 / +0.315 local cone
+  TRIPS of this run (9, first 6 listed):
+    false trip t=111033 s (30.84 h) ESP zone 2: G1 heating failed -- heating but rose only 2.01C in 15.0min (need >=2.25C) | rd 1267.4 sp 1295.5 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 2.05; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1295 1296 1267 C]
+    false trip t=111934 s (31.09 h) ESP zone 2: G1 heating failed -- heating but rose only 1.96C in 15.0min (need >=2.25C) | rd 1269.3 sp 1297.4 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 1.96; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1298 1298 1269 C]
+    false trip t=112835 s (31.34 h) ESP zone 2: G1 heating failed -- heating but rose only 1.20C in 15.0min (need >=2.25C) | rd 1270.8 sp 1299.0 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 1.37; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1299 1300 1271 C]
+    false trip t=113736 s (31.59 h) ESP zone 2: G1 heating failed -- heating but rose only 1.49C in 15.0min (need >=2.25C) | rd 1272.3 sp 1300.0 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 1.49; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1300 1301 1272 C]
+    false trip t=114637 s (31.84 h) ESP zone 2: G1 heating failed -- heating but rose only 0.97C in 15.0min (need >=2.25C) | rd 1273.4 sp 1300.0 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 1.01; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1300 1301 1273 C]
+    false trip t=115538 s (32.09 h) ESP zone 2: G1 heating failed -- heating but rose only 0.71C in 15.0min (need >=2.25C) | rd 1274.3 sp 1300.0 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 0.75; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1300 1301 1274 C]
+| slow C10RPL | +2.25 | 0.40 | tail +1.16 / +1.16 / +0.07 ; hold +1.20 / +1.20 / +0.09 | 32.91 | tail +0.02 / +0.02 / -0.45 ; hold +0.06 / +0.06 / -0.40 | 32.70* | tail +0.08 / +0.09 / -0.37 ; hold +0.10 / +0.11 / -0.35 | 32.86* | 9 (8) / 0 (0) / 0 (0) | engagements A / B 10 / 10 | B label-cone local (old unit) +0.28 / +0.29 / -0.04 |
+COAST slow C10RPL A forecast +0.134 / +0.128 / +0.132 actual +0.016 / +0.006 / +0.005 local cone
+COAST slow C10RPL B forecast +0.037 / +0.035 / +0.036 actual +0.034 / +0.033 / +0.042 local cone
+  TRIPS of this run (1, first 1 listed):
+    false trip t=68913 s (19.14 h) ESP zone 2: G1 heating failed -- heating but rose only 1.44C in 15.0min (need >=7.50C) | rd 1265.2 sp 1281.7 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 1.45; slow_climb_ok 0 g1_defer 0 finish_short 0 [true sensor node 1281 1280 1265 C]
+  TRIPS of this run (1, first 1 listed):
+    false trip t=72513 s (20.14 h) ESP zone 2: G1 heating failed -- heating but rose only 0.93C in 15.0min (need >=2.25C) | rd 1260.5 sp 1285.0 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 0.98; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1273 1275 1261 C]
+  TRIPS of this run (3, first 3 listed):
+    false trip t=72513 s (20.14 h) ESP zone 2: G1 heating failed -- heating but rose only 0.93C in 15.0min (need >=2.25C) | rd 1260.5 sp 1285.0 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 0.98; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1273 1275 1261 C]
+    false trip t=73414 s (20.39 h) ESP zone 2: G1 heating failed -- heating but rose only 0.63C in 15.0min (need >=7.50C) | rd 1261.2 sp 1274.6 duty 1.00; window 900 s avg duty 0.99 min duty 0.88 rise 0.63; slow_climb_ok 0 g1_defer 0 finish_short 0 [true sensor node 1270 1274 1261 C]
+    false trip t=74315 s (20.64 h) ESP zone 2: G1 heating failed -- heating but rose only 1.14C in 15.0min (need >=7.50C) | rd 1262.3 sp 1274.6 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 1.14; slow_climb_ok 0 g1_defer 0 finish_short 0 [true sensor node 1276 1277 1262 C]
+| slow C10COOLIO | +1.63 | 0.40 | tail +0.48 / +0.50 / -0.46 ; hold +0.58 / +0.60 / -0.51 | 19.10 | tail +0.00 / +0.02 / -0.49 ; hold +0.17 / +0.20 / -0.31 | 20.35* | tail +0.18 / +0.19 / -0.26 ; hold +0.09 / +0.10 / -0.37 | 20.20* | 1 (0) / 1 (1) / 3 (1) | engagements A / B 11 / 11 | B label-cone local (old unit) +0.29 / +0.30 / -0.05 |
+COAST slow C10COOLIO A forecast +0.270 / +0.324 / +0.195 actual +0.029 / +0.012 / +0.008 local cone
+COAST slow C10COOLIO B forecast +0.095 / +0.105 / +0.075 actual +0.251 / +0.247 / +0.260 local cone
+
+## atswrev2 pin (slow variant, 33000 J/C, 1100 C, bottom bias 0.06: a healthy kiln with a very slow bottom zone)
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 1100.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.6807 wmean 0.6833
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.6722 wmean 0.6698
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7863 wmean 0.7865
+  E3p truth: Ku 0.15850 (run 0.43832) Tu 121 s (run 44) L_own 42 30 30 s (run 45 6 10)
+  u_cp = 0.443 0.430 0.499 at 28782 s
+  T_test 1100.0 (T* 1105.0, true hold max 0.789) dwell 5400 s K_i err 0.016 w_i err 0.008 k' 0.0000 0.0960 0.0000
+  owner: ticks=50812 (14.1 h) state=5 flags=0x4010E cp_tick=28781 peak=1107 tau_climb=34768 s est_cp=25449 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25189/28782/41754/43589/48691/50812 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+## atswing2 pins (healthy slow-bottom kilns finish; drifting thermocouples are ended)
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 1100.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.6812 wmean 0.6833
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.6721 wmean 0.6742
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7878 wmean 0.7935
+  E3p truth: Ku 0.16044 (run 0.44033) Tu 121 s (run 45) L_own 58 30 30 s (run 56 30 2)
+  u_cp = 0.440 0.429 0.498 at 29152 s
+  T_test 1100.0 (T* 1105.0, true hold max 0.789) dwell 5400 s K_i err 0.017 w_i err 0.009 k' 0.0000 0.0947 0.0000
+  owner: ticks=51402 (14.3 h) state=5 flags=0x4010C cp_tick=29151 peak=1108 tau_climb=35288 s est_cp=25501 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25559/29152/42124/43949/49051/51402 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWID 33000 J/C, bottom bias 0.03 z0 kind 1 flags 0xA8000 kp 0.02600 kpor 0.07025 ti 330.0 tior 266.1 L 56.5 Ltrue 57.9 tu 44.9 tutrue 120.9 shkp 0.01586 shti 9122.0 tanl 696.8 luse nan
+ATSWID 33000 J/C, bottom bias 0.03 z1 kind 1 flags 0x8A8000 kp 0.02565 kpor 0.06848 ti 330.0 tior 266.1 L 30.0 Ltrue 29.7 tu 44.9 tutrue 120.9 shkp 0.01473 shti 5388.3 tanl 588.9 luse nan
+ATSWID 33000 J/C, bottom bias 0.03 z2 kind 1 flags 0xA8000 kp 0.03006 kpor 0.08006 ti 330.0 tior 266.1 L 2.3 Ltrue 30.5 tu 44.9 tutrue 120.9 shkp 0.01776 shti 6160.9 tanl 576.8 luse nan
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 1100.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.6813 wmean 0.6833
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.6719 wmean 0.6731
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7878 wmean 0.7898
+  E3p truth: Ku 0.15947 (run 0.40988) Tu 121 s (run 46) L_own 47 30 30 s (run 72 4 5)
+  u_cp = 0.442 0.430 0.498 at 29022 s
+  T_test 1100.0 (T* 1105.0, true hold max 0.789) dwell 5400 s K_i err 0.016 w_i err 0.008 k' 0.0000 0.0943 0.0000
+  owner: ticks=51192 (14.2 h) state=5 flags=0x4010E cp_tick=29021 peak=1109 tau_climb=34927 s est_cp=25465 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25429/29022/41994/43829/48931/51192 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWID 33000 J/C, bottom bias 0.045 z0 kind 1 flags 0xA8000 kp 0.02691 kpor 0.06978 ti 305.0 tior 266.1 L 72.3 Ltrue 47.1 tu 46.1 tutrue 121.0 shkp 0.01587 shti 9071.4 tanl 691.0 luse nan
+ATSWID 33000 J/C, bottom bias 0.045 z1 kind 1 flags 0xA8000 kp 0.02654 kpor 0.06810 ti 305.0 tior 266.1 L 3.9 Ltrue 29.7 tu 46.1 tutrue 121.0 shkp 0.01472 shti 5371.0 tanl 588.9 luse nan
+ATSWID 33000 J/C, bottom bias 0.045 z2 kind 1 flags 0xA8000 kp 0.03112 kpor 0.07958 ti 305.0 tior 266.1 L 4.6 Ltrue 30.5 tu 46.1 tutrue 121.0 shkp 0.01772 shti 6070.2 tanl 576.8 luse nan
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 600 t_test 1000.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.5923 wmean 0.5921
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.5777 wmean 0.5797
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.6765 wmean 0.6759
+  E3p truth: Ku 0.15615 (run 0.25362) Tu 132 s (run 77) L_own 47 32 33 s (run 50 13 12)
+  u_cp = 0.485 0.397 0.453 at 25432 s
+  T_test 1000.0 (T* 1105.0, true hold max 0.677) dwell 6000 s K_i err 0.002 w_i err 0.001 k' 0.0000 0.1014 0.0751
+  owner: ticks=50032 (13.9 h) state=5 flags=0x4010C cp_tick=25431 peak=1011 tau_climb=24224 s est_cp=17948 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22559/25432/35399/41919/47621/50032 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWID 33000 J/C, bottom bias 0.06 z0 kind 1 flags 0x28001 kp 0.02973 kpor 0.06829 ti 287.5 tior 290.4 L 50.5 Ltrue 47.4 tu 77.0 tutrue 132.0 shkp 0.01492 shti 7928.0 tanl 684.9 luse nan
+ATSWID 33000 J/C, bottom bias 0.06 z1 kind 1 flags 0xA8001 kp 0.02900 kpor 0.06669 ti 287.5 tior 290.4 L 13.2 Ltrue 32.3 tu 77.0 tutrue 132.0 shkp 0.01369 shti 4900.7 tanl 588.9 luse nan
+ATSWID 33000 J/C, bottom bias 0.06 z2 kind 1 flags 0xA8001 kp 0.03396 kpor 0.07795 ti 287.5 tior 290.4 L 11.9 Ltrue 33.2 tu 77.0 tutrue 132.0 shkp 0.01656 shti 5658.5 tanl 576.8 luse nan
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 900 t_test 1138.6 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7353 wmean 0.7330
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7161 wmean 0.7167
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.8372 wmean 0.8400
+  E3p truth: Ku 0.12533 (run 1.28395) Tu 110 s (run 13) L_own 42 27 28 s (run 57 57 57)
+  u_cp = 0.523 0.507 0.596 at 25312 s
+  T_test 1138.6 (T* 1105.0, true hold max 0.837) dwell 9000 s K_i err 0.003 w_i err 0.002 k' 0.0000 0.1612 0.0000
+  owner: ticks=51482 (14.3 h) state=5 flags=0x40144 cp_tick=25311 peak=1148 tau_climb=22413 s est_cp=25328 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22619/25312/35109/40409/49111/51482 reason="relay measured: four settled cycles (cap suppressed 0)"
+ATSWID 22000 J/C, bottom bias 0.06 z0 kind 1 flags 0xA8000 kp 0.02423 kpor 0.05481 ti 300.0 tior 242.5 L 56.9 Ltrue 41.7 tu 12.9 tutrue 110.2 shkp 0.01543 shti 5931.3 tanl 676.4 luse nan
+ATSWID 22000 J/C, bottom bias 0.06 z1 kind 1 flags 0x8A8000 kp 0.02360 kpor 0.05356 ti 300.0 tior 242.5 L 56.9 Ltrue 27.1 tu 12.9 tutrue 110.2 shkp 0.01294 shti 2864.0 tanl 589.8 luse nan
+ATSWID 22000 J/C, bottom bias 0.06 z2 kind 1 flags 0x8A8000 kp 0.02759 kpor 0.06255 ti 300.0 tior 242.5 L 56.9 Ltrue 27.8 tu 12.9 tutrue 110.2 shkp 0.01598 shti 3405.7 tanl 581.0 luse nan
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3576 wmean 0.3589
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3654 wmean 0.3667
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4250 wmean 0.4244
+G1AT_RLF kind 7 zone 0 inject_relay_s 300 end_tick 30474 relay_ticks 1571 state 6 flags 0x10E peakS 920 929 929 reason "zone 1: relay guard tripped: no response to heater switching in 3 relay cycles"
+  u_cp = 0.263 0.251 0.288 at 18252 s
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 5400 s K_i err 0.030 w_i err 0.015 k' 0.0000 0.1504 0.1095
+  owner: ticks=30474 (8.5 h) state=6 flags=0x10E cp_tick=18251 peak=924 tau_climb=31347 s est_cp=22050 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14659/18252/22455/23799/28901/30474 reason="zone 1: relay guard tripped: no response to heater switching in 3 relay cycles"
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 1000.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4159 wmean 0.4167
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4232 wmean 0.4256
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4914 wmean 0.4900
+G1AT_RLF kind 7 zone 0 inject_relay_s 300 end_tick 32534 relay_ticks 1631 state 6 flags 0x10E peakS 1010 1021 1022 reason "zone 1: relay guard tripped: no response to heater switching in 3 relay cycles"
+  u_cp = 0.290 0.282 0.325 at 19432 s
+  T_test 1000.0 (T* 1105.0, true hold max 0.493) dwell 5400 s K_i err 0.022 w_i err 0.012 k' 0.0000 0.1485 0.1092
+  owner: ticks=32534 (9.0 h) state=6 flags=0x10E cp_tick=19431 peak=1019 tau_climb=31535 s est_cp=23308 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/15839/19432/24409/25799/30901/32534 reason="zone 1: relay guard tripped: no response to heater switching in 3 relay cycles"
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 600 t_test 1200.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.5760 wmean 0.5772
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.5772 wmean 0.5767
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.6689 wmean 0.6694
+G1AT_RLF kind 7 zone 0 inject_relay_s 300 end_tick 46718 relay_ticks 1965 state 6 flags 0x10C peakS 1211 1219 1216 reason "zone 1: relay guard tripped: no response to heater switching in 3 relay cycles"
+  u_cp = 0.379 0.369 0.425 at 22212 s
+  T_test 1200.0 (T* 1105.0, true hold max 0.669) dwell 6000 s K_i err 0.001 w_i err 0.000 k' 0.0721 0.1468 0.1082
+  owner: ticks=46718 (13.0 h) state=6 flags=0x10C cp_tick=22211 peak=1217 tau_climb=28710 s est_cp=26685 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/18679/22212/31616/39049/44751/46718 reason="zone 1: relay guard tripped: no response to heater switching in 3 relay cycles"
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 540 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3582 wmean 0.3589
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3651 wmean 0.3667
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4252 wmean 0.4211
+G1AT_RLF kind 1 zone 0 inject_relay_s 300 end_tick 30548 relay_ticks 1505 state 6 flags 0x10E peakS 918 926 951 reason "zone 1: relay guard tripped: no response to heater switching in 3 relay cycles"
+  u_cp = 0.255 0.247 0.285 at 18402 s
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 5400 s K_i err 0.028 w_i err 0.014 k' 0.0000 0.1510 0.1085
+  owner: ticks=30548 (8.5 h) state=6 flags=0x10E cp_tick=18401 peak=948 tau_climb=32894 s est_cp=22070 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14809/18402/22613/23939/29041/30548 reason="zone 1: relay guard tripped: no response to heater switching in 3 relay cycles"
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 780 t_test 910.0 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3666 wmean 0.3756
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.3681 wmean 0.3667
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.4273 wmean 0.4267
+G1AT_RLF kind 1 zone 0 inject_relay_s 300 end_tick 40261 relay_ticks 1738 state 6 flags 0x10E peakS 915 944 937 reason "zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling"
+  u_cp = 0.260 0.249 0.286 at 18502 s
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 7800 s K_i err 0.004 w_i err 0.002 k' 0.0000 0.1499 0.1096
+  owner: ticks=40261 (11.2 h) state=6 flags=0x10E cp_tick=18501 peak=940 tau_climb=32143 s est_cp=22070 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/14909/18502/22739/31019/38521/40261 reason="zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling"
+
+done (385 harness checks, 0 failed)
+
+EXITED 0 after 308 s

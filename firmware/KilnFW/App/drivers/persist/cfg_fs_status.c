@@ -323,7 +323,7 @@ esp_err_t cfg_fs_status_build_json_ex(const char *base_dir_for_sizes, const cfg_
      * store that is NVS-only today, found by grepping for hal_kv_* users
      * with no cfg_fs or pref_cfg_fs path: profiles_favorites.c
      * (prof_favusr/prof_favbi), live_profile.c (live_edit_v1/live_prof),
-     * firing_shadow.c (shadow_tune/sdwblob), ct_verify_store.c (ct_verify),
+     * ct_verify_store.c (ct_verify),
      * kiln_cfg_swap.c (swap_pend), aux_outputs_cfg.c's convert journal
      * (aux_conv_jrnl -- the aux_outputs config itself is a dual-write row),
      * setup_wizard_progress.c (progress_v1), plus pico_update_attempts.c
@@ -333,14 +333,13 @@ esp_err_t cfg_fs_status_build_json_ex(const char *base_dir_for_sizes, const cfg_
      * judges) are NVS-only too. The
      * credential stores are deliberately NOT named here: check_kiln_auth_config_
      * isolation.ps1 forbids any config-path file from referencing them. run_state.c
-     * is the existing "run_state_breadcrumb" entry. iter_tune_store.c,
-     * profiles_favorites.c, live_profile.c, ct_verify_store.c and
+     * is the existing "run_state_breadcrumb" entry. profiles_favorites.c, live_profile.c, ct_verify_store.c and
      * setup_wizard_progress.c are NOT listed: they moved to cfg files on
      * 2026-10-07 and report dual_write rows instead. */
     APPEND(",\"nvs_permanent\":[\"wifi_creds\",\"boot_guard_counter\",\"watchdog_panic_disable\","
           "\"ota_record\",\"crash_report\",\"touch_cal\",\"run_state_breadcrumb\",\"safety_mirror_esp\","
           "\"rp2040_config_store\",\"logs\",\"coredump\","
-          "\"firing_shadow\",\"kiln_cfg_swap\",\"aux_convert_journal\","
+          "\"kiln_cfg_swap\",\"aux_convert_journal\","
           "\"pico_update_attempts\",\"pico_image_manifest\",\"estop_verification\",\"dualwrite_window\"]");
     APPEND("}");
 

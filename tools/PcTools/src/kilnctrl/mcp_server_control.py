@@ -563,8 +563,7 @@ def _profile_or_autotune_running_reason() -> Optional[str]:
     except AutotuneQueryError as exc:
         return f"could not read autotune status ({exc}) -- refusing to guess"
     # AutotuneStatus.STATE_NAMES: 0=idle, 5=done, 6=aborted are the only
-    # non-running states; everything else (settling/stepping/relay_approach/
-    # relay_cycling) is a live run.
+    # non-running states; everything else (the all-zones run, "allzones") is a live run.
     if at.state not in (0, 5, 6):
         return f"autotune is currently {at.state_name!r} on zone {at.zone}"
     return None
@@ -1091,6 +1090,17 @@ def control_set_zone_relay_mask(
     current = _zone_by_index(zones, zone) or {}
     current_mask = current.get("relay_mask")
 
+    # B1: refuse a relay another zone already owns, before dry run or write.
+    # L1: GET returns every slot; only the first thermo_count are live zones, and a stale trailing slot's
+    # relay_mask must not block a live zone (the firmware's own validate ignores slots >= thermo_count).
+    thermo_count = before.get("thermo_count")
+    overlap = zones_http_client.relay_overlap_error(
+        [(z.get("index"), relay_mask if z.get("index") == zone else z.get("relay_mask"))
+         for z in sorted(zones, key=lambda z: z.get("index", 0))
+         if "index" in z and (not isinstance(thermo_count, int) or z["index"] < thermo_count)])
+    if overlap is not None:
+        return f"refused: {overlap} (host={resolved})"
+
     if confirm is not True:
         return (f"DRY RUN (pass confirm=True, exactly, to actually write) -- would set zone {zone}: "
                 f"relay_mask={relay_mask} (current: relay_mask={current_mask!r}; host={resolved})")
@@ -1198,8 +1208,8 @@ def control_set_zone_relay_mask(
 # bare "coupling_cN" key.
 #
 # GET-merge-POST rounding, and what this tool strips to avoid it: GET
-# /api/zones prints most floats at %.4f (model_tau_s/model_dead_time_s at
-# %.1f), so a GET-merge-POST re-posts every field at GET's rounded precision.
+# /api/zones prints most floats at %.4f (model_tau_s/model_dead_time_s are
+# %.9g since C1, %.1f before), so a GET-merge-POST re-posts every field at GET's rounded precision.
 # 2026-09-28: pid_kp/ki/kd, model_k_dc, coupling_diag_k_dc and coupling_c%u
 # moved to %.9g (zones_http_get.c/backup_export.c) specifically because this
 # rounding was silently zeroing a tuned Ki like 0.000034 on every narrow

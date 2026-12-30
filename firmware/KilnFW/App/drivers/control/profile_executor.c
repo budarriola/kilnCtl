@@ -1,3 +1,6 @@
+#include "zones_thermo_mask.h"
+#include "../common/unit_text.h" /* AUDIT5 LOW-1: UT_ABS / UT_DELTA unit-carrying temperatures */
+#include "kiln/read_order.h"
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR (RAM-04, 2026-10-16: task-only data, no ISR/DMA/cache-off access) */
 #include "profile_executor.h"
 #include "profile_executor_internal.h"
@@ -26,21 +29,8 @@
 #include "live_profile.h" /* live_profile_generation()/live_profile_load_working() -- pass 1 pickup poll */
 #include "ota_state.h" /* ota_http_heat_blocked_by_update() -- heat_interlock.h's own doc comment */
 #include "profile_executor_live_pickup.h"
-/* profiles_validate_candidate() lives in profiles_http_internal.h, which pulls
- * in esp_http_server.h -- NOT host-safe, and test_profile_executor_prestart.c
- * #includes this whole file directly (host-only translation unit). Declared
- * locally instead, matching that header's real signature exactly (types come
- * from profiles_types.h, already visible), so this stays a thin extern
- * reference rather than dragging the httpd tier into a control-tier file.
- * LOW (review, 2026-09-19): the two enums (this one and the real
- * profile_validate_mode_t) cannot be the same C type across this TU
- * boundary, so their VALUES are pinned instead by a _Static_assert in
- * profiles_http_internal.h, the TU that owns the real enum -- if that
- * assert ever fires, PROFILE_VALIDATE_HARD_LOCAL below must be updated to
- * match. */
-typedef enum { PROFILE_VALIDATE_ADVISORY_LOCAL = 0, PROFILE_VALIDATE_HARD_LOCAL = 1 } profile_validate_mode_local_t;
-extern bool profiles_validate_candidate(const profile_t *candidate, int mode, char *warnings_json,
-                                         size_t warnings_json_cap, char *err_msg, size_t err_cap);
+#include "profile_executor_at_boot_pi.h" /* E3i */
+#include "profiles_validate.h" /* profiles_validate_candidate(), profile_validate_mode_t */
 #include "pid.h"
 #include "pid_fuzzy.h"
 #include "ramp_assist_cfg.h"
@@ -63,18 +53,12 @@ extern bool profiles_validate_candidate(const profile_t *candidate, int mode, ch
                            * (solve_hold_for_zone()/gauss_solve_partial_pivot()) is trusted on
                            * hardware. */
 #include "thermo_channel_read.h"
+#include "tc_reading_hold.h"
 #include "thermo_combine.h"
 #include "zone_coupling_solve.h"
 #include "zones_config_accessors.h"
-
-/* PID_EXPANSION_PLAN.md sec 3.6d / PER_ZONE_TARGET_DESIGN_STUDY.md option
- * (b): declared here rather than pulled in via zones_config_json.h (this
- * pass's touched-files list does not include this file's own header chain
- * gaining a new #include), same local-forward-declaration convention
- * profile_executor_feedforward.c already uses for zones_config_get_ease_
- * off_window_mult() -- see that file's own comment. Keep this in sync with
- * zones_config_json.h's own declaration. */
-bool zones_config_get_approach_rate_cap_c_per_hr(uint8_t zone_index, float *out_cap_c_per_hr);
+#include "ct_topology.h"
+#include "safety_cfg_store.h" /* g3lag: guard 3 CT evidence reads committed i_present_a / k_ct */
 
 const char *PE_TAG = "profile_executor";
 
@@ -97,6 +81,7 @@ const char *PE_TAG = "profile_executor";
  *   duty     whole percent, u8; 255 encodes "no value"
  * The graph this feeds is a multi-hour trend, not a scope trace. */
 EXT_RAM_BSS_ATTR s_exec_state_t s_exec;
+EXT_RAM_BSS_ATTR runk_list_t s_runk; /* COOLING M1, see profile_executor_internal.h */
 
 _Static_assert(TC_LAG_COMP_TAU_MAX_S == (unsigned)ZONE_TC_SHEATH_TAU_MAX_S &&
                    TC_LAG_COMP_TAU_MIN_S == (unsigned)ZONE_TC_SHEATH_TAU_MIN_S,
@@ -106,7 +91,7 @@ _Static_assert(TC_LAG_COMP_TAU_MAX_S == (unsigned)ZONE_TC_SHEATH_TAU_MAX_S &&
  * big table comment for the full rule list and rationale; this is just the
  * mechanical check against it. Called once per control tick (below, near
  * the end of the locked section) and by host tests directly. Pure: reads
- * s_exec and autotune_engine_get_status(), writes nothing, does no I/O of
+ * s_exec, writes nothing, does no I/O of
  * its own beyond the ESP_LOGE/assert() on a violation. */
 uint32_t exec_mode_state_check(char *out_first_violation, size_t out_cap)
 {
@@ -128,7 +113,7 @@ uint32_t exec_mode_state_check(char *out_first_violation, size_t out_cap)
     if (s_exec.state == PROFILE_EXEC_IDLE) {
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (s_exec.zones[zi].active) {
-                EXEC_MODE_VIOLATION("rule 4: zone %u active while state==IDLE", (unsigned)zi);
+                EXEC_MODE_VIOLATION("rule 4: zone %u active while state==IDLE", (unsigned)zi + 1u);
             }
         }
     }
@@ -138,33 +123,8 @@ uint32_t exec_mode_state_check(char *out_first_violation, size_t out_cap)
         EXEC_MODE_VIOLATION("rule 5: dwelling==true while state=%d (not RUNNING/PAUSED)", (int)s_exec.state);
     }
 
-    /* Rule 1: a zone this run has active cannot also be the zone an
-     * in-progress (heat-driving) autotune run owns. */
-    autotune_engine_status_t at;
-    autotune_engine_get_status(&at);
-    bool autotune_driving = (at.state == AUTOTUNE_ENGINE_SETTLING || at.state == AUTOTUNE_ENGINE_STEPPING ||
-                             at.state == AUTOTUNE_ENGINE_RELAY_APPROACH ||
-                             at.state == AUTOTUNE_ENGINE_RELAY_CYCLING);
-    if (autotune_driving && (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED) &&
-        at.zone_index < MAX31856_CHANNEL_COUNT && s_exec.zones[at.zone_index].active) {
-        EXEC_MODE_VIOLATION("rule 1: zone %u active in a %s profile run AND autotune state=%d driving it",
-                            (unsigned)at.zone_index,
-                            s_exec.state == PROFILE_EXEC_RUNNING ? "RUNNING" : "PAUSED", (int)at.state);
-    }
-
-    /* Rule 6: no_setpoint must agree with method -- checked structurally
-     * here since s_exec has no window into autotune's own s_at.method, but
-     * no_setpoint is documented as `method != AUTOTUNE_METHOD_RELAY`
-     * (autotune_engine.c): a RELAY run always has a genuine relay_setpoint_c
-     * to check drift against, so relay_setpoint_c == 0.0f while method
-     * implies RELAY (relay_cycles_target/relay_amplitude_duty configured)
-     * would itself be the tell -- kept as a light structural check rather
-     * than reaching into autotune's private state. */
-    if (at.method == AUTOTUNE_METHOD_RELAY && !(at.relay_setpoint_c > 0.0f) &&
-        (at.state == AUTOTUNE_ENGINE_RELAY_APPROACH || at.state == AUTOTUNE_ENGINE_RELAY_CYCLING)) {
-        EXEC_MODE_VIOLATION("rule 6: method=RELAY driving (state=%d) but relay_setpoint_c<=0 (no_setpoint "
-                            "should be false)", (int)at.state);
-    }
+    /* Rules 1 and 6 (autotune driving a zone a profile run also has; the one-zone relay's setpoint) are gone with the one-zone autotunes: the
+     * all-zones autotune is an executor run itself, so a second owner of a zone cannot arise. */
 
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         zone_runtime_t *z = &s_exec.zones[zi];
@@ -173,12 +133,12 @@ uint32_t exec_mode_state_check(char *out_first_violation, size_t out_cap)
         if (z->cooling_limited && z->control_mode != ZONE_CONTROL_MODE_PID &&
             z->control_mode != ZONE_CONTROL_MODE_PID_FUZZY) {
             EXEC_MODE_VIOLATION("rule 2: zone %u cooling_limited==true but control_mode=%d (not PID/PID_FUZZY)",
-                                (unsigned)zi, (int)z->control_mode);
+                                (unsigned)zi + 1u, (int)z->control_mode);
         }
 
         /* Rule 3: a faulted zone's relay must never read commanded on. */
         if (z->faulted && z->relay_commanded_on) {
-            EXEC_MODE_VIOLATION("rule 3: zone %u faulted==true but relay_commanded_on==true", (unsigned)zi);
+            EXEC_MODE_VIOLATION("rule 3: zone %u faulted==true but relay_commanded_on==true", (unsigned)zi + 1u);
         }
     }
 
@@ -227,16 +187,12 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
      * fault_reason/fault_guard -- that is the cause the operator needs; the
      * violation itself is still logged above and counted. */
     bool was_faulted = (s_exec.state == PROFILE_EXEC_FAULTED);
-    /* Sampled BEFORE the FAULTED transition below, for the rule-1 autotune
-     * re-derivation at the end of this function -- rule 1 only fires for a
-     * RUNNING/PAUSED run, and exec_enter_terminal_state() is about to
-     * overwrite that. */
-    bool was_running_or_paused = (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED);
     exec_enter_terminal_state(PROFILE_EXEC_FAULTED);
     if (!was_faulted) {
         strncpy(s_exec.fault_reason, first_violation != NULL ? first_violation : "exec_mode_state_check violation",
                 sizeof(s_exec.fault_reason) - 1);
         s_exec.fault_reason[sizeof(s_exec.fault_reason) - 1] = '\0';
+        s_exec.fault_zone = -1;
         s_exec.fault_guard = THERMAL_GUARD_TRIP_NONE; /* not a thermal_guard_trip_t fault -- see fault_guard's own doc */
     }
     /* Abnormal stop -- same relay teardown escalate_guard_trip()'s GLOBAL
@@ -252,43 +208,453 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
     io_segs_force_all_off(false);
     release_profile_relay_claim();
 
-    /* docs/audits/profile_executor_panic_2026-09-24.md's advisory: rule 1
-     * (this run and an in-progress, heat-driving autotune session both
-     * claiming the same zone) forces THIS run FAULTED above, but autotune
-     * holds its own, entirely separate claims on that zone's relay
-     * (RELAY_OWNER_AUTOTUNE via relay_authority_claim_mask()) and heat
-     * (HEAT_ENABLE_CLAIMANT_AUTOTUNE, autotune_engine.c) -- release_profile_
-     * relay_claim() above only releases THIS run's own claim, so a violated
-     * autotune session would otherwise keep driving that zone's heater right
-     * through this run's fault. Stop it too.
-     *
-     * The condition is rule 1's own (exec_mode_state_check() above),
-     * including its RUNNING/PAUSED clause evaluated on the PRE-transition
-     * state: `active` survives the FAULTED transition (exec_enter_terminal_
-     * state() clears it only on IDLE), so without that clause any other
-     * violation on an already-FAULTED run would also abort an autotune an
-     * operator legitimately started on a zone that stale run still lists as
-     * active (autotune's own start check, profile_executor_zone_is_active(),
-     * only refuses RUNNING/PAUSED).
-     *
-     * Lock order: autotune_engine_abort() takes s_at.lock, then (via
-     * abort_locked() -> force_relays_off()) only leaf locks -- the
-     * kiln_io_owner slot lock/queue wait (bounded, KILN_IO_OWNER_WAIT_MS),
-     * relay_authority's portMUX, s_he.lock, and the sim lock on a sim build
-     * -- none of which ever takes s_exec.lock or calls back into this
-     * module, so calling it here, under s_exec.lock, keeps the required
-     * s_exec.lock -> s_at.lock order. */
-    autotune_engine_status_t at;
-    autotune_engine_get_status(&at);
-    bool autotune_driving = (at.state == AUTOTUNE_ENGINE_SETTLING || at.state == AUTOTUNE_ENGINE_STEPPING ||
-                             at.state == AUTOTUNE_ENGINE_RELAY_APPROACH ||
-                             at.state == AUTOTUNE_ENGINE_RELAY_CYCLING);
-    if (autotune_driving && was_running_or_paused && at.zone_index < MAX31856_CHANNEL_COUNT &&
-        s_exec.zones[at.zone_index].active) {
-        autotune_engine_abort("profile_executor: rule-1 mode-state violation -- zone double-owned by a "
-                              "profile run and an active autotune session");
+    return true;
+}
+
+/* g3lag 2026-12-19: guard 3 CT evidence for zone zi. True only when this zone has a calibrated, unshared
+ * CT and the safety link's current data is fresh; then *cur_a is the zone's CT current and *thr_a the weld
+ * threshold. The threshold deliberately ignores the stored normal_current_a (it goes stale when an element is
+ * replaced): max(committed i_present_a, GUARD3_CT_MIN_ABS_A). Per-channel summed topology and CTs shared with
+ * another zone are refused (a neighbour's current would read as a weld). */
+#define GUARD3_CT_MIN_ABS_A 1.5f
+#define GUARD3_CT_MAX_AGE_MS 3000u
+#define GUARD3_VETO_EXPIRE_S 30.0f /* MED-1: relay-on time without on-current after which the CT plausibility latch is dropped */
+#if defined(__GNUC__)
+#define GUARD3_NOINLINE __attribute__((noinline))
+#else
+#define GUARD3_NOINLINE
+#endif
+/* H2/L6: one safety-link status read and one committed-param scan per executor tick (guard3_ct_refresh). The
+ * status read is a stack local of that noinline function (freed on return, so the executor task entry's frame
+ * never carries a safety_link_status_t); only the params and the three currents are kept in this BSS struct.
+ * guard3_ct_probe_snap() is then a tiny per-zone lookup. s_g3: executor task only; s_g3_at: engine task only. */
+typedef struct {
+    bool installed;     /* ct_installed set AND nonzero: unset reads as NO evidence here (H9 keeps its own default) */
+    bool summed;
+    bool link_ok;       /* the status read succeeded */
+    bool link_fresh;    /* up, has data, age <= GUARD3_CT_MAX_AGE_MS */
+    bool estop;         /* SAFETY_FLAG_ESTOP in the last status read (advice text only) */
+    float i_present;
+    float k_ct[3];
+    float current_a[3];
+} g3snap_t;
+/* s_g3: the executor task's snapshot; s_g3_at: the autotune engine task's own (atrelayct: the engine reads the same evidence on its own task, so
+ * the two never share a half-written snapshot). Both are filled by the one guard3_snap_refresh(). */
+static g3snap_t s_g3;
+static EXT_RAM_BSS_ATTR g3snap_t s_g3_at; /* engine task only (task context, no ISR/cache-off access: PSRAM like s_exec) */
+typedef enum { G3CT_NONE = 0, G3CT_STALE, G3CT_OK } g3ct_t;
+static GUARD3_NOINLINE void guard3_snap_refresh(g3snap_t *g)
+{
+    memset(g, 0, sizeof(*g));
+    size_t n = safety_cfg_store_param_count();
+    uint8_t topo_map[3] = { 0u, 1u, 2u }, topo_mask = 0u, topo_val = 0u;
+    bool topo_set = false;
+    for (size_t i = 0; i < n; i++) {
+        safety_cfg_param_t row;
+        memset(&row, 0, sizeof(row));
+        if (!safety_cfg_store_get_by_index(i, &row) || !row.set) continue;
+        if (row.param_id == 0x0109) g->installed = row.value.u8_val != 0u;
+        else if (row.param_id == 0x0301) g->i_present = row.value.f32_val;
+        else if (row.param_id >= 0x0308 && row.param_id <= 0x030A) g->k_ct[row.param_id - 0x0308] = row.value.f32_val;
+        else if (row.param_id == CT_TOPOLOGY_PARAM_ID) { topo_set = true; topo_val = row.value.u8_val; }
+        else if (row.param_id >= CT_TOPOLOGY_ZONE_CH_BASE && row.param_id < CT_TOPOLOGY_ZONE_CH_BASE + 3u) {
+            topo_map[row.param_id - CT_TOPOLOGY_ZONE_CH_BASE] = row.value.u8_val;
+            topo_mask |= (uint8_t)(1u << (row.param_id - CT_TOPOLOGY_ZONE_CH_BASE));
+        }
+    }
+    if (!g->installed || !s_exec.safety) return;
+    g->summed = ct_topology_derive_summed(topo_map, topo_mask, topo_set, topo_val); /* same scan as ct_topology_committed_summed() */
+    safety_link_status_t st;
+    memset(&st, 0, sizeof(st));
+    if (safety_link_get_status(s_exec.safety, &st) != ESP_OK) return;
+    g->link_ok = true;
+    g->estop = (st.flags & SAFETY_FLAG_ESTOP) != 0u;
+    /* SAFETY_LINK_AGE_NEVER is far above GUARD3_CT_MAX_AGE_MS, so the age limit already rejects "no frame yet" */
+    g->link_fresh = st.link_up && st.age_ms <= GUARD3_CT_MAX_AGE_MS;
+    for (int c = 0; c < 3; c++) g->current_a[c] = st.current_a[c];
+}
+static GUARD3_NOINLINE void guard3_ct_refresh(void)
+{
+    guard3_snap_refresh(&s_g3);
+}
+/* Per-zone CT evidence for guard 3 (g3lag): G3CT_OK when the zone has a calibrated, unshared CT and fresh link
+ * data (then *cur_a is the zone's CT current and *thr_a the weld threshold); G3CT_STALE when it would, but the link
+ * data is not fresh; G3CT_NONE otherwise. The threshold ignores the stored normal_current_a (it goes stale when
+ * an element is replaced): max(committed i_present_a, GUARD3_CT_MIN_ABS_A). Summed topology and CTs shared with
+ * another zone are refused (a neighbour's current would read as a weld). */
+static GUARD3_NOINLINE g3ct_t guard3_ct_probe_snap(const g3snap_t *g, uint8_t zi, float *cur_a, float *thr_a)
+{
+    uint8_t mask = 0;
+    if (!g->installed || g->summed || !zones_config_get_ct_mask(zi, &mask) || (mask & 0x7u) == 0) {
+        return G3CT_NONE;
+    }
+    mask &= 0x7u;
+    for (uint8_t zj = 0; zj < MAX31856_CHANNEL_COUNT; zj++) {
+        uint8_t m2 = 0;
+        if (zj != zi && zones_config_get_ct_mask(zj, &m2) && (m2 & mask)) return G3CT_NONE;
+    }
+    for (uint8_t c = 0; c < 3; c++) {
+        if ((mask & (1u << c)) && !(g->k_ct[c] > 0.0f)) return G3CT_NONE; /* uncalibrated */
+    }
+    if (!g->link_ok || !g->link_fresh) return G3CT_STALE;
+    float sum = 0.0f;
+    for (uint8_t c = 0; c < 3; c++) {
+        if (!(mask & (1u << c))) continue;
+        if (!isfinite(g->current_a[c])) return G3CT_STALE; /* bad sample: neither counts nor resets */
+        sum += g->current_a[c];
+    }
+    *cur_a = sum;
+    *thr_a = (g->i_present > GUARD3_CT_MIN_ABS_A) ? g->i_present : GUARD3_CT_MIN_ABS_A;
+    return G3CT_OK;
+}
+/* M2: this zone's full-power rise rate at its CURRENT temperature, 60 x max(K - (T - Tamb), floor) / tau
+ * (K = steady-state rise above ambient at duty 1). 0 = no model. */
+static float guard3_full_power_rate(const zone_runtime_t *z, float temp_c, float ambient_c)
+{
+    if (!(z->ff_enabled && z->ff_tau_s > 0.0f && z->ff_k_dc > 0.0f)) return 0.0f;
+    float head = z->ff_k_dc - (temp_c - ambient_c);
+    float floor_c = 0.05f * z->ff_k_dc;
+    if (!(head > floor_c)) head = floor_c;
+    return 60.0f * head / z->ff_tau_s;
+}
+/* M4: the response time guard 3 scales its rate settle from: the larger of this run's measured first response
+ * and the identified dead time (the latter alone is the hot value, the tube's cold lag is several times longer). */
+static float guard3_response_time(const zone_runtime_t *z, uint8_t zi)
+{
+    float r = 0.0f;
+    if (s_exec.at_bp[zi].enabled && isfinite(s_exec.at_bp[zi].bp.resp.l_meas_s) && s_exec.at_bp[zi].bp.resp.l_meas_s > r) {
+        r = s_exec.at_bp[zi].bp.resp.l_meas_s;
+    }
+    if (z->ff_enabled && isfinite(z->ff_dead_time_s) && z->ff_dead_time_s > r) r = z->ff_dead_time_s;
+    return r;
+}
+/* ctnormdrift: advice that a zone's stored normal_current_a no longer matches what its own CT measures (an element was replaced).
+ * Fed from guard3_fill_input() with the same per-zone CT evidence guard 3 uses (ok = guard3_ct_probe() said G3CT_OK: installed, unshared,
+ * calibrated, fresh link). Counts only while the relay is commanded on, skips the first CTN_SETTLE_S of each on-stretch (the sensor envelope
+ * rises in about 1 s), and every CTN_WINDOW_S of qualifying on-time compares the mean on-current with the stored normal: set above
+ * CTN_SET_FRAC, clear within CTN_CLEAR_FRAC (hysteresis). Never gates a start, trips or writes the stored value. Executor task only. */
+#define CTN_SETTLE_S 2.0f
+#define CTN_WINDOW_S 60.0f
+#define CTN_SET_FRAC 0.25f
+#define CTN_CLEAR_FRAC 0.20f
+static GUARD3_NOINLINE void ctn_drift_tick(uint8_t zi, bool ok, float cur_a, bool relay_on, float dt_s)
+/* relay_on is z->relay_commanded_on: the state apply_relay() actually settled on the PREVIOUS tick (the fill runs before this tick's
+ * apply_relay), which is the interval a CT sample taken now covers. The heater decision (heater_state.relay_on) would also count time
+ * an authority block kept the relay open, and the sample would then read about 0 A. */
+{
+    if (!relay_on || !isfinite(dt_s) || dt_s <= 0.0f) {
+        if (!relay_on) s_exec.ctn_stretch_s[zi] = 0.0f;
+        return;
+    }
+    const float age = s_exec.ctn_stretch_s[zi];
+    s_exec.ctn_stretch_s[zi] = age + dt_s;
+    if (!ok || age < CTN_SETTLE_S) return;
+    s_exec.ctn_on_s[zi] += dt_s;
+    s_exec.ctn_as[zi] += cur_a * dt_s;
+    if (s_exec.ctn_on_s[zi] < CTN_WINDOW_S) return;
+    const float mean = s_exec.ctn_as[zi] / s_exec.ctn_on_s[zi];
+    s_exec.ctn_on_s[zi] = 0.0f;
+    s_exec.ctn_as[zi] = 0.0f;
+    float norm = 0.0f;
+    bool measured = false;
+    const uint8_t bit = (uint8_t)(1u << zi);
+    if (!zones_config_get_normal_current(zi, &norm, &measured) || !measured || !(norm > 0.0f)) {
+        CTN_MASK_CLEAR(bit);
+        s_exec.ctn_mean_a[zi] = 0.0f;
+        return;
+    }
+    const float dev = fabsf(mean - norm) / norm;
+    if (dev > CTN_SET_FRAC) {
+        CTN_MASK_SET(bit);
+        s_exec.ctn_mean_a[zi] = mean;
+    } else if (dev <= CTN_CLEAR_FRAC) {
+        CTN_MASK_CLEAR(bit);
+        s_exec.ctn_mean_a[zi] = 0.0f;
+    } else if (s_exec.ctn_mask & bit) {
+        s_exec.ctn_mean_a[zi] = mean; /* held: show the latest measurement */
+    }
+}
+
+/* atrelayct: the CT half of guard 3's input, shared by every caller that judges a relay it drives itself: this executor tick (s_g3), the all-zones
+ * autotune relay phase and the single-zone autotune engine (profile_executor_at_g3_evidence(), s_g3_at). Probe, per-run latch (g3_on_a / g3_noi_s),
+ * current-drift advice (ctn_*) and the five gin->ct_* fields, with the one set of constants above. relay_on is the heater decision, relay_cmd the
+ * state the relay actually settled on the previous tick (ctn_drift_tick's note). Per-zone state lives in s_exec, see profile_executor_at_g3_evidence(). */
+#define EXEC_CTS_SET_S 300.0f /* SENSOR-SILENT: relay-on seconds without a usable sample before the notice */
+/* SENSOR-SILENT (docs/sim/G4FOLLOW_STUDY.md 12.6): a zone with a configured current sensor (a measured normal current is stored: only its presence is read, never its value) whose relay is on and that
+ * delivers no usable sample for EXEC_CTS_SET_S relay-on seconds while the safety link is up gets the ct_silent bit. A lost link has its own notice, so those seconds do not count (and do not reset). Any usable
+ * sample clears the count and the bit. A sensor shared by zones or summed for the whole kiln is no evidence for one zone (`ok` is false for good there), but it is not silent: its finite reading counts as a
+ * sample here. A zone with no sensor assigned is never judged. A notice only: no fault, no gating (nothing reads cts_mask but the status). */
+static GUARD3_NOINLINE bool cts_reading_alive(const g3snap_t *g, uint8_t zi)
+{
+    uint8_t mask = 0;
+    if (!zones_config_get_ct_mask(zi, &mask) || (mask & 0x7u) == 0) return !g->summed || isfinite(g->current_a[2]); /* no sensor of its own: nothing to be silent, except the one summed sensor */
+    mask &= 0x7u;
+    bool shared = g->summed;
+    for (uint8_t zj = 0; zj < MAX31856_CHANNEL_COUNT && !shared; zj++) {
+        uint8_t m2 = 0;
+        shared = zj != zi && zones_config_get_ct_mask(zj, &m2) && (m2 & mask) != 0u;
+    }
+    if (!shared) return false; /* its own sensor: only a usable sample (ok) counts */
+    for (uint8_t c = 0; c < 3; c++) {
+        if ((mask & (1u << c)) && !isfinite(g->current_a[c])) return false;
     }
     return true;
+}
+static GUARD3_NOINLINE void cts_tick(const g3snap_t *g, uint8_t zi, bool ok, bool relay_on, float dt_s)
+{
+    const uint8_t bit = (uint8_t)(1u << zi);
+    const bool link = g->link_ok && g->link_fresh;
+    if (ok || (link && cts_reading_alive(g, zi))) {
+        s_exec.cts_s[zi] = 0.0f;
+        if (s_exec.cts_mask & bit) EXEC_MASK_CLEAR(cts_mask, bit);
+        return;
+    }
+    if (!relay_on || !link || !isfinite(dt_s) || dt_s <= 0.0f) return;
+    float norm = 0.0f;
+    bool measured = false;
+    if (!(zones_config_get_normal_current(zi, &norm, &measured) && measured && norm > 0.0f)) return;
+    s_exec.cts_s[zi] += dt_s;
+    if (s_exec.cts_s[zi] >= EXEC_CTS_SET_S) EXEC_MASK_SET(cts_mask, bit);
+}
+static GUARD3_NOINLINE void guard3_ct_apply(const g3snap_t *g, thermal_guard_input_t *gin, uint8_t zi, bool relay_on, bool relay_cmd, float dt_s)
+{
+    float cur_a = 0.0f, thr_a = 0.0f;
+    g3ct_t ct = guard3_ct_probe_snap(g, zi, &cur_a, &thr_a);
+    bool ok = (ct == G3CT_OK);
+    cts_tick(g, zi, ok, relay_on, dt_s);
+    /* M1: remember the highest CT reading seen with this zone's relay on during THIS run. */
+    if (ok && relay_on && cur_a > s_exec.g3_on_a[zi]) s_exec.g3_on_a[zi] = cur_a;
+    /* MED-1: the latch must not outlive a failed sensor. Relay-on time with a fresh link and the current below the
+     * threshold accumulates ACROSS pulses (production time-proportioning is a 60 s window with a 10 s minimum on,
+     * so low-duty on-stretches are shorter than the expiry; a consecutive-stretch rule would never fire there).
+     * Current at or above the threshold while on resets the accumulation; stale and relay-off ticks neither count
+     * nor reset. At GUARD3_VETO_EXPIRE_S the latch is cleared and re-latches the normal way. */
+    if (ok && relay_on && isfinite(dt_s) && dt_s > 0.0f) {
+        if (cur_a >= thr_a) {
+            s_exec.g3_noi_s[zi] = 0.0f;
+        } else {
+            s_exec.g3_noi_s[zi] += dt_s;
+            if (s_exec.g3_noi_s[zi] >= GUARD3_VETO_EXPIRE_S) {
+                s_exec.g3_on_a[zi] = 0.0f;
+                s_exec.g3_noi_s[zi] = 0.0f;
+            }
+        }
+    }
+    /* g4ct (third review MED-2): did the sensor read on-current during this zone's most recent relay-on stretch? A stretch starts on the first relay-on tick after an off tick
+     * and clears the bit (whether or not the sensor is usable then); current at or above the threshold with the relay on sets it; relay-off ticks leave it alone. Guard 4 reads it
+     * (ct_live_stretch) for the two-window grace above the band. Not the 30 s ct_veto latch: that one is dropped for a dead element and is not "last stretch" evidence either. */
+    {
+        const uint8_t gbit = (uint8_t)(1u << zi);
+        if (ok) EXEC_MASK_SET(g4_sample_mask, gbit); /* G4CLIMB: a usable sample arrived at least once this run (a dead element reads 0 A here; a kiln without a sensor never gets here) */
+        if (relay_on) {
+            if (!(s_exec.g4_prevon_mask & gbit)) EXEC_MASK_CLEAR(g4_stretch_mask, gbit);
+            if (ok && cur_a >= GUARD3_CT_MIN_ABS_A) { EXEC_MASK_SET(g4_stretch_mask, gbit); EXEC_MASK_SET(g4_seen_mask, gbit); } /* guard 4's evidence: the absolute floor, never i_present (the Pico sets it from half the smallest stored normal) */
+            if (ok) { /* onezone1a: relay-on seconds since the sensor last read on-current (the finish-short end needs current measured recently, not just in a past stretch) */
+                if (cur_a >= GUARD3_CT_MIN_ABS_A) s_exec.g4_oncur_age_s[zi] = 0.0f;
+                else if (isfinite(dt_s) && dt_s > 0.0f && s_exec.g4_oncur_age_s[zi] < EXEC_G4_ONCUR_NONE) s_exec.g4_oncur_age_s[zi] += dt_s;
+            }
+            EXEC_MASK_SET(g4_prevon_mask, gbit);
+        } else {
+            EXEC_MASK_CLEAR(g4_prevon_mask, gbit);
+        }
+    }
+    ctn_drift_tick(zi, ok, cur_a, relay_cmd, dt_s);
+    g4f_win_tick(zi, ok && relay_on, cur_a, dt_s); /* g4follow rule E: the 120 s relay-on current window */
+    gin->ct_live_stretch = ok && (s_exec.g4_stretch_mask & (uint8_t)(1u << zi)) != 0u;
+    gin->ct_live_run = ok && (s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u; /* g4ct HIGH-1: run-level proof (on-current seen with the relay on this run), not the 30 s ct_veto latch; own bit, the G12 notice state is never a guard input */
+    gin->ct_evidence = ok;
+    gin->ct_stale = (ct == G3CT_STALE);
+    gin->ct_veto = ok && s_exec.g3_on_a[zi] >= thr_a; /* plausible only if the CT has shown on-current >= threshold */
+    gin->ct_current_a = cur_a;
+    gin->ct_weld_threshold_a = thr_a;
+    gin->ct_g4_threshold_a = GUARD3_CT_MIN_ABS_A; /* guard 4 reads current against the absolute floor only: no decision may use a stored normal (or the Pico's i_present, half the smallest stored normal) as a ratio */
+}
+
+/* G12 "relay is on but no current flows" notice (owner/coordinator 2026-12-20). ADVICE ONLY: it never trips, never gates a start and is never an input
+ * to any guard (guards 1/2/7, the Pico, ...): a CT showing current does not prove the thermocouple sees the heat, and a CT showing none does not
+ * prove the zone is not heating, so the thermal guards keep their own evidence. Per zone with a usable per-zone CT (ct_evidence: calibrated, unshared,
+ * fresh link and CT sample). A usable second: the relay has been commanded on for at least NOCUR_ON_RUN_S in a row and K4 has been known closed
+ * for at least NOCUR_K4_S. Plausible only if current at/above the threshold was seen earlier this run OR the zone has a measured stored normal current above 0
+ * (an element dead from the start; the stored value only says a calibrated sensor exists, it is never compared as a ratio). NOCUR_SET_S usable seconds below the threshold set the bit; any usable second at/above
+ * it clears the accumulator, and NOCUR_CLEAR_S such seconds in a row clear the bit. Stale and relay-off ticks neither count nor reset. Own
+ * accumulator (guard 3's g3_noi_s also expires its latch at 30 s and has no 3 s/K4 conditions, and its behaviour must not change). Executor task only. */
+#define NOCUR_ON_RUN_S 3.0f
+#define NOCUR_K4_S 3.0f
+#define NOCUR_SET_S 20.0f
+#define NOCUR_CLEAR_S 20.0f
+static GUARD3_NOINLINE void nocur_tick(uint8_t zi, const thermal_guard_input_t *gin, bool relay_cmd, float dt_s)
+{
+    if (!isfinite(dt_s) || dt_s <= 0.0f) return;
+    const uint8_t bit = (uint8_t)(1u << zi);
+    if (!relay_cmd) {
+        s_exec.ncn_run_s[zi] = 0.0f;
+        return;
+    }
+    s_exec.ncn_run_s[zi] += dt_s;
+    if (!gin->ct_evidence || !isfinite(gin->ct_current_a)) return;
+    s_exec.ncn_ok_mask |= bit;
+    if (s_exec.ncn_run_s[zi] < NOCUR_ON_RUN_S || !(s_exec.k4_closed_s >= NOCUR_K4_S)) return;
+    const float thr = gin->ct_weld_threshold_a;
+    if (gin->ct_current_a >= thr) {
+        s_exec.ncn_seen_mask |= bit;
+        s_exec.ncn_acc_s[zi] = 0.0f;
+        if (s_exec.ncn_mask & bit) {
+            s_exec.ncn_clr_s[zi] += dt_s;
+            if (s_exec.ncn_clr_s[zi] >= NOCUR_CLEAR_S) {
+                s_exec.ncn_mask &= (uint8_t)~bit;
+                s_exec.ncn_clr_s[zi] = 0.0f;
+            }
+        }
+        return;
+    }
+    s_exec.ncn_clr_s[zi] = 0.0f;
+    if (!(s_exec.ncn_seen_mask & bit)) {
+        float norm = 0.0f;
+        bool measured = false;
+        /* the stored normal only says a calibrated sensor exists on this element; it is never used as a ratio or compared with the live current (an element may have been replaced) */
+        if (!(zones_config_get_normal_current(zi, &norm, &measured) && measured && norm > 0.0f)) return;
+    }
+    s_exec.ncn_acc_s[zi] += dt_s;
+    if (s_exec.ncn_acc_s[zi] >= NOCUR_SET_S) {
+        s_exec.ncn_mask |= bit;
+        if (s_g3.estop) s_exec.ncn_estop = true; /* the all-zones text names the E-stop as the likely cause */
+    }
+}
+
+/* L3: a run start clears the whole notice state, for every zone (not only the zones of this run); advice from an earlier run never carries over. */
+void profile_executor_ncn_run_start(void)
+{
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        s_exec.ncn_run_s[zi] = 0.0f;
+        s_exec.ncn_acc_s[zi] = 0.0f;
+        s_exec.ncn_clr_s[zi] = 0.0f;
+    }
+    s_exec.ncn_mask = 0;
+    s_exec.ncn_seen_mask = 0;
+    s_exec.ncn_ok_mask = 0;
+    EXEC_MASK_CLEAR(g4_stretch_mask, 0xFFu);
+    EXEC_MASK_CLEAR(g4_prevon_mask, 0xFFu);
+    EXEC_MASK_CLEAR(g4_seen_mask, 0xFFu);
+    EXEC_MASK_CLEAR(g4_sample_mask, 0xFFu);
+    EXEC_MASK_CLEAR(cts_mask, 0xFFu);
+    for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) s_exec.cts_s[gz] = 0.0f;
+    for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; s_exec.g1nc_s[gz] = 0.0f; s_exec.g1nc_od[gz] = 0.0f; plateau_hist_reset(&s_exec.plateau[gz]); }
+    s_exec.ncn_estop = false;
+    stallend_reset(&s_exec.stall_end); /* STALLEND: the window is per firing (a resume starts it empty) */
+    g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
+}
+
+/* G12: when guard 1 trips a zone whose "no current" notice is set, say so in plain words (the trip decision is unchanged). */
+static GUARD3_NOINLINE void nocur_note_trip(uint8_t zi, thermal_guard_state_t *gs)
+{
+    if (gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED || !(s_exec.ncn_mask & (1u << zi))) return;
+    const size_t n = strlen(gs->detail);
+    static const char add[] = "; no element current is flowing";
+    if (n + sizeof(add) <= sizeof(gs->detail)) memcpy(gs->detail + n, add, sizeof(add));
+}
+
+/* NOCTHOT (docs/sim/NOCTHOT_STUDY.md): a zone that never delivered a usable current sample this run (g4_sample_mask, set by guard3_ct_apply just before) gets guard 1's current relief without its current
+ * clause, for at most EXEC_NOCTHOT_LIMIT_S of run time spent at the rail (commanded duty >= 0.85) at or above 600 C; after that guard 1 trips as before (and plateau_trip_ok decides finish short or fault).
+ * H1 (review of 2026-12-26, docs/sim/NOCTHOT_STUDY.md 9): the relief only holds while the whole kiln is near its limit: the running mean (time constant EXEC_NOCTHOT_DUTY_TAU_S, about guard 1's window) of the
+ * commanded duty of the zone's HIGHEST peer (g1nc_od; second review 2026-12-27, M4: the mean of the peers sat on a knife edge on a healthy kiln whose hotter middle zone balances at 0.66 to 0.76) must be at least EXEC_NOCTHOT_PEER_DUTY. A thermocouple that reads low (stuck, sliding) makes its zone run at full power while the peers, at their setpoint, throttle:
+ * then thermal_guard_input_t.g1_peers_low is set and guard 1 judges as without the relief. A zone WITH a current sample is not touched (its relief cannot be told from a weak element of a kiln with a sensor). */
+static GUARD3_NOINLINE void nocthot_note(thermal_guard_input_t *gin, uint8_t zi, float dt_s, float peer_duty_max)
+{
+    gin->g1_no_ct = false;
+    gin->g1_peers_low = false;
+    if (s_exec.at_run || (s_exec.g4_sample_mask & (uint8_t)(1u << zi)) != 0u) return;
+    const bool live = s_exec.state == PROFILE_EXEC_RUNNING && isfinite(dt_s) && dt_s > 0.0f;
+    if (live) {
+        const float od = isfinite(peer_duty_max) ? peer_duty_max : 0.0f;
+        s_exec.g1nc_od[zi] += (od - s_exec.g1nc_od[zi]) * (dt_s / (dt_s + EXEC_NOCTHOT_DUTY_TAU_S));
+        if (gin->commanded_duty >= 0.85f && isfinite(gin->measurement_c) && gin->measurement_c >= 600.0f && s_exec.g1nc_s[zi] < EXEC_NOCTHOT_LIMIT_S) s_exec.g1nc_s[zi] += dt_s;
+    }
+    const bool held_off = s_exec.g1nc_s[zi] < EXEC_NOCTHOT_LIMIT_S && s_exec.g1nc_od[zi] >= EXEC_NOCTHOT_PEER_DUTY;
+    gin->g1_no_ct = held_off;
+    gin->g1_peers_low = !held_off; /* no relief (the zone judges as on dev) when the limit is used up or the peers throttle */
+}
+
+/* TCTWO-ALONE: runs down the hour of memory after one zone was alone with a working thermocouple (its own frame keeps this off the executor task entry's stack). */
+static GUARD3_NOINLINE void g1_alone_tick(float dt_s)
+{
+    if (s_exec.g1_alone_left_s > 0.0f && (s_exec.g1_alone_left_s -= dt_s) <= 0.0f) s_exec.g1_alone_lost = 0u;
+}
+/* g3lag: fills the guard 3 context of the guard input for zone zi (its own noinline frame keeps these locals off the
+ * executor task entry's stack). temp_c is the zone's raw reading; exempt[] the on/off and monitor-only zones. */
+static GUARD3_NOINLINE void guard3_fill_input(thermal_guard_input_t *gin, uint8_t zi, float temp_c, float dt_s,
+                                              const bool exempt[MAX31856_CHANNEL_COUNT])
+{
+    const zone_runtime_t *z = &s_exec.zones[zi];
+    gin->response_time_s = guard3_response_time(z, zi);
+    gin->full_power_rate_c_per_min = guard3_full_power_rate(z, temp_c, s_exec.ambient_c);
+    gin->natural_cool_rate_c_per_min = exec_zone_natural_cool_rate(z, temp_c, s_exec.ambient_c);
+    gin->natural_cool_rate_tail_c_per_min = exec_zone_natural_cool_rate_tail(z, temp_c, s_exec.ambient_c);
+    s_exec.guard_sp_c[zi] = gin->setpoint_c - gin->cal_offset_c; /* g1ct G-P: peers judge each other against their own effective setpoint, in the frame of peer_c (raw readings): without the offset an offset of -8 C or more read as over-fired and took the relief away */
+    gin->peer_setpoint_c = s_exec.guard_sp_c;
+    gin->g1_alone_ok = exec_g1_alone_ok(zi, temp_c); /* TCTWO-ALONE */
+    float dsum = 0.0f;
+    float dmax = 0.0f; /* NOCTHOT M4: the highest peer's commanded duty (a faulted peer reads its own duty, 0 once it is off) */
+    int dn = 0;
+    int dn_plan = 0;
+    for (uint8_t zj = 0; zj < MAX31856_CHANNEL_COUNT; zj++) {
+        if (zj == zi || !s_exec.zones[zj].active || exempt[zj]) continue; /* L1: on/off and monitor-only zones are not coupled heat */
+        float d = s_exec.zones[zj].duty;
+        dsum += isfinite(d) ? d : 0.0f;
+        if (isfinite(d) && d > dmax) dmax = d;
+        dn++;
+        /* G3PLANRISE: a faulted zone gives no heat and is no evidence the plan is being heated; a zone at zero duty still counts (it may be driven earlier in the window) */
+        if (!s_exec.zones[zj].faulted) dn_plan++;
+    }
+    gin->other_zones_duty = dn > 0 ? dsum / (float)dn : 0.0f;
+    gin->g3_one_zone = dn == 0 && !s_exec.at_run; /* G3CATCH */
+    gin->g3_neighbours = dn_plan > 0 && !s_exec.at_run; /* G3PLANRISE: not in an autotune run (its ramp follows the wizard maximum) */
+    /* rtct: while the forced CT window holds the relay off the heater decision is not relay-on time (the hold is decided later this tick, after this fill) */
+    guard3_ct_apply(&s_g3, gin, zi, z->heater_state.relay_on && !ridethru_window_open(z), z->relay_commanded_on, dt_s);
+    nocthot_note(gin, zi, dt_s, dmax);
+    nocur_tick(zi, gin, z->relay_commanded_on, dt_s);
+}
+
+/* atrelayct: guard 3's CT evidence for the autotune engine (its own task; its own snapshot s_g3_at, one refresh per engine tick). The per-zone
+ * state is the executor's (s_exec.g3_on_a / g3_noi_s / ctn_*), so the executor bring-up phase hands over to the relay phase without a gap: the latch
+ * (a CT that showed on-current this session) and the drift window carry across, and the status keeps reporting the notice. The executor is idle
+ * (or runs other zones) while the engine drives: the two tasks write DIFFERENT zones' arrays, and the shared drift mask byte is updated bit-atomically (CTN_MASK_SET/CLEAR). */
+void profile_executor_at_g3_phase_begin(uint8_t zone_mask, bool carry)
+{
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (!(zone_mask & (1u << zi))) continue;
+        s_exec.ctn_stretch_s[zi] = 0.0f; /* the relay switched at the hand-over: the 2 s sensor settle applies again */
+        s_exec.ncn_run_s[zi] = 0.0f;
+        if (carry) continue;
+        s_exec.ncn_acc_s[zi] = 0.0f;
+        s_exec.ncn_clr_s[zi] = 0.0f;
+        s_exec.g3_on_a[zi] = 0.0f;
+        s_exec.g3_noi_s[zi] = 0.0f;
+        s_exec.ctn_on_s[zi] = 0.0f;
+        s_exec.ctn_as[zi] = 0.0f;
+        s_exec.ctn_mean_a[zi] = 0.0f;
+    }
+    if (!carry) {
+        CTN_MASK_CLEAR((uint8_t)zone_mask);
+        s_exec.ncn_mask &= (uint8_t)~zone_mask;
+        s_exec.ncn_seen_mask &= (uint8_t)~zone_mask;
+        s_exec.ncn_ok_mask &= (uint8_t)~zone_mask;
+        EXEC_MASK_CLEAR(g4_stretch_mask, zone_mask);
+        EXEC_MASK_CLEAR(g4_prevon_mask, zone_mask);
+        EXEC_MASK_CLEAR(g4_seen_mask, zone_mask);
+        EXEC_MASK_CLEAR(g4_sample_mask, zone_mask);
+        EXEC_MASK_CLEAR(cts_mask, zone_mask); /* SENSOR-SILENT: a new session without an executor run in front (single-zone autotune) does not inherit the last firing's notice */
+        for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) s_exec.cts_s[gz] = 0.0f;
+        for (uint8_t gz = 0; gz < MAX31856_CHANNEL_COUNT; gz++) if (zone_mask & (1u << gz)) { s_exec.g4_oncur_age_s[gz] = EXEC_G4_ONCUR_NONE; s_exec.g1nc_s[gz] = 0.0f; s_exec.g1nc_od[gz] = 0.0f; plateau_hist_reset(&s_exec.plateau[gz]); }
+    }
+}
+void profile_executor_at_g3_refresh(void)
+{
+    guard3_snap_refresh(&s_g3_at);
+}
+void profile_executor_at_g3_evidence(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT) return;
+    guard3_ct_apply(&s_g3_at, gin, zi, relay_on, relay_on, dt_s);
 }
 
 static int16_t history_pack_temp(float c)
@@ -307,6 +673,16 @@ static float history_unpack_temp(int16_t dc)
     return (dc == HISTORY_TEMP_INVALID) ? NAN : (float)dc / 10.0f;
 }
 
+static int16_t history_pack_lead(float lead_c)
+{
+    if (isnan(lead_c)) return 0;
+    float cdc = lead_c * 100.0f;
+    const float lim = TC_LAG_COMP_MAX_CORR_C * 100.0f; /* the controller clamps the lead to this */
+    if (cdc > lim) cdc = lim;
+    if (cdc < -lim) cdc = -lim;
+    return (int16_t)(cdc >= 0.0f ? cdc + 0.5f : cdc - 0.5f);
+}
+
 static uint8_t history_pack_duty(float duty)
 {
     if (isnan(duty)) {
@@ -318,6 +694,14 @@ static uint8_t history_pack_duty(float duty)
     return (uint8_t)(pct + 0.5f);
 }
 
+/* histlead: what one history/trace sample stores for a zone: the MEASURED (calibrated, not lag-compensated) reading, which is what
+ * the dashboard tiles show, and the lag lead; the controller's value is the sum. An invalid reading is NaN with lead 0. */
+static inline void history_sample_zone(const zone_runtime_t *z, float *measured_c, float *lead_c)
+{
+    *measured_c = z->actual_valid ? z->actual_cal_c : NAN;
+    *lead_c = z->actual_valid ? z->tc_lag_corr_c : 0.0f;
+}
+
 /* elapsed/desired are shared across every zone in the run (one ramp,
  * TODO.md 6A.5); actual/duty/guard are per zone -- inactive_mask marks which
  * indices of the fixed-size per-zone arrays below have nothing this run
@@ -325,7 +709,7 @@ static uint8_t history_pack_duty(float duty)
  * HISTORY_DUTY_INVALID/0 rather than stale data from a previous run's
  * zone_mask. */
 static void history_pack(history_slot_t *slot, uint32_t elapsed_s, float desired_c,
-                         const float *actual_c, const float *duty, const uint8_t *guard,
+                         const float *actual_c, const float *lead_c, const float *duty, const uint8_t *guard,
                          uint8_t inactive_mask)
 {
     uint32_t periods = elapsed_s / HISTORY_SAMPLE_PERIOD_S;
@@ -340,10 +724,12 @@ static void history_pack(history_slot_t *slot, uint32_t elapsed_s, float desired
     for (uint8_t zi = 0; zi < HISTORY_ZONE_COUNT; zi++) {
         if (inactive_mask & (1u << zi)) {
             slot->actual_dc[zi] = HISTORY_TEMP_INVALID;
+            slot->lead_cdc[zi] = 0;
             slot->duty_pct[zi] = HISTORY_DUTY_INVALID;
             slot->guard[zi] = 0;
         } else {
             slot->actual_dc[zi] = history_pack_temp(actual_c[zi]);
+            slot->lead_cdc[zi] = history_pack_lead(lead_c[zi]);
             slot->duty_pct[zi] = history_pack_duty(duty[zi]);
             slot->guard[zi] = guard[zi];
         }
@@ -356,6 +742,7 @@ void history_unpack(const history_slot_t *slot, profile_history_entry_t *out)
     out->desired_c = history_unpack_temp(slot->desired_dc);
     for (uint8_t zi = 0; zi < HISTORY_ZONE_COUNT; zi++) {
         out->actual_c[zi] = history_unpack_temp(slot->actual_dc[zi]);
+        out->lead_c[zi] = (slot->actual_dc[zi] == HISTORY_TEMP_INVALID) ? NAN : (float)slot->lead_cdc[zi] / 100.0f;
         out->duty[zi] = (slot->duty_pct[zi] == HISTORY_DUTY_INVALID) ? NAN : (float)slot->duty_pct[zi] / 100.0f;
         out->guard[zi] = slot->guard[zi];
     }
@@ -380,6 +767,43 @@ static uint32_t pc_link_abort_silence_ms(void)
         return (uint32_t)cfg_ms;
     }
     return PROFILE_EXECUTOR_PC_LINK_ABORT_SILENCE_MS;
+}
+
+/* cool_slow evidence: one measured-temperature reference per zone, judged every COOL_SLOW_WINDOW_S of RUNNING ticks. Falling = the
+ * measured reading is at least COOL_SLOW_FALL_C below the reference for two consecutive windows (one flat or rising window resets it). No reference yet (first window, after a sensor outage, run start,
+ * pause or resume) = not falling. noinline: the control tick's frame is at its stack budget. */
+#define COOL_SLOW_WINDOW_S 120.0f
+#define COOL_SLOW_FALL_C 0.3f
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void exec_cool_slow_step(zone_runtime_t *z, float dt_s)
+{
+    if (!isfinite(z->actual_cal_c)) {
+        z->cs_ref_valid = false;
+        z->cs_falling = false;
+        z->cs_falling_n = 0;
+        return;
+    }
+    if (!z->cs_ref_valid) {
+        z->cs_ref_c = z->actual_cal_c;
+        z->cs_ref_age_s = 0.0f;
+        z->cs_ref_valid = true;
+        z->cs_falling = false;
+        z->cs_falling_n = 0;
+        return;
+    }
+    z->cs_ref_age_s += dt_s;
+    if (z->cs_ref_age_s >= COOL_SLOW_WINDOW_S) {
+        if ((z->cs_ref_c - z->actual_cal_c) >= COOL_SLOW_FALL_C) {
+            if (z->cs_falling_n < 2u) z->cs_falling_n++;
+        } else {
+            z->cs_falling_n = 0;
+        }
+        z->cs_falling = z->cs_falling_n >= 2u; /* two consecutive falling windows to turn on (noise), one non-falling to turn off */
+        z->cs_ref_c = z->actual_cal_c;
+        z->cs_ref_age_s = 0.0f;
+    }
 }
 
 static void reload_config_if_changed(void)
@@ -411,10 +835,131 @@ static void reload_config_if_changed(void)
              (unsigned long)prev, (unsigned long)gen, rechecked, changed_mask);
 }
 
+/* coolgate: a live edit of the RUNNING segment is judged the way the executor will ramp it, against the live setpoint
+ * (target_c), not the previous programmed target: a segment that will climb must respect the zone ceiling. noinline: the
+ * pickup frame is at its stack budget. Returns true (and fills err) when refused. Caller holds s_exec.lock. */
+static GUARD3_NOINLINE bool live_edit_running_over_ceiling(const profile_t *cand, char *err, size_t cap)
+{
+    uint8_t si = s_exec.segment_index;
+    if (si >= cand->segment_count || cand->segments[si].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) return false;
+    float rate = cand->segments[si].ramp_c_per_hr;
+    if (rate <= 0.0f || !profile_seg_rises(s_exec.target_c, cand->segments[si].target_c)) return false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        float c = 0.0f;
+        if (!(cand->zone_mask & (1u << zi)) || zone_is_monitor_only(zi)) continue;
+        zones_config_get_max_ramp(zi, &c);
+        if (rate > c) {
+            snprintf(err, cap, "running segment %u would heat at %.0f" UT_DELTA "/hr, over zone %u's %.0f" UT_DELTA "/hr ceiling", (unsigned)si + 1u, (double)rate, zi, (double)c);
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool live_pickup_validate_hard(void *ctx, const profile_t *candidate, char *err_msg, size_t err_cap)
 {
     (void)ctx;
-    return profiles_validate_candidate(candidate, (int)PROFILE_VALIDATE_HARD_LOCAL, NULL, 0, err_msg, err_cap);
+    return profiles_validate_candidate(candidate, PROFILE_VALIDATE_HARD, NULL, 0, err_msg, err_cap);
+}
+
+/* Fuzzy gain scheduling is frozen (plain cfg gains) in an adaptive-tune harvest window and for the whole of an
+ * executor autotune run (E3g: bootstrap gains stay exactly as set, Q7). */
+static bool exec_fuzzy_harvest_freeze(uint8_t zi)
+{
+    return s_exec.at_run || (s_exec.dwelling && adaptive_tune_get_enabled(zi));
+}
+
+/* Dwell-credit accrual for one zone. WP6b: "behind schedule" is measured against min(shared, own) (a positive trim never makes a zone
+ * look more behind; a negative-trim zone sitting on its own setpoint is not behind). seg_target_c, not s_exec.target_c: the segment's own
+ * final target, not the still-interpolating commanded value -- see ramp_assist_dwell_credit_tick()'s doc comment
+ * (profile_executor_internal.h). Called with s_exec.lock held, zone active, not faulted, not monitor-only. */
+static void exec_credit_zone_tick(uint8_t zi, bool credit_ramping_now, float seg_target_c, float dt_s)
+{
+    bool behind_schedule_now = (s_exec.zones[zi].actual_c < exec_zone_arrival_ref_c(&s_exec.zones[zi], s_exec.target_c));
+    ramp_assist_dwell_credit_tick(&s_exec.zones[zi], credit_ramping_now, behind_schedule_now, seg_target_c, dt_s);
+}
+
+/* WP7a (docs/WITNESS_CONE.md sec 4.6): ramp-assist dwell credit is never spent on the witness segment (it would count approach heat
+ * work twice, and a record-only "no change" says the scheduled hold is right). Banking is unaffected; only the SPEND is forced to 0.
+ * Caller holds s_exec.lock. seg_idx is a segment index of the running profile. */
+/* weaktop: the segment the stepping works on. After a rule end lowered the shared target (s_exec.wzr_lowered), a later ZONE_RAMP segment runs with an effective target of
+ * min(programmed, lowered) and its programmed dwell, until the first one whose programmed target is at or below the lowered target (the plan is then followed normally).
+ * No segment is dropped and no rise is ever commanded. A file-scope copy keeps the executor task's frame (its stack budget is at the ceiling) unchanged. */
+static profile_segment_t s_seg_eff;
+static const profile_segment_t *exec_eff_seg(void)
+{
+    const profile_segment_t *p = &s_exec.profile.segments[s_exec.segment_index];
+    if (!s_exec.wzr_lowered || p->seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) return p;
+    if (p->target_c <= s_exec.wzr_lowered_c) { s_exec.wzr_lowered = false; return p; }
+    s_seg_eff = *p;
+    s_seg_eff.target_c = s_exec.wzr_lowered_c;
+    return &s_seg_eff;
+}
+
+/* COOLING M1: what the firing is doing this tick, from the REAL plan segment: heating = the shared setpoint climbs towards the segment's target (also
+ * while a ramp-lock wait holds it back: the wait counts to the segment's kind), cooling = it falls (also a descending dwell that still waits for a
+ * too-hot zone to come down), hold = a dwell or a relay segment. Read-only (exec_eff_seg() has side effects). Caller holds s_exec.lock. */
+static runk_kind_t exec_run_kind(void)
+{
+    if (s_exec.segment_index >= s_exec.profile.segment_count) return RUNK_HOLD;
+    const profile_segment_t *p = &s_exec.profile.segments[s_exec.segment_index];
+    if (p->seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) return RUNK_HOLD;
+    if (s_exec.dwelling) return (s_exec.dwell_arrived_hot && !s_exec.hold_clock_started) ? RUNK_COOL : RUNK_HOLD;
+    return p->target_c >= s_exec.target_c ? RUNK_HEAT : RUNK_COOL;
+}
+
+/* COOLING M1: the run-length list as "[kind,seconds,...]" text for /api/profile_exec (lock-brief, no struct copy). */
+size_t profile_executor_get_run_kinds_json(char *buf, size_t cap)
+{
+    if (s_exec.lock == NULL || buf == NULL) return 0;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const size_t n = runk_json(&s_runk, buf, cap);
+    xSemaphoreGive(s_exec.lock);
+    return n;
+}
+
+static bool exec_credit_suppressed(uint8_t seg_idx)
+{
+    return exec_witness_segment(&s_exec, seg_idx);
+}
+
+/* The total credit spend against this dwell: ramp_assist_dwell_credit_total_spend_s(), or 0 on the witness segment. Evaluated every tick, so a
+ * credited end already in progress moves back to nominal the tick the segment is named (suppression can only lengthen a hold). */
+static float exec_dwell_credit_total_spend_s(uint8_t seg_idx)
+{
+    if (exec_credit_suppressed(seg_idx)) return 0.0f;
+    return ramp_assist_dwell_credit_total_spend_s(&s_exec, s_exec.dwell_credit_applied_s, s_exec.dwell_credit_cap_s);
+}
+
+/* WP7a (plan sec 3.6): a zone's first valid reading of the run can arrive after run start; re-evaluate the hot start with it (only ever
+ * upgrades false -> true; the other inputs were false at run start, else it would already be hot). Caller holds s_exec.lock. */
+static void exec_witness_hot_start_tick(void)
+{
+    if (s_exec.witness.hot_start) return;
+    float fr[WITNESS_REC_ZONES];
+    bool any = false;
+    for (uint8_t zi = 0; zi < WITNESS_REC_ZONES; zi++) {
+        fr[zi] = NAN;
+        if (zi >= MAX31856_CHANNEL_COUNT) continue;
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || !z->actual_valid || isnan(z->actual_c) || !isnan(s_exec.witness.first_reading_c[zi])) continue;
+        fr[zi] = z->actual_cal_c;
+        any = true;
+    }
+    if (any) (void)witness_rec_hot_start_update(&s_exec.witness, false, false, false, fr);
+}
+
+/* Per-zone run scoring: firing-stats accumulation and the adaptive_tune dwell harvest. E3g (Q16): an executor
+ * autotune run is neither scored nor harvested. Called with s_exec.lock held, zone active and not monitor-only. */
+static void exec_score_zone_tick(uint8_t zi, float dt_s)
+{
+    if (s_exec.at_run) return;
+    firing_stats_zone_tick(&s_exec.zones[zi], exec_zone_own_ref_c(&s_exec.zones[zi], s_exec.target_c), s_exec.dwelling, s_exec.total_elapsed_s,
+                           s_exec.segment_index, dt_s);
+    /* PID_EXPANSION_PLAN.md Phase 7d, Layer 1: harvest one dwell observation per settled dwell, opt-in per zone,
+     * off by default -- see adaptive_tune.c's own doc comment. */
+    adaptive_tune_zone_tick(zi, s_exec.zones[zi].actual_cal_c, s_exec.zones[zi].actual_valid, s_exec.zones[zi].duty,
+                            s_exec.dwelling, s_exec.ambient_c, dt_s);
 }
 
 /* docs/LIVE_PROFILE_EDIT.md pass 1, section 3/7: same one-counter-per-
@@ -446,7 +991,8 @@ static void reload_live_profile_if_changed(void)
     uint32_t gen = live_profile_generation();
     bool gen_changed = (gen != s_exec.live_edit_generation);
     uint8_t profile_id = s_exec.profile_id;
-    bool running_now = (s_exec.state == PROFILE_EXEC_RUNNING);
+    /* E3g: an executor autotune run is RAM-only and never adopts a live edit (it has no stored origin). */
+    bool running_now = (s_exec.state == PROFILE_EXEC_RUNNING) && !s_exec.at_run;
     xSemaphoreGive(s_exec.lock);
 
     if (!gen_changed) {
@@ -549,6 +1095,9 @@ static void reload_live_profile_if_changed(void)
     } else if (!candidate_valid) {
         kind = PROFILE_LIVE_PICKUP_POLL_CHECKED;
         result = PROFILE_LIVE_PICKUP_REFUSED_INVALID;
+    } else if (live_edit_running_over_ceiling(candidate, err_msg, sizeof(err_msg))) {
+        kind = PROFILE_LIVE_PICKUP_POLL_CHECKED;
+        result = PROFILE_LIVE_PICKUP_REFUSED_INVALID;
     } else if (live_edit_check_window(&s_exec.profile, candidate, s_exec.segment_index, err_msg, sizeof(err_msg))) {
         kind = PROFILE_LIVE_PICKUP_POLL_CHECKED;
         result = PROFILE_LIVE_PICKUP_REFUSED_WINDOW;
@@ -616,9 +1165,19 @@ static void reload_live_profile_if_changed(void)
                 s_exec.dwelling, s_exec.profile.segments[s_exec.segment_index].target_c,
                 candidate->segments[s_exec.segment_index].target_c);
         }
+        if (profile_live_pickup_plan_changed(&s_exec.profile, candidate)) {
+            s_exec.lb_verdict_mask = 0; /* LEADBACK round 3: a remembered verdict was about the old plan; the latch stays (one deferral per run) */
+            s_exec.pk_defer = false; /* G4SAG-R1: the knife deferral's peak belonged to the old plan; the rule judges again at the next trip */
+            for (uint8_t lz = 0; lz < MAX31856_CHANNEL_COUNT; lz++) s_exec.lb_f_prev[lz] = -1.0; /* L4: the last hourly heat-work sample was about the old plan: the next hourly rate must not mix two plans */
+            s_exec.lb_need_s = 0.0f;
+            stallend_reset(&s_exec.stall_end); /* STALLEND: the stored heat work belongs to the old plan and firing cone; the 3 h window starts again on an edited plan */
+        }
         s_exec.profile = *candidate;
         if (clear_dwell) {
             s_exec.dwelling = false;
+            s_exec.hold_clock_started = false;
+            s_exec.hh_arrived = false;
+            s_exec.hh_wall_s = 0.0f;
             s_exec.dwell_arrived_hot = false;
             s_exec.segment_elapsed_s = 0;
             s_exec.segment_elapsed_rem_ms = 0;
@@ -644,12 +1203,13 @@ static void reload_live_profile_if_changed(void)
         } else {
             /* MEDIUM-3 (review): recorded, not just logged, so pass 2's
              * planned GET /api/profile/live has something to read. */
-            ESP_LOGW(PE_TAG, "live profile edit NOT adopted (result %d): %s", (int)result, err_msg);
             s_exec.live_edit_last_refusal.valid = true;
             s_exec.live_edit_last_refusal.generation = gen;
             s_exec.live_edit_last_refusal.result = result;
             snprintf(s_exec.live_edit_last_refusal.err_msg, sizeof(s_exec.live_edit_last_refusal.err_msg), "%s",
                      err_msg);
+            unit_text_render_inplace(err_msg, sizeof(err_msg), false); /* the log is a machine exit: plain Celsius, no marker (the stored copy keeps it for the LCD) */
+            ESP_LOGW(PE_TAG, "live profile edit NOT adopted (result %d): %s", (int)result, err_msg);
         }
     }
     xSemaphoreGive(s_exec.lock);
@@ -723,6 +1283,387 @@ static void exec_elapsed_accumulate(uint32_t *seconds, uint16_t *rem_ms, float d
     *rem_ms = (uint16_t)(ms % 1000u);
 }
 
+/* Not inlined into executor_task_entry(): its frame is at the stack budget ceiling (check_executor_task_stack_budget). */
+#if defined(__GNUC__)
+static __attribute__((noinline)) void exec_tick_account(uint32_t dt_ms, float dt_s)
+#else
+static void exec_tick_account(uint32_t dt_ms, float dt_s)
+#endif
+{
+    exec_elapsed_accumulate(&s_exec.total_elapsed_s, &s_exec.total_elapsed_rem_ms, dt_s);
+    runk_add(&s_runk, exec_run_kind(), dt_ms);
+}
+
+
+/* Heat-work estimate after the run left RUNNING (done/faulted/aborted/paused): keep integrating the natural
+ * cool until each zone is HEATWORK_COOL_STOP_BELOW_PEAK_C under its own peak (heatwork_estimator.h), then
+ * stop (hw_live = false). PAUSED is still a live run, so it keeps run_active = true. Caller holds s_exec.lock
+ * and passes the snapshot read BEFORE the lock (no producer call here). Observation only: no relay effect. */
+static void heatwork_cooling_tick(TickType_t now, const ThermoChannelSnapshot *snap)
+{
+    uint32_t dt_ms = ticks_to_ms(now - s_exec.hw_prev_tick);
+    s_exec.hw_prev_tick = now;
+    if (dt_ms == 0) dt_ms = PROFILE_EXECUTOR_TICK_MS;
+    if (dt_ms > 10000u) dt_ms = 10000u; /* a long stall must not credit minutes at one reading */
+    const float dt_s = (float)dt_ms / 1000.0f;
+    const bool run_active = (s_exec.state == PROFILE_EXEC_PAUSED);
+    bool any_live = false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        zone_runtime_t *zr = &s_exec.zones[zi];
+        if (!zr->active || zr->hw.frozen) continue;
+        uint8_t tmask = 0;
+        zones_config_get_thermo_mask(zi, &tmask);
+        bool valid = false;
+        float combined = thermo_combine(snap->raw_c, snap->ok, THERMO_SNAPSHOT_CHANNELS, tmask, &valid);
+        float cal_c = valid ? zones_config_apply_cal(zi, combined) : NAN;
+        heatwork_accumulate(&zr->hw, cal_c, valid, dt_s, run_active);
+        if (!zr->hw.frozen) any_live = true;
+    }
+    if (!any_live) s_exec.hw_live = false;
+}
+
+#define EXEC_RESUME_AT_LIMIT_FALL_C 60.0f /* PAUSELIM: a kiln that was lock-held at its limit and lost less than this keeps its setpoint at the resume */
+#define EXEC_RESUME_SPREAD_C 50.0f /* PAUSEFIX: the most the restart setpoint may sit under the hottest driven zone (the Pico flags a zone more than 75 C over the setpoint) */
+#define EXEC_RESUME_FALLBACK_RATE_C_PER_HR 100.0f /* PAUSEFIX M3: the climb back of a hold that stores no ramp rate, when no driving zone stores a maximum ramp either (no such named constant existed) */
+/* PAUSEFIX H1: a thermocouple that slips during the pause. The executor samples every second while paused (the shared read of the tick), so the test keeps an older reading as the reference
+ * until it is about EXEC_PF_REF_S old and tests EVERY sample against it: a driving zone whose valid reading is under the reference by more than a cooling kiln and the thermocouple's own switching
+ * step explain (EXEC_PF_FALL_C + EXEC_PF_FALL_C_PER_MIN x the age of the reference; a reference over EXEC_PF_DT_CAP_S old is not judged) is marked "fell in the pause". Slips slower than about
+ * 24 to 36 C a minute are not seen (they hide behind the allowance). The mark clears when the reading is back up from its low by half of the fall (first fall, grown over EXEC_PF_GROW_S), and in the
+ * pause with the heat off by EXEC_PF_RISE_C at most: a closed kiln's reading comes back from a lid opening, a slipped thermocouple keeps falling. When every driving zone with a valid reading fell within
+ * EXEC_PF_LID_S of the others (two or more zones) it is real cooling and the marks are ignored. A marked zone gets no step back; the other zones step back to the coldest unmarked one. */
+#define EXEC_PF_FALL_C 16.0f
+#define EXEC_PF_FALL_C_PER_MIN 12.0f
+#define EXEC_PF_DT_CAP_S 180.0f
+#define EXEC_PF_REF_MS 30000u
+#define EXEC_PF_GROW_MS 60000u
+#define EXEC_PF_LID_MS 60000u
+#define EXEC_PF_RISE_C 10.0f
+#define EXEC_PF_UP_MS 30000u /* a rise clears a mark only after the reading has stayed up this long without a break (a loose contact's one-second spike does not) */
+#define EXEC_PF_COMMON_MS 2000u /* all driving zones fell within this of each other: a common electrical drop, not a lid (sheathed thermocouples in an opened kiln never fall together that fast) */
+#define EXEC_PF_COOL_GATE_C 5.0f /* while running the fall test only judges a zone whose reading is not above the setpoint by more than this (a cooling segment is a fall by design) */
+#define EXEC_PF_WAIT_MS 60000u /* the step stays pending this long after the resume while a zone is marked (a dip across the resume tick recovers) */
+/* Plain statics (.bss, zero at boot): the executor task, s_exec.lock held. A start clears everything; a pause restarts the references and keeps the marks. */
+static float s_pf_r0_c[MAX31856_CHANNEL_COUNT], s_pf_r1_c[MAX31856_CHANNEL_COUNT], s_pf_pre_c[MAX31856_CHANNEL_COUNT], s_pf_low_c[MAX31856_CHANNEL_COUNT], s_pf_fall_c[MAX31856_CHANNEL_COUNT], s_pf_off_c[MAX31856_CHANNEL_COUNT];
+static uint32_t s_pf_r0_ms[MAX31856_CHANNEL_COUNT], s_pf_r1_ms[MAX31856_CHANNEL_COUNT], s_pf_mark_ms[MAX31856_CHANNEL_COUNT], s_pf_wait_ms;
+static bool s_pf_wait_on;
+static uint8_t s_pf_fell;          /* bit per zone: fell in the pause (or while running: kept over a pause until a start or a sustained rise) */
+static uint8_t s_pf_up;            /* bit per zone: the reading is up from its low by the clearing amount since s_pf_up_ms */
+static uint32_t s_pf_up_ms[MAX31856_CHANNEL_COUNT];
+static float s_resume_goal_c;      /* the setpoint before the resume step (a blocking relay/IO segment climbs back to it) */
+static uint8_t s_resume_climb_seg; /* the segment the climb belongs to */
+
+static bool s_pause_lock_held; /* PAUSELIM: the ramp lock was held when the pause began */
+static float s_pause_ref_c[MAX31856_CHANNEL_COUNT]; /* PAUSELIM: each zone's reading when the pause began (NaN: none) */
+static float s_pause_integral[MAX31856_CHANNEL_COUNT]; /* PAUSELIM: the PID integral when the pause began */
+static float s_pause_seg_c; /* PAUSELIM: the setpoint when the pause began: a lower segment target afterwards (a jump down, a live edit) needs less heat than the kept integral */
+static uint8_t s_pause_keep_mask; /* PAUSELIM: zones that still wait for their integral after a resume */
+#if defined(__GNUC__)
+#define EXEC_KEEP_NOINLINE __attribute__((noinline)) /* off the executor task entry's frame (stack budget) */
+#else
+#define EXEC_KEEP_NOINLINE
+#endif
+static bool s_pause_at_rail; /* PAUSELIM: a driving zone was at full duty when the pause began: the kiln has no reserve */
+float exec_pause_ref_c(uint8_t zi) { return zi < MAX31856_CHANNEL_COUNT ? s_pause_ref_c[zi] : NAN; }
+
+void exec_pausefix_reset(bool at_pause)
+{
+    const uint32_t now_ms = ticks_to_ms(xTaskGetTickCount());
+    if (!at_pause) { s_pf_fell = 0u; s_pf_up = 0u; } /* only a start clears the marks (besides the rise rules): a second pause remembers the slip of the first */
+    s_pf_wait_on = false;
+    bool keep_first = false; /* PAUSELIM: a second pause while a zone's post-pause allowance is still live keeps the first reference (the kiln has not recovered yet), so repeated pauses cannot add up to more than the limit */
+    if (at_pause) {
+        for (uint8_t kz = 0; kz < MAX31856_CHANNEL_COUNT; kz++) {
+            const thermal_guard_state_t *kg = &s_exec.zones[kz].guard_state;
+            if (s_exec.zones[kz].active && kg->g4r_left_s > 0.0f && isfinite(kg->g4r_ref_c) && s_exec.zones[kz].actual_cal_c < kg->g4r_ref_c - 3.0f) keep_first = true; /* really not recovered yet */
+        }
+        s_pause_lock_held = s_exec.ramp_lock_held;
+        bool was_rail = false; /* a pause while the last one is still being recovered: the guard's own at-rail state is new, the answer of the first pause stands */
+        for (uint8_t kz = 0; kz < MAX31856_CHANNEL_COUNT; kz++) if (s_pause_at_rail && s_exec.zones[kz].active && s_exec.zones[kz].guard_state.g4r_left_s > 0.0f) was_rail = true;
+        s_pause_at_rail = was_rail;
+        if (s_pause_keep_mask == 0u) s_pause_seg_c = s_exec.target_c;
+        for (uint8_t kz = 0; kz < MAX31856_CHANNEL_COUNT; kz++) {
+            const zone_runtime_t *kr = &s_exec.zones[kz];
+            if ((s_pause_keep_mask & (1u << kz)) == 0u && !(was_rail && s_exec.resume_step)) s_pause_integral[kz] = kr->pid_state.integral; /* a zone still waiting for its integral from the last pause keeps that one */
+            if (kr->active && !kr->faulted && !kr->rt_active && profile_executor_zone_drives_run(kz) && (kr->guard_state.drift_in_band ? kr->guard_state.g4b_prev_rail : kr->guard_state.g4f_rail_s > 0.0f)) s_pause_at_rail = true;
+        }
+    }
+    s_pause_keep_mask = 0u;
+    if (!(at_pause && s_exec.resume_climb)) s_resume_goal_c = 0.0f; /* a pause during the climb back keeps the goal the first pause stepped away from */
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        const uint8_t bit = (uint8_t)(1u << zi);
+        const bool have = at_pause && z->active && z->actual_valid && isfinite(z->actual_cal_c);
+        s_pf_r0_c[zi] = have ? z->actual_cal_c : NAN; /* the last valid reading before the pause */
+        s_pause_ref_c[zi] = have ? ((keep_first && z->guard_state.g4r_left_s > 0.0f && isfinite(z->guard_state.g4r_ref_c) && z->actual_cal_c < z->guard_state.g4r_ref_c) ? z->guard_state.g4r_ref_c : z->actual_cal_c) : NAN;
+        s_pf_r1_c[zi] = NAN;
+        s_pf_r0_ms[zi] = s_pf_r1_ms[zi] = now_ms;
+        s_pf_off_c[zi] = NAN;
+        if (at_pause && (s_pf_fell & bit) != 0u) { /* a marked zone keeps its mark; its low is the reading now (the rise is judged from there), the first fall is what it is from that low */
+            if (have) {
+                s_pf_low_c[zi] = z->actual_cal_c;
+                s_pf_fall_c[zi] = fmaxf(s_pf_pre_c[zi] - z->actual_cal_c, 2.0f);
+            }
+            s_pf_up = (uint8_t)(s_pf_up & ~bit);
+            continue; /* pre, mark time kept */
+        }
+        s_pf_pre_c[zi] = s_pf_low_c[zi] = s_pf_fall_c[zi] = NAN;
+        s_pf_mark_ms[zi] = now_ms;
+    }
+}
+
+/* One valid reading (calibrated) of a driving zone, now: fall test against the reference, mark / clear. paused: the heat is off (the pause), else the first ticks after the resume. */
+static void exec_pf_check(uint8_t zi, float cal_c, uint32_t now_ms, bool paused)
+{
+    const uint8_t bit = (uint8_t)(1u << zi);
+    if (!isfinite(cal_c)) return;
+    const float off_c = zones_config_apply_cal(zi, 0.0f);
+    if (isfinite(s_pf_off_c[zi]) && fabsf(off_c - s_pf_off_c[zi]) > 0.01f) { /* the user changed the offset: every reading after it is on another scale, start over */
+        s_pf_r0_c[zi] = s_pf_r1_c[zi] = NAN;
+        s_pf_fell = (uint8_t)(s_pf_fell & ~bit);
+        s_pf_up = (uint8_t)(s_pf_up & ~bit);
+    }
+    s_pf_off_c[zi] = off_c;
+    if ((s_pf_fell & bit) != 0u) {
+        if (cal_c < s_pf_low_c[zi]) {
+            s_pf_low_c[zi] = cal_c;
+            s_pf_up = (uint8_t)(s_pf_up & ~bit);
+        } else {
+            const float fall = s_pf_fall_c[zi];
+            const float need = paused ? fminf(EXEC_PF_RISE_C, 0.5f * fall) : 0.5f * fall;
+            if (cal_c >= s_pf_low_c[zi] + need) { /* back up from the low: it clears the mark only when it stays up for EXEC_PF_UP_MS without a break */
+                if ((s_pf_up & bit) == 0u) { s_pf_up = (uint8_t)(s_pf_up | bit); s_pf_up_ms[zi] = now_ms; }
+                else if ((uint32_t)(now_ms - s_pf_up_ms[zi]) >= EXEC_PF_UP_MS) { s_pf_fell = (uint8_t)(s_pf_fell & ~bit); s_pf_up = (uint8_t)(s_pf_up & ~bit); }
+            } else {
+                s_pf_up = (uint8_t)(s_pf_up & ~bit);
+            }
+        }
+        if ((s_pf_fell & bit) != 0u && (uint32_t)(now_ms - s_pf_mark_ms[zi]) <= EXEC_PF_GROW_MS) s_pf_fall_c[zi] = s_pf_pre_c[zi] - s_pf_low_c[zi]; /* the first fall grows while the slip is still falling; after that it is fixed (natural cooling does not raise the bar) */
+    } else {
+        if (isfinite(s_pf_r1_c[zi]) && (float)(now_ms - s_pf_r1_ms[zi]) / 1000.0f > EXEC_PF_DT_CAP_S) s_pf_r0_c[zi] = s_pf_r1_c[zi] = NAN; /* no sample for a long time: nothing to judge against */
+        const bool use0 = isfinite(s_pf_r0_c[zi]) && (float)(now_ms - s_pf_r0_ms[zi]) / 1000.0f <= EXEC_PF_DT_CAP_S;
+        const float ref = use0 ? s_pf_r0_c[zi] : s_pf_r1_c[zi];
+        const uint32_t ref_ms = use0 ? s_pf_r0_ms[zi] : s_pf_r1_ms[zi];
+        if (isfinite(ref)) {
+            const float age_s = (float)(now_ms - ref_ms) / 1000.0f;
+            if (ref - cal_c > EXEC_PF_FALL_C + EXEC_PF_FALL_C_PER_MIN * age_s / 60.0f) {
+                s_pf_fell = (uint8_t)(s_pf_fell | bit);
+                s_pf_pre_c[zi] = ref;
+                s_pf_low_c[zi] = cal_c;
+                s_pf_fall_c[zi] = ref - cal_c;
+                s_pf_mark_ms[zi] = now_ms;
+                s_pf_up = (uint8_t)(s_pf_up & ~bit);
+            }
+        }
+    }
+    if (!isfinite(s_pf_r1_c[zi]) || (uint32_t)(now_ms - s_pf_r1_ms[zi]) >= EXEC_PF_REF_MS) { /* the reference ages: the reading ~30 s ago becomes it, this one the next */
+        if (isfinite(s_pf_r1_c[zi])) { s_pf_r0_c[zi] = s_pf_r1_c[zi]; s_pf_r0_ms[zi] = s_pf_r1_ms[zi]; }
+        s_pf_r1_c[zi] = cal_c;
+        s_pf_r1_ms[zi] = now_ms;
+    }
+}
+
+/* PAUSEFIX r3: the same fall test on every running tick, so a slip that came shortly before a pause is known at the pause. A mark made here changes nothing while running (no notice, no fault, no control
+ * change); it only decides, at a later resume, that the zone gets no step back, and it clears by the same rise rules. A zone whose reading sits above the setpoint (a cooling segment, a
+ * relay/IO off period) is not judged and loses its reference: a fall by design is no slip. Lock held. */
+static void exec_pf_running(const bool *sensor_ok)
+{
+    const uint32_t now_ms = ticks_to_ms(xTaskGetTickCount());
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || z->faulted || !sensor_ok[zi] || z->rt_active || !isfinite(z->actual_c) || !isfinite(z->actual_cal_c) || !profile_executor_zone_drives_run(zi)) continue;
+        if (s_exec.at_run || !(s_exec.target_c >= z->actual_cal_c - EXEC_PF_COOL_GATE_C)) {
+            s_pf_r0_c[zi] = s_pf_r1_c[zi] = NAN;
+            s_pf_fell = (uint8_t)(s_pf_fell & ~(1u << zi));
+            s_pf_up = (uint8_t)(s_pf_up & ~(1u << zi));
+            continue;
+        }
+        exec_pf_check(zi, z->actual_cal_c, now_ms, false);
+    }
+}
+
+/* The paused shared sample (executor task, lock held, state PAUSED, snap = this tick's own read). */
+static void exec_pf_sample(const ThermoChannelSnapshot *snap)
+{
+    const uint32_t now_ms = ticks_to_ms(xTaskGetTickCount());
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi)) continue;
+        uint8_t tmask = 0;
+        zones_config_get_thermo_mask(zi, &tmask);
+        bool valid = false;
+        const float combined = thermo_combine(snap->raw_c, snap->ok, THERMO_SNAPSHOT_CHANNELS, tmask, &valid);
+        if (valid) exec_pf_check(zi, zones_config_apply_cal(zi, combined), now_ms, true);
+    }
+}
+
+/* PAUSEFIX: the segment before the current relay/IO one heated (its target at or above where it started): only then the kiln was holding heat and the setpoint climbs back after a pause. */
+static bool exec_io_holds_heat(float *rate_c_per_hr)
+{
+    int j = (int)s_exec.segment_index - 1;
+    while (j >= 0 && s_exec.profile.segments[j].seg_kind == PROFILE_SEG_KIND_RELAY_IO) j--;
+    if (j < 0) return false;
+    int k = j - 1;
+    while (k >= 0 && s_exec.profile.segments[k].seg_kind == PROFILE_SEG_KIND_RELAY_IO) k--;
+    const float start_c = k >= 0 ? s_exec.profile.segments[k].target_c : 0.0f;
+    *rate_c_per_hr = s_exec.profile.segments[j].ramp_c_per_hr;
+    return s_exec.profile.segments[j].target_c >= start_c;
+}
+
+/* The rate a climb back runs at: the segment's own, else the lowest stored maximum ramp of the driving zones, else the named constant. */
+float exec_resume_climb_rate_c_per_hr(float seg_rate_c_per_hr)
+{
+    if (seg_rate_c_per_hr > 0.0f) return seg_rate_c_per_hr;
+    float low = 0.0f;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        float mr = 0.0f;
+        if (!z->active || !profile_executor_zone_drives_run(zi) || !zones_config_get_max_ramp(zi, &mr) || !isfinite(mr) || !(mr > 0.0f)) continue;
+        if (low <= 0.0f || mr < low) low = mr;
+    }
+    return low > 0.0f ? low : EXEC_RESUME_FALLBACK_RATE_C_PER_HR;
+}
+
+/* PAUSEFIX: the first tick after a resume. The pause cooled the kiln while the shared setpoint stayed where it was; when the ramp lock would hold (some driven zone is colder than the
+ * setpoint by more than its band) the setpoint steps back to the coldest driven zone with a valid reading (its lock-equivalent target, so a trim counts), never up. A ramp then continues
+ * from there at its own rate (the lock keeps it from outrunning a zone); a hold climbs back at the segment's ramp rate (resume_climb; its fallback when it has none) and its timer waits meanwhile,
+ * as does a blocking relay/IO segment that was holding heat (back to the setpoint it had). Zones that are still within their band change nothing. A zone that fell in the pause (H1) is left out of
+ * all of it; a released weak zone, a ride-through or follow zone (rt_active) pulls nothing down. Returns false when no driving zone had a valid reading (the step stays pending).
+ * Caller holds s_exec.lock and has this tick's readings in zones[].actual_c / sensor_ok. */
+static bool exec_resume_step_back(const bool *sensor_ok)
+{
+    float cold_c = NAN, hot_c = NAN;
+    uint8_t cold_zi = 0xFFu;
+    bool lagging = false, any_valid = false;
+    const uint32_t now_ms = ticks_to_ms(xTaskGetTickCount());
+    uint8_t n_drv = 0u, n_fell = 0u;
+    uint32_t mark_min = 0xFFFFFFFFu, mark_max = 0u;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { /* pass 1: the fall test of every driving zone with a valid reading, then the lid rule */
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || z->faulted || !sensor_ok[zi] || z->rt_active || !isfinite(z->actual_c) || !profile_executor_zone_drives_run(zi)) continue;
+        exec_pf_check(zi, z->actual_cal_c, now_ms, false);
+        n_drv++;
+        if ((s_pf_fell & (1u << zi)) != 0u) {
+            n_fell++;
+            if (s_pf_mark_ms[zi] < mark_min) mark_min = s_pf_mark_ms[zi];
+            if (s_pf_mark_ms[zi] > mark_max) mark_max = s_pf_mark_ms[zi];
+        }
+    }
+    if (n_drv >= 2u && n_fell == n_drv) { /* every driving zone with a valid reading fell (a driving zone without one: its fall is unknown, the rest are not a lid by themselves, n_drv counts valid zones only) */
+        const uint32_t spread = (uint32_t)(mark_max - mark_min);
+        if (spread > EXEC_PF_COMMON_MS && spread <= EXEC_PF_LID_MS) { /* within 2 to 60 s of each other: the lid, real cooling, not a slipped thermocouple: the marks are ignored (the notice says so) */
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) if ((s_pf_fell & (1u << zi)) != 0u) tcstep_mark_pause_fall(zi, s_pf_pre_c[zi] - s_pf_low_c[zi]);
+            s_pf_fell = 0u;
+            s_pf_up = 0u;
+        } /* within 2 s: a common electrical drop, the marks are kept (no step back, guard 4 as before the package; the notice comes with the wait) */
+    }
+    if (!s_pf_wait_on) { s_pf_wait_on = true; s_pf_wait_ms = now_ms; }
+    const bool wait_over = (uint32_t)(now_ms - s_pf_wait_ms) >= EXEC_PF_WAIT_MS;
+    bool marked = false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || z->faulted || !sensor_ok[zi] || z->rt_active || !isfinite(z->actual_c)) continue;
+        if (!profile_executor_zone_drives_run(zi)) { /* L2: a monitor-only zone's valid reading counts for the hottest-reading limit only (the Pico's S2 counts it) */
+            if (z->monitor_only && (!isfinite(hot_c) || z->actual_c > hot_c)) hot_c = z->actual_c;
+            continue;
+        }
+        any_valid = true;
+        if ((s_pf_fell & (1u << zi)) != 0u) { /* fell in the pause: no step back for it; the existing reading-step notice says so once the wait is over */
+            marked = true;
+            if (wait_over) tcstep_mark_pause_fall(zi, s_pf_pre_c[zi] - s_pf_low_c[zi]);
+            continue;
+        }
+        const float eq_c = z->actual_c - fminf(z->trim_applied_c, 0.0f);
+        if (!isfinite(hot_c) || eq_c > hot_c) hot_c = eq_c;
+        if (weak_release_zone_released(&s_exec, zi)) continue; /* M1: a released weak zone is far below on purpose */
+        if (!isfinite(cold_c) || eq_c < cold_c) { cold_c = eq_c; cold_zi = zi; }
+        if (s_exec.target_c - eq_c > EXEC_RAMP_LOCK_BAND_C(zi)) lagging = true;
+    }
+    if (!any_valid) return false;
+    const bool done = !marked || wait_over; /* a marked zone keeps the step pending for EXEC_PF_WAIT_MS: a dip across the resume tick recovers and the zone then counts */
+    /* A reading far below its peers (a thermocouple pulled out of the kiln, a dead element that cooled more) must not drag the shared setpoint to it: the others would sit far above it (the Pico's over-setpoint check)
+     * and the fault would only be caught at the old time. The restart is never more than EXEC_RESUME_SPREAD_C under the hottest driven zone; a zone left outside its band then holds the lock and guard 4 as before. */
+    cold_c = fmaxf(cold_c, hot_c - EXEC_RESUME_SPREAD_C);
+    if (!lagging || !isfinite(cold_c) || !(cold_c < s_exec.target_c)) return done;
+    /* PAUSELIM: a kiln that was at its limit under a held ramp lock and lost less than EXEC_RESUME_AT_LIMIT_FALL_C resumes at the setpoint it had: stepping to its reading put the hotter zones above the setpoint (no heat for about 3 minutes) and let the setpoint run away from a kiln that cannot follow. */
+    if (s_pause_lock_held && cold_zi < MAX31856_CHANNEL_COUNT) {
+        const float ref_c = s_pause_ref_c[cold_zi]; /* the reading when the pause began. Never s_pf_r0_c: that one rolls, it is 30 to 60 s old, so any slow cooling (every long pause) would pass this test */
+        if (isfinite(ref_c) && ref_c - s_exec.zones[cold_zi].actual_cal_c < EXEC_RESUME_AT_LIMIT_FALL_C) return done; /* the ramp lock held at this pause IS the lag; the reference may be the first pause's (higher) reading, so it is not compared with the setpoint */
+    }
+
+    const profile_segment_t *seg = exec_eff_seg();
+    bool climb = s_exec.dwelling;
+    if (!climb && seg != NULL && seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO && seg->io_blocking) {
+        float r = 0.0f;
+        climb = exec_io_holds_heat(&r);
+    }
+    /* a climb already running (a second pause during it) keeps the goal it had: the goal never goes down in the step */
+    s_resume_goal_c = (s_exec.resume_climb && s_resume_goal_c > 0.0f) ? fmaxf(s_resume_goal_c, s_exec.target_c) : s_exec.target_c;
+    s_exec.target_c = cold_c;
+    s_exec.target_rate_c_per_s = 0.0f;
+    s_exec.resume_climb = s_exec.resume_climb || climb;
+    s_resume_climb_seg = (uint8_t)s_exec.segment_index;
+    return done;
+}
+
+/* PAUSELIM: a kiln at its limit keeps its PID integral over a pause: the resume's bumpless seed (and pid.c outside pid_range_c) sets it to 0, which drops a zone that ran just under
+ * full duty to about half of it for hours, and a kiln with no reserve then sags or stalls (guard 1 or 4, or finished short). Each zone gets it back when its reading is inside its PID range again, until it is 5 C inside.
+ * On a kiln with reserve the seed stands. Every tick after a resume until each zone had it; lock held, readings fresh. */
+static void EXEC_KEEP_NOINLINE exec_resume_keep_integral(void)
+{
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        const uint8_t bit = (uint8_t)(1u << zi);
+        if ((s_pause_keep_mask & bit) == 0u) continue;
+        if (!z->active || z->faulted || z->rt_active || !(z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY) || !isfinite(s_pause_integral[zi])) { s_pause_keep_mask = (uint8_t)(s_pause_keep_mask & ~bit); continue; }
+        if (!z->actual_valid || !(fabsf(zone_commanded_setpoint_c(z, zi) - z->actual_c) < z->pid_cfg.pid_range_c)) continue;
+        if (!(s_exec.segment_index < s_exec.profile.segment_count) || s_exec.profile.segments[s_exec.segment_index].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP ||
+            !(s_exec.profile.segments[s_exec.segment_index].target_c < s_pause_seg_c - z->pid_cfg.pid_range_c)) {
+            z->pid_state.integral = fmaxf(z->pid_state.integral, s_pause_integral[zi]);
+        }
+        if (fabsf(zone_commanded_setpoint_c(z, zi) - z->actual_c) < z->pid_cfg.pid_range_c - 5.0f) s_pause_keep_mask = (uint8_t)(s_pause_keep_mask & ~bit); /* at the edge of the range pid.c clears it again on each way out, the zone hovers there: done only 5 C inside */
+    }
+}
+
+/* COOLING: a once-a-second observer, registered at boot (NULL in host tests, which link no cooling code). */
+static profile_executor_tick_due_fn s_exec_tick_due;
+static profile_executor_tick_feed_fn s_exec_tick_feed;
+void profile_executor_set_tick_hook(profile_executor_tick_due_fn due, profile_executor_tick_feed_fn feed)
+{
+    s_exec_tick_due = due;
+    s_exec_tick_feed = feed;
+}
+
+/* Out of line: executor_task_entry()'s frame is at the stack budget ceiling (check_executor_task_stack_budget). */
+#if defined(__GNUC__)
+#define EXEC_NOINLINE __attribute__((noinline))
+#else
+#define EXEC_NOINLINE
+#endif
+static bool s_exec_tick_read; /* this tick read the bus */
+/* The pre-lock bus read of one tick: the control tick needs it (control_needs_it), or the cooling service asked for it (idle, once a minute). Kept out of
+ * executor_task_entry() so its frame stays small; the read itself stays in the entry (source-order tests pin it there). */
+static EXEC_NOINLINE bool exec_tick_read(bool control_needs_it)
+{
+    s_exec_tick_read = control_needs_it || (s_exec_tick_due != NULL && s_exec_tick_due());
+    return s_exec_tick_read;
+}
+/* The cooling estimate feeds from THIS tick's own reading, never a second bus read (two reads in a tick can pass guard 9's 10 s); outside s_exec.lock
+ * (the feed takes the lock itself, briefly). */
+static EXEC_NOINLINE void exec_cooling_feed(const ThermoChannelSnapshot *snap)
+{
+    if (s_exec_tick_feed != NULL) s_exec_tick_feed(s_exec_tick_read ? snap : NULL);
+}
+
+/* STACK32: out of line so the safety_link_status_t scratch is not in executor_task_entry()'s frame (check_executor_task_stack_budget).
+ * True when a fresh Pico status says TRIPPED; false with no link object or a failed read, as the inline reads were. */
+static EXEC_NOINLINE bool exec_sample_pico_tripped(void)
+{
+    safety_link_status_t st;
+    return s_exec.safety && safety_link_get_status(s_exec.safety, &st) == ESP_OK && relay_authority_pico_tripped(&st);
+}
+
+static EXEC_NOINLINE void exec_not_running_tick_tail(bool pre_lock_pico_tripped); /* defined below the entry */
+
 void executor_task_entry(void *arg)
 {
     (void)arg;
@@ -754,35 +1695,66 @@ void executor_task_entry(void *arg)
          * snapshot is discarded; a run that started (or resumed) in this
          * window skips its control body for this one tick (see the
          * !peek_running skip below) -- never runs it on a missing reading. */
+        const bool klog_due = kiln_log_feed_due(); /* LCDIDLE: a kiln log sample is owed (every 30 s, in every state) */
         bool peek_running = (s_exec.state == PROFILE_EXEC_RUNNING);
         ThermoChannelSnapshot pre_lock_snap;
-        if (peek_running) {
+        /* Heat-work cooling tail needs the same pre-lock read after the run ended (hw_live, tolerated-race peek). */
+        const bool peek_hw_cool = !peek_running && s_exec.hw_live;
+        const bool tick_read = exec_tick_read(peek_running || peek_hw_cool || klog_due); /* ONE read per tick: control, heat-work tail, LCD log, COOLING hook (the service may ask for it too) */
+        if (tick_read) {
             thermo_channels_read(s_exec.thermo_bus, &pre_lock_snap);
         }
+        kiln_log_feed(tick_read ? &pre_lock_snap : NULL); /* LCDIDLE: the log feeds from this tick's own reading, never a second bus read */
+        /* COOLING: the cooling estimate feeds from THIS tick's own reading too (two reads in a tick can pass guard 9's 10 s); outside
+         * s_exec.lock (it takes the lock itself, briefly). exec_cooling_feed passes NULL when no read was made. */
+        exec_cooling_feed(&pre_lock_snap);
 
         /* F1/F2: fresh Pico TRIPPED report, read outside s_exec.lock (same
          * rule as the watchdog's safety_link_get_status()). */
-        bool pre_lock_pico_tripped = false;
-        if (s_exec.safety) {
-            safety_link_status_t pre_st;
-            if (safety_link_get_status(s_exec.safety, &pre_st) == ESP_OK) {
-                pre_lock_pico_tripped = relay_authority_pico_tripped(&pre_st);
-            }
-        }
+        bool pre_lock_pico_tripped = exec_sample_pico_tripped();
 
         xSemaphoreTake(s_exec.lock, portMAX_DELAY);
         /* F5HOLDERFX4 LOW-2: re-sample after the (unbounded) lock wait and OR it in, so a trip that landed while
          * waiting is seen by aux_fault_drop, io_seg_start_pico and aux_tick_pico this tick. */
-        if (s_exec.safety) {
-            safety_link_status_t post_st;
-            if (safety_link_get_status(s_exec.safety, &post_st) == ESP_OK) {
-                pre_lock_pico_tripped = pre_lock_pico_tripped || relay_authority_pico_tripped(&post_st);
-            }
-        }
+        pre_lock_pico_tripped = pre_lock_pico_tripped || exec_sample_pico_tripped();
         TickType_t now = xTaskGetTickCount();
         s_exec.last_tick_tick = now; /* guard 9 -- updated every iteration regardless of run state */
+        /* E3k backstop: the engine owns an autotune run and polls profile_executor_at_snapshot() every second. If it
+         * stopped (task dead or wedged), stop the heat ourselves: halt() = relays off; a RUNNING run holds no latch. */
+        if (s_exec.at_run && s_exec.at_board_lock && s_exec.state == PROFILE_EXEC_RUNNING &&
+            (TickType_t)(now - s_exec.at_last_snap_tick) >= pdMS_TO_TICKS(PROFILE_EXEC_AT_SNAPSHOT_WDT_MS)) {
+            xSemaphoreGive(s_exec.lock);
+            ESP_LOGE(PE_TAG, "autotune run: no engine snapshot for %u ms -- halting the run (relays off)",
+                     (unsigned)PROFILE_EXEC_AT_SNAPSHOT_WDT_MS);
+            /* LOW-1: this halt is a fault, not an operator Stop: ask the engine for a fault abort first (a pending fault is never upgraded by the
+             * operator ask exec_halt_impl makes next; bounded, the engine may be wedged). */
+            (void)autotune_engine_abort_bounded("engine snapshot lost", 100u);
+            (void)exec_halt_impl(false);
+            continue;
+        }
+
+        /* E3o (M1): the relay phase runs with the executor IDLE and the engine heating; if the engine stops ticking (task dead or wedged) its
+         * heartbeat goes stale: force its relays off and give back its claims and K4. One shot: the board lock is cleared. */
+        if (s_exec.at_run && s_exec.at_board_lock && s_exec.state == PROFILE_EXEC_IDLE && s_exec.at_hb_tick != 0 &&
+            (TickType_t)(now - s_exec.at_hb_tick) >= pdMS_TO_TICKS(PROFILE_EXEC_AT_SNAPSHOT_WDT_MS)) {
+            /* MED-1: a board lock cleared with no operator request is read by the engine as a fault, not an operator Stop (az_relay_tick), so no
+             * call into the engine is made here: s_at.lock must never be waited on with s_exec.lock held (a wedged engine is exactly this case). */
+            s_exec.at_board_lock = false;
+            s_exec.at_stop_off = false; /* M1 */
+            s_exec.at_hb_tick = 0;
+            xSemaphoreGive(s_exec.lock);
+            ESP_LOGE(PE_TAG, "autotune relay phase: no engine heartbeat for %u ms -- forcing its relays off and releasing its claims",
+                     (unsigned)PROFILE_EXEC_AT_SNAPSHOT_WDT_MS);
+            exec_at_engine_dead_off();
+            continue;
+        }
 
         if (s_exec.state != PROFILE_EXEC_RUNNING) {
+            tc_hold_bank_clear_thresholds(); /* tcdrop L2: no stale fast-fall detection outside a running firing */
+            if (s_exec.state == PROFILE_EXEC_PAUSED && tick_read) exec_pf_sample(&pre_lock_snap); /* PAUSEFIX H1: the paused shared sample (the kiln log's ~30 s read) */
+            if (s_exec.hw_live && (peek_running || peek_hw_cool)) {
+                heatwork_cooling_tick(now, &pre_lock_snap);
+            }
             force_all_relays_off();
             /* honor_leave_on=false unconditionally: PAUSED, FAULTED and every
              * post-DONE tick land here, and none of those is the one clean
@@ -811,39 +1783,7 @@ void executor_task_entry(void *arg)
              * on the last-claimant edge, so every tick after the first is
              * free rather than a release frame per tick. PAUSED lands here too, which is what a pause is
              * supposed to mean -- see profile_executor_pause(). */
-            heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE);
-            /* F1/F2: aux outputs drop on any safety fault even while paused
-             * or idle; never assume K4 covers them (wiring varies). */
-            profile_executor_aux_fault_drop(pre_lock_pico_tripped);
-            /* PID_EXPANSION_PLAN.md Phase 7a: the moment a run first lands
-             * in DONE or FAULTED, persist its firing stats -- this is the
-             * "run completion" write, not waiting on the operator to press
-             * Stop (profile_executor_halt() covers the OTHER ending, an
-             * operator stop straight out of RUNNING/PAUSED that never
-             * passes through here). PAUSED also lands in this branch every
-             * tick and must NOT finalize -- a paused run can still resume --
-             * hence the explicit state check rather than relying on
-             * firing_stats_maybe_finalize()'s own (looser) IDLE-only guard. */
-            bool fs_need_persist = false;
-            profile_firing_run_record_t fs_rec;
-            bool at_clean_run = false; /* PID_EXPANSION_PLAN.md Phase 7d: DONE only -- a FAULTED run
-                                        * must never become adaptive-tune training data. */
-            if (s_exec.state == PROFILE_EXEC_DONE || s_exec.state == PROFILE_EXEC_FAULTED) {
-                fs_need_persist = firing_stats_maybe_finalize(&fs_rec);
-                at_clean_run = (s_exec.state == PROFILE_EXEC_DONE);
-            }
-            xSemaphoreGive(s_exec.lock);
-            if (fs_need_persist) {
-                firing_trace_end(); /* FD-02: final synchronous flush of this firing's trace */
-                firing_stats_persist(&fs_rec);
-                /* Outside s_exec.lock, same as the persist call above --
-                 * this can do a batch fit and an NVS write of its own (via
-                 * the flash worker), and must not hold the control loop's
-                 * lock across either. Run-end is also the safe boundary
-                 * that makes a mid-firing gain bump structurally
-                 * impossible -- see adaptive_tune.c's top comment. */
-                adaptive_tune_run_end(&fs_rec, at_clean_run);
-            }
+            exec_not_running_tick_tail(pre_lock_pico_tripped);
             continue;
         }
 
@@ -871,13 +1811,15 @@ void executor_task_entry(void *arg)
             dt_ms = PROFILE_EXECUTOR_TICK_MS;
         }
         s_exec.prev_control_tick = now;
+        s_exec.hw_prev_tick = now;
         float dt_s = (float)dt_ms / 1000.0f;
         /* Real elapsed time for this run -- counts through a ramp-lock
          * stall (that's genuine wall-clock time passing while the plan's
          * remaining_s estimate quietly falls behind), only excluded while
          * PAUSED, since this whole block is skipped then. See
          * profile_exec_status_t.total_elapsed_s. */
-        exec_elapsed_accumulate(&s_exec.total_elapsed_s, &s_exec.total_elapsed_rem_ms, dt_s);
+        exec_tick_account(dt_ms, dt_s); /* elapsed time + COOLING M1 run-length list: same time base (pauses are not ticks) */
+        if (s_exec.at_run && s_exec.at_ticks < UINT16_MAX) s_exec.at_ticks++; /* E3h */
 
         /* TODO relay/IO segments: tick every active NON-BLOCKING segment's
          * own hold timer, independent of whichever ramp/dwell segment is
@@ -903,6 +1845,8 @@ void executor_task_entry(void *arg)
          * branch). */
         const float *ch_raw_c = pre_lock_snap.raw_c;
         const bool *ch_sensor_ok = pre_lock_snap.ok;
+        /* onezone1a: the safety thermocouple as witness (fresh, valid, not borrowed, placement agreed; a held sample is not fresh) */
+        j7w_tick(ch_raw_c[THERMO_J7_CHANNEL], ch_sensor_ok[THERMO_J7_CHANNEL] && !pre_lock_snap.held[THERMO_J7_CHANNEL] && thermo_j7_witness_usable(), dt_s);
         float raw_c[MAX31856_CHANNEL_COUNT];    /* per ZONE: this zone's combined raw reading */
         bool zone_on_off[MAX31856_CHANNEL_COUNT]; /* per ZONE: docs/ON_OFF_ZONE.md sec 1 --
                                                     * snapshotted once per tick, same "one consistent
@@ -914,6 +1858,7 @@ void executor_task_entry(void *arg)
         bool zone_guard_exempt[MAX31856_CHANNEL_COUNT]; /* on/off OR monitor-only: guards 1/2/3/4/cross-zone are
                                                     * not meaningful for it (no heat commanded, or no
                                                     * setpoint). Guards 5/6/7 still run. */
+        bool peer_ok[MAX31856_CHANNEL_COUNT]; /* guard 8 peers: sensor_ok minus ride-through zones (decision 71) */
         bool sensor_ok[MAX31856_CHANNEL_COUNT]; /* per ZONE: true iff >=1 assigned channel is valid --
                                                   * this IS guard 6's extended "invalid" definition
                                                   * (TODO.md 10.8: "all assigned thermocouples for
@@ -925,9 +1870,10 @@ void executor_task_entry(void *arg)
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             raw_c[zi] = NAN;
             sensor_ok[zi] = false;
+            peer_ok[zi] = false;
             zone_on_off[zi] = zone_is_on_off(zi);
             s_exec.zones[zi].monitor_only = zone_is_monitor_only(zi);
-            zone_guard_exempt[zi] = zone_on_off[zi] || s_exec.zones[zi].monitor_only;
+            zone_guard_exempt[zi] = exec_zone_exempt(zone_on_off[zi], s_exec.zones[zi].monitor_only); /* one rule, shared with the plateau end's peer test */
             if (!s_exec.zones[zi].active) continue;
             /* Live read every tick, not cached in zone_runtime_t -- same
              * "no hardware-safety handover needed" reasoning
@@ -939,9 +1885,16 @@ void executor_task_entry(void *arg)
             uint8_t tmask = 0;
             zones_config_get_thermo_mask(zi, &tmask);
             bool valid = false;
-            float combined = thermo_combine(ch_raw_c, ch_sensor_ok, MAX31856_CHANNEL_COUNT, tmask, &valid);
+            float combined = thermo_combine(ch_raw_c, ch_sensor_ok, THERMO_SNAPSHOT_CHANNELS, tmask, &valid);
             raw_c[zi] = combined;
             sensor_ok[zi] = valid;
+            {
+                bool zh = false;
+                for (uint8_t hc = 0; hc < THERMO_SNAPSHOT_CHANNELS; hc++) zh = zh || ((tmask & (1u << hc)) != 0u && pre_lock_snap.held[hc]);
+                s_exec.zones[zi].tc_held = valid && zh; /* tcdrop */
+                if (valid && zh) s_exec.at_held_mask = (uint8_t)(s_exec.at_held_mask | (1u << zi));
+            }
+            peer_ok[zi] = valid && !s_exec.zones[zi].rt_active;
             s_exec.zones[zi].actual_valid = valid;
             {
                 /* Offset first, then sheath-lag compensation (tc_lag_comp.c).
@@ -952,11 +1905,15 @@ void executor_task_entry(void *arg)
                 float tau_s = 0.0f;
                 zones_config_get_tc_sheath_tau(zi, &tau_s);
                 bool lag_reset = false;
-                float est_c = tc_lag_comp_step(&zr->tc_lag, tau_s, cal_c, valid, dt_s, &lag_reset);
+                /* tcdrop LOW 4: a held reading is not a sample: the lag filter is frozen on it (no rate from a repeated value), the time is banked */
+                float est_c = (valid && s_exec.zones[zi].tc_held && tau_s > 0.0f)
+                                  ? tc_lag_comp_hold(&zr->tc_lag, cal_c, dt_s)
+                                  : tc_lag_comp_step(&zr->tc_lag, tau_s, cal_c, valid, dt_s, &lag_reset);
                 if (lag_reset) {
                     zr->pid_sensor_outage = true; /* re-base the PID derivative with the filter */
                 }
                 zr->actual_cal_c = cal_c;
+                exec_cool_slow_step(zr, dt_s);
                 zr->actual_c = valid ? est_c : NAN;
                 zr->tc_lag_corr_c = valid ? zr->tc_lag.corr_c : 0.0f;
             }
@@ -968,6 +1925,7 @@ void executor_task_entry(void *arg)
              * comment for why. */
             coupling_filter_tick(&s_exec.zones[zi], valid, dt_s);
         }
+        g1_alone_tick(dt_s); /* TCTWO-ALONE */
 
         /* --- Config reload (TODO.md 6A.7) ----------------------------------
          * Placed after the readings are stored and before any control math:
@@ -981,8 +1939,16 @@ void executor_task_entry(void *arg)
          * is already reflected in s_exec.profile by the time this line
          * runs, same "visible to this tick's control math" property this
          * comment already documents for the config reload below. */
+        ridethru_tc_hold_tick(); /* tcdrop: reading-hold thresholds + dropped-reading ride-through entry */
+        ridethru_recovery_tick(sensor_ok, dt_s); /* decision 71: 30 s valid reading -> back to the zone's own PID, bumpless */
         reload_config_if_changed();
 
+        if (s_pause_keep_mask != 0u && !s_exec.resume_step) exec_resume_keep_integral(); /* PAUSELIM */
+        if (s_exec.resume_step) { /* PAUSEFIX: first tick after a resume, readings fresh */
+            if (exec_resume_step_back(sensor_ok)) { s_exec.resume_step = false; s_pause_keep_mask = (s_pause_at_rail) ? (uint8_t)((1u << MAX31856_CHANNEL_COUNT) - 1u) : 0u; /* only bits the loop can clear: a bit that stays set makes the next pause keep the old s_pause_seg_c */ } /* L1: used up only once a driving zone had a valid reading */
+        } else {
+            exec_pf_running(sensor_ok); /* PAUSEFIX r3: the fall test while running (a slip shortly before a pause) */
+        }
         /* --- Ramp-lock (TODO.md 6A.5(d)): is every active, not-already-
          * faulted zone within band of the CURRENT shared target? Only
          * zones still actually being driven count -- a zone that already
@@ -1021,13 +1987,32 @@ void executor_task_entry(void *arg)
              * commanded duty). !sensor_ok[zi] still holds the lock exactly
              * as before -- an invalid reading says nothing about direction
              * and must still stop the ramp. */
-            if (!sensor_ok[zi] || (s_exec.target_c - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {
+            if (!sensor_ok[zi] || ((s_exec.target_c + fminf(s_exec.zones[zi].trim_applied_c, 0.0f)) - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {
                 lock_ok = false;
                 lagging |= (uint8_t)(1u << zi);
             }
         }
+        /* WP-WZ: weak-zone equal-miss release (profile_executor_weak_release.h). Runs on the loop result (the loop itself is
+         * mirror-checked), drops released zones from the hold and may release more. */
+        ridethru_filter_lock(&lock_ok, &lagging); /* decision 71: a ride-through zone's dead reading must not hold the schedule */
+        weak_release_exec_tick(&s_exec, sensor_ok, &lock_ok, &lagging, ramp_assist_cfg_enabled(), ramp_assist_cfg_stretch_max_pct(), dt_s);
+        weak_release_lead_tick(&s_exec, sensor_ok, dt_s); /* weaktop: lead back-off while a lagging zone holds the schedule; ends the heating when the lead heat work meets the laggard's shortfall */
         s_exec.ramp_lock_held = !lock_ok;
         s_exec.ramp_lock_lagging_mask = lagging;
+        /* Stretch gap cap (owner 2026-12-14): min over lagging zones with a valid reading of actual + guard 4's limit - 2 C. */
+        float stretch_cap_c;
+        {
+            float cap_actual[MAX31856_CHANNEL_COUNT], cap_cfg[MAX31856_CHANNEL_COUNT], cap_band[MAX31856_CHANNEL_COUNT], cap_off[MAX31856_CHANNEL_COUNT];
+            uint8_t cap_valid = 0;
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+                cap_actual[zi] = s_exec.zones[zi].actual_c;
+                cap_cfg[zi] = s_exec.zones[zi].guard_cfg.drift_hysteresis_c;
+                cap_band[zi] = EXEC_RAMP_LOCK_BAND_C(zi);
+                cap_off[zi] = s_exec.zones[zi].actual_c - raw_c[zi]; /* guard 4 reads raw_c (NaN counts 0 in the helper) */
+                if (sensor_ok[zi]) cap_valid |= (uint8_t)(1u << zi);
+            }
+            stretch_cap_c = ramp_assist_stretch_cap_c(lagging, cap_valid, MAX31856_CHANNEL_COUNT, cap_actual, cap_cfg, cap_band, cap_off);
+        }
 
         /* Read once per tick, reused below by both the segment-stepping
          * stretch decision and the ramp-assist accounting block further
@@ -1053,12 +2038,15 @@ void executor_task_entry(void *arg)
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
             bool lagging_now = (lagging & (1u << zi)) != 0;
-            ramp_assist_zone_lag_tick(&s_exec.zones[zi], lagging_now, dt_s);
+            ramp_assist_zone_lag_tick_ex(&s_exec.zones[zi], lagging_now, dt_s, ramp_assist_on);
+            arrival_settle_tick(&s_exec.zones[zi], s_exec.zones[zi].actual_c, s_exec.zones[zi].duty, dt_s);
         }
+        exec_witness_hot_start_tick(); /* WP7a */
+        exec_witness_look_due_tick();  /* WP11: ramp / late look latch (setpoint based) */
 
         /* --- Ramp/dwell segment stepping (shared across all active zones) - */
         bool segment_changed = false; /* reboot breadcrumb: worth its own NVS write, see below */
-        const profile_segment_t *seg = &s_exec.profile.segments[s_exec.segment_index];
+        const profile_segment_t *seg = exec_eff_seg();
         /* PID_EXPANSION_PLAN.md sec 7.2: auto-stretch. lock_ok alone (sec
          * 7.1) already guarantees every ramp endpoint is eventually reached
          * by freezing target_c/segment_elapsed_s while a zone lags -- that
@@ -1090,6 +2078,12 @@ void executor_task_entry(void *arg)
          * would push duty up on exactly the zones the lock is waiting for the
          * laggards to catch up with. */
         s_exec.target_rate_c_per_s = 0.0f;
+        s_exec.at_stretching = stretched_this_tick;
+        /* EA C3: the arrival gate pauses the dwell timer by restoring these (the stepping fragment
+         * below accumulates first and is mirror-checked, so the gate undoes it instead). */
+        const uint32_t arrival_elapsed_pre_s = s_exec.segment_elapsed_s;
+        const uint16_t arrival_rem_pre_ms = s_exec.segment_elapsed_rem_ms;
+        bool arrival_waiting_this_tick = false; /* C3 gate waiting: counts as an active stretch for C7 */
         if (seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO) {
             /* Owner's request, verbatim (profiles_http.h): a relay/IO segment
              * is not a temperature step at all, so none of the ramp-lock
@@ -1111,7 +2105,18 @@ void executor_task_entry(void *arg)
                  * ZONE_RAMP dwell does) rather than the per-segment
                  * remaining_s a non-blocking segment uses, since a blocking
                  * segment's timer IS the schedule's timer. */
-                exec_elapsed_accumulate(&s_exec.segment_elapsed_s, &s_exec.segment_elapsed_rem_ms, dt_s);
+                bool io_climbing = false; /* PAUSEFIX M2: after a resume the setpoint climbs back to what it was; the segment timer waits meanwhile */
+                if (s_exec.resume_climb && s_resume_climb_seg == (uint8_t)s_exec.segment_index && s_exec.target_c < s_resume_goal_c) {
+                    float rr = 0.0f;
+                    (void)exec_io_holds_heat(&rr);
+                    float climb_c = s_exec.target_c + exec_resume_climb_rate_c_per_hr(rr) / 3600.0f * dt_s;
+                    if (climb_c >= s_resume_goal_c) climb_c = s_resume_goal_c;
+                    else { io_climbing = true; s_exec.target_rate_c_per_s = exec_resume_climb_rate_c_per_hr(rr) / 3600.0f; }
+                    s_exec.target_c = climb_c;
+                } else {
+                    s_exec.resume_climb = false;
+                }
+                if (!io_climbing) exec_elapsed_accumulate(&s_exec.segment_elapsed_s, &s_exec.segment_elapsed_rem_ms, dt_s);
                 ready_to_advance = s_exec.segment_elapsed_s >= seg->dwell_min * 60u;
             } else {
                 /* "Runs WITH the next segment": advance on the very same tick
@@ -1130,6 +2135,7 @@ void executor_task_entry(void *arg)
                     io_seg_finish(s_exec.segment_index, false);
                 }
                 s_exec.segment_index++;
+                s_exec.wzr_finish_req = false; /* weaktop: a pending heating end (no usable zone yet) never ends a later segment */
                 s_exec.segment_elapsed_s = 0;
                 s_exec.segment_elapsed_rem_ms = 0;
                 segment_changed = true;
@@ -1144,8 +2150,8 @@ void executor_task_entry(void *arg)
                     run_snapshot_buf_t done_snap;
                     capture_run_snapshot(&done_snap);
                     xSemaphoreGive(s_exec.lock);
-                    run_state_note(RUN_STATE_PHASE_DONE, &done_snap.snap);
-                    if (cfg_fs_is_available()) {
+                    exec_run_state_note(RUN_STATE_PHASE_DONE, &done_snap.snap);
+                    if (!s_exec.at_run && cfg_fs_is_available()) { /* E3h: an autotune run is no firing */
                         /* FILESYSTEM.md dual-write window: this run reached a genuine
                          * completion with cfg_fs live -- counts toward the exit criterion's
                          * "one complete firing run file-backed" leg. Sticky/idempotent. */
@@ -1153,9 +2159,10 @@ void executor_task_entry(void *arg)
                     }
                     continue;
                 }
-                seg = &s_exec.profile.segments[s_exec.segment_index];
+                seg = exec_eff_seg();
             }
-        } else if (lock_ok || stretched_this_tick) {
+        } else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling) ||
+                   exec_hold_over_under_lock(&s_exec, ramp_assist_on, ramp_assist_cfg_stretch_max_pct())) { /* the ramp lock must not hide the +0.20 cone end of the peak hold */
             exec_elapsed_accumulate(&s_exec.segment_elapsed_s, &s_exec.segment_elapsed_rem_ms, dt_s);
             if (!s_exec.dwelling) {
                 float new_target;
@@ -1169,10 +2176,18 @@ void executor_task_entry(void *arg)
                      * way, so the next segment's own target/shape is read
                      * fresh from s_exec.profile once this one arrives and is
                      * untouched by which rate got it there. */
-                    float rate_c_per_hr = stretched_this_tick ? (stretch_rate_c_per_s * 3600.0f)
-                                                                : seg->ramp_c_per_hr;
+                    /* Stretch cap (owner 2026-12-14): never faster than commanded. */
                     float direction = (seg->target_c >= s_exec.target_c) ? 1.0f : -1.0f;
-                    new_target = s_exec.target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
+                    float rate_c_per_hr = seg->ramp_c_per_hr;
+                    if (stretched_this_tick) {
+                        /* never faster than commanded; heating: gap-capped (see ramp_assist_stretch_target_c) */
+                        new_target = ramp_assist_stretch_target_c(s_exec.target_c, direction, stretch_rate_c_per_s,
+                                                                  seg->ramp_c_per_hr / 3600.0f, dt_s, stretch_cap_c);
+                        /* the advance actually made, so feedforward and guard 1 see the real rise (a capped tick is 0) */
+                        rate_c_per_hr = fabsf(new_target - s_exec.target_c) * 3600.0f / dt_s;
+                    } else {
+                        new_target = s_exec.target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
+                    }
                     bool reached = (direction > 0.0f) ? (new_target >= seg->target_c) : (new_target <= seg->target_c);
                     if (reached) {
                         new_target = seg->target_c;
@@ -1193,6 +2208,9 @@ void executor_task_entry(void *arg)
                     /* CL-03: remember if the dwell starts with a zone still above target (descending
                      * segment, free cool); the dwell timer then waits, see the dwelling branch. */
                     s_exec.dwell_arrived_hot = ramp_assist_zones_above_band(&s_exec);
+                    s_exec.hold_clock_started = false;
+                    s_exec.hh_arrived = false;
+                    s_exec.hh_wall_s = 0.0f;
                     s_exec.segment_elapsed_s = 0;
                 s_exec.segment_elapsed_rem_ms = 0;
                     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit spend, at
@@ -1230,12 +2248,39 @@ void executor_task_entry(void *arg)
                     if (s_exec.dwell_credit_applied_s > s_exec.dwell_credit_cap_s) {
                         s_exec.dwell_credit_applied_s = s_exec.dwell_credit_cap_s;
                     }
+                    if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f; /* WP7a sec 4.6: the witness segment */
                 }
             } else {
-                s_exec.target_c = seg->target_c;
+                bool resume_climbing = false; /* PAUSEFIX: the hold's setpoint is still climbing back after a resume */
+                if (s_exec.resume_climb && s_resume_climb_seg == (uint8_t)s_exec.segment_index && !s_exec.wzr_finish_req && s_exec.target_c < seg->target_c) {
+                    const float climb_c_per_s = exec_resume_climb_rate_c_per_hr(seg->ramp_c_per_hr) / 3600.0f;
+                    float climb_c = s_exec.target_c + climb_c_per_s * dt_s;
+                    if (climb_c >= seg->target_c) climb_c = seg->target_c;
+                    else { resume_climbing = true; s_exec.target_rate_c_per_s = climb_c_per_s; }
+                    s_exec.target_c = climb_c;
+                } else {
+                    s_exec.resume_climb = false;
+                    if (!s_exec.wzr_finish_req) s_exec.target_c = seg->target_c; /* weaktop: a heating end keeps the lowered shared setpoint, the cool starts from the lowered target (lowest reading, or before a rate-controlled cool the highest lead's commanded setpoint) */
+                }
+                /* EA C3 (docs/ELEMENT_AGING_PLAN.md F2), stretch on, heating segment only: the
+                 * dwell timer counts only once every driving zone has arrived (one-sided band) or
+                 * settled at a steady offset. Waiting spends the stretch budget; when it runs out
+                 * the gate opens (old behaviour) and the shortfall is recorded. Stretch off: this
+                 * block does nothing. */
+                bool arrival_wait = arrival_gate_tick(&s_exec, ramp_assist_on, ramp_assist_cfg_stretch_max_pct(), dt_s);
+                arrival_waiting_this_tick = arrival_wait;
+                /* Hold-stretch B2: on the witness (cone) peak segment the hold timer starts when the MEDIAN zone has arrived and then runs on
+                 * (latched until the next dwell); the gate, its stretch budget and the guard deferral (arrival_waiting_this_tick) still wait for the rest. */
+                bool timer_wait = arrival_wait;
+                timer_wait = hold_clock_wait_tick(&s_exec, arrival_wait);
+                timer_wait = timer_wait || resume_climbing; /* PAUSEFIX: the hold time counts only once the setpoint is back at the hold */
+                if (timer_wait) {
+                    s_exec.segment_elapsed_s = arrival_elapsed_pre_s;
+                    s_exec.segment_elapsed_rem_ms = arrival_rem_pre_ms;
+                }
                 /* CL-03: hold the dwell TIMER (not the setpoint) until every driving zone is within the
                  * band of target; restarts the count so the hold is timed at temperature. */
-                bool dwell_too_hot = ramp_assist_dwell_too_hot(&s_exec);
+                bool dwell_too_hot = resume_climbing ? false : ramp_assist_dwell_too_hot_tick(&s_exec, dt_s); /* M4: the step back puts a hotter zone over the band on purpose; held time is never lost to it */
                 if (dwell_too_hot) {
                     s_exec.segment_elapsed_s = 0;
                     s_exec.segment_elapsed_rem_ms = 0;
@@ -1255,15 +2300,22 @@ void executor_task_entry(void *arg)
                  * 2), so a credited exit can happen before nominal_s, but
                  * never before the zone is physically at target_c. */
                 uint32_t nominal_s = seg->dwell_min * 60u;
-                float total_spend_s = ramp_assist_dwell_credit_total_spend_s(
-                    &s_exec, s_exec.dwell_credit_applied_s, s_exec.dwell_credit_cap_s);
+                float total_spend_s = exec_dwell_credit_total_spend_s(s_exec.segment_index); /* WP7a: 0 on the witness segment */
                 uint32_t credited_threshold_s = (total_spend_s >= (float)nominal_s)
                     ? 0u : nominal_s - (uint32_t)total_spend_s;
                 bool target_reached = ramp_assist_dwell_target_reached(&s_exec);
-                bool dwell_done = !dwell_too_hot && ((s_exec.segment_elapsed_s >= nominal_s) ||
-                    (s_exec.segment_elapsed_s >= credited_threshold_s && target_reached));
+                bool dwell_done = exec_dwell_done(dwell_too_hot, timer_wait, s_exec.segment_elapsed_s, nominal_s,
+                                                  credited_threshold_s, target_reached);
+                const bool timed_end = dwell_done; /* ended by time / credit / arrival: not by heat work or the engine, which are not a miss */
+                bool wzr_end = false; /* weaktop: this dwell ends because the weak-release heating end fired */
+                if (!dwell_done && exec_hold_heat_tick(&s_exec, dt_s)) dwell_done = true; /* peakfix part H: the coldest driving zone has the planned heat work (time end stays the upper bound) */
+                if (s_exec.at_end_hold_req) { /* E3h: the engine ends this hold */
+                    wzr_end = weak_release_take_end(&s_exec);
+                    dwell_done = true;
+                }
                 if (dwell_done) {
-                    s_exec.segment_index++;
+                    arrival_gate_peak_end(&s_exec, timed_end); /* M1: a miss at the end of the peak hold is told (web, LCD, boot notice); a peak with the planned heat work is told nothing */
+                    weak_release_advance_segment(&s_exec, wzr_end, arrival_wait && !timer_wait); /* B2 median-rule short end, or the weaktop lead-rule end (own reason in weak_release); segment_index++ */
                     if (s_exec.segment_index >= s_exec.profile.segment_count) {
                         exec_enter_terminal_state(PROFILE_EXEC_DONE);
                         force_all_relays_off();
@@ -1284,8 +2336,8 @@ void executor_task_entry(void *arg)
                         run_snapshot_buf_t done_snap;
                         capture_run_snapshot(&done_snap);
                         xSemaphoreGive(s_exec.lock);
-                        run_state_note(RUN_STATE_PHASE_DONE, &done_snap.snap);
-                        if (cfg_fs_is_available()) {
+                        exec_run_state_note(RUN_STATE_PHASE_DONE, &done_snap.snap);
+                        if (!s_exec.at_run && cfg_fs_is_available()) { /* E3h: an autotune run is no firing */
                             /* FILESYSTEM.md dual-write window: this run reached a genuine
                              * completion with cfg_fs live -- counts toward the exit criterion's
                              * "one complete firing run file-backed" leg. Sticky/idempotent. */
@@ -1296,7 +2348,7 @@ void executor_task_entry(void *arg)
                     s_exec.dwelling = false;
                     s_exec.segment_elapsed_s = 0;
                 s_exec.segment_elapsed_rem_ms = 0;
-                    seg = &s_exec.profile.segments[s_exec.segment_index];
+                    seg = exec_eff_seg();
                     /* target_c stays where it is -- that's the new segment's ramp start. */
                     /* A segment boundary is the transition that most changes
                      * what an interrupted record would say, so it gets its own
@@ -1320,17 +2372,10 @@ void executor_task_entry(void *arg)
         s_exec.fs_target_max_c = isnan(s_exec.fs_target_max_c) ? s_exec.target_c : fmaxf(s_exec.fs_target_max_c, s_exec.target_c);
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
+            /* Heat work: every non-faulted zone with a temperature, monitor-only included. */
+            heatwork_accumulate(&s_exec.zones[zi].hw, s_exec.zones[zi].actual_cal_c, s_exec.zones[zi].actual_valid, dt_s, true);
             if (s_exec.zones[zi].monitor_only) continue; /* no setpoint tracking to score */
-            firing_stats_zone_tick(&s_exec.zones[zi], s_exec.target_c, s_exec.dwelling, s_exec.total_elapsed_s,
-                                    s_exec.segment_index, dt_s);
-            /* PID_EXPANSION_PLAN.md Phase 7d, Layer 1: harvest one dwell
-             * observation per settled dwell, opt-in per zone, off by
-             * default -- see adaptive_tune.c's own doc comment. Placed
-             * right alongside firing_stats_zone_tick() for the same
-             * reason: dwelling/actual_c/actual_valid are already final for
-             * this tick. */
-            adaptive_tune_zone_tick(zi, s_exec.zones[zi].actual_c, s_exec.zones[zi].actual_valid,
-                                     s_exec.zones[zi].duty, s_exec.dwelling, s_exec.ambient_c, dt_s);
+            exec_score_zone_tick(zi, dt_s); /* E3g (Q16): a no-op for an autotune run */
         }
 
         /* --- Ramp assist (PID_EXPANSION_PLAN.md sec 7): sec 7.3's dwell-
@@ -1379,17 +2424,14 @@ void executor_task_entry(void *arg)
                  * ramp_assist.c). Credit's own gate is "behind schedule at
                  * all", against the moving s_exec.target_c. */
                 if (s_exec.zones[zi].monitor_only) continue;
-                bool behind_schedule_now = (s_exec.zones[zi].actual_c < s_exec.target_c);
-                /* seg->target_c, not s_exec.target_c: the segment's own
-                 * final target, not the still-interpolating commanded
-                 * value -- see ramp_assist_dwell_credit_tick()'s doc
-                 * comment (profile_executor_internal.h). */
-                ramp_assist_dwell_credit_tick(&s_exec.zones[zi], credit_ramping_now, behind_schedule_now,
-                                              seg->target_c, dt_s);
+                exec_credit_zone_tick(zi, credit_ramping_now, seg->target_c, dt_s); /* seg->target_c, not s_exec.target_c: see the helper */
             }
             ramp_assist_stretch_tick(&s_exec, s_exec.segment_index, ramp_assist_on, stretch_ramping_now,
                                      s_exec.ramp_lock_held, dt_s);
         }
+        /* E3z-F3: the dwell-arrival wait holds the schedule this tick (never the ramp lock: freezing there starved the lagging zone, lock 4.3 -> 9 h): below-target zones do not wind their integral.
+         * Not for an executor autotune run (the bootstrap PI and its bring-up are unchanged). */
+        s_exec.schedule_held = exec_schedule_held_for(s_exec.at_run, arrival_waiting_this_tick);
 
         /* --- Per-zone approach-rate cap (PID_EXPANSION_PLAN.md sec 3.6d /
          * PER_ZONE_TARGET_DESIGN_STUDY.md option (b)): update each active
@@ -1445,7 +2487,18 @@ void executor_task_entry(void *arg)
             } else if (delta_c < -max_step_c) {
                 delta_c = -max_step_c;
             }
+            if (s_exec.wzr_lowered && delta_c > 0.0f) delta_c = 0.0f; /* after a rule end the cap never raises a base setpoint (no rise is commanded) */
             z->effective_target_c += delta_c;
+        }
+
+        zone_trim_applied_tick(dt_s); /* WP6a: slew each zone's applied peak trim (all zeros: no-op) */
+
+        /* C3: refresh every active zone's feedforward K/tau at its commanded setpoint (loss-model zones only) once,
+         * before any zone's control tick, so the coupled-neighbour solve and each zone's own taper/feedforward all
+         * read the same K/tau this tick. */
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
+            zone_refresh_ff_model_at(zi, zone_commanded_setpoint_c(&s_exec.zones[zi], zi));
         }
 
         /* --- Control mode, per active zone (pass 1: decide, don't apply yet)
@@ -1479,6 +2532,13 @@ void executor_task_entry(void *arg)
                 z->cooling_limited = false;
                 continue;
             }
+            if (z->rt_active) {
+                /* decision 71: ride-through zone: no PID; ridethru_pass1() below sets its duty from the neighbour. */
+                z->duty = 0.0f;
+                z->cooling_limited_hold_s = 0.0f;
+                z->cooling_limited = false;
+                continue;
+            }
             if (zone_on_off[zi]) {
                 /* HP-02 root cause (bench, 2026-09-25..27, ESP 0fb8ad98): an
                  * on/off-typed zone whose control_mode is still PID used to
@@ -1498,6 +2558,10 @@ void executor_task_entry(void *arg)
                 z->cooling_limited = false;
                 continue;
             }
+            /* E3i: bootstrap PI accounting + ramp-to-hold unwind (autotune bootstrap zones only). Before the mode switch so a
+             * gain change lands before pid_fuzzy_prepare_gains() copies the gains into its per-tick config. */
+            if (z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY)
+                at_bp_pre_tick(z, zi, sensor_ok[zi], dt_s);
             switch (z->control_mode) {
             case ZONE_CONTROL_MODE_PID: {
                 /* &z->pid_cfg directly -- no copy, no adjustment. Bit-for-bit
@@ -1527,7 +2591,7 @@ void executor_task_entry(void *arg)
                  * module's settle/observation logic can turn into a K_dc
                  * training point. Fuzzy stays fully active on every ramp,
                  * approach, and on any zone not opted into adaptive tuning. */
-                bool harvest_freeze = s_exec.dwelling && adaptive_tune_get_enabled(zi);
+                bool harvest_freeze = exec_fuzzy_harvest_freeze(zi);
                 pid_fuzzy_prepare_gains(z, zi, harvest_freeze, dt_s, &fuzzy_cfg);
                 duty = pid_family_zone_tick(z, zi, &fuzzy_cfg, sensor_ok[zi], dt_s, dt_ms,
                                             &want_relay_on[zi]);
@@ -1571,6 +2635,8 @@ void executor_task_entry(void *arg)
             }
             z->duty = duty;
         }
+
+        ridethru_pass1(want_relay_on, dt_ms); /* decision 71: after every working zone's duty is known */
 
         /* --- Load cap (TODO.md 6A.5 load-staggering): if more active zones
          * want on than zones_config_get_max_simultaneous_relays() allows,
@@ -1637,6 +2703,19 @@ void executor_task_entry(void *arg)
                     relays_on_count++;
                 }
             }
+            /* RELAYSTEP L2: relays held ON by active relay steps take a slot like a spare output;
+             * the step itself is never denied (an explicit command), it only squeezes on/off devices. */
+            for (uint8_t b = 0; b < KILN_IO_RELAY_COUNT; b++) {
+                if ((exec_io_segment_relay_mask() & (uint8_t)(1u << b)) != 0) {
+                    relays_on_count++;
+                }
+            }
+        }
+        guard3_ct_refresh(); /* H2/L6: one link status read and one param scan per tick */
+        tcstep_clock(dt_s); /* tcstep: one shared 10 s sample clock for every zone */
+        /* G4CLIMB / C10G4 L2: every zone's plateau history is ticked here, in its own loop before any guard, so a trip in an early zone never leaves its neighbours' buckets one tick (up to one bucket) behind; the guard's own reading scale */
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (s_exec.zones[zi].active && !s_exec.zones[zi].faulted) plateau_hist_tick(&s_exec.plateau[zi], raw_c[zi], dt_s);
         }
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && !run_faulted_this_tick; zi++) {
             if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
@@ -1710,6 +2789,9 @@ void executor_task_entry(void *arg)
              *   is judged the CORRECT case for guard 1 to eventually catch
              *   and escalate, not silently swallow: that zone is genuinely
              *   not being heated adequately, whatever the reason.
+             *   (Owner 2026-12-15, guard 1 rule (d): a load-capped zone that
+             *   still climbs >= 0.2 C/min on neighbour heat, with its duty
+             *   >= 0.95 over the whole guard window, is now relieved too.)
              *
              *   AUTHORITY/INTERLOCK BLOCK (relay_authority_zone_blocked(),
              *   surfaced here as z->heat_blocked): reported as ZERO whenever
@@ -1794,8 +2876,22 @@ void executor_task_entry(void *arg)
             float guard_zone_rate_c_per_s = profile_executor_guard_zone_ramp_rate(
                 s_exec.target_rate_c_per_s, guard_cap_c_per_hr,
                 z->effective_target_c != s_exec.target_c);
-            guard_cfg_this_tick.sanity_rate_c_per_min =
-                profile_executor_guard_sanity_rate(z->guard_cfg.sanity_rate_c_per_min, guard_zone_rate_c_per_s);
+            /* EA C4: with a stretch driving target_rate_c_per_s (uncapped zone)
+             * that rate is the lagging zone's own achieved rate, so it must not
+             * narrow guard 1 (docs/ELEMENT_AGING_PLAN.md F5). */
+            guard_cfg_this_tick.sanity_rate_c_per_min = profile_executor_guard_sanity_rate_ex(
+                z->guard_cfg.sanity_rate_c_per_min, guard_zone_rate_c_per_s,
+                stretched_this_tick && !(guard_cap_c_per_hr > 0.0f));
+            /* EA C1 (docs/ELEMENT_AGING_PLAN.md F1): guard 4's band tracks the
+             * ramp lock band so a held lock cannot trip DRIFT. Local copy only;
+             * independent of the stretch setting. */
+            exec_guard_wire_t wire;
+            exec_guard_wire(&s_exec, zi, ramp_assist_on, arrival_waiting_this_tick, stretched_this_tick, (float)EXEC_RAMP_LOCK_BAND_C(zi),
+                            z->actual_c, raw_c[zi], &wire);
+            guard_cfg_this_tick.drift_hysteresis_c = profile_executor_guard_drift_band_c(
+                z->guard_cfg.drift_hysteresis_c, EXEC_RAMP_LOCK_BAND_C(zi), z->actual_c, raw_c[zi],
+                wire.drift_extend);
+            guard_cfg_this_tick.drift_below_hysteresis_c = wire.drift_below_c;
             /* 2026-09-10 fix (docs/audits/esp_panic_after_zone0_guard_trip_
              * 2026-09-10.md): guard 1's climbing window must never be
              * shorter than this zone's own dead_time_s+tau_s -- see
@@ -1807,12 +2903,16 @@ void executor_task_entry(void *arg)
              * to before this field existed). Computed fresh every tick, on
              * the same per-tick local copy as sanity_rate_c_per_min above,
              * never written back to the zone's persisted guard_cfg. */
-            guard_cfg_this_tick.climb_window_floor_s = thermal_guard_derive_climb_window_floor_s(
-                z->ff_tau_s, z->ff_dead_time_s, z->ff_enabled);
+            guard_cfg_this_tick.climb_window_floor_s = exec_guard_climb_floor_s(&s_exec, zi);
+
+            const bool g1_defer_arrival = ramp_assist_on && arrival_g1_defer_tick(z, wire.g1_defer_wait, dt_s);
+            const bool g1_defer_rule = weak_release_g1_defer_tick(&s_exec, zi, dt_s); /* evaluated every tick, never short-circuited: its count advances during an arrival deferral too */
+            const bool g1_defer_this_tick = g1_defer_arrival || g1_defer_rule;
 
             thermal_guard_input_t gin = {
                 .sensor_ok = sensor_ok[zi],
                 .measurement_c = raw_c[zi], /* RAW -- a calibration offset must not hide an out-of-range sensor */
+                .cal_offset_c = (isfinite(z->actual_cal_c) && isfinite(raw_c[zi])) ? z->actual_cal_c - raw_c[zi] : 0.0f, /* guard 2 overshoot exemption only */
                 .lead_c = z->tc_lag_corr_c, /* sheath lead; 0 without a tube -- see thermal_guard_input_t */
                 /* PID_EXPANSION_PLAN.md sec 3.6d / PER_ZONE_TARGET_DESIGN_
                  * STUDY.md section 2.4: this zone's OWN commanded setpoint
@@ -1827,11 +2927,21 @@ void executor_task_entry(void *arg)
                  * this repo's own "fake setpoint" bug class
                  * (project_autotune_feeds_fake_setpoint.md) rather than
                  * reproducing it for the new mechanism. */
-                .setpoint_c = zone_commanded_setpoint_c(z, zi),
+                .setpoint_c = zone_commanded_setpoint_c(z, zi), /* WP6a: guards 1, 2 (overshoot exemption), 4 on the own (trimmed) setpoint */
                 .commanded_duty = commanded_duty_for_guards,
+                .duty_rail = profile_executor_guard_duty_rail(zi), /* G12: guards 1/2 judge only at this zone's own rail */
+                /* EA C7: slow-climb floor only with stretch on and the lock held
+                 * or a stretch active (thermal_guard.c adds duty/temperature gates). */
+                .finish_short = wire.finish_short,
+                .g4_no_relief = exec_g4_no_relief(s_exec.dwelling, s_exec.ramp_lock_lagging_mask, zi, arrival_waiting_this_tick), /* g4below: no relief while the hold timer waits on this zone without a bounded wait */
+                .g1_defer = g1_defer_this_tick, /* arrival wait, or weaktop: the laggard the rule manages is not a heating failure */
+                .sp_cooling = exec_guard_sp_cooling(&s_exec, z), /* WT-COOL-G12: programmed cool, no back-off offset, not an autotune run */
+                .g2_ramp_defer = !s_exec.dwelling, /* E3z-G2b: guard 2's second window defers outside the band only while ramping */
+                .slow_climb_ok = wire.slow_climb_ok,
                 .dt_s = dt_s,
                 /* SR-10: positive duty rendered as relay OFF for the whole
                  * window (below the minimum on-time) still arms guard 3. */
+                .reading_held = z->tc_held, /* tcdrop L5 */
                 .relay_held_off = heater_zone_applies_relay && !heat_blocked_for_guards && z->duty > 0.0f &&
                                   z->heater_state.window_started && z->heater_state.on_ms_this_window == 0 &&
                                   !z->heater_state.relay_on,
@@ -1842,7 +2952,7 @@ void executor_task_entry(void *arg)
                  * guard is inert unless the zone also has a configured
                  * cross_zone_max_delta_c, which is not set by default. */
                 .peer_c = raw_c,
-                .peer_ok = sensor_ok,
+                .peer_ok = peer_ok,
                 .peer_count = MAX31856_CHANNEL_COUNT,
                 .peer_index_self = zi,
                 /* docs/ON_OFF_ZONE.md sec 1: guards 1/2/3/4/9 disabled
@@ -1853,12 +2963,44 @@ void executor_task_entry(void *arg)
                 .peer_is_on_off = zone_guard_exempt,
                 .on_off_zone = zone_guard_exempt[zi],
             };
-            if (thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
+            exec_g1_probe_inputs(z, zi, heat_blocked_for_guards, &gin); /* G1QUICK-M4: guard 1's below-rail inputs, host-tested */
+            /* g3lag: guard 3 context (response time, coupled-zone duty, CT evidence). */
+            guard3_fill_input(&gin, zi, raw_c[zi], dt_s, zone_guard_exempt);
+            /* rtct: forced CT window for a ride-through zone (no per-zone CT evidence = no window, nothing changes) */
+            (void)ridethru_window_apply(z, zones_config_zone_is_tc_less_onoff(zi), s_exec.state == PROFILE_EXEC_RUNNING, s_exec.state == PROFILE_EXEC_PAUSED, heat_blocked_for_guards, &gin, &want_relay_on[zi],
+                                        relay_on_before_tick[zi], cycles_before_tick[zi]);
+            tcstep_tick(zi, raw_c, sensor_ok, dt_s); /* tcstep: persisting reading-step notice, advice only */
+            dropmark_tick(zi, raw_c, sensor_ok, dt_s); /* G4SAG M4: a sudden fall that did not come back marks the zone: no put-off ending */
+            if (ridethru_maxtemp_tick(zi, raw_c[zi], sensor_ok[zi])) {
+                run_faulted_this_tick = true; /* decision 71 MED-5 */
+            }
+            /* A TC-less on/off zone (thermo_mask 0) has no reading to validate: guard 6 would
+             * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
+            if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
+                thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
+                nocur_note_trip(zi, &z->guard_state);
+                if (g4follow_try(zi, &z->guard_state)) {
+                    /* g4follow: the zone follows a peer, the guard latch is cleared, the firing carries on */
+                } else
+                if (finish_short_drift_end(zi, &z->guard_state) || finish_short_g1_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c, gin.lead_c) ||
+                    finish_short_plateau_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c) || finish_short_glaze_end(zi, &z->guard_state, gin.ct_evidence, gin.measurement_c)) {
+                    run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
+                } else if (leadback_deferred_take()) {
+                    /* LEADBACK round 3: a finish-short verdict was deferred (the lead back-off withheld heat from a zone under its setpoint): the trip is cleared, the back-off is latched off, the firing carries on */
+                } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
+                    run_faulted_this_tick = true;
+                }
+            } else if (ridethru_ct_guard_tick(z, zones_config_zone_is_tc_less_onoff(zi), &gin)) {
+                /* g3gate: a ride-through zone's relay still switches, so guard 3's CT path (current with the relay off) still runs and can trip */
                 if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;
                 }
             }
 
+            if (z->guard_state.g1_probe_new) { /* G1QUICK-M4: once per probe start */
+                z->guard_state.g1_probe_new = false;
+                ESP_LOGW(PE_TAG, "zone %u slow below full power, checking at full power", (unsigned)zi + 1u);
+            }
             if (heater_zone_applies_relay && !z->faulted && !run_faulted_this_tick) {
                 apply_relay(zi, want_relay_on[zi]);
                 if (z->heat_blocked) {
@@ -1997,14 +3139,13 @@ void executor_task_entry(void *arg)
                  * zone whose control_mode was still PID ran the whole PWM
                  * chain and both this mirror and heater_output.c advanced
                  * the same counter), so z->heater_state.cycle_count is otherwise NEVER touched
-                 * for an on/off zone and relay_cycles_add() below (unchanged
-                 * code) would silently attribute it zero cycles for a whole
+                 * for an on/off zone and its switch count would stay zero for a whole
                  * firing regardless of how often its relay actually
-                 * switched. Mirrored from heater_output.c's own note_
+                 * switched (relay wear itself is counted by the recorder in kiln_io.c, RELAYREC).
+                 * Mirrored from heater_output.c's own note_
                  * transition() (same struct, same counter, same "count any
-                 * transition" rule) so the existing unchanged accounting
-                 * code just below picks this up for free -- no separate
-                 * on/off relay-life code path to drift from the heater one. */
+                 * transition" rule) so the dashboard's switch count and the guards that read it see
+                 * it, with no separate on/off code path to drift from the heater one. */
                 if (actuated_on != z->heater_state.relay_on) {
                     z->heater_state.cycle_count++;
                     z->heater_state.relay_on = actuated_on;
@@ -2033,19 +3174,21 @@ void executor_task_entry(void *arg)
                 profile_executor_account_relay_starvation(z, dt_s);
             }
 
-            /* Contact-cycle accounting (TODO.md 6A.1): hand relay_cycles.c
-             * only what this zone has switched since the last tick. Its
-             * relays switch as a group, so every relay in the mask takes the
-             * same count. */
-            uint32_t cycles_now = z->heater_state.cycle_count;
-            if (cycles_now != z->cycles_reported) {
-                uint8_t mask = 0;
-                if (zones_config_get_relay_mask(zi, &mask) && mask != 0) {
-                    relay_cycles_add(mask, cycles_now - z->cycles_reported);
-                }
-                z->cycles_reported = cycles_now;
+            /* E3h: delivered on-time (after min-on, load cap, authority), counted once per active tick. */
+            if (s_exec.at_run && z->active && !z->faulted && z->relay_commanded_on &&
+                s_exec.at_on_ticks[zi] < UINT16_MAX) {
+                s_exec.at_on_ticks[zi]++;
             }
+
         }
+
+        if (!run_faulted_this_tick && leadback_exec_tick(sensor_ok, zone_guard_exempt, dt_s)) {
+            run_faulted_this_tick = true; /* LEADBACK review: the released kiln did not answer, or runs on too long: finished short */
+        }
+        if (!run_faulted_this_tick && stallend_exec_tick(sensor_ok, zone_guard_exempt, dt_s)) {
+            run_faulted_this_tick = true; /* STALLEND: ends the tick like a finished-short guard end does (breadcrumb below) */
+        }
+        tcnoise_tick_all(raw_c, sensor_ok, dt_s); /* TCNOISE: reading follows the zone's own heater, advice only (also in an autotune run) */
 
         /* Spare-relay WP-3: aux outputs, evaluated after every zone has
          * claimed its load-cap slot (aux is suppressed last, like an on/off
@@ -2087,6 +3230,7 @@ void executor_task_entry(void *arg)
             ticks_to_s(now - s_exec.history_last_sample_tick) >= HISTORY_SAMPLE_PERIOD_S) {
             s_exec.history_last_sample_tick = now;
             float actual_c[MAX31856_CHANNEL_COUNT];
+            float lead_c[MAX31856_CHANNEL_COUNT];
             float duty[MAX31856_CHANNEL_COUNT];
             uint8_t guard[MAX31856_CHANNEL_COUNT];
             uint8_t inactive_mask = 0;
@@ -2096,13 +3240,13 @@ void executor_task_entry(void *arg)
                     inactive_mask |= (uint8_t)(1u << zi);
                     continue;
                 }
-                actual_c[zi] = hz->actual_valid ? hz->actual_c : NAN;
+                history_sample_zone(hz, &actual_c[zi], &lead_c[zi]);
                 duty[zi] = hz->duty;
                 guard[zi] = (uint8_t)hz->guard_state.reason;
             }
             history_slot_t *slot = &s_exec.history[s_exec.history_head];
             history_pack(slot, ticks_to_s(now - s_exec.history_run_start_tick), s_exec.target_c,
-                        actual_c, duty, guard, inactive_mask);
+                        actual_c, lead_c, duty, guard, inactive_mask);
             s_exec.history_head = (uint16_t)((s_exec.history_head + 1u) % HISTORY_MAX_SAMPLES);
             if (s_exec.history_count < HISTORY_MAX_SAMPLES) {
                 s_exec.history_count++;
@@ -2112,13 +3256,15 @@ void executor_task_entry(void *arg)
             {
                 time_t ft_now = time(NULL);
                 for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { /* inactive zones: NaN, not stack garbage */
-                    if (inactive_mask & (1u << zi)) { actual_c[zi] = NAN; duty[zi] = NAN; }
+                    if (inactive_mask & (1u << zi)) { actual_c[zi] = NAN; lead_c[zi] = NAN; duty[zi] = NAN; }
                     /* FY-06: a monitor-only zone (relay-less HEATER) is never commanded: blank duty, not 0.0 */
                     else if (s_exec.zones[zi].monitor_only) { duty[zi] = NAN; }
                 }
+                if (!s_exec.at_run) { /* E3g (Q16): the all-zones trace is E3n's */
                 firing_trace_note((uint32_t)s_exec.history_run_start_tick, ticks_to_s(now),
                                   (ft_now >= (time_t)1577836800) ? (uint32_t)ft_now : 0u, s_exec.target_c,
-                                  actual_c, duty, s_exec.segment_index);
+                                  actual_c, lead_c, duty, s_exec.segment_index);
+                }
             }
         }
 
@@ -2175,6 +3321,7 @@ void executor_task_entry(void *arg)
         run_snapshot_buf_t tick_snap;
         capture_run_snapshot(&tick_snap);
         bool faulted_now = run_faulted_this_tick;
+        const bool done_now = s_exec.state == PROFILE_EXEC_DONE; /* read under the lock (a finshort end is DONE, not faulted) */
         xSemaphoreGive(s_exec.lock);
         firing_trace_service(); /* FD-02: non-blocking post of a due flush, outside the lock */
 
@@ -2200,16 +3347,87 @@ void executor_task_entry(void *arg)
              * "did it stop on its own terms", and a guard trip did. The
              * guard number and reason ride along so the next boot can say
              * why without the log. */
-            run_state_note(RUN_STATE_PHASE_FAULTED, &tick_snap.snap);
+            exec_run_state_note(done_now ? RUN_STATE_PHASE_DONE : RUN_STATE_PHASE_FAULTED, &tick_snap.snap); /* finshort ends DONE */
         } else if (segment_changed) {
-            run_state_note(RUN_STATE_PHASE_RUNNING, &tick_snap.snap);
+            exec_run_state_note(RUN_STATE_PHASE_RUNNING, &tick_snap.snap);
         } else {
             /* Rate-limited internally to one write per
              * RUN_STATE_REFRESH_INTERVAL_S -- see run_state.c's flash-wear
              * arithmetic. Cheap to call every tick. */
-            run_state_note_progress(&tick_snap.snap);
+            exec_run_state_note_progress(&tick_snap.snap);
         }
     }
+}
+
+/* RELAYREC: the wear save of a tick with no firing. Idle: only on change and at most every 2 h (owner rule). While an autotune
+ * drives the relays (it switches faster than a firing) the firing interval of 10 min applies, and the end of the run saves once. The
+ * flash write stays HERE, on the executor task outside its lock: the autotune and relay owner tasks never write flash. */
+static EXEC_NOINLINE void exec_wear_save_idle(void)
+{
+    static bool s_at_was_active;         /* executor task only */
+    static uint16_t s_end_save_retry_s; /* executor task only: ticks (1 s) until a failed end save is tried again, 0 = none pending */
+    bool at_active = autotune_engine_is_active(); /* outside s_exec.lock, so taking the autotune lock here is the allowed order */
+    if (at_active) {
+        relay_cycles_maybe_persist();
+    } else if (s_at_was_active || s_end_save_retry_s == 1u) {
+        /* logs its own failure; a failed or busy save must not wait for the 2 h idle rule */
+        s_end_save_retry_s = relay_cycles_flush() == ESP_OK ? 0u : (uint16_t)RELAY_CYCLES_PERSIST_INTERVAL_S;
+    } else {
+        if (s_end_save_retry_s > 1u) s_end_save_retry_s--;
+        relay_cycles_maybe_persist_idle();
+    }
+    s_at_was_active = at_active;
+}
+
+/* STACK32: the not-RUNNING tail of an executor tick (heat-enable backstop, aux drop, run-end stats and tune, idle wear save), out of line so its
+ * firing record is not part of executor_task_entry()'s frame (check_executor_task_stack_budget). Called with s_exec.lock held; releases it. */
+static EXEC_NOINLINE void exec_not_running_tick_tail(bool pre_lock_pico_tripped)
+{
+    heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE);
+    /* F1/F2: aux outputs drop on any safety fault even while paused
+     * or idle; never assume K4 covers them (wiring varies). */
+    profile_executor_aux_fault_drop(pre_lock_pico_tripped);
+    /* PID_EXPANSION_PLAN.md Phase 7a: the moment a run first lands
+     * in DONE or FAULTED, persist its firing stats -- this is the
+     * "run completion" write, not waiting on the operator to press
+     * Stop (profile_executor_halt() covers the OTHER ending, an
+     * operator stop straight out of RUNNING/PAUSED that never
+     * passes through here). PAUSED also lands in this branch every
+     * tick and must NOT finalize -- a paused run can still resume --
+     * hence the explicit state check rather than relying on
+     * firing_stats_maybe_finalize()'s own (looser) IDLE-only guard. */
+    bool fs_need_persist = false;
+    profile_firing_run_record_t fs_rec;
+    bool at_clean_run = false; /* PID_EXPANSION_PLAN.md Phase 7d: DONE only -- a FAULTED run
+                                * must never become adaptive-tune training data. */
+    if (s_exec.state == PROFILE_EXEC_DONE || s_exec.state == PROFILE_EXEC_FAULTED) {
+        fs_need_persist = firing_stats_maybe_finalize(&fs_rec);
+        at_clean_run = (s_exec.state == PROFILE_EXEC_DONE);
+    }
+    /* Set under the lock in the same section that built the record: profile_executor_run()
+     * refuses until the run-end work below has finished with this firing's fields. */
+    if (fs_need_persist) {
+        s_exec.run_end_busy = true;
+    }
+    xSemaphoreGive(s_exec.lock);
+    if (fs_need_persist) {
+        firing_trace_end(); /* FD-02: final synchronous flush of this firing's trace */
+        firing_stats_persist(&fs_rec);
+        /* Outside s_exec.lock, same as the persist call above --
+         * this can do a batch fit and an NVS write of its own (via
+         * the flash worker), and must not hold the control loop's
+         * lock across either. Run-end is also the safe boundary
+         * that makes a mid-firing gain bump structurally
+         * impossible -- see adaptive_tune.c's top comment. */
+        adaptive_tune_run_end(&fs_rec, at_clean_run);
+        xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+        s_exec.run_end_busy = false;
+        xSemaphoreGive(s_exec.lock);
+    }
+    /* Idle/paused/done ticks too: wear from non-firing activity (autotune, current sweep and guided calibration, manual relay
+     * tests, all-offs, chip repairs) is counted by the relay recorder in kiln_io.c (RELAYREC) whatever the source, and
+     * persists here: outside s_exec.lock (released above), idle interval 2 h and dirty only, 10 min during an autotune. */
+    exec_wear_save_idle();
 }
 
 /* ---- watchdog task (guard 9) ------------------------------------------------ */
@@ -2224,14 +3442,19 @@ static volatile uint32_t s_guard9_pending_since_ms = 0;
 
 /* Guard 9, lock-free half (audit 2026-10-09 item 1). Reads the control task's
  * liveness tick without s_exec.lock (single 32-bit writer, volatile field;
- * nothing else is derived from it so no ordering is needed). On stale it
+ * it must be read before the clock, see below). On stale it
  * asserts SAFETY_FAULT_SRC_APP on the safety link (own lock) and then forces
  * relays off through kiln_io (direct SX1509 write), all without
  * s_exec.lock. Returns true when stale; *since_ms_out gets the age. */
 static bool guard9_prelock_check(uint32_t *since_ms_out)
 {
-    TickType_t now = xTaskGetTickCount();
-    uint32_t since_ms = ticks_to_ms(now - s_exec.last_tick_tick);
+    /* Stamp first, clock second. The other way round, a control tick that lands between the two reads makes
+     * the stamp newer than the clock, the unsigned age wraps to about 49 days and a healthy firing is faulted. */
+    const TickType_t last = s_exec.last_tick_tick;
+    /* The fence keeps the order for the compiler and for the other core. */
+    KILN_READ_ORDER_FENCE();
+    const TickType_t now = xTaskGetTickCount();
+    uint32_t since_ms = ticks_to_ms(now - last);
     if (since_ms_out) *since_ms_out = since_ms;
     if (since_ms <= WATCHDOG_TICK_DEAD_MS) {
         return false;
@@ -2359,6 +3582,15 @@ static bool guard9_take_lock_bounded(void)
     return xSemaphoreTake(s_exec.lock, pdMS_TO_TICKS(WATCHDOG_LOCK_TIMEOUT_MS)) == pdTRUE;
 }
 
+/* G12: how long K4 has been known closed (the "no current" notice needs it closed for NOCUR_K4_S); open or unknown restarts it */
+void exec_k4_timer_tick(bool k4_closed, TickType_t kn)
+{
+    if (k4_closed && s_exec.k4_seen) s_exec.k4_closed_s += (float)ticks_to_ms(kn - s_exec.k4_prev_tick) / 1000.0f;
+    else s_exec.k4_closed_s = 0.0f;
+    s_exec.k4_seen = k4_closed;
+    s_exec.k4_prev_tick = kn;
+}
+
 void watchdog_task_entry(void *arg)
 {
     (void)arg;
@@ -2439,6 +3671,7 @@ void watchdog_task_entry(void *arg)
                 safety_k4_closed = safety_status.link_up && (safety_status.flags & SAFETY_FLAG_RELAY) != 0u;
             }
         }
+        exec_k4_timer_tick(safety_k4_closed, xTaskGetTickCount());
         bool safety_link_silent_30s = s_exec.safety != NULL &&
                                        safety_link_is_stale(safety_age_ms, SAFETY_LINK_FIRING_ABORT_SILENCE_MS);
         /* The gap this closes (ROADMAP.md): the link staying HEALTHY while
@@ -2551,6 +3784,7 @@ void watchdog_task_entry(void *arg)
             exec_enter_terminal_state(PROFILE_EXEC_FAULTED);
             strncpy(s_exec.fault_reason, wd_out.fault_reason, sizeof(s_exec.fault_reason) - 1);
             s_exec.fault_reason[sizeof(s_exec.fault_reason) - 1] = '\0';
+            s_exec.fault_zone = -1;
             /* Same release as escalate_guard_trip()'s FAULTED branches --
              * this is guard 9, a second and independent path into FAULTED
              * (a dead control task, a silent safety link), and it must leave
@@ -2563,7 +3797,7 @@ void watchdog_task_entry(void *arg)
              * condition (trip still latched, or link still silent) hasn't
              * cleared -- keep retrying the relay-off write per sec 8's
              * "dropped and retried until the write succeeds", without
-             * touching fault_reason or re-triggering run_state_note()
+             * touching fault_reason or re-triggering exec_run_state_note()
              * (wdt_faulted stays false: nothing NEW happened this tick). */
             if (s_exec.io) {
                 kiln_io_all_relays_off(s_exec.io);
@@ -2607,7 +3841,7 @@ void watchdog_task_entry(void *arg)
          * identical next boot, which is precisely the confusion this record
          * exists to remove. Written from this task, outside the lock. */
         if (wdt_faulted) {
-            run_state_note(RUN_STATE_PHASE_FAULTED, &wdt_snap.snap);
+            exec_run_state_note(RUN_STATE_PHASE_FAULTED, &wdt_snap.snap);
         }
 
         /* Retry a heat-enable request that never landed (heat_enable.h). A

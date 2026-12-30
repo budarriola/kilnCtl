@@ -1,0 +1,5 @@
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 5400 s K_i err 0.013 w_i err 0.000 k' 0.1048 0.1048 0.1048
+  big_uncoupled: ticks=42316 (11.8 h) state=6 flags=0x108 cp_tick=25951 peak=1116 tau_climb=21046 s est_cp=19359 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22899/25952/33535/34039/39141/42316 
+
+1479/1479 checks passed
+exit 0

@@ -1,0 +1,55 @@
+## cap1 quick 3z cone6 dev ('144000', '0', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 0.000 cone_bot_mid_top -52.00 -52.23 -52.56 peakS 649 650 648 trips 0
+## cap2 quick 3z cone6 dev ('52938', '0', '1')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 14.705 cone_bot_mid_top -9.97 -8.47 -10.46 peakS 1048 1057 1033 trips 4
+    TRIP plain cone 6 (150 C/h, hold 0) t=52938 s (14.705 h) zone 2 guard 4 (G4 drift) zone latch: drifted >45C from setpoint for 600s after settling [true sensor node 1048 1053 1027 C]
+    TRIP plain cone 6 (150 C/h, hold 0) t=52938 s (14.705 h) zone 2 guard 4 (G4 drift) RUN-FAULT: zone 3 thermal guard tripped, whole firing aborted per policy: drifted >45C from setpoint for 6 [true sensor node 1048 1053 1027 C]
+## L1 x2.0 rt z1 open at 27000 (z0 probes) dev ('47002', '1', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 13.056 cone_bot_mid_top -0.06 +1.45 +0.08 peakS 1192 1216 1192 trips 0
+## L1 x2.0 rt z2 open at 27000 dev ('49930', '1', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 13.869 cone_bot_mid_top -0.06 +0.18 +0.30 peakS 1195 1199 1183 trips 0
+## L1 x2.4 rt z1 at 39100 dev ('50706', '1', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 14.085 cone_bot_mid_top -0.26 +1.52 +0.27 peakS 1195 1227 1203 trips 0
+## cap1 quick 3z cone6 r4 ('37706', '0', '1')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 10.474 cone_bot_mid_top -68.05 -68.95 -69.62 peakS 590 585 581 trips 4
+    TRIP plain cone 6 (150 C/h, hold 0) t=37706 s (10.474 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only 2.46C in 15.0min (need >=7.50C) [true sensor node 590 585 580 C]
+    TRIP plain cone 6 (150 C/h, hold 0) t=37706 s (10.474 h) zone 0 guard 1 (G1 heating failed) RUN-FAULT: zone 1 thermal guard tripped, whole firing aborted per policy: heating but rose only 2.46C in 1 [true sensor node 590 585 580 C
+      G1PROBELOG t=19848 s zone 2 PROBE START: reading 455.5 setpoint 477.4 error 21.9 pid_duty_before 0.497 (applied 0.498) model_hold 0.259
+      G1PROBELOG t=20133 s zone 2 PROBE END after 285 s: reading 464.1 setpoint 479.0 error 14.9 reason error under 15 C
+      G1PROBELOG t=21373 s zone 1 PROBE START: reading 472.2 setpoint 493.4 error 21.3 pid_duty_before 0.473 (applied 0.473) model_hold 0.237
+      G1PROBELOG t=21688 s zone 1 PROBE END after 315 s: reading 481.8 setpoint 496.7 error 14.9 reason error under 15 C
+      G1PROBELOG t=22703 s zone 1 PROBE START: reading 484.0 setpoint 509.2 error 25.2 pid_duty_before 0.757 (applied 0.756) model_hold 0.246
+## cap2 quick 3z cone6 r4 ('52938', '0', '1')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 14.705 cone_bot_mid_top -9.97 -8.47 -10.46 peakS 1048 1057 1033 trips 4
+    TRIP plain cone 6 (150 C/h, hold 0) t=52938 s (14.705 h) zone 2 guard 4 (G4 drift) zone latch: drifted >45C from setpoint for 600s after settling [true sensor node 1048 1053 1027 C]
+    TRIP plain cone 6 (150 C/h, hold 0) t=52938 s (14.705 h) zone 2 guard 4 (G4 drift) RUN-FAULT: zone 3 thermal guard tripped, whole firing aborted per policy: drifted >45C from setpoint for 6 [true sensor node 1048 1053 1027 C]
+## L1 x2.0 rt z1 open at 27000 (z0 probes) r4 ('46991', '1', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 13.053 cone_bot_mid_top -0.00 +1.46 +0.08 peakS 1191 1215 1190 trips 0
+      G1PROBELOG t=33160 s zone 2 PROBE START: reading 1123.4 setpoint 1149.5 error 26.1 pid_duty_before 0.719 (applied 0.716) model_hold 0.418
+      G1PROBELOG t=33579 s zone 2 PROBE END after 419 s: reading 1137.8 setpoint 1136.8 error -0.9 reason error under 15 C
+## L1 x2.0 rt z2 open at 27000 r4 ('50058', '1', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 13.905 cone_bot_mid_top +0.15 +0.22 +0.02 peakS 1197 1199 1180 trips 0
+      G1PROBELOG t=40238 s zone 1 PROBE START: reading 1153.7 setpoint 1173.3 error 19.6 pid_duty_before 0.563 (applied 0.567) model_hold 0.363
+      G1PROBELOG t=40379 s zone 1 PROBE END after 141 s: reading 1156.0 setpoint 1154.1 error -1.9 reason error under 15 C
+## L1 x2.4 rt z1 at 39100 r4 ('48963', '1', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 13.601 cone_bot_mid_top -0.25 +1.57 +0.25 peakS 1196 1228 1203 trips 0
+      G1PROBELOG t=39158 s zone 0 PROBE START: reading 1116.0 setpoint 1140.8 error 24.8 pid_duty_before 0.592 (applied 0.590) model_hold 0.271
+      G1PROBELOG t=40474 s zone 0 PROBE END after 1316 s: reading 1147.8 setpoint 1162.8 error 15.0 reason error under 15 C
+## cap1 quick 3z cone6 now ('35681', '1', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 9.911 cone_bot_mid_top +0.02 +0.25 -0.27 peakS 1217 1222 1209 trips 0
+## cap2 quick 3z cone6 now ('35681', '1', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 9.911 cone_bot_mid_top +0.02 +0.25 -0.27 peakS 1217 1222 1209 trips 0
+## L1 x2.0 rt z1 open at 27000 (z0 probes) now ('46991', '1', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 13.053 cone_bot_mid_top -0.00 +1.46 +0.08 peakS 1191 1215 1190 trips 0
+      G1PROBELOG t=33160 s zone 2 PROBE START: reading 1123.4 setpoint 1149.5 error 26.1 pid_duty_before 0.719 (applied 0.716) model_hold 0.418
+      G1PROBELOG t=33579 s zone 2 PROBE END after 419 s: reading 1137.8 setpoint 1136.8 error -0.9 reason error under 15 C
+## L1 x2.0 rt z2 open at 27000 now ('49758', '1', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 13.822 cone_bot_mid_top -0.05 +0.14 -0.13 peakS 1196 1197 1178 trips 0
+      G1PROBELOG t=40238 s zone 1 PROBE START: reading 1153.7 setpoint 1173.3 error 19.6 pid_duty_before 0.563 (applied 0.567) model_hold 0.363
+      G1PROBELOG t=40379 s zone 1 PROBE END after 141 s: reading 1156.0 setpoint 1154.1 error -1.9 reason error under 15 C
+## L1 x2.4 rt z1 at 39100 now ('50409', '1', '0')
+    RESULT plain cone 6 (150 C/h, hold 0) hours 14.002 cone_bot_mid_top -0.10 +0.22 +0.12 peakS 1188 1207 1188 trips 0
+      G1PROBELOG t=39158 s zone 0 PROBE START: reading 1116.0 setpoint 1140.8 error 24.8 pid_duty_before 0.592 (applied 0.590) model_hold 0.271
+      G1PROBELOG t=40958 s zone 0 PROBE END after 1800 s: reading 1152.3 setpoint 1170.9 error 18.6 reason other (run end, cooling, state cleared)
+      G1PROBELOG t=41859 s zone 0 PROBE START: reading 1152.3 setpoint 1178.2 error 26.0 pid_duty_before 0.613 (applied 0.614) model_hold 0.281
+      G1PROBELOG t=42996 s zone 0 PROBE END after 1137 s: reading 1173.1 setpoint 1173.1 error 0.0 reason error under 15 C

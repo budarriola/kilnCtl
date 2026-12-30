@@ -1,0 +1,8 @@
+# SHA-256 of the sources of the ownerkiln3 refit (paths relative to the repository root; the run folder is not in the repository)
+6257c4f2b7b2c36bceec4d8b41daeeb8cf71604419bca219447737d4f27809a6  logs/kiln_runs/autotune_2026-12-25/readings.csv  (2836544 bytes, last row 74224 s after the first; read as of 2026-12-26 after the controller was switched off)
+32ddd0fca9f6d9e43a134ca6607aaee5d6ced2da77c2543895516dfa2b6d9135  logs/kiln_runs/autotune_2026-12-25/snapshot_start.json
+dcbb373ce69af3e623b18193307a7849144779aa47fb530b8d3247cc57712031  docs/sim/data/ownerkiln/ownerkiln3_replay.csv
+17f956c117d3cdf01024b6088b517d15dca9d86142cd4bd59fdef91c6c0bf434  docs/sim/data/ownerkiln/refit3/final_params3.json
+6442ee47291d8c88336714d4aa36d6534f9bb29a6b8be79b23244cb316e7a81e  docs/sim/data/ownerkiln/refit3/heldout_fit_params3.json
+1f2723bf727637474982d0e1da40f8b04cfd8e8fbf344acebf65bffb4ae0ffaf  firmware/KilnFW/App/test/sim_ownerkiln3_values.inc
+67aa2b1f57a0371eef1e5567070b81ab09161eb1be31f127b88774ce2af373bd  firmware/KilnFW/App/test/sim_ownerkiln3_abs.inc

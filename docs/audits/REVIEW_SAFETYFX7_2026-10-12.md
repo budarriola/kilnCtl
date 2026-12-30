@@ -47,7 +47,7 @@ The MED is a test break. `7592416a0` turned the KilnFW host-test suite red on de
 ### MED-1: `test_autotune_engine_prestart` is red on dev since `7592416a0`
 
 - **Where:**
-  - `autotune_engine.c:1102` calls `relay_authority_start_blocked()`, so the new fresh-DIAG requirement (`relay_authority.h:390`) now also gates every autotune start.
+  - `autotune_engine.c` calls `relay_authority_start_blocked()`, so the new fresh-DIAG requirement (`relay_authority.h:390`) now also gates every autotune start.
   - The stub `safety_link_get_status()` in `test_autotune_engine_prestart.c:280-293` zeroes `*out` and sets only `link_up`, so `diag_ever_received` is false.
 - **What happens:** every positive-control autotune start in that executable is now refused with "waiting for the safety processor's status report".
 - **How it was seen:** the baseline of a full `-Preset kilnfw-host` negtest run, on the unmodified tree at `d78551461`, failed with `RUN FAILURES (1): autotune_engine_prestart`. The first failures are at `test_autotune_engine_prestart.c:1584` ("positive control: SIMC must be accepted") and `:1426` ("autotune_engine_run() must accept a step test on zone 0"). Those are followed by about a dozen dependent failures (`:2371-2427`).

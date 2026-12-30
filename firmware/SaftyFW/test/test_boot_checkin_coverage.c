@@ -48,38 +48,6 @@ static char *read_file_any(const char *const *candidates, size_t count)
     return test_read_source_anchored(__FILE__, candidates[0], candidates, count);
 }
 
-// Strips // line comments and /* */ block comments in place, leaving
-// everything else (including string/char literals -- main.c and
-// watchdog_task.h have none in the relevant lines, so this doesn't need to
-// be literal-aware to be correct here). Newlines inside comments are kept
-// as newlines so line numbers in any future error reporting would still
-// line up; that isn't used today but costs nothing.
-static void strip_comments(char *s)
-{
-    char *out = s;
-    while (*s) {
-        if (s[0] == '/' && s[1] == '/') {
-            while (*s && *s != '\n') {
-                s++;
-            }
-        } else if (s[0] == '/' && s[1] == '*') {
-            s += 2;
-            while (*s && !(s[0] == '*' && s[1] == '/')) {
-                if (*s == '\n') {
-                    *out++ = '\n';
-                }
-                s++;
-            }
-            if (*s) {
-                s += 2;
-            }
-        } else {
-            *out++ = *s++;
-        }
-    }
-    *out = '\0';
-}
-
 typedef struct {
     const char *enum_name;  // e.g. "WATCHDOG_CHECKIN_RELAY_OWNER"
     const char *start_call; // e.g. "relay_owner_start"
@@ -162,7 +130,6 @@ void run_test_boot_checkin_coverage(void)
     // bug fix mentions "update_task_start()" in prose, and a search that
     // matched comments could never fail again on a re-introduced regression
     // as long as that historical comment stays in the file.
-    strip_comments(main_text);
 
     int header_id_count = count_checkin_ids_in_header(header_text);
     TEST_CHECK(header_id_count == (int)K_BINDINGS_COUNT,

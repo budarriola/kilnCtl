@@ -264,7 +264,8 @@ def get_zones_diag(host: str, timeout: float = ZONES_HTTP_TIMEOUT_S) -> dict:
 #: -- both of those sets/regexes are UNCHANGED by the split (they still
 #: describe what these keys mean and how they're excluded from POST bodies),
 #: this is just "which keys does the diag response carry".
-_ZONES_DIAG_MODEL_FIT_KEYS = {"model_fit_temp_c", "model_fit_ambient_c"}
+_ZONES_DIAG_MODEL_FIT_KEYS = {"model_fit_temp_c", "model_fit_ambient_c",
+                              "loss_alpha", "loss_beta", "loss_source", "loss_t_amb_c", "loss_t_hi_c", "loss_t_lo_c"}
 
 
 def merge_zones_diag(zones_json: dict, diag_json: dict) -> dict:
@@ -625,7 +626,8 @@ _ZONE_TUNING_READONLY_KEYS = {
 #: onto its zones dict still must not try to repost these -- -273.15 is the
 #: "no operating point recorded" sentinel (ZONE_MODEL_FIT_TEMP_UNKNOWN); read
 #: it as None-equivalent, never as a real 273-below fit.
-_ZONE_MODEL_FIT_READONLY_KEYS = {"model_fit_temp_c", "model_fit_ambient_c"}
+_ZONE_MODEL_FIT_READONLY_KEYS = {"model_fit_temp_c", "model_fit_ambient_c",
+                                 "loss_alpha", "loss_beta", "loss_source", "loss_t_amb_c", "loss_t_hi_c", "loss_t_lo_c"}
 #: ZONES_CFG_VERSION 25->26 (docs/audits/zones_get_autotune_baseline_exposure_
 #: 2026-09-13.md): the K_dc adaptive_tune_refine_zone_locked() anchors its
 #: plausibility-ratio test and blend target to. zones_http_get.c now emits
@@ -636,6 +638,10 @@ _ZONE_MODEL_FIT_READONLY_KEYS = {"model_fit_temp_c", "model_fit_ambient_c"}
 #: model_k_dc/hyst_c/coil_power_w) and is emitted raw. Same read-only class
 #: as the tuning_*/model_fit_* records above.
 _ZONE_AUTOTUNE_BASELINE_READONLY_KEYS = {"autotune_baseline_k_dc"}
+#: ZONES_CFG_VERSION 27->28 (docs/AUTOTUNE_ALL_ZONES.md C1): who produced model_k_dc/tau/
+#: dead_time (0 none, 1 isolated step fit, 2 effective/all-zones). Emitted by GET /api/zones, never
+#: posted: zones_http_post_parse.c derives it (unchanged model keeps it, a typed model is isolated).
+_ZONE_MODEL_SOURCE_READONLY_KEYS = {"model_source"}
 #: GAP 2, docs/audits/observability_gaps_closed_2026-09-14.md: whether THIS
 #: zone's fuzzy layer can actually run right now, independent of whether it
 #: is configured to (fuzzy_strength_pct > 0) -- derived server-side
@@ -649,6 +655,7 @@ _ZONE_FUZZY_MODEL_VALID_READONLY_KEYS = {"fuzzy_model_valid"}
 _ZONE_READONLY_KEYS = ({"index", "normal_current_measured", "normal_current_a"}
                        | _ZONE_TUNING_READONLY_KEYS | _ZONE_MODEL_FIT_READONLY_KEYS
                        | _ZONE_AUTOTUNE_BASELINE_READONLY_KEYS
+                       | _ZONE_MODEL_SOURCE_READONLY_KEYS
                        | _ZONE_FUZZY_MODEL_VALID_READONLY_KEYS)
 
 _TIMING_PROFILE_FIELD_FORM_KEY = {
@@ -674,6 +681,7 @@ _TOP_FIELD_FORM_KEY = {
     "max_simultaneous_relays": "max_simultaneous_relays",
     "continue_on_zone_trip": "continue_on_zone_trip",
     "pc_link_abort_silence_ms": "pc_link_abort_silence_ms",
+    "kiln_volume_l": "kiln_volume_l",
     # ease_off_window_mult was HERE (ZONES_CFG_VERSION 15->16) -- REMOVED at
     # 16->17 (2026-09-04): the field moved per-zone (see _ZONE_FIELD_FORM_KEY's
     # own entry). A GET no longer emits a top-level "ease_off_window_mult" at
@@ -694,6 +702,8 @@ _TOP_POST_ONLY_FORM_KEYS = {_EXPECTED_GENERATION_KEY}
 #: (safety_wiring, ct_warn_mask, relay_zone_owned_mask) with no POST form
 #: field at all.
 _TOP_READONLY_OR_STRUCTURAL_KEYS = {
+    "tc_suspect",  # GET-only per-zone suspect-TC array, no POST field
+    "heater_window_ms_max",  # GET-only: the heater window use limit (HWINDOW-G3), no POST field
     "relay_zone_owned_mask", "safety_wiring", "ct_warn_mask",
     # safety_tc_type (owner decision 2026-09-15, "the commissioning page owns
     # the type" -- Opus review F3): moved OUT of _TOP_FIELD_FORM_KEY here.
@@ -1068,9 +1078,10 @@ _PRESET_ZONE_KNOWN_IGNORED_FIELDS = {
     "tuning_baseline_c", "tuning_step_ambient_c", "tuning_raw_rise_c",
     "tuning_rise_inf_c", "tuning_seq",
     "model_fit_temp_c", "model_fit_ambient_c",
+    "loss_alpha", "loss_beta", "loss_source", "loss_t_amb_c", "loss_t_hi_c", "loss_t_lo_c",
     # No POST key: fuzzy_model_valid is computed per GET (zones_http_get.c), and
     # autotune_baseline_k_dc is copied from current_z by zones_http_post_parse.c:505.
-    "fuzzy_model_valid", "autotune_baseline_k_dc",
+    "fuzzy_model_valid", "autotune_baseline_k_dc", "model_source",
 }
 
 
@@ -1138,6 +1149,26 @@ def _apply_legacy_top_level_ease_off_mult(current: dict, preset: dict) -> dict:
             zone[LEGACY_TOP_LEVEL_EASE_OFF_MULT_KEY] = legacy_value
     new_preset["zones"] = list(zones_by_index.values())
     return new_preset
+
+
+_RELAY_CONTACTORS = ("K3/J8", "K5/J11", "K2/J4", "K1/J3")  # same names as the zones page checkboxes
+
+
+def relay_overlap_error(masks: "list[tuple[int, Any]]") -> Optional[str]:
+    """B1 (ZONE_SENSOR_RELAY_FLEX_PLAN): two zones may not share a relay bit. `masks` is a list of
+    (zone_index, relay_mask) with 0-based zone indices; the message uses 1-based relay and zone
+    numbers, matching the firmware's own refusal text. None when there is no overlap."""
+    for i, (za, ma) in enumerate(masks):
+        if isinstance(ma, bool) or not isinstance(ma, int):
+            continue
+        for zb, mb in masks[i + 1:]:
+            if isinstance(mb, bool) or not isinstance(mb, int):
+                continue
+            both = ma & mb
+            if both:
+                bit = (both & -both).bit_length()
+                return f"{_RELAY_CONTACTORS[bit - 1] if 1 <= bit <= 4 else f'relay {bit}'} is assigned to zone {za + 1} and zone {zb + 1}"
+    return None
 
 
 def build_post_body(current: dict, preset: dict) -> str:
@@ -1209,6 +1240,7 @@ def build_post_body(current: dict, preset: dict) -> str:
     if not zones:
         raise ZonesHttpError("GET /api/zones returned no zones -- nothing to merge the preset onto")
     preset_zones_by_index = {z["index"]: z for z in preset.get("zones", [])}
+    merged_masks: "list[tuple[int, Any]]" = []
     for zone in zones:
         idx = zone["index"]
         merged = dict(zone)
@@ -1251,7 +1283,27 @@ def build_post_body(current: dict, preset: dict) -> str:
                         "-- refusing to silently drop it from the POST (see this module's "
                         "docstring and the cross_zone_max_delta_c incident noted on "
                         "_PRESET_ZONE_OVERRIDE_FIELDS)")
+        # HWINDOW-G3: a stored window above the served use limit would be refused on re-post. When the window
+        # came from GET (the preset did not set it) re-send it clamped, min on/off to a third of the limit,
+        # the same rule as zones_config_get_heater_cfg().
+        limit = current.get("heater_window_ms_max")
+        if (isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit > 0
+                and not (override and "heater_window_ms" in override)):
+            w = merged.get("heater_window_ms")
+            if isinstance(w, (int, float)) and not isinstance(w, bool) and w > limit:
+                merged["heater_window_ms"] = int(limit)
+                for k in ("heater_min_on_ms", "heater_min_off_ms"):
+                    v = merged.get(k)
+                    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > limit / 3:
+                        merged[k] = int(limit // 3)
         fields.update(_encode_zone(idx, merged))
+        merged_masks.append((idx, merged.get("relay_mask")))
+
+    tc_field = fields.get("thermo_count", "")
+    active = int(tc_field) if str(tc_field).isdigit() else len(merged_masks)
+    overlap = relay_overlap_error(merged_masks[:active])
+    if overlap is not None:
+        raise ZonesHttpError(overlap)
 
     # WEB_UI_JS_AUDIT M-1: pin the write to the generation of the GET it was merged from; the board answers
     # 409 zones_config_stale (nothing written) if another writer committed in between. Older firmware ignores it.
@@ -1288,6 +1340,7 @@ _FLOAT_FIELD_PRINT_FORMAT = {
     "max_ramp_c_per_hr": "%.9g", "sanity_rate_c_per_min": "%.9g",
     "max_temp_c": "%.9g", "min_temp_c": "%.9g", "coupling_diag_k_dc": "%.9g",
     "pc_link_abort_silence_ms": "%.0f",
+    "kiln_volume_l": "%.1f",
     "heater_window_ms": "%.0f", "heater_min_on_ms": "%.0f", "heater_min_off_ms": "%.0f",
     "guard_sensor_fault_debounce_ticks": "%.0f",
     "guard_wrong_dir_window_s": "%.1f", "guard_off_settle_s": "%.1f",

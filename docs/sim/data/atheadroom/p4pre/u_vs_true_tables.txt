@@ -1,0 +1,54 @@
+# U (engine k') against the plant's true mean hold duty, per 10 min window. true = m1_hold_u at the mean reading x1.0424 for rows marked x1.0424 (built before the harness applied m1_setup's current-rise factor); lag_* rows are built with it.
+## ownerkiln nom, tube tau 60 (the standard row), corrected build
+lag_nom_cfg2.txt
+mean rd | U (kp_use) | U (kcold) | U (kgb) | true mean hold (interp) | P (top) | true top hold
+936.5 | 0.596 | 0.621 | 0.665 | 0.607 | 0.774 | 0.836
+947.8 | 0.607 | 0.635 | 0.681 | 0.615 | 0.788 | 0.850
+959.0 | 0.620 | 0.649 | 0.691 | 0.624 | 0.805 | 0.865
+970.1 | 0.631 | 0.661 | 0.699 | 0.632 | 0.820 | 0.880
+981.1 | 0.642 | 0.672 | 0.706 | 0.641 | 0.834 | 0.895
+992.3 | 0.652 | 0.682 | 0.715 | 0.650 | 0.847 | 0.911
+## ownerkiln nom, tube tau 0 (uncompensated lag; bare and tube are the same plant for ownerkiln)
+lag_nom_cfg0.txt
+mean rd | U (kp_use) | U (kcold) | U (kgb) | true mean hold (interp) | P (top) | true top hold
+938.1 | 0.599 | 0.623 | 0.674 | 0.608 | 0.781 | 0.837
+949.9 | 0.612 | 0.639 | 0.687 | 0.617 | 0.798 | 0.853
+961.7 | 0.625 | 0.652 | 0.697 | 0.626 | 0.815 | 0.869
+973.5 | 0.637 | 0.664 | 0.706 | 0.635 | 0.831 | 0.885
+985.1 | 0.649 | 0.676 | 0.715 | 0.644 | 0.846 | 0.901
+## ownerkiln low, tube tau 60, x1.0424
+t1_low_nofire.txt
+mean rd | U (kp_use) | U (kcold) | U (kgb) | true mean hold (interp) | P (top) | true top hold
+938.2 | 0.566 | 0.596 | 0.645 | 0.579 | 0.725 | 0.773
+951.3 | 0.575 | 0.611 | 0.663 | 0.587 | 0.737 | 0.785
+963.9 | 0.589 | 0.625 | 0.671 | 0.595 | 0.755 | 0.799
+976.4 | 0.601 | 0.637 | 0.679 | 0.603 | 0.770 | 0.811
+988.8 | 0.612 | 0.647 | 0.686 | 0.611 | 0.784 | 0.825
+## variant 0 (owner_real nominal), bare plant (cfg 0)
+lag_v0_cfg0.txt
+mean rd | U (kp_use) | U (kcold) | U (kgb) | true mean hold (interp) | P (top) | true top hold
+771.3 | 0.209 | 0.197 | 0.420 | 0.307 | 0.228 | 0.338
+800.5 | 0.280 | 0.267 | 0.494 | 0.323 | 0.305 | 0.356
+832.3 | 0.303 | 0.289 | 0.537 | 0.341 | 0.330 | 0.375
+863.4 | 0.356 | 0.342 | 0.578 | 0.359 | 0.388 | 0.396
+889.5 | 0.399 | 0.387 | 0.577 | 0.375 | 0.434 | 0.413
+912.1 | 0.404 | 0.394 | 0.555 | 0.389 | 0.440 | 0.429
+932.7 | 0.404 | 0.395 | 0.546 | 0.403 | 0.440 | 0.443
+## variant 0, tube tau 0 (cfg 1)
+lag_v0_cfg1.txt
+mean rd | U (kp_use) | U (kcold) | U (kgb) | true mean hold (interp) | P (top) | true top hold
+777.3 | 0.276 | 0.202 | 0.478 | 0.310 | 0.295 | 0.342
+810.2 | 0.319 | 0.244 | 0.522 | 0.329 | 0.342 | 0.362
+842.7 | 0.358 | 0.285 | 0.556 | 0.347 | 0.384 | 0.382
+872.5 | 0.388 | 0.320 | 0.572 | 0.365 | 0.416 | 0.402
+900.0 | 0.398 | 0.334 | 0.569 | 0.382 | 0.427 | 0.420
+926.5 | 0.410 | 0.348 | 0.573 | 0.399 | 0.439 | 0.439
+## variant 0, tube tau 60 (cfg 2)
+lag_v0_cfg2.txt
+mean rd | U (kp_use) | U (kcold) | U (kgb) | true mean hold (interp) | P (top) | true top hold
+776.1 | 0.266 | 0.191 | 0.432 | 0.310 | 0.287 | 0.341
+809.2 | 0.318 | 0.243 | 0.488 | 0.328 | 0.344 | 0.361
+841.3 | 0.357 | 0.285 | 0.522 | 0.346 | 0.386 | 0.381
+871.7 | 0.388 | 0.320 | 0.539 | 0.364 | 0.419 | 0.402
+899.3 | 0.403 | 0.340 | 0.551 | 0.382 | 0.435 | 0.420
+926.3 | 0.413 | 0.352 | 0.556 | 0.399 | 0.446 | 0.439

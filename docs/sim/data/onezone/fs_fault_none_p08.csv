@@ -1,0 +1,39 @@
+cfg,v,ctot,power,ct,prof,fault,when,end_h,finished,faulted,cone,peakS,ntrips,cone_runend,first_trip,finshort,injected_h
+none,0,33000,0.8,1,c6h10,open3,ramp,10.663,1,0,-0.18,1213,0,-0.18,,,7.33
+none,0,33000,0.8,1,c6h10,open3,hold,10.663,1,0,-0.18,1213,0,-0.18,,,10.48
+none,0,33000,0.8,1,c6h10,open18,ramp,7.335,0,1,-17.37,1000,2,-17.37,7.335 h guard 7 (G7 sensor invalid),,7.33
+none,0,33000,0.8,1,c6h10,open18,hold,10.486,0,1,-0.77,1206,2,-0.77,10.486 h guard 7 (G7 sensor invalid),,10.48
+none,0,33000,0.8,1,c6h10,open30,ramp,7.335,0,1,-17.37,1000,2,-17.37,7.335 h guard 7 (G7 sensor invalid),,7.33
+none,0,33000,0.8,1,c6h10,open30,hold,10.486,0,1,-0.77,1206,2,-0.77,10.486 h guard 7 (G7 sensor invalid),,10.48
+none,0,33000,0.8,1,c6h10,open60,ramp,7.335,0,1,-17.37,1000,2,-17.37,7.335 h guard 7 (G7 sensor invalid),,7.33
+none,0,33000,0.8,1,c6h10,open60,hold,10.486,0,1,-0.77,1206,2,-0.77,10.486 h guard 7 (G7 sensor invalid),,10.48
+none,0,33000,0.8,1,c6h10,open300,ramp,7.335,0,1,-17.37,1000,2,-17.37,7.335 h guard 7 (G7 sensor invalid),,7.33
+none,0,33000,0.8,1,c6h10,open300,hold,10.486,0,1,-0.77,1206,2,-0.77,10.486 h guard 7 (G7 sensor invalid),,10.48
+none,0,33000,0.8,1,c6h10,openperm,ramp,7.335,0,1,-17.37,1000,2,-17.37,7.335 h guard 7 (G7 sensor invalid),,7.33
+none,0,33000,0.8,1,c6h10,openperm,hold,10.486,0,1,-0.77,1206,2,-0.77,10.486 h guard 7 (G7 sensor invalid),,10.48
+none,0,33000,0.8,1,c6h10,step-30,ramp,7.428,0,1,-16.63,1009,2,-16.63,7.428 h guard 1 (G1 heating failed),,7.33
+none,0,33000,0.8,1,c6h10,step-30,hold,10.525,0,1,-0.63,1207,2,-0.63,10.525 h guard 1 (G1 heating failed),,10.48
+none,0,33000,0.8,1,c6h10,step-50,ramp,7.428,0,1,-16.63,1009,2,-16.63,7.428 h guard 1 (G1 heating failed),,7.33
+none,0,33000,0.8,1,c6h10,step-50,hold,10.525,0,1,-0.63,1207,2,-0.63,10.525 h guard 1 (G1 heating failed),,10.48
+none,0,33000,0.8,1,c6h10,step-100,ramp,7.428,0,1,-16.63,1009,2,-16.63,7.428 h guard 1 (G1 heating failed),,7.33
+none,0,33000,0.8,1,c6h10,step-100,hold,10.525,0,1,-0.63,1207,2,-0.63,10.525 h guard 1 (G1 heating failed),,10.48
+none,0,33000,0.8,1,c6h10,step+50,ramp,10.034,1,0,-3.50,1163,0,-3.50,,,7.33
+none,0,33000,0.8,1,c6h10,step+50,hold,10.606,1,0,-0.63,1206,0,-0.63,,,10.48
+none,0,33000,0.8,1,c6h10,frozen,ramp,7.497,0,1,-16.10,1014,2,-16.10,7.497 h guard 8 (G8 frozen),,7.33
+none,0,33000,0.8,1,c6h10,frozen,hold,10.648,0,1,-0.22,1213,2,-0.22,10.648 h guard 8 (G8 frozen),,10.48
+none,0,33000,0.8,1,c6h10,pulled,ramp,7.428,0,1,-16.63,1009,2,-16.63,7.428 h guard 1 (G1 heating failed),,7.33
+none,0,33000,0.8,1,c6h10,pulled,hold,10.525,0,1,-0.63,1207,2,-0.63,10.525 h guard 1 (G1 heating failed),,10.48
+none,0,33000,0.8,1,c6h10,slide,ramp,12.734,0,1,+5.19,1289,1,+5.19,,,7.33
+none,0,33000,0.8,1,c6h10,slide,hold,10.752,1,0,+0.12,1218,0,+0.12,,,10.48
+none,0,33000,0.8,1,c6h10,nstuck,ramp,7.678,0,1,-14.75,1030,2,-14.75,7.678 h guard 1 (G1 heating failed),,7.33
+none,0,33000,0.8,1,c6h10,nstuck,hold,10.739,1,0,+0.07,1217,0,+0.07,,,10.48
+none,0,33000,0.8,1,c6h10,detached,ramp,7.428,0,1,-16.63,1009,2,-16.63,7.428 h guard 1 (G1 heating failed),,7.33
+none,0,33000,0.8,1,c6h10,detached,hold,10.525,0,1,-0.63,1207,2,-0.63,10.525 h guard 1 (G1 heating failed),,10.48
+none,0,33000,0.8,1,c6h10,dead,ramp,7.428,0,1,-17.19,1000,2,-17.19,7.428 h guard 1 (G1 heating failed),,7.33
+none,0,33000,0.8,1,c6h10,dead,hold,10.525,0,1,-0.70,1205,2,-0.70,10.525 h guard 1 (G1 heating failed),,10.48
+none,0,33000,0.8,1,c6h10,weld,ramp,10.625,1,0,-0.17,1214,0,-0.17,,,7.33
+none,0,33000,0.8,1,c6h10,weld,hold,10.662,1,0,-0.18,1214,0,-0.18,,,10.48
+none,0,33000,0.8,1,c6h10,weak50,ramp,7.428,0,1,-17.00,1000,2,-17.00,7.428 h guard 1 (G1 heating failed),,7.33
+none,0,33000,0.8,1,c6h10,weak50,hold,10.775,0,1,-0.36,1205,2,-0.36,10.775 h guard 1 (G1 heating failed),,10.48
+none,0,33000,0.8,1,c6h10,k4,ramp,7.428,0,1,-17.19,1000,2,-17.19,7.428 h guard 1 (G1 heating failed),,7.33
+none,0,33000,0.8,1,c6h10,k4,hold,10.525,0,1,-0.70,1205,2,-0.70,10.525 h guard 1 (G1 heating failed),,10.48

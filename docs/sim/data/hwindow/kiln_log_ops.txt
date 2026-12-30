@@ -1,0 +1,17 @@
+polls 420 span h 1.237
+window since first cycle change: 1.068 h
+relay 0: cycles 175 -> 175, +0 in 1.068 h = 0.0 per hour
+relay 1: cycles 340 -> 468, +128 in 1.068 h = 119.8 per hour
+relay 2: cycles 445 -> 559, +114 in 1.068 h = 106.7 per hour
+relay 3: cycles 41 -> 167, +126 in 1.068 h = 118.0 per hour
+per 10 min cycle increments (zones 0..2):
+10 min [0, 20, 13]
+20 min [0, 20, 19]
+30 min [0, 20, 18]
+40 min [0, 20, 18]
+50 min [0, 20, 20]
+60 min [0, 8, 9]
+readings rows 420
+zone 0: samples 407 on-fraction 0.177 runs 64  run-length histogram (samples of ~10.6 s, 12 = 12 or more): {1: 56, 2: 8}
+zone 1: samples 407 on-fraction 0.145 runs 57  run-length histogram (samples of ~10.6 s, 12 = 12 or more): {1: 55, 2: 2}
+zone 2: samples 407 on-fraction 0.265 runs 63  run-length histogram (samples of ~10.6 s, 12 = 12 or more): {1: 18, 2: 45}

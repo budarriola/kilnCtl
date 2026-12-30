@@ -60,7 +60,12 @@ class SuiteTest(unittest.TestCase):
             self.assertIsNotNone(R.get_case(cid).judge, f"{cid} has no judge function wired")
 
     def test_full_suite_covers_every_registered_id(self):
-        self.assertEqual(set(R.SUITES["full"]), set(R.REGISTRY.keys()))
+        """Every registered case is in "full" except the release suite's
+        RL-* phases, which run only as their own ordered, confirm-gated set
+        (cases_release.py; test_rl_ids_only_in_release_suite pins that)."""
+        release = set(R.SUITES.get("release", []))
+        self.assertTrue(release, "release suite not registered")
+        self.assertEqual(set(R.SUITES["full"]), set(R.REGISTRY.keys()) - release)
 
     def test_web_and_lcd_suites_match_their_prefix(self):
         self.assertTrue(all(c.startswith("WEB-") for c in R.SUITES["web"]))
@@ -111,12 +116,9 @@ class SuiteTest(unittest.TestCase):
                 if dep and dep in idx:
                     self.assertLess(idx[dep], idx[cid], f"{suite}: {cid} runs before its dependency {dep}")
 
-    def test_full_suite_places_the_new_autotune_dependents(self):
-        idx = {cid: i for i, cid in enumerate(R.SUITES["full"])}
-        self.assertEqual(R.get_case("AT-03").depends_on, "AT-02")
-        self.assertEqual(R.get_case("AT-05").depends_on, "AT-01")
-        self.assertEqual(idx["AT-03"], idx["AT-02"] + 1)
-        self.assertEqual(idx["AT-05"], idx["AT-01"] + 1)
+    def test_autotune_cases_have_no_dependencies_after_oldtune(self):
+        self.assertIsNone(R.get_case("AT-03").depends_on)
+        self.assertIsNone(R.get_case("AT-05").depends_on)
 
     def test_web_sec_05_runs_last_in_full_suite(self):
         """plan §5.1 WEB-SEC-05 (lockout): denies every new address for a

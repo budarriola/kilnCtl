@@ -92,6 +92,13 @@ ALLOWED_FILES = {
     "firmware/KilnFW/App/drivers/http/backup_export.c",
     "firmware/KilnFW/App/drivers/http/backup_import.c",
     "firmware/KilnFW/App/test/test_backup_import.c",
+    # 2026-12-28 (backup against the real stores): test_backup_real_stores.c fills the field with random nonzero watts and
+    # compares it after an export and a restore. It does no arithmetic with it and never reads 0.0f as a zero-watt coil.
+    "firmware/KilnFW/App/test/test_backup_real_stores.c",
+    # 2026-12-28 (CFGOWN): kiln_cfg_store.c kiln_hardware_same() only compares the stored values of two configurations for
+    # equality. "Not overridden" (0.0f) against an explicit power counts as another kiln, which clears the measured currents:
+    # the safe side. No arithmetic, never read as a zero-watt coil.
+    "firmware/KilnFW/App/drivers/persist/kiln_cfg_store.c",
     # 2026-09-24 (b9a01fd0, zones blob golden test): ZF(coil_power_w) fills
     # the field with a distinct float via the same generic ZBG_F macro used
     # for every other float field in zone_cfg_t, to pin the struct's
@@ -99,6 +106,45 @@ ALLOWED_FILES = {
     # arithmetic with the sentinel meaning of 0.0f. Reviewed: no new
     # producer/consumer, no sentinel hazard.
     "firmware/KilnFW/App/test/test_zones_blob_golden.c",
+    # 2026-12-21 (wizsize, first-heat limit): autotune_engine_allzones.c az_kiln_power_w() reads the per-zone power through
+    # zones_config_get_coil_power_w() ONLY to estimate the whole-kiln heating power for the first-heat rate estimate. It honours
+    # the sentinel: a zone whose value is not above 0 W means "not overridden", so the zone-sum source is skipped entirely (it never
+    # sums a 0.0f as a real zero-watt coil) and the next source (Pico nameplate, then mains x measured current) is used. The
+    # estimate is for that start-time limit only: it never feeds a trip, a ratio check or the CT expected-current path. The three test
+    # files below only program that getter through stubs (autotune_engine_host_stubs.h, sim_autotune_e3q.c's wizsize setup,
+    # test_autotune_engine_prestart.c's source-order test). Reviewed: no new sentinel hazard.
+    "firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c",
+    "firmware/KilnFW/App/test/autotune_engine_host_stubs.h",
+    "firmware/KilnFW/App/test/sim_autotune_e3q.c",
+    "firmware/KilnFW/App/test/test_autotune_engine_prestart.c",
+    # 2026-12-24 (g4follow3, guard 4 true follow, rule E): profile_executor_ridethru.c g4follow_weak_element() reads the per-zone
+    # power through zones_config_get_coil_power_w() ONLY to normalise measured element current (amps / nameplate watts) when
+    # comparing a stalled zone with its working peers. It honours the sentinel: g4follow_rule_e() takes the normalised branch only
+    # when the own value and every compared peer value is finite and above 0 W; a single 0.0f ("not overridden") switches the whole
+    # comparison to plain currents with the stricter fallback ratio, so a 0.0f is never divided by and never read as a zero-watt
+    # coil. profile_executor_internal.h only names the field in the comments of the two ratio constants. The two test files program
+    # the getter through stubs (sim_realexec.c RX_COIL_W, default off; test_profile_executor_prestart.c rule E boundary tests,
+    # including the mixed set that must fall back). Reviewed twice by Opus (2026-12-24): no new sentinel hazard.
+    "firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c",
+    "firmware/KilnFW/App/drivers/control/profile_executor_internal.h",
+    "firmware/KilnFW/App/test/sim_realexec.c",
+    "firmware/KilnFW/App/test/test_profile_executor_prestart.c",
+    # 2026-12-25 (ONEZ-PLANT, one-zone ownerkiln rows): the two sim harnesses only program the stubbed store. sim_autotune_m1.c
+    # writes the wizard power for the one-zone plant (zone 0 = 10800 W, a real value) and 0.0f on the other channels, where 0.0f
+    # keeps its meaning "not overridden". sim_tube_study.c part_onez_pin reads zone 0 back to pin that value and then writes 0.0f
+    # to every channel to restore "not set" for the parts that follow. Neither does arithmetic with the value or treats 0.0f as a
+    # zero-watt coil; the only consumer reached is az_kiln_power_w() (reviewed above). Reviewed by the coordinator at landing: no
+    # new sentinel hazard.
+    "firmware/KilnFW/App/test/sim_autotune_m1.c",
+    "firmware/KilnFW/App/test/sim_tube_study.c",
+    # 2026-12-24 (cost-e1, per-run energy): run_energy_feed.c feed_refresh_nameplates() reads the per-zone power through
+    # zones_config_get_coil_power_w() ONLY as the nameplate for the estimated (no trusted current sensor) energy figure. It honours
+    # the sentinel: run_energy_zone_nameplate_w() uses the own value only when it is finite and above 0 W; a 0.0f ("not overridden")
+    # falls back to an equal share of the whole-kiln nameplate (the rule zone_sweep_expected_coil_current_a() uses), and when that
+    # is unknown too the zone counts 0 Wh and the run is flagged NAMEPLATE_MISSING, so a 0.0f is never read as a real zero-watt
+    # coil without a flag. The figure is display and cost only: it never feeds a trip, a ratio check or the CT expected-current
+    # path. Reviewed by Opus three times (2026-12-24) and by the coordinator at landing: no new sentinel hazard.
+    "firmware/KilnFW/App/drivers/persist/run_energy_feed.c",
 }
 
 # The one file that actually consumes the value (does arithmetic with it,

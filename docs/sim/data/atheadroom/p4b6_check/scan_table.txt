@@ -1,0 +1,24 @@
+case | rule fired | base: state flags end_s T_test | new: same | new reason / last sample of the aborting zone
+low_r650 | RULE | ('NOT DONE', '0x80000E', '51143', '1113') | ('DONE', '0x000C6', '41520', '952') | zone 3: element weak or dead, or at its reachable maximum, o 
+low_r680 | RULE | ('NOT DONE', '0x80000E', '51284', '1135') | ('DONE', '0x000C6', '43730', '957') | zone 3: element weak or dead, or at its reachable maximum, o 
+low_r710 | RULE | ('NOT DONE', '0x80000E', '51284', '1160') | ('DONE', '0x10146', '54602', '961') | dwell measured at T_test (stationary, u_inf converged): K_i  
+low_r740 | RULE | ('NOT DONE', '0x80000C', '51241', '1184') | ('DONE', '0x10144', '57442', '965') | dwell measured at T_test (stationary, u_inf converged): K_i  
+low_r770 | RULE | ('NOT DONE', '0x80000E', '50921', '1202') | ('NOT DONE', '0x00046', '57570', '968') | zone 3 or a neighbour: element weak or dead, or TC out of pl  ph/z/uc/lag/slope/fall=('4', '2', '0.950', '0.31', '-0.0107', '0')
+low_r800 | - | ('DONE', '0x10344', '51622', '932') | ('DONE', '0x10344', '51622', '932') | dwell ended at the 4 h maximum without settling: flagged not 
+nom_r640 | - | ('NOT DONE', '0x00046', '37670', '916') | ('NOT DONE', '0x00046', '37670', '916') | zone 3 or a neighbour: element weak or dead, or TC out of pl  ph/z/uc/lag/slope/fall=('3', '2', '0.950', '11.08', '-0.0717', '1')
+nom_r650 | - | ('DONE', '0x00015', '33203', 'nan') | ('DONE', '0x00015', '33203', 'nan') | checkpoint stop: no headroom measured (or the run estimate i 
+nom_r660 | - | ('NOT DONE', '0x00046', '36660', '917') | ('NOT DONE', '0x00046', '36660', '917') | zone 3 or a neighbour: element weak or dead, or TC out of pl  ph/z/uc/lag/slope/fall=('3', '2', '0.951', '8.51', '-0.0615', '1')
+nom_r670 | - | ('DONE', '0x000C6', '38280', '918') | ('DONE', '0x000C6', '38280', '918') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_r680 | - | ('DONE', '0x000C6', '38640', '919') | ('DONE', '0x000C6', '38640', '919') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_r690 | - | ('DONE', '0x000C6', '39470', '943') | ('DONE', '0x000C6', '39470', '943') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_r700 | RULE | ('NOT DONE', '0x00046', '43971', '1021') | ('DONE', '0x000C6', '40090', '950') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_r710 | RULE | ('NOT DONE', '0x00046', '43184', '1027') | ('DONE', '0x000C6', '39930', '952') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_r720 | RULE | ('DONE', '0x000C6', '49300', '1088') | ('DONE', '0x000C6', '40950', '953') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_r730 | RULE | ('DONE', '0x000C6', '49100', '1094') | ('DONE', '0x000C6', '41300', '955') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_r740 | RULE | ('DONE', '0x000C6', '49090', '1099') | ('DONE', '0x000C6', '42300', '956') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_r750 | RULE | ('DONE', '0x000C6', '49760', '1111') | ('DONE', '0x000C6', '43130', '958') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_r760 | RULE | ('DONE', '0x000C6', '49960', '1124') | ('DONE', '0x000C6', '44200', '959') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_r770 | RULE | ('NOT DONE', '0x80000E', '50941', '1133') | ('DONE', '0x000C6', '46270', '960') | zone 3: element weak or dead, or at its reachable maximum, o 
+nom_r780 | RULE | ('NOT DONE', '0x80000E', '50941', '1139') | ('DONE', '0x10146', '52772', '962') | dwell measured at T_test (stationary, u_inf converged): K_i  
+nom_r790 | RULE | ('NOT DONE', '0x80000E', '50916', '1144') | ('DONE', '0x10146', '56112', '962') | dwell measured at T_test (stationary, u_inf converged): K_i  
+nom_r800 | - | ('DONE', '0x10146', '46022', '928') | ('DONE', '0x10146', '46022', '928') | dwell measured at T_test (stationary, u_inf converged): K_i  

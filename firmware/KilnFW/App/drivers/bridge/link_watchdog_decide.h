@@ -21,6 +21,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "kiln/read_order.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -42,6 +44,19 @@ static inline bool link_watchdog_decide_link_up(uint32_t now_ticks, uint32_t las
                                                  bool ever_seen, uint32_t timeout_ticks)
 {
     return ever_seen && ((uint32_t)(now_ticks - last_activity_ticks) < timeout_ticks);
+}
+
+// The watchdog's one sampling step: the activity stamp (written by the UART receive path, another task) is read
+// FIRST, then the clock. C leaves the order of two call arguments open, and a frame that lands between a clock read
+// and the stamp read makes the stamp newer than "now": the unsigned age wraps and a live link counts as lost
+// (relays nobody owns drop). `read_clock` is the tick source.
+static inline bool link_watchdog_sample_link_up(const volatile uint32_t *last_activity_ticks, bool ever_seen,
+                                                 uint32_t (*read_clock)(void), uint32_t timeout_ticks)
+{
+    const uint32_t last = *last_activity_ticks;
+    KILN_READ_ORDER_FENCE();
+    const uint32_t now = read_clock();
+    return link_watchdog_decide_link_up(now, last, ever_seen, timeout_ticks);
 }
 
 // Which relays (bit N-1 = relay N, 1-based, matches kiln_io_set_relay_mask's

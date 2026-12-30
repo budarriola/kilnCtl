@@ -22,6 +22,7 @@
 #include "update_task_slot_linkage.h" // src/tasks/ -- pure, no RTOS/SDK dependency
 
 #include "kilnlink/kilnlink_frame.h"
+#include "kilnlink/kilnlink_update.h"
 
 // --- Wire command ids (src/tasks/link_frame.h's values -- redefined here,
 // same convention that file itself uses, since this bare-metal target does
@@ -29,20 +30,20 @@
 // snapshots.h it has no business depending on). These four values are part
 // of the frozen wire contract (LINK_PROTOCOL.md / UPDATE_PROTOCOL.md), not
 // implementation detail that could drift. ---
-#define RECOVERY_CMD_UPDATE_BEGIN  0x10u
-#define RECOVERY_CMD_UPDATE_DATA   0x11u
-#define RECOVERY_CMD_UPDATE_END    0x12u
-#define RECOVERY_CMD_UPDATE_ABORT  0x13u
-#define RECOVERY_CMD_UPDATE_STATUS 0x14u
+#define RECOVERY_CMD_UPDATE_BEGIN  KILNLINK_UPDATE_CMD_BEGIN
+#define RECOVERY_CMD_UPDATE_DATA   KILNLINK_UPDATE_CMD_DATA
+#define RECOVERY_CMD_UPDATE_END    KILNLINK_UPDATE_CMD_END
+#define RECOVERY_CMD_UPDATE_ABORT  KILNLINK_UPDATE_CMD_ABORT
+#define RECOVERY_CMD_UPDATE_STATUS KILNLINK_UPDATE_CMD_STATUS
 
 // LINK_DEVICE_ESP/_SAFETY, LINK_TASK_ID_SAFETY -- src/tasks/link_task.c's own
 // mirrored copy of CommonFW/docs/LINK_PROTOCOL.md section 3's addressing,
 // mirrored here again for the same reason that file gives: SaftyFW must not
 // depend on KilnFW headers, and this bare-metal target additionally must not
 // depend on src/tasks/link_task.c/.h.
-#define RECOVERY_DEVICE_ESP     0u
-#define RECOVERY_DEVICE_SAFETY  2u
-#define RECOVERY_TASK_ID_SAFETY 7u
+#define RECOVERY_DEVICE_ESP     KILNLINK_UPDATE_DEVICE_ESP
+#define RECOVERY_DEVICE_SAFETY  KILNLINK_UPDATE_DEVICE_SAFETY
+#define RECOVERY_TASK_ID_SAFETY KILNLINK_UPDATE_TASK_ID_SAFETY
 
 // --- RX byte assembler (mirrors src/tasks/link_task.c's
 // link_task_rx_process_byte()/s_rx_assembly, polled instead of RTOS-driven)
@@ -54,8 +55,8 @@ static bool s_rx_collecting = false;
 
 // --- UPDATE_STATUS wire layout (byte-identical to update_task.c's own --
 // see this file's header comment item 6) ---
-#define STATUS_HEADER_LEN 16u
-#define STATUS_MAX_GAPS   32u
+#define STATUS_HEADER_LEN KILNLINK_UPDATE_STATUS_HEADER_LEN
+#define STATUS_MAX_GAPS   KILNLINK_UPDATE_STATUS_MAX_GAPS
 // Two-byte slot trailer appended AFTER the gap list: [active_slot][target_slot],
 // each 0/1 = slot A/B, STATUS_SLOT_UNKNOWN when not known. Both existing
 // parsers (KilnFW safety_apply_update_status, KilnFW_recovery rpp_parse_status)
@@ -63,14 +64,14 @@ static bool s_rx_collecting = false;
 // trailer is backward compatible. active_slot is the bootloader's own metadata
 // view (the slot main.c would boot), and the ESP prefers it over an operator
 // guess. target_slot is the slot the transfer in progress is writing.
-#define STATUS_SLOT_TRAILER_LEN 2u
-#define STATUS_SLOT_UNKNOWN     0xFFu
+#define STATUS_SLOT_TRAILER_LEN KILNLINK_UPDATE_STATUS_SLOT_TRAILER_LEN
+#define STATUS_SLOT_UNKNOWN     KILNLINK_UPDATE_STATUS_SLOT_UNKNOWN
 
 // RP2040 architectural constants for the slot-linkage check, same values as
 // update_task.c's UPDATE_TASK_SLOT_LINKAGE_* (fixed for every RP2040).
-#define RECOVERY_LINKAGE_SRAM_BASE 0x20000000u
-#define RECOVERY_LINKAGE_SRAM_END  0x20042000u
-#define RECOVERY_LINKAGE_XIP_BASE  0x10000000u
+#define RECOVERY_LINKAGE_SRAM_BASE KILNLINK_UPDATE_SRAM_BASE
+#define RECOVERY_LINKAGE_SRAM_END  KILNLINK_UPDATE_SRAM_END
+#define RECOVERY_LINKAGE_XIP_BASE  KILNLINK_UPDATE_XIP_BASE
 
 typedef enum {
     R_STATE_IDLE = 0,
@@ -312,7 +313,6 @@ static void recovery_process_begin(const uint8_t *payload, uint8_t length)
     update_preconditions_t precond = {
         .relay_open = true,
         .no_trip_pending = true,
-        .temp_known_and_low = true,
     };
 
     update_image_header_t hdr;
@@ -340,9 +340,6 @@ static void recovery_process_begin(const uint8_t *payload, uint8_t length)
         return;
     case UPDATE_BEGIN_REFUSED_HEADER_INVALID:
         recovery_send_status_now(R_STATE_REFUSED, STATUS_ERR_HEADER_INVALID);
-        return;
-    case UPDATE_BEGIN_REFUSED_VERSION_INCOMPATIBLE:
-        recovery_send_status_now(R_STATE_REFUSED, STATUS_ERR_VERSION_INCOMPATIBLE);
         return;
     case UPDATE_BEGIN_ACCEPTED:
         break;

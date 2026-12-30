@@ -1,0 +1,4 @@
+at_state,at_phase,at_sub_phase,first_min,last_min,n,z0,z1,z2,at_duty
+idle,,,0.0,2.17,13,,,,0.0
+allzones,bringup,,2.355,299.92,1674,0.464,0.365,0.559,0.462
+aborted,bringup,,300.102,531.87,1301,,,,0.832

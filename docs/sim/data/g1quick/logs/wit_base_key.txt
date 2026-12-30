@@ -1,0 +1,8 @@
+    T1: trim -10.0/25.0/-10.0, dwell 20 (+10), Hold-only plan: dwell 18, t_end 36110 vs hold 35990 s; trim plan recommended 1; hold-plan verdict fire 0.518 guard -0.138; trim verdict fire 0.619 guard -0.141; g measured 0.00; neighbour rise measured 4.5 forecast 0.0
+    T2: trim -10.0/25.0/-10.0, dwell 22 (+12), Hold-only plan: dwell 18, t_end 36230 vs hold 35990 s; trim plan recommended 1; hold-plan verdict fire 0.348 guard -0.138; trim verdict fire 0.450 guard -0.118; g measured 0.60; neighbour rise measured 4.9 forecast 15.0
+    T2u: trim -10.0/25.0/-10.0, dwell 22 (+12), Hold-only plan: dwell 18, t_end 36230 vs hold 35990 s; trim plan recommended 1; hold-plan verdict fire 0.348 guard -0.138; trim verdict fire 0.450 guard -0.118; g measured 0.60; neighbour rise measured 4.9 forecast 12.5
+    T1: trim -10.0/25.0/-10.0, dwell 32 (+22), Hold-only plan: dwell 42, t_end 36830 vs hold 37430 s; trim plan recommended 1; hold-plan verdict fire 0.571 guard -0.092; trim verdict fire 0.648 guard -0.229; g measured 0.00; neighbour rise measured 0.5 forecast 0.0
+    T2: trim -10.0/25.0/-10.0, dwell 39 (+29), Hold-only plan: dwell 42, t_end 37250 vs hold 37430 s; trim plan recommended 1; hold-plan verdict fire 0.384 guard -0.092; trim verdict fire 0.531 guard -0.179; g measured 0.60; neighbour rise measured 0.8 forecast 15.0
+    T2u: trim -10.0/25.0/-10.0, dwell 39 (+29), Hold-only plan: dwell 42, t_end 37250 vs hold 37430 s; trim plan recommended 1; hold-plan verdict fire 0.384 guard -0.092; trim verdict fire 0.531 guard -0.179; g measured 0.60; neighbour rise measured 0.8 forecast 12.5
+sim_witness: 304 checks, 0 failed, 1 known MISS(es) reported, 0 resolved-but-listed, 771.6 s
+EXIT 0 after 773 s

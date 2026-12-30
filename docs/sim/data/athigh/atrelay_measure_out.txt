@@ -1,0 +1,36 @@
+## main grid 108 rows (1290 excluded) c7 substituted: 78
+   accepted 77
+   blocked:CP_STOP [no gains] [no dwell] 5
+   blocked:REACH_STOP [no gains] [no dwell] 4
+   blocked:REACH_STOP+T_TEST_BUDGET [no gains] [no dwell] 8
+   blocked:RELAY_LIMIT 1
+   blocked:RELAY_SKIPPED [no gains] [not soaked] 3
+   blocked:RELAY_SKIPPED+RELAY_TIME+T_TEST_BUDGET 3
+   saveable 7
+  with T_TEST_BUDGET not a blocker: {'accepted': 77, 'blocked:CP_STOP [no gains] [no dwell]': 5, 'blocked:REACH_STOP [no gains] [no dwell]': 4, 'blocked:REACH_STOP+T_TEST_BUDGET [no gains] [no dwell]': 8, 'blocked:RELAY_LIMIT': 1, 'blocked:RELAY_SKIPPED [no gains] [not soaked]': 3, 'saveable': 10}
+  saveable list: plant, stated, taken, flags, cone6 h10, cone10 h10, (h0), fin
+    slow 33000 0.7 stated 910 taken 910 RELAY_SKIPPED|RELAY_TIME | c6h10 +2.94 / +2.89 / +0.90 | c10h10 -0.46 / -0.46 / -1.69 | c6h0 +2.90 / +2.84 / +0.86 | c10h0 -0.46 / -0.47 / -1.70 | src athigh_main.csv | end_h 15.14
+    nominal 33000 0.7 stated 1000 taken 1000 RELAY_SKIPPED|RELAY_TIME | c6h10 +0.22 / +0.11 / -0.63 | c10h10 +1.10 / +0.85 / -0.61 | c6h0 +0.34 / +0.22 / -0.69 | c10h0 +1.29 / +1.07 / -0.58 | src athigh_main.csv | end_h 15.33
+    fast 33000 0.7 stated 1000 taken 1000 RELAY_SKIPPED|RELAY_TIME | c6h10 +0.15 / +0.03 / +0.09 | c10h10 +0.30 / +0.01 / -0.02 | c6h0 +0.16 / +0.05 / +0.10 | c10h0 +0.32 / +0.01 / -0.05 | src athigh_main.csv | end_h 15.20
+    nominal 33000 stock stated 1100 taken 1100 RELAY_SKIPPED | c6h10 -0.04 / +0.10 / +0.01 | c10h10 -0.08 / +0.20 / +0.17 | c6h0 -0.13 / -0.01 / -0.05 | c10h0 -0.27 / -0.05 / -0.07 | src athigh_main.csv | end_h 16.00
+    fast 33000 1.0 stated 1100 taken 1100 RELAY_SKIPPED|RELAY_TIME | c6h10 -0.01 / +0.05 / -0.04 | c10h10 +0.02 / +0.14 / +0.13 | c6h0 -0.05 / -0.02 / -0.06 | c10h0 -0.11 / -0.06 / -0.05 | src athigh_main.csv | end_h 15.93
+    nominal 22000 1.0 stated 1250 taken 1250 RELAY_SKIPPED|RELAY_TIME | c6h10 -0.01 / -0.03 / -0.04 | c10h10 -0.07 / -0.03 / -0.04 | c6h0 +0.04 / -0.01 / -0.02 | c10h0 -0.04 / -0.02 / -0.01 | src athigh_main.csv | end_h 15.40
+    nominal 22000 0.7 stated 1250 taken 1250 RELAY_SKIPPED | c6h10 +0.09 / +0.16 / +0.04 | c10h10 +0.10 / +0.16 / -0.39 | c6h0 -0.01 / +0.02 / -0.10 | c10h0 -0.01 / -0.01 / -0.63 | src athigh_main.csv | end_h 14.36
+  saveable with firing data: 7  cone6 h10 within .35: 5  cone10 h10 within .35: 4
+  extra if budget not a blocker: 3 (flags relay+budget: saveable); 0 (budget only: would be accepted)
+  column mismatch rows (accept_block_flags vs my calc): 0
+  blocked reasons: {'blocked:RELAY_SKIPPED [no gains] [not soaked]': 3, 'blocked:REACH_STOP+T_TEST_BUDGET [no gains] [no dwell]': 8, 'blocked:REACH_STOP [no gains] [no dwell]': 4, 'blocked:RELAY_SKIPPED+RELAY_TIME+T_TEST_BUDGET': 3, 'blocked:CP_STOP [no gains] [no dwell]': 5, 'blocked:RELAY_LIMIT': 1}
+## x2/x3 grid 48 rows (1290 excluded) c7 substituted: 0
+   accepted 1
+   blocked:CP_STOP [no gains] [no dwell] 25
+   blocked:REACH_STOP [no gains] [no dwell] 14
+   blocked:REACH_STOP+T_TEST_BUDGET [no gains] [no dwell] 5
+   blocked:RELAY_SKIPPED [no gains] [not soaked] 2
+   saveable 1
+  with T_TEST_BUDGET not a blocker: {'accepted': 1, 'blocked:CP_STOP [no gains] [no dwell]': 25, 'blocked:REACH_STOP [no gains] [no dwell]': 14, 'blocked:REACH_STOP+T_TEST_BUDGET [no gains] [no dwell]': 5, 'blocked:RELAY_SKIPPED [no gains] [not soaked]': 2, 'saveable': 1}
+  saveable list: plant, stated, taken, flags, cone6 h10, cone10 h10, (h0), fin
+    nominal 44000 stock stated 910 taken 910 RELAY_SKIPPED|RELAY_TIME | c6h10 -0.21 / +0.44 / +0.39 | c10h10 -0.74 / +0.13 / +0.16 | c6h0 -0.59 / -0.02 / -0.04 | c10h0 -0.96 / -0.01 / -0.11 | src athigh_real.csv | end_h 15.18
+  saveable with firing data: 1  cone6 h10 within .35: 0  cone10 h10 within .35: 0
+  extra if budget not a blocker: 0 (flags relay+budget: saveable); 0 (budget only: would be accepted)
+  column mismatch rows (accept_block_flags vs my calc): 0
+  blocked reasons: {'blocked:RELAY_SKIPPED [no gains] [not soaked]': 2, 'blocked:REACH_STOP [no gains] [no dwell]': 14, 'blocked:REACH_STOP+T_TEST_BUDGET [no gains] [no dwell]': 5, 'blocked:CP_STOP [no gains] [no dwell]': 25}

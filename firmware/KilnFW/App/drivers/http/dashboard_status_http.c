@@ -16,6 +16,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "boot_guard.h"
+#include "cooling_service.h" /* COOLING: the "cooling" object */
 
 #include "lvgl_port.h"
 #include "dashboard_json.h"
@@ -33,6 +34,7 @@
 #include "time_sync.h"
 #include "relay_cycles.h"
 #include "run_state.h"
+#include "ct_topology.h"
 #include "safety_cfg_store.h" /* CT_COMMISSIONING_PLAN.md step 4 -- ct_topology (0x031F) */
 #include "ct_leak_alarm.h"
 #include "safety_ceiling_sync.h" /* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md,
@@ -58,16 +60,7 @@
  * not logic worth a new header for. */
 static bool dashboard_ct_topology_is_summed(void)
 {
-    size_t count = safety_cfg_store_param_count();
-    for (size_t i = 0; i < count; i++) {
-        safety_cfg_param_t row;
-        memset(&row, 0, sizeof(row));
-        if (!safety_cfg_store_get_by_index(i, &row) || row.param_id != 0x031Fu) {
-            continue;
-        }
-        return row.set && row.value.u8_val != 0u;
-    }
-    return false;
+    return ct_topology_committed_summed(NULL, NULL);
 }
 
 /* CT_COMMISSIONING_PLAN.md step 4 -- in summed-CT mode the single shared
@@ -425,8 +418,8 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
             snprintf(rated_buf, sizeof(rated_buf), "null");
             snprintf(percent_buf, sizeof(percent_buf), "null");
         }
-        APPEND("%s{\"relay\":%u,\"type\":\"%s\",\"cycles\":%lu,\"rated\":%s,\"percent\":%s,\"tier\":\"%s\"}",
-               r == 0 ? "" : ",", r, type_str, (unsigned long)b->cycles, rated_buf, percent_buf, tier_str);
+        APPEND("%s{\"relay\":%u,\"type\":\"%s\",\"cycles\":%lu,\"uses\":%lu,\"rated\":%s,\"percent\":%s,\"tier\":\"%s\"}",
+               r == 0 ? "" : ",", r, type_str, (unsigned long)b->cycles, (unsigned long)b->uses, rated_buf, percent_buf, tier_str);
     }
     APPEND("]");
     {
@@ -469,13 +462,13 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
             char cj_buf[16];
             APPEND(
                 "%s{\"channel\":%u,\"temp_c\":%s,\"cj_c\":%s,\"valid\":%s,\"fault_status\":%u,"
-                "\"spi_failed\":%s,\"stale\":%s,\"age_ms\":%s}",
+                "\"spi_failed\":%s,\"stale\":%s,\"age_ms\":%s%s}",
                 i == 0 ? "" : ",", r->channel,
                 json_f(temp_buf, sizeof(temp_buf), "%.2f", r->temp_c),
                 json_f(cj_buf, sizeof(cj_buf), "%.2f", r->cj_c),
                 r->valid ? "true" : "false",
                 r->fault_status, r->spi_failed ? "true" : "false", r->stale ? "true" : "false",
-                age_buf);
+                age_buf, r->unassigned ? ",\"unassigned\":true" : "");
         }
         APPEND("]");
     }
@@ -661,6 +654,7 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
      * present and always an integer: 0 is a real answer ("nothing is blocking
      * heat"), not an absence, so this one does NOT take the null convention
      * its neighbours use. */
+    APPEND(",\"safety_tripped\":%s", ds->safety_tripped ? "true" : "false"); /* live latch; trip_reason* is the last record */
     APPEND(",\"heat_block_sources\":%lu", (unsigned long)ds->heat_block_sources);
     /* Decoded words for the mask above -- safety_trip_words.h's shared table
      * (2026-08-27, owner: "all faults... what was detected wrong"), same
@@ -690,6 +684,8 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
         APPEND(",\"link_version_compatible\":null");
         APPEND(",\"peer_protocol_version\":null");
     }
+    APPEND(",\"drdy_provider\":%s", ds->drdy_provider ? "true" : "false");
+    APPEND(",\"j7_ride_ready\":%s", ds->j7_ride_ready ? "true" : "false");
 
     /* ROADMAP.md M5 -- SAFETY_CMD_DIAG (Frame B) and SAFETY_CMD_TRIP_EVENT
      * (Frame D), same null-until-received convention as everything else on
@@ -803,11 +799,14 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
              * the buffer is sized for the worst case snprintf can actually
              * produce, not the common case. */
             char cause_buf[320];
-            APPEND(",\"trip_reason_cause\":\"%s\"",
-                   safety_trip_words_cause_numbered(ds->trip_reason, ds->trip_safety_tc_c,
-                                                     ds->trip_deciding_threshold,
-                                                     ds->trip_current_a, ds->trip_context_age_100ms,
-                                                     cause_buf, sizeof(cause_buf)));
+            (void)safety_trip_words_cause_numbered(ds->trip_reason, ds->trip_safety_tc_c,
+                                                   ds->trip_deciding_threshold,
+                                                   ds->trip_current_a, ds->trip_context_age_100ms,
+                                                   cause_buf, sizeof(cause_buf));
+            /* AUDIT5 LOW-1: the cause is spliced in unescaped, so no marker byte may reach it; render it in the
+             * board's selected unit here (the web shows the same unit as the LCD, one source of truth). */
+            unit_text_render_inplace(cause_buf, sizeof(cause_buf), unit_pref_get() == UNIT_PREF_FAHRENHEIT);
+            APPEND(",\"trip_reason_cause\":\"%s\"", cause_buf);
         }
         APPEND(",\"trip_reason_remedy\":\"%s\"", safety_trip_words_remedy(ds->trip_reason));
         APPEND(",\"trip_event_age_ms\":%lu", (unsigned long)ds->trip_event_age_ms);
@@ -1104,6 +1103,18 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
             }
             APPEND(",\"cfg_fs_format_reason\":\"%s\"", why);
         }
+    }
+
+    /* COOLING (owner 2026-12-26): the cooling estimate, public like the rest of this route (the banner and the progress bar's cooling part
+     * show logged out too). At most COOLING_JSON_MAX bytes, counted in DASHBOARD_JSON_STATUS_BUF_SIZE. */
+    {
+        cooling_report_t cr;
+        cooling_service_get(&cr);
+        const size_t cn = cooling_report_json(&cr, json + o, DASHBOARD_STATUS_JSON_BUF_SIZE - o);
+        if (cn == 0) {
+            goto truncated;
+        }
+        o += cn;
     }
 
     APPEND("}");

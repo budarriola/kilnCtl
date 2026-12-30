@@ -1,0 +1,2 @@
+key,plant,cone,pwr,ct,slip,zone,seed,fault,state,detail,trip_h,trip_zone,end_h,cones,peak,ons,flips,inj
+ok3_6_0.9_1_0.0_0,ok3,6,0.9,1,0.0,2,0,,FAULT,guard 4 (G4 drift),13.898,2,13.898,-5.68/-5.11/-6.03,1096/1104/1091,1190,2,0

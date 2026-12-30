@@ -1,0 +1,48 @@
+#### b5 e3q vs b1
+rows ref 759 new 759; rows with an HRC FIRE in new: 11
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 885.3 0x410146 st5 15.2 h Ki 0.024 wi 0.002 | new T 869.5 0x410146 st5 15.6 h Ki 0.018 wi 0.000 
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 898.6 0x410144 st5 15.2 h Ki 0.060 wi 0.016 | new T 877.8 0x10344 st5 16.0 h Ki 0.102 wi 0.027 
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 887.3 0x410144 st5 15.1 h Ki 0.034 wi 0.002 | new T 876.2 0x80144 st5 16.0 h Ki 0.034 wi 0.003 
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 876.7 0x10346 st5 16.0 h Ki 0.030 wi 0.028 | new T 869.2 0x40146 st5 15.8 h Ki 0.017 wi 0.002 
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 899.9 0x410144 st5 15.3 h Ki 0.045 wi 0.006 | new T 878.0 0x10344 st5 16.0 h Ki 0.066 wi 0.010 
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 888.4 0x80144 st5 16.0 h Ki 0.032 wi 0.001 | new T 875.5 0x80144 st5 16.0 h Ki 0.044 wi 0.011 
+changed rows: 6
+#### b5 m1 vs b1
+rows ref 223 new 223; rows with an HRC FIRE in new: 7
+-- M1 hold-limited kiln (top element x0.78 and x0.74): the c | big_underpowered_top | ref T 968.2 0x10146 st5 15.3 h Ki 0.000 wi 0.000 | new T 940.2 0x40146 st5 14.9 h Ki 0.002 wi 0.001 
+-- M1 hold-limited kiln (top element x0.78 and x0.74): the c | big_underpowered_top | ref T 929.6 0x10146 st5 15.4 h Ki 0.003 wi 0.001 | new T 890.8 0x410146 st5 15.3 h Ki 0.002 wi 0.001 
+-- M1 forced no-fit: every zone without a grey-box store, th | big_underpowered_top | ref T 925.6 0x10146 st5 15.3 h Ki 0.001 wi 0.001 | new T 890.8 0x410146 st5 15.3 h Ki 0.002 wi 0.001 
+-- M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62 | big_underpowered_top | ref T 968.2 0x10146 st5 15.3 h Ki 0.000 wi 0.000 | new T 940.2 0x40146 st5 14.9 h Ki 0.002 wi 0.001 
+-- M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62 | big_underpowered_top | ref T 929.6 0x10146 st5 15.4 h Ki 0.003 wi 0.001 | new T 890.8 0x410146 st5 15.3 h Ki 0.002 wi 0.001 
+-- M1 dead zone 1 aborts naming zone 1 with relays off; a 50 | big_uncoupled | ref T 891.1 0x410146 st5 15.4 h Ki 0.003 wi 0.002 | new T 873.5 0x40146 st5 15.8 h Ki 0.005 wi 0.003 
+changed rows: 6
+#### b5 tube vs b1
+rows ref 23 new 23; rows with an HRC FIRE in new: 0
+changed rows: 0
+#### b6 e3q vs b1
+rows ref 759 new 759; rows with an HRC FIRE in new: 6
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 885.3 0x410146 st5 15.2 h Ki 0.024 wi 0.002 | new T 869.5 0x410146 st5 15.6 h Ki 0.018 wi 0.000 
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 898.6 0x410144 st5 15.2 h Ki 0.060 wi 0.016 | new T 877.8 0x10344 st5 16.0 h Ki 0.102 wi 0.027 
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 887.3 0x410144 st5 15.1 h Ki 0.034 wi 0.002 | new T 876.2 0x80144 st5 16.0 h Ki 0.034 wi 0.003 
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 876.7 0x10346 st5 16.0 h Ki 0.030 wi 0.028 | new T 869.2 0x40146 st5 15.8 h Ki 0.017 wi 0.002 
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 899.9 0x410144 st5 15.3 h Ki 0.045 wi 0.006 | new T 878.0 0x10344 st5 16.0 h Ki 0.066 wi 0.010 
+-- E3r: dead / dying / weak element and a misplaced or partl | big_uncoupled | ref T 888.4 0x80144 st5 16.0 h Ki 0.032 wi 0.001 | new T 875.5 0x80144 st5 16.0 h Ki 0.044 wi 0.011 
+-- E3r: the verification window forced on every healthy pres | big_underpowered_top | ref T 1099.8 0x10140 st5 16.0 h Ki 0.019 wi 0.006 | new T 1101.3 0x100140 st5 13.2 h Ki 0.030 wi 0.000 
+-- E3r: the verification window forced on every healthy pres | big_underpowered_top | ref T 1099.8 0x10140 st5 16.0 h Ki 0.019 wi 0.006 | new T 1101.3 0x100140 st5 13.2 h Ki 0.030 wi 0.000 
+-- E3q sweep: M1 through the real engine and the executor fa | big_underpowered_top | ref T 1099.8 0x10140 st5 16.0 h Ki 0.019 wi 0.006 | new T 1101.3 0x40140 st5 14.0 h Ki 0.030 wi 0.000 
+-- E3q sweep: M1 through the real engine and the executor fa | big_underpowered_top | ref T 1099.8 0x140 st5 16.0 h Ki 0.019 wi 0.006 | new T 1101.3 0x140 st5 13.1 h Ki 0.030 wi 0.000 
+-- E3q sweep: M1 through the real engine and the executor fa | big_underpowered_top | ref T 1099.8 0x10140 st5 16.0 h Ki 0.019 wi 0.006 | new T 1101.3 0x40140 st5 14.0 h Ki 0.030 wi 0.000 
+changed rows: 11
+#### b6 m1 vs b1
+rows ref 223 new 223; rows with an HRC FIRE in new: 7
+-- M1 hold-limited kiln (top element x0.78 and x0.74): the c | big_underpowered_top | ref T 968.2 0x10146 st5 15.3 h Ki 0.000 wi 0.000 | new T 940.2 0x40146 st5 14.9 h Ki 0.002 wi 0.001 
+-- M1 hold-limited kiln (top element x0.78 and x0.74): the c | big_underpowered_top | ref T 929.6 0x10146 st5 15.4 h Ki 0.003 wi 0.001 | new T 890.8 0x410146 st5 15.3 h Ki 0.002 wi 0.001 
+-- M1 forced no-fit: every zone without a grey-box store, th | big_underpowered_top | ref T 925.6 0x10146 st5 15.3 h Ki 0.001 wi 0.001 | new T 890.8 0x410146 st5 15.3 h Ki 0.002 wi 0.001 
+-- M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62 | big_underpowered_top | ref T 968.2 0x10146 st5 15.3 h Ki 0.000 wi 0.000 | new T 940.2 0x40146 st5 14.9 h Ki 0.002 wi 0.001 
+-- M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62 | big_underpowered_top | ref T 929.6 0x10146 st5 15.4 h Ki 0.003 wi 0.001 | new T 890.8 0x410146 st5 15.3 h Ki 0.002 wi 0.001 
+-- M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62 | big_underpowered_top | ref T 865.6 0x40144 st5 15.4 h Ki 0.002 wi 0.001 | new T 872.7 0x410144 st5 15.5 h Ki 0.001 wi 0.001 
+-- M1 dead zone 1 aborts naming zone 1 with relays off; a 50 | big_uncoupled | ref T 891.1 0x410146 st5 15.4 h Ki 0.003 wi 0.002 | new T 873.5 0x40146 st5 15.8 h Ki 0.005 wi 0.003 
+changed rows: 7
+#### b6 tube vs b1
+rows ref 23 new 23; rows with an HRC FIRE in new: 0
+changed rows: 0

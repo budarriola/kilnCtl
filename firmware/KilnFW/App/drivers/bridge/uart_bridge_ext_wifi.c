@@ -12,6 +12,7 @@
 
 #include <string.h>
 
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "esp_log.h"
 #include "hal_time.h"
 #include "freertos/FreeRTOS.h"
@@ -127,7 +128,7 @@ static size_t wifi_build_scan(uint8_t *out)
  * call wifi_build_networks() from anywhere else without revisiting that. */
 #define WIFI_NETWORKS_SCAN_CACHE_US (30 * 1000 * 1000)
 
-static wifi_prov_scan_result_t s_networks_scan[20];
+static EXT_RAM_BSS_ATTR wifi_prov_scan_result_t s_networks_scan[20]; /* PSRAM: DRAM bss budget */
 static size_t                  s_networks_scan_count;
 static int64_t                 s_networks_scan_us; /* 0 = never scanned */
 
@@ -291,6 +292,7 @@ static void wifi_task(void *arg)
                 esp_err_t err = wifi_prov_add_network(ssid, ssid_len, password, pass_len);
                 uart_bridge_ext_reply_ok_err(ctx->proto, &msg, UART_TASK_ID_WIFI, subcmd, err == ESP_OK,
                                              err == ESP_ERR_NO_MEM ? "saved network list is full"
+                                                                    : err == ESP_ERR_INVALID_SIZE ? "password must be empty or 8 to 63 characters"
                                                                     : (err == ESP_OK ? NULL
                                                                                      : "could not save credentials"));
                 break;

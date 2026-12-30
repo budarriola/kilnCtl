@@ -1,0 +1,1 @@
+cases 3404, later than without the probe 0, worst 0 s later (d0 0.30 slope 0.00064/s), extra full-power seconds 0; sizeof state 452 input 144

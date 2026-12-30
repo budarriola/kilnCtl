@@ -9,6 +9,7 @@
 #include "esp_log.h"
 
 #include "MAX31856.h"
+#include "unit_pref.h"
 #include "http_form.h"
 #include "live_profile.h" /* live_edit_name_collides() -- profile_post_handler()'s dup-name refusal */
 #include "profiles_builtin.h"
@@ -17,6 +18,8 @@
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- restore fence */
 #include "system_mode_gate_http.h" /* system_mode_gate_http_send_refusal() -- 409 */
 #include "zones_config_accessors.h"
+#include "profile_trim_zones.h"
+#include "persist_scratch.h"
 
 /* profiles_http_json_escape() now lives in profiles_http_internal.h (Opus review of
  * 5dd23944, finding 3) -- see that header's doc comment. Needed here
@@ -36,8 +39,23 @@
  * executor, not this page, and profile_executor.c does exactly that against
  * every participating zone's ceiling as it stands at start. */
 
-bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg, size_t err_cap)
+bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile_t *carry, bool *trims_cleared,
+                                   char *err_msg, size_t err_cap)
 {
+    /* WP5b: EVERY profile_t field is set explicitly -- the caller may hand over unzeroed memory (the live-edit candidate
+     * is a heap_caps_malloc). Segments and rules are wiped here, the name and counts are set below, and the trims are
+     * never parsed: they are carried from `carry` (the stored copy; NULL = none) unless the request says clear_trims=1,
+     * and cleared when the edit moved the peak (profile_trims_carry, Q1 (a)). */
+    memset(p->segments, 0, sizeof(p->segments));
+    memset(p->on_off_rules, 0, sizeof(p->on_off_rules));
+    p->zone_mask = 0;
+    p->segment_count = 0;
+    p->on_off_rule_count = 0;
+    /* Even a refused parse leaves no poisoned trims; the carry below fills them on success only. */
+    (void)profile_trims_carry(p, NULL, true);
+    if (trims_cleared != NULL) {
+        *trims_cleared = false;
+    }
     char name[PROFILE_NAME_MAX_LEN + 1];
     int name_len = http_form_find_field(body, "name", name, sizeof(name));
     if (name_len == -2) {
@@ -154,7 +172,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg
             end = NULL;
             long dwell = len > 0 ? strtol(val, &end, 10) : 0; /* missing = 0, same as "no hold" */
             if (len > 0 && (end == val || dwell < 0 || dwell > (long)PROFILE_DWELL_MIN_MAX)) {
-                snprintf(err_msg, err_cap, "segment %u: dwell_min out of range (0-1440)", i + 1);
+                snprintf(err_msg, err_cap, "segment %u: hold time must be between 0 and 1440 min", i + 1);
                 return false;
             }
             seg->dwell_min = (uint32_t)(dwell < 0 ? 0 : dwell);
@@ -170,8 +188,11 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg
         float target = NAN;
         if (len <= 0 || !http_form_parse_float(val, len, &target) || isnan(target) || target < PROFILE_TARGET_C_MIN ||
             target > PROFILE_TARGET_C_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: target_c missing or out of range (%.0f-%.0f)", i + 1,
-                     (double)PROFILE_TARGET_C_MIN, (double)PROFILE_TARGET_C_MAX);
+            snprintf(err_msg, err_cap, "segment %u: target temperature is missing or not between %.0f %s and %.0f %s", i + 1,
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MIN, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()),
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MAX, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()));
             return false;
         }
         seg->target_c = target;
@@ -181,7 +202,11 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg
         float ramp = NAN;
         if (len <= 0 || !http_form_parse_float(val, len, &ramp) || isnan(ramp) || ramp < PROFILE_RAMP_C_PER_HR_MIN ||
             ramp > PROFILE_RAMP_C_PER_HR_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: ramp_c_per_hr missing or out of range (0-1000)", i + 1);
+            snprintf(err_msg, err_cap, "segment %u: ramp rate is missing or not between %.0f %s/hr and %.0f %s/hr", i + 1,
+                     (double)unit_pref_convert(PROFILE_RAMP_C_PER_HR_MIN, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                     unit_pref_suffix(unit_pref_get()),
+                     (double)unit_pref_convert(PROFILE_RAMP_C_PER_HR_MAX, unit_pref_get(), UNIT_PREF_KIND_RATE),
+                     unit_pref_suffix(unit_pref_get()));
             return false;
         }
         seg->ramp_c_per_hr = ramp;
@@ -191,7 +216,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg
         end = NULL;
         long dwell = len > 0 ? strtol(val, &end, 10) : -1;
         if (len <= 0 || end == val || dwell < 0 || dwell > (long)PROFILE_DWELL_MIN_MAX) {
-            snprintf(err_msg, err_cap, "segment %u: dwell_min missing or out of range (0-1440)", i + 1);
+            snprintf(err_msg, err_cap, "segment %u: hold time is missing or not between 0 and 1440 min", i + 1);
             return false;
         }
         seg->dwell_min = (uint32_t)dwell;
@@ -225,7 +250,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg
         char *fend = NULL;
         long zone_index = strtol(val, &fend, 10);
         if (fend == val || zone_index < 0 || zone_index > 255) {
-            snprintf(err_msg, err_cap, "rule %u: zone missing or out of range", i);
+            snprintf(err_msg, err_cap, "rule %u: zone missing or out of range", i + 1u);
             return false;
         }
         /* rule%u_zone is the rule TARGET byte: 0..2 = a zone, 8..11 = aux relay
@@ -239,7 +264,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg
         fend = NULL;
         long seg_idx = len > 0 ? strtol(val, &fend, 10) : -1;
         if (len <= 0 || fend == val || seg_idx < 0 || seg_idx > 255) {
-            snprintf(err_msg, err_cap, "rule %u: segment missing or out of range", i);
+            snprintf(err_msg, err_cap, "rule %u: segment missing or out of range", i + 1u);
             return false;
         }
         r->segment_index = (uint8_t)seg_idx;
@@ -287,7 +312,7 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg
         len = http_form_find_field(body, key, val, sizeof(val));
         r->temp_threshold_c = 0.0f;
         if (len > 0 && !http_form_parse_float(val, len, &r->temp_threshold_c)) {
-            snprintf(err_msg, err_cap, "rule %u: temp_c not a finite number", i);
+            snprintf(err_msg, err_cap, "rule %u: temperature threshold is not a valid number", i + 1u);
             return false;
         }
         /* A dormant threshold (no temperature condition) is never stored. */
@@ -311,7 +336,40 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg
 
         p->on_off_rule_count = (uint8_t)(i + 1);
     }
+    {
+        char ct[4];
+        int ctl = http_form_find_field(body, "clear_trims", ct, sizeof(ct));
+        /* EXACTLY "1": "1x" and "10" must not clear. */
+        bool moved = profile_trims_carry(p, carry, ctl == 1 && ct[0] == '1');
+        if (trims_cleared != NULL) {
+            *trims_cleared = moved;
+        }
+    }
     return true;
+}
+
+/* WP5a (docs/WITNESS_CONE.md sec 4.8): the per-zone peak trim rules. Values (finite, +-25 C, 0.5 C steps)
+ * are data sanity and are checked in EVERY mode. The rules that depend on the CURRENT zone config -- trim_seg is the
+ * peak, the zone is in the mask and drives the run, peak target + trim <= ceiling - 10 C -- are HARD only: a saved
+ * profile is portable between kilns (and a later zone change must not lock it out of saving, Q1), so ADVISORY never
+ * refuses on them; the run-start filter (profile_executor_run.c) drops trims that no longer pass instead. Zero
+ * trims always pass, so a profile without trims validates exactly as before. */
+static bool validate_trims(const profile_t *candidate, profile_validate_mode_t mode, char *err_msg, size_t err_cap)
+{
+    uint8_t bad_zone = 0;
+    profile_trim_verdict_t v;
+    if (mode == PROFILE_VALIDATE_HARD) {
+        profile_trim_zones_t zones;
+        profile_trim_zones_fill(&zones);
+        v = profile_trims_check_full(candidate, &zones, &bad_zone);
+    } else {
+        v = profile_trims_check_values(candidate, &bad_zone);
+    }
+    if (v == PROFILE_TRIM_OK) {
+        return true;
+    }
+    snprintf(err_msg, err_cap, "zone %u trim %s", (unsigned)bad_zone + 1u, profile_trim_verdict_text(v));
+    return false;
 }
 
 /* Appends a JSON string element for warnings[]; returns false (and leaves
@@ -369,17 +427,23 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
     if (!validate_on_off_rules(candidate, err_msg, err_cap)) {
         return false;
     }
+    if (!validate_trims(candidate, mode, err_msg, err_cap)) {
+        return false;
+    }
 
     /* Multi-zone (TODO.md 6A.5): check every participating zone's ceiling
      * against every ramped segment -- a profile is only feasible if ALL of
      * its zones can sustain the requested rate, since ramp-lock will hold
      * the shared setpoint back to whichever zone is slowest anyway. */
+    float edit_prev_c = candidate->segment_count ? candidate->segments[0].target_c : 0.0f; /* segment 0 counts as rising */
     for (uint8_t i = 0; i < candidate->segment_count; i++) {
         if (candidate->segments[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) {
             continue; /* a relay/IO segment has no ramp rate/target to check against a zone's ceiling */
         }
         float rate = candidate->segments[i].ramp_c_per_hr;
         float target = candidate->segments[i].target_c;
+        bool edit_rises = profile_seg_rises(edit_prev_c, target);
+        edit_prev_c = target;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!(candidate->zone_mask & (1u << zi))) {
                 continue;
@@ -397,27 +461,29 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
                     return false;
                 }
                 if (target > max_temp_c) {
-                    snprintf(err_msg, err_cap, "segment %u: target %.1f C exceeds zone %u's %.1f C ceiling", i + 1,
-                            (double)target, zi, (double)max_temp_c);
+                    unit_pref_t up_ = unit_pref_get();
+                    snprintf(err_msg, err_cap, "segment %u: target %.1f %s exceeds zone %u's %.1f %s ceiling", i + 1,
+                            (double)unit_pref_convert(target, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(max_temp_c, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_));
                     return false;
                 }
             }
 
-            if (rate <= 0.0f) {
-                continue; /* no ramp-rate constraint on this segment (TODO.md section 5) */
+            if (rate <= 0.0f || !edit_rises) {
+                continue; /* no ramp-rate constraint on this segment (TODO.md section 5); the ceiling limits heating only (coolgate) */
             }
+            unit_pref_t up_ = unit_pref_get();
             float ramp_ceiling = 0.0f;
             zones_config_get_max_ramp(zi, &ramp_ceiling); /* zone already validated < thermo_count */
             if (rate > ramp_ceiling) {
                 if (mode == PROFILE_VALIDATE_HARD) {
-                    snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f C/hr exceeds zone %u's %.1f C/hr ceiling",
-                            i + 1, (double)rate, zi, (double)ramp_ceiling);
+                    snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f %s/hr exceeds zone %u's %.1f %s/hr ceiling",
+                            i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ramp_ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                     return false;
                 }
                 if (have_warn_buf) {
                     char text[96];
-                    snprintf(text, sizeof(text), "segment %u: ramp rate %.1f C/hr exceeds zone %u's %.1f C/hr ceiling",
-                            i + 1, (double)rate, zi, (double)ramp_ceiling);
+                    snprintf(text, sizeof(text), "segment %u: ramp rate %.1f %s/hr exceeds zone %u's %.1f %s/hr ceiling",
+                            i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ramp_ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                     append_warning(warnings_json, warnings_json_cap, &warn_o, &warn_first, text);
                 }
                 /* ADVISORY mode historically refused this exact condition
@@ -427,15 +493,15 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
                  * (unlike the temp ceiling) was never made portable/advisory
                  * by the 2026-09-02 owner correction below. */
                 if (mode == PROFILE_VALIDATE_ADVISORY) {
-                    snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f C/hr exceeds zone %u's %.1f C/hr ceiling",
-                            i + 1, (double)rate, zi, (double)ramp_ceiling);
+                    snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f %s/hr exceeds zone %u's %.1f %s/hr ceiling",
+                            i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ramp_ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                     return false;
                 }
             } else if (rate > PROFILE_RAMP_WARN_FRACTION * ramp_ceiling && have_warn_buf) {
                 char text[96];
                 snprintf(text, sizeof(text),
-                        "segment %u: ramp rate %.1f C/hr is within 20%% of zone %u's %.1f C/hr ceiling", i + 1,
-                        (double)rate, zi, (double)ramp_ceiling);
+                        "segment %u: ramp rate %.1f %s/hr is within 20%% of zone %u's %.1f %s/hr ceiling", i + 1,
+                        (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ramp_ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                 append_warning(warnings_json, warnings_json_cap, &warn_o, &warn_first, text);
             }
         }
@@ -450,6 +516,15 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
      * exact condition is a hard target/ceiling refusal above instead, and is
      * skipped here to avoid double-reporting it as a warning too. */
     if (mode == PROFILE_VALIDATE_ADVISORY && have_warn_buf) {
+        /* WP5a L5: a save that would lose its trims at the next start says so, like the over-ceiling warning. */
+        profile_trim_verdict_t trim_why = PROFILE_TRIM_OK;
+        uint8_t trim_zone = 0;
+        if (profile_trims_would_drop_now(candidate, &trim_why, &trim_zone)) {
+            char text[96];
+            snprintf(text, sizeof(text), "zone %u trim %s -- trims will not be applied at start", (unsigned)trim_zone + 1u,
+                     profile_trim_verdict_text(trim_why));
+            append_warning(warnings_json, warnings_json_cap, &warn_o, &warn_first, text);
+        }
         char ceiling_note[256];
         if (profile_exceeds_zone_ceiling(candidate, ceiling_note, sizeof(ceiling_note))) {
             append_warning(warnings_json, warnings_json_cap, &warn_o, &warn_first, ceiling_note);
@@ -489,8 +564,17 @@ esp_err_t profile_post_handler(httpd_req_t *req)
         return system_mode_gate_http_send_refusal(
             req, "a backup restore or configuration change is in progress -- retry when it finishes");
     }
-    if (req->content_len <= 0 || req->content_len > PROFILE_BODY_MAX) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing or too large");
+    if (req->content_len > PROFILE_BODY_MAX) {
+        /* JSON, not httpd's plain-text error page: the page reads every answer as JSON and used to show a
+         * plain-text refusal as "could not reach the board". */
+        httpd_resp_set_status(req, "413 Payload Too Large");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(
+            req, "{\"ok\":false,\"error\":\"profile_too_large\",\"reason\":\"This profile is too large for the "
+                 "board to accept. Remove some steps or rules, or shorten the name, and try again.\"}");
+    }
+    if (req->content_len <= 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing");
         return ESP_OK;
     }
 
@@ -594,10 +678,7 @@ esp_err_t profile_post_handler(httpd_req_t *req)
      * commit near the end). Heap (PSRAM preferred), freed on every return
      * path below -- same convention as `body`/`warn_json`/`json` in this
      * same function. */
-    profile_t *tmp = heap_caps_malloc(sizeof(*tmp), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (tmp == NULL) {
-        tmp = malloc(sizeof(*tmp));
-    }
+    profile_t *tmp = persist_scratch_alloc(sizeof(*tmp));
     if (tmp == NULL) {
         free(body);
         ESP_LOGE(PROFILES_TAG, "POST /api/profile: malloc(%u) failed for the profile_t scratch",
@@ -609,7 +690,36 @@ esp_err_t profile_post_handler(httpd_req_t *req)
     }
     memset(tmp, 0, sizeof(*tmp));
     char err_msg[128];
-    bool parse_ok = profiles_parse_profile_fields(body, tmp, err_msg, sizeof(err_msg));
+    /* WP5b: an overwrite carries the stored slot's trims (copied under the save lock, so a concurrent save cannot tear
+     * them); a create has nothing to carry. The slot revision is recorded under the same lock and re-checked at save: a
+     * save that landed in between (a trims write) is refused 409 instead of being overwritten with stale trims. An
+     * allocation failure answers 500 -- trims are never silently dropped. */
+    profile_t *carry = NULL;
+    bool carry_rev_set = false;
+    uint32_t carry_rev = 0;
+    if (requested_id >= 0 && requested_id < PROFILES_MAX_COUNT) {
+        carry = persist_scratch_alloc(sizeof(*carry));
+        if (carry == NULL) {
+            free(tmp);
+            free(body);
+            httpd_resp_set_status(req, "500 Internal Server Error");
+            httpd_resp_set_type(req, "application/json");
+            return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"out of memory\"}");
+        }
+        profiles_save_lock();
+        if (profiles_slot_used((uint8_t)requested_id)) {
+            *carry = s_profiles.profiles[requested_id];
+            carry_rev = profiles_http_slot_rev((uint8_t)requested_id);
+            carry_rev_set = true;
+        } else {
+            free(carry);
+            carry = NULL;
+        }
+        profiles_save_unlock();
+    }
+    bool trims_cleared = false;
+    bool parse_ok = profiles_parse_profile_fields(body, tmp, carry, &trims_cleared, err_msg, sizeof(err_msg));
+    free(carry);
     /* Last use of `body` in this function either way -- free it here, before
      * warn_json is allocated below, rather than holding it until the
      * function returns. */
@@ -780,12 +890,25 @@ esp_err_t profile_post_handler(httpd_req_t *req)
         free(tmp);
         return ret;
     }
+    if (carry_rev_set && target_id == (uint8_t)requested_id &&
+        (!profiles_slot_used(target_id) || profiles_http_slot_rev(target_id) != carry_rev)) {
+        profiles_save_unlock();
+        free(warn_json);
+        free(tmp);
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_set_type(req, "application/json");
+        static const char k409[] =
+            "{\"ok\":false,\"error\":\"profile_changed\",\"reason\":\"this profile was changed elsewhere while "
+            "you saved it; reload it and redo your edit\"}";
+        return httpd_resp_send(req, k409, sizeof(k409) - 1);
+    }
     profiles_slot_gen_begin(target_id);
     s_profiles.profiles[target_id] = *tmp;
     free(tmp);
     profiles_slot_set(target_id);
     esp_err_t err = nvs_save_slot_locked(target_id);
     profiles_slot_gen_end(target_id);
+    live_profile_note_change(); /* the RAM copy changed even if the flash save below failed: a cached cone offer is stale */
     const uint32_t saved_rev = profiles_http_slot_rev(target_id);
     profiles_save_unlock();
     if (err != ESP_OK) {
@@ -809,8 +932,8 @@ esp_err_t profile_post_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req,
                                   "{\"ok\":false,\"error\":\"out of memory building the response\"}");
     }
-    int n = snprintf(json, json_cap, "{\"ok\":true,\"id\":%u,\"slot_rev\":%lu,\"warnings\":%s}", target_id,
-                 (unsigned long)saved_rev, warn_json);
+    int n = snprintf(json, json_cap, "{\"ok\":true,\"id\":%u,\"slot_rev\":%lu,\"warnings\":%s%s}", target_id,
+                 (unsigned long)saved_rev, warn_json, trims_cleared ? ",\"trims_cleared\":true" : "");
     free(warn_json);
     httpd_resp_set_type(req, "application/json");
     esp_err_t ret = httpd_resp_send(req, json, n < 0 ? 0 : (size_t)n);

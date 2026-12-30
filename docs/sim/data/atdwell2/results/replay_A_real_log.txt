@@ -1,0 +1,14 @@
+log read: dwell samples from dwell clock start 12:24 AM to 3:24 AM local (1023 samples, 170 min)
+final values in the log now (mean of last 30 min / last 60 min, top without disturbed samples):
+  top    0.7519 / 0.7494
+  middle 0.3204 / 0.3206
+  bottom 0.8405 / 0.8386
+
+replay: first 10 min check at which each rule accepts (clock = local time of the check)
+  A D=120 W=60: accepts at 2:41 AM (130 min of dwell, 50 min after the 1:52 AM disturbance end), today's rule at the same check: refuses; duties top/mid/bot 0.7389/0.3248/0.8429, sources full/window/full; error against final(30 min): -1.7/+1.4/+0.3 %
+  A D=120 W=90: not accepted within the log (170 min of dwell)
+  A D=150 W=60: accepts at 3:24 AM (170 min of dwell, 92 min after the 1:52 AM disturbance end), today's rule at the same check: refuses; duties top/mid/bot 0.7406/0.3206/0.8419, sources full/window/full; error against final(30 min): -1.5/+0.1/+0.2 %
+  A D=150 W=90: not accepted within the log (170 min of dwell)
+
+today's rule alone: first accepting check:
+  no acceptance within the log; last check 3:24 AM: per zone accepted [True, False, True]

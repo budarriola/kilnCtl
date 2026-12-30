@@ -230,7 +230,7 @@ size_t rpp_pack_begin(uint8_t *payload, uint32_t length, uint32_t crc32, const c
     const uint16_t min_compatible = (uint16_t)RPP_ANNOUNCE_MIN_COMPATIBLE;
     uint8_t *h = payload + 1;
     payload[0] = RPP_CMD_UPDATE_BEGIN;
-    put_u32_le(h, 0x53414655u);
+    put_u32_le(h, KILNLINK_UPDATE_IMAGE_MAGIC);
     h[4] = 1;
     h[5] = 1;
     h[6] = (uint8_t)protocol_version;
@@ -396,6 +396,7 @@ bool rpp_status_needs_power_cycle(const rpp_status_t *st)
     case RPP_STATE_REFUSED:
     case RPP_STATE_REJECTED_SLOT_LINKAGE:
     case RPP_STATE_REFUSED_RUNNING_IMAGE_OVERLAP:
+    case RPP_STATE_REFUSED_CONFIRM_PENDING:
         return (st->err & RPP_ERR_TRIP_PENDING) != 0u;
     default:
         return false;
@@ -489,6 +490,9 @@ void rpp_describe_state(uint8_t state, uint8_t err, char *out, size_t cap)
         break;
     case RPP_STATE_REFUSED_RUNNING_IMAGE_OVERLAP:
         snprintf(out, cap, "Pico refused: the target slot overlaps its running image");
+        break;
+    case RPP_STATE_REFUSED_CONFIRM_PENDING:
+        snprintf(out, cap, "Pico deferred the update: its running image is not confirmed yet - wait a minute and retry");
         break;
     default:
         snprintf(out, cap, "Pico reported state %u (%s)", (unsigned)state, bits);
@@ -604,7 +608,8 @@ rpp_fin_action_t rpp_fin_step(rpp_fin_t *f, rpp_fin_event_t ev, const rpp_status
           (st->state == RPP_STATE_COMPLETE || st->state == RPP_STATE_FAILED ||
            st->state == RPP_STATE_ABORTED || st->state == RPP_STATE_REFUSED ||
            st->state == RPP_STATE_REJECTED_SLOT_LINKAGE ||
-           st->state == RPP_STATE_REFUSED_RUNNING_IMAGE_OVERLAP))) {
+           st->state == RPP_STATE_REFUSED_RUNNING_IMAGE_OVERLAP ||
+           st->state == RPP_STATE_REFUSED_CONFIRM_PENDING))) {
         f->why = "outcome unknown: verify timeout - the Pico stayed in VERIFYING for over 30 s "
                  "without a final result - power-cycle and check the Pico version; do NOT retry "
                  "blindly";
@@ -632,6 +637,7 @@ rpp_fin_action_t rpp_fin_step(rpp_fin_t *f, rpp_fin_event_t ev, const rpp_status
     case RPP_STATE_REFUSED:
     case RPP_STATE_REJECTED_SLOT_LINKAGE:
     case RPP_STATE_REFUSED_RUNNING_IMAGE_OVERLAP:
+    case RPP_STATE_REFUSED_CONFIRM_PENDING:
         return fin_fail(f, "Pico ended the update");
     case RPP_STATE_IDLE:
         // After END an IDLE beacon is ambiguous: the bootloader beacons IDLE

@@ -57,7 +57,9 @@ add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../CommonFW kilnlink)
 # same application sources -- no hand-copied file list to let drift.
 set(SAFTYFW_APP_SOURCES
     src/main.c
+    src/hardfault_k4_low.c
     src/boot_reason.c
+    src/own_ok_persist.c
     src/clear_trip_diag.c
     src/clear_trip_diag_codec.c
     src/watchdog_overdue_diag.c
@@ -147,9 +149,12 @@ set(SAFTYFW_APP_SOURCES
     # link_task.c so it is host-testable (test/test_tc_type_reapply_
     # policy.c) -- see tc_type_reapply_policy.h.
     src/tasks/tc_type_reapply_policy.c
+    # Sensor re-verification latch (host-tested: test/test_sensor_reverify.c).
+    src/tasks/sensor_reverify.c
     src/tasks/current_task.c
     src/tasks/console_uart.c
     src/tasks/link_frame.c
+    src/tasks/link_rx_drain.c
     # Pure tc-type heat-safety gate decision, split out of link_task.c's
     # link_task_heat_is_safe_for_tc_type_change() so it is host-testable
     # (test/test_link_task_tc_type_gate.c) -- see link_task_tc_type_gate.h.
@@ -180,6 +185,8 @@ set(SAFTYFW_APP_SOURCES
     src/tasks/log_task.c
     src/tasks/tx_watermark.c
     src/tasks/update_task.c
+    # Persistent flash lockout task (strong get_flash_safety_helper): fixes Pico OTA erase heap exhaustion.
+    src/flash_lockout.c
     # 2026-09-09 -- the pure ARMED/TRANSFER_ACTIVE decision table behind
     # update_task_reboot_allowed(), split out so it can be host-compiled and
     # behaviourally tested (see update_task_reboot_policy.h for why).
@@ -473,6 +480,19 @@ else()
     set(_saftyfw_sim_plant_honored 0)
 endif()
 
+# Every bench-only option, as a ;-list of the names that are ON in this
+# configure. gen_build_info.cmake bakes it into saftyfw_build_info.h as
+# SAFTYFW_BENCH_ONLY_OPTIONS (0/1) + SAFTYFW_BENCH_ONLY_OPTION_NAMES, and
+# KilnFW's App/drivers/CMakeLists.txt refuses to embed slot bins whose header
+# says 1. Add any new bench-only option to this list.
+set(_saftyfw_bench_on "")
+foreach(_opt SAFTYFW_ENABLE_USB_STDIO SAFTYFW_THERMO_ASSUME_DRDY SAFTYFW_HONOR_SIM_PLANT)
+    if(${_opt})
+        list(APPEND _saftyfw_bench_on ${_opt})
+    endif()
+endforeach()
+string(REPLACE ";" "," _saftyfw_bench_on_csv "${_saftyfw_bench_on}")
+
 set(SAFTYFW_BUILD_INFO_HEADER "${CMAKE_CURRENT_BINARY_DIR}/saftyfw_build_info.h")
 add_custom_target(saftyfw_build_info ALL
     COMMAND ${CMAKE_COMMAND}
@@ -480,6 +500,7 @@ add_custom_target(saftyfw_build_info ALL
         -DPROJECT_ROOT=${SAFTYFW_GIT_TOPLEVEL}
         -DTHIS_PROJECT_DIR=${CMAKE_CURRENT_SOURCE_DIR}
         -DSIM_PLANT_HONORED=${_saftyfw_sim_plant_honored}
+        -DBENCH_ONLY_ON=${_saftyfw_bench_on_csv}
         -P ${CMAKE_CURRENT_LIST_DIR}/tools/gen_build_info.cmake
     BYPRODUCTS ${SAFTYFW_BUILD_INFO_HEADER}
     COMMENT "Regenerating saftyfw_build_info.h (git commit/dirty/build time/SIM_PLANT-honored)"

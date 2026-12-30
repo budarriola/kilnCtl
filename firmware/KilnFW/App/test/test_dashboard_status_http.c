@@ -106,6 +106,14 @@ void dashboard_get_status(dashboard_status_t *out)
     memcpy(out, &s_fake_status, sizeof(*out));
 }
 
+// COOLING: cooling_service_get() fake -- the "cooling" object is written by the REAL cooling_report_json() (cooling_estimate.c linked).
+#include "../drivers/control/cooling_service.h"
+static cooling_report_t s_fake_cooling;
+void cooling_service_get(cooling_report_t *out)
+{
+    *out = s_fake_cooling;
+}
+
 // ---- trivial fakes for every OTHER real function dashboard_status_get_
 // handler() actually calls (verified line by line against the handler body,
 // not against comment text naming these functions) -----------------------
@@ -130,6 +138,8 @@ bool boot_guard_is_recovery_mode(void) { return false; }
 static bool s_fake_reset_in_flight = false;
 bool relay_authority_reset_in_flight(void) { return s_fake_reset_in_flight; }
 const char *unit_pref_suffix(unit_pref_t pref) { (void)pref; return "C"; }
+static unit_pref_t s_fake_unit_pref = UNIT_PREF_CELSIUS;
+unit_pref_t unit_pref_get(void) { return s_fake_unit_pref; }
 size_t safety_cfg_store_param_count(void) { return 0; }
 bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
 {
@@ -302,6 +312,31 @@ static void reset_fake_status_with_known_build_identity(void)
     s_fake_status.fw_version_known = true;
     strncpy(s_fake_status.fw_version, "1.2.3", sizeof(s_fake_status.fw_version) - 1);
     strncpy(s_fake_status.fw_build, "Sep 17 2026 00:00:00", sizeof(s_fake_status.fw_build) - 1);
+}
+
+static void test_status_safety_tripped_key_follows_field(void)
+{
+    TEST_SECTION("dashboard_status_get_handler -- safety_tripped is the live latch, independent of the last-trip record");
+    web_auth_policy_t policy = { .web_enabled = false, .lcd_enabled = false,
+                                  .web_timeout_s = -1, .lcd_timeout_s = -1 };
+    TEST_CHECK(web_auth_store_set_policy(&policy) == HAL_OK, "setup: policy persisted");
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    reset_fake_status_with_known_build_identity();
+    stub_headers_reset();
+    /* a cleared trip: the LAST record is still there, nothing is latched now */
+    s_fake_status.trip_event_ever_received = true;
+    s_fake_status.trip_reason = 2u;
+    s_fake_status.safety_tripped = false;
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "handler ok (cleared)");
+    TEST_CHECK(strstr(s_last_resp_body, "\"safety_tripped\":false") != NULL, "last trip recorded but cleared -> false");
+    TEST_CHECK(strstr(s_last_resp_body, "\"trip_reason\":2") != NULL, "the last-trip record is still served unchanged");
+    s_fake_status.safety_tripped = true;
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "handler ok (latched)");
+    TEST_CHECK(strstr(s_last_resp_body, "\"safety_tripped\":true") != NULL, "latched -> true");
+    s_fake_status.trip_event_ever_received = false;
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "handler ok (no record)");
+    TEST_CHECK(strstr(s_last_resp_body, "\"safety_tripped\":true") != NULL, "latched with no TRIP_EVENT record -> still true");
 }
 
 static void test_status_trip_is_test_only_for_reason_4(void)
@@ -776,18 +811,136 @@ static void test_status_swap_boot_fault_kind_not_truncated(void)
               "full kind string in /api/status JSON");
 }
 
+/* A channel assigned to no zone is "unused": the flag is on the wire only when true (the JSON buffer's
+ * headroom is small) so the dashboard can show it neutrally instead of as a red fault. */
+static void test_status_unassigned_channel_flag(void)
+{
+    TEST_SECTION("dashboard_status_get_handler -- unassigned:true only on channels no zone owns");
+    httpd_req_t req;
+    reset_fake_status_with_known_build_identity();
+    stub_headers_reset();
+    s_fake_status.thermo_ready = true;
+    s_fake_status.channel_count = 2;
+    s_fake_status.channels[0].channel = 0;
+    s_fake_status.channels[0].valid = true;
+    s_fake_status.channels[0].unassigned = false;
+    s_fake_status.channels[1].channel = 1;
+    s_fake_status.channels[1].valid = false;
+    s_fake_status.channels[1].unassigned = true;
+    memset(&req, 0, sizeof(req));
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "handler returns ESP_OK");
+    const char *first = strstr(s_last_resp_body, "\"channels\":[");
+    const char *flag = strstr(s_last_resp_body, "\"unassigned\":true");
+    TEST_CHECK(first != NULL && flag != NULL && flag > first, "unassigned:true is emitted for the unowned channel");
+    TEST_CHECK(flag != NULL && strstr(flag + 1, "\"unassigned\"") == NULL && strstr(first, "\"unassigned\"") == flag,
+              "unassigned appears exactly once: an assigned channel carries no flag");
+    s_fake_status.thermo_ready = false;
+    s_fake_status.channel_count = 0;
+    memset(s_fake_status.channels, 0, sizeof(s_fake_status.channels));
+}
+
+static void test_status_j7_ride_fields(void)
+{
+    TEST_SECTION("dashboard_status_get_handler -- j7drop: drdy_provider and j7_ride_ready are emitted, each for both values");
+    httpd_req_t req;
+    for (int v = 0; v < 4; v++) {
+        reset_fake_status_with_known_build_identity();
+        stub_headers_reset();
+        s_fake_status.drdy_provider = (v & 1) != 0;
+        s_fake_status.j7_ride_ready = (v & 2) != 0;
+        memset(&req, 0, sizeof(req));
+        TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "j7drop: handler returns ESP_OK");
+        TEST_CHECK(strstr(s_last_resp_body, s_fake_status.drdy_provider ? "\"drdy_provider\":true" : "\"drdy_provider\":false") != NULL,
+                   "j7drop: drdy_provider follows the field");
+        TEST_CHECK(strstr(s_last_resp_body, s_fake_status.j7_ride_ready ? "\"j7_ride_ready\":true" : "\"j7_ride_ready\":false") != NULL,
+                   "j7drop: j7_ride_ready follows the field");
+    }
+}
+
+static void test_status_cooling_object_public_and_complete(void)
+{
+    TEST_SECTION("dashboard_status_get_handler -- the cooling object is on the public route, logged out, with every key the page reads");
+    httpd_req_t req;
+    web_auth_policy_t policy = { .web_enabled = true, .lcd_enabled = false,
+                                  .web_timeout_s = -1, .lcd_timeout_s = -1 };
+    TEST_CHECK(hal_kv_init_partition(NULL) == HAL_OK, "setup: init default nvs partition");
+    TEST_CHECK(web_auth_store_set_policy(&policy) == HAL_OK, "setup: policy persisted");
+    reset_fake_status_with_known_build_identity();
+    memset(&s_fake_cooling, 0, sizeof(s_fake_cooling));
+    s_fake_cooling.info.state = COOLING_COOLING;
+    s_fake_cooling.info.rate_valid = true;
+    s_fake_cooling.info.rate_c_per_h = 105.3f;
+    s_fake_cooling.info.eta_valid = true;
+    s_fake_cooling.info.eta_s = 22800u;
+    s_fake_cooling.info.hot_c = 412.3f;
+    s_fake_cooling.info.safe_c = 93.3f;
+    s_fake_cooling.src = COOLING_SRC_MEASURED;
+    s_fake_cooling.tbl_s[0] = 1000u;
+    stub_headers_reset();
+    memset(&req, 0, sizeof(req));
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "cooling: handler returns ESP_OK");
+    TEST_CHECK(strstr(s_last_resp_body, "\"cooling\":{\"state\":2,\"sensor\":0,\"rate_c_h\":105.3,\"eta_s\":22800,\"hot_c\":412.3,\"safe_c\":93.3,\"src\":2,\"tbl_s\":[1000,") != NULL,
+               "cooling: the object is present for a caller with no session while web auth is on");
+    s_fake_cooling.info.state = COOLING_MEASURING;
+    s_fake_cooling.info.sensor = 2;
+    s_fake_cooling.info.rate_valid = false;
+    s_fake_cooling.info.eta_valid = false;
+    stub_headers_reset();
+    memset(&req, 0, sizeof(req));
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "cooling measuring: handler returns ESP_OK");
+    TEST_CHECK(strstr(s_last_resp_body, "\"state\":1,\"sensor\":2,\"rate_c_h\":null,\"eta_s\":null") != NULL,
+               "cooling: measuring has no rate and no time (null), never a number; a missing sensor is published");
+    TEST_CHECK(strstr(s_last_resp_body, "\"cooling\"") < strrchr(s_last_resp_body, '}'), "cooling: inside the one JSON document");
+}
+
+static void test_status_trip_cause_follows_the_chosen_unit(void);
 static void run_test_dashboard_status_http(void)
 {
+    test_status_cooling_object_public_and_complete();
+    test_status_unassigned_channel_flag();
+    test_status_j7_ride_fields();
     test_status_swap_boot_fault_kind_not_truncated();
     test_status_factory_reset_in_flight_field();
     test_status_cfg_fs_format_pending_field();
     test_status_touch_cal_supported_reports_each_state();
     test_status_web_auth_off_shows_build_identity();
+    test_status_safety_tripped_key_follows_field();
     test_status_trip_is_test_only_for_reason_4();
     test_status_emits_aux_block();
     test_status_unauthenticated_redacts_build_identity();
     test_status_user_session_redacts_build_identity();
     test_status_admin_session_gets_full_payload();
+    test_status_trip_cause_follows_the_chosen_unit();
+}
+
+static void test_status_trip_cause_follows_the_chosen_unit(void)
+{
+    TEST_SECTION("dashboard_status_get_handler -- trip_reason_cause is rendered in the chosen unit, no marker byte reaches the JSON (AUDIT5 LOW-1)");
+    web_auth_policy_t policy = { .web_enabled = false, .lcd_enabled = false,
+                                  .web_timeout_s = -1, .lcd_timeout_s = -1 };
+    TEST_CHECK(web_auth_store_set_policy(&policy) == HAL_OK, "setup: policy persisted");
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    reset_fake_status_with_known_build_identity();
+    stub_headers_reset();
+    s_fake_status.trip_event_ever_received = true;
+    s_fake_status.trip_reason = 1u;
+    s_fake_status.trip_safety_tc_c = 1300.0f;
+    s_fake_status.trip_deciding_threshold = 1257.1f;
+    s_fake_unit_pref = UNIT_PREF_CELSIUS;
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "handler ok (C)");
+    TEST_CHECK(strstr(s_last_resp_body, "1300.0C") != NULL, "C: the reading reads as before");
+    TEST_CHECK(strchr(s_last_resp_body, '\x01') == NULL && strchr(s_last_resp_body, '\x02') == NULL &&
+                   strstr(s_last_resp_body, "\\u0001") == NULL && strstr(s_last_resp_body, "\\u0002") == NULL,
+               "C: no marker byte or escape in the JSON");
+    s_fake_unit_pref = UNIT_PREF_FAHRENHEIT;
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "handler ok (F)");
+    TEST_CHECK(strstr(s_last_resp_body, "2372.0F") != NULL, "F: 1300.0 C is shown as 2372.0F");
+    TEST_CHECK(strstr(s_last_resp_body, "1300.0C") == NULL, "F: the Celsius number is gone");
+    TEST_CHECK(strchr(s_last_resp_body, '\x01') == NULL && strchr(s_last_resp_body, '\x02') == NULL &&
+                   strstr(s_last_resp_body, "\\u0001") == NULL && strstr(s_last_resp_body, "\\u0002") == NULL,
+               "F: no marker byte or escape in the JSON");
+    s_fake_unit_pref = UNIT_PREF_CELSIUS;
 }
 
 int main(void)

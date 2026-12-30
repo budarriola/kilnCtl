@@ -112,8 +112,8 @@ static void test_ki_baseline_survives_reboot_not_relatched_from_grown_ki(void)
     s_fake_zone_cfg[0].k_dc = 10.0f;
     s_fake_zone_cfg[0].tau_s = 120.0f;
     s_fake_zone_cfg[0].dead_time_s = 15.0f;
-    s_fake_zone_cfg[0].ki = 0.01f; // deliberately not SIMC-consistent -- guarantees a genuine SIMC
-                                    // recompute and a fresh baseline latch this run
+    s_fake_zone_cfg[0].ki = 0.01f; // deliberately off the accepted-rule ratio -- guarantees a genuine rescaled
+                                    // write and a fresh baseline latch this run
 
     feed_settled_dwell(0, 22.0f + 10.5f * 0.30f, 22.0f, 0.30f, SETTLE_TICKS, DT_S);
     feed_settled_dwell(0, 22.0f + 10.5f * 0.50f, 22.0f, 0.50f, SETTLE_TICKS, DT_S);
@@ -229,7 +229,7 @@ static void test_clear_ki_baseline_lets_the_next_refine_relatch_fresh(void)
 // R1 (opus review of commit 7c47683 -- SHIPPING BLOCKER): autotune_engine_
 // accept()'s call to adaptive_tune_clear_ki_baseline() is reachable from the
 // PC-tools UART GUI's Accept button (both step and relay accept paths), and
-// on THAT path autotune_engine_accept() is already running ON the flash-safe
+// on THAT path the former one-zone accept is already running ON the flash-safe
 // worker (uart_bridge_ext.c's AUTOTUNE_CMD_ACCEPT dispatches its whole switch
 // body there). adaptive_tune_clear_ki_baseline() itself dispatches onto that
 // same worker to persist the cleared baseline -- naively doing so a second
@@ -261,7 +261,7 @@ static uint8_t s_accept_like_zone;
 static void accept_like_job_calls_clear_ki_baseline(void *arg)
 {
     (void)arg;
-    // Mirrors autotune_engine_accept() running ON the worker (UART bridge
+    // Mirrors the former one-zone accept running ON the worker (UART bridge
     // accept path) and then calling adaptive_tune_clear_ki_baseline() before
     // returning -- see this function's caller for the outer dispatch that
     // puts us here in the first place.
@@ -285,7 +285,7 @@ static void test_accept_path_clear_ki_baseline_does_not_reenter_worker(void)
     int failures_before = g_test_failures;
 
     // The outer dispatch: models AUTOTUNE_CMD_ACCEPT handing the whole
-    // switch body -- including autotune_engine_accept()'s call into
+    // switch body -- including the former one-zone accept's call into
     // adaptive_tune_clear_ki_baseline() -- to bx_flash_worker.
     esp_err_t err = uart_bridge_ext_run_on_flash_worker(accept_like_job_calls_clear_ki_baseline, NULL);
 
@@ -356,7 +356,7 @@ static void test_halt_path_run_end_does_not_reenter_worker(void)
     s_fake_zone_cfg[0].k_dc = 10.0f;
     s_fake_zone_cfg[0].tau_s = 120.0f;
     s_fake_zone_cfg[0].dead_time_s = 15.0f;
-    s_fake_zone_cfg[0].ki = 0.01f; // deliberately NOT SIMC-consistent, so this run's recompute
+    s_fake_zone_cfg[0].ki = 0.01f; // deliberately NOT what the rescale of an accepted rule gives, so this run
                                     // is guaranteed to write a genuinely different Ki and latch
                                     // a fresh baseline -- see test_model_refine_relatches_ki_
                                     // baseline_to_fresh_simc_ki() below for the same recipe.
@@ -379,7 +379,7 @@ static void test_halt_path_run_end_does_not_reenter_worker(void)
     TEST_CHECK(g_test_failures == failures_before,
                "S1: adaptive_tune_run_end() must not re-enter the flash worker when the caller is already on "
                "it -- a re-entrant dispatch here is the identical deadlock shape as R1's accept path, just "
-               "reached from profile_executor_halt() instead of autotune_engine_accept()");
+               "reached from profile_executor_halt() instead of the former one-zone accept");
     TEST_CHECK(adaptive_tune_zones[0].ki_baseline_valid,
                "S1: the baseline must still actually be latched and saved -- the fix must not just avoid the "
                "deadlock by skipping the work");
@@ -406,8 +406,8 @@ static void test_model_refine_relatches_ki_baseline_to_fresh_simc_ki(void)
     s_fake_zone_cfg[0].k_dc = 10.0f;
     s_fake_zone_cfg[0].tau_s = 120.0f;
     s_fake_zone_cfg[0].dead_time_s = 15.0f;
-    s_fake_zone_cfg[0].ki = 0.01f; // deliberately NOT SIMC-consistent with k_dc/tau/dead_time, so this run's
-                                    // recompute is guaranteed to write a genuinely different Ki
+    s_fake_zone_cfg[0].ki = 0.01f; // deliberately NOT what the rescale of an accepted rule gives, so this run's
+                                    // rescale is guaranteed to write a genuinely different Ki
 
     TEST_CHECK(!adaptive_tune_zones[0].ki_baseline_valid, "setup: zone starts with no baseline latched at all");
 
@@ -425,7 +425,7 @@ static void test_model_refine_relatches_ki_baseline_to_fresh_simc_ki(void)
 
     TEST_CHECK(adaptive_tune_zones[0].has_applied, "setup: the model refine must genuinely apply this run");
     float fresh_ki = s_fake_zone_cfg[0].ki;
-    TEST_CHECK(fabsf(fresh_ki - 0.01f) > 1e-6f, "setup: the SIMC recompute must have genuinely rewritten Ki");
+    TEST_CHECK(fabsf(fresh_ki - 0.01f) > 1e-6f, "setup: the C2 gain rescale must have genuinely rewritten Ki");
 
     TEST_CHECK(adaptive_tune_zones[0].ki_baseline_valid,
                "Q4: the model refine must latch a baseline even though adaptive_tune_refine_ki_locked() never ran this "
@@ -497,7 +497,7 @@ static void test_ki_diagnosis_never_ratchets_with_fuzzy_and_adaptive_tune_concur
     s_fake_zone_cfg[0].k_dc = 10.0f;
     s_fake_zone_cfg[0].tau_s = 200.0f;
     s_fake_zone_cfg[0].dead_time_s = 20.0f;
-    s_fake_zone_cfg[0].ki = 0.01f; // deliberately not SIMC-consistent -- guarantees the SIMC refine
+    s_fake_zone_cfg[0].ki = 0.01f; // deliberately off the accepted-rule ratio -- guarantees the rescaling refine
                                     // genuinely fires and writes a different Ki at least once
 
     float initial_ki = s_fake_zone_cfg[0].ki;

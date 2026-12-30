@@ -138,9 +138,12 @@ bool g_hop_stub_internal_stack = false; // shared by the other main-executable t
 static int s_stub_flash_worker_calls = 0;
 static esp_err_t s_stub_flash_worker_submit_err = ESP_OK; // returned instead of running the job, if != ESP_OK
 
+void test_main_exe_worker_set_submit_err(esp_err_t err); // FWSLOT: simulate "worker not started" from test_kiln_cfg_store.c
+unsigned g_main_exe_worker_dispatches = 0; // FWSLOT-L4: read by test_kiln_cfg_store.c (shared main executable)
 esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg)
 {
     s_stub_flash_worker_calls++;
+    g_main_exe_worker_dispatches++;
     if (s_stub_flash_worker_submit_err != ESP_OK) {
         return s_stub_flash_worker_submit_err; // simulates "worker not started" -- job never runs
     }
@@ -151,10 +154,20 @@ esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg)
         if (g_hop_stub_internal_stack) {
             fake_kv_set_write_safe_here(true);
         }
+        // FWSLOT-L4: the real worker's job runs ON the worker; kiln_cfg_store_save_current() asserts that via is_on_flash_worker().
+        extern bool g_flash_hop_stub_on_worker;
+        bool prev_on = g_flash_hop_stub_on_worker;
+        g_flash_hop_stub_on_worker = true;
         fn(arg);
+        g_flash_hop_stub_on_worker = prev_on;
         fake_kv_set_write_safe_here(prev_safe);
     }
     return ESP_OK;
+}
+
+void test_main_exe_worker_set_submit_err(esp_err_t err)
+{
+    s_stub_flash_worker_submit_err = err;
 }
 
 static void stub_reset(void)
@@ -1480,6 +1493,26 @@ static void test_cache_stale_cleared_by_direct_refetch_not_only_maybe_refetch(vo
                "which entry point reached it");
 }
 
+// onezone1a M3: a stale cache never reports the thermocouple placement as known (a value the Pico may have changed since).
+static void test_tc_placement_stale_is_unknown(void)
+{
+    TEST_SECTION("onezone1a M3: get_tc_placement() known = set && cache not stale");
+    reset_all();
+    uint16_t ids[] = { 0x0103 };
+    uint16_t vals[] = { 0 }; /* CHAMBER_AGREED */
+    stage_page(0, false, ids, vals, 1);
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00AB), "the page loads");
+    bool known = false, chamber = false;
+    safety_cfg_store_get_tc_placement(&known, &chamber);
+    TEST_CHECK(known && chamber, "a fresh cache with the value set: known, chamber");
+    s_cache_stale = true;
+    safety_cfg_store_get_tc_placement(&known, &chamber);
+    TEST_CHECK(!known, "a stale cache: not known");
+    s_cache_stale = false;
+}
+
 // ---------------------------------------------------------------------------
 // docs/CT_ATTRIBUTION_VERIFICATION.md -- safety_ct_cal_blob_t v1 -> v2.
 // ---------------------------------------------------------------------------
@@ -1715,6 +1748,7 @@ void run_test_safety_cfg_store(void)
     test_ct_cal_set_rejects_out_of_range_channel_and_value();
     test_ct_cal_set_reports_nvs_failure_via_out_param();
     test_cache_stale_cleared_by_direct_refetch_not_only_maybe_refetch();
+    test_tc_placement_stale_is_unknown();
     test_ct_cal_v1_blob_migrates_forward_instead_of_resetting();
     test_ct_cal_migration_is_not_vacuous_a_broken_carry_forward_would_fail();
     test_ct_cal_trim_roundtrips_and_survives_a_reboot();

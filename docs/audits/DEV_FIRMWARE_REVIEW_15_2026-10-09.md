@@ -43,7 +43,7 @@ gains-only. f4acabf0 changes only status lines and is correct.
     alarm. Before F5 this rollback always landed. A transient claim now turns
     a recoverable rollback into a reported divergence.
 - **LOW: an Accept max_ramp claim refusal is reported as "failed to persist".**
-  `autotune_engine_guard.c:721` maps a claim refusal to
+  `autotune_engine_guard.c` maps a claim refusal to
   `AUTOTUNE_CEILING_FAILED_TO_PERSIST`. The log and `autotune_engine.h:402` say
   the value is "live in RAM, reverts on reboot". That is false here, because
   nothing was written to RAM either. The follow-on setters are still
@@ -81,7 +81,7 @@ test_zones_http.c is non-vacuous for the atomic pair and the cell write.
   - The comment above `zones_config_run_claimed_locked`
     (`zones_config_accessors.c:590-596`) does not hold for F4, an autotune
     running on another zone.
-  - `model_persisted=true` at `autotune_engine_guard.c:577` makes a later
+  - `model_persisted=true` at `autotune_engine_guard.c` makes a later
     branch dead.
   - The reason `deferred_autotune_active` is also used for a profile claim,
     and the observations are discarded, not deferred.
@@ -242,14 +242,14 @@ live-edit, auth forms) is explicit.
 | # | Sev | Commit | Location | Finding |
 |---|---|---|---|---|
 | 1 | LOW | ffd50690 | kiln_cfg_store.c:942, kiln_cfg_swap.c:532 | F5 claim refusal clears active_id at boot / turns rollback into "diverged" |
-| 2 | LOW | ffd50690 | autotune_engine_guard.c:721 | claim refusal reported as failed-to-persist "live in RAM"; follow-on setters non-atomic |
+| 2 | LOW | ffd50690 | autotune_engine_guard.c | claim refusal reported as failed-to-persist "live in RAM"; follow-on setters non-atomic |
 | 3 | LOW | fa4a62ef | zones_config_cfg_fs.c:48, load_raw_impl | read error / over-size file treated as absent, NVS overwrites newer zones.json |
 | 4 | LOW | 5dcd6dbd | test_backup_import.c fuzz; backup_import.c:1401 | type/finite/ct_mask/duplicate cases refused on missing pid_ki/kd, vacuous |
 | 5 | LOW | 34d2c40c | fuzz findings doc | coverage claim for duplicate index, ct_mask overstated |
 | 6 | INFO | ffd50690 | backup_import.c:2558, 2680, 2753, 2768, 2793 | claim refusal worded as validation failure |
 | 7 | INFO | ffd50690 | adaptive_tune.c:1183 | revert_available true while snapshot stale |
 | 8 | INFO | ffd50690 | test_zones_http.c, test_autotune_engine_prestart.c | missing mid-run and idle positive controls |
-| 9 | INFO | ffd50690 | adaptive_tune_model.c, zones_config_accessors.c:590, autotune_engine_guard.c:577 | stale comments, dead branch, double read |
+| 9 | INFO | ffd50690 | adaptive_tune_model.c, zones_config_accessors.c:590, autotune_engine_guard.c | stale comments, dead branch, double read |
 | 10 | INFO | ffd50690 | autotune_engine_step_identify.c:217 | step Accept now fails whole on model reject |
 | 11 | INFO | fa4a62ef | zones_http_post_parse.c:598 | stale omitted-guard comment; omission now keeps stored value |
 | 12 | INFO | fa4a62ef | test_zones_http.c, zones_http_post.c:780 | POST latch-clear call not tested; unlocked memset |

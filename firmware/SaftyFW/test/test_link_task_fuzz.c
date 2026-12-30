@@ -27,6 +27,7 @@
 #include "link_task.c"
 
 #include "trip_seq.h"
+#include "sensor_reverify.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -36,16 +37,33 @@ static TickType_t g_tick_ms;
 static int g_enable_true, g_enable_false;
 static int g_sends, g_logs, g_cfg_writes, g_reboots, g_clear_trip_requests;
 
+static void (*g_after_clock_read)(void); // one-shot forced interleaving, runs after the value was taken
 absolute_time_t get_absolute_time(void)
 {
     absolute_time_t t;
     t.us = (uint64_t)g_tick_ms * 1000u;
+    if (g_after_clock_read) {
+        void (*const fn)(void) = g_after_clock_read;
+        g_after_clock_read = NULL;
+        fn();
+    }
     return t;
 }
 uint32_t to_ms_since_boot(absolute_time_t t) { return (uint32_t)(t.us / 1000u); }
 uint32_t time_us_32(void) { return (uint32_t)((uint64_t)g_tick_ms * 1000u); }
 uint32_t get_rand_32(void) { return 0x5Au; }
-TickType_t xTaskGetTickCount(void) { return g_tick_ms; }
+// Forced interleaving: runs once right after the clock value was taken; the caller still gets the old value.
+static void (*g_after_tick_read)(void);
+TickType_t xTaskGetTickCount(void)
+{
+    const TickType_t t = g_tick_ms;
+    if (g_after_tick_read) {
+        void (*const fn)(void) = g_after_tick_read;
+        g_after_tick_read = NULL;
+        fn();
+    }
+    return t;
+}
 void vTaskDelay(TickType_t t) { g_tick_ms += t; }
 BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack_words, void *arg,
                         UBaseType_t priority, TaskHandle_t *out)
@@ -87,10 +105,18 @@ bool safety_core_request_enable(bool enable)
 }
 bool safety_core_request_clear_trip(bool bound, uint8_t seq) { (void)bound; (void)seq; g_clear_trip_requests++; return true; }
 bool safety_core_request_test_trip(void) { return true; }
+
 bool update_task_transfer_active(void) { return false; }
-uint32_t safety_core_ms_since_last_enable_true_request(bool *ever) { if (ever) { *ever = false; } return 0; }
+static bool g_enable_ever_seen;
+static uint32_t g_enable_age_ms;
+uint32_t safety_core_ms_since_last_enable_true_request(bool *ever)
+{
+    if (ever) { *ever = g_enable_ever_seen; }
+    return g_enable_age_ms;
+}
 void safety_core_set_tc_type_apply_in_progress(bool b) { (void)b; }
-void safety_core_get_output_status(bool *r, bool *h) { if (r) { *r = false; } if (h) { *h = false; } }
+static bool g_relay_energized;
+void safety_core_get_output_status(bool *r, bool *h) { if (r) { *r = g_relay_energized; } if (h) { *h = false; } }
 void safety_core_get_diag_status(safety_trip_t *t, bool *w, uint8_t *s, uint16_t *m)
 {
     *t = SAFETY_TRIP_NONE; *w = false; *s = 0; *m = 0;
@@ -160,7 +186,8 @@ bool current_task_ct_auto_zero_begin(uint8_t ch) { (void)ch; g_az_begin_calls++;
 void current_task_ct_auto_zero_cancel(void) { g_az_cancel_calls++; }
 void current_task_ct_auto_zero_poll(current_task_auto_zero_status_t *o) { memset(o, 0, sizeof(*o)); }
 void current_task_get_power(current_sense_power_t *o) { memset(o, 0, sizeof(*o)); }
-void current_task_get_snapshot(current_snapshot_t *o) { memset(o, 0, sizeof(*o)); }
+static current_snapshot_t g_cur_snap; // zeroed unless a scenario sets it
+void current_task_get_snapshot(current_snapshot_t *o) { *o = g_cur_snap; }
 static int g_reload_cal;
 void current_task_reload_cal(void) { g_reload_cal++; }
 static int g_reload_ct;
@@ -743,6 +770,30 @@ static void scenario_set_param_refusals(void)
     CHECK(g_enable_true == 0, "SET_PARAM granted heat");
 }
 
+// M3 (LINKSIL): a SET_PARAM with the discard id empties the staging area (the ESP gave up, or a new save begins); staged edits left behind by a lost COMMIT can then not be committed by a later save.
+static void scenario_set_param_discard_staged(void)
+{
+    reset_link_state();
+    link_staging_reset(&s_staging);
+    g_cfg_writes = 0;
+    uint8_t v = 7;
+    send_set_param(0x0105u, KILNLINK_PARAM_TYPE_U8, &v, 1);
+    float good = 1300.0f;
+    uint8_t gb[4];
+    memcpy(gb, &good, 4);
+    send_set_param(0x0104u, KILNLINK_PARAM_TYPE_F32, gb, 4);
+    CHECK(link_staging_count(&s_staging) == 2, "two edits staged before the discard, count=%u", (unsigned)link_staging_count(&s_staging));
+    v = 0;
+    send_set_param(KILNLINK_SET_PARAM_DISCARD_STAGED_ID, KILNLINK_PARAM_TYPE_U8, &v, 1);
+    CHECK(link_staging_count(&s_staging) == 0, "the discard id must empty the staging area, count=%u", (unsigned)link_staging_count(&s_staging));
+    send_set_param(KILNLINK_SET_PARAM_DISCARD_STAGED_ID, KILNLINK_PARAM_TYPE_U8, &v, 1);
+    CHECK(link_staging_count(&s_staging) == 0, "a discard on an empty area changes nothing");
+    v = 7;
+    send_set_param(0x0105u, KILNLINK_PARAM_TYPE_U8, &v, 1);
+    CHECK(link_staging_count(&s_staging) == 1, "staging works again after a discard");
+    CHECK(g_cfg_writes == 0, "a discard never writes config");
+}
+
 static void scenario_update_routing(void)
 {
     static const uint8_t cmds[4] = { LINK_FRAME_UPDATE_BEGIN_CMD, LINK_FRAME_UPDATE_DATA_CMD,
@@ -978,6 +1029,10 @@ static void commit_reset(void)
     g_pers_tc = g_cur_tc = 0;
     g_last_tx_len = 0;
     s_tc_type_reapply_pending = false;
+    sensor_reverify_reset_for_test();
+    g_relay_energized = false;
+    g_enable_ever_seen = false;
+    g_enable_age_ms = 0;
     memset(&g_last_cand, 0, sizeof(g_last_cand));
 }
 
@@ -1068,8 +1123,10 @@ static void scenario_commit_config(void)
     CHECK(g_last_cand.calibration_missing, "required no-safe-default fields unset: calibration_missing stays true");
 
     // 4. Accepted with tc_type change while heat is NOT provably safe (no context
-    //    ever received): reapply is deferred and the pending retry is armed.
+    //    ever received) AND K4 is energized: reapply is deferred and the pending retry is armed.
+    //    (K4 off would reapply immediately now: the reapply gate is the Pico's own K4 state.)
     commit_reset();
+    g_relay_energized = true;
     stage_u8(0x0105u, 4);
     g_cur_tc = 0;
     g_wex_ret = true;
@@ -1194,12 +1251,12 @@ static void send_ct_cal(uint8_t ch, uint8_t calibrated, float gain, float offset
 static void scenario_set_ct_cal(void)
 {
     commit_reset();
-    g_cw_ret = true; g_cw_calls = 0; g_reload_ct = 0;
+    g_wex_ret = true; g_wex_calls = 0; g_reload_ct = 0;
 
     // Out-of-range channel: refused before any write.
     send_ct_cal(3, 1, 1.0f, 0.0f);
     send_ct_cal(255, 1, 1.0f, 0.0f);
-    CHECK(g_cw_calls == 0 && g_reload_ct == 0, "ct_cal bad channel wrote (%d) reloaded (%d)", g_cw_calls, g_reload_ct);
+    CHECK(g_wex_calls == 0 && g_reload_ct == 0, "ct_cal bad channel wrote (%d) reloaded (%d)", g_wex_calls, g_reload_ct);
 
     // Calibrated with gain 0 would blind S14; NaN/Inf/negative/huge gain; NaN offset.
     send_ct_cal(0, 1, 0.0f, 0.0f);
@@ -1209,19 +1266,19 @@ static void scenario_set_ct_cal(void)
     send_ct_cal(0, 1, 1.0e9f, 0.0f);
     send_ct_cal(0, 1, 1.0f, NAN);
     send_ct_cal(0, 1, 1.0f, 1.0e9f);
-    CHECK(g_cw_calls == 0 && g_reload_ct == 0, "ct_cal bad values wrote (%d) reloaded (%d)", g_cw_calls, g_reload_ct);
+    CHECK(g_wex_calls == 0 && g_reload_ct == 0, "ct_cal bad values wrote (%d) reloaded (%d)", g_wex_calls, g_reload_ct);
 
     // Malformed length ignored.
     {
         uint8_t bad[5] = { KILNLINK_SET_CT_CAL_CMD, 0, 1, 0, 0 };
         send_esp(bad, 5);
     }
-    CHECK(g_cw_calls == 0, "malformed SET_CT_CAL wrote");
+    CHECK(g_wex_calls == 0, "malformed SET_CT_CAL wrote");
 
     // Write refused by config_store: no reload.
-    g_cw_ret = false;
+    g_wex_ret = false;
     send_ct_cal(1, 1, 2.0f, 0.5f);
-    CHECK(g_cw_calls == 1, "valid SET_CT_CAL must reach config_store_write once, got %d", g_cw_calls);
+    CHECK(g_wex_calls == 1, "valid SET_CT_CAL must reach config_store_write_ex once, got %d", g_wex_calls);
     CHECK(g_reload_ct == 0, "refused write must not reload ct cal");
 
     // Accepted: candidate carries the channel values, reload happens, superseded staged gain dropped.
@@ -1234,28 +1291,28 @@ static void scenario_set_ct_cal(void)
     }
     unsigned before = (unsigned)link_staging_count(&s_staging);
     CHECK(before == 1u, "precondition: gain ch1 staged, count=%u", before);
-    g_cw_ret = true; g_cw_calls = 0;
+    g_wex_ret = true; g_wex_calls = 0;
     send_ct_cal(1, 1, 2.0f, 0.5f);
-    CHECK(g_cw_calls == 1 && g_reload_ct == 1, "accepted SET_CT_CAL write=%d reload=%d", g_cw_calls, g_reload_ct);
-    CHECK(g_cw_rec.ct_cal[1].calibrated && g_cw_rec.ct_cal[1].gain == 2.0f && g_cw_rec.ct_cal[1].offset == 0.5f,
-          "candidate ch1 gain=%f off=%f", (double)g_cw_rec.ct_cal[1].gain, (double)g_cw_rec.ct_cal[1].offset);
-    CHECK(!g_cw_rec.ct_cal[0].calibrated, "other channel must stay uncalibrated");
+    CHECK(g_wex_calls == 1 && g_reload_ct == 1, "accepted SET_CT_CAL write=%d reload=%d", g_wex_calls, g_reload_ct);
+    CHECK(g_last_cand.ct_cal[1].calibrated && g_last_cand.ct_cal[1].gain == 2.0f && g_last_cand.ct_cal[1].offset == 0.5f,
+          "candidate ch1 gain=%f off=%f", (double)g_last_cand.ct_cal[1].gain, (double)g_last_cand.ct_cal[1].offset);
+    CHECK(!g_last_cand.ct_cal[0].calibrated, "other channel must stay uncalibrated");
     CHECK(link_staging_count(&s_staging) == 0u, "accepted SET_CT_CAL must drop the superseded staged gain, count=%u",
           (unsigned)link_staging_count(&s_staging));
     // mcpfx1 LOW-6: edge-value accepted/refused pairs (positive controls at each bound).
-    g_cw_ret = true;
-    g_cw_calls = 0;
+    g_wex_ret = true;
+    g_wex_calls = 0;
     send_ct_cal(2, 1, 10.0f, 50.0f);   // top channel, gain max, +offset max: all inclusive
-    CHECK(g_cw_calls == 1, "ct_cal edge ch2/gain 10/off +50 accepted, calls=%d", g_cw_calls);
+    CHECK(g_wex_calls == 1, "ct_cal edge ch2/gain 10/off +50 accepted, calls=%d", g_wex_calls);
     send_ct_cal(0, 1, 1.0f, -50.0f);   // -offset max inclusive
-    CHECK(g_cw_calls == 2, "ct_cal edge off -50 accepted, calls=%d", g_cw_calls);
+    CHECK(g_wex_calls == 2, "ct_cal edge off -50 accepted, calls=%d", g_wex_calls);
     send_ct_cal(0, 0, 0.0f, 0.0f);     // uncalibrated gain 0 is allowed
-    CHECK(g_cw_calls == 3, "ct_cal uncalibrated gain 0 accepted, calls=%d", g_cw_calls);
+    CHECK(g_wex_calls == 3, "ct_cal uncalibrated gain 0 accepted, calls=%d", g_wex_calls);
     send_ct_cal(0, 1, 10.01f, 0.0f);   // just above gain max
     send_ct_cal(0, 1, 1.0f, 50.01f);   // just above +offset max
     send_ct_cal(0, 1, 1.0f, -50.01f);  // just below -offset max
-    CHECK(g_cw_calls == 3, "ct_cal just-out-of-range values refused, calls=%d", g_cw_calls);
-    g_cw_ret = false; // LOW-5: do not leak the accepting fake into later scenarios (scenario_fuzz)
+    CHECK(g_wex_calls == 3, "ct_cal just-out-of-range values refused, calls=%d", g_wex_calls);
+    g_wex_ret = false; // LOW-5: do not leak the accepting fake into later scenarios (scenario_fuzz)
 }
 
 static void send_ceiling(float v)
@@ -1386,6 +1443,201 @@ static void scenario_reboot_rollback(void)
     s_peer_announce.version = saved_announce_version;
 }
 
+// --- sensor_reverify wiring (400b385f5 review) -------------------------------------
+
+static void send_set_config_tc(uint8_t tc)
+{
+    kilnlink_set_config_t m = { tc };
+    uint8_t p[KILNLINK_SET_CONFIG_LEN];
+    kilnlink_set_config_status_t st;
+    size_t n = kilnlink_set_config_encode(&m, p, sizeof(p), &st);
+    send_esp(p, (uint8_t)n);
+}
+
+static void fresh_context(uint8_t flags)
+{
+    s_context_lock = (SemaphoreHandle_t)1;
+    s_degraded_no_context = false;
+    g_any_current_present = false;
+    uint8_t cp[15 + 14 * 12];
+    uint8_t cn = build_context(cp, (uint8_t)(CONTEXT_FLAG_CONTEXT_VALID | flags), 41, 1);
+    send_esp(cp, cn);
+}
+
+static void scenario_reverify_wiring(void)
+{
+    config_store_record_t def;
+    config_store_default(&def);
+    uint8_t same = def.tc_type;
+    uint8_t diff = (uint8_t)((same == 4) ? 5 : 4);
+
+    // (a) negatives: no tc_type change => the latch is never noted.
+    commit_reset();
+    stage_u8(0x0105u, same);
+    {
+        float f = 800.0f;
+        uint8_t b[4];
+        memcpy(b, &f, 4);
+        send_set_param(0x0104u, KILNLINK_PARAM_TYPE_F32, b, 4);
+    }
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_cmd1(KILNLINK_COMMIT_CONFIG_CMD);
+    CHECK(g_wex_calls == 1, "reverify(a): commit with abs_max edit reached the write, calls=%d", g_wex_calls);
+    CHECK(!sensor_reverify_pending(), "reverify(a): commit_config without tc_type change never notes the latch");
+    CHECK(g_tc_reapply == 0, "reverify(a): no reapply either");
+
+    commit_reset();
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_set_config_tc(same);
+    CHECK(g_wex_calls == 1, "reverify(a): set_config same type reached the write, calls=%d", g_wex_calls);
+    CHECK(!sensor_reverify_pending() && g_tc_reapply == 0, "reverify(a): set_config with unchanged tc_type never notes the latch");
+
+    commit_reset();
+    stage_u8(0x0105u, same);
+    g_cur_tc = same;
+    g_wvol_ret = true;
+    send_cmd1(KILNLINK_APPLY_CONFIG_VOLATILE_CMD);
+    CHECK(g_wvol_calls == 1 && !sensor_reverify_pending() && g_tc_reapply == 0,
+          "reverify(a): volatile install with unchanged tc_type never notes the latch");
+
+    commit_reset();
+    g_wex_ret = true;
+    send_ct_cal(1, 1, 2.0f, 0.5f);
+    CHECK(g_wex_calls == 1 && !sensor_reverify_pending(), "reverify(a): SET_CT_CAL never notes the latch");
+    send_ceiling(1200.0f);
+    CHECK(!sensor_reverify_pending(), "reverify(a): ceiling never notes the latch");
+
+    // (a)/(d) positives: a real change notes it on every path, and the reapply is requested.
+    commit_reset();
+    stage_u8(0x0105u, diff);
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_cmd1(KILNLINK_COMMIT_CONFIG_CMD);
+    CHECK(sensor_reverify_pending(), "reverify: commit_config tc_type change notes the latch");
+
+    commit_reset();
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_set_config_tc(diff);
+    CHECK(sensor_reverify_pending(), "reverify: set_config tc_type change notes the latch");
+
+    // (d) volatile install incl. first commissioning (unset -> set) while heat is possible.
+    commit_reset();
+    stage_u8(0x0105u, diff);
+    g_cur_tc = same;
+    g_wvol_ret = true;
+    send_cmd1(KILNLINK_APPLY_CONFIG_VOLATILE_CMD);
+    CHECK(sensor_reverify_pending(), "reverify(d): volatile tc_type change notes the latch");
+    CHECK(g_tc_reapply == 1, "reverify(d): volatile tc_type change requests the reapply, got %d", g_tc_reapply);
+
+    // Deadlock fix: the ESP has asked for heat (firing start) but K4 is still off.
+    commit_reset();
+    fresh_context((uint8_t)(CONTEXT_FLAG_HEAT_REQUESTED | CONTEXT_FLAG_PROFILE_RUNNING));
+    stage_u8(0x0105u, diff);
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_cmd1(KILNLINK_COMMIT_CONFIG_CMD);
+    CHECK(g_wex_heat_safe == 0, "deadlock: ESP heat claim makes the flash-write gate unsafe");
+    CHECK(g_tc_reapply == 1 && !s_tc_type_reapply_pending,
+          "deadlock: commit_config reapplies while K4 is off despite the ESP heat claim (reapply=%d pending=%d)",
+          g_tc_reapply, (int)s_tc_type_reapply_pending);
+    CHECK(sensor_reverify_pending(), "deadlock: enable stays refused until verified");
+
+    commit_reset();
+    fresh_context((uint8_t)(CONTEXT_FLAG_HEAT_REQUESTED | CONTEXT_FLAG_PROFILE_RUNNING));
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_set_config_tc(diff);
+    CHECK(g_tc_reapply == 1 && !s_tc_type_reapply_pending && sensor_reverify_pending(),
+          "deadlock: set_config reapplies while K4 is off despite the ESP heat claim");
+
+    // Fail closed: K4 energized => no reapply, latch noted, retry armed; retry waits, then runs.
+    commit_reset();
+    fresh_context(CONTEXT_FLAG_HEAT_REQUESTED);
+    g_relay_energized = true;
+    stage_u8(0x0105u, diff);
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_cmd1(KILNLINK_COMMIT_CONFIG_CMD);
+    CHECK(g_tc_reapply == 0 && s_tc_type_reapply_pending && sensor_reverify_pending(),
+          "K4 energized: no reapply, retry armed, enable refused");
+    link_task_retry_pending_tc_type_reapply();
+    CHECK(g_tc_reapply == 0 && s_tc_type_reapply_pending, "K4 still energized: retry keeps waiting");
+    g_relay_energized = false;
+    g_enable_ever_seen = true;
+    g_enable_age_ms = 10;
+    link_task_retry_pending_tc_type_reapply();
+    CHECK(g_tc_reapply == 0 && s_tc_type_reapply_pending, "enable accepted <2s ago: retry keeps waiting");
+    g_enable_age_ms = LINK_TASK_TC_TYPE_GATE_ENABLE_RECENT_SAFE_WINDOW_MS;
+    link_task_retry_pending_tc_type_reapply();
+    CHECK(g_tc_reapply == 1 && !s_tc_type_reapply_pending,
+          "K4 off and settled: retry runs the reapply despite the ESP heat claim");
+    CHECK(sensor_reverify_pending(), "latch still pending until thermo_task verifies");
+    commit_reset();
+}
+
+static void frame_and_relay_stamps_move_one_tick_on(void)
+{
+    g_tick_ms += 1;
+    s_last_valid_frame_tick = g_tick_ms;
+    s_relay_on_since_tick = g_tick_ms;
+}
+
+// Clock/stamp order: the link task stamps a frame / the relay-on start one tick after the reader took the clock.
+// The age must stay small: a wrapped age reads the link as DOWN (guards go to link-dead handling) and the relays as
+// "on for 49 days" (S4 warning).
+static void scenario_clock_order(void)
+{
+    g_tick_ms = 5000;
+    s_valid_frame_seen = true;
+    s_last_valid_frame_tick = 4900;
+    g_after_tick_read = frame_and_relay_stamps_move_one_tick_on;
+    CHECK(link_task_link_up(), "a frame stamped right after the clock read keeps the link up");
+    CHECK(g_after_tick_read == NULL, "link_up: the forced interleaving happened");
+
+    g_tick_ms = 5000;
+    s_relay_on_continuous = true;
+    s_relay_on_since_tick = 4000;
+    g_after_tick_read = frame_and_relay_stamps_move_one_tick_on;
+    const uint32_t ms = link_task_get_relay_on_continuous_ms();
+    CHECK(g_after_tick_read == NULL && ms >= 900u && ms <= 1100u, "relay-on age stays about 1000 ms (no wrap to 49 days)");
+    s_relay_on_continuous = false;
+    s_valid_frame_seen = false;
+}
+
+static void current_stamped_one_tick_on(void)
+{
+    g_tick_ms += 1;
+    g_cur_snap.timestamp_ms = g_tick_ms;
+}
+
+// Clock order, status frame: the ADC task stamps the current reading one tick after the sender took the clock.
+// The wire amps must stay live (7 A), not turn NaN through a wrapped age.
+static void scenario_status_current_clock_order(void)
+{
+    reset_link_state();
+    memset(&g_cur_snap, 0, sizeof(g_cur_snap));
+    g_cur_snap.amps[0] = 7.0f;
+    g_tick_ms = 5000;
+    g_cur_snap.timestamp_ms = 4900;
+    g_after_clock_read = current_stamped_one_tick_on;
+    g_last_tx_len = 0;
+    link_task_send_status();
+    CHECK(g_after_clock_read == NULL, "status: the forced interleaving happened");
+    uint8_t raw[KILNLINK_FRAME_RAW_MAX];
+    kilnlink_frame_status_t st;
+    size_t rl = kilnlink_unstuff(g_last_tx, g_last_tx_len, raw, sizeof(raw), &st);
+    kilnlink_frame_t f;
+    memset(&f, 0, sizeof(f));
+    CHECK(rl != 0 && kilnlink_frame_decode(raw, rl, &f) == KILNLINK_FRAME_OK, "status frame decodes");
+    float a1 = 0.0f;
+    memcpy(&a1, &f.payload[KILNLINK_FRAME_A_OFF_AMPS1], sizeof(a1));
+    CHECK(a1 > 6.9f && a1 < 7.1f, "status: a current stamped right after the clock read still goes out as live amps");
+    memset(&g_cur_snap, 0, sizeof(g_cur_snap));
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1409,14 +1661,18 @@ int main(void)
     scenario_unknown_commands();
     printf("-> set_param_refusals\n");
     scenario_set_param_refusals();
+    scenario_set_param_discard_staged();
     printf("-> update_routing\n");
     scenario_update_routing();
     scenario_commit_config();
     scenario_apply_config_volatile();
+    scenario_reverify_wiring();
     scenario_set_ct_cal();
-    CHECK(!g_cw_ret, "set_ct_cal scenario leaves the accepting config-write fake reset (LOW-5)");
+    CHECK(!g_wex_ret, "set_ct_cal scenario leaves the accepting config-write fake reset (LOW-5)");
     scenario_ceiling_and_clock();
     scenario_reboot_rollback();
+    scenario_clock_order();
+    scenario_status_current_clock_order();
     printf("-> fuzz\n");
     scenario_fuzz();
     printf("test_link_task_fuzz: %d checks, %d failures\n", g_checks, g_fail);

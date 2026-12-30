@@ -234,6 +234,10 @@ void kiln_cfg_swap_worker_get_status(kiln_cfg_swap_job_state_t *out_state, int32
 // ---------------------------------------------------------------------------
 static bool s_test_profile_running = false;
 static bool s_test_autotune_running = false;
+/* CFGOWN: the zones batch owner is not under test here (see test_backup_real_stores.c); the others' refusal is "none". */
+bool zones_config_batch_begin(void) { return true; }
+void zones_config_batch_end(void) {}
+bool zones_config_batch_refuses_writer(void) { return false; }
 void relay_authority_heat_run_active(bool *profile_running_out, bool *autotune_running_out)
 {
     if (profile_running_out) *profile_running_out = s_test_profile_running;

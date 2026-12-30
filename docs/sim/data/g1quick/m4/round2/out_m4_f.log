@@ -1,0 +1,13 @@
+G1PROBELOG t=57401 s zone 1 PROBE START: reading 1189.1 setpoint 1212.8 error 23.7 pid_duty_before 0.455 (applied 0.455) model_hold 0.293
+G1PROBELOG t=57402 s zone 1 window 0 tick 0: guard_duty 1.000 applied_relay_on 1 pid_duty 0.456
+G1PROBELOG t=57403 s zone 1 window 0 tick 1: guard_duty 1.000 applied_relay_on 1 pid_duty 0.455
+G1PROBELOG t=57404 s zone 1 window 0 tick 2: guard_duty 1.000 applied_relay_on 1 pid_duty 0.457
+G1PROBELOG t=57405 s zone 1 window 0 tick 3: guard_duty 1.000 applied_relay_on 1 pid_duty 0.457
+G1PROBELOG t=57406 s zone 1 window 0 tick 4: guard_duty 1.000 applied_relay_on 1 pid_duty 0.456
+G1PROBELOG t=57407 s zone 1 window 0 tick 5: guard_duty 1.000 applied_relay_on 1 pid_duty 0.456
+G1PROBELOG t=57408 s zone 1 window 0 tick 6: guard_duty 1.000 applied_relay_on 1 pid_duty 0.455
+G1PROBELOG t=57409 s zone 1 window 0 tick 7: guard_duty 1.000 applied_relay_on 1 pid_duty 0.456
+G1PROBELOG t=57410 s zone 1 window 0 tick 8: guard_duty 1.000 applied_relay_on 1 pid_duty 0.454
+G1PROBELOG t=57411 s zone 1 window 0 tick 9: guard_duty 1.000 applied_relay_on 1 pid_duty 0.456
+G1PROBELOG t=57756 s zone 1 PROBE END after 355 s: reading 1197.9 setpoint 1212.8 error 14.9 reason error under 15 C
+RESULT h10 cone 6 hours 16.334 cone_bot_mid_top +0.09 +0.17 -0.73 peakS 1195 1200 1181 trips 0

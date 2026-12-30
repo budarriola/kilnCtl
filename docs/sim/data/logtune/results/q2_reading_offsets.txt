@@ -1,0 +1,8 @@
+clean n 620 ch2 dips<med-8: 0 (on 0 off 0)  off samples 134  |corr|>3: 9  duty>0.95: 0 min duty 0.71
+   raw mean on 948.36 off 946.83 ; act on 948.89 off 944.94; sd raw on 0.34
+dist1 n 102 ch2 dips<med-8: 2 (on 0 off 2)  off samples 18  |corr|>3: 17  duty>0.95: 2 min duty 0.37
+   raw mean on 951.35 off 945.81 ; act on 952.78 off 943.59; sd raw on 1.42
+late n 164 ch2 dips<med-8: 9 (on 1 off 8)  off samples 20  |corr|>3: 15  duty>0.95: 4 min duty 0.49
+   raw mean on 952.82 off 945.06 ; act on 953.16 off 948.00; sd raw on 2.41
+pre n 340 ch2 dips<med-8: 0 (on 0 off 0)  off samples 71  |corr|>3: 9  duty>0.95: 0 min duty 0.70
+   raw mean on 947.89 off 946.39 ; act on 948.41 off 944.53; sd raw on 0.60

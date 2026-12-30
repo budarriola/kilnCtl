@@ -1,0 +1,188 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_boot_pi.c b/firmware/KilnFW/App/drivers/control/autotune_boot_pi.c
+index 1397ee9c0..eb7926657 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_boot_pi.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_boot_pi.c
+@@ -113,10 +113,28 @@ void boot_pi_resp_tick(boot_pi_resp_t *r, float q, bool relay_on, float dt_s)
+     if (r->t_on_s >= 0.0f && r->l_meas_s <= 0.0f && q - r->q_on >= BOOT_PI_RESP_RISE_C) r->l_meas_s = r->t_s - r->t_on_s;
+ }
+ 
++#include <stdio.h>
++int g_fh_probe = 0; float g_fh_probe_w = 60.0f, g_fh_probe_x = 1.0f, g_fh_rate_id; int g_fh_cls_print;
++int g_fh_rule = 0; float g_fh_duty_avg = BOOT_PI_COLD_CAP, g_fh_budget_s = 10.0f, g_fh_round_s = 120.0f;
++
+ unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad, float dt_s, float ambient_c)
+ {
+     if (p->refused) return 0u;
+-    boot_pi_resp_tick(&p->resp, q, relay_on, dt_s); // measurement first: its clock also runs on a NaN-duty tick (as the legacy sim path does)
++    boot_pi_resp_tick(&p->resp, q, relay_on, dt_s);
++    if (relay_on && p->k_est <= 0.0f) p->pre_on_s += dt_s;
++    if (g_fh_probe && p->k_est <= 0.0f && isfinite(q)) {
++        if (p->pr_state == 0) {
++            if (p->pr_n < 5) { p->pr_base += q; p->pr_n++; if (p->pr_n == 5) p->pr_base /= 5.0f; }
++            if (relay_on) { p->pr_state = 1; p->pr_was_on = true; }
++        } else if (p->pr_state == 1) {
++            if (!relay_on) { p->pr_state = 2; p->pr_t_off = p->resp.t_s; p->pr_qn = 0; }
++        } else if (p->pr_state == 2) {
++            p->pr_q[p->pr_qn % 3] = q; p->pr_qn++;
++            if (p->pr_qn >= 3 && (p->pr_q[0] + p->pr_q[1] + p->pr_q[2]) / 3.0f >= p->pr_base + g_fh_probe_x) p->pr_state = 3;
++            else if (p->resp.t_s - p->pr_t_off >= g_fh_probe_w) p->pr_state = 4;
++            if (p->pr_state >= 3 && g_fh_cls_print) printf("  FH CLS %.2f %p %s t %.0f base %.2f now %.2f q0 %.2f ton %.0f pre %.0f toff %.0f\n", (double)g_fh_rate_id, (void *)p, p->pr_state == 3 ? "fast" : "slow", (double)p->resp.t_s, (double)p->pr_base, (double)q, (double)p->resp.q_on, (double)p->resp.t_on_s, (double)p->pre_on_s, (double)p->pr_t_off);
++        }
++    } // measurement first: its clock also runs on a NaN-duty tick (as the legacy sim path does)
+     // A non-finite reading or duty would poison the sums (and k' for good): taint the open block and skip the tick.
+     if (!isfinite(q) || !isfinite(duty)) {
+         p->acc_bad = true;
+@@ -134,6 +152,21 @@ unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad
+ float boot_pi_cap_duty(const boot_pi_t *p, float duty)
+ {
+     if (p->refused) return 0.0f;
++    if (g_fh_probe && p->k_est <= 0.0f) {
++        if (p->pr_state == 0) { if (p->pr_n < 5) return 0.0f; }
++        else if (p->pr_state == 1) { if (p->pre_on_s >= 1.0f) return 0.0f; }
++        else if (p->pr_state == 2) return 0.0f;
++        else if (p->pr_state == 3 && p->resp.l_meas_s <= 0.0f) {
++            const float allowed = g_fh_budget_s * (1.0f + floorf((p->resp.t_s - p->resp.t_on_s) / g_fh_round_s));
++            if (p->pre_on_s >= allowed) return 0.0f;
++        }
++    } else
++    if (g_fh_rule != 0 && p->k_est <= 0.0f && p->resp.t_on_s >= 0.0f) {
++        float allowed = 1.0e9f;
++        if (g_fh_rule == 1) allowed = 10.0f + g_fh_duty_avg * (p->resp.t_s - p->resp.t_on_s);
++        else if (g_fh_rule == 2 && p->resp.l_meas_s <= 0.0f) allowed = g_fh_budget_s * (1.0f + floorf((p->resp.t_s - p->resp.t_on_s) / g_fh_round_s));
++        if (p->pre_on_s >= allowed) return 0.0f;
++    }
+     if (p->k_est <= 0.0f && !(duty <= BOOT_PI_COLD_CAP)) return BOOT_PI_COLD_CAP; // NaN caps too
+     return duty;
+ }
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_boot_pi.h b/firmware/KilnFW/App/drivers/control/autotune_boot_pi.h
+index 297f7a591..0bee11d42 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_boot_pi.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_boot_pi.h
+@@ -59,6 +59,8 @@ typedef struct {
+     float    u[BOOT_PI_RING];        /* block mean relay duty, ring */
+     float    k_est;                  /* 0 until estimated */
+     float    kp, ti, kp_start;
++    float    pr_base, pr_t_off, pr_q[3]; uint8_t pr_state, pr_n, pr_qn; bool pr_was_on; /* FH PROBE */
++    float    pre_on_s;               /* FH PROTO: relay-on seconds delivered before k' */
+     boot_pi_resp_t resp;             /* E3z: the first-response measurement */
+     uint32_t nb;                     /* closed blocks */
+     uint16_t acc_n, o_n;
+@@ -83,6 +85,9 @@ unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad
+ 
+ /* The cold cap: the duty to command (duty itself once k' is known; 0 for a refused state; a NaN duty is capped). */
+ float boot_pi_cap_duty(const boot_pi_t *p, float duty);
++/* FH PROTO (host study only): rule 0 off (today), 1 duty scale, 2 budget until first response. */
++extern int g_fh_probe; extern float g_fh_probe_w, g_fh_probe_x, g_fh_rate_id; extern int g_fh_cls_print;
++extern int g_fh_rule; extern float g_fh_duty_avg, g_fh_budget_s, g_fh_round_s;
+ /* Integral to subtract at ramp-to-hold for a ramp of rate_c_per_s (0 when k' is unknown or ki <= 0). */
+ float boot_pi_unwind(const boot_pi_t *p, float rate_c_per_s, float ki);
+ 
+diff --git a/firmware/KilnFW/App/test/sim_autotune_e3q.c b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+index 2a8864793..f0c1f0444 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_e3q.c
++++ b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+@@ -120,6 +120,7 @@ static void e3q_ctx_init(e3q_ctx_t *c, int nz, const sfe_zone_t z[SFE_MAX_ZONES]
+     }
+ }
+ 
++static double s_fh_over = -1e9; static float s_fh_rate; static bool s_fh_pending; /* FH PROTO */
+ static const char *s_g1_who = "", *s_g1_tag = ""; /* diagnostic labels for the G1 log line */
+ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
+                       const bool relay[SFE_MAX_ZONES])
+@@ -175,6 +176,7 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
+                 g.sanity_rate_c_per_min = (rate_cpm > 0.0f && rate_cpm < 0.5f) ? rate_cpm : 0.5f;
+                 g.drift_hysteresis_c = mirror_drift_band(0.0f, false, lead[i]);
+             }
++            if (t_s < 3000.0f && (double)(rd[i] - sp[i]) > s_fh_over) s_fh_over = (double)(rd[i] - sp[i]); /* FH PROTO: bring-up overshoot */
+             g.frozen_window_s = 1.0e9f; /* guard 7 off: the noise-free hold looks frozen */
+             thermal_guard_input_t in;
+             memset(&in, 0, sizeof(in));
+@@ -257,9 +259,64 @@ static bool e3q_fx_tick(void)
+     return fx_tick();
+ }
+ 
++
++/* ---- FH PROTO (firstheat study, host only): the first-heat rule knobs ---- */
++#include "../drivers/control/autotune_boot_pi.h"
++static float fh_full_rate_cpm(const sim_kiln_cfg_t *cfg0)
++{
++    sim_kiln_cfg_t cfg = *cfg0;
++    cfg.sensor_noise_c = 0.0f; cfg.supply_walk_amp = 0.0f;
++    static sim_kiln_state_t st;
++    sim_kiln_reset(&st, &cfg);
++    float duty[SIM_KILN_MAX_ZONES];
++    for (int i = 0; i < SIM_KILN_MAX_ZONES; i++) duty[i] = 1.0f;
++    double a = 0.0, b = 0.0;
++    for (int t = 0; t < 360; t++) {
++        sim_kiln_step(&st, &cfg, duty, 1.0f);
++        if (t == 299) for (int z = 0; z < cfg.zone_count; z++) a += sim_kiln_reading_c(&st, &cfg, z);
++    }
++    for (int z = 0; z < cfg.zone_count; z++) b += sim_kiln_reading_c(&st, &cfg, z);
++    return (float)((b - a) / cfg.zone_count / 1.0); /* C per 60 s = C/min */
++}
++static void fh_flush(void)
++{
++    if (s_fh_pending && getenv("KILN_FH_PRINT")) printf("  FH BU rate %.2f over %.2f\n", (double)s_fh_rate, s_fh_over);
++    s_fh_pending = false;
++}
++static void fh_atexit(void) { fh_flush(); }
++static void fh_configure(const sim_kiln_cfg_t *plant)
++{
++    static bool reg; if (!reg) { reg = true; atexit(fh_atexit); }
++    fh_flush();
++    s_fh_over = -1e9; s_fh_pending = true;
++    const char *e = getenv("KILN_FH_RULE");
++    g_fh_rule = 0; g_fh_probe = 0;
++    float r_true = fh_full_rate_cpm(plant);
++    s_fh_rate = r_true; g_fh_rate_id = r_true; g_fh_cls_print = getenv("KILN_FH_PRINT") != NULL;
++    if (getenv("KILN_FH_PROBE")) {
++        g_fh_probe = 1; g_fh_probe_w = (float)atof(getenv("KILN_FH_PROBE")); g_fh_probe_x = getenv("KILN_FH_X") ? (float)atof(getenv("KILN_FH_X")) : 1.0f;
++        g_fh_budget_s = 10.0f; g_fh_round_s = getenv("KILN_FH_ROUND") ? (float)atof(getenv("KILN_FH_ROUND")) : 120.0f;
++        return;
++    }
++    if (getenv("KILN_FH_PRINT")) printf("  FH rate %.2f C/min (%d zones)\n", (double)r_true, plant->zone_count);
++    if (e == NULL || atoi(e) == 0 || getenv("KILN_FH_PABSENT")) return;
++    const int rule = atoi(e);
++    const float perr = getenv("KILN_FH_PERR") ? (float)atof(getenv("KILN_FH_PERR")) : 1.0f;
++    const float serr = getenv("KILN_FH_SERR") ? (float)atof(getenv("KILN_FH_SERR")) : 1.0f;
++    const bool cur = getenv("KILN_FH_CUR") != NULL;
++    const float r_est = r_true * (cur ? 1.0f : perr) / serr;
++    const float rref = getenv("KILN_FH_RREF") ? (float)atof(getenv("KILN_FH_RREF")) : 13.0f;
++    if (r_est <= rref) return; /* the kiln is not fast by the wizard's numbers: today's behaviour, bit-identical */
++    g_fh_rule = rule;
++    g_fh_duty_avg = BOOT_PI_COLD_CAP * rref / r_est;
++    const float rise = getenv("KILN_FH_RISE") ? (float)atof(getenv("KILN_FH_RISE")) : 6.0f;
++    g_fh_budget_s = fmaxf(1.0f, rise / (r_est / 60.0f));
++    g_fh_round_s = getenv("KILN_FH_ROUND") ? (float)atof(getenv("KILN_FH_ROUND")) : 120.0f;
++}
+ static void e3q_set_template(const sfe_cfg_t *t, float max_temp_c, float max_ramp)
+ {
+     sfe_cfg_t c = *t;
++    fh_configure(&c.plant);
+     if (s_e3q_seed) {
+         c.plant.supply_walk_amp = s_e3q_walk;
+         c.plant.supply_walk_seed = s_e3q_seed * 77u;
+@@ -540,6 +597,7 @@ static void e3q_zones_from_result(const m1_out_t *o, int nz, sfe_zone_t z[SFE_MA
+             const float scaled = fmaxf(0.25f * r->tan_l_s, 90.0f);
+             l_store = l_store - r->tan_l_s + scaled;
+         }
++        if (getenv("KILN_FH_PRINT")) printf("  FH GAIN z%d Kp %.5f Ti %.0f\n", i, (double)r->kp, (double)r->ti_s);
+         z[i].pid = (pid_cfg_t){.kp = r->kp, .ki = r->kp / r->ti_s, .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f, .pid_range_c = 25.0f};
+         e3q_fake_zone_from_result(r, i, o->t_test_c, s_at.az_t_amb_c, s_at.az_t_cp_c, l_store);
+         z[i].derive_range = getenv("KILN_E3Q_FIXRANGE") == NULL; /* diagnostic only: a fixed 25 C range instead of the derived one */
+@@ -623,6 +681,7 @@ static const e3q_preset_t k_set_full[] = {
+     {"small_tau60_pwr0p7", false}, {"small_tau60_pwr1p5", false}, {"size_90min_3z", false}, {"size_3h_3z", false}, {"size_3h_3z_b20", false},
+     {"size_3h_3z_pwr0p7", false}, {"size_6h_3z", false}, {"hold_0p86", false}, {"hold_1p10", false}, {"hold_1p20", false}, {"hold_1p10_6h", false}, {NULL, false}};
+ 
++static const e3q_preset_t k_set_owner[] = {{"owner_real", false}, {"owner_real_fast", false}, {"owner_real_slow", false}, {"small_tau30", false}, {"small_tau60", false}, {NULL, false}};
+ #define E3Q_MAX_SEEDS 20
+ /* E3y gate limits (worst seed M1 against ORACLE of the same seed unless "abs"): none is loosened to make a run pass, a failing preset is a KNOWN_FAIL entry. */
+ #define E3Q_RAW_ABS_C 5.0         /* raw (unsmoothed) entry overshoot, absolute (a cone is about 10-25 C wide; 0.35 cone is 4-8 C) */
+@@ -1371,6 +1430,7 @@ static void case_sweep(void)
+     const char *only = getenv("KILN_E3Q_ONLY");
+     const bool fire = !((e = getenv("KILN_E3Q_FIRE")) != NULL && !strcmp(e, "0")), table = getenv("KILN_E3Q_TABLE") != NULL;
+     const e3q_preset_t *list = full ? k_set_full : k_set_quick;
++    if (getenv("KILN_E3Q_SET") && !strcmp(getenv("KILN_E3Q_SET"), "owner")) list = k_set_owner;
+     s_fire_on = fire;
+     s_e3q_guard_abort = !((e = getenv("KILN_E3Q_GUARD_ABORT")) != NULL && !strcmp(e, "0"));
+     TEST_SECTION("E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, detector, guards, closed loop");

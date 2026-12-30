@@ -276,6 +276,7 @@ bool backup_json_field_str(const char *obj, const char *key, char *out, size_t c
 }
 
 #define BACKUP_JSON_MAX_DEPTH 32
+#define BACKUP_JSON_MAX_TOP_KEYS 128 /* the export writes about 30; see bj_no_dup_top_level_key() */
 
 static const char *bj_fail(char *err, size_t cap, const char *msg)
 {
@@ -351,10 +352,17 @@ static const char *bj_check_number(const char *p)
 static bool bj_no_dup_top_level_key(const char *doc, char *err, size_t err_cap)
 {
     const char *p = backup_json_skip_ws(doc) + 1;
+    unsigned keys = 0;
     for (;;) {
         p = backup_json_skip_ws(p);
         if (*p != '"') {
             return true; /* '}' -- end of object */
+        }
+        /* The comparison below walks every later key, so the time grows with the square of the key count (and each step skips a
+         * whole value). The export writes about 30 keys; a file with many more is not a backup and could keep the restore busy. */
+        if (++keys > BACKUP_JSON_MAX_TOP_KEYS) {
+            bj_fail(err, err_cap, "too many top-level entries for a backup file");
+            return false;
         }
         const char *ks = p + 1;
         const char *ke = ks;

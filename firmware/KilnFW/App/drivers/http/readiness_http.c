@@ -1,6 +1,7 @@
 #include "persist_scratch.h" // persist_scratch_alloc(): PSRAM-first scratch (IRAMGATE)
 #include "../common/json_escape_ctl.h"
 #include "readiness_http.h"
+#include "safety_trip_words.h"
 #include "web_auth_store.h" // FS-02 storage-reset latch
 #include "http_auth_disclosure_gate.h" // http_auth_may_disclose()
 #include "http_auth_http.h" // kiln_http_register() -- WEB_AUTH_PLAN.md section 5
@@ -20,6 +21,7 @@
 #include "cfg_fs_mount.h"
 #include "crash_report.h"
 #include "ct_verify_store.h"
+#include "hal_time.h" /* hal_time_now_us(): uptime for safety_link_never_up */
 #include "dashboard_http.h"
 #include "estop_verification.h"
 #include "nvs_report.h"
@@ -28,6 +30,8 @@
 #include "profiles_http.h"
 #include "config_divergence.h"
 #include "readiness_gate.h"
+#include "ct_topology.h"
+#include "safety_cfg_write.h" // ct staged latch
 #include "safety_cfg_store.h"
 #include "safety_ceiling_sync.h"
 #include "startup_faults.h"
@@ -36,6 +40,7 @@
 #include "wifi_prov.h"
 #include "wifi_provision_http.h"
 #include "zones_config_accessors.h"
+#include "setup_wizard_progress.h" // WIZ2-R2 M4: the step 4 "zone added" mark
 
 static const char *TAG = "readiness_http";
 
@@ -128,8 +133,9 @@ static size_t append_item(char *json, size_t cap, size_t o, bool first, const ch
     }
     int n = snprintf(json + o, cap - o,
                      "%s{\"key\":\"%s\",\"label\":\"%s\",\"status\":\"%s\",\"detail\":\"%s\","
-                     "\"fix_url\":\"%s\"}",
-                     first ? "" : ",", key, label, status_name(status), detail_esc, fix_url);
+                     "\"fix_url\":\"%s\"%s}",
+                     first ? "" : ",", key, label, status_name(status), detail_esc, fix_url,
+                     readiness_item_class_json(key));
     if (n < 0 || (size_t)n >= cap - o) {
         json[o] = '\0'; /* drop the partial object snprintf just wrote */
         *dropped = true;
@@ -216,17 +222,17 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         }
     }
 
-    /* 2. Thermocouple count / zone mapping. Gates almost everything below --
+    /* 2. Zone count and channel assignment. Gates almost everything below --
      * relay assignment, control mode, guard limits, calibration, and
      * autotune are all meaningless before the board knows how many zones
      * exist (bullet 2's example is literally this one). */
     {
         readiness_status_t st = thermo_count > 0 ? READY_OK : READY_NOT_DONE;
         char detail[READINESS_DETAIL_MAX];
-        snprintf(detail, sizeof(detail), "%u of %u channels configured", thermo_count,
+        snprintf(detail, sizeof(detail), "%u of %u zones configured", thermo_count,
                  (unsigned)MAX31856_CHANNEL_COUNT);
         size_t before_o = o;
-        o = append_item(json, item_cap, o, first, "thermo_count", "Thermocouple count / zone mapping", st,
+        o = append_item(json, item_cap, o, first, "thermo_count", "Zones (count and channel assignment)", st,
                         detail, "/settings/zones", &dropped);
         if (o != before_o) {
             first = false;
@@ -239,7 +245,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         char detail[READINESS_DETAIL_MAX];
         if (thermo_count == 0) {
             st = READY_CANNOT_YET;
-            snprintf(detail, sizeof(detail), "set thermocouple count first");
+            snprintf(detail, sizeof(detail), "set up zones first");
         } else {
             uint8_t assigned = 0;
             for (uint8_t i = 0; i < thermo_count; i++) {
@@ -273,33 +279,30 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
      * TODO.md 8.3's honesty note); closing it would need a persisted
      * "mode explicitly set" flag this pass does not add. */
     {
-        readiness_status_t st = (thermo_count > 0) ? READY_OK : READY_CANNOT_YET;
         char detail[READINESS_DETAIL_MAX];
-        if (thermo_count == 0) {
-            snprintf(detail, sizeof(detail), "set thermocouple count first");
-        } else {
-            /* Per zone, OFF is a legitimate choice and this item says so. But
-             * if EVERY zone is OFF the board cannot heat at all, and reporting
-             * that as "ok" is what let a bench firing run its full length with
-             * a climbing target and no relay ever closing while this page said
-             * the board was ready. One zone off is a choice; all of them off
-             * is a kiln that does nothing. */
-            uint8_t heating = 0;
-            for (uint8_t i = 0; i < thermo_count; i++) {
-                zone_control_mode_t m = ZONE_CONTROL_MODE_OFF;
-                if (zones_config_get_control_mode(i, &m) && m != ZONE_CONTROL_MODE_OFF) {
-                    heating++;
-                }
-            }
-            if (heating == 0) {
-                st = READY_NOT_DONE;
-                snprintf(detail, sizeof(detail),
-                         "every zone is OFF -- no firing can heat anything");
-            } else {
-                snprintf(detail, sizeof(detail), "%u of %u zones can heat (OFF is a valid choice)",
-                         (unsigned)heating, (unsigned)thermo_count);
+        /* Per zone, OFF is a legitimate choice and this item says so. If EVERY zone is OFF the board cannot heat at all, and
+         * reporting that as "ok" is what let a bench firing run its full length with a climbing target and no relay ever
+         * closing while this page said the board was ready. A heater zone with a relay that is OFF next to heating ones is
+         * named (WIZ2-R2 M4): not_done only while step 4 still carries the "zone added" mark. */
+        uint8_t heating = 0, off_heater_mask = 0;
+        for (uint8_t i = 0; i < thermo_count && i < 8u; i++) {
+            zone_control_mode_t m = ZONE_CONTROL_MODE_OFF;
+            bool have = zones_config_get_control_mode(i, &m);
+            zone_type_t zt = ZONE_TYPE_HEATER;
+            (void)zones_config_get_zone_type(i, &zt);
+            uint8_t rmask = 0;
+            (void)zones_config_get_relay_mask(i, &rmask);
+            if (have && m != ZONE_CONTROL_MODE_OFF) {
+                heating++;
+            } else if (zt == ZONE_TYPE_HEATER && rmask != 0u) {
+                off_heater_mask |= (uint8_t)(1u << i);
             }
         }
+        setup_wizard_step_t s4;
+        bool zone_added = setup_wizard_progress_get_step(4, &s4) == ESP_OK && s4.state == SETUP_WIZ_STEP_PENDING &&
+                          strcmp(s4.note, READINESS_STEP4_ZONE_ADDED_NOTE) == 0;
+        readiness_status_t st = readiness_control_mode_status(thermo_count, heating, off_heater_mask, zone_added, detail,
+                                                              sizeof(detail));
         size_t before_o = o;
         o = append_item(json, item_cap, o, first, "control_mode", "Control mode chosen per zone", st, detail,
                         "/settings/zones", &dropped);
@@ -325,7 +328,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         char detail[READINESS_DETAIL_MAX];
         if (thermo_count == 0) {
             st = READY_CANNOT_YET;
-            snprintf(detail, sizeof(detail), "set thermocouple count first");
+            snprintf(detail, sizeof(detail), "set up zones first");
         } else {
             uint8_t set_count = 0, off_unset_count = 0, heating_unset_count = 0;
             for (uint8_t i = 0; i < thermo_count; i++) {
@@ -345,19 +348,19 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             st = readiness_guard_max_temp_status(thermo_count, set_count, heating_unset_count);
             if (st == READY_NOT_DONE) {
                 snprintf(detail, sizeof(detail),
-                         "%u zone(s) can heat but have no max_temp_c ceiling -- starting a firing will be refused",
+                         "%u zone(s) can heat but have no Max temp ceiling -- starting a firing will be refused",
                          (unsigned)heating_unset_count);
             } else if (st == READY_OK) {
-                snprintf(detail, sizeof(detail), "all %u zones have an explicit max_temp_c ceiling",
+                snprintf(detail, sizeof(detail), "all %u zones have an explicit Max temp ceiling",
                          thermo_count);
             } else {
                 snprintf(detail, sizeof(detail),
-                         "%u zone(s) have max_temp_c 0, but all are OFF and cannot heat",
+                         "%u zone(s) have Max temp 0, but all are OFF and cannot heat",
                          (unsigned)off_unset_count);
             }
         }
         size_t before_o = o;
-        o = append_item(json, item_cap, o, first, "guard_max_temp", "Guard limits (max_temp_c)", st, detail,
+        o = append_item(json, item_cap, o, first, "guard_max_temp", "Guard limits (Max temp)", st, detail,
                         "/settings/zones", &dropped);
         if (o != before_o) {
             first = false;
@@ -384,7 +387,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             }
             if (set_count == 0) {
                 st = READY_DELIBERATELY_OFF;
-                snprintf(detail, sizeof(detail), "cross_zone_max_delta_c is 0 (guard disabled) on all zones");
+                snprintf(detail, sizeof(detail), "Cross-zone plausibility is 0 (guard disabled) on all zones");
             } else {
                 st = READY_OK;
                 snprintf(detail, sizeof(detail), "%u of %u zones have the guard configured", set_count,
@@ -425,7 +428,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         char detail[READINESS_DETAIL_MAX];
         if (thermo_count == 0) {
             st = READY_CANNOT_YET;
-            snprintf(detail, sizeof(detail), "set thermocouple count first");
+            snprintf(detail, sizeof(detail), "set up zones first");
         } else {
             /* There is no standalone zones_config_get_cal() getter -- reuse
              * zones_config_apply_cal(), which returns raw_c + cal_offset_c
@@ -507,7 +510,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         char detail[READINESS_DETAIL_MAX];
         if (thermo_count == 0) {
             st = READY_CANNOT_YET;
-            snprintf(detail, sizeof(detail), "set thermocouple count first");
+            snprintf(detail, sizeof(detail), "set up zones first");
         } else {
             uint8_t tuned = 0;
             for (uint8_t i = 0; i < thermo_count; i++) {
@@ -534,8 +537,8 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
                      thermo_count);
         }
         size_t before_o = o;
-        o = append_item(json, item_cap, o, first, "autotune", "Autotune run per zone (or gains by hand)", st,
-                        detail, "/settings/zones", &dropped);
+        o = append_item(json, item_cap, o, first, "autotune", "Autotune run (or gains by hand)", st,
+                        detail, "/settings/zones#azAutotuneCard", &dropped);
         if (o != before_o) {
             first = false;
         }
@@ -631,6 +634,11 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         }
         /* ctfx LOW-3: name the fitted-but-uncalibrated CT channel(s) that keep
          * the Pico's S9 warn-only. */
+        /* Which CT channels are fitted uses the derived topology (ct_topology.h). Whether the map is REQUIRED mirrors
+         * the Pico (config_params_all_required_set): the raw committed 0x031F, not the derived value -- e.g. map
+         * {0,0,0} reads 0x031F=1 on the Pico (not identity) yet is not "summed" for fitted channels. */
+        uint8_t raw_topology_value = ct_topology_value;
+        ct_topology_value = ct_topology_committed_summed(NULL, NULL) ? 1u : 0u;
         uint8_t uncal_mask = readiness_uncalibrated_fitted_ct_mask(ct_installed_value, ct_topology_value,
                                                                    zone_ct_map_set, zone_ct_channel, k_ct_positive);
 
@@ -642,7 +650,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             if (!safety_cfg_store_get_by_index(i, &p)) {
                 continue;
             }
-            if (!readiness_param_required_for_commissioning(p.param_id, ct_installed_value, ct_topology_value)) {
+            if (!readiness_param_required_for_commissioning(p.param_id, ct_installed_value, raw_topology_value)) {
                 excluded++;
                 continue;
             }
@@ -751,7 +759,10 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             st = READY_CANNOT_YET;
         }
         char detail[READINESS_DETAIL_MAX];
-        if (blocked) {
+        if (blocked && pico_auto_update_state_is_post_install_hold()) {
+            /* OTA review M3: the short post-install hold (bounded ~3 min), not a failed update. */
+            snprintf(detail, sizeof(detail), "%.190s", pico_auto_update_state_reason());
+        } else if (blocked) {
             snprintf(detail, sizeof(detail), "%s",
                      "safety processor firmware VERSION MISMATCH could not be auto-updated");
         } else if (warning) {
@@ -851,9 +862,11 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         if (!link_up) {
             snprintf(detail, sizeof(detail), "safety link is down -- cannot tell tripped from unknown");
         } else if (trip_mask != 0u) {
-            snprintf(detail, sizeof(detail),
-                     "safety processor has an ACTIVE trip latched (diag_trip_mask 0x%04X) -- firing will be refused",
-                     (unsigned)trip_mask);
+            int n = snprintf(detail, sizeof(detail), "safety trip latched (diag_trip_mask 0x%04X): ",
+                             (unsigned)trip_mask);
+            if (n > 0 && (size_t)n < sizeof(detail)) {
+                safety_trip_mask_words(trip_mask, detail + n, sizeof(detail) - (size_t)n);
+            }
         } else {
             snprintf(detail, sizeof(detail), "no guard is currently tripped");
         }
@@ -880,9 +893,14 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
                 break;
             }
         }
-        readiness_status_t st = (zones_valid && all_mounted) ? READY_OK : READY_NOT_DONE;
+        /* A stored zone-zone relay overlap loads (legal before B1) but blocks a firing start. */
+        char zone_conflict[96];
+        bool has_conflict = zones_valid && zones_config_get_live_conflict(zone_conflict, sizeof(zone_conflict));
+        readiness_status_t st = readiness_zones_storage_status(zones_valid, all_mounted, has_conflict);
         char detail[READINESS_DETAIL_MAX];
-        if (!zones_valid) {
+        if (has_conflict) {
+            snprintf(detail, sizeof(detail), "%s; fix on the zones page", zone_conflict);
+        } else if (!zones_valid) {
             zones_cfg_load_fault_t zfault;
             bool has_fault = zones_config_get_load_fault(&zfault);
             readiness_zones_storage_detail(detail, sizeof(detail), has_fault, zfault.reason);
@@ -1005,6 +1023,30 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         }
     }
 
+    /* 15-bis. L7: the safety processor has never answered since boot (warning; not in the firing gate). */
+    {
+        bool link_up = false, ever_heard = false;
+        dashboard_http_get_safety_link_heard(&link_up, &ever_heard);
+        const uint32_t uptime_s = (uint32_t)(hal_time_now_us() / 1000000);
+        readiness_status_t st = readiness_safety_link_never_up_status(link_up, ever_heard, uptime_s);
+        char detail[READINESS_DETAIL_MAX];
+        if (st == READY_NOT_DONE) {
+            snprintf(detail, sizeof(detail),
+                     "no frame from the safety processor since boot (%us up) -- check the Pico, its wiring and the link",
+                     (unsigned)uptime_s);
+        } else if (st == READY_CANNOT_YET) {
+            snprintf(detail, sizeof(detail), "waiting for the first frame from the safety processor after boot");
+        } else {
+            snprintf(detail, sizeof(detail), "safety processor has answered since boot");
+        }
+        size_t before_o = o;
+        o = append_item(json, item_cap, o, first, "safety_link_never_up", "Safety link up since boot", st, detail,
+                        "/safety", &dropped);
+        if (o != before_o) {
+            first = false;
+        }
+    }
+
     /* 15a. H9 CT alarm -- current with every relay off. BLOCKS a firing (same
      * predicate readiness_gate.h calls). The detail carries the live channel
      * and peak; ct_leak_alarm_describe() never emits a quote or backslash. */
@@ -1023,6 +1065,18 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         size_t before_o = o;
         o = append_item(json, item_cap, o, first, "ct_leak_alarm", "No current with relays off", st, leak_detail,
                         "/safety", &dropped);
+        if (o != before_o) {
+            first = false;
+        }
+    }
+
+    /* 15a2. CT values left staged on the safety processor by a failed CT setup (advisory, only listed while
+     * latched): the next commit from any writer would commit them, so writers are refused until the kiln is
+     * power-cycled or CT setup runs again. */
+    if (safety_cfg_write_ct_staged_latched()) {
+        size_t before_o = o;
+        o = append_item(json, item_cap, o, first, "ct_staged", "CT values staged on the safety processor",
+                        READY_CANNOT_YET, safety_cfg_write_ct_staged_latch_text(), "/safety", &dropped);
         if (o != before_o) {
             first = false;
         }
@@ -1151,7 +1205,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             char detail[READINESS_DETAIL_MAX];
             snprintf(detail, sizeof(detail),
                      "zone %u to aux relay %u unfinished (stage %u of 4); resume: move_zone_to_aux=%u resume=1 relay=%u",
-                     (unsigned)jr.zone, (unsigned)jr.relay, (unsigned)jr.stage, (unsigned)jr.zone,
+                     (unsigned)jr.zone + 1u, (unsigned)jr.relay, (unsigned)jr.stage, (unsigned)jr.zone,
                      (unsigned)jr.relay);
             size_t before_o = o;
             o = append_item(json, item_cap, o, first, "zone_aux_conversion", "Zone-to-aux conversion unfinished",

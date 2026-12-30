@@ -97,6 +97,14 @@ class BuildPostFieldsTest(unittest.TestCase):
         self.assertFalse(any(k.startswith("rule") for k in keys))
 
 
+    def test_trims_never_sent_unless_cleared(self):
+        """v5 (WP5c): default sends no trim field (the board keeps stored trims); clear_trims sends clear_trims=1."""
+        segments = [ProfileSegment(target_c=100.0, ramp_c_per_hr=60.0, dwell_min=0)]
+        self.assertNotIn("clear_trims", [k for k, _ in pehc.build_post_fields(0, "P", 0b1, segments)])
+        fields = pehc.build_post_fields(0, "P", 0b1, segments, clear_trims=True)
+        self.assertIn(("clear_trims", "1"), fields)
+
+
 class FieldDriftTest(unittest.TestCase):
     """Parses the field stems straight out of firmware source rather than a
     second hand-copied list, per this module's own docstring convention."""

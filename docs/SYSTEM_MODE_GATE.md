@@ -52,7 +52,7 @@ through this one function, which checks (in order) `readiness_gate_refuses_
 start()` (`:184`, itself folding in `boot_guard_is_recovery_mode()` per
 `readiness_gate.c:47` and the safety-trip state per `readiness_gate.c:54-58`),
 the `s_exec.lock == NULL`/recovery check (`:194`), profile/zones validity,
-and `ota_http_heat_blocked_by_update()` (`:286`). `autotune_engine.c:962-978`
+and `ota_http_heat_blocked_by_update()` (`:286`). `autotune_engine.c`
 documents and implements the identical pattern for autotune's three start
 functions. **This is already the shape Phase 6 should generalize** — one
 owning function, one call site per engine, every transport gets the same
@@ -115,7 +115,7 @@ inconsistent in wording.
 | Action | HTTP | UART bridge | LCD | Notes |
 |---|---|---|---|---|
 | Start profile | `dashboard_exec_http.c` → `profile_executor_run()`'s single choke point (2.2): `readiness_gate_refuses_start()` + prestart NULL-lock/recovery + OTA interlock, plus an HTTP-only `recovery_mode_refuses_start()` pre-check for a nicer message | same choke point, via `uart_bridge_ext_control.c`'s `RUN` command | same choke point, via `ui_page_home_actions.c`/`ui_page_profile_detail.c` | Fully gated on all three transports; only the recovery-mode *wording* differs (2.4) |
-| Start autotune | `dashboard_autotune_http.c` → same pattern (`autotune_engine.c:962-978`) | same choke point | same choke point | Mirrors profile start |
+| Start autotune | `dashboard_autotune_http.c` → same pattern (`autotune_engine.c`) | same choke point | same choke point | Mirrors profile start |
 | Zones/config write during a firing | `zones_http.c`/`zones_http_post.c` — **no `PROFILE_EXEC_*`/is-running check found**, only a comment noting the handler keeps its own possibly-stale view | not exposed on the UART bridge today | n/a | Value-bound checks (guard-5) exist; a mode check ("a firing is in progress") does not |
 | Manual relay write (HTTP `/api/relay`, UART `SET_RELAY`/`SET_RELAY_MASK`, LCD manual override) | `kiln_io_owner`'s single choke point (`relay_on_blocked()` family) checks safety-fault + OTA interlock | same choke point | same choke point | **Headline gap (2.5): no `PROFILE_EXEC_RUNNING`/autotune-running check anywhere in this already-unified choke point** |
 | Factory reset | `factory_reset.c`: `ota_http_authenticate_request()` (auth) then `ota_http_check_interlocks()` (OTA interlock only) | not exposed | not exposed | No explicit firing/autotune-running check distinct from the OTA interlock |
@@ -266,7 +266,7 @@ shape as `test_readiness_gate.c`'s full-cross-product test and
    `backup_import.c` (top of `backup_import_post_handler()`),
    `zones_http_pid.c` (`POST /api/zones/pid`, revoking its prior deliberate
    carve-out that allowed PID-only edits even while a firing was
-   RUNNING/PAUSED), `iter_tune_http.c`'s `restore_commissioned`, and
+   RUNNING/PAUSED), and
    `adaptive_tune_http.c`'s `enable`/`revert` handlers — per owner decision
    Q2 above (refuse all zones/config writes while a firing or autotune run
    is active, not scoped to zones the run touches). Autotune/adaptive_tune's
@@ -287,8 +287,8 @@ shape as `test_readiness_gate.c`'s full-cross-product test and
    `test_zones_http.c`'s
    `test_zones_post_refused_by_mode_gate_before_interlock`.
    **Handler-level gate coverage:** `kiln_cfg_http.c` and `backup_import.c`
-   (`test_kiln_cfg_http.c`, `test_backup_import.c`), `zones_http_pid.c` and
-   `iter_tune_http.c` (`test_zones_http.c`, `test_iter_tune_http.c`), and
+   (`test_kiln_cfg_http.c`, `test_backup_import.c`), `zones_http_pid.c`
+   (`test_zones_http.c`), and
    `uart_bridge_ext_control.c`'s `SET_ZONE_PID`/`SET_ZONE_MODEL` UART entry
    point (`test_uart_bridge_ext_control_gate.c`, its own executable in
    `build_host_tests.ps1`).
@@ -310,9 +310,9 @@ shape as `test_readiness_gate.c`'s full-cross-product test and
    depends on (`FACTORY_RESET_ERR_MODE_GATE_REFUSED`, never
    `ESP_ERR_INVALID_STATE`).
 6. **LANDED, 2026-10-08** -- `tools/check_system_mode_gate_call_sites.ps1`: explicit
-   allowlist (19 files, 23 entries) of the handlers/helpers that must contain a
+   allowlist (27 entries) of the handlers/helpers that must contain a
    `system_mode_gate_check()` call (zones POST/PID, kiln_cfg apply, backup_import,
-   iter_tune restore, adaptive_tune enable/revert, factory_reset, cfgfs format, recovery boot,
+   adaptive_tune enable/revert, factory_reset, cfgfs format, recovery boot,
    aux outputs, zone aux convert, UART zones write, relay choke point, update stage write and
    settings, start profile/autotune). Fails if an entry disappears, loses its call, the entry
    count changes, or an unlisted driver file adds a call. Presence-in-function only; "gate
@@ -381,8 +381,7 @@ IMPLEMENTER.md discipline before merge; no slice depends on a later one.
 Owner decision: `POST /api/autotune/accept` (and the UART bridge
 `AUTOTUNE_CMD_ACCEPT`, and so the PcTools `autotune_accept` tool) is refused
 while a firing or autotune run is active, because accept writes zone PID gains
-and optionally `max_ramp`. The gate sits in `autotune_engine_accept()`
-(`autotune_engine_guard.c`), the single choke point, using
+and optionally `max_ramp`. The gate sits in the all-zones accept (`autotune_engine_accept_allzones()`, `autotune_engine_allzones_accept.c`; the one-zone `autotune_engine_accept()` was removed 2026-12-28, OLDTUNE-D), the single choke point, using
 `SYS_ACTION_WRITE_ZONES_CONFIG` before any mutation; the result struct carries
 `refused_by_mode_gate`/`mode_reason`, which HTTP maps to the standard 409 via
 `system_mode_gate_http_send_refusal()` and UART returns as the reply reason.
@@ -391,3 +390,52 @@ Host test: `test_autotune_engine_accept_refused_by_mode_gate_while_running`.
 Route inventory: autotune/accept is now gated. The owner chose to leave these
 ungated: `ramp_assist`, `watchdog_cfg`, `rate_guard/auto`,
 `relay_cycles/restore`, `kiln_configs` save/import.
+
+## Settings are never locked by temperature (owner 2026-12-26)
+
+"Don't lock any settings while idle." `ota_interlock_check()` (used by `ota_http_check_interlocks()`
+and the update variants) has no temperature rule any more: the old 100 C
+ceiling (rule 6c / step 7), the "zone N is at X" refusal, the "zone N temperature is not available" refusal and the
+"no thermocouple reading is available" refusal are gone, together with the snapshot's `temp_ceiling_c`, `j7_*`,
+`config_write`, `firmware_update` and the per-zone `actual_*`/`no_tc` fields. Idle means: no update in flight, safety
+link up (or acknowledged), no autotune, no profile running or paused, no interrupted firing, no sweep or guided
+calibration, and every relay off (an unreadable relay state counts as on). The temperature refusals are gone; the
+other refusals and their order are unchanged. Two routes are stricter than before about relays: factory reset, software
+reset and kiln config apply/delete used to refuse only on relays a configured zone owns, and now refuse on ANY
+energized relay, a manually switched spare one included. Software reset and factory reset are exempt from the
+unreadable-relay refusal (not from a relay that reads ON) while no zones are configured
+(`ota_http_check_reset_interlocks()`), so a never-configured board with a dead I/O expander can still be reset from
+the web. Routes and paths that use it: POST /api/zones, POST /api/backup/import (and its dry run), factory reset,
+kiln config apply/delete (web, through `kiln_cfg_store_apply`/`kiln_cfg_swap`; no LCD caller exists), software reset,
+and every firmware update route. Not settings, so unchanged: autotune start temperature rules, current sweep and
+calibration runs. The safety processor settings routes (`safety_cfg_http.c`) never had an ESP-side temperature rule. The
+Pico no longer has an update temperature ceiling either (removed 2026-12-18, `update_task.c`); its other update
+preconditions are its own.
+A max temperature saved below the live reading is the one new rule, and it judges a VALUE, not a setting. Lowering a
+zone maximum lowers the Pico S1 ceiling (`safety_ceiling_sync_apply_lower()`); S1 trips after 3 consecutive readings
+(about 300 ms) above it, relays off, latched, and the trip clear is refused while the hottest reading is still above the
+ceiling. So a save, backup import (dry run included) or kiln config apply whose new ceiling is LOWER than today's and
+below the hottest valid live reading plus 10 C is refused with the plain sentence "The kiln is at 883 F now. Set the
+maximum temperature to 901 F or more, or save it after the kiln cools." (the owner's selected unit; the second number
+is the reading plus 10 C rounded up). "Old" is the HIGHER of the ceiling the ESP's zones require and the Pico's cached
+ceiling, because the lowering acts on the Pico's value. Nothing else in the same request is written (atomic, as
+before). A direct write of `abs_max_temp_c` (param 0x0104, `POST /api/safety_cfg`, `commissioning_post_locked()`) follows
+the same rule and sentence. If the scratch memory for the zones save cannot be allocated the whole save answers 500
+with a plain sentence; the check is never skipped. Rules: only a LOWERED ceiling can refuse (unchanged or raised always saves); a
+missing, faulted or stale reading never refuses; no safety link never refuses (nothing would be lowered); a new ceiling
+of 0 (no zone has a positive maximum) is "no opinion". The reading is the hottest valid raw reading (no calibration, as
+the context frame sends it) of ALL three thermocouple channels, whatever the current wiring says, plus the Pico's own J7
+(`ota_http_live_hottest_for_ceiling()`); an open, faulted, over-range, stale or unconnected channel is ignored. It is registered
+with `safety_ceiling_sync_set_live_reading_source()`. Code: `safety_ceiling_policy_lowered_below_live()` (pure),
+`safety_ceiling_sync_check_lowered_vs_live()` (zones POST at `zones_http_post.c`, backup import in `backup_import.c`
+before the dry-run return) and `safety_ceiling_sync_check_target_vs_live()` (the kiln config swap, step 1, before any
+snapshot; the web path is its only caller). The zones POST answers 409 `max_temp_below_live` with the sentence in
+`reason`; a config apply is accepted (202) and then ends `done_failed` with the sentence; a backup import answers through
+the import's plain error text; the safety_cfg write answers `{"ok":false,"reason":...}`.
+A factory reset needs no check: it erases only the ESP's storage and reboots (`factory_reset.c`); it never writes the
+Pico ceiling, so it cannot trigger S1. Afterwards the ESP's default zone maxima sit below the Pico's old ceiling, and the
+existing ceiling-match readiness item (`safety_ceiling_match`) blocks a firing until the next zones save, import or config apply brings the two ceilings
+together; that save is the one the value check judges. Proposal, not built: none is needed unless the owner wants a
+hot-kiln factory reset to be able to lower the Pico ceiling by itself (see the HOTSAVE row in ROADMAP.md).
+
+Single-zone autotune Accept: removed 2026-12-28 (OLDTUNE-D) with the one-zone autotunes; the all-zones Accept records and compares per-zone signatures (`az_sig`).

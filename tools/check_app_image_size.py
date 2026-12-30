@@ -8,7 +8,7 @@ does NOT gate this: it only hard-fails when a binary fits NO app-type
 partition, and a build that overflowed `app` would still print only a warning
 if it happened to fit another one. This script is the independent gate.
 
-Two bounds, both enforced:
+Three limits, all enforced (the third is the M8 95% headroom gate):
   1. the `app` row of --partitions-csv (default firmware/KilnFW/partitions.csv),
      read via kilnctrl.partition_table.parse_partitions_csv, so a shrunken row
      is caught; and
@@ -37,7 +37,9 @@ DEFAULT_PARTITIONS_CSV = os.path.join(_REPO_ROOT, "firmware", "KilnFW", "partiti
 DEFAULT_APP_BIN = os.path.join(_REPO_ROOT, "firmware", "KilnFW", "build", "KilnCtrl.bin")
 DEFAULT_PARTITION_NAME = "app"
 APP_SIZE_CEILING = 0x400000  # 4 MiB: the plan's fixed app size; the other half is `stage`
-_CRITICAL_FREE_FRACTION = 0.05
+# M8 (OTA review 2026-12-18): headroom gate. The image may use at most 95% of the bound; beyond that the
+# next feature overflows `app` with no warning period (the image was ~87.5% of 4 MiB when this was added).
+HEADROOM_MAX_USED_FRACTION = 0.95
 
 
 def _skip(reason: str) -> int:
@@ -90,14 +92,19 @@ def run(partitions_csv: str, app_bin: str, partition_name: str, ceiling: int = A
             f"{bound} B (0x{bound:x}) {partition_name!r} bound by {over} B (0x{over:x})."
         )
 
+    if bound and image_size > bound * HEADROOM_MAX_USED_FRACTION:
+        return _fail(
+            f"application image {app_bin} is {image_size} B (0x{image_size:x}), {image_size / bound:.1%} of the "
+            f"{bound} B (0x{bound:x}) {partition_name!r} bound: over the {HEADROOM_MAX_USED_FRACTION:.0%} headroom "
+            "limit. Shrink the image (or deliberately change the partition table and this limit)."
+        )
+
     free = bound - image_size
     frac = free / bound if bound else 0.0
     print(
         f"PASS: application image {app_bin} is {image_size} B (0x{image_size:x}); "
         f"{partition_name!r} bound {bound} B (0x{bound:x}); {free} B ({frac:.0%}) free."
     )
-    if frac < _CRITICAL_FREE_FRACTION:
-        print(f"Warning: the {partition_name!r} partition is nearly full ({frac:.0%} free)!")
     return 0
 
 

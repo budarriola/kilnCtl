@@ -269,6 +269,7 @@ def test_default_names_and_slot_counts_agree_between_python_and_powershell(monke
 # ---- 2026-10-07 gate rewrite: records, tickets, max hold, status, parity -----
 
 import json  # noqa: E402
+import pathlib  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 
@@ -417,6 +418,11 @@ def test_status_shows_live_holder_free_slot_and_compiler_child(monkeypatch, tmp_
     _prefixes(monkeypatch, heavy=2)
     exe = tmp_path / "cl.exe"  # a process whose image name matches the compiler regex
     shutil.copy(_PY, exe)
+    # A relocated python.exe dies with 0xC0000135 without its runtime DLLs beside it
+    # (uv-managed builds), and cannot find its stdlib without PYTHONHOME.
+    monkeypatch.setenv("PYTHONHOME", sys.base_prefix)
+    for dll in pathlib.Path(_PY).parent.glob("*.dll"):
+        shutil.copy(dll, tmp_path / dll.name)
     code = ("import subprocess,sys,time\nfrom mcpkit import buildgate as b\n"
             "with b.kiln_build_gate('statusproc'):\n"
             "    subprocess.Popen([sys.argv[1], '-c', 'import time; time.sleep(30)'])\n"

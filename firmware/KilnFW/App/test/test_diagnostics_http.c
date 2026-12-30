@@ -255,8 +255,10 @@ static uint32_t g_rc_restore_counts[RELAY_CYCLES_COUNT];
 static uint8_t g_rc_restore_mask;
 static int g_rc_restore_calls;
 static relay_cycles_restore_result_t g_rc_restore_result;
-void relay_cycles_budget(uint8_t r, relay_cycles_budget_t *out) { (void)r; memset(out, 0, sizeof(*out)); }
-bool relay_cycles_reset(unsigned r) { g_rc_reset_calls++; g_rc_reset_arg = r; return g_rc_reset_ok; }
+static uint32_t g_rc_live_cycles; /* what relay_cycles_budget() reports as the live count */
+static bool g_rc_reset_busy;      /* reset refused before it changed anything (a save held the save lock) */
+void relay_cycles_budget(uint8_t r, relay_cycles_budget_t *out) { (void)r; memset(out, 0, sizeof(*out)); out->cycles = g_rc_live_cycles; }
+bool relay_cycles_reset(unsigned r) { g_rc_reset_calls++; g_rc_reset_arg = r; if (g_rc_reset_busy) return false; g_rc_live_cycles = 0; return g_rc_reset_ok; }
 bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t mask, relay_cycles_restore_result_t *res)
 {
     g_rc_restore_calls++;
@@ -282,7 +284,15 @@ esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *), void *arg)
 static bool g_ra_enabled;
 static esp_err_t g_ra_set_err;
 bool ramp_assist_cfg_enabled(void) { return g_ra_enabled; }
+static uint16_t g_ra_pct = 100;
+uint16_t ramp_assist_cfg_stretch_max_pct(void) { return g_ra_pct; }
 esp_err_t ramp_assist_cfg_set_enabled(bool e) { if (g_ra_set_err == ESP_OK) g_ra_enabled = e; return g_ra_set_err; }
+esp_err_t ramp_assist_cfg_set_stretch_max_pct(uint16_t p) { if (g_ra_set_err == ESP_OK) g_ra_pct = p; return g_ra_set_err; }
+esp_err_t ramp_assist_cfg_set_all(bool e, uint16_t p)
+{
+    if (g_ra_set_err == ESP_OK) { g_ra_enabled = e; g_ra_pct = p; }
+    return g_ra_set_err;
+}
 
 // cfg_fs
 static bool g_cfg_avail = true;
@@ -351,7 +361,6 @@ DW_FAKE(adaptive_tune_get_kibase_dualwrite_status)
 DW_FAKE(aux_outputs_cfg_get_dualwrite_status)
 DW_FAKE(ct_verify_store_get_dualwrite_status)
 DW_FAKE(display_power_cfg_get_dualwrite_status)
-DW_FAKE(iter_tune_store_get_dualwrite_status)
 DW_FAKE(kiln_cfg_store_get_dualwrite_status)
 DW_FAKE(live_profile_get_dualwrite_status)
 DW_FAKE(profiles_builtin_get_dualwrite_status)
@@ -387,6 +396,10 @@ static bool g_dm_relay_on;
 static int g_dm_relay_calls;
 /* HR-01: controllable run state for the cfgfs file POST mode gate. */
 static bool g_run_profile, g_run_autotune;
+/* CFGOWN: the zones batch owner is not under test here (see test_backup_real_stores.c); the others' refusal is "none". */
+bool zones_config_batch_begin(void) { return true; }
+void zones_config_batch_end(void) {}
+bool zones_config_batch_refuses_writer(void) { return false; }
 void relay_authority_heat_run_active(bool *profile, bool *autotune) { *profile = g_run_profile; *autotune = g_run_autotune; }
 bool danger_mode_active(void) { return g_dm_active; }
 bool danger_mode_get_heat_requested(void) { return false; }
@@ -782,6 +795,25 @@ static void test_watchdog_ramp(void)
     ramp_assist_post_handler(&s_req);
     TEST_CHECK(s_status == 200 && g_ra_enabled, "ramp_assist POST enabled=1 applied");
 
+    /* C2: stretch_max_pct. */
+    world_reset();
+    set_body("stretch_max_pct=250");
+    ramp_assist_post_handler(&s_req);
+    TEST_CHECK(s_status == 200 && g_ra_pct == 250 && !g_ra_enabled, "ramp_assist POST pct only: pct applied, enabled kept");
+    world_reset();
+    set_body("enabled=1&stretch_max_pct=0");
+    ramp_assist_post_handler(&s_req);
+    TEST_CHECK(s_status == 200 && g_ra_pct == 0 && g_ra_enabled, "ramp_assist POST both fields applied (pct 0 is valid)");
+    const char *pbad[] = {"stretch_max_pct=301", "stretch_max_pct=1000", "stretch_max_pct=-1", "stretch_max_pct=",
+                          "stretch_max_pct=abc", "stretch_max_pct=1.5", NULL};
+    for (int i = 0; pbad[i]; i++) {
+        world_reset();
+        g_ra_pct = 100;
+        set_body(pbad[i]);
+        ramp_assist_post_handler(&s_req);
+        TEST_CHECK(s_status == 400 && g_ra_pct == 100, "ramp_assist POST: out-of-range/malformed pct refused, unchanged");
+    }
+
     world_reset();
     set_body("enabled=1");
     g_ra_set_err = ESP_FAIL;
@@ -831,6 +863,23 @@ static void test_relay_cycles(void)
     g_rc_reset_ok = false;
     relay_cycles_reset_post_handler(&s_req);
     TEST_CHECK(s_status >= 500 && !body_has("\"ok\":true"), "relay_cycles reset: persist failure is not success");
+
+    world_reset();
+    set_body("relay=2");
+    g_rc_live_cycles = 500;
+    g_rc_reset_ok = false;
+    relay_cycles_reset_post_handler(&s_req);
+    TEST_CHECK(s_status == 500 && body_has("RAM only"), "relay_cycles reset: zeroed but not saved says so");
+
+    world_reset();
+    set_body("relay=2");
+    g_rc_live_cycles = 500;
+    g_rc_reset_busy = true;
+    relay_cycles_reset_post_handler(&s_req);
+    TEST_CHECK(s_status == 503 && body_has("not reset") && !body_has("RAM only"),
+               "relay_cycles reset: refused because a save is running says the count was not reset");
+    g_rc_reset_busy = false;
+    g_rc_live_cycles = 0;
 
     world_reset();
     s_req.content_len = 0;

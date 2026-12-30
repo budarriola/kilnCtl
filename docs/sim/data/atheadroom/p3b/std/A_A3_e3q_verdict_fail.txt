@@ -1,0 +1,5 @@
+E3Q verdict: FAIL (4446/4449 checks passed)
+EXITED 1 after 399 s
+  FAIL sim_autotune_e3q.c:1394: asym_unc_power70: exactly 2 fired runs Accept would refuse (got 1)
+  FAIL sim_autotune_e3q.c:1371: asym_unc_power70@fitfail: exactly 2 fired runs Accept would refuse (got 1)
+  FAIL sim_autotune_e3q.c:1648: k_shift asym_unc_power70 cap_runs has a hit (not resolved-but-listed: remove the entry)

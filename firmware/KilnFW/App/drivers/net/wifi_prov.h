@@ -99,6 +99,7 @@
 #include <string.h>
 
 #include "esp_err.h"
+#include "../common/json_escape_ctl.h" /* AUDIT5 LOW-3: wifi_prov_scan_json_format() */
 
 #ifdef __cplusplus
 extern "C" {
@@ -332,6 +333,22 @@ bool wifi_prov_is_sta_connected(void);
  * read, same convention as wifi_prov_is_sta_connected() above. */
 bool wifi_prov_get_ap_pending_teardown(void);
 
+/* What the board can say about the password the operator just submitted (owner task writes, readers do a
+ * plain single-byte read like the getters above). The page shows it next to the connection state so it never
+ * says "connected" about a password that was not used. */
+typedef enum {
+    WIFI_PROV_JOIN_NOTE_NONE = 0,
+    WIFI_PROV_JOIN_NOTE_TRYING_NEW,  /* the new credentials are being tried; the stored ones are kept */
+    WIFI_PROV_JOIN_NOTE_USING_OLD,   /* the stored credentials are in use, the new ones are not confirmed yet */
+    WIFI_PROV_JOIN_NOTE_REJECTED,    /* the router refused the new password; the stored ones are in use */
+    WIFI_PROV_JOIN_NOTE_KEPT_OLD,    /* connected with the stored credentials; the new ones were not used */
+    WIFI_PROV_JOIN_NOTE_GAVE_UP,     /* the new credentials never joined within the bounded time; dropped */
+    WIFI_PROV_JOIN_NOTE_REJECTED_FIRST, /* the router refused the first network's password; nothing else is stored */
+} wifi_prov_join_note_t;
+wifi_prov_join_note_t wifi_prov_get_join_note(void);
+/* JSON token for the note ("" for none). */
+const char *wifi_prov_join_note_name(wifi_prov_join_note_t note);
+
 /* Writes the station IP as dotted-quad text into out (out_cap must be at
  * least 16). Writes an empty string and returns ESP_ERR_INVALID_STATE if not
  * currently connected -- there is nothing to report, not a failure of this
@@ -525,6 +542,7 @@ typedef struct {
     const char *ip_mode, *static_ip_field, *static_netmask_field, *static_gateway_field;
     const char *static_dns_field, *static_dns2_field;
     bool sta_connected, ap_password_known, ap_password_set, ap_pending_teardown;
+    const char *join_note; /* wifi_prov_join_note_name(), NULL = none */
     int sta_rssi;
     unsigned ap_clients;
     const char *recovery_hint; /* NULL when the saved-networks record is not refused */
@@ -539,12 +557,13 @@ static inline int wifi_prov_status_json_format(char *buf, size_t cap, const wifi
                     "\"static_netmask\":%s,\"static_gateway\":%s,"
                     "\"static_dns\":%s,\"static_dns2\":%s,"
                     "\"ap_password_known\":%s,\"ap_password_set\":%s,"
-                    "\"ap_pending_teardown\":%s,\"saved_nets_refused\":%s%s%s%s}",
+                    "\"ap_pending_teardown\":%s,\"join_note\":\"%s\",\"saved_nets_refused\":%s%s%s%s}",
                     in->mode, in->state, in->ssid_field, in->sta_connected ? "true" : "false", in->sta_ip_field,
                     in->ap_ssid_escaped, in->ap_password_escaped, in->sta_rssi, in->ap_clients, in->ip_mode,
                     in->static_ip_field, in->static_netmask_field, in->static_gateway_field,
                     in->static_dns_field, in->static_dns2_field, in->ap_password_known ? "true" : "false",
                     in->ap_password_set ? "true" : "false", in->ap_pending_teardown ? "true" : "false",
+                    in->join_note ? in->join_note : "",
                     in->recovery_hint ? "true" : "false", in->recovery_hint ? ",\"recovery_hint\":\"" : "",
                     in->recovery_hint ? in->recovery_hint : "", in->recovery_hint ? "\"" : "");
 }
@@ -571,6 +590,79 @@ static inline bool wifi_prov_ap_password_arg_valid(const char *password, size_t 
         return false;
     }
     return len == 0 || memchr(password, '\0', len) == NULL;
+}
+
+/* AUDIT5 LOW-3: the GET /scan body. A 32-character name escapes to up to 64 bytes and each entry carries ~45 bytes
+ * of fields, so 20 entries need up to ~2200 B; the old 1296 B buffer dropped the tail silently. Hidden networks
+ * (empty name) are not listed (the page has "Other network..." for typing one), a name repeated by a mesh is listed
+ * once (first = strongest-first order of the scan). Returns the body length, or -1 when `cap` is too small (the
+ * handler then answers 500, never a cut body). `cap` of WIFI_PROV_SCAN_JSON_CAP always suffices for 20 entries. */
+#define WIFI_PROV_SCAN_JSON_CAP ((size_t)20 * 128 + 32)
+static inline int wifi_prov_scan_json_format(const wifi_prov_scan_result_t *r, size_t count, char *buf, size_t cap)
+{
+    if (!buf || cap < 3) {
+        return -1;
+    }
+    size_t o = 0;
+    size_t listed = 0;
+    buf[o++] = '[';
+    for (size_t i = 0; i < count; i++) {
+        if (r[i].ssid[0] == '\0') {
+            continue;
+        }
+        bool dup = false;
+        for (size_t j = 0; j < i; j++) {
+            if (strcmp(r[j].ssid, r[i].ssid) == 0) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) {
+            continue;
+        }
+        char esc[WIFI_PROV_SSID_MAX_LEN * 2 + 1]; /* cut at a character boundary if control bytes expand more */
+        kiln_json_escape_ctl(r[i].ssid, esc, sizeof(esc));
+        int n = snprintf(buf + o, cap - o, "%s{\"ssid\":\"%s\",\"rssi\":%d,\"secure\":%s}", listed == 0 ? "" : ",",
+                         esc, (int)r[i].rssi, r[i].secure ? "true" : "false");
+        if (n < 0 || (size_t)n >= cap - o) {
+            return -1;
+        }
+        o += (size_t)n;
+        listed++;
+    }
+    if (o + 2 > cap) {
+        return -1;
+    }
+    buf[o++] = ']';
+    buf[o] = '\0';
+    return (int)o;
+}
+
+/* Station password rule (AUDIT5 MEDIUM-1): empty (open network), 8-63 characters, or exactly 64 hex digits (a raw
+ * PSK). Everything else can never join, so it is refused rather than stored. */
+static inline bool wifi_prov_sta_password_arg_valid(const char *password, size_t len)
+{
+    if (!password || len > WIFI_PROV_PASSWORD_MAX_LEN) {
+        return false;
+    }
+    if (len == 0) {
+        return true;
+    }
+    if (memchr(password, '\0', len) != NULL) {
+        return false;
+    }
+    if (len < 8) {
+        return false;
+    }
+    if (len == 64) {
+        for (size_t i = 0; i < len; i++) {
+            char c = password[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 #ifdef __cplusplus

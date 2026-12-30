@@ -238,7 +238,7 @@ bool link_frame_unpack_context(const uint8_t *payload, uint8_t length, context_s
         z->sample_counter = zp[10];
         z->tc_type = zp[11];
         z->tc_fault = zp[12];
-        // zp[13] reserved, ignored.
+        z->conv_counter = zp[13]; // protocol 20; 0 from an older ESP (link_task gates trust on the announced version)
     }
 
     return true;

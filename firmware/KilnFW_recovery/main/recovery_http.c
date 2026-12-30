@@ -50,6 +50,7 @@
 #include "recovery_apply_esp.h"
 #include "recovery_health_policy.h"
 #include "recovery_image_check.h"
+#include "kiln/boot_guard_layout.h"
 #include "recovery_io.h"
 #include "recovery_lcd.h"
 #include "recovery_lcd_policy.h"
@@ -81,8 +82,8 @@ static const char *const WIFI_RESET_KEYS[] = {
 };
 
 #define KILN_NVS_PARTITION "kiln_nvs"
-#define BOOT_GUARD_NAMESPACE "kiln_cfg"
-#define BOOT_GUARD_KEY "bootguard"
+#define BOOT_GUARD_NAMESPACE BOOT_GUARD_NVS_NAMESPACE
+#define BOOT_GUARD_KEY BOOT_GUARD_NVS_KEY
 #define BOOT_GUARD_KEY_LEGACY "count"
 #define BOOT_GUARD_NAMESPACE_LEGACY "boot_guard"
 

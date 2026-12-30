@@ -1,0 +1,18 @@
+rows 223 223 223
+#14 [-- M1 hold-limited kiln (top element x0.78 and x0.74): the climb detector ends the climb i] big_underpowered_top 
+    base: T_test 968.2 (T* 952.1) true hold 0.872 flags 0x10146 15.3 h | 0.80: T_test 940.2 hold 0.834 flags 0x40146 14.9 h | 0.85: T_test 968.2 hold 0.872 flags 0x10146 15.3 h
+#15 [-- M1 hold-limited kiln (top element x0.78 and x0.74): the climb detector ends the climb i] big_underpowered_top 
+    base: T_test 936.4 (T* 919.3) true hold 0.874 flags 0x10146 15.5 h | 0.80: T_test 890.8 hold 0.811 flags 0x410146 15.3 h | 0.85: T_test 929.6 hold 0.864 flags 0x10146 15.4 h
+#16 [-- M1 forced no-fit: every zone without a grey-box store, the (i) fallback with k'_ramp fr] big_underpowered_top 
+    base: T_test 925.6 (T* 919.3) true hold 0.859 flags 0x10146 15.3 h | 0.80: T_test 890.8 hold 0.811 flags 0x410146 15.3 h | 0.85: T_test 925.6 hold 0.859 flags 0x10146 15.3 h
+#17 [-- M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62 / x0.58 / x0.55: flagged resu] big_underpowered_top PRESET weak top x0.78 -> DONE flags 0x10146 T_test 968.2 C at 15.29 h 
+    base: T_test 968.2 (T* 952.1) true hold 0.872 flags 0x10146 15.3 h | 0.80: T_test 940.2 hold 0.834 flags 0x40146 14.9 h | 0.85: T_test 968.2 hold 0.872 flags 0x10146 15.3 h
+#18 [-- M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62 / x0.58 / x0.55: flagged resu] big_underpowered_top PRESET weak top x0.74 -> DONE flags 0x10146 T_test 936.4 C at 15.53 h 
+    base: T_test 936.4 (T* 919.3) true hold 0.874 flags 0x10146 15.5 h | 0.80: T_test 890.8 hold 0.811 flags 0x410146 15.3 h | 0.85: T_test 929.6 hold 0.864 flags 0x10146 15.4 h
+#19 [-- M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62 / x0.58 / x0.55: flagged resu] big_underpowered_top PRESET weak top x0.70 -> DONE flags 0x81014C T_test 904.6 C at 15.76 h
+    base: T_test 904.6 (T* 885.3) true hold 0.877 flags 0x81014C 15.8 h | 0.80: T_test 852.0 hold 0.804 flags 0x40144 16.0 h | 0.85: T_test 865.6 hold 0.823 flags 0x40144 15.4 h
+#25 [-- M1 dead zone 1 aborts naming zone 1 with relays off; a 50 % weak top element stops flag] big_coupling_strong PRESET big_coupling_strong + weak top x0.62 -> state 5 flags 0x81010E 
+    base: T_test 1103.0 (T* 1050.0) true hold 0.922 flags 0x81010E 15.7 h | 0.80: T_test 1055.7 hold 0.858 flags 0xC1014E 15.5 h | 0.85: T_test 1103.0 hold 0.922 flags 0x81010E 15.7 h
+#29 [-- M1 dead zone 1 aborts naming zone 1 with relays off; a 50 % weak top element stops flag] big_uncoupled PRESET weak middle zone x0.50 (big_uncoupled) -> state 5 flags 0x81014
+    base: T_test 913.1 (T* 913.7) true hold 0.849 flags 0x81014E 15.7 h | 0.80: T_test 853.2 hold 0.769 flags 0x40146 15.3 h | 0.85: T_test 891.1 hold 0.819 flags 0x410146 15.4 h
+changed rows: 8

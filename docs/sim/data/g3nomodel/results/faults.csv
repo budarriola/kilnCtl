@@ -1,0 +1,1591 @@
+plant,fault,ct,seed,mode,inj_s,inj_C,end_s,trip_guard,trip_s,trip_zone,trip_txt,trip_C,delay_s
+own3_Ln,weld0_start,1,0,0,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,1,1,0,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,1,2,0,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,0,0,0,5,23,481,guard 3,481,0,rate,99.0,476
+own3_Ln,weld0_start,0,1,0,5,23,481,guard 3,481,0,rate,99.0,476
+own3_Ln,weld0_start,0,2,0,5,23,481,guard 3,481,0,rate,99.0,476
+own3_Ln,weld0_300,1,0,0,6517,300,9985,guard 3,9985,0,ct,433.0,3468
+own3_Ln,weld0_300,1,1,0,6519,300,9986,guard 3,9986,0,ct,433.0,3467
+own3_Ln,weld0_300,1,2,0,6518,300,9987,guard 3,9987,0,ct,433.0,3469
+own3_Ln,weld0_300,0,0,0,6517,300,9880,guard 3,9880,0,rate,430.0,3363
+own3_Ln,weld0_300,0,1,0,6519,300,9880,guard 3,9880,0,rate,430.0,3361
+own3_Ln,weld0_300,0,2,0,6518,300,9880,guard 3,9880,0,rate,430.0,3362
+own3_Ln,weld0_hold,1,0,0,9041,400,10110,guard 3,10110,0,ct,433.0,1069
+own3_Ln,weld0_hold,1,1,0,9047,400,10114,guard 3,10114,0,ct,433.0,1067
+own3_Ln,weld0_hold,1,2,0,9045,400,10118,guard 3,10118,0,ct,433.0,1073
+own3_Ln,weld0_hold,0,0,0,9041,400,10060,guard 3,10060,0,rate,432.0,1019
+own3_Ln,weld0_hold,0,1,0,9047,400,10120,guard 3,10120,0,rate,433.0,1073
+own3_Ln,weld0_hold,0,2,0,9045,400,10120,guard 3,10120,0,rate,433.0,1075
+own3_Ln,weld2_300,1,0,0,6351,300,7669,guard 3,7669,0,ct,351.0,1318
+own3_Ln,weld2_300,1,1,0,6352,300,7669,guard 3,7669,0,ct,351.0,1317
+own3_Ln,weld2_300,1,2,0,6351,300,7669,guard 3,7669,0,ct,351.0,1318
+own3_Ln,weld2_300,0,0,0,6351,300,7987,guard 3,7987,0,margin,359.0,1636
+own3_Ln,weld2_300,0,1,0,6352,300,7994,guard 3,7994,0,margin,361.0,1642
+own3_Ln,weld2_300,0,2,0,6351,300,7991,guard 3,7991,0,margin,360.0,1640
+own3_Ln,weld1_300,1,0,0,6475,300,6849,guard 3,6849,0,ct,318.0,374
+own3_Ln,weld1_300,1,1,0,6476,300,6849,guard 3,6849,0,ct,318.0,373
+own3_Ln,weld1_300,1,2,0,6476,300,6849,guard 3,6849,0,ct,318.0,373
+own3_Ln,weld1_300,0,0,0,6475,300,7022,guard 3,7022,0,margin,323.0,547
+own3_Ln,weld1_300,0,1,0,6476,300,7021,guard 3,7021,0,margin,323.0,545
+own3_Ln,weld1_300,0,2,0,6476,300,7023,guard 3,7023,0,margin,324.0,547
+own3_Ln,leak25_0_start,1,0,0,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,1,1,0,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,1,2,0,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,0,0,0,5,23,20307,,,,,,
+own3_Ln,leak25_0_start,0,1,0,5,23,20310,,,,,,
+own3_Ln,leak25_0_start,0,2,0,5,23,20475,,,,,,
+own3_Ln,leak25_0_300,1,0,0,6517,300,22343,,,,,,
+own3_Ln,leak25_0_300,1,1,0,6519,300,22407,,,,,,
+own3_Ln,leak25_0_300,1,2,0,6518,300,22261,,,,,,
+own3_Ln,leak25_0_300,0,0,0,6517,300,22343,,,,,,
+own3_Ln,leak25_0_300,0,1,0,6519,300,22407,,,,,,
+own3_Ln,leak25_0_300,0,2,0,6518,300,22261,,,,,,
+own3_Ln,swap02_start,1,0,0,5,23,3366,guard 3,3366,0,margin,114.0,3361
+own3_Ln,swap02_start,1,1,0,5,23,3277,guard 3,3277,0,margin,112.0,3272
+own3_Ln,swap02_start,1,2,0,5,23,3365,guard 3,3365,0,margin,114.0,3360
+own3_Ln,swap02_start,0,0,0,5,23,2517,guard 3,2517,0,margin,101.0,2512
+own3_Ln,swap02_start,0,1,0,5,23,2447,guard 3,2447,0,margin,99.0,2442
+own3_Ln,swap02_start,0,2,0,5,23,2518,guard 3,2518,0,margin,101.0,2513
+own3_Ln,swap02_300,1,0,0,6517,300,10642,,,,,,
+own3_Ln,swap02_300,1,1,0,6519,300,10640,,,,,,
+own3_Ln,swap02_300,1,2,0,6518,300,10642,,,,,,
+own3_Ln,swap02_300,0,0,0,6517,300,10642,,,,,,
+own3_Ln,swap02_300,0,1,0,6519,300,10640,,,,,,
+own3_Ln,swap02_300,0,2,0,6518,300,10642,,,,,,
+own3_L,weld0_start,1,0,0,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,1,1,0,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,1,2,0,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,0,0,0,5,26,1050,guard 3,1050,0,margin,141.0,1045
+own3_L,weld0_start,0,1,0,5,26,1052,guard 3,1052,0,margin,141.0,1047
+own3_L,weld0_start,0,2,0,5,26,1048,guard 3,1048,0,margin,141.0,1043
+own3_L,weld0_300,1,0,0,6221,300,8970,guard 3,8970,0,ct,417.0,2749
+own3_L,weld0_300,1,1,0,6223,300,8970,guard 3,8970,0,ct,417.0,2747
+own3_L,weld0_300,1,2,0,6222,300,8970,guard 3,8970,0,ct,417.0,2748
+own3_L,weld0_300,0,0,0,6221,300,9496,guard 3,9496,0,rate,428.0,3275
+own3_L,weld0_300,0,1,0,6223,300,9496,guard 3,9496,0,rate,428.0,3273
+own3_L,weld0_300,0,2,0,6222,300,9496,guard 3,9496,0,rate,428.0,3274
+own3_L,weld0_hold,1,0,0,9041,396,9690,guard 3,9690,0,ct,421.0,649
+own3_L,weld0_hold,1,1,0,9047,394,9750,guard 3,9750,0,ct,422.0,703
+own3_L,weld0_hold,1,2,0,9045,395,9750,guard 3,9750,0,ct,422.0,705
+own3_L,weld0_hold,0,0,0,9041,396,9668,guard 3,9668,0,rate,420.0,627
+own3_L,weld0_hold,0,1,0,9047,394,9788,guard 3,9788,0,rate,423.0,741
+own3_L,weld0_hold,0,2,0,9045,395,10276,guard 3,10276,0,rate,432.0,1231
+own3_L,weld2_300,1,0,0,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,1,1,0,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,1,2,0,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,0,0,0,6048,300,6936,guard 3,6936,0,margin,332.0,888
+own3_L,weld2_300,0,1,0,6048,300,6940,guard 3,6940,0,margin,332.0,892
+own3_L,weld2_300,0,2,0,6048,300,6937,guard 3,6937,0,margin,332.0,889
+own3_L,weld1_300,1,0,0,6064,300,8769,guard 3,8769,0,ct,404.0,2705
+own3_L,weld1_300,1,1,0,6065,300,8769,guard 3,8769,0,ct,404.0,2704
+own3_L,weld1_300,1,2,0,6065,300,8769,guard 3,8769,0,ct,404.0,2704
+own3_L,weld1_300,0,0,0,6064,300,9308,guard 3,9308,0,rate,408.0,3244
+own3_L,weld1_300,0,1,0,6065,300,9308,guard 3,9308,0,rate,408.0,3243
+own3_L,weld1_300,0,2,0,6065,300,9308,guard 3,9308,0,rate,408.0,3243
+own3_L,leak25_0_start,1,0,0,5,26,17461,,,,,,
+own3_L,leak25_0_start,1,1,0,5,26,17469,,,,,,
+own3_L,leak25_0_start,1,2,0,5,26,17431,,,,,,
+own3_L,leak25_0_start,0,0,0,5,26,17461,,,,,,
+own3_L,leak25_0_start,0,1,0,5,26,17469,,,,,,
+own3_L,leak25_0_start,0,2,0,5,26,17431,,,,,,
+own3_L,leak25_0_300,1,0,0,6221,300,21116,,,,,,
+own3_L,leak25_0_300,1,1,0,6223,300,21005,,,,,,
+own3_L,leak25_0_300,1,2,0,6222,300,21133,,,,,,
+own3_L,leak25_0_300,0,0,0,6221,300,21116,,,,,,
+own3_L,leak25_0_300,0,1,0,6223,300,21005,,,,,,
+own3_L,leak25_0_300,0,2,0,6222,300,21133,,,,,,
+own3_L,swap02_start,1,0,0,5,26,2083,guard 3,2083,0,margin,105.0,2078
+own3_L,swap02_start,1,1,0,5,26,2090,guard 3,2090,0,margin,104.0,2085
+own3_L,swap02_start,1,2,0,5,26,2089,guard 3,2089,0,margin,105.0,2084
+own3_L,swap02_start,0,0,0,5,26,1430,guard 3,1430,0,margin,86.0,1425
+own3_L,swap02_start,0,1,0,5,26,1432,guard 3,1432,0,margin,86.0,1427
+own3_L,swap02_start,0,2,0,5,26,1430,guard 3,1430,0,margin,86.0,1425
+own3_L,swap02_300,1,0,0,6221,300,12641,guard 4,12641,0,,388.0,6420
+own3_L,swap02_300,1,1,0,6223,300,12467,guard 4,12467,0,,387.0,6244
+own3_L,swap02_300,1,2,0,6222,300,12585,guard 4,12585,0,,387.0,6363
+own3_L,swap02_300,0,0,0,6221,300,11190,guard 3,11190,0,margin,381.0,4969
+own3_L,swap02_300,0,1,0,6223,300,11171,guard 3,11171,0,margin,381.0,4948
+own3_L,swap02_300,0,2,0,6222,300,11274,guard 3,11274,0,margin,380.0,5052
+own1_Ln,weld0_start,1,0,0,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,1,1,0,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,1,2,0,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,0,0,0,5,23,383,guard 3,383,0,margin,127.0,378
+own1_Ln,weld0_start,0,1,0,5,23,381,guard 3,381,0,margin,127.0,376
+own1_Ln,weld0_start,0,2,0,5,23,381,guard 3,381,0,margin,127.0,376
+own1_Ln,weld0_300,1,0,0,7493,300,7770,guard 3,7770,0,ct,311.0,277
+own1_Ln,weld0_300,1,1,0,7335,300,7590,guard 3,7590,0,ct,306.0,255
+own1_Ln,weld0_300,1,2,0,7499,300,7770,guard 3,7770,0,ct,309.0,271
+own1_Ln,weld0_300,0,0,0,7493,300,7911,guard 3,7911,0,margin,321.0,418
+own1_Ln,weld0_300,0,1,0,7335,300,7729,guard 3,7729,0,margin,316.0,394
+own1_Ln,weld0_300,0,2,0,7499,300,7909,guard 3,7909,0,margin,319.0,410
+own1_Ln,weld0_hold,1,0,0,10806,394,11010,guard 3,11010,0,ct,396.0,204
+own1_Ln,weld0_hold,1,1,0,10616,374,10830,guard 3,10830,0,ct,395.0,214
+own1_Ln,weld0_hold,1,2,0,10738,374,10950,guard 3,10950,0,ct,394.0,212
+own1_Ln,weld0_hold,0,0,0,10806,394,11174,guard 3,11174,0,margin,407.0,368
+own1_Ln,weld0_hold,0,1,0,10616,374,10999,guard 3,10999,0,margin,406.0,383
+own1_Ln,weld0_hold,0,2,0,10738,374,11117,guard 3,11117,0,margin,406.0,379
+own1_Ln,leak25_0_start,1,0,0,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,1,1,0,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,1,2,0,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,0,0,0,5,23,481,guard 3,481,0,rate,54.0,476
+own1_Ln,leak25_0_start,0,1,0,5,23,481,guard 3,481,0,rate,54.0,476
+own1_Ln,leak25_0_start,0,2,0,5,23,481,guard 3,481,0,rate,54.0,476
+own1_Ln,leak25_0_300,1,0,0,7493,300,19410,guard 3,19410,0,ct,378.0,11917
+own1_Ln,leak25_0_300,1,1,0,7335,300,19530,guard 3,19530,0,ct,378.0,12195
+own1_Ln,leak25_0_300,1,2,0,7499,300,19530,guard 3,19530,0,ct,378.0,12031
+own1_Ln,leak25_0_300,0,0,0,7493,300,22299,,,,,,
+own1_Ln,leak25_0_300,0,1,0,7335,300,22450,,,,,,
+own1_Ln,leak25_0_300,0,2,0,7499,300,22410,,,,,,
+pre_tube,weld0_start,1,0,0,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,1,1,0,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,1,2,0,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,0,0,0,5,20,206,guard 3,206,0,margin,68.0,201
+pre_tube,weld0_start,0,1,0,5,20,205,guard 3,205,0,margin,68.0,200
+pre_tube,weld0_start,0,2,0,5,20,206,guard 3,206,0,margin,68.0,201
+pre_tube,weld0_300,1,0,0,6867,300,7230,guard 3,7230,0,ct,350.0,363
+pre_tube,weld0_300,1,1,0,6869,300,7230,guard 3,7230,0,ct,350.0,361
+pre_tube,weld0_300,1,2,0,6868,300,7230,guard 3,7230,0,ct,350.0,362
+pre_tube,weld0_300,0,0,0,6867,300,7326,guard 3,7326,0,margin,359.0,459
+pre_tube,weld0_300,0,1,0,6869,300,7325,guard 3,7325,0,margin,358.0,456
+pre_tube,weld0_300,0,2,0,6868,300,7327,guard 3,7327,0,margin,359.0,459
+pre_tube,weld0_hold,1,0,0,9118,397,9445,guard 3,9445,0,ct,439.0,327
+pre_tube,weld0_hold,1,1,0,9124,396,9450,guard 3,9450,0,ct,439.0,326
+pre_tube,weld0_hold,1,2,0,9122,396,9450,guard 3,9450,0,ct,439.0,328
+pre_tube,weld0_hold,0,0,0,9118,397,9515,guard 3,9515,0,margin,445.0,397
+pre_tube,weld0_hold,0,1,0,9124,396,9520,guard 3,9520,0,margin,445.0,396
+pre_tube,weld0_hold,0,2,0,9122,396,9521,guard 3,9521,0,margin,445.0,399
+pre_tube,weld2_300,1,0,0,6841,300,7249,guard 3,7249,0,ct,317.0,408
+pre_tube,weld2_300,1,1,0,6881,300,7249,guard 3,7249,0,ct,318.0,368
+pre_tube,weld2_300,1,2,0,6881,300,7249,guard 3,7249,0,ct,317.0,368
+pre_tube,weld2_300,0,0,0,6841,300,7358,guard 3,7358,0,margin,322.0,517
+pre_tube,weld2_300,0,1,0,6881,300,7344,guard 3,7344,0,margin,320.0,463
+pre_tube,weld2_300,0,2,0,6881,300,7343,guard 3,7343,0,margin,320.0,462
+pre_tube,weld1_300,1,0,0,6851,300,7209,guard 3,7209,0,ct,315.0,358
+pre_tube,weld1_300,1,1,0,6854,300,7269,guard 3,7269,0,ct,317.0,415
+pre_tube,weld1_300,1,2,0,6853,300,7209,guard 3,7209,0,ct,315.0,356
+pre_tube,weld1_300,0,0,0,6851,300,7309,guard 3,7309,0,margin,321.0,458
+pre_tube,weld1_300,0,1,0,6854,300,7387,guard 3,7387,0,margin,323.0,533
+pre_tube,weld1_300,0,2,0,6853,300,7306,guard 3,7306,0,margin,321.0,453
+pre_tube,leak25_0_start,1,0,0,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,1,1,0,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,1,2,0,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,0,0,0,5,20,541,guard 3,541,0,rate,42.0,536
+pre_tube,leak25_0_start,0,1,0,5,20,481,guard 3,481,0,rate,40.0,476
+pre_tube,leak25_0_start,0,2,0,5,20,481,guard 3,481,0,rate,40.0,476
+pre_tube,leak25_0_300,1,0,0,6867,300,13770,guard 3,13770,0,ct,391.0,6903
+pre_tube,leak25_0_300,1,1,0,6869,300,13770,guard 3,13770,0,ct,391.0,6901
+pre_tube,leak25_0_300,1,2,0,6868,300,13770,guard 3,13770,0,ct,391.0,6902
+pre_tube,leak25_0_300,0,0,0,6867,300,15481,guard 3,15481,0,margin,409.0,8614
+pre_tube,leak25_0_300,0,1,0,6869,300,15481,guard 3,15481,0,margin,409.0,8612
+pre_tube,leak25_0_300,0,2,0,6868,300,15489,guard 3,15489,0,margin,409.0,8621
+pre_tube,swap02_start,1,0,0,5,20,1372,guard 3,1372,0,margin,27.0,1367
+pre_tube,swap02_start,1,1,0,5,20,1369,guard 3,1369,0,margin,27.0,1364
+pre_tube,swap02_start,1,2,0,5,20,1370,guard 3,1370,0,margin,27.0,1365
+pre_tube,swap02_start,0,0,0,5,20,961,guard 3,961,0,margin,28.0,956
+pre_tube,swap02_start,0,1,0,5,20,961,guard 3,961,0,margin,28.0,956
+pre_tube,swap02_start,0,2,0,5,20,961,guard 3,961,0,margin,28.0,956
+pre_tube,swap02_300,1,0,0,6867,300,9064,guard 3,9064,0,margin,328.0,2197
+pre_tube,swap02_300,1,1,0,6869,300,9070,guard 3,9070,0,margin,327.0,2201
+pre_tube,swap02_300,1,2,0,6868,300,9084,guard 3,9084,0,margin,329.0,2216
+pre_tube,swap02_300,0,0,0,6867,300,8646,guard 3,8646,0,margin,334.0,1779
+pre_tube,swap02_300,0,1,0,6869,300,8649,guard 3,8649,0,margin,333.0,1780
+pre_tube,swap02_300,0,2,0,6868,300,8645,guard 3,8645,0,margin,336.0,1777
+pre_weak,weld0_start,1,0,0,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,1,1,0,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,1,2,0,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,0,0,0,5,20,236,guard 3,236,0,margin,57.0,231
+pre_weak,weld0_start,0,1,0,5,20,235,guard 3,235,0,margin,56.0,230
+pre_weak,weld0_start,0,2,0,5,20,235,guard 3,235,0,margin,56.0,230
+pre_weak,weld0_300,1,0,0,6871,300,8250,guard 3,8250,0,ct,390.0,1379
+pre_weak,weld0_300,1,1,0,6874,300,8250,guard 3,8250,0,ct,390.0,1376
+pre_weak,weld0_300,1,2,0,6872,300,8250,guard 3,8250,0,ct,390.0,1378
+pre_weak,weld0_300,0,0,0,6871,300,8503,guard 3,8503,0,margin,405.0,1632
+pre_weak,weld0_300,0,1,0,6874,300,8501,guard 3,8501,0,margin,405.0,1627
+pre_weak,weld0_300,0,2,0,6872,300,8503,guard 3,8503,0,margin,405.0,1631
+pre_weak,weld0_hold,1,0,0,9118,397,9673,guard 3,9673,0,ct,433.0,555
+pre_weak,weld0_hold,1,1,0,9124,397,9679,guard 3,9679,0,ct,433.0,555
+pre_weak,weld0_hold,1,2,0,9122,396,9682,guard 3,9682,0,ct,433.0,560
+pre_weak,weld0_hold,0,0,0,9118,397,9940,guard 3,9940,0,margin,448.0,822
+pre_weak,weld0_hold,0,1,0,9124,397,9946,guard 3,9946,0,margin,448.0,822
+pre_weak,weld0_hold,0,2,0,9122,396,9948,guard 3,9948,0,margin,448.0,826
+pre_weak,weld2_300,1,0,0,6854,300,8209,guard 3,8209,0,ct,358.0,1355
+pre_weak,weld2_300,1,1,0,6880,300,8269,guard 3,8269,0,ct,361.0,1389
+pre_weak,weld2_300,1,2,0,6878,300,8269,guard 3,8269,0,ct,361.0,1391
+pre_weak,weld2_300,0,0,0,6854,300,8463,guard 3,8463,0,margin,369.0,1609
+pre_weak,weld2_300,0,1,0,6880,300,8520,guard 3,8520,0,margin,371.0,1640
+pre_weak,weld2_300,0,2,0,6878,300,8521,guard 3,8521,0,margin,371.0,1643
+pre_weak,weld1_300,1,0,0,6860,300,8289,guard 3,8289,0,ct,362.0,1429
+pre_weak,weld1_300,1,1,0,6863,300,8289,guard 3,8289,0,ct,362.0,1426
+pre_weak,weld1_300,1,2,0,6862,300,8289,guard 3,8289,0,ct,362.0,1427
+pre_weak,weld1_300,0,0,0,6860,300,8548,guard 3,8548,0,margin,373.0,1688
+pre_weak,weld1_300,0,1,0,6863,300,8548,guard 3,8548,0,margin,373.0,1685
+pre_weak,weld1_300,0,2,0,6862,300,8549,guard 3,8549,0,margin,373.0,1687
+pre_weak,leak25_0_start,1,0,0,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,1,1,0,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,1,2,0,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,0,0,0,5,20,541,guard 3,541,0,rate,35.0,536
+pre_weak,leak25_0_start,0,1,0,5,20,481,guard 3,481,0,rate,34.0,476
+pre_weak,leak25_0_start,0,2,0,5,20,481,guard 3,481,0,rate,34.0,476
+pre_weak,leak25_0_300,1,0,0,6871,300,20152,,,,,,
+pre_weak,leak25_0_300,1,1,0,6874,300,20149,,,,,,
+pre_weak,leak25_0_300,1,2,0,6872,300,20156,,,,,,
+pre_weak,leak25_0_300,0,0,0,6871,300,20152,,,,,,
+pre_weak,leak25_0_300,0,1,0,6874,300,20149,,,,,,
+pre_weak,leak25_0_300,0,2,0,6872,300,20156,,,,,,
+pre_weak,swap02_start,1,0,0,5,20,2746,guard 1,2746,0,,61.0,2741
+pre_weak,swap02_start,1,1,0,5,20,2524,guard 1,2524,0,,62.0,2519
+pre_weak,swap02_start,1,2,0,5,20,2452,guard 1,2452,0,,56.0,2447
+pre_weak,swap02_start,0,0,0,5,20,2238,guard 3,2238,0,margin,62.0,2233
+pre_weak,swap02_start,0,1,0,5,20,2312,guard 3,2312,0,margin,63.0,2307
+pre_weak,swap02_start,0,2,0,5,20,1959,guard 3,1959,0,margin,56.0,1954
+pre_weak,swap02_300,1,0,0,6871,300,9942,guard 4,9942,0,,355.0,3071
+pre_weak,swap02_300,1,1,0,6874,300,9875,guard 4,9875,0,,352.0,3001
+pre_weak,swap02_300,1,2,0,6872,300,9955,guard 4,9955,0,,355.0,3083
+pre_weak,swap02_300,0,0,0,6871,300,9501,guard 3,9501,0,margin,360.0,2630
+pre_weak,swap02_300,0,1,0,6874,300,9413,guard 3,9413,0,margin,358.0,2539
+pre_weak,swap02_300,0,2,0,6872,300,9504,guard 3,9504,0,margin,361.0,2632
+pre_large,weld0_start,1,0,0,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,1,1,0,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,1,2,0,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,0,0,0,5,20,242,guard 3,242,0,margin,59.0,237
+pre_large,weld0_start,0,1,0,5,20,242,guard 3,242,0,margin,59.0,237
+pre_large,weld0_start,0,2,0,5,20,241,guard 3,241,0,margin,59.0,236
+pre_large,weld0_300,1,0,0,7046,300,9630,guard 3,9630,0,ct,424.0,2584
+pre_large,weld0_300,1,1,0,7054,300,9630,guard 3,9630,0,ct,424.0,2576
+pre_large,weld0_300,1,2,0,7051,300,9630,guard 3,9630,0,ct,424.0,2579
+pre_large,weld0_300,0,0,0,7046,300,9989,guard 3,9989,0,margin,440.0,2943
+pre_large,weld0_300,0,1,0,7054,300,9988,guard 3,9988,0,margin,439.0,2934
+pre_large,weld0_300,0,2,0,7051,300,9986,guard 3,9986,0,margin,440.0,2935
+pre_large,weld0_hold,1,0,0,9118,390,9870,guard 3,9870,0,ct,426.0,752
+pre_large,weld0_hold,1,1,0,9124,390,9870,guard 3,9870,0,ct,426.0,746
+pre_large,weld0_hold,1,2,0,9122,390,9870,guard 3,9870,0,ct,426.0,748
+pre_large,weld0_hold,0,0,0,9118,390,10236,guard 3,10236,0,margin,442.0,1118
+pre_large,weld0_hold,0,1,0,9124,390,10232,guard 3,10232,0,margin,442.0,1108
+pre_large,weld0_hold,0,2,0,9122,390,10227,guard 3,10227,0,margin,442.0,1105
+pre_large,weld2_300,1,0,0,7051,300,9649,guard 3,9649,0,ct,400.0,2598
+pre_large,weld2_300,1,1,0,7051,300,9649,guard 3,9649,0,ct,400.0,2598
+pre_large,weld2_300,1,2,0,7048,300,9649,guard 3,9649,0,ct,400.0,2601
+pre_large,weld2_300,0,0,0,7051,300,10010,guard 3,10010,0,margin,404.0,2959
+pre_large,weld2_300,0,1,0,7051,300,10012,guard 3,10012,0,margin,404.0,2961
+pre_large,weld2_300,0,2,0,7048,300,10012,guard 3,10012,0,margin,404.0,2964
+pre_large,weld1_300,1,0,0,7044,300,9669,guard 3,9669,0,ct,400.0,2625
+pre_large,weld1_300,1,1,0,7051,300,9669,guard 3,9669,0,ct,400.0,2618
+pre_large,weld1_300,1,2,0,7052,300,9669,guard 3,9669,0,ct,400.0,2617
+pre_large,weld1_300,0,0,0,7044,300,10042,guard 3,10042,0,margin,404.0,2998
+pre_large,weld1_300,0,1,0,7051,300,10048,guard 3,10048,0,margin,404.0,2997
+pre_large,weld1_300,0,2,0,7052,300,10040,guard 3,10040,0,margin,404.0,2988
+pre_large,leak25_0_start,1,0,0,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,1,1,0,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,1,2,0,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,0,0,0,5,20,18273,,,,,,
+pre_large,leak25_0_start,0,1,0,5,20,481,guard 3,481,0,rate,35.0,476
+pre_large,leak25_0_start,0,2,0,5,20,18291,,,,,,
+pre_large,leak25_0_300,1,0,0,7046,300,7896,guard 4,7896,0,,285.0,850
+pre_large,leak25_0_300,1,1,0,7054,300,7904,guard 4,7904,0,,286.0,850
+pre_large,leak25_0_300,1,2,0,7051,300,7900,guard 4,7900,0,,285.0,849
+pre_large,leak25_0_300,0,0,0,7046,300,7896,guard 4,7896,0,,285.0,850
+pre_large,leak25_0_300,0,1,0,7054,300,7904,guard 4,7904,0,,286.0,850
+pre_large,leak25_0_300,0,2,0,7051,300,7900,guard 4,7900,0,,285.0,849
+pre_large,swap02_start,1,0,0,5,20,2322,guard 1,2322,0,,48.0,2317
+pre_large,swap02_start,1,1,0,5,20,2324,guard 1,2324,0,,49.0,2319
+pre_large,swap02_start,1,2,0,5,20,2278,guard 1,2278,0,,46.0,2273
+pre_large,swap02_start,0,0,0,5,20,1912,guard 3,1912,0,margin,50.0,1907
+pre_large,swap02_start,0,1,0,5,20,1966,guard 3,1966,0,margin,51.0,1961
+pre_large,swap02_start,0,2,0,5,20,1850,guard 3,1850,0,margin,48.0,1845
+pre_large,swap02_300,1,0,0,7046,300,11020,guard 4,11020,0,,473.0,3974
+pre_large,swap02_300,1,1,0,7054,300,10362,guard 4,10362,0,,357.0,3308
+pre_large,swap02_300,1,2,0,7051,300,10353,guard 4,10353,0,,357.0,3302
+pre_large,swap02_300,0,0,0,7046,300,10265,guard 3,10265,0,margin,441.0,3219
+pre_large,swap02_300,0,1,0,7054,300,9996,guard 3,9996,0,margin,360.0,2942
+pre_large,swap02_300,0,2,0,7051,300,9999,guard 3,9999,0,margin,359.0,2948
+own3_Ln_c6,weld0_hold,1,0,0,,,72346,,,,,,
+own3_Ln_c6,weld0_hold,1,1,0,,,65630,,,,,,
+own3_Ln_c6,weld0_hold,1,2,0,61476,1181,61907,,,,,,
+own3_Ln_c6,weld0_hold,0,0,0,,,49118,guard 1,49118,0,,1097.0,
+own3_Ln_c6,weld0_hold,0,1,0,,,37775,guard 1,37775,0,,1089.0,
+own3_Ln_c6,weld0_hold,0,2,0,,,35969,guard 1,35969,0,,1090.0,
+own3_L_c6,weld0_hold,1,0,0,,,50142,,,,,,
+own3_L_c6,weld0_hold,1,1,0,,,50437,,,,,,
+own3_L_c6,weld0_hold,1,2,0,,,50468,,,,,,
+own3_L_c6,weld0_hold,0,0,0,,,48565,guard 1,48565,0,,1180.0,
+own3_L_c6,weld0_hold,0,1,0,,,48751,guard 1,48751,0,,1180.0,
+own3_L_c6,weld0_hold,0,2,0,,,36285,guard 1,36285,0,,1110.0,
+own1_Ln_c6,weld0_hold,1,0,0,,,55221,guard 1,55221,0,,1132.0,
+own1_Ln_c6,weld0_hold,1,1,0,,,59842,,,,,,
+own1_Ln_c6,weld0_hold,1,2,0,,,55038,guard 1,55038,0,,1137.0,
+own1_Ln_c6,weld0_hold,0,0,0,,,55221,guard 1,55221,0,,1132.0,
+own1_Ln_c6,weld0_hold,0,1,0,,,59842,guard 1,59842,0,,1179.0,
+own1_Ln_c6,weld0_hold,0,2,0,,,55038,guard 1,55038,0,,1137.0,
+own3_Ln,weld0_start,1,0,48,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,1,1,48,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,1,2,48,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,0,0,48,5,23,601,guard 3,601,0,rate,105.0,596
+own3_Ln,weld0_start,0,1,48,5,23,601,guard 3,601,0,rate,105.0,596
+own3_Ln,weld0_start,0,2,48,5,23,601,guard 3,601,0,rate,105.0,596
+own3_Ln,weld0_300,1,0,48,6517,300,9985,guard 3,9985,0,ct,433.0,3468
+own3_Ln,weld0_300,1,1,48,6519,300,9986,guard 3,9986,0,ct,433.0,3467
+own3_Ln,weld0_300,1,2,48,6518,300,9987,guard 3,9987,0,ct,433.0,3469
+own3_Ln,weld0_300,0,0,48,6517,300,9880,guard 3,9880,0,rate,430.0,3363
+own3_Ln,weld0_300,0,1,48,6519,300,9880,guard 3,9880,0,rate,430.0,3361
+own3_Ln,weld0_300,0,2,48,6518,300,9880,guard 3,9880,0,rate,430.0,3362
+own3_Ln,weld0_hold,1,0,48,9041,400,10110,guard 3,10110,0,ct,433.0,1069
+own3_Ln,weld0_hold,1,1,48,9047,400,10114,guard 3,10114,0,ct,433.0,1067
+own3_Ln,weld0_hold,1,2,48,9045,400,10118,guard 3,10118,0,ct,433.0,1073
+own3_Ln,weld0_hold,0,0,48,9041,400,10060,guard 3,10060,0,rate,432.0,1019
+own3_Ln,weld0_hold,0,1,48,9047,400,10120,guard 3,10120,0,rate,433.0,1073
+own3_Ln,weld0_hold,0,2,48,9045,400,10120,guard 3,10120,0,rate,433.0,1075
+own3_Ln,weld2_300,1,0,48,6351,300,7669,guard 3,7669,0,ct,351.0,1318
+own3_Ln,weld2_300,1,1,48,6352,300,7669,guard 3,7669,0,ct,351.0,1317
+own3_Ln,weld2_300,1,2,48,6351,300,7669,guard 3,7669,0,ct,351.0,1318
+own3_Ln,weld2_300,0,0,48,6351,300,9501,guard 3,9501,0,margin,416.0,3150
+own3_Ln,weld2_300,0,1,48,6352,300,9513,guard 3,9513,0,margin,418.0,3161
+own3_Ln,weld2_300,0,2,48,6351,300,9506,guard 3,9506,0,margin,417.0,3155
+own3_Ln,weld1_300,1,0,48,6475,300,6849,guard 3,6849,0,ct,318.0,374
+own3_Ln,weld1_300,1,1,48,6476,300,6849,guard 3,6849,0,ct,318.0,373
+own3_Ln,weld1_300,1,2,48,6476,300,6849,guard 3,6849,0,ct,318.0,373
+own3_Ln,weld1_300,0,0,48,6475,300,7538,guard 3,7538,0,margin,355.0,1063
+own3_Ln,weld1_300,0,1,48,6476,300,7537,guard 3,7537,0,margin,355.0,1061
+own3_Ln,weld1_300,0,2,48,6476,300,7530,guard 3,7530,0,margin,354.0,1054
+own3_Ln,leak25_0_start,1,0,48,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,1,1,48,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,1,2,48,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,0,0,48,5,23,20307,,,,,,
+own3_Ln,leak25_0_start,0,1,48,5,23,20310,,,,,,
+own3_Ln,leak25_0_start,0,2,48,5,23,20475,,,,,,
+own3_Ln,leak25_0_300,1,0,48,6517,300,22343,,,,,,
+own3_Ln,leak25_0_300,1,1,48,6519,300,22407,,,,,,
+own3_Ln,leak25_0_300,1,2,48,6518,300,22261,,,,,,
+own3_Ln,leak25_0_300,0,0,48,6517,300,22343,,,,,,
+own3_Ln,leak25_0_300,0,1,48,6519,300,22407,,,,,,
+own3_Ln,leak25_0_300,0,2,48,6518,300,22261,,,,,,
+own3_Ln,swap02_start,1,0,48,5,23,4362,guard 3,4362,0,margin,133.0,4357
+own3_Ln,swap02_start,1,1,48,5,23,4192,guard 3,4192,0,margin,129.0,4187
+own3_Ln,swap02_start,1,2,48,5,23,4369,guard 3,4369,0,margin,133.0,4364
+own3_Ln,swap02_start,0,0,48,5,23,2635,guard 3,2635,0,margin,102.0,2630
+own3_Ln,swap02_start,0,1,48,5,23,2563,guard 3,2563,0,margin,100.0,2558
+own3_Ln,swap02_start,0,2,48,5,23,2634,guard 3,2634,0,margin,102.0,2629
+own3_Ln,swap02_300,1,0,48,6517,300,10642,,,,,,
+own3_Ln,swap02_300,1,1,48,6519,300,10640,,,,,,
+own3_Ln,swap02_300,1,2,48,6518,300,10642,,,,,,
+own3_Ln,swap02_300,0,0,48,6517,300,10642,,,,,,
+own3_Ln,swap02_300,0,1,48,6519,300,10640,,,,,,
+own3_Ln,swap02_300,0,2,48,6518,300,10642,,,,,,
+own3_L,weld0_start,1,0,48,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,1,1,48,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,1,2,48,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,0,0,48,5,26,1050,guard 3,1050,0,margin,141.0,1045
+own3_L,weld0_start,0,1,48,5,26,1052,guard 3,1052,0,margin,141.0,1047
+own3_L,weld0_start,0,2,48,5,26,1048,guard 3,1048,0,margin,141.0,1043
+own3_L,weld0_300,1,0,48,6221,300,8970,guard 3,8970,0,ct,417.0,2749
+own3_L,weld0_300,1,1,48,6223,300,8970,guard 3,8970,0,ct,417.0,2747
+own3_L,weld0_300,1,2,48,6222,300,8970,guard 3,8970,0,ct,417.0,2748
+own3_L,weld0_300,0,0,48,6221,300,9496,guard 3,9496,0,rate,428.0,3275
+own3_L,weld0_300,0,1,48,6223,300,9496,guard 3,9496,0,rate,428.0,3273
+own3_L,weld0_300,0,2,48,6222,300,9496,guard 3,9496,0,rate,428.0,3274
+own3_L,weld0_hold,1,0,48,9041,396,9690,guard 3,9690,0,ct,421.0,649
+own3_L,weld0_hold,1,1,48,9047,394,9750,guard 3,9750,0,ct,422.0,703
+own3_L,weld0_hold,1,2,48,9045,395,9750,guard 3,9750,0,ct,422.0,705
+own3_L,weld0_hold,0,0,48,9041,396,9668,guard 3,9668,0,rate,420.0,627
+own3_L,weld0_hold,0,1,48,9047,394,9788,guard 3,9788,0,rate,423.0,741
+own3_L,weld0_hold,0,2,48,9045,395,10276,guard 3,10276,0,rate,432.0,1231
+own3_L,weld2_300,1,0,48,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,1,1,48,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,1,2,48,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,0,0,48,6048,300,6936,guard 3,6936,0,margin,332.0,888
+own3_L,weld2_300,0,1,48,6048,300,6940,guard 3,6940,0,margin,332.0,892
+own3_L,weld2_300,0,2,48,6048,300,6937,guard 3,6937,0,margin,332.0,889
+own3_L,weld1_300,1,0,48,6064,300,8769,guard 3,8769,0,ct,404.0,2705
+own3_L,weld1_300,1,1,48,6065,300,8769,guard 3,8769,0,ct,404.0,2704
+own3_L,weld1_300,1,2,48,6065,300,8769,guard 3,8769,0,ct,404.0,2704
+own3_L,weld1_300,0,0,48,6064,300,9308,guard 3,9308,0,rate,408.0,3244
+own3_L,weld1_300,0,1,48,6065,300,9308,guard 3,9308,0,rate,408.0,3243
+own3_L,weld1_300,0,2,48,6065,300,9308,guard 3,9308,0,rate,408.0,3243
+own3_L,leak25_0_start,1,0,48,5,26,17461,,,,,,
+own3_L,leak25_0_start,1,1,48,5,26,17469,,,,,,
+own3_L,leak25_0_start,1,2,48,5,26,17431,,,,,,
+own3_L,leak25_0_start,0,0,48,5,26,17461,,,,,,
+own3_L,leak25_0_start,0,1,48,5,26,17469,,,,,,
+own3_L,leak25_0_start,0,2,48,5,26,17431,,,,,,
+own3_L,leak25_0_300,1,0,48,6221,300,21116,,,,,,
+own3_L,leak25_0_300,1,1,48,6223,300,21005,,,,,,
+own3_L,leak25_0_300,1,2,48,6222,300,21133,,,,,,
+own3_L,leak25_0_300,0,0,48,6221,300,21116,,,,,,
+own3_L,leak25_0_300,0,1,48,6223,300,21005,,,,,,
+own3_L,leak25_0_300,0,2,48,6222,300,21133,,,,,,
+own3_L,swap02_start,1,0,48,5,26,2083,guard 3,2083,0,margin,105.0,2078
+own3_L,swap02_start,1,1,48,5,26,2090,guard 3,2090,0,margin,104.0,2085
+own3_L,swap02_start,1,2,48,5,26,2089,guard 3,2089,0,margin,105.0,2084
+own3_L,swap02_start,0,0,48,5,26,1430,guard 3,1430,0,margin,86.0,1425
+own3_L,swap02_start,0,1,48,5,26,1432,guard 3,1432,0,margin,86.0,1427
+own3_L,swap02_start,0,2,48,5,26,1430,guard 3,1430,0,margin,86.0,1425
+own3_L,swap02_300,1,0,48,6221,300,12641,guard 4,12641,0,,388.0,6420
+own3_L,swap02_300,1,1,48,6223,300,12467,guard 4,12467,0,,387.0,6244
+own3_L,swap02_300,1,2,48,6222,300,12585,guard 4,12585,0,,387.0,6363
+own3_L,swap02_300,0,0,48,6221,300,11190,guard 3,11190,0,margin,381.0,4969
+own3_L,swap02_300,0,1,48,6223,300,11171,guard 3,11171,0,margin,381.0,4948
+own3_L,swap02_300,0,2,48,6222,300,11274,guard 3,11274,0,margin,380.0,5052
+own1_Ln,weld0_start,1,0,48,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,1,1,48,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,1,2,48,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,0,0,48,5,23,481,guard 3,481,0,rate,136.0,476
+own1_Ln,weld0_start,0,1,48,5,23,481,guard 3,481,0,rate,136.0,476
+own1_Ln,weld0_start,0,2,48,5,23,481,guard 3,481,0,rate,136.0,476
+own1_Ln,weld0_300,1,0,48,7493,300,7770,guard 3,7770,0,ct,311.0,277
+own1_Ln,weld0_300,1,1,48,7335,300,7590,guard 3,7590,0,ct,306.0,255
+own1_Ln,weld0_300,1,2,48,7499,300,7770,guard 3,7770,0,ct,309.0,271
+own1_Ln,weld0_300,0,0,48,7493,300,8121,guard 3,8121,0,margin,336.0,628
+own1_Ln,weld0_300,0,1,48,7335,300,7939,guard 3,7939,0,margin,331.0,604
+own1_Ln,weld0_300,0,2,48,7499,300,8122,guard 3,8122,0,margin,334.0,623
+own1_Ln,weld0_hold,1,0,48,10806,394,11010,guard 3,11010,0,ct,396.0,204
+own1_Ln,weld0_hold,1,1,48,10616,374,10830,guard 3,10830,0,ct,395.0,214
+own1_Ln,weld0_hold,1,2,48,10738,374,10950,guard 3,10950,0,ct,394.0,212
+own1_Ln,weld0_hold,0,0,48,10806,394,11174,guard 3,11174,0,margin,407.0,368
+own1_Ln,weld0_hold,0,1,48,10616,374,10999,guard 3,10999,0,margin,406.0,383
+own1_Ln,weld0_hold,0,2,48,10738,374,11117,guard 3,11117,0,margin,406.0,379
+own1_Ln,leak25_0_start,1,0,48,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,1,1,48,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,1,2,48,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,0,0,48,5,23,24967,,,,,,
+own1_Ln,leak25_0_start,0,1,48,5,23,24967,,,,,,
+own1_Ln,leak25_0_start,0,2,48,5,23,24969,,,,,,
+own1_Ln,leak25_0_300,1,0,48,7493,300,19410,guard 3,19410,0,ct,378.0,11917
+own1_Ln,leak25_0_300,1,1,48,7335,300,19530,guard 3,19530,0,ct,378.0,12195
+own1_Ln,leak25_0_300,1,2,48,7499,300,19530,guard 3,19530,0,ct,378.0,12031
+own1_Ln,leak25_0_300,0,0,48,7493,300,22299,,,,,,
+own1_Ln,leak25_0_300,0,1,48,7335,300,22450,,,,,,
+own1_Ln,leak25_0_300,0,2,48,7499,300,22410,,,,,,
+pre_tube,weld0_start,1,0,48,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,1,1,48,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,1,2,48,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,0,0,48,5,20,241,guard 3,241,0,margin,73.0,236
+pre_tube,weld0_start,0,1,48,5,20,240,guard 3,240,0,margin,73.0,235
+pre_tube,weld0_start,0,2,48,5,20,240,guard 3,240,0,margin,73.0,235
+pre_tube,weld0_300,1,0,48,6867,300,7230,guard 3,7230,0,ct,350.0,363
+pre_tube,weld0_300,1,1,48,6869,300,7230,guard 3,7230,0,ct,350.0,361
+pre_tube,weld0_300,1,2,48,6868,300,7230,guard 3,7230,0,ct,350.0,362
+pre_tube,weld0_300,0,0,48,6867,300,7475,guard 3,7475,0,margin,372.0,608
+pre_tube,weld0_300,0,1,48,6869,300,7475,guard 3,7475,0,margin,372.0,606
+pre_tube,weld0_300,0,2,48,6868,300,7474,guard 3,7474,0,margin,372.0,606
+pre_tube,weld0_hold,1,0,48,9118,397,9445,guard 3,9445,0,ct,439.0,327
+pre_tube,weld0_hold,1,1,48,9124,396,9450,guard 3,9450,0,ct,439.0,326
+pre_tube,weld0_hold,1,2,48,9122,396,9450,guard 3,9450,0,ct,439.0,328
+pre_tube,weld0_hold,0,0,48,9118,397,9515,guard 3,9515,0,margin,445.0,397
+pre_tube,weld0_hold,0,1,48,9124,396,9520,guard 3,9520,0,margin,445.0,396
+pre_tube,weld0_hold,0,2,48,9122,396,9521,guard 3,9521,0,margin,445.0,399
+pre_tube,weld2_300,1,0,48,6841,300,7249,guard 3,7249,0,ct,317.0,408
+pre_tube,weld2_300,1,1,48,6881,300,7249,guard 3,7249,0,ct,318.0,368
+pre_tube,weld2_300,1,2,48,6881,300,7249,guard 3,7249,0,ct,317.0,368
+pre_tube,weld2_300,0,0,48,6841,300,7521,guard 3,7521,0,margin,328.0,680
+pre_tube,weld2_300,0,1,48,6881,300,7493,guard 3,7493,0,margin,327.0,612
+pre_tube,weld2_300,0,2,48,6881,300,7493,guard 3,7493,0,margin,328.0,612
+pre_tube,weld1_300,1,0,48,6851,300,7209,guard 3,7209,0,ct,315.0,358
+pre_tube,weld1_300,1,1,48,6854,300,7269,guard 3,7269,0,ct,317.0,415
+pre_tube,weld1_300,1,2,48,6853,300,7209,guard 3,7209,0,ct,315.0,356
+pre_tube,weld1_300,0,0,48,6851,300,7466,guard 3,7466,0,margin,327.0,615
+pre_tube,weld1_300,0,1,48,6854,300,7567,guard 3,7567,0,margin,330.0,713
+pre_tube,weld1_300,0,2,48,6853,300,7465,guard 3,7465,0,margin,327.0,612
+pre_tube,leak25_0_start,1,0,48,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,1,1,48,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,1,2,48,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,0,0,48,5,20,15945,,,,,,
+pre_tube,leak25_0_start,0,1,48,5,20,15943,,,,,,
+pre_tube,leak25_0_start,0,2,48,5,20,15943,,,,,,
+pre_tube,leak25_0_300,1,0,48,6867,300,13770,guard 3,13770,0,ct,391.0,6903
+pre_tube,leak25_0_300,1,1,48,6869,300,13770,guard 3,13770,0,ct,391.0,6901
+pre_tube,leak25_0_300,1,2,48,6868,300,13770,guard 3,13770,0,ct,391.0,6902
+pre_tube,leak25_0_300,0,0,48,6867,300,15481,guard 3,15481,0,margin,409.0,8614
+pre_tube,leak25_0_300,0,1,48,6869,300,15481,guard 3,15481,0,margin,409.0,8612
+pre_tube,leak25_0_300,0,2,48,6868,300,15489,guard 3,15489,0,margin,409.0,8621
+pre_tube,swap02_start,1,0,48,5,20,1416,guard 3,1416,0,margin,27.0,1411
+pre_tube,swap02_start,1,1,48,5,20,1413,guard 3,1413,0,margin,27.0,1408
+pre_tube,swap02_start,1,2,48,5,20,1416,guard 3,1416,0,margin,27.0,1411
+pre_tube,swap02_start,0,0,48,5,20,977,guard 3,977,0,margin,28.0,972
+pre_tube,swap02_start,0,1,48,5,20,975,guard 3,975,0,margin,28.0,970
+pre_tube,swap02_start,0,2,48,5,20,977,guard 3,977,0,margin,28.0,972
+pre_tube,swap02_300,1,0,48,6867,300,9064,guard 3,9064,0,margin,328.0,2197
+pre_tube,swap02_300,1,1,48,6869,300,9070,guard 3,9070,0,margin,327.0,2201
+pre_tube,swap02_300,1,2,48,6868,300,9084,guard 3,9084,0,margin,329.0,2216
+pre_tube,swap02_300,0,0,48,6867,300,8646,guard 3,8646,0,margin,334.0,1779
+pre_tube,swap02_300,0,1,48,6869,300,8649,guard 3,8649,0,margin,333.0,1780
+pre_tube,swap02_300,0,2,48,6868,300,8645,guard 3,8645,0,margin,336.0,1777
+pre_weak,weld0_start,1,0,48,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,1,1,48,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,1,2,48,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,0,0,48,5,20,329,guard 3,329,0,margin,65.0,324
+pre_weak,weld0_start,0,1,48,5,20,327,guard 3,327,0,margin,64.0,322
+pre_weak,weld0_start,0,2,48,5,20,327,guard 3,327,0,margin,64.0,322
+pre_weak,weld0_300,1,0,48,6871,300,8250,guard 3,8250,0,ct,390.0,1379
+pre_weak,weld0_300,1,1,48,6874,300,8250,guard 3,8250,0,ct,390.0,1376
+pre_weak,weld0_300,1,2,48,6872,300,8250,guard 3,8250,0,ct,390.0,1378
+pre_weak,weld0_300,0,0,48,6871,300,9206,guard 3,9206,0,margin,445.0,2335
+pre_weak,weld0_300,0,1,48,6874,300,9206,guard 3,9206,0,margin,445.0,2332
+pre_weak,weld0_300,0,2,48,6872,300,9206,guard 3,9206,0,margin,445.0,2334
+pre_weak,weld0_hold,1,0,48,9118,397,9673,guard 3,9673,0,ct,433.0,555
+pre_weak,weld0_hold,1,1,48,9124,397,9679,guard 3,9679,0,ct,433.0,555
+pre_weak,weld0_hold,1,2,48,9122,396,9682,guard 3,9682,0,ct,433.0,560
+pre_weak,weld0_hold,0,0,48,9118,397,9940,guard 3,9940,0,margin,448.0,822
+pre_weak,weld0_hold,0,1,48,9124,397,9946,guard 3,9946,0,margin,448.0,822
+pre_weak,weld0_hold,0,2,48,9122,396,9948,guard 3,9948,0,margin,448.0,826
+pre_weak,weld2_300,1,0,48,6854,300,8209,guard 3,8209,0,ct,358.0,1355
+pre_weak,weld2_300,1,1,48,6880,300,8269,guard 3,8269,0,ct,361.0,1389
+pre_weak,weld2_300,1,2,48,6878,300,8269,guard 3,8269,0,ct,361.0,1391
+pre_weak,weld2_300,0,0,48,6854,300,9193,guard 3,9193,0,margin,399.0,2339
+pre_weak,weld2_300,0,1,48,6880,300,9213,guard 3,9213,0,margin,400.0,2333
+pre_weak,weld2_300,0,2,48,6878,300,9212,guard 3,9212,0,margin,400.0,2334
+pre_weak,weld1_300,1,0,48,6860,300,8289,guard 3,8289,0,ct,362.0,1429
+pre_weak,weld1_300,1,1,48,6863,300,8289,guard 3,8289,0,ct,362.0,1426
+pre_weak,weld1_300,1,2,48,6862,300,8289,guard 3,8289,0,ct,362.0,1427
+pre_weak,weld1_300,0,0,48,6860,300,9243,guard 3,9243,0,margin,402.0,2383
+pre_weak,weld1_300,0,1,48,6863,300,9247,guard 3,9247,0,margin,402.0,2384
+pre_weak,weld1_300,0,2,48,6862,300,9248,guard 3,9248,0,margin,402.0,2386
+pre_weak,leak25_0_start,1,0,48,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,1,1,48,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,1,2,48,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,0,0,48,5,20,17158,,,,,,
+pre_weak,leak25_0_start,0,1,48,5,20,17178,,,,,,
+pre_weak,leak25_0_start,0,2,48,5,20,17164,,,,,,
+pre_weak,leak25_0_300,1,0,48,6871,300,20152,,,,,,
+pre_weak,leak25_0_300,1,1,48,6874,300,20149,,,,,,
+pre_weak,leak25_0_300,1,2,48,6872,300,20156,,,,,,
+pre_weak,leak25_0_300,0,0,48,6871,300,20152,,,,,,
+pre_weak,leak25_0_300,0,1,48,6874,300,20149,,,,,,
+pre_weak,leak25_0_300,0,2,48,6872,300,20156,,,,,,
+pre_weak,swap02_start,1,0,48,5,20,2746,guard 1,2746,0,,61.0,2741
+pre_weak,swap02_start,1,1,48,5,20,2524,guard 1,2524,0,,62.0,2519
+pre_weak,swap02_start,1,2,48,5,20,2452,guard 1,2452,0,,56.0,2447
+pre_weak,swap02_start,0,0,48,5,20,2249,guard 3,2249,0,margin,62.0,2244
+pre_weak,swap02_start,0,1,48,5,20,2312,guard 3,2312,0,margin,63.0,2307
+pre_weak,swap02_start,0,2,48,5,20,1969,guard 3,1969,0,margin,56.0,1964
+pre_weak,swap02_300,1,0,48,6871,300,9942,guard 4,9942,0,,355.0,3071
+pre_weak,swap02_300,1,1,48,6874,300,9875,guard 4,9875,0,,352.0,3001
+pre_weak,swap02_300,1,2,48,6872,300,9955,guard 4,9955,0,,355.0,3083
+pre_weak,swap02_300,0,0,48,6871,300,9501,guard 3,9501,0,margin,360.0,2630
+pre_weak,swap02_300,0,1,48,6874,300,9413,guard 3,9413,0,margin,358.0,2539
+pre_weak,swap02_300,0,2,48,6872,300,9504,guard 3,9504,0,margin,361.0,2632
+pre_large,weld0_start,1,0,48,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,1,1,48,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,1,2,48,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,0,0,48,5,20,316,guard 3,316,0,margin,67.0,311
+pre_large,weld0_start,0,1,48,5,20,315,guard 3,315,0,margin,67.0,310
+pre_large,weld0_start,0,2,48,5,20,314,guard 3,314,0,margin,67.0,309
+pre_large,weld0_300,1,0,48,7046,300,9630,guard 3,9630,0,ct,424.0,2584
+pre_large,weld0_300,1,1,48,7054,300,9630,guard 3,9630,0,ct,424.0,2576
+pre_large,weld0_300,1,2,48,7051,300,9630,guard 3,9630,0,ct,424.0,2579
+pre_large,weld0_300,0,0,48,7046,300,9989,guard 3,9989,0,margin,440.0,2943
+pre_large,weld0_300,0,1,48,7054,300,9988,guard 3,9988,0,margin,439.0,2934
+pre_large,weld0_300,0,2,48,7051,300,9986,guard 3,9986,0,margin,440.0,2935
+pre_large,weld0_hold,1,0,48,9118,390,9870,guard 3,9870,0,ct,426.0,752
+pre_large,weld0_hold,1,1,48,9124,390,9870,guard 3,9870,0,ct,426.0,746
+pre_large,weld0_hold,1,2,48,9122,390,9870,guard 3,9870,0,ct,426.0,748
+pre_large,weld0_hold,0,0,48,9118,390,10236,guard 3,10236,0,margin,442.0,1118
+pre_large,weld0_hold,0,1,48,9124,390,10232,guard 3,10232,0,margin,442.0,1108
+pre_large,weld0_hold,0,2,48,9122,390,10227,guard 3,10227,0,margin,442.0,1105
+pre_large,weld2_300,1,0,48,7051,300,9649,guard 3,9649,0,ct,400.0,2598
+pre_large,weld2_300,1,1,48,7051,300,9649,guard 3,9649,0,ct,400.0,2598
+pre_large,weld2_300,1,2,48,7048,300,9649,guard 3,9649,0,ct,400.0,2601
+pre_large,weld2_300,0,0,48,7051,300,10010,guard 3,10010,0,margin,404.0,2959
+pre_large,weld2_300,0,1,48,7051,300,10012,guard 3,10012,0,margin,404.0,2961
+pre_large,weld2_300,0,2,48,7048,300,10012,guard 3,10012,0,margin,404.0,2964
+pre_large,weld1_300,1,0,48,7044,300,9669,guard 3,9669,0,ct,400.0,2625
+pre_large,weld1_300,1,1,48,7051,300,9669,guard 3,9669,0,ct,400.0,2618
+pre_large,weld1_300,1,2,48,7052,300,9669,guard 3,9669,0,ct,400.0,2617
+pre_large,weld1_300,0,0,48,7044,300,10042,guard 3,10042,0,margin,404.0,2998
+pre_large,weld1_300,0,1,48,7051,300,10048,guard 3,10048,0,margin,404.0,2997
+pre_large,weld1_300,0,2,48,7052,300,10040,guard 3,10040,0,margin,404.0,2988
+pre_large,leak25_0_start,1,0,48,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,1,1,48,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,1,2,48,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,0,0,48,5,20,18273,,,,,,
+pre_large,leak25_0_start,0,1,48,5,20,18248,,,,,,
+pre_large,leak25_0_start,0,2,48,5,20,18291,,,,,,
+pre_large,leak25_0_300,1,0,48,7046,300,7896,guard 4,7896,0,,285.0,850
+pre_large,leak25_0_300,1,1,48,7054,300,7904,guard 4,7904,0,,286.0,850
+pre_large,leak25_0_300,1,2,48,7051,300,7900,guard 4,7900,0,,285.0,849
+pre_large,leak25_0_300,0,0,48,7046,300,7896,guard 4,7896,0,,285.0,850
+pre_large,leak25_0_300,0,1,48,7054,300,7904,guard 4,7904,0,,286.0,850
+pre_large,leak25_0_300,0,2,48,7051,300,7900,guard 4,7900,0,,285.0,849
+pre_large,swap02_start,1,0,48,5,20,2322,guard 1,2322,0,,48.0,2317
+pre_large,swap02_start,1,1,48,5,20,2324,guard 1,2324,0,,49.0,2319
+pre_large,swap02_start,1,2,48,5,20,2278,guard 1,2278,0,,46.0,2273
+pre_large,swap02_start,0,0,48,5,20,1929,guard 3,1929,0,margin,49.0,1924
+pre_large,swap02_start,0,1,48,5,20,1989,guard 3,1989,0,margin,50.0,1984
+pre_large,swap02_start,0,2,48,5,20,1870,guard 3,1870,0,margin,48.0,1865
+pre_large,swap02_300,1,0,48,7046,300,11020,guard 4,11020,0,,473.0,3974
+pre_large,swap02_300,1,1,48,7054,300,10362,guard 4,10362,0,,357.0,3308
+pre_large,swap02_300,1,2,48,7051,300,10353,guard 4,10353,0,,357.0,3302
+pre_large,swap02_300,0,0,48,7046,300,10265,guard 3,10265,0,margin,441.0,3219
+pre_large,swap02_300,0,1,48,7054,300,9996,guard 3,9996,0,margin,360.0,2942
+pre_large,swap02_300,0,2,48,7051,300,9999,guard 3,9999,0,margin,359.0,2948
+own3_Ln_c6,weld0_hold,1,0,48,,,72346,,,,,,
+own3_Ln_c6,weld0_hold,1,1,48,,,65630,,,,,,
+own3_Ln_c6,weld0_hold,1,2,48,61476,1181,61907,,,,,,
+own3_Ln_c6,weld0_hold,0,0,48,,,49118,guard 1,49118,0,,1097.0,
+own3_Ln_c6,weld0_hold,0,1,48,,,37775,guard 1,37775,0,,1089.0,
+own3_Ln_c6,weld0_hold,0,2,48,,,35969,guard 1,35969,0,,1090.0,
+own3_L_c6,weld0_hold,1,0,48,,,50142,,,,,,
+own3_L_c6,weld0_hold,1,1,48,,,50437,,,,,,
+own3_L_c6,weld0_hold,1,2,48,,,50468,,,,,,
+own3_L_c6,weld0_hold,0,0,48,,,48565,guard 1,48565,0,,1180.0,
+own3_L_c6,weld0_hold,0,1,48,,,48751,guard 1,48751,0,,1180.0,
+own3_L_c6,weld0_hold,0,2,48,,,36285,guard 1,36285,0,,1110.0,
+own1_Ln_c6,weld0_hold,1,0,48,,,55221,guard 1,55221,0,,1132.0,
+own1_Ln_c6,weld0_hold,1,1,48,,,59842,,,,,,
+own1_Ln_c6,weld0_hold,1,2,48,,,55038,guard 1,55038,0,,1137.0,
+own1_Ln_c6,weld0_hold,0,0,48,,,55221,guard 1,55221,0,,1132.0,
+own1_Ln_c6,weld0_hold,0,1,48,,,59842,guard 1,59842,0,,1179.0,
+own1_Ln_c6,weld0_hold,0,2,48,,,55038,guard 1,55038,0,,1137.0,
+own3_Ln,weld0_start,1,0,49,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,1,1,49,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,1,2,49,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,0,0,49,5,23,2215,guard 3,2215,0,margin,169.0,2210
+own3_Ln,weld0_start,0,1,49,5,23,2188,guard 3,2188,0,margin,167.0,2183
+own3_Ln,weld0_start,0,2,49,5,23,2202,guard 3,2202,0,margin,168.0,2197
+own3_Ln,weld0_300,1,0,49,6517,300,9985,guard 3,9985,0,ct,433.0,3468
+own3_Ln,weld0_300,1,1,49,6519,300,9986,guard 3,9986,0,ct,433.0,3467
+own3_Ln,weld0_300,1,2,49,6518,300,9987,guard 3,9987,0,ct,433.0,3469
+own3_Ln,weld0_300,0,0,49,6517,300,9880,guard 3,9880,0,rate,430.0,3363
+own3_Ln,weld0_300,0,1,49,6519,300,9880,guard 3,9880,0,rate,430.0,3361
+own3_Ln,weld0_300,0,2,49,6518,300,9880,guard 3,9880,0,rate,430.0,3362
+own3_Ln,weld0_hold,1,0,49,9041,400,10110,guard 3,10110,0,ct,433.0,1069
+own3_Ln,weld0_hold,1,1,49,9047,400,10114,guard 3,10114,0,ct,433.0,1067
+own3_Ln,weld0_hold,1,2,49,9045,400,10118,guard 3,10118,0,ct,433.0,1073
+own3_Ln,weld0_hold,0,0,49,9041,400,10060,guard 3,10060,0,rate,432.0,1019
+own3_Ln,weld0_hold,0,1,49,9047,400,10120,guard 3,10120,0,rate,433.0,1073
+own3_Ln,weld0_hold,0,2,49,9045,400,10120,guard 3,10120,0,rate,433.0,1075
+own3_Ln,weld2_300,1,0,49,6351,300,7669,guard 3,7669,0,ct,351.0,1318
+own3_Ln,weld2_300,1,1,49,6352,300,7669,guard 3,7669,0,ct,351.0,1317
+own3_Ln,weld2_300,1,2,49,6351,300,7669,guard 3,7669,0,ct,351.0,1318
+own3_Ln,weld2_300,0,0,49,6351,300,9501,guard 3,9501,0,margin,416.0,3150
+own3_Ln,weld2_300,0,1,49,6352,300,9513,guard 3,9513,0,margin,418.0,3161
+own3_Ln,weld2_300,0,2,49,6351,300,9506,guard 3,9506,0,margin,417.0,3155
+own3_Ln,weld1_300,1,0,49,6475,300,6849,guard 3,6849,0,ct,318.0,374
+own3_Ln,weld1_300,1,1,49,6476,300,6849,guard 3,6849,0,ct,318.0,373
+own3_Ln,weld1_300,1,2,49,6476,300,6849,guard 3,6849,0,ct,318.0,373
+own3_Ln,weld1_300,0,0,49,6475,300,7538,guard 3,7538,0,margin,355.0,1063
+own3_Ln,weld1_300,0,1,49,6476,300,7537,guard 3,7537,0,margin,355.0,1061
+own3_Ln,weld1_300,0,2,49,6476,300,7530,guard 3,7530,0,margin,354.0,1054
+own3_Ln,leak25_0_start,1,0,49,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,1,1,49,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,1,2,49,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,0,0,49,5,23,20307,,,,,,
+own3_Ln,leak25_0_start,0,1,49,5,23,20310,,,,,,
+own3_Ln,leak25_0_start,0,2,49,5,23,20475,,,,,,
+own3_Ln,leak25_0_300,1,0,49,6517,300,22343,,,,,,
+own3_Ln,leak25_0_300,1,1,49,6519,300,22407,,,,,,
+own3_Ln,leak25_0_300,1,2,49,6518,300,22261,,,,,,
+own3_Ln,leak25_0_300,0,0,49,6517,300,22343,,,,,,
+own3_Ln,leak25_0_300,0,1,49,6519,300,22407,,,,,,
+own3_Ln,leak25_0_300,0,2,49,6518,300,22261,,,,,,
+own3_Ln,swap02_start,1,0,49,5,23,4362,guard 3,4362,0,margin,133.0,4357
+own3_Ln,swap02_start,1,1,49,5,23,4192,guard 3,4192,0,margin,129.0,4187
+own3_Ln,swap02_start,1,2,49,5,23,4369,guard 3,4369,0,margin,133.0,4364
+own3_Ln,swap02_start,0,0,49,5,23,2635,guard 3,2635,0,margin,102.0,2630
+own3_Ln,swap02_start,0,1,49,5,23,2563,guard 3,2563,0,margin,100.0,2558
+own3_Ln,swap02_start,0,2,49,5,23,2634,guard 3,2634,0,margin,102.0,2629
+own3_Ln,swap02_300,1,0,49,6517,300,10642,,,,,,
+own3_Ln,swap02_300,1,1,49,6519,300,10640,,,,,,
+own3_Ln,swap02_300,1,2,49,6518,300,10642,,,,,,
+own3_Ln,swap02_300,0,0,49,6517,300,10642,,,,,,
+own3_Ln,swap02_300,0,1,49,6519,300,10640,,,,,,
+own3_Ln,swap02_300,0,2,49,6518,300,10642,,,,,,
+own3_L,weld0_start,1,0,49,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,1,1,49,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,1,2,49,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,0,0,49,5,26,1050,guard 3,1050,0,margin,141.0,1045
+own3_L,weld0_start,0,1,49,5,26,1052,guard 3,1052,0,margin,141.0,1047
+own3_L,weld0_start,0,2,49,5,26,1048,guard 3,1048,0,margin,141.0,1043
+own3_L,weld0_300,1,0,49,6221,300,8970,guard 3,8970,0,ct,417.0,2749
+own3_L,weld0_300,1,1,49,6223,300,8970,guard 3,8970,0,ct,417.0,2747
+own3_L,weld0_300,1,2,49,6222,300,8970,guard 3,8970,0,ct,417.0,2748
+own3_L,weld0_300,0,0,49,6221,300,9496,guard 3,9496,0,rate,428.0,3275
+own3_L,weld0_300,0,1,49,6223,300,9496,guard 3,9496,0,rate,428.0,3273
+own3_L,weld0_300,0,2,49,6222,300,9496,guard 3,9496,0,rate,428.0,3274
+own3_L,weld0_hold,1,0,49,9041,396,9690,guard 3,9690,0,ct,421.0,649
+own3_L,weld0_hold,1,1,49,9047,394,9750,guard 3,9750,0,ct,422.0,703
+own3_L,weld0_hold,1,2,49,9045,395,9750,guard 3,9750,0,ct,422.0,705
+own3_L,weld0_hold,0,0,49,9041,396,9668,guard 3,9668,0,rate,420.0,627
+own3_L,weld0_hold,0,1,49,9047,394,9788,guard 3,9788,0,rate,423.0,741
+own3_L,weld0_hold,0,2,49,9045,395,10276,guard 3,10276,0,rate,432.0,1231
+own3_L,weld2_300,1,0,49,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,1,1,49,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,1,2,49,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,0,0,49,6048,300,6936,guard 3,6936,0,margin,332.0,888
+own3_L,weld2_300,0,1,49,6048,300,6940,guard 3,6940,0,margin,332.0,892
+own3_L,weld2_300,0,2,49,6048,300,6937,guard 3,6937,0,margin,332.0,889
+own3_L,weld1_300,1,0,49,6064,300,8769,guard 3,8769,0,ct,404.0,2705
+own3_L,weld1_300,1,1,49,6065,300,8769,guard 3,8769,0,ct,404.0,2704
+own3_L,weld1_300,1,2,49,6065,300,8769,guard 3,8769,0,ct,404.0,2704
+own3_L,weld1_300,0,0,49,6064,300,9308,guard 3,9308,0,rate,408.0,3244
+own3_L,weld1_300,0,1,49,6065,300,9308,guard 3,9308,0,rate,408.0,3243
+own3_L,weld1_300,0,2,49,6065,300,9308,guard 3,9308,0,rate,408.0,3243
+own3_L,leak25_0_start,1,0,49,5,26,17461,,,,,,
+own3_L,leak25_0_start,1,1,49,5,26,17469,,,,,,
+own3_L,leak25_0_start,1,2,49,5,26,17431,,,,,,
+own3_L,leak25_0_start,0,0,49,5,26,17461,,,,,,
+own3_L,leak25_0_start,0,1,49,5,26,17469,,,,,,
+own3_L,leak25_0_start,0,2,49,5,26,17431,,,,,,
+own3_L,leak25_0_300,1,0,49,6221,300,21116,,,,,,
+own3_L,leak25_0_300,1,1,49,6223,300,21005,,,,,,
+own3_L,leak25_0_300,1,2,49,6222,300,21133,,,,,,
+own3_L,leak25_0_300,0,0,49,6221,300,21116,,,,,,
+own3_L,leak25_0_300,0,1,49,6223,300,21005,,,,,,
+own3_L,leak25_0_300,0,2,49,6222,300,21133,,,,,,
+own3_L,swap02_start,1,0,49,5,26,2083,guard 3,2083,0,margin,105.0,2078
+own3_L,swap02_start,1,1,49,5,26,2090,guard 3,2090,0,margin,104.0,2085
+own3_L,swap02_start,1,2,49,5,26,2089,guard 3,2089,0,margin,105.0,2084
+own3_L,swap02_start,0,0,49,5,26,1430,guard 3,1430,0,margin,86.0,1425
+own3_L,swap02_start,0,1,49,5,26,1432,guard 3,1432,0,margin,86.0,1427
+own3_L,swap02_start,0,2,49,5,26,1430,guard 3,1430,0,margin,86.0,1425
+own3_L,swap02_300,1,0,49,6221,300,12641,guard 4,12641,0,,388.0,6420
+own3_L,swap02_300,1,1,49,6223,300,12467,guard 4,12467,0,,387.0,6244
+own3_L,swap02_300,1,2,49,6222,300,12585,guard 4,12585,0,,387.0,6363
+own3_L,swap02_300,0,0,49,6221,300,11190,guard 3,11190,0,margin,381.0,4969
+own3_L,swap02_300,0,1,49,6223,300,11171,guard 3,11171,0,margin,381.0,4948
+own3_L,swap02_300,0,2,49,6222,300,11274,guard 3,11274,0,margin,380.0,5052
+own1_Ln,weld0_start,1,0,49,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,1,1,49,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,1,2,49,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,0,0,49,5,23,589,guard 3,589,0,margin,143.0,584
+own1_Ln,weld0_start,0,1,49,5,23,588,guard 3,588,0,margin,143.0,583
+own1_Ln,weld0_start,0,2,49,5,23,588,guard 3,588,0,margin,143.0,583
+own1_Ln,weld0_300,1,0,49,7493,300,7770,guard 3,7770,0,ct,311.0,277
+own1_Ln,weld0_300,1,1,49,7335,300,7590,guard 3,7590,0,ct,306.0,255
+own1_Ln,weld0_300,1,2,49,7499,300,7770,guard 3,7770,0,ct,309.0,271
+own1_Ln,weld0_300,0,0,49,7493,300,8121,guard 3,8121,0,margin,336.0,628
+own1_Ln,weld0_300,0,1,49,7335,300,7939,guard 3,7939,0,margin,331.0,604
+own1_Ln,weld0_300,0,2,49,7499,300,8122,guard 3,8122,0,margin,334.0,623
+own1_Ln,weld0_hold,1,0,49,10806,394,11010,guard 3,11010,0,ct,396.0,204
+own1_Ln,weld0_hold,1,1,49,10616,374,10830,guard 3,10830,0,ct,395.0,214
+own1_Ln,weld0_hold,1,2,49,10738,374,10950,guard 3,10950,0,ct,394.0,212
+own1_Ln,weld0_hold,0,0,49,10806,394,11174,guard 3,11174,0,margin,407.0,368
+own1_Ln,weld0_hold,0,1,49,10616,374,10999,guard 3,10999,0,margin,406.0,383
+own1_Ln,weld0_hold,0,2,49,10738,374,11117,guard 3,11117,0,margin,406.0,379
+own1_Ln,leak25_0_start,1,0,49,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,1,1,49,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,1,2,49,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,0,0,49,5,23,24967,,,,,,
+own1_Ln,leak25_0_start,0,1,49,5,23,24967,,,,,,
+own1_Ln,leak25_0_start,0,2,49,5,23,24969,,,,,,
+own1_Ln,leak25_0_300,1,0,49,7493,300,19410,guard 3,19410,0,ct,378.0,11917
+own1_Ln,leak25_0_300,1,1,49,7335,300,19530,guard 3,19530,0,ct,378.0,12195
+own1_Ln,leak25_0_300,1,2,49,7499,300,19530,guard 3,19530,0,ct,378.0,12031
+own1_Ln,leak25_0_300,0,0,49,7493,300,22299,,,,,,
+own1_Ln,leak25_0_300,0,1,49,7335,300,22450,,,,,,
+own1_Ln,leak25_0_300,0,2,49,7499,300,22410,,,,,,
+pre_tube,weld0_start,1,0,49,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,1,1,49,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,1,2,49,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,0,0,49,5,20,241,guard 3,241,0,margin,73.0,236
+pre_tube,weld0_start,0,1,49,5,20,240,guard 3,240,0,margin,73.0,235
+pre_tube,weld0_start,0,2,49,5,20,240,guard 3,240,0,margin,73.0,235
+pre_tube,weld0_300,1,0,49,6867,300,7230,guard 3,7230,0,ct,350.0,363
+pre_tube,weld0_300,1,1,49,6869,300,7230,guard 3,7230,0,ct,350.0,361
+pre_tube,weld0_300,1,2,49,6868,300,7230,guard 3,7230,0,ct,350.0,362
+pre_tube,weld0_300,0,0,49,6867,300,7475,guard 3,7475,0,margin,372.0,608
+pre_tube,weld0_300,0,1,49,6869,300,7475,guard 3,7475,0,margin,372.0,606
+pre_tube,weld0_300,0,2,49,6868,300,7474,guard 3,7474,0,margin,372.0,606
+pre_tube,weld0_hold,1,0,49,9118,397,9445,guard 3,9445,0,ct,439.0,327
+pre_tube,weld0_hold,1,1,49,9124,396,9450,guard 3,9450,0,ct,439.0,326
+pre_tube,weld0_hold,1,2,49,9122,396,9450,guard 3,9450,0,ct,439.0,328
+pre_tube,weld0_hold,0,0,49,9118,397,9515,guard 3,9515,0,margin,445.0,397
+pre_tube,weld0_hold,0,1,49,9124,396,9520,guard 3,9520,0,margin,445.0,396
+pre_tube,weld0_hold,0,2,49,9122,396,9521,guard 3,9521,0,margin,445.0,399
+pre_tube,weld2_300,1,0,49,6841,300,7249,guard 3,7249,0,ct,317.0,408
+pre_tube,weld2_300,1,1,49,6881,300,7249,guard 3,7249,0,ct,318.0,368
+pre_tube,weld2_300,1,2,49,6881,300,7249,guard 3,7249,0,ct,317.0,368
+pre_tube,weld2_300,0,0,49,6841,300,7521,guard 3,7521,0,margin,328.0,680
+pre_tube,weld2_300,0,1,49,6881,300,7493,guard 3,7493,0,margin,327.0,612
+pre_tube,weld2_300,0,2,49,6881,300,7493,guard 3,7493,0,margin,328.0,612
+pre_tube,weld1_300,1,0,49,6851,300,7209,guard 3,7209,0,ct,315.0,358
+pre_tube,weld1_300,1,1,49,6854,300,7269,guard 3,7269,0,ct,317.0,415
+pre_tube,weld1_300,1,2,49,6853,300,7209,guard 3,7209,0,ct,315.0,356
+pre_tube,weld1_300,0,0,49,6851,300,7466,guard 3,7466,0,margin,327.0,615
+pre_tube,weld1_300,0,1,49,6854,300,7567,guard 3,7567,0,margin,330.0,713
+pre_tube,weld1_300,0,2,49,6853,300,7465,guard 3,7465,0,margin,327.0,612
+pre_tube,leak25_0_start,1,0,49,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,1,1,49,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,1,2,49,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,0,0,49,5,20,15945,,,,,,
+pre_tube,leak25_0_start,0,1,49,5,20,15943,,,,,,
+pre_tube,leak25_0_start,0,2,49,5,20,15943,,,,,,
+pre_tube,leak25_0_300,1,0,49,6867,300,13770,guard 3,13770,0,ct,391.0,6903
+pre_tube,leak25_0_300,1,1,49,6869,300,13770,guard 3,13770,0,ct,391.0,6901
+pre_tube,leak25_0_300,1,2,49,6868,300,13770,guard 3,13770,0,ct,391.0,6902
+pre_tube,leak25_0_300,0,0,49,6867,300,15481,guard 3,15481,0,margin,409.0,8614
+pre_tube,leak25_0_300,0,1,49,6869,300,15481,guard 3,15481,0,margin,409.0,8612
+pre_tube,leak25_0_300,0,2,49,6868,300,15489,guard 3,15489,0,margin,409.0,8621
+pre_tube,swap02_start,1,0,49,5,20,1416,guard 3,1416,0,margin,27.0,1411
+pre_tube,swap02_start,1,1,49,5,20,1413,guard 3,1413,0,margin,27.0,1408
+pre_tube,swap02_start,1,2,49,5,20,1416,guard 3,1416,0,margin,27.0,1411
+pre_tube,swap02_start,0,0,49,5,20,977,guard 3,977,0,margin,28.0,972
+pre_tube,swap02_start,0,1,49,5,20,975,guard 3,975,0,margin,28.0,970
+pre_tube,swap02_start,0,2,49,5,20,977,guard 3,977,0,margin,28.0,972
+pre_tube,swap02_300,1,0,49,6867,300,9064,guard 3,9064,0,margin,328.0,2197
+pre_tube,swap02_300,1,1,49,6869,300,9070,guard 3,9070,0,margin,327.0,2201
+pre_tube,swap02_300,1,2,49,6868,300,9084,guard 3,9084,0,margin,329.0,2216
+pre_tube,swap02_300,0,0,49,6867,300,8646,guard 3,8646,0,margin,334.0,1779
+pre_tube,swap02_300,0,1,49,6869,300,8649,guard 3,8649,0,margin,333.0,1780
+pre_tube,swap02_300,0,2,49,6868,300,8645,guard 3,8645,0,margin,336.0,1777
+pre_weak,weld0_start,1,0,49,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,1,1,49,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,1,2,49,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,0,0,49,5,20,329,guard 3,329,0,margin,65.0,324
+pre_weak,weld0_start,0,1,49,5,20,327,guard 3,327,0,margin,64.0,322
+pre_weak,weld0_start,0,2,49,5,20,327,guard 3,327,0,margin,64.0,322
+pre_weak,weld0_300,1,0,49,6871,300,8250,guard 3,8250,0,ct,390.0,1379
+pre_weak,weld0_300,1,1,49,6874,300,8250,guard 3,8250,0,ct,390.0,1376
+pre_weak,weld0_300,1,2,49,6872,300,8250,guard 3,8250,0,ct,390.0,1378
+pre_weak,weld0_300,0,0,49,6871,300,9206,guard 3,9206,0,margin,445.0,2335
+pre_weak,weld0_300,0,1,49,6874,300,9206,guard 3,9206,0,margin,445.0,2332
+pre_weak,weld0_300,0,2,49,6872,300,9206,guard 3,9206,0,margin,445.0,2334
+pre_weak,weld0_hold,1,0,49,9118,397,9673,guard 3,9673,0,ct,433.0,555
+pre_weak,weld0_hold,1,1,49,9124,397,9679,guard 3,9679,0,ct,433.0,555
+pre_weak,weld0_hold,1,2,49,9122,396,9682,guard 3,9682,0,ct,433.0,560
+pre_weak,weld0_hold,0,0,49,9118,397,9940,guard 3,9940,0,margin,448.0,822
+pre_weak,weld0_hold,0,1,49,9124,397,9946,guard 3,9946,0,margin,448.0,822
+pre_weak,weld0_hold,0,2,49,9122,396,9948,guard 3,9948,0,margin,448.0,826
+pre_weak,weld2_300,1,0,49,6854,300,8209,guard 3,8209,0,ct,358.0,1355
+pre_weak,weld2_300,1,1,49,6880,300,8269,guard 3,8269,0,ct,361.0,1389
+pre_weak,weld2_300,1,2,49,6878,300,8269,guard 3,8269,0,ct,361.0,1391
+pre_weak,weld2_300,0,0,49,6854,300,9193,guard 3,9193,0,margin,399.0,2339
+pre_weak,weld2_300,0,1,49,6880,300,9213,guard 3,9213,0,margin,400.0,2333
+pre_weak,weld2_300,0,2,49,6878,300,9212,guard 3,9212,0,margin,400.0,2334
+pre_weak,weld1_300,1,0,49,6860,300,8289,guard 3,8289,0,ct,362.0,1429
+pre_weak,weld1_300,1,1,49,6863,300,8289,guard 3,8289,0,ct,362.0,1426
+pre_weak,weld1_300,1,2,49,6862,300,8289,guard 3,8289,0,ct,362.0,1427
+pre_weak,weld1_300,0,0,49,6860,300,9243,guard 3,9243,0,margin,402.0,2383
+pre_weak,weld1_300,0,1,49,6863,300,9247,guard 3,9247,0,margin,402.0,2384
+pre_weak,weld1_300,0,2,49,6862,300,9248,guard 3,9248,0,margin,402.0,2386
+pre_weak,leak25_0_start,1,0,49,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,1,1,49,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,1,2,49,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,0,0,49,5,20,17158,,,,,,
+pre_weak,leak25_0_start,0,1,49,5,20,17178,,,,,,
+pre_weak,leak25_0_start,0,2,49,5,20,17164,,,,,,
+pre_weak,leak25_0_300,1,0,49,6871,300,20152,,,,,,
+pre_weak,leak25_0_300,1,1,49,6874,300,20149,,,,,,
+pre_weak,leak25_0_300,1,2,49,6872,300,20156,,,,,,
+pre_weak,leak25_0_300,0,0,49,6871,300,20152,,,,,,
+pre_weak,leak25_0_300,0,1,49,6874,300,20149,,,,,,
+pre_weak,leak25_0_300,0,2,49,6872,300,20156,,,,,,
+pre_weak,swap02_start,1,0,49,5,20,2746,guard 1,2746,0,,61.0,2741
+pre_weak,swap02_start,1,1,49,5,20,2524,guard 1,2524,0,,62.0,2519
+pre_weak,swap02_start,1,2,49,5,20,2452,guard 1,2452,0,,56.0,2447
+pre_weak,swap02_start,0,0,49,5,20,2249,guard 3,2249,0,margin,62.0,2244
+pre_weak,swap02_start,0,1,49,5,20,2312,guard 3,2312,0,margin,63.0,2307
+pre_weak,swap02_start,0,2,49,5,20,1969,guard 3,1969,0,margin,56.0,1964
+pre_weak,swap02_300,1,0,49,6871,300,9942,guard 4,9942,0,,355.0,3071
+pre_weak,swap02_300,1,1,49,6874,300,9875,guard 4,9875,0,,352.0,3001
+pre_weak,swap02_300,1,2,49,6872,300,9955,guard 4,9955,0,,355.0,3083
+pre_weak,swap02_300,0,0,49,6871,300,9501,guard 3,9501,0,margin,360.0,2630
+pre_weak,swap02_300,0,1,49,6874,300,9413,guard 3,9413,0,margin,358.0,2539
+pre_weak,swap02_300,0,2,49,6872,300,9504,guard 3,9504,0,margin,361.0,2632
+pre_large,weld0_start,1,0,49,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,1,1,49,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,1,2,49,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,0,0,49,5,20,316,guard 3,316,0,margin,67.0,311
+pre_large,weld0_start,0,1,49,5,20,315,guard 3,315,0,margin,67.0,310
+pre_large,weld0_start,0,2,49,5,20,314,guard 3,314,0,margin,67.0,309
+pre_large,weld0_300,1,0,49,7046,300,9630,guard 3,9630,0,ct,424.0,2584
+pre_large,weld0_300,1,1,49,7054,300,9630,guard 3,9630,0,ct,424.0,2576
+pre_large,weld0_300,1,2,49,7051,300,9630,guard 3,9630,0,ct,424.0,2579
+pre_large,weld0_300,0,0,49,7046,300,9989,guard 3,9989,0,margin,440.0,2943
+pre_large,weld0_300,0,1,49,7054,300,9988,guard 3,9988,0,margin,439.0,2934
+pre_large,weld0_300,0,2,49,7051,300,9986,guard 3,9986,0,margin,440.0,2935
+pre_large,weld0_hold,1,0,49,9118,390,9870,guard 3,9870,0,ct,426.0,752
+pre_large,weld0_hold,1,1,49,9124,390,9870,guard 3,9870,0,ct,426.0,746
+pre_large,weld0_hold,1,2,49,9122,390,9870,guard 3,9870,0,ct,426.0,748
+pre_large,weld0_hold,0,0,49,9118,390,10236,guard 3,10236,0,margin,442.0,1118
+pre_large,weld0_hold,0,1,49,9124,390,10232,guard 3,10232,0,margin,442.0,1108
+pre_large,weld0_hold,0,2,49,9122,390,10227,guard 3,10227,0,margin,442.0,1105
+pre_large,weld2_300,1,0,49,7051,300,9649,guard 3,9649,0,ct,400.0,2598
+pre_large,weld2_300,1,1,49,7051,300,9649,guard 3,9649,0,ct,400.0,2598
+pre_large,weld2_300,1,2,49,7048,300,9649,guard 3,9649,0,ct,400.0,2601
+pre_large,weld2_300,0,0,49,7051,300,10010,guard 3,10010,0,margin,404.0,2959
+pre_large,weld2_300,0,1,49,7051,300,10012,guard 3,10012,0,margin,404.0,2961
+pre_large,weld2_300,0,2,49,7048,300,10012,guard 3,10012,0,margin,404.0,2964
+pre_large,weld1_300,1,0,49,7044,300,9669,guard 3,9669,0,ct,400.0,2625
+pre_large,weld1_300,1,1,49,7051,300,9669,guard 3,9669,0,ct,400.0,2618
+pre_large,weld1_300,1,2,49,7052,300,9669,guard 3,9669,0,ct,400.0,2617
+pre_large,weld1_300,0,0,49,7044,300,10042,guard 3,10042,0,margin,404.0,2998
+pre_large,weld1_300,0,1,49,7051,300,10048,guard 3,10048,0,margin,404.0,2997
+pre_large,weld1_300,0,2,49,7052,300,10040,guard 3,10040,0,margin,404.0,2988
+pre_large,leak25_0_start,1,0,49,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,1,1,49,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,1,2,49,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,0,0,49,5,20,18273,,,,,,
+pre_large,leak25_0_start,0,1,49,5,20,18248,,,,,,
+pre_large,leak25_0_start,0,2,49,5,20,18291,,,,,,
+pre_large,leak25_0_300,1,0,49,7046,300,7896,guard 4,7896,0,,285.0,850
+pre_large,leak25_0_300,1,1,49,7054,300,7904,guard 4,7904,0,,286.0,850
+pre_large,leak25_0_300,1,2,49,7051,300,7900,guard 4,7900,0,,285.0,849
+pre_large,leak25_0_300,0,0,49,7046,300,7896,guard 4,7896,0,,285.0,850
+pre_large,leak25_0_300,0,1,49,7054,300,7904,guard 4,7904,0,,286.0,850
+pre_large,leak25_0_300,0,2,49,7051,300,7900,guard 4,7900,0,,285.0,849
+pre_large,swap02_start,1,0,49,5,20,2322,guard 1,2322,0,,48.0,2317
+pre_large,swap02_start,1,1,49,5,20,2324,guard 1,2324,0,,49.0,2319
+pre_large,swap02_start,1,2,49,5,20,2278,guard 1,2278,0,,46.0,2273
+pre_large,swap02_start,0,0,49,5,20,1929,guard 3,1929,0,margin,49.0,1924
+pre_large,swap02_start,0,1,49,5,20,1989,guard 3,1989,0,margin,50.0,1984
+pre_large,swap02_start,0,2,49,5,20,1870,guard 3,1870,0,margin,48.0,1865
+pre_large,swap02_300,1,0,49,7046,300,11020,guard 4,11020,0,,473.0,3974
+pre_large,swap02_300,1,1,49,7054,300,10362,guard 4,10362,0,,357.0,3308
+pre_large,swap02_300,1,2,49,7051,300,10353,guard 4,10353,0,,357.0,3302
+pre_large,swap02_300,0,0,49,7046,300,10265,guard 3,10265,0,margin,441.0,3219
+pre_large,swap02_300,0,1,49,7054,300,9996,guard 3,9996,0,margin,360.0,2942
+pre_large,swap02_300,0,2,49,7051,300,9999,guard 3,9999,0,margin,359.0,2948
+own3_Ln_c6,weld0_hold,1,0,49,,,72346,,,,,,
+own3_Ln_c6,weld0_hold,1,1,49,,,65630,,,,,,
+own3_Ln_c6,weld0_hold,1,2,49,61476,1181,61907,,,,,,
+own3_Ln_c6,weld0_hold,0,0,49,,,49118,guard 1,49118,0,,1097.0,
+own3_Ln_c6,weld0_hold,0,1,49,,,37775,guard 1,37775,0,,1089.0,
+own3_Ln_c6,weld0_hold,0,2,49,,,35969,guard 1,35969,0,,1090.0,
+own3_L_c6,weld0_hold,1,0,49,,,50142,,,,,,
+own3_L_c6,weld0_hold,1,1,49,,,50437,,,,,,
+own3_L_c6,weld0_hold,1,2,49,,,50468,,,,,,
+own3_L_c6,weld0_hold,0,0,49,,,48565,guard 1,48565,0,,1180.0,
+own3_L_c6,weld0_hold,0,1,49,,,48751,guard 1,48751,0,,1180.0,
+own3_L_c6,weld0_hold,0,2,49,,,36285,guard 1,36285,0,,1110.0,
+own1_Ln_c6,weld0_hold,1,0,49,,,55221,guard 1,55221,0,,1132.0,
+own1_Ln_c6,weld0_hold,1,1,49,,,59842,,,,,,
+own1_Ln_c6,weld0_hold,1,2,49,,,55038,guard 1,55038,0,,1137.0,
+own1_Ln_c6,weld0_hold,0,0,49,,,55221,guard 1,55221,0,,1132.0,
+own1_Ln_c6,weld0_hold,0,1,49,,,59842,guard 1,59842,0,,1179.0,
+own1_Ln_c6,weld0_hold,0,2,49,,,55038,guard 1,55038,0,,1137.0,
+own3_Ln,weld0_start,1,0,65,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,1,1,65,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,1,2,65,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,0,0,65,5,23,9580,guard 3,9580,0,rate,421.0,9575
+own3_Ln,weld0_start,0,1,65,5,23,9580,guard 3,9580,0,rate,421.0,9575
+own3_Ln,weld0_start,0,2,65,5,23,9580,guard 3,9580,0,rate,421.0,9575
+own3_Ln,weld0_300,1,0,65,6517,300,9985,guard 3,9985,0,ct,433.0,3468
+own3_Ln,weld0_300,1,1,65,6519,300,9986,guard 3,9986,0,ct,433.0,3467
+own3_Ln,weld0_300,1,2,65,6518,300,9987,guard 3,9987,0,ct,433.0,3469
+own3_Ln,weld0_300,0,0,65,6517,300,9880,guard 3,9880,0,rate,430.0,3363
+own3_Ln,weld0_300,0,1,65,6519,300,9880,guard 3,9880,0,rate,430.0,3361
+own3_Ln,weld0_300,0,2,65,6518,300,9880,guard 3,9880,0,rate,430.0,3362
+own3_Ln,weld0_hold,1,0,65,9041,400,10110,guard 3,10110,0,ct,433.0,1069
+own3_Ln,weld0_hold,1,1,65,9047,400,10114,guard 3,10114,0,ct,433.0,1067
+own3_Ln,weld0_hold,1,2,65,9045,400,10118,guard 3,10118,0,ct,433.0,1073
+own3_Ln,weld0_hold,0,0,65,9041,400,10060,guard 3,10060,0,rate,432.0,1019
+own3_Ln,weld0_hold,0,1,65,9047,400,10120,guard 3,10120,0,rate,433.0,1073
+own3_Ln,weld0_hold,0,2,65,9045,400,10120,guard 3,10120,0,rate,433.0,1075
+own3_Ln,weld2_300,1,0,65,6351,300,7669,guard 3,7669,0,ct,351.0,1318
+own3_Ln,weld2_300,1,1,65,6352,300,7669,guard 3,7669,0,ct,351.0,1317
+own3_Ln,weld2_300,1,2,65,6351,300,7669,guard 3,7669,0,ct,351.0,1318
+own3_Ln,weld2_300,0,0,65,6351,300,7987,guard 3,7987,0,margin,359.0,1636
+own3_Ln,weld2_300,0,1,65,6352,300,7994,guard 3,7994,0,margin,361.0,1642
+own3_Ln,weld2_300,0,2,65,6351,300,7991,guard 3,7991,0,margin,360.0,1640
+own3_Ln,weld1_300,1,0,65,6475,300,6849,guard 3,6849,0,ct,318.0,374
+own3_Ln,weld1_300,1,1,65,6476,300,6849,guard 3,6849,0,ct,318.0,373
+own3_Ln,weld1_300,1,2,65,6476,300,6849,guard 3,6849,0,ct,318.0,373
+own3_Ln,weld1_300,0,0,65,6475,300,7022,guard 3,7022,0,margin,323.0,547
+own3_Ln,weld1_300,0,1,65,6476,300,7021,guard 3,7021,0,margin,323.0,545
+own3_Ln,weld1_300,0,2,65,6476,300,7023,guard 3,7023,0,margin,324.0,547
+own3_Ln,leak25_0_start,1,0,65,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,1,1,65,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,1,2,65,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,0,0,65,5,23,20307,,,,,,
+own3_Ln,leak25_0_start,0,1,65,5,23,20310,,,,,,
+own3_Ln,leak25_0_start,0,2,65,5,23,20475,,,,,,
+own3_Ln,leak25_0_300,1,0,65,6517,300,22343,,,,,,
+own3_Ln,leak25_0_300,1,1,65,6519,300,22407,,,,,,
+own3_Ln,leak25_0_300,1,2,65,6518,300,22261,,,,,,
+own3_Ln,leak25_0_300,0,0,65,6517,300,22343,,,,,,
+own3_Ln,leak25_0_300,0,1,65,6519,300,22407,,,,,,
+own3_Ln,leak25_0_300,0,2,65,6518,300,22261,,,,,,
+own3_Ln,swap02_start,1,0,65,5,23,3366,guard 3,3366,0,margin,114.0,3361
+own3_Ln,swap02_start,1,1,65,5,23,3277,guard 3,3277,0,margin,112.0,3272
+own3_Ln,swap02_start,1,2,65,5,23,3365,guard 3,3365,0,margin,114.0,3360
+own3_Ln,swap02_start,0,0,65,5,23,2517,guard 3,2517,0,margin,101.0,2512
+own3_Ln,swap02_start,0,1,65,5,23,2447,guard 3,2447,0,margin,99.0,2442
+own3_Ln,swap02_start,0,2,65,5,23,2518,guard 3,2518,0,margin,101.0,2513
+own3_Ln,swap02_300,1,0,65,6517,300,10642,,,,,,
+own3_Ln,swap02_300,1,1,65,6519,300,10640,,,,,,
+own3_Ln,swap02_300,1,2,65,6518,300,10642,,,,,,
+own3_Ln,swap02_300,0,0,65,6517,300,10642,,,,,,
+own3_Ln,swap02_300,0,1,65,6519,300,10640,,,,,,
+own3_Ln,swap02_300,0,2,65,6518,300,10642,,,,,,
+own3_L,weld0_start,1,0,65,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,1,1,65,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,1,2,65,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,0,0,65,5,26,1050,guard 3,1050,0,margin,141.0,1045
+own3_L,weld0_start,0,1,65,5,26,1052,guard 3,1052,0,margin,141.0,1047
+own3_L,weld0_start,0,2,65,5,26,1048,guard 3,1048,0,margin,141.0,1043
+own3_L,weld0_300,1,0,65,6221,300,8970,guard 3,8970,0,ct,417.0,2749
+own3_L,weld0_300,1,1,65,6223,300,8970,guard 3,8970,0,ct,417.0,2747
+own3_L,weld0_300,1,2,65,6222,300,8970,guard 3,8970,0,ct,417.0,2748
+own3_L,weld0_300,0,0,65,6221,300,9496,guard 3,9496,0,rate,428.0,3275
+own3_L,weld0_300,0,1,65,6223,300,9496,guard 3,9496,0,rate,428.0,3273
+own3_L,weld0_300,0,2,65,6222,300,9496,guard 3,9496,0,rate,428.0,3274
+own3_L,weld0_hold,1,0,65,9041,396,9690,guard 3,9690,0,ct,421.0,649
+own3_L,weld0_hold,1,1,65,9047,394,9750,guard 3,9750,0,ct,422.0,703
+own3_L,weld0_hold,1,2,65,9045,395,9750,guard 3,9750,0,ct,422.0,705
+own3_L,weld0_hold,0,0,65,9041,396,9668,guard 3,9668,0,rate,420.0,627
+own3_L,weld0_hold,0,1,65,9047,394,9788,guard 3,9788,0,rate,423.0,741
+own3_L,weld0_hold,0,2,65,9045,395,10276,guard 3,10276,0,rate,432.0,1231
+own3_L,weld2_300,1,0,65,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,1,1,65,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,1,2,65,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,0,0,65,6048,300,6936,guard 3,6936,0,margin,332.0,888
+own3_L,weld2_300,0,1,65,6048,300,6940,guard 3,6940,0,margin,332.0,892
+own3_L,weld2_300,0,2,65,6048,300,6937,guard 3,6937,0,margin,332.0,889
+own3_L,weld1_300,1,0,65,6064,300,8769,guard 3,8769,0,ct,404.0,2705
+own3_L,weld1_300,1,1,65,6065,300,8769,guard 3,8769,0,ct,404.0,2704
+own3_L,weld1_300,1,2,65,6065,300,8769,guard 3,8769,0,ct,404.0,2704
+own3_L,weld1_300,0,0,65,6064,300,9308,guard 3,9308,0,rate,408.0,3244
+own3_L,weld1_300,0,1,65,6065,300,9308,guard 3,9308,0,rate,408.0,3243
+own3_L,weld1_300,0,2,65,6065,300,9308,guard 3,9308,0,rate,408.0,3243
+own3_L,leak25_0_start,1,0,65,5,26,17461,,,,,,
+own3_L,leak25_0_start,1,1,65,5,26,17469,,,,,,
+own3_L,leak25_0_start,1,2,65,5,26,17431,,,,,,
+own3_L,leak25_0_start,0,0,65,5,26,17461,,,,,,
+own3_L,leak25_0_start,0,1,65,5,26,17469,,,,,,
+own3_L,leak25_0_start,0,2,65,5,26,17431,,,,,,
+own3_L,leak25_0_300,1,0,65,6221,300,21116,,,,,,
+own3_L,leak25_0_300,1,1,65,6223,300,21005,,,,,,
+own3_L,leak25_0_300,1,2,65,6222,300,21133,,,,,,
+own3_L,leak25_0_300,0,0,65,6221,300,21116,,,,,,
+own3_L,leak25_0_300,0,1,65,6223,300,21005,,,,,,
+own3_L,leak25_0_300,0,2,65,6222,300,21133,,,,,,
+own3_L,swap02_start,1,0,65,5,26,2083,guard 3,2083,0,margin,105.0,2078
+own3_L,swap02_start,1,1,65,5,26,2090,guard 3,2090,0,margin,104.0,2085
+own3_L,swap02_start,1,2,65,5,26,2089,guard 3,2089,0,margin,105.0,2084
+own3_L,swap02_start,0,0,65,5,26,1430,guard 3,1430,0,margin,86.0,1425
+own3_L,swap02_start,0,1,65,5,26,1432,guard 3,1432,0,margin,86.0,1427
+own3_L,swap02_start,0,2,65,5,26,1430,guard 3,1430,0,margin,86.0,1425
+own3_L,swap02_300,1,0,65,6221,300,12641,guard 4,12641,0,,388.0,6420
+own3_L,swap02_300,1,1,65,6223,300,12467,guard 4,12467,0,,387.0,6244
+own3_L,swap02_300,1,2,65,6222,300,12585,guard 4,12585,0,,387.0,6363
+own3_L,swap02_300,0,0,65,6221,300,11190,guard 3,11190,0,margin,381.0,4969
+own3_L,swap02_300,0,1,65,6223,300,11171,guard 3,11171,0,margin,381.0,4948
+own3_L,swap02_300,0,2,65,6222,300,11274,guard 3,11274,0,margin,380.0,5052
+own1_Ln,weld0_start,1,0,65,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,1,1,65,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,1,2,65,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,0,0,65,5,23,1432,,,,,,
+own1_Ln,weld0_start,0,1,65,5,23,1429,,,,,,
+own1_Ln,weld0_start,0,2,65,5,23,1429,,,,,,
+own1_Ln,weld0_300,1,0,65,7493,300,7770,guard 3,7770,0,ct,311.0,277
+own1_Ln,weld0_300,1,1,65,7335,300,7590,guard 3,7590,0,ct,306.0,255
+own1_Ln,weld0_300,1,2,65,7499,300,7770,guard 3,7770,0,ct,309.0,271
+own1_Ln,weld0_300,0,0,65,7493,300,7911,guard 3,7911,0,margin,321.0,418
+own1_Ln,weld0_300,0,1,65,7335,300,7729,guard 3,7729,0,margin,316.0,394
+own1_Ln,weld0_300,0,2,65,7499,300,7909,guard 3,7909,0,margin,319.0,410
+own1_Ln,weld0_hold,1,0,65,10806,394,11010,guard 3,11010,0,ct,396.0,204
+own1_Ln,weld0_hold,1,1,65,10616,374,10830,guard 3,10830,0,ct,395.0,214
+own1_Ln,weld0_hold,1,2,65,10738,374,10950,guard 3,10950,0,ct,394.0,212
+own1_Ln,weld0_hold,0,0,65,10806,394,11174,guard 3,11174,0,margin,407.0,368
+own1_Ln,weld0_hold,0,1,65,10616,374,10999,guard 3,10999,0,margin,406.0,383
+own1_Ln,weld0_hold,0,2,65,10738,374,11117,guard 3,11117,0,margin,406.0,379
+own1_Ln,leak25_0_start,1,0,65,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,1,1,65,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,1,2,65,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,0,0,65,5,23,24967,,,,,,
+own1_Ln,leak25_0_start,0,1,65,5,23,24967,,,,,,
+own1_Ln,leak25_0_start,0,2,65,5,23,24969,,,,,,
+own1_Ln,leak25_0_300,1,0,65,7493,300,19410,guard 3,19410,0,ct,378.0,11917
+own1_Ln,leak25_0_300,1,1,65,7335,300,19530,guard 3,19530,0,ct,378.0,12195
+own1_Ln,leak25_0_300,1,2,65,7499,300,19530,guard 3,19530,0,ct,378.0,12031
+own1_Ln,leak25_0_300,0,0,65,7493,300,22299,,,,,,
+own1_Ln,leak25_0_300,0,1,65,7335,300,22450,,,,,,
+own1_Ln,leak25_0_300,0,2,65,7499,300,22410,,,,,,
+pre_tube,weld0_start,1,0,65,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,1,1,65,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,1,2,65,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,0,0,65,5,20,1079,,,,,,
+pre_tube,weld0_start,0,1,65,5,20,1073,,,,,,
+pre_tube,weld0_start,0,2,65,5,20,1074,,,,,,
+pre_tube,weld0_300,1,0,65,6867,300,7230,guard 3,7230,0,ct,350.0,363
+pre_tube,weld0_300,1,1,65,6869,300,7230,guard 3,7230,0,ct,350.0,361
+pre_tube,weld0_300,1,2,65,6868,300,7230,guard 3,7230,0,ct,350.0,362
+pre_tube,weld0_300,0,0,65,6867,300,7326,guard 3,7326,0,margin,359.0,459
+pre_tube,weld0_300,0,1,65,6869,300,7325,guard 3,7325,0,margin,358.0,456
+pre_tube,weld0_300,0,2,65,6868,300,7327,guard 3,7327,0,margin,359.0,459
+pre_tube,weld0_hold,1,0,65,9118,397,9445,guard 3,9445,0,ct,439.0,327
+pre_tube,weld0_hold,1,1,65,9124,396,9450,guard 3,9450,0,ct,439.0,326
+pre_tube,weld0_hold,1,2,65,9122,396,9450,guard 3,9450,0,ct,439.0,328
+pre_tube,weld0_hold,0,0,65,9118,397,9515,guard 3,9515,0,margin,445.0,397
+pre_tube,weld0_hold,0,1,65,9124,396,9520,guard 3,9520,0,margin,445.0,396
+pre_tube,weld0_hold,0,2,65,9122,396,9521,guard 3,9521,0,margin,445.0,399
+pre_tube,weld2_300,1,0,65,6841,300,7249,guard 3,7249,0,ct,317.0,408
+pre_tube,weld2_300,1,1,65,6881,300,7249,guard 3,7249,0,ct,318.0,368
+pre_tube,weld2_300,1,2,65,6881,300,7249,guard 3,7249,0,ct,317.0,368
+pre_tube,weld2_300,0,0,65,6841,300,7358,guard 3,7358,0,margin,322.0,517
+pre_tube,weld2_300,0,1,65,6881,300,7344,guard 3,7344,0,margin,320.0,463
+pre_tube,weld2_300,0,2,65,6881,300,7343,guard 3,7343,0,margin,320.0,462
+pre_tube,weld1_300,1,0,65,6851,300,7209,guard 3,7209,0,ct,315.0,358
+pre_tube,weld1_300,1,1,65,6854,300,7269,guard 3,7269,0,ct,317.0,415
+pre_tube,weld1_300,1,2,65,6853,300,7209,guard 3,7209,0,ct,315.0,356
+pre_tube,weld1_300,0,0,65,6851,300,7309,guard 3,7309,0,margin,321.0,458
+pre_tube,weld1_300,0,1,65,6854,300,7387,guard 3,7387,0,margin,323.0,533
+pre_tube,weld1_300,0,2,65,6853,300,7306,guard 3,7306,0,margin,321.0,453
+pre_tube,leak25_0_start,1,0,65,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,1,1,65,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,1,2,65,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,0,0,65,5,20,15945,,,,,,
+pre_tube,leak25_0_start,0,1,65,5,20,15943,,,,,,
+pre_tube,leak25_0_start,0,2,65,5,20,15943,,,,,,
+pre_tube,leak25_0_300,1,0,65,6867,300,13770,guard 3,13770,0,ct,391.0,6903
+pre_tube,leak25_0_300,1,1,65,6869,300,13770,guard 3,13770,0,ct,391.0,6901
+pre_tube,leak25_0_300,1,2,65,6868,300,13770,guard 3,13770,0,ct,391.0,6902
+pre_tube,leak25_0_300,0,0,65,6867,300,15481,guard 3,15481,0,margin,409.0,8614
+pre_tube,leak25_0_300,0,1,65,6869,300,15481,guard 3,15481,0,margin,409.0,8612
+pre_tube,leak25_0_300,0,2,65,6868,300,15489,guard 3,15489,0,margin,409.0,8621
+pre_tube,swap02_start,1,0,65,5,20,1372,guard 3,1372,0,margin,27.0,1367
+pre_tube,swap02_start,1,1,65,5,20,1369,guard 3,1369,0,margin,27.0,1364
+pre_tube,swap02_start,1,2,65,5,20,1370,guard 3,1370,0,margin,27.0,1365
+pre_tube,swap02_start,0,0,65,5,20,961,guard 3,961,0,margin,28.0,956
+pre_tube,swap02_start,0,1,65,5,20,961,guard 3,961,0,margin,28.0,956
+pre_tube,swap02_start,0,2,65,5,20,961,guard 3,961,0,margin,28.0,956
+pre_tube,swap02_300,1,0,65,6867,300,9064,guard 3,9064,0,margin,328.0,2197
+pre_tube,swap02_300,1,1,65,6869,300,9070,guard 3,9070,0,margin,327.0,2201
+pre_tube,swap02_300,1,2,65,6868,300,9084,guard 3,9084,0,margin,329.0,2216
+pre_tube,swap02_300,0,0,65,6867,300,8646,guard 3,8646,0,margin,334.0,1779
+pre_tube,swap02_300,0,1,65,6869,300,8649,guard 3,8649,0,margin,333.0,1780
+pre_tube,swap02_300,0,2,65,6868,300,8645,guard 3,8645,0,margin,336.0,1777
+pre_weak,weld0_start,1,0,65,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,1,1,65,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,1,2,65,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,0,0,65,5,20,1765,guard 4,1765,0,,163.0,1760
+pre_weak,weld0_start,0,1,65,5,20,1759,guard 4,1759,0,,163.0,1754
+pre_weak,weld0_start,0,2,65,5,20,1759,guard 4,1759,0,,163.0,1754
+pre_weak,weld0_300,1,0,65,6871,300,8250,guard 3,8250,0,ct,390.0,1379
+pre_weak,weld0_300,1,1,65,6874,300,8250,guard 3,8250,0,ct,390.0,1376
+pre_weak,weld0_300,1,2,65,6872,300,8250,guard 3,8250,0,ct,390.0,1378
+pre_weak,weld0_300,0,0,65,6871,300,8503,guard 3,8503,0,margin,405.0,1632
+pre_weak,weld0_300,0,1,65,6874,300,8501,guard 3,8501,0,margin,405.0,1627
+pre_weak,weld0_300,0,2,65,6872,300,8503,guard 3,8503,0,margin,405.0,1631
+pre_weak,weld0_hold,1,0,65,9118,397,9673,guard 3,9673,0,ct,433.0,555
+pre_weak,weld0_hold,1,1,65,9124,397,9679,guard 3,9679,0,ct,433.0,555
+pre_weak,weld0_hold,1,2,65,9122,396,9682,guard 3,9682,0,ct,433.0,560
+pre_weak,weld0_hold,0,0,65,9118,397,9940,guard 3,9940,0,margin,448.0,822
+pre_weak,weld0_hold,0,1,65,9124,397,9946,guard 3,9946,0,margin,448.0,822
+pre_weak,weld0_hold,0,2,65,9122,396,9948,guard 3,9948,0,margin,448.0,826
+pre_weak,weld2_300,1,0,65,6854,300,8209,guard 3,8209,0,ct,358.0,1355
+pre_weak,weld2_300,1,1,65,6880,300,8269,guard 3,8269,0,ct,361.0,1389
+pre_weak,weld2_300,1,2,65,6878,300,8269,guard 3,8269,0,ct,361.0,1391
+pre_weak,weld2_300,0,0,65,6854,300,8463,guard 3,8463,0,margin,369.0,1609
+pre_weak,weld2_300,0,1,65,6880,300,8520,guard 3,8520,0,margin,371.0,1640
+pre_weak,weld2_300,0,2,65,6878,300,8521,guard 3,8521,0,margin,371.0,1643
+pre_weak,weld1_300,1,0,65,6860,300,8289,guard 3,8289,0,ct,362.0,1429
+pre_weak,weld1_300,1,1,65,6863,300,8289,guard 3,8289,0,ct,362.0,1426
+pre_weak,weld1_300,1,2,65,6862,300,8289,guard 3,8289,0,ct,362.0,1427
+pre_weak,weld1_300,0,0,65,6860,300,8548,guard 3,8548,0,margin,373.0,1688
+pre_weak,weld1_300,0,1,65,6863,300,8548,guard 3,8548,0,margin,373.0,1685
+pre_weak,weld1_300,0,2,65,6862,300,8549,guard 3,8549,0,margin,373.0,1687
+pre_weak,leak25_0_start,1,0,65,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,1,1,65,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,1,2,65,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,0,0,65,5,20,17158,,,,,,
+pre_weak,leak25_0_start,0,1,65,5,20,17178,,,,,,
+pre_weak,leak25_0_start,0,2,65,5,20,17164,,,,,,
+pre_weak,leak25_0_300,1,0,65,6871,300,20152,,,,,,
+pre_weak,leak25_0_300,1,1,65,6874,300,20149,,,,,,
+pre_weak,leak25_0_300,1,2,65,6872,300,20156,,,,,,
+pre_weak,leak25_0_300,0,0,65,6871,300,20152,,,,,,
+pre_weak,leak25_0_300,0,1,65,6874,300,20149,,,,,,
+pre_weak,leak25_0_300,0,2,65,6872,300,20156,,,,,,
+pre_weak,swap02_start,1,0,65,5,20,2746,guard 1,2746,0,,61.0,2741
+pre_weak,swap02_start,1,1,65,5,20,2524,guard 1,2524,0,,62.0,2519
+pre_weak,swap02_start,1,2,65,5,20,2452,guard 1,2452,0,,56.0,2447
+pre_weak,swap02_start,0,0,65,5,20,2238,guard 3,2238,0,margin,62.0,2233
+pre_weak,swap02_start,0,1,65,5,20,2312,guard 3,2312,0,margin,63.0,2307
+pre_weak,swap02_start,0,2,65,5,20,1959,guard 3,1959,0,margin,56.0,1954
+pre_weak,swap02_300,1,0,65,6871,300,9942,guard 4,9942,0,,355.0,3071
+pre_weak,swap02_300,1,1,65,6874,300,9875,guard 4,9875,0,,352.0,3001
+pre_weak,swap02_300,1,2,65,6872,300,9955,guard 4,9955,0,,355.0,3083
+pre_weak,swap02_300,0,0,65,6871,300,9501,guard 3,9501,0,margin,360.0,2630
+pre_weak,swap02_300,0,1,65,6874,300,9413,guard 3,9413,0,margin,358.0,2539
+pre_weak,swap02_300,0,2,65,6872,300,9504,guard 3,9504,0,margin,361.0,2632
+pre_large,weld0_start,1,0,65,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,1,1,65,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,1,2,65,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,0,0,65,5,20,1676,guard 4,1676,0,,139.0,1671
+pre_large,weld0_start,0,1,65,5,20,1672,guard 4,1672,0,,139.0,1667
+pre_large,weld0_start,0,2,65,5,20,1675,guard 4,1675,0,,139.0,1670
+pre_large,weld0_300,1,0,65,7046,300,9630,guard 3,9630,0,ct,424.0,2584
+pre_large,weld0_300,1,1,65,7054,300,9630,guard 3,9630,0,ct,424.0,2576
+pre_large,weld0_300,1,2,65,7051,300,9630,guard 3,9630,0,ct,424.0,2579
+pre_large,weld0_300,0,0,65,7046,300,9989,guard 3,9989,0,margin,440.0,2943
+pre_large,weld0_300,0,1,65,7054,300,9988,guard 3,9988,0,margin,439.0,2934
+pre_large,weld0_300,0,2,65,7051,300,9986,guard 3,9986,0,margin,440.0,2935
+pre_large,weld0_hold,1,0,65,9118,390,9870,guard 3,9870,0,ct,426.0,752
+pre_large,weld0_hold,1,1,65,9124,390,9870,guard 3,9870,0,ct,426.0,746
+pre_large,weld0_hold,1,2,65,9122,390,9870,guard 3,9870,0,ct,426.0,748
+pre_large,weld0_hold,0,0,65,9118,390,10236,guard 3,10236,0,margin,442.0,1118
+pre_large,weld0_hold,0,1,65,9124,390,10232,guard 3,10232,0,margin,442.0,1108
+pre_large,weld0_hold,0,2,65,9122,390,10227,guard 3,10227,0,margin,442.0,1105
+pre_large,weld2_300,1,0,65,7051,300,9649,guard 3,9649,0,ct,400.0,2598
+pre_large,weld2_300,1,1,65,7051,300,9649,guard 3,9649,0,ct,400.0,2598
+pre_large,weld2_300,1,2,65,7048,300,9649,guard 3,9649,0,ct,400.0,2601
+pre_large,weld2_300,0,0,65,7051,300,10010,guard 3,10010,0,margin,404.0,2959
+pre_large,weld2_300,0,1,65,7051,300,10012,guard 3,10012,0,margin,404.0,2961
+pre_large,weld2_300,0,2,65,7048,300,10012,guard 3,10012,0,margin,404.0,2964
+pre_large,weld1_300,1,0,65,7044,300,9669,guard 3,9669,0,ct,400.0,2625
+pre_large,weld1_300,1,1,65,7051,300,9669,guard 3,9669,0,ct,400.0,2618
+pre_large,weld1_300,1,2,65,7052,300,9669,guard 3,9669,0,ct,400.0,2617
+pre_large,weld1_300,0,0,65,7044,300,10042,guard 3,10042,0,margin,404.0,2998
+pre_large,weld1_300,0,1,65,7051,300,10048,guard 3,10048,0,margin,404.0,2997
+pre_large,weld1_300,0,2,65,7052,300,10040,guard 3,10040,0,margin,404.0,2988
+pre_large,leak25_0_start,1,0,65,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,1,1,65,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,1,2,65,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,0,0,65,5,20,18273,,,,,,
+pre_large,leak25_0_start,0,1,65,5,20,18248,,,,,,
+pre_large,leak25_0_start,0,2,65,5,20,18291,,,,,,
+pre_large,leak25_0_300,1,0,65,7046,300,7896,guard 4,7896,0,,285.0,850
+pre_large,leak25_0_300,1,1,65,7054,300,7904,guard 4,7904,0,,286.0,850
+pre_large,leak25_0_300,1,2,65,7051,300,7900,guard 4,7900,0,,285.0,849
+pre_large,leak25_0_300,0,0,65,7046,300,7896,guard 4,7896,0,,285.0,850
+pre_large,leak25_0_300,0,1,65,7054,300,7904,guard 4,7904,0,,286.0,850
+pre_large,leak25_0_300,0,2,65,7051,300,7900,guard 4,7900,0,,285.0,849
+pre_large,swap02_start,1,0,65,5,20,2322,guard 1,2322,0,,48.0,2317
+pre_large,swap02_start,1,1,65,5,20,2324,guard 1,2324,0,,49.0,2319
+pre_large,swap02_start,1,2,65,5,20,2278,guard 1,2278,0,,46.0,2273
+pre_large,swap02_start,0,0,65,5,20,1912,guard 3,1912,0,margin,50.0,1907
+pre_large,swap02_start,0,1,65,5,20,1966,guard 3,1966,0,margin,51.0,1961
+pre_large,swap02_start,0,2,65,5,20,1850,guard 3,1850,0,margin,48.0,1845
+pre_large,swap02_300,1,0,65,7046,300,11020,guard 4,11020,0,,473.0,3974
+pre_large,swap02_300,1,1,65,7054,300,10362,guard 4,10362,0,,357.0,3308
+pre_large,swap02_300,1,2,65,7051,300,10353,guard 4,10353,0,,357.0,3302
+pre_large,swap02_300,0,0,65,7046,300,10265,guard 3,10265,0,margin,441.0,3219
+pre_large,swap02_300,0,1,65,7054,300,9996,guard 3,9996,0,margin,360.0,2942
+pre_large,swap02_300,0,2,65,7051,300,9999,guard 3,9999,0,margin,359.0,2948
+own3_Ln_c6,weld0_hold,1,0,65,,,72346,,,,,,
+own3_Ln_c6,weld0_hold,1,1,65,,,65630,,,,,,
+own3_Ln_c6,weld0_hold,1,2,65,61476,1181,61907,,,,,,
+own3_Ln_c6,weld0_hold,0,0,65,,,49118,guard 1,49118,0,,1097.0,
+own3_Ln_c6,weld0_hold,0,1,65,,,37775,guard 1,37775,0,,1089.0,
+own3_Ln_c6,weld0_hold,0,2,65,,,35969,guard 1,35969,0,,1090.0,
+own3_L_c6,weld0_hold,1,0,65,,,50142,,,,,,
+own3_L_c6,weld0_hold,1,1,65,,,50437,,,,,,
+own3_L_c6,weld0_hold,1,2,65,,,50468,,,,,,
+own3_L_c6,weld0_hold,0,0,65,,,48565,guard 1,48565,0,,1180.0,
+own3_L_c6,weld0_hold,0,1,65,,,48751,guard 1,48751,0,,1180.0,
+own3_L_c6,weld0_hold,0,2,65,,,36285,guard 1,36285,0,,1110.0,
+own1_Ln_c6,weld0_hold,1,0,65,,,55221,guard 1,55221,0,,1132.0,
+own1_Ln_c6,weld0_hold,1,1,65,,,59842,,,,,,
+own1_Ln_c6,weld0_hold,1,2,65,,,55038,guard 1,55038,0,,1137.0,
+own1_Ln_c6,weld0_hold,0,0,65,,,55221,guard 1,55221,0,,1132.0,
+own1_Ln_c6,weld0_hold,0,1,65,,,59842,guard 1,59842,0,,1179.0,
+own1_Ln_c6,weld0_hold,0,2,65,,,55038,guard 1,55038,0,,1137.0,
+own3_Ln,weld0_start,1,0,176,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,1,1,176,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,1,2,176,5,23,90,guard 3,90,0,ct,62.0,85
+own3_Ln,weld0_start,0,0,176,5,23,601,guard 3,601,0,rate,105.0,596
+own3_Ln,weld0_start,0,1,176,5,23,601,guard 3,601,0,rate,105.0,596
+own3_Ln,weld0_start,0,2,176,5,23,601,guard 3,601,0,rate,105.0,596
+own3_Ln,weld0_300,1,0,176,6517,300,9985,guard 3,9985,0,ct,433.0,3468
+own3_Ln,weld0_300,1,1,176,6519,300,9986,guard 3,9986,0,ct,433.0,3467
+own3_Ln,weld0_300,1,2,176,6518,300,9987,guard 3,9987,0,ct,433.0,3469
+own3_Ln,weld0_300,0,0,176,6517,300,9880,guard 3,9880,0,rate,430.0,3363
+own3_Ln,weld0_300,0,1,176,6519,300,9880,guard 3,9880,0,rate,430.0,3361
+own3_Ln,weld0_300,0,2,176,6518,300,9880,guard 3,9880,0,rate,430.0,3362
+own3_Ln,weld0_hold,1,0,176,9041,400,10110,guard 3,10110,0,ct,433.0,1069
+own3_Ln,weld0_hold,1,1,176,9047,400,10114,guard 3,10114,0,ct,433.0,1067
+own3_Ln,weld0_hold,1,2,176,9045,400,10118,guard 3,10118,0,ct,433.0,1073
+own3_Ln,weld0_hold,0,0,176,9041,400,10060,guard 3,10060,0,rate,432.0,1019
+own3_Ln,weld0_hold,0,1,176,9047,400,10120,guard 3,10120,0,rate,433.0,1073
+own3_Ln,weld0_hold,0,2,176,9045,400,10120,guard 3,10120,0,rate,433.0,1075
+own3_Ln,weld2_300,1,0,176,6351,300,7669,guard 3,7669,0,ct,351.0,1318
+own3_Ln,weld2_300,1,1,176,6352,300,7669,guard 3,7669,0,ct,351.0,1317
+own3_Ln,weld2_300,1,2,176,6351,300,7669,guard 3,7669,0,ct,351.0,1318
+own3_Ln,weld2_300,0,0,176,6351,300,9501,guard 3,9501,0,margin,416.0,3150
+own3_Ln,weld2_300,0,1,176,6352,300,9513,guard 3,9513,0,margin,418.0,3161
+own3_Ln,weld2_300,0,2,176,6351,300,9506,guard 3,9506,0,margin,417.0,3155
+own3_Ln,weld1_300,1,0,176,6475,300,6849,guard 3,6849,0,ct,318.0,374
+own3_Ln,weld1_300,1,1,176,6476,300,6849,guard 3,6849,0,ct,318.0,373
+own3_Ln,weld1_300,1,2,176,6476,300,6849,guard 3,6849,0,ct,318.0,373
+own3_Ln,weld1_300,0,0,176,6475,300,7538,guard 3,7538,0,margin,355.0,1063
+own3_Ln,weld1_300,0,1,176,6476,300,7537,guard 3,7537,0,margin,355.0,1061
+own3_Ln,weld1_300,0,2,176,6476,300,7530,guard 3,7530,0,margin,354.0,1054
+own3_Ln,leak25_0_start,1,0,176,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,1,1,176,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,1,2,176,5,23,90,guard 3,90,0,ct,33.0,85
+own3_Ln,leak25_0_start,0,0,176,5,23,20307,,,,,,
+own3_Ln,leak25_0_start,0,1,176,5,23,20310,,,,,,
+own3_Ln,leak25_0_start,0,2,176,5,23,20475,,,,,,
+own3_Ln,leak25_0_300,1,0,176,6517,300,22343,,,,,,
+own3_Ln,leak25_0_300,1,1,176,6519,300,22407,,,,,,
+own3_Ln,leak25_0_300,1,2,176,6518,300,22261,,,,,,
+own3_Ln,leak25_0_300,0,0,176,6517,300,22343,,,,,,
+own3_Ln,leak25_0_300,0,1,176,6519,300,22407,,,,,,
+own3_Ln,leak25_0_300,0,2,176,6518,300,22261,,,,,,
+own3_Ln,swap02_start,1,0,176,5,23,4362,guard 3,4362,0,margin,133.0,4357
+own3_Ln,swap02_start,1,1,176,5,23,4192,guard 3,4192,0,margin,129.0,4187
+own3_Ln,swap02_start,1,2,176,5,23,4369,guard 3,4369,0,margin,133.0,4364
+own3_Ln,swap02_start,0,0,176,5,23,2635,guard 3,2635,0,margin,102.0,2630
+own3_Ln,swap02_start,0,1,176,5,23,2563,guard 3,2563,0,margin,100.0,2558
+own3_Ln,swap02_start,0,2,176,5,23,2634,guard 3,2634,0,margin,102.0,2629
+own3_Ln,swap02_300,1,0,176,6517,300,10642,,,,,,
+own3_Ln,swap02_300,1,1,176,6519,300,10640,,,,,,
+own3_Ln,swap02_300,1,2,176,6518,300,10642,,,,,,
+own3_Ln,swap02_300,0,0,176,6517,300,10642,,,,,,
+own3_Ln,swap02_300,0,1,176,6519,300,10640,,,,,,
+own3_Ln,swap02_300,0,2,176,6518,300,10642,,,,,,
+own3_L,weld0_start,1,0,176,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,1,1,176,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,1,2,176,5,26,870,guard 3,870,0,ct,134.0,865
+own3_L,weld0_start,0,0,176,5,26,1050,guard 3,1050,0,margin,141.0,1045
+own3_L,weld0_start,0,1,176,5,26,1052,guard 3,1052,0,margin,141.0,1047
+own3_L,weld0_start,0,2,176,5,26,1048,guard 3,1048,0,margin,141.0,1043
+own3_L,weld0_300,1,0,176,6221,300,8970,guard 3,8970,0,ct,417.0,2749
+own3_L,weld0_300,1,1,176,6223,300,8970,guard 3,8970,0,ct,417.0,2747
+own3_L,weld0_300,1,2,176,6222,300,8970,guard 3,8970,0,ct,417.0,2748
+own3_L,weld0_300,0,0,176,6221,300,9496,guard 3,9496,0,rate,428.0,3275
+own3_L,weld0_300,0,1,176,6223,300,9496,guard 3,9496,0,rate,428.0,3273
+own3_L,weld0_300,0,2,176,6222,300,9496,guard 3,9496,0,rate,428.0,3274
+own3_L,weld0_hold,1,0,176,9041,396,9690,guard 3,9690,0,ct,421.0,649
+own3_L,weld0_hold,1,1,176,9047,394,9750,guard 3,9750,0,ct,422.0,703
+own3_L,weld0_hold,1,2,176,9045,395,9750,guard 3,9750,0,ct,422.0,705
+own3_L,weld0_hold,0,0,176,9041,396,9668,guard 3,9668,0,rate,420.0,627
+own3_L,weld0_hold,0,1,176,9047,394,9788,guard 3,9788,0,rate,423.0,741
+own3_L,weld0_hold,0,2,176,9045,395,10276,guard 3,10276,0,rate,432.0,1231
+own3_L,weld2_300,1,0,176,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,1,1,176,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,1,2,176,6048,300,6709,guard 3,6709,0,ct,319.0,661
+own3_L,weld2_300,0,0,176,6048,300,6936,guard 3,6936,0,margin,332.0,888
+own3_L,weld2_300,0,1,176,6048,300,6940,guard 3,6940,0,margin,332.0,892
+own3_L,weld2_300,0,2,176,6048,300,6937,guard 3,6937,0,margin,332.0,889
+own3_L,weld1_300,1,0,176,6064,300,8769,guard 3,8769,0,ct,404.0,2705
+own3_L,weld1_300,1,1,176,6065,300,8769,guard 3,8769,0,ct,404.0,2704
+own3_L,weld1_300,1,2,176,6065,300,8769,guard 3,8769,0,ct,404.0,2704
+own3_L,weld1_300,0,0,176,6064,300,9308,guard 3,9308,0,rate,408.0,3244
+own3_L,weld1_300,0,1,176,6065,300,9308,guard 3,9308,0,rate,408.0,3243
+own3_L,weld1_300,0,2,176,6065,300,9308,guard 3,9308,0,rate,408.0,3243
+own3_L,leak25_0_start,1,0,176,5,26,17461,,,,,,
+own3_L,leak25_0_start,1,1,176,5,26,17469,,,,,,
+own3_L,leak25_0_start,1,2,176,5,26,17431,,,,,,
+own3_L,leak25_0_start,0,0,176,5,26,17461,,,,,,
+own3_L,leak25_0_start,0,1,176,5,26,17469,,,,,,
+own3_L,leak25_0_start,0,2,176,5,26,17431,,,,,,
+own3_L,leak25_0_300,1,0,176,6221,300,21116,,,,,,
+own3_L,leak25_0_300,1,1,176,6223,300,21005,,,,,,
+own3_L,leak25_0_300,1,2,176,6222,300,21133,,,,,,
+own3_L,leak25_0_300,0,0,176,6221,300,21116,,,,,,
+own3_L,leak25_0_300,0,1,176,6223,300,21005,,,,,,
+own3_L,leak25_0_300,0,2,176,6222,300,21133,,,,,,
+own3_L,swap02_start,1,0,176,5,26,2083,guard 3,2083,0,margin,105.0,2078
+own3_L,swap02_start,1,1,176,5,26,2090,guard 3,2090,0,margin,104.0,2085
+own3_L,swap02_start,1,2,176,5,26,2089,guard 3,2089,0,margin,105.0,2084
+own3_L,swap02_start,0,0,176,5,26,1430,guard 3,1430,0,margin,86.0,1425
+own3_L,swap02_start,0,1,176,5,26,1432,guard 3,1432,0,margin,86.0,1427
+own3_L,swap02_start,0,2,176,5,26,1430,guard 3,1430,0,margin,86.0,1425
+own3_L,swap02_300,1,0,176,6221,300,12641,guard 4,12641,0,,388.0,6420
+own3_L,swap02_300,1,1,176,6223,300,12467,guard 4,12467,0,,387.0,6244
+own3_L,swap02_300,1,2,176,6222,300,12585,guard 4,12585,0,,387.0,6363
+own3_L,swap02_300,0,0,176,6221,300,11190,guard 3,11190,0,margin,381.0,4969
+own3_L,swap02_300,0,1,176,6223,300,11171,guard 3,11171,0,margin,381.0,4948
+own3_L,swap02_300,0,2,176,6222,300,11274,guard 3,11274,0,margin,380.0,5052
+own1_Ln,weld0_start,1,0,176,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,1,1,176,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,1,2,176,5,23,90,guard 3,90,0,ct,72.0,85
+own1_Ln,weld0_start,0,0,176,5,23,481,guard 3,481,0,rate,136.0,476
+own1_Ln,weld0_start,0,1,176,5,23,481,guard 3,481,0,rate,136.0,476
+own1_Ln,weld0_start,0,2,176,5,23,481,guard 3,481,0,rate,136.0,476
+own1_Ln,weld0_300,1,0,176,7493,300,7770,guard 3,7770,0,ct,311.0,277
+own1_Ln,weld0_300,1,1,176,7335,300,7590,guard 3,7590,0,ct,306.0,255
+own1_Ln,weld0_300,1,2,176,7499,300,7770,guard 3,7770,0,ct,309.0,271
+own1_Ln,weld0_300,0,0,176,7493,300,8121,guard 3,8121,0,margin,336.0,628
+own1_Ln,weld0_300,0,1,176,7335,300,7939,guard 3,7939,0,margin,331.0,604
+own1_Ln,weld0_300,0,2,176,7499,300,8122,guard 3,8122,0,margin,334.0,623
+own1_Ln,weld0_hold,1,0,176,10806,394,11010,guard 3,11010,0,ct,396.0,204
+own1_Ln,weld0_hold,1,1,176,10616,374,10830,guard 3,10830,0,ct,395.0,214
+own1_Ln,weld0_hold,1,2,176,10738,374,10950,guard 3,10950,0,ct,394.0,212
+own1_Ln,weld0_hold,0,0,176,10806,394,11174,guard 3,11174,0,margin,407.0,368
+own1_Ln,weld0_hold,0,1,176,10616,374,10999,guard 3,10999,0,margin,406.0,383
+own1_Ln,weld0_hold,0,2,176,10738,374,11117,guard 3,11117,0,margin,406.0,379
+own1_Ln,leak25_0_start,1,0,176,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,1,1,176,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,1,2,176,5,23,90,guard 3,90,0,ct,35.0,85
+own1_Ln,leak25_0_start,0,0,176,5,23,24967,,,,,,
+own1_Ln,leak25_0_start,0,1,176,5,23,24967,,,,,,
+own1_Ln,leak25_0_start,0,2,176,5,23,24969,,,,,,
+own1_Ln,leak25_0_300,1,0,176,7493,300,19410,guard 3,19410,0,ct,378.0,11917
+own1_Ln,leak25_0_300,1,1,176,7335,300,19530,guard 3,19530,0,ct,378.0,12195
+own1_Ln,leak25_0_300,1,2,176,7499,300,19530,guard 3,19530,0,ct,378.0,12031
+own1_Ln,leak25_0_300,0,0,176,7493,300,22299,,,,,,
+own1_Ln,leak25_0_300,0,1,176,7335,300,22450,,,,,,
+own1_Ln,leak25_0_300,0,2,176,7499,300,22410,,,,,,
+pre_tube,weld0_start,1,0,176,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,1,1,176,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,1,2,176,5,20,90,guard 3,90,0,ct,42.0,85
+pre_tube,weld0_start,0,0,176,5,20,241,guard 3,241,0,margin,73.0,236
+pre_tube,weld0_start,0,1,176,5,20,240,guard 3,240,0,margin,73.0,235
+pre_tube,weld0_start,0,2,176,5,20,240,guard 3,240,0,margin,73.0,235
+pre_tube,weld0_300,1,0,176,6867,300,7230,guard 3,7230,0,ct,350.0,363
+pre_tube,weld0_300,1,1,176,6869,300,7230,guard 3,7230,0,ct,350.0,361
+pre_tube,weld0_300,1,2,176,6868,300,7230,guard 3,7230,0,ct,350.0,362
+pre_tube,weld0_300,0,0,176,6867,300,7475,guard 3,7475,0,margin,372.0,608
+pre_tube,weld0_300,0,1,176,6869,300,7475,guard 3,7475,0,margin,372.0,606
+pre_tube,weld0_300,0,2,176,6868,300,7474,guard 3,7474,0,margin,372.0,606
+pre_tube,weld0_hold,1,0,176,9118,397,9445,guard 3,9445,0,ct,439.0,327
+pre_tube,weld0_hold,1,1,176,9124,396,9450,guard 3,9450,0,ct,439.0,326
+pre_tube,weld0_hold,1,2,176,9122,396,9450,guard 3,9450,0,ct,439.0,328
+pre_tube,weld0_hold,0,0,176,9118,397,9515,guard 3,9515,0,margin,445.0,397
+pre_tube,weld0_hold,0,1,176,9124,396,9520,guard 3,9520,0,margin,445.0,396
+pre_tube,weld0_hold,0,2,176,9122,396,9521,guard 3,9521,0,margin,445.0,399
+pre_tube,weld2_300,1,0,176,6841,300,7249,guard 3,7249,0,ct,317.0,408
+pre_tube,weld2_300,1,1,176,6881,300,7249,guard 3,7249,0,ct,318.0,368
+pre_tube,weld2_300,1,2,176,6881,300,7249,guard 3,7249,0,ct,317.0,368
+pre_tube,weld2_300,0,0,176,6841,300,7521,guard 3,7521,0,margin,328.0,680
+pre_tube,weld2_300,0,1,176,6881,300,7493,guard 3,7493,0,margin,327.0,612
+pre_tube,weld2_300,0,2,176,6881,300,7493,guard 3,7493,0,margin,328.0,612
+pre_tube,weld1_300,1,0,176,6851,300,7209,guard 3,7209,0,ct,315.0,358
+pre_tube,weld1_300,1,1,176,6854,300,7269,guard 3,7269,0,ct,317.0,415
+pre_tube,weld1_300,1,2,176,6853,300,7209,guard 3,7209,0,ct,315.0,356
+pre_tube,weld1_300,0,0,176,6851,300,7466,guard 3,7466,0,margin,327.0,615
+pre_tube,weld1_300,0,1,176,6854,300,7567,guard 3,7567,0,margin,330.0,713
+pre_tube,weld1_300,0,2,176,6853,300,7465,guard 3,7465,0,margin,327.0,612
+pre_tube,leak25_0_start,1,0,176,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,1,1,176,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,1,2,176,5,20,90,guard 3,90,0,ct,25.0,85
+pre_tube,leak25_0_start,0,0,176,5,20,15945,,,,,,
+pre_tube,leak25_0_start,0,1,176,5,20,15943,,,,,,
+pre_tube,leak25_0_start,0,2,176,5,20,15943,,,,,,
+pre_tube,leak25_0_300,1,0,176,6867,300,13770,guard 3,13770,0,ct,391.0,6903
+pre_tube,leak25_0_300,1,1,176,6869,300,13770,guard 3,13770,0,ct,391.0,6901
+pre_tube,leak25_0_300,1,2,176,6868,300,13770,guard 3,13770,0,ct,391.0,6902
+pre_tube,leak25_0_300,0,0,176,6867,300,15481,guard 3,15481,0,margin,409.0,8614
+pre_tube,leak25_0_300,0,1,176,6869,300,15481,guard 3,15481,0,margin,409.0,8612
+pre_tube,leak25_0_300,0,2,176,6868,300,15489,guard 3,15489,0,margin,409.0,8621
+pre_tube,swap02_start,1,0,176,5,20,1416,guard 3,1416,0,margin,27.0,1411
+pre_tube,swap02_start,1,1,176,5,20,1413,guard 3,1413,0,margin,27.0,1408
+pre_tube,swap02_start,1,2,176,5,20,1416,guard 3,1416,0,margin,27.0,1411
+pre_tube,swap02_start,0,0,176,5,20,977,guard 3,977,0,margin,28.0,972
+pre_tube,swap02_start,0,1,176,5,20,975,guard 3,975,0,margin,28.0,970
+pre_tube,swap02_start,0,2,176,5,20,977,guard 3,977,0,margin,28.0,972
+pre_tube,swap02_300,1,0,176,6867,300,9212,guard 4,9212,0,,326.0,2345
+pre_tube,swap02_300,1,1,176,6869,300,9212,guard 4,9212,0,,325.0,2343
+pre_tube,swap02_300,1,2,176,6868,300,9218,,,,,,
+pre_tube,swap02_300,0,0,176,6867,300,8704,guard 3,8704,0,margin,333.0,1837
+pre_tube,swap02_300,0,1,176,6869,300,8708,guard 3,8708,0,margin,332.0,1839
+pre_tube,swap02_300,0,2,176,6868,300,8696,guard 3,8696,0,margin,335.0,1828
+pre_weak,weld0_start,1,0,176,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,1,1,176,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,1,2,176,5,20,90,guard 3,90,0,ct,35.0,85
+pre_weak,weld0_start,0,0,176,5,20,329,guard 3,329,0,margin,65.0,324
+pre_weak,weld0_start,0,1,176,5,20,327,guard 3,327,0,margin,64.0,322
+pre_weak,weld0_start,0,2,176,5,20,327,guard 3,327,0,margin,64.0,322
+pre_weak,weld0_300,1,0,176,6871,300,8250,guard 3,8250,0,ct,390.0,1379
+pre_weak,weld0_300,1,1,176,6874,300,8250,guard 3,8250,0,ct,390.0,1376
+pre_weak,weld0_300,1,2,176,6872,300,8250,guard 3,8250,0,ct,390.0,1378
+pre_weak,weld0_300,0,0,176,6871,300,9206,guard 3,9206,0,margin,445.0,2335
+pre_weak,weld0_300,0,1,176,6874,300,9206,guard 3,9206,0,margin,445.0,2332
+pre_weak,weld0_300,0,2,176,6872,300,9206,guard 3,9206,0,margin,445.0,2334
+pre_weak,weld0_hold,1,0,176,9118,397,9673,guard 3,9673,0,ct,433.0,555
+pre_weak,weld0_hold,1,1,176,9124,397,9679,guard 3,9679,0,ct,433.0,555
+pre_weak,weld0_hold,1,2,176,9122,396,9682,guard 3,9682,0,ct,433.0,560
+pre_weak,weld0_hold,0,0,176,9118,397,9940,guard 3,9940,0,margin,448.0,822
+pre_weak,weld0_hold,0,1,176,9124,397,9946,guard 3,9946,0,margin,448.0,822
+pre_weak,weld0_hold,0,2,176,9122,396,9948,guard 3,9948,0,margin,448.0,826
+pre_weak,weld2_300,1,0,176,6854,300,8209,guard 3,8209,0,ct,358.0,1355
+pre_weak,weld2_300,1,1,176,6880,300,8269,guard 3,8269,0,ct,361.0,1389
+pre_weak,weld2_300,1,2,176,6878,300,8269,guard 3,8269,0,ct,361.0,1391
+pre_weak,weld2_300,0,0,176,6854,300,9193,guard 3,9193,0,margin,399.0,2339
+pre_weak,weld2_300,0,1,176,6880,300,9213,guard 3,9213,0,margin,400.0,2333
+pre_weak,weld2_300,0,2,176,6878,300,9212,guard 3,9212,0,margin,400.0,2334
+pre_weak,weld1_300,1,0,176,6860,300,8289,guard 3,8289,0,ct,362.0,1429
+pre_weak,weld1_300,1,1,176,6863,300,8289,guard 3,8289,0,ct,362.0,1426
+pre_weak,weld1_300,1,2,176,6862,300,8289,guard 3,8289,0,ct,362.0,1427
+pre_weak,weld1_300,0,0,176,6860,300,9243,guard 3,9243,0,margin,402.0,2383
+pre_weak,weld1_300,0,1,176,6863,300,9247,guard 3,9247,0,margin,402.0,2384
+pre_weak,weld1_300,0,2,176,6862,300,9248,guard 3,9248,0,margin,402.0,2386
+pre_weak,leak25_0_start,1,0,176,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,1,1,176,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,1,2,176,5,20,90,guard 3,90,0,ct,24.0,85
+pre_weak,leak25_0_start,0,0,176,5,20,17158,,,,,,
+pre_weak,leak25_0_start,0,1,176,5,20,17178,,,,,,
+pre_weak,leak25_0_start,0,2,176,5,20,17164,,,,,,
+pre_weak,leak25_0_300,1,0,176,6871,300,20152,,,,,,
+pre_weak,leak25_0_300,1,1,176,6874,300,20149,,,,,,
+pre_weak,leak25_0_300,1,2,176,6872,300,20156,,,,,,
+pre_weak,leak25_0_300,0,0,176,6871,300,20152,,,,,,
+pre_weak,leak25_0_300,0,1,176,6874,300,20149,,,,,,
+pre_weak,leak25_0_300,0,2,176,6872,300,20156,,,,,,
+pre_weak,swap02_start,1,0,176,5,20,2746,guard 1,2746,0,,61.0,2741
+pre_weak,swap02_start,1,1,176,5,20,2524,guard 1,2524,0,,62.0,2519
+pre_weak,swap02_start,1,2,176,5,20,2452,guard 1,2452,0,,56.0,2447
+pre_weak,swap02_start,0,0,176,5,20,2249,guard 3,2249,0,margin,62.0,2244
+pre_weak,swap02_start,0,1,176,5,20,2312,guard 3,2312,0,margin,63.0,2307
+pre_weak,swap02_start,0,2,176,5,20,1969,guard 3,1969,0,margin,56.0,1964
+pre_weak,swap02_300,1,0,176,6871,300,9942,guard 4,9942,0,,355.0,3071
+pre_weak,swap02_300,1,1,176,6874,300,9875,guard 4,9875,0,,352.0,3001
+pre_weak,swap02_300,1,2,176,6872,300,9955,guard 4,9955,0,,355.0,3083
+pre_weak,swap02_300,0,0,176,6871,300,9815,guard 3,9815,0,margin,356.0,2944
+pre_weak,swap02_300,0,1,176,6874,300,9805,guard 3,9805,0,margin,353.0,2931
+pre_weak,swap02_300,0,2,176,6872,300,9804,guard 3,9804,0,margin,357.0,2932
+pre_large,weld0_start,1,0,176,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,1,1,176,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,1,2,176,5,20,90,guard 3,90,0,ct,34.0,85
+pre_large,weld0_start,0,0,176,5,20,316,guard 3,316,0,margin,67.0,311
+pre_large,weld0_start,0,1,176,5,20,315,guard 3,315,0,margin,67.0,310
+pre_large,weld0_start,0,2,176,5,20,314,guard 3,314,0,margin,67.0,309
+pre_large,weld0_300,1,0,176,7046,300,9630,guard 3,9630,0,ct,424.0,2584
+pre_large,weld0_300,1,1,176,7054,300,9630,guard 3,9630,0,ct,424.0,2576
+pre_large,weld0_300,1,2,176,7051,300,9630,guard 3,9630,0,ct,424.0,2579
+pre_large,weld0_300,0,0,176,7046,300,9989,guard 3,9989,0,margin,440.0,2943
+pre_large,weld0_300,0,1,176,7054,300,9988,guard 3,9988,0,margin,439.0,2934
+pre_large,weld0_300,0,2,176,7051,300,9986,guard 3,9986,0,margin,440.0,2935
+pre_large,weld0_hold,1,0,176,9118,390,9870,guard 3,9870,0,ct,426.0,752
+pre_large,weld0_hold,1,1,176,9124,390,9870,guard 3,9870,0,ct,426.0,746
+pre_large,weld0_hold,1,2,176,9122,390,9870,guard 3,9870,0,ct,426.0,748
+pre_large,weld0_hold,0,0,176,9118,390,10236,guard 3,10236,0,margin,442.0,1118
+pre_large,weld0_hold,0,1,176,9124,390,10232,guard 3,10232,0,margin,442.0,1108
+pre_large,weld0_hold,0,2,176,9122,390,10227,guard 3,10227,0,margin,442.0,1105
+pre_large,weld2_300,1,0,176,7051,300,9649,guard 3,9649,0,ct,400.0,2598
+pre_large,weld2_300,1,1,176,7051,300,9649,guard 3,9649,0,ct,400.0,2598
+pre_large,weld2_300,1,2,176,7048,300,9649,guard 3,9649,0,ct,400.0,2601
+pre_large,weld2_300,0,0,176,7051,300,10010,guard 3,10010,0,margin,404.0,2959
+pre_large,weld2_300,0,1,176,7051,300,10012,guard 3,10012,0,margin,404.0,2961
+pre_large,weld2_300,0,2,176,7048,300,10012,guard 3,10012,0,margin,404.0,2964
+pre_large,weld1_300,1,0,176,7044,300,9669,guard 3,9669,0,ct,400.0,2625
+pre_large,weld1_300,1,1,176,7051,300,9669,guard 3,9669,0,ct,400.0,2618
+pre_large,weld1_300,1,2,176,7052,300,9669,guard 3,9669,0,ct,400.0,2617
+pre_large,weld1_300,0,0,176,7044,300,10042,guard 3,10042,0,margin,404.0,2998
+pre_large,weld1_300,0,1,176,7051,300,10048,guard 3,10048,0,margin,404.0,2997
+pre_large,weld1_300,0,2,176,7052,300,10040,guard 3,10040,0,margin,404.0,2988
+pre_large,leak25_0_start,1,0,176,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,1,1,176,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,1,2,176,5,20,90,guard 3,90,0,ct,23.0,85
+pre_large,leak25_0_start,0,0,176,5,20,18273,,,,,,
+pre_large,leak25_0_start,0,1,176,5,20,18248,,,,,,
+pre_large,leak25_0_start,0,2,176,5,20,18291,,,,,,
+pre_large,leak25_0_300,1,0,176,7046,300,7896,guard 4,7896,0,,285.0,850
+pre_large,leak25_0_300,1,1,176,7054,300,7904,guard 4,7904,0,,286.0,850
+pre_large,leak25_0_300,1,2,176,7051,300,7900,guard 4,7900,0,,285.0,849
+pre_large,leak25_0_300,0,0,176,7046,300,7896,guard 4,7896,0,,285.0,850
+pre_large,leak25_0_300,0,1,176,7054,300,7904,guard 4,7904,0,,286.0,850
+pre_large,leak25_0_300,0,2,176,7051,300,7900,guard 4,7900,0,,285.0,849
+pre_large,swap02_start,1,0,176,5,20,2322,guard 1,2322,0,,48.0,2317
+pre_large,swap02_start,1,1,176,5,20,2324,guard 1,2324,0,,49.0,2319
+pre_large,swap02_start,1,2,176,5,20,2278,guard 1,2278,0,,46.0,2273
+pre_large,swap02_start,0,0,176,5,20,1929,guard 3,1929,0,margin,49.0,1924
+pre_large,swap02_start,0,1,176,5,20,1989,guard 3,1989,0,margin,50.0,1984
+pre_large,swap02_start,0,2,176,5,20,1870,guard 3,1870,0,margin,48.0,1865
+pre_large,swap02_300,1,0,176,7046,300,11020,guard 4,11020,0,,473.0,3974
+pre_large,swap02_300,1,1,176,7054,300,10362,guard 4,10362,0,,357.0,3308
+pre_large,swap02_300,1,2,176,7051,300,10353,guard 4,10353,0,,357.0,3302
+pre_large,swap02_300,0,0,176,7046,300,10447,guard 3,10447,0,margin,449.0,3401
+pre_large,swap02_300,0,1,176,7054,300,10362,guard 4,10362,0,,357.0,3308
+pre_large,swap02_300,0,2,176,7051,300,10353,guard 4,10353,0,,357.0,3302
+own3_Ln_c6,weld0_hold,1,0,176,,,72346,,,,,,
+own3_Ln_c6,weld0_hold,1,1,176,,,65630,,,,,,
+own3_Ln_c6,weld0_hold,1,2,176,61476,1181,61907,,,,,,
+own3_Ln_c6,weld0_hold,0,0,176,,,49118,guard 1,49118,0,,1097.0,
+own3_Ln_c6,weld0_hold,0,1,176,,,37775,guard 1,37775,0,,1089.0,
+own3_Ln_c6,weld0_hold,0,2,176,,,35969,guard 1,35969,0,,1090.0,
+own3_L_c6,weld0_hold,1,0,176,,,50142,,,,,,
+own3_L_c6,weld0_hold,1,1,176,,,50437,,,,,,
+own3_L_c6,weld0_hold,1,2,176,,,50468,,,,,,
+own3_L_c6,weld0_hold,0,0,176,,,48565,guard 1,48565,0,,1180.0,
+own3_L_c6,weld0_hold,0,1,176,,,48751,guard 1,48751,0,,1180.0,
+own3_L_c6,weld0_hold,0,2,176,,,36285,guard 1,36285,0,,1110.0,
+own1_Ln_c6,weld0_hold,1,0,176,,,55221,guard 1,55221,0,,1132.0,
+own1_Ln_c6,weld0_hold,1,1,176,,,59842,,,,,,
+own1_Ln_c6,weld0_hold,1,2,176,,,55038,guard 1,55038,0,,1137.0,
+own1_Ln_c6,weld0_hold,0,0,176,,,55221,guard 1,55221,0,,1132.0,
+own1_Ln_c6,weld0_hold,0,1,176,,,59842,guard 1,59842,0,,1179.0,
+own1_Ln_c6,weld0_hold,0,2,176,,,55038,guard 1,55038,0,,1137.0,

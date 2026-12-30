@@ -1,0 +1,92 @@
+RECOMMENDED CHANGE (ATSETTLE study 2026-12-26), patch text, NOT built as production code and NOT shipped.
+It is the prototype of prototype_hooks.patch (mode 35: stationary acceptance + stored measured level + rolling dwell window) with the env switches
+replaced by constants. The prototype builds and ran every row of the study; this text was not compiled. Everything it adds is in the engine
+(autotune_engine_allzones*.c, autotune_engine_internal.h); the executor, the PID and the hold setpoint are untouched.
+
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+@@ next to AZ_SETTLE_MAX_SAMPLES / AZ_DWELL_N
++#define AZ_SETTLE_STAT_MIN_SAMPLES 120u    /* ATSETTLE: stationary acceptance not before 20 min of settle */
++#define AZ_SETTLE_STAT_OFFSET_C 10.0f      /* ... every zone's 5 min mean within this of T_test (the stored level is the measured mean, reported) */
++#define AZ_SETTLE_STAT_SLOPE_C_H 3.0f      /* ... every zone's 10 min least-squares slope at or under this (C/h, either sign) */
++#define AZ_DWELL_ELAPSED_MAX 2880u         /* ATSETTLE: the rolling dwell may run 8 h (today: 4 h settle + 4 h dwell) before it ends flagged not soaked */
++#define AZ_DWELL_ROLL_SAMPLES 60u          /* the oldest 10 min fall off the dwell window when the stop rule fails */
+@@ in az_ws_t, next to dwell_n
++    uint16_t dwell_el;                     /* samples since the dwell entry (the roll drops samples from dwell_n, not from this) */
+
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ after az_ws_band_step()
++/* ATSETTLE: true when every zone's 5 min mean is within AZ_SETTLE_STAT_OFFSET_C of t_c and its 10 min slope is at most AZ_SETTLE_STAT_SLOPE_C_H.
++ * *level_c = mean of the zones' 5 min means (the level the dwell is taken at). A NaN mean or slope is not stationary (fail closed). */
++bool az_ws_settle_stationary(const az_ws_t *w, float t_c, float *level_c)
++{
++    if (w->cw_n < AZ_WIN_N) return false;
++    double lvl = 0.0;
++    for (uint8_t k = 0; k < w->nz; k++) {
++        const double m = az_cw_mean_t(w, k);
++        double sx = 0.0, sxy = 0.0, sy = 0.0;
++        for (uint16_t j = 0; j < AZ_WIN_N; j++) {
++            const double y = (double)w->cw_t[k][(w->cw_pos + j) % AZ_WIN_N];
++            sx += (double)j, sxy += (double)j * y, sy += y;
++        }
++        const double n = (double)AZ_WIN_N, den = n * (n * (n - 1.0) * (2.0 * n - 1.0) / 6.0) - sx * sx;
++        const double slope_c_h = (n * sxy - sx * sy) / den * 3600.0 / (double)AAZ_GB_SAMPLE_S;
++        if (!isfinite(m) || !isfinite(slope_c_h) || fabs(m - (double)t_c) > (double)AZ_SETTLE_STAT_OFFSET_C || fabs(slope_c_h) > (double)AZ_SETTLE_STAT_SLOPE_C_H) return false;
++        lvl += m / (double)w->nz;
++    }
++    *level_c = (float)lvl;
++    return true;
++}
+
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ az_settle_sample(), after the band_step test and before the pinned tests
++    float lvl_c = 0.0f;
++    if (w->settle_n >= AZ_SETTLE_STAT_MIN_SAMPLES && az_ws_settle_stationary(w, w->t_test_c, &lvl_c)) {
++        /* the dwell store is seeded with the last 5 min exactly as az_ws_band_step does; the level is stored as measured (reported, never moved) */
++        az_ws_dwell_seed_last_band(w);               /* the body of az_ws_band_step's copy loop, factored out */
++        w->t_test_c = lvl_c; s_at.az_t_test_c = lvl_c;
++        w->dwell_el = AZ_BAND_SAMPLES;
++        w->ph = AZ_P_DWELL;
++        return true;
++    }
+@@ az_settle_sample(), in the band_step branch
++        w->dwell_el = AZ_BAND_SAMPLES;
+@@ az_dwell_sample(): next to az_ws_dwell_add(w)
++    if (w->dwell_el < 0xFFFFu) w->dwell_el++;
+@@ az_ws_note_aux() (the AUX_RESTART restart, next to w->dwell_n = 0u)
++    w->dwell_el = 0u;
+@@ az_dwell_fit_step(), after soaked / accepted are known and before the "soaked || dwell_n >= AZ_DWELL_N" end test
++    if (!soaked && w->dwell_el < AZ_DWELL_ELAPSED_MAX && w->dwell_n >= AZ_DWELL_MIN_SAMPLES + AZ_DWELL_ROLL_SAMPLES) {
++        /* the stop rule failed on this window: the oldest 10 min fall off, the rule is tried again at the next check on the newer 90 min */
++        for (uint8_t kk = 0; kk < w->nz; kk++) memmove(w->dwell_u[kk], w->dwell_u[kk] + AZ_DWELL_ROLL_SAMPLES, (size_t)(w->dwell_n - AZ_DWELL_ROLL_SAMPLES) * sizeof(float));
++        w->dwell_n = (uint16_t)(w->dwell_n - AZ_DWELL_ROLL_SAMPLES);
++        return false;
++    }
+@@ the same end test
+-        if (soaked || w->dwell_n >= AZ_DWELL_N) {
++        if (soaked || w->dwell_el >= AZ_DWELL_ELAPSED_MAX) {
+@@ the "4 h maximum" reason strings: "the dwell ended at the 8 h maximum ..." (the status text and the docs name 4 h today)
+
+Notes for whoever builds it
+ * With the roll the dwell store (AZ_DWELL_N 1440 samples) is never fuller than 660 samples; the 4 h store stays as it is.
+ * The level is stored in w->t_test_c and s_at.az_t_test_c; the executor's hold setpoint stays at the stated T_test, so the zones keep being held at the
+   stated level while the stored level is the measured mean. The offset (stored minus stated) must be shown on the result and in the run note.
+ * The prototype leaves the e3q aux-on check (sim_autotune_e3q.c "aux on: the mask changed mid-dwell") failing in 14 presets; the
+   restart returns to SETTLE where the stationary rule can re-enter at once. That interaction is NOT resolved here.
+
+HOST TESTS THE CHANGE NEEDS
+ New (test_autotune_engine_prestart.c, next to the in-band seed check at the end of the settle tests):
+   1. az_ws_settle_stationary: true for zones within 10 C and under 3 C/h; false at 10.1 C; false at 3.1 C/h rising and falling; false with a NaN reading;
+      false with fewer than 60 samples; level_c is the mean of the zone means.
+   2. az_settle_sample: no entry before sample 120 even when stationary; entry at sample 120 with the dwell store seeded with the last 5 min and
+      dwell_n == AZ_BAND_SAMPLES; w->t_test_c and s_at.az_t_test_c equal the measured level; the band path still enters first when it is in band.
+   3. the roll: a failing stop rule at dwell_n 600 drops 60 samples (dwell_n 540, the oldest gone, order kept); never drops below 540;
+      ends at dwell_el 2880 with NOT_SOAKED; a soaked verdict ends it at once; AUX_RESTART sets dwell_el to 0.
+   4. a settle that never becomes stationary still ends at AZ_SETTLE_MAX_SAMPLES with DWELL_NONE (negative-test with tools/negtest.ps1: remove the
+      stationary entry and check 2 must fail; remove the roll and check 3 must fail).
+ Existing, expected to move (re-rule, do not loosen): test_autotune_engine_prestart (atplan end-to-end timings, E-series dwell checks), sim_at_m1
+   (settle and dwell phase times), sim_at_e3q (the aux-on run-length check, known-shift bounds small_tau30_pwr0p7 over_excess and e3y_over_worst,
+   small_tau60_pwr0p7 e3y_settle_excess, small_tau60_pwr1p5 e3y_over_worst, big_dead_time_x2 e3y_over_worst, pooled e3y over excess), sim_tube_study
+   and sim_realexec (the owner-kiln rows in docs/sim/OWNERKILN_MODEL.md and the owner_real rehearsal table).

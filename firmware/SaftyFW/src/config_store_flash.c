@@ -709,6 +709,7 @@ static bool s_load_rejected = false;
 // refused seq; the next write seq is placed above it.
 static bool s_newer_refused = false;
 static uint32_t s_refused_seq_floor = 0u;
+static bool s_load_i_present_clamped = false; // M-b
 static bool s_load_tc_offset_clamped = false; // review LOW-A: winning record's tc_offset_c was clamped at load
 
 // Module-scope, not a local: SAFTYFW_CONFIG_STORE_FLASH_SIZE is 4096 bytes
@@ -792,6 +793,7 @@ void config_store_boot_load(void)
                       (s_cached_slot == CONFIG_STORE_NO_SLOT ||
                        reject_info.max_refused_seq > s_cached_record.seq);
     s_load_tc_offset_clamped = (s_cached_slot != CONFIG_STORE_NO_SLOT) && reject_info.tc_offset_clamped;
+    s_load_i_present_clamped = (s_cached_slot != CONFIG_STORE_NO_SLOT) && reject_info.i_present_clamped;
     s_persisted_record = s_cached_record; // opus review item 4: seed flash-truth from what boot found
     // Seed the periodic RAM-integrity check's tracked CRC from the same
     // boot-loaded record -- config_store_seqlock_write() is not the path
@@ -893,6 +895,15 @@ void config_store_boot_load(void)
                  "SaftyFW: config_store tc_offset_c CLAMPED at load: stored %.1f C -> %.1f C "
                  "(re-commission the safety TC offset)\r\n",
                  (double)reject_info.tc_offset_stored_c, (double)s_cached_record.tc_offset_c);
+        console_uart_puts(line);
+    }
+
+    if (s_load_i_present_clamped) {
+        char line[160];
+        snprintf(line, sizeof(line),
+                 "SaftyFW: config_store i_present_a CLAMPED at load: stored %.1f A -> %.1f A "
+                 "(re-commission the present current)\r\n",
+                 (double)reject_info.i_present_stored_a, (double)s_cached_record.i_present_a);
         console_uart_puts(line);
     }
 
@@ -1425,8 +1436,10 @@ static void config_store_write_cb(void *param)
     }
 }
 
-// Writes `rec` as the new current config record, refusing while ARMED
-// (TODO.md Phase 9: "Config writes refused while ARMED") -- checked here,
+// Writes `rec` as the new current config record. Refused while ARMED unless
+// heat is confirmed off (config_store_write_ex() with a heat_safe evaluated by
+// the caller; this heat_safe-less overload never claims it, so it is always
+// refused while ARMED) -- checked here,
 // against relay_owner_get_state(), not left to the caller, so every write
 // path gets the same guarantee regardless of who calls this. Returns false
 // and sets `*out_reason` to a human-readable explanation on refusal (ARMED)
@@ -1434,13 +1447,9 @@ static void config_store_write_cb(void *param)
 // that string over HTTP/PC UART the same way other refusal reasons in this
 // codebase are (see config_store_write_decision_reason()).
 //
-// This is live, not dormant: link_task.c calls it from three wire command
-// handlers -- SET_CONFIG (link_task.c:1473), SET_CT_CAL (link_task.c:1538)
-// and COMMIT_CONFIG (link_task.c:2017) -- so this path runs on every
-// commissioning commit, not just when TODO.md Phase 9's follow-on work
-// eventually lands (docs/audits/unreviewed_changes_review_2026-09-08.md
-// finding D4; this comment previously said "no caller exists yet," which
-// was true only when Phase 9's first pass landed and has been stale since).
+// Wire handlers (SET_CONFIG, SET_CT_CAL, COMMIT_CONFIG) all call
+// config_store_write_ex() with a live heat_safe instead; this overload is
+// the conservative one for callers with no heat evaluation.
 bool config_store_write(const config_store_record_t *rec, const char **out_reason)
 {
     // 2026-09-15 (Opus review item 6): this overload has no heat_safe input
@@ -1464,6 +1473,8 @@ bool config_store_write(const config_store_record_t *rec, const char **out_reaso
     }
     return config_store_write_ex(rec, false, out_reason, NULL);
 }
+
+static bool config_store_heat_possible(void);
 
 bool config_store_write_ex(const config_store_record_t *rec, bool heat_safe, const char **out_reason,
                             config_store_write_decision_t *out_decision)
@@ -1626,7 +1637,15 @@ bool config_store_write_ex(const config_store_record_t *rec, bool heat_safe, con
     // guards and the relay owner while the relay may be energized. The
     // narrow tc_type / ct_cal writes are allowed while ARMED only when they
     // are a single page program; one that needs an erase waits for disarm.
-    if (armed && plan.needs_erase) {
+    // Owner decision 2026-11-29: an erase under ARMED is allowed when heat is
+    // safe (K4 de-energized, ESP confirms no run). Re-check the Pico's own
+    // probe here, in the same call as the lockout: REQUEST_ENABLE is handled
+    // on this same link task so it cannot interleave, and core 1 (relay
+    // owner) is locked out for the erase itself. No registered probe means
+    // fail closed (config_store_heat_possible() falls back to ARMED).
+    if (config_store_armed_erase_refused(armed, plan.needs_erase, heat_safe,
+                                         (armed && plan.needs_erase) ? config_store_heat_possible()
+                                                                      : false)) {
         if (out_reason != NULL) {
             *out_reason =
                 config_store_write_decision_reason(CONFIG_STORE_WRITE_REFUSED_ARMED_NEEDS_ERASE);

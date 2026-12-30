@@ -1,6 +1,7 @@
 #ifndef KILNFW_FLASH_WORKER_H
 #define KILNFW_FLASH_WORKER_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -31,7 +32,7 @@ extern "C" {
  * already running ON the flash worker deadlocks the board (see
  * "project_flash_worker_reentrancy" -- the host stub models no lock so
  * tests cannot see this). Callers that may already be on the worker must
- * check uart_bridge_ext_is_on_flash_worker() (declared in uart_bridge.h)
+ * check uart_bridge_ext_is_on_flash_worker() (declared below)
  * first and run their work inline instead of dispatching again. */
 esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
 
@@ -114,6 +115,10 @@ esp_err_t uart_bridge_ext_post_on_flash_worker(void (*fn)(void *arg));
  * recapture's slot, and vice versa. Do not use it for anything but the firing trace. */
 esp_err_t uart_bridge_ext_post_trace_on_flash_worker(void (*fn)(void *arg));
 
+/* FWSLOT-H1: a THIRD independent post slot, owned by the zones witness/tc_suspect flush (persist/zones_config_store.c). Same
+ * semantics and return codes; never shares state with the first slot (safety recapture) or the trace slot. */
+esp_err_t uart_bridge_ext_post_witness_on_flash_worker(void (*fn)(void *arg));
+
 /* Creates the flash-worker reservation lock (static storage, cannot fail)
  * and installs the save-section hooks (pref_cfg_fs_set_save_section_hooks())
  * that every cfg save lock calls, so a save section reserves the worker
@@ -121,6 +126,26 @@ esp_err_t uart_bridge_ext_post_trace_on_flash_worker(void (*fn)(void *arg));
  * before anything else can start a task; idempotent. See uart_bridge_ext.c's
  * SAVE-SECTION RESERVATION block. */
 void uart_bridge_ext_save_reservation_init(void);
+
+/* True iff the CALLING task is this same internal-SRAM-stack worker --
+ * i.e. iff calling uart_bridge_ext_run_on_flash_worker() right now would be
+ * a re-entrant, redundant dispatch onto the job the worker is already
+ * running. See adaptive_tune.c's adaptive_tune_clear_ki_baseline() for the
+ * caller this exists for (the former one-zone accept, reached over the UART
+ * bridge, runs ON this worker) and uart_bridge_ext.c's own bx_run_on_
+ * internal_stack() comment for the deadlock this avoids. */
+bool uart_bridge_ext_is_on_flash_worker(void);
+
+/* True once the flash-safe worker task itself has been created (i.e.
+ * uart_bridge_ext_start_flash_worker() has run/succeeded, or one of the
+ * lazy fallbacks has). A caller that can run before main_control_bringup()
+ * -- cfg_fs_mount.c's deferred auto-format task is the first -- must poll
+ * this instead of dispatching blind: uart_bridge_ext_run_on_flash_worker()
+ * fails immediately ("flash-safe worker not started -- job dropped") if
+ * called before the worker exists, which used to make every cold-boot
+ * auto-format fail in ~16 ms. See uart_bridge_ext.c's doc comment on this
+ * function for the incident. */
+bool uart_bridge_ext_flash_worker_started(void);
 
 #ifdef __cplusplus
 }

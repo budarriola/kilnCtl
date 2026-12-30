@@ -127,6 +127,27 @@ typedef struct {
 #define WIFI_EVENT_STA_START 0
 #define WIFI_EVENT_STA_DISCONNECTED 1
 
+/* Event payload of WIFI_EVENT_STA_DISCONNECTED and the reason codes wifi_prov_link.c tells apart (real values,
+ * esp_wifi_types_generic.h). */
+typedef struct {
+    uint8_t ssid[33];
+    uint8_t ssid_len;
+    uint8_t bssid[6];
+    uint8_t reason;
+    int8_t rssi;
+} wifi_event_sta_disconnected_t;
+enum {
+    WIFI_REASON_ASSOC_LEAVE = 8,
+    WIFI_REASON_MIC_FAILURE = 14,
+    WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT = 15,
+    WIFI_REASON_GROUP_KEY_UPDATE_TIMEOUT = 16,
+    WIFI_REASON_IE_IN_4WAY_DIFFERS = 17,
+    WIFI_REASON_BEACON_TIMEOUT = 200,
+    WIFI_REASON_NO_AP_FOUND = 201,
+    WIFI_REASON_AUTH_FAIL = 202,
+    WIFI_REASON_HANDSHAKE_TIMEOUT = 204,
+}; 
+
 /* The one piece of state the tests actually observe: whatever mode was last
  * requested via esp_wifi_set_mode(). WIFI_MODE_STA after a static join means
  * the fallback AP was torn down; WIFI_MODE_APSTA means it wasn't -- exactly

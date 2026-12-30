@@ -19,43 +19,11 @@
 #include "hal_esp_common.h" /* hal_status_to_esp_err() -- preserve the specific esp_err_t from
                               * hal_sysinfo_coredump_erase()/hal_kv failures rather than collapsing
                               * to ESP_FAIL */
+#include "flash_worker.h"
 
 static const char *TAG = "crash_report";
 
-/* Hand-declared rather than #include "uart_bridge.h" -- same reasoning as
- * relay_cycles.c's/safety_cfg_store.c's identical block: that header pulls
- * in ILI9488.h/screen_idle.h/kiln_io.h for hardware-bridge task
- * declarations this file needs none of. Kept in sync by hand if either
- * signature ever changes.
- *
- * WHY THIS MODULE NEEDS IT (added 2026-09-15,
- * docs/audits/review_crash_report_relay_gate_61765de7_2026-09-15.md, comment
- * corrected 2026-09-15 per docs/audits/review_crash_gate_followups_62e95bbd_
- * 2026-09-15.md LOW-2): once the LCD diagnostics page gained its own
- * Acknowledge control, crash_report_acknowledge()/crash_report_clear()'s NVS
- * writes (persist() below) could be reached from lvgl_task, not just from
- * diagnostics_http.c's httpd-task POST handlers. `lvgl_task`'s stack is
- * actually static internal SRAM (lvgl_port.c's s_lvgl_task_stack, since the
- * 2026-08-21 "REVERTED TO INTERNAL SRAM" fix) -- NOT PSRAM as an earlier
- * version of this comment claimed -- so the cache-disabled-PSRAM-stack abort
- * this comment used to warn about does not actually apply to that caller.
- * The dispatch is kept anyway for two real reasons: (1) it is still needed
- * for any future/other caller whose stack genuinely is PSRAM-backed, and (2)
- * routing every write through the single flash-worker task also SERIALIZES
- * all NVS load-modify-store sequences against each other (see crash_ack_job()
- * below, LOW-3 fix), which a direct write from either caller's own task would
- * not. The re-entrancy check matches relay_cycles_reset()'s. Known callers:
- * diagnostics_http.c's httpd-task POST handlers, and the LCD diagnostics-page
- * Acknowledge control on lvgl_task -- routing both through one worker means
- * neither has to know which task it is running on, and their reads/writes of
- * the crash record can never interleave. */
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
-bool uart_bridge_ext_is_on_flash_worker(void);
-/* Bounded-wait sibling used ONLY by crash_report_acknowledge_timeout() below
- * (the LCD Acknowledge path) -- see flash_worker.h's own doc comment for the
- * full rationale (MEDIUM 1, docs/audits/review_crash_gate_low_fixes_
- * c534a0df_2026-09-15.md). */
-esp_err_t uart_bridge_ext_run_on_flash_worker_timeout(void (*fn)(void *arg), void *arg, uint32_t timeout_ms);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 /* Cached mirror of "have_record && !acknowledged" -- see crash_report.h's
  * crash_report_has_unacknowledged() doc comment. Defaults to false (matches

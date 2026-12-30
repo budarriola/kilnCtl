@@ -10,7 +10,7 @@
 #include "profile_executor_internal.h"
 
 #include <math.h>
-#include <stdint.h> /* uintptr_t -- firing_shadow zone-index recovery, firing_stats_zone_tick() */
+#include <stdint.h>
 #include <stdlib.h> /* free() -- blobs below are heap-allocated, see firing_stats_load() */
 #include <string.h>
 
@@ -23,24 +23,23 @@
 #include "hal_kv.h"
 #include "hal_esp_common.h" /* hal_status_to_esp_err() -- keeps esp_err_to_name() below meaningful */
 #include "nvs_key_check.h"
+#include "tc_suspect_store.h" /* decision 70: run-end suspect-thermocouple latch */
 #include "flash_hop.h" /* PSRAM-stack callers hop the write onto bx_flash_worker */
 #include "zones_config_accessors.h" /* zone_is_on_off() -- on/off zones have no target_c and no
                                       * meaningful IAE; skip them here, see ON_OFF_ZONE.md
                                       * sec 1 "Firing stats / IAE" row */
+#include "witness_run_store.h" /* WP10: per-run cone-check summary ring, written here at run end */
 #include "firing_stats_cfg_fs.h" /* cfg-filesystem dual-write bridge, docs/FILESYSTEM_USER_DATA.md
                                      section 5 item 7 */
 #include "cfg_fs_status.h" /* cfg_fs_status_item_diverged() -- firing_stats_get_dualwrite_status() below */
 #include "profiles_builtin.h" /* g_builtin_profile_count/PROFILE_BUILTIN_ID_BASE -- last-run cache sizing/indexing */
 #include <assert.h>
-#include "firing_shadow.h" /* ITER_TUNE_REDESIGN.md step 8, "shadow mode" -- scores every
-                             * firing and writes only its own compact verdict-summary NVS
-                             * namespace; never writes a gain, never calls iter_tune_*. */
 
 /* ---- firing quality stats (PID_EXPANSION_PLAN.md Phase 7a/7a-2/7a-3) ------
  *
  * Set 2 from the plan: per-profile firing-accuracy history, distinct from
  * (and independent of) Set 1's per-zone tuning-quality figures, which this
- * task does not touch (autotune_engine.c/pid_autotune.c are off limits here
+ * task does not touch (autotune_engine.c/the removed pid_autotune.c are off limits here
  * -- another agent owns that half).
  *
  * STORAGE: profiles_nvs (384 KB, see partitions.csv), namespace "fire_stats"
@@ -105,57 +104,11 @@ void firing_stats_zone_tick(zone_runtime_t *z, float target_c, bool dwelling, ui
 {
     z->fs_duration_s += (uint32_t)(dt_s + 0.5f);
 
-    /* Shadow mode (ITER_TUNE_REDESIGN.md step 8): fed every tick of
-     * every zone, valid or not -- firing_shadow_zone_tick() itself skips an
-     * invalid sample, same exclusion rule as this function's own
-     * fs_excluded_sample_count path just below. zone_index is recovered
-     * WITHOUT pointer subtraction rather than adding a parameter to this
-     * function's signature or a field to zone_runtime_t -- this hook must
-     * not touch profile_executor.c's call site (another agent owns that
-     * file concurrently), and s_exec is already extern-visible via
-     * profile_executor_internal.h.
-     *
-     * Coordinator review, 2026-09-24: `z - s_exec.zones` (the original form
-     * here) is undefined behaviour whenever `z` is not actually an element
-     * of that array, regardless of any bounds check performed on the
-     * result. test_profile_executor_prestart.c's own unit tests for this
-     * function legitimately call it with standalone zone_runtime_t locals
-     * that are NOT part of s_exec.zones (see that file's
-     * firing_stats_zone_tick test section), so that UB is live, not
-     * theoretical, in this tree. Fixed by comparing addresses as uintptr_t
-     * against the array's [begin, end) byte range instead: relational/
-     * equality comparison of unrelated-object addresses via uintptr_t is
-     * well-defined (unlike pointer subtraction or pointer relational
-     * comparison across unrelated objects), so a standalone local outside
-     * the array now deterministically resolves to "not a real s_exec zone"
-     * -- a silent skip, not an assert, since that is an expected, non-fatal
-     * case for this function's existing test callers, not a defect. */
-    uintptr_t z_addr = (uintptr_t)z;
-    uintptr_t zones_begin = (uintptr_t)&s_exec.zones[0];
-    uintptr_t zones_end = (uintptr_t)&s_exec.zones[MAX31856_CHANNEL_COUNT];
-    if (z_addr >= zones_begin && z_addr < zones_end) {
-        size_t byte_off = (size_t)(z_addr - zones_begin);
-        size_t zi_shadow = byte_off / sizeof(s_exec.zones[0]);
-        if ((byte_off % sizeof(s_exec.zones[0])) == 0 && zi_shadow < MAX31856_CHANNEL_COUNT) {
-            firing_shadow_zone_tick((uint8_t)zi_shadow, z->actual_valid, z->actual_c, target_c, dwelling,
-                                     segment_index, dt_s);
-        }
-    }
-
     if (!z->actual_valid) {
         z->fs_excluded_sample_count++;
         return;
     }
     float error = z->actual_c - target_c;
-    /* docs/audits/iter_tune_decision_2026-09-07.md prep: capture this
-     * zone's actual_c at the FIRST accumulated (actual_valid) tick, before
-     * fs_sample_count increments below -- matches iter_tune.h's own
-     * "start_temp_c: this zone's actual_c at the first accumulated tick"
-     * wording exactly. Written once per run: fs_sample_count only reads 0
-     * on this same tick. */
-    if (z->fs_sample_count == 0) {
-        z->fs_start_temp_c = z->actual_c;
-    }
     z->fs_sample_count++;
     z->fs_err_sum += error;
     z->fs_iae_raw_sum += fabsf(error) * dt_s;
@@ -432,6 +385,16 @@ static void firing_stats_build_record(profile_firing_run_record_t *rec)
     rec->profile_id = s_exec.profile_id;
     strncpy(rec->profile_name, s_exec.profile.name, sizeof(rec->profile_name) - 1);
     rec->run_started_unix_s = s_exec.run_started_unix_s;
+    if (rec->run_started_unix_s == 0u) {
+        /* L12: the run began before the clock was set. If the clock has arrived by now, count back from the ticks since the start: the run gets its date, and the
+         * profile's "last run" shows it. (The run key keeps the start-time value: s_exec.run_started_unix_s itself is not touched.) */
+        const uint32_t utc = exec_utc_now_or_zero();
+        if (utc != 0u) {
+            const uint32_t since_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) - s_exec.run_start_tick_ms;
+            const uint32_t since_s = since_ms / 1000u;
+            rec->run_started_unix_s = utc > since_s ? utc - since_s : utc;
+        }
+    }
     rec->duration_s = s_exec.total_elapsed_s;
     rec->zone_mask = s_exec.profile.zone_mask;
 
@@ -765,6 +728,20 @@ static bool caller_stack_is_external(void)
     return !hal_kv_write_safe_here();
 }
 
+uint32_t firing_stats_newest_dated_start(const profile_firing_history_blob_t *blob)
+{
+    if (blob == NULL) {
+        return 0u;
+    }
+    const uint8_t n = blob->count < PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH ? blob->count : PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH;
+    for (uint8_t i = 0; i < n; i++) {
+        if (blob->runs[i].run_started_unix_s != 0u) {
+            return blob->runs[i].run_started_unix_s; /* runs[0] is the newest */
+        }
+    }
+    return 0u;
+}
+
 static void firing_stats_persist_impl(const profile_firing_run_record_t *rec)
 {
     if (caller_stack_is_external()) {
@@ -774,26 +751,8 @@ static void firing_stats_persist_impl(const profile_firing_run_record_t *rec)
                          "through a task with an internal-SRAM stack instead -- see "
                          "DRAM_PSRAM_PLAN.md section 7.2 and uart_bridge_ext.c's flash-safe "
                          "worker for the established pattern.");
-        // "Reset one side of a pair" class (2026-09-24 review advisory):
-        // firing_shadow_finish_firing() is never reached below when this
-        // guard refuses, so without this call the shadow module's
-        // still-open per-zone segment state from THIS firing would silently
-        // carry into the next one's first ticks. firing_shadow_abandon_
-        // firing() is RAM-only (no NVS), so it is safe to call from this
-        // PSRAM-stacked task even though the rest of this function is not.
-        firing_shadow_abandon_firing();
         return;
     }
-
-    /* Shadow mode (ITER_TUNE_REDESIGN.md step 8): finishes this firing's
-     * in-progress score set, compares it against the previous finished
-     * firing (RAM only), and persists a compact verdict-summary NVS blob of
-     * its own -- relies on the caller_stack_is_external() guard just above
-     * (already refused and returned by this point if unsafe), so it does no
-     * stack check of its own. Runs before this function's own NVS work
-     * below so a failure in either is independent of the other. Never
-     * writes a gain, never calls any iter_tune_* function. */
-    firing_shadow_finish_firing();
 
     /* HEAP, not the executor task's 4096 B stack (2026-09-09 panic,
      * docs/audits/executor_panic_stack_overflow_2026-09-09.md): this is the
@@ -851,8 +810,14 @@ static void firing_stats_persist_impl(const profile_firing_run_record_t *rec)
     // so this run is now genuinely the newest one on disk -- update the
     // last-run cache to match. See this file's "last-run-started RAM cache"
     // section above.
-    firing_stats_cache_store(rec->profile_id, rec->run_started_unix_s);
+    firing_stats_cache_store(rec->profile_id, firing_stats_newest_dated_start(blob)); /* L12: an undated newest run keeps the last date */
     free(blob);
+    /* WP10: keep the run's cone-check summary beside the history entry (separate versioned file; a failure
+     * here only loses the summary, never the history, and we are already on the flash worker). */
+    witness_tc_sum_t tc_run;
+    if (rec->run_started_unix_s != 0u && profile_executor_witness_tc_summary(NULL, &tc_run)) {
+        (void)witness_run_store_record(rec->profile_id, rec->run_started_unix_s, &tc_run);
+    }
 }
 
 /* PSRAM-stack hop (owner decision 2026-10-16). The executor tick/halt paths
@@ -867,6 +832,7 @@ static void firing_stats_persist_impl(const profile_firing_run_record_t *rec)
 static void firing_stats_persist_job(void *arg)
 {
     firing_stats_persist_impl((const profile_firing_run_record_t *)arg);
+    (void)tc_suspect_flush(); /* decision 70: the run-end latch is written here, on the flash worker, never by the executor task */
 }
 
 void firing_stats_persist(const profile_firing_run_record_t *rec)
@@ -876,7 +842,6 @@ void firing_stats_persist(const profile_firing_run_record_t *rec)
         ESP_LOGE(PE_TAG, "firing_stats_persist(%u): could not hand the write to the flash worker (%s) -- "
                          "this run's history was not saved",
                  (unsigned)rec->profile_id, esp_err_to_name(hop));
-        firing_shadow_abandon_firing();
     }
 }
 
@@ -951,6 +916,8 @@ static esp_err_t firing_stats_erase_impl(uint8_t profile_id)
     // failure above returned early and left the cache alone. See this file's
     // "last-run-started RAM cache" section.
     firing_stats_cache_store(profile_id, 0);
+    /* WP10: the cone-check summaries of this profile's runs go with its history (a failure only leaves stale summaries that no history entry can match). */
+    (void)witness_run_store_erase_profile(profile_id);
     return ESP_OK;
 }
 
@@ -988,7 +955,13 @@ bool firing_stats_maybe_finalize(profile_firing_run_record_t *out_rec)
     if (s_exec.fs_persisted || s_exec.state == PROFILE_EXEC_IDLE) {
         return false;
     }
+    if (s_exec.at_run) {
+        s_exec.fs_persisted = true; /* E3g (Q16): an executor autotune run leaves no firing-stats record */
+        return false;
+    }
     firing_stats_build_record(out_rec);
+    /* Decision 70: RAM-only note (no stamp lookup, no I/O, no foreign lock under s_exec.lock); the flash worker persists it. */
+    tc_suspect_note_run_end(s_exec.witness.gross_mask, (uint8_t)(s_exec.witness.warn_mask & ~s_exec.witness.gross_mask));
     s_exec.fs_persisted = true;
     return true;
 }
@@ -1034,4 +1007,11 @@ void capture_run_snapshot(run_snapshot_buf_t *b)
     b->snap.segment_elapsed_s = s_exec.segment_elapsed_s;
     b->snap.fault_guard = (uint8_t)s_exec.fault_guard;
     b->snap.fault_reason = b->reason;
+    b->snap.stretch_total_s = s_exec.stretch_total_s;
+    b->snap.arrival_wait_s = s_exec.arrival_wait_s;
+    b->snap.target_shortfall_c = s_exec.target_shortfall_c;
+    b->snap.weak_mask = s_exec.wzr.rel_mask;
+    b->snap.weak_reason = (uint8_t)s_exec.wzr.reason;
+    b->snap.finish_short = s_exec.finish_short_run && !s_exec.finish_short_quiet; /* the record feeds the notice after a reboot: nothing is told for a firing that reached its heat work */
+    if (s_exec.wzr.reason == WZR_PLATEAU_END || s_exec.wzr.reason == WZR_TCLOST_END || s_exec.wzr.reason == WZR_GLAZE_END) b->snap.weak_mask = s_exec.wzr.last_mask; /* FSNOTICE-REBOOT: as profile_executor_get_weak_release(): a plateau end's mask is the zones whose elements are to be checked, so the line after a reboot says "all elements" when the live one did */
 }

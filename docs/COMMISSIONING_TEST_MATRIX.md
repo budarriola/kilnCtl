@@ -109,7 +109,7 @@ against the board. A single root cause -- the never-verified E-stop
 interlock (`estop_verified`, itself gated behind C5, which this run was
 forbidden to touch) -- accounts for 9 of the 12 (C1, C2, C9, C10, C11, C12,
 C13, C14, C15): `profiles_start`, `zone_current_sweep_start`, and
-`autotune_start` all refuse with the identical readiness-interlock text. The
+`autotune_start` (the one-zone MCP tool, removed 2026-12-28; the web start is now the all-zones autotune) all refuse with the identical readiness-interlock text. The
 remaining rows (C17, C18, C19, C20) are blocked by the safety processor's
 ARMED/GRACE config-write gate, which only accepts a commit during the 60 s
 window after a Pico reset; this run's scope forbade resetting the Pico, so
@@ -576,7 +576,7 @@ equivalent -- Testable on bench vs hardware-gated -- Result.
 | Start firing | `POST /api/profile_exec/start` | USER | `profiles_start` | Home "Start" / profile picker | Testable (bench load) | PASS 2026-09-21 (C11, owner-authorized: E-stop verified via C5, throwaway low-temp profile M18C_TEST started, "ok - firing #0"; stopped via profiles_stop() before hand-back) |
 | Stop firing | `POST /api/profile_exec/stop` | USER | `profiles_stop` | Home stop control | Testable | |
 | Pause firing | `POST /api/profile_exec/pause` | USER | `profiles_pause` | -- | Testable | PASS 2026-09-21 (C12: paused, state=2, all zones relay=off duty=0.00 confirmed via profiles_get_exec_status) |
-| Resume firing | `POST /api/profile_exec/resume` | USER | `profiles_resume` | -- | Testable | PASS 2026-09-21 (C12: resumed cleanly, "ok - resumed") |
+| Resume firing | `POST /api/profile_exec/resume` | USER | `profiles_resume` | -- | Testable | PASS 2026-09-21 (C12: resumed cleanly, "ok - resumed"); PAUSEFIX 2026-12-26: after a resume the first tick steps the setpoint back to the coldest driven zone when the pause cooled it past its band (host-simulated only, no kiln run: pause a hot firing 5 min and check that the firing continues) |
 | Dismiss last run (`ackLastRunBtn`) | `POST /api/profile_exec/ack_last_run` | USER | `profiles_ack_last_run` | -- | Testable | FAIL-EXPECTED 2026-09-21 (web_commission_row.py W3, live CDP: button not in DOM -- no last-run banner condition on this bench right now, JS only injects it when one exists; see BENCH_TEST_LOG) |
 | Clear Trip (`clearTripBtn`) | `POST /api/safety/clear_trip` | ADMIN | `safety_clear_trip` | Safety page clear-trip | Testable (bench can trip S6a) | FAIL-EXPECTED 2026-09-21 (web_commission_row.py W4, live CDP: button not in DOM -- no trip latched, confirmed via safety_get_status beforehand; see BENCH_TEST_LOG) |
 | PID popup: Use these / Apply (`pidPopupUseProposed`/`pidPopupApplyBtn`) | `POST /api/zones/pid` | ADMIN | `control_set_zone_pid` | -- | Testable | NOT RUN 2026-09-21 (W5 deliberately deferred: driver can't click `pidPopupUseProposed` first, cold Apply risked writing empty/stale gains; see BENCH_TEST_LOG) |
@@ -626,9 +626,9 @@ equivalent -- Testable on bench vs hardware-gated -- Result.
 | Sweep status poll | `GET /api/zones/current_sweep/status` | ADMIN | `zone_current_sweep_status` | -- | Testable | PASS 2026-09-21 (A12) |
 | CT channel map read | `GET /api/zones/ct_channel_map` | ADMIN | none direct | -- | Testable | PASS 2026-09-21 (A13) |
 | Recommend (`tuningRecGoBtn`) | `GET /api/tuning_recommendations` | ADMIN | none direct | -- | **Hardware-gated**: recommendations are derived from the current-sweep result above | PASS 2026-09-21 (A17 read; C2 read-half PASS -- route returns a body cleanly; acting on the recommendation still needs C1/C9's sweep, NOT ATTEMPTED this session) |
-| Start step test (`atStartBtn`) | `POST /api/autotune/start` | ADMIN | `autotune_start` | -- | Testable on bench (closed-loop step response exists even at 4 W, though gains found are not representative of a real kiln -- see `project_bench_identification_limits`) | PARTIAL 2026-09-21 (C10: ran 180s settle + ~190s real closed-loop stepping, temperature rise ~25.4C->~32.6C observed, then deliberately autotune_abort()'d rather than run the full 4-hour max-duration step-identify phase -- mechanism confirmed working, full accept path not exercised) |
+| Start step test (`atStartBtn`; the one-zone step test and its MCP tool `autotune_start` were removed 2026-12-28, the page now starts the all-zones autotune; this row is the 2026-09-21 record) | `POST /api/autotune/start` | ADMIN | (none) | -- | Testable on bench (closed-loop step response exists even at 4 W, though gains found are not representative of a real kiln -- see `project_bench_identification_limits`) | PARTIAL 2026-09-21 (C10: ran 180s settle + ~190s real closed-loop stepping, temperature rise ~25.4C->~32.6C observed, then deliberately autotune_abort()'d rather than run the full 4-hour max-duration step-identify phase -- mechanism confirmed working, full accept path not exercised) |
 | Abort (`atAbortBtn`) | `POST /api/autotune/abort` | ADMIN | `autotune_abort` | -- | Testable | |
-| Accept proposed gains (`atAcceptBtn`) | `POST /api/autotune/accept` | ADMIN | `autotune_accept` | -- | Testable | NOT ATTEMPTED 2026-09-21 (C10: autotune was deliberately aborted before reaching accept, to keep the heat run short, see Start step test row) |
+| Accept proposed gains (`atAcceptBtn`; the one-zone MCP tool `autotune_accept` was removed 2026-12-28) | `POST /api/autotune/accept` | ADMIN | (none) | -- | Testable | NOT ATTEMPTED 2026-09-21 (C10: autotune was deliberately aborted before reaching accept, to keep the heat run short, see Start step test row) |
 | Autotune status/matrix | `GET /api/autotune`, `GET /api/autotune/matrix` | ADMIN | `autotune_get_status` | -- | Testable | PASS 2026-09-21 (A14) |
 | Autotune trace CSV | `GET /api/autotune/trace.csv` | ADMIN | none direct | -- | Testable | PASS 2026-09-21 (A15) |
 | Adaptive-tune revert (per-zone) | `POST /api/adaptive_tune/revert` | ADMIN | `adaptive_tune_revert` | -- | Testable | |
@@ -766,10 +766,10 @@ equivalent -- Testable on bench vs hardware-gated -- Result.
 | Resume where left off (`resumeBtn`) / Refresh (`loadAll`) / step navigation (`stepgo`) | client-side + `GET /api/setup/progress` | ADMIN | -- | -- | Testable | |
 | Step Save & mark done buttons (`step0Continue`..`step6Save`) | `POST /api/setup/progress` (+ underlying config routes: zones, safety, security depending on step) | ADMIN | matches whichever underlying group the step edits | -- | Testable | |
 | Apply channel/relay count (`s2rebuild`/`s5rebuild`) | `POST /api/zones` (channel/relay count fields) | ADMIN | none direct | -- | Testable | |
-| CT verification sweep (`step8Start`/`step8Abort`/`step8Skip`/`step8SkipLater`) | `POST /api/zones/current_sweep/start`/`abort` | ADMIN | `zone_current_sweep_start`/`_abort` | -- | **Hardware-gated** start (same as zones-page sweep); abort/skip testable | |
+| CT verification sweep (`s7VerifyStart`/`s7VerifyAbort` (no Skip buttons since the 2026-12-13 merge into step 8)) | `POST /api/zones/current_sweep/start`/`abort` | ADMIN | `zone_current_sweep_start`/`_abort` | -- | **Hardware-gated** start (same as zones-page sweep); abort/skip testable | |
 | CT calibration Apply (`.ct-cal-apply`) | `POST /api/safety/commissioning/ct_cal` | ADMIN | `safety_set_commissioning_fields` | -- | Testable | |
-| Save gains per zone (`s10save`) | `POST /api/zones/pid` | ADMIN | `control_set_zone_pid` | -- | Testable | |
-| Save credentials & policy (`step11Save`) / Skip (`step11Skip`) | `POST /api/auth/security` / `POST /api/setup/progress` | ADMIN | none direct | -- | Testable | |
+| Save gains per zone (`s9save`) | `POST /api/zones/pid` | ADMIN | `control_set_zone_pid` | -- | Testable | |
+| Save credentials & policy (`step10Save`) / Skip (`step10Skip`) | `POST /api/auth/security` / `POST /api/setup/progress` | ADMIN | none direct | -- | Testable | |
 | Stage & commit (`step7Save`) | `POST /api/safety/commissioning` | ADMIN | `safety_set_commissioning_fields` | -- | Testable | |
 
 ### `/`, `/wifi`, `/status`, `/scan`, `/provision`, `/networks`, `/forget`, `/ip_config` -- Wi-Fi provisioning (`wifi_provision_page.html`, AP-mode index)

@@ -1,0 +1,152 @@
+key,plant,cone,phase,dur,rep,zone,state,detail,trip_h,trip_zone,fend_t,fend_guard,end_h,cones,peak,rt,inj,inj_t,end_s,first_trip
+ok2_6_none_0_0_0,ok2,6,none,0,0,0,FINISHED,,,,,,13.928,-0.06/+0.11/-0.07,1183/1186/1183,000,0,,50142,
+ok2_6_last100_pulled_0_0,ok2,6,last100,pulled,0,0,FINISHED,,,,,,13.928,-0.06/+0.11/-0.07,1183/1186/1183,100,1,36384,50142,
+ok2_6_last100_detached_0_0,ok2,6,last100,detached,0,0,FAULT,guard 4 (G4 drift),10.276,0,36992,4,10.276,-5.79/-5.63/-5.78,1113/1116/1114,000,1,36384,36992,36992 s guard 4 (G4 drift) zone 0
+ok2_6_last100_open_perm_0_0,ok2,6,last100,open_perm,0,0,FINISHED,,,,,,14.172,-0.06/+0.11/-0.07,1183/1186/1183,100,1,36384,51021,
+ok2_6_last100_open60_dead_0_0,ok2,6,last100,open60_dead,0,0,FAULT,guard 1 (G1 heating failed),10.382,0,37374,1,10.382,-5.76/-5.52/-5.62,1113/1116/1113,100,1,36384,37374,37374 s guard 1 (G1 heating failed) zone 0
+ok2_6_last100_open60_weld_0_0,ok2,6,last100,open60_weld,0,0,FINISHED,,,,,,14.160,-0.06/+0.11/-0.07,1183/1186/1183,100,1,36384,50977,
+ok2_6_last100_open20_dead_0_0,ok2,6,last100,open20_dead,0,0,FAULT,guard 1 (G1 heating failed),10.371,0,37334,1,10.371,-5.76/-5.52/-5.63,1113/1116/1113,100,1,36384,37334,37334 s guard 1 (G1 heating failed) zone 0
+ok2_6_hold_pulled_0_0,ok2,6,hold,pulled,0,0,FINISHED,,,,,,13.928,-0.06/+0.11/-0.07,1183/1186/1183,100,1,48340,50142,
+ok2_6_hold_detached_0_0,ok2,6,hold,detached,0,0,FAULT,guard 4 (G4 drift),13.595,0,48943,4,13.595,-0.43/-0.26/-0.43,1179/1182/1179,000,1,48340,48943,48943 s guard 4 (G4 drift) zone 0
+ok2_6_hold_open_perm_0_0,ok2,6,hold,open_perm,0,0,FINISHED,,,,,,13.989,-0.06/+0.11/-0.06,1179/1182/1179,100,1,48340,50360,
+ok2_6_hold_open60_dead_0_0,ok2,6,hold,open60_dead,0,0,FAULT,guard 4 (G4 drift),13.620,0,49032,4,13.620,-0.45/-0.25/-0.42,1179/1182/1179,100,1,48340,49032,49032 s guard 4 (G4 drift) zone 0
+ok2_6_hold_open60_weld_0_0,ok2,6,hold,open60_weld,0,0,FINISHED,,,,,,14.014,-0.06/+0.11/-0.06,1179/1182/1179,100,1,48340,50449,
+ok2_6_hold_open20_dead_0_0,ok2,6,hold,open20_dead,0,0,FAULT,guard 4 (G4 drift),13.620,0,49032,4,13.620,-0.45/-0.25/-0.42,1179/1182/1179,100,1,48340,49032,49032 s guard 4 (G4 drift) zone 0
+ok2_6_last100_pulled_0_1,ok2,6,last100,pulled,0,1,FAULT,guard 4 (G4 drift),10.175,1,36631,4,10.175,-5.99/-5.78/-5.94,1110/1113/1111,000,1,36017,36631,36631 s guard 4 (G4 drift) zone 0
+ok2_6_last100_detached_0_1,ok2,6,last100,detached,0,1,FAULT,guard 4 (G4 drift),10.174,1,36626,4,10.174,-6.00/-5.79/-5.94,1110/1113/1111,000,1,36017,36626,36626 s guard 4 (G4 drift) zone 0
+ok2_6_last100_open_perm_0_1,ok2,6,last100,open_perm,0,1,FAULT,guard 3 (G3 runaway/weld),10.034,1,36124,3,10.034,-6.11/-5.92/-6.05,1111/1114/1112,010,1,36017,36124,36124 s guard 3 (G3 runaway/weld) zone 0
+ok2_6_last100_open60_dead_0_1,ok2,6,last100,open60_dead,0,1,FAULT,guard 1 (G1 heating failed),10.255,2,36918,1,10.255,-5.87/-5.72/-5.82,1110/1113/1111,010,1,36017,36918,36918 s guard 1 (G1 heating failed) zone 0
+ok2_6_last100_open60_weld_0_1,ok2,6,last100,open60_weld,0,1,FINISHED,,,,,,13.867,-0.06/+0.11/-0.07,1184/1186/1183,010,1,36017,49920,
+ok2_6_last100_open20_dead_0_1,ok2,6,last100,open20_dead,0,1,FAULT,guard 1 (G1 heating failed),10.255,2,36918,1,10.255,-5.87/-5.72/-5.82,1110/1113/1111,010,1,36017,36918,36918 s guard 1 (G1 heating failed) zone 0
+ok2_6_hold_pulled_0_1,ok2,6,hold,pulled,0,1,FAULT,guard 1 (G1 heating failed),13.490,1,48565,1,13.490,-0.50/-0.32/-0.50,1180/1182/1180,000,1,48340,48565,48565 s guard 1 (G1 heating failed) zone 0
+ok2_6_hold_detached_0_1,ok2,6,hold,detached,0,1,FAULT,guard 1 (G1 heating failed),13.490,1,48565,1,13.490,-0.50/-0.32/-0.50,1180/1182/1180,000,1,48340,48565,48565 s guard 1 (G1 heating failed) zone 0
+ok2_6_hold_open_perm_0_1,ok2,6,hold,open_perm,0,1,FAULT,guard 3 (G3 runaway/weld),13.477,1,48519,3,13.477,-0.51/-0.33/-0.51,1180/1182/1179,010,1,48340,48519,48519 s guard 3 (G3 runaway/weld) zone 0
+ok2_6_hold_open60_dead_0_1,ok2,6,hold,open60_dead,0,1,FAULT,guard 1 (G1 heating failed),13.594,0,48937,1,13.594,-0.44/-0.27/-0.44,1179/1182/1179,010,1,48340,48937,48937 s guard 1 (G1 heating failed) zone 0
+ok2_6_hold_open60_weld_0_1,ok2,6,hold,open60_weld,0,1,FINISHED,,,,,,13.934,-0.06/+0.12/-0.06,1184/1186/1183,010,1,48340,50162,
+ok2_6_hold_open20_dead_0_1,ok2,6,hold,open20_dead,0,1,FAULT,guard 1 (G1 heating failed),13.594,0,48937,1,13.594,-0.44/-0.27/-0.44,1179/1182/1179,010,1,48340,48937,48937 s guard 1 (G1 heating failed) zone 0
+ok3_6_none_0_0_0,ok3,6,none,0,0,0,FINISHED,,,,,,18.058,-0.26/+0.18/-0.84,1183/1190/1173,000,0,,65008,
+ok3_6_last100_pulled_0_0,ok3,6,last100,pulled,0,0,FAULT,guard 4 (G4 drift),13.027,2,46897,4,13.027,-3.89/-3.68/-4.31,1113/1116/1106,100,1,44658,46897,46897 s guard 4 (G4 drift) zone 0
+ok3_6_last100_detached_0_0,ok3,6,last100,detached,0,0,FAULT,guard 4 (G4 drift),12.573,0,45262,4,12.573,-4.08/-3.91/-4.54,1113/1116/1106,000,1,44658,45262,45262 s guard 4 (G4 drift) zone 0
+ok3_6_last100_open_perm_0_0,ok3,6,last100,open_perm,0,0,FAULT,guard 3 (G3 runaway/weld),12.456,0,44840,3,12.456,-4.14/-3.95/-4.60,1113/1116/1106,100,1,44658,44840,44840 s guard 3 (G3 runaway/weld) zone 0
+ok3_6_last100_open60_dead_0_0,ok3,6,last100,open60_dead,0,0,FAULT,guard 4 (G4 drift),12.603,0,45372,4,12.603,-4.13/-3.90/-4.53,1113/1116/1106,100,1,44658,45372,45372 s guard 4 (G4 drift) zone 0
+ok3_6_last100_open60_weld_0_0,ok3,6,last100,open60_weld,0,0,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,13.757,-3.55/-3.38/-4.01,1113/1116/1106,100,1,44658,49524,
+ok3_6_last100_open20_dead_0_0,ok3,6,last100,open20_dead,0,0,FAULT,guard 4 (G4 drift),12.603,0,45372,4,12.603,-4.13/-3.90/-4.53,1113/1116/1106,100,1,44658,45372,45372 s guard 4 (G4 drift) zone 0
+ok3_6_hold_pulled_0_0,ok3,6,hold,pulled,0,0,FINISHED,,,,,,18.104,-0.23/+0.20/-0.81,1181/1187/1171,100,1,63208,65176,
+ok3_6_hold_detached_0_0,ok3,6,hold,detached,0,0,FAULT,guard 4 (G4 drift),17.725,0,63809,4,17.725,-0.65/-0.27/-1.22,1177/1184/1167,000,1,63208,63809,63809 s guard 4 (G4 drift) zone 0
+ok3_6_hold_open_perm_0_0,ok3,6,hold,open_perm,0,0,FINISHED,,,,,,18.106,-0.23/+0.20/-0.81,1181/1187/1171,100,1,63208,65182,
+ok3_6_hold_open60_dead_0_0,ok3,6,hold,open60_dead,0,0,FAULT,guard 4 (G4 drift),17.858,2,64290,4,17.858,-0.71/-0.22/-1.14,1176/1184/1167,100,1,63208,64290,64290 s guard 4 (G4 drift) zone 0
+ok3_6_hold_open60_weld_0_0,ok3,6,hold,open60_weld,0,0,FINISHED,,,,,,18.147,-0.23/+0.17/-0.81,1177/1185/1168,100,1,63208,65330,
+ok3_6_hold_open20_dead_0_0,ok3,6,hold,open20_dead,0,0,FAULT,guard 4 (G4 drift),17.863,2,64307,4,17.863,-0.71/-0.22/-1.14,1176/1184/1167,100,1,63208,64307,64307 s guard 4 (G4 drift) zone 0
+ok3_6_last100_pulled_0_1,ok3,6,last100,pulled,0,1,FAULT,guard 4 (G4 drift),11.392,1,41011,4,11.392,-4.86/-4.61/-5.31,1113/1121/1107,000,1,40397,41011,41011 s guard 4 (G4 drift) zone 0
+ok3_6_last100_detached_0_1,ok3,6,last100,detached,0,1,FAULT,guard 4 (G4 drift),11.390,1,41004,4,11.390,-4.86/-4.61/-5.31,1113/1121/1107,000,1,40397,41004,41004 s guard 4 (G4 drift) zone 0
+ok3_6_last100_open_perm_0_1,ok3,6,last100,open_perm,0,1,FAULT,guard 3 (G3 runaway/weld),11.251,1,40504,3,11.251,-4.97/-4.75/-5.42,1110/1116/1104,010,1,40397,40504,40504 s guard 3 (G3 runaway/weld) zone 0
+ok3_6_last100_open60_dead_0_1,ok3,6,last100,open60_dead,0,1,FAULT,guard 1 (G1 heating failed),11.396,2,41024,1,11.396,-4.87/-4.69/-5.32,1110/1113/1103,010,1,40397,41024,41024 s guard 1 (G1 heating failed) zone 0
+ok3_6_last100_open60_weld_0_1,ok3,6,last100,open60_weld,0,1,FAULT,guard 1 (G1 heating failed),14.802,0,53287,1,14.802,-0.45/+0.18/-0.85,1176/1184/1169,010,1,40397,53287,53287 s guard 1 (G1 heating failed) zone 0
+ok3_6_last100_open20_dead_0_1,ok3,6,last100,open20_dead,0,1,FAULT,guard 1 (G1 heating failed),11.396,2,41024,1,11.396,-4.87/-4.69/-5.32,1110/1113/1103,010,1,40397,41024,41024 s guard 1 (G1 heating failed) zone 0
+ok3_6_hold_pulled_0_1,ok3,6,hold,pulled,0,1,FAULT,guard 1 (G1 heating failed),17.597,1,63349,1,17.597,-0.75/-0.33/-1.32,1177/1184/1168,000,1,63208,63349,63349 s guard 1 (G1 heating failed) zone 0
+ok3_6_hold_detached_0_1,ok3,6,hold,detached,0,1,FAULT,guard 1 (G1 heating failed),17.597,1,63349,1,17.597,-0.75/-0.33/-1.32,1177/1184/1168,000,1,63208,63349,63349 s guard 1 (G1 heating failed) zone 0
+ok3_6_hold_open_perm_0_1,ok3,6,hold,open_perm,0,1,FAULT,guard 3 (G3 runaway/weld),17.611,1,63399,3,17.611,-0.74/-0.31/-1.30,1177/1185/1168,010,1,63208,63399,63399 s guard 3 (G3 runaway/weld) zone 0
+ok3_6_hold_open60_dead_0_1,ok3,6,hold,open60_dead,0,1,FAULT,guard 1 (G1 heating failed),17.746,0,63884,1,17.746,-0.64/-0.27/-1.20,1177/1184/1167,010,1,63208,63884,63884 s guard 1 (G1 heating failed) zone 0
+ok3_6_hold_open60_weld_0_1,ok3,6,hold,open60_weld,0,1,FINISHED,,,,,,18.063,-0.25/+0.19/-0.84,1183/1190/1173,010,1,63208,65026,
+ok3_6_hold_open20_dead_0_1,ok3,6,hold,open20_dead,0,1,FAULT,guard 1 (G1 heating failed),17.746,0,63884,1,17.746,-0.64/-0.27/-1.20,1177/1184/1167,010,1,63208,63884,63884 s guard 1 (G1 heating failed) zone 0
+large_04_none_0_0_0,large,04,none,0,0,0,FINISHED,,,,,,15.353,-0.01/+0.06/+0.02,1050/1051/1050,000,0,,55271,
+large_04_last100_pulled_0_0,large,04,last100,pulled,0,0,FINISHED,,,,,,15.699,-4.48/-0.00/+0.04,961/1045/1051,100,1,36589,56516,
+large_04_last100_detached_0_0,large,04,last100,detached,0,0,FINISHED,,,,,,15.699,-4.46/+0.00/+0.05,961/1045/1051,100,1,36589,56517,
+large_04_last100_open_perm_0_0,large,04,last100,open_perm,0,0,FAULT,guard 3 (G3 runaway/weld),10.193,0,36696,3,10.193,-4.52/-4.66/-4.59,965/958/952,100,1,36589,36696,36696 s guard 3 (G3 runaway/weld) zone 0
+large_04_last100_open60_dead_0_0,large,04,last100,open60_dead,0,0,FAULT,guard 4 (G4 drift),10.409,0,37471,4,10.409,-4.53/-4.56/-4.46,958/958/958,100,1,36589,37471,37471 s guard 4 (G4 drift) zone 0
+large_04_last100_open60_weld_0_0,large,04,last100,open60_weld,0,0,FAULT,guard 3 (G3 runaway/weld),10.242,0,36870,3,10.242,-4.31/-4.59/-4.58,972/958/952,100,1,36589,36870,36870 s guard 3 (G3 runaway/weld) zone 0
+large_04_last100_open20_dead_0_0,large,04,last100,open20_dead,0,0,FAULT,guard 4 (G4 drift),10.409,0,37471,4,10.409,-4.53/-4.56/-4.46,958/958/958,100,1,36589,37471,37471 s guard 4 (G4 drift) zone 0
+large_04_hold_pulled_0_0,large,04,hold,pulled,0,0,FINISHED,,,,,,15.136,-0.44/+0.03/-0.01,1046/1051/1052,100,1,51937,54491,
+large_04_hold_detached_0_0,large,04,hold,detached,0,0,FINISHED,,,,,,15.136,-0.43/+0.03/-0.01,1046/1051/1052,100,1,51937,54491,
+large_04_hold_open_perm_0_0,large,04,hold,open_perm,0,0,FAULT,guard 3 (G3 runaway/weld),14.457,0,52044,3,14.457,-0.45/-0.33/-0.41,1046/1050/1048,100,1,51937,52044,52044 s guard 3 (G3 runaway/weld) zone 0
+large_04_hold_open60_dead_0_0,large,04,hold,open60_dead,0,0,FAULT,guard 4 (G4 drift),14.651,0,52743,4,14.651,-0.44/-0.31/-0.38,1046/1050/1048,100,1,51937,52743,52743 s guard 4 (G4 drift) zone 0
+large_04_hold_open60_weld_0_0,large,04,hold,open60_weld,0,0,FAULT,guard 3 (G3 runaway/weld),14.533,0,52319,3,14.533,-0.30/-0.30/-0.37,1057/1050/1048,100,1,51937,52319,52319 s guard 3 (G3 runaway/weld) zone 0
+large_04_hold_open20_dead_0_0,large,04,hold,open20_dead,0,0,FAULT,guard 4 (G4 drift),14.651,0,52743,4,14.651,-0.44/-0.31/-0.38,1046/1050/1048,100,1,51937,52743,52743 s guard 4 (G4 drift) zone 0
+large_04_last100_pulled_0_1,large,04,last100,pulled,0,1,FAULT,guard 4 (G4 drift),10.350,1,37261,4,10.350,-4.48/-4.12/-4.49,961/974/956,000,1,36647,37261,37261 s guard 4 (G4 drift) zone 0
+large_04_last100_detached_0_1,large,04,last100,detached,0,1,FAULT,guard 4 (G4 drift),10.384,1,37382,4,10.384,-4.46/-4.15/-4.48,961/973/956,000,1,36647,37382,37382 s guard 4 (G4 drift) zone 0
+large_04_last100_open_perm_0_1,large,04,last100,open_perm,0,1,FAULT,guard 3 (G3 runaway/weld),10.209,1,36754,3,10.209,-4.51/-4.60/-4.59,961/962/952,010,1,36647,36754,36754 s guard 3 (G3 runaway/weld) zone 0
+large_04_last100_open60_dead_0_1,large,04,last100,open60_dead,0,1,FAULT,guard 4 (G4 drift),10.418,1,37506,4,10.418,-4.46/-4.61/-4.46,961/957/958,010,1,36647,37506,37506 s guard 4 (G4 drift) zone 0
+large_04_last100_open60_weld_0_1,large,04,last100,open60_weld,0,1,FAULT,guard 3 (G3 runaway/weld),10.269,1,36969,3,10.269,-4.47/-4.37/-4.55,961/969/955,010,1,36647,36969,36969 s guard 3 (G3 runaway/weld) zone 0
+large_04_last100_open20_dead_0_1,large,04,last100,open20_dead,0,1,FAULT,guard 4 (G4 drift),10.418,1,37506,4,10.418,-4.46/-4.61/-4.46,961/957/958,010,1,36647,37506,37506 s guard 4 (G4 drift) zone 0
+large_04_hold_pulled_0_1,large,04,hold,pulled,0,1,FAULT,guard 4 (G4 drift),14.598,1,52551,4,14.598,-0.44/-0.06/-0.39,1046/1064/1048,000,1,51937,52551,52551 s guard 4 (G4 drift) zone 0
+large_04_hold_detached_0_1,large,04,hold,detached,0,1,FAULT,guard 4 (G4 drift),14.631,1,52672,4,14.631,-0.43/-0.09/-0.38,1046/1062/1048,000,1,51937,52672,52672 s guard 4 (G4 drift) zone 0
+large_04_hold_open_perm_0_1,large,04,hold,open_perm,0,1,FAULT,guard 3 (G3 runaway/weld),14.457,1,52044,3,14.457,-0.46/-0.32/-0.41,1046/1051/1048,010,1,51937,52044,52044 s guard 3 (G3 runaway/weld) zone 0
+large_04_hold_open60_dead_0_1,large,04,hold,open60_dead,0,1,FAULT,guard 4 (G4 drift),14.688,1,52876,4,14.688,-0.34/-0.32/-0.31,1048/1050/1048,010,1,51937,52876,52876 s guard 4 (G4 drift) zone 0
+large_04_hold_open60_weld_0_1,large,04,hold,open60_weld,0,1,FAULT,guard 3 (G3 runaway/weld),14.494,1,52177,3,14.494,-0.44/-0.25/-0.39,1046/1057/1048,010,1,51937,52177,52177 s guard 3 (G3 runaway/weld) zone 0
+large_04_hold_open20_dead_0_1,large,04,hold,open20_dead,0,1,FAULT,guard 4 (G4 drift),14.688,1,52876,4,14.688,-0.34/-0.32/-0.31,1048/1050/1048,010,1,51937,52876,52876 s guard 4 (G4 drift) zone 0
+large_6_none_0_0_0,large,6,none,0,0,0,FINISHED,,,,,,23.273,+0.03/+0.05/+0.06,1200/1200/1200,000,0,,83781,
+large_6_last100_pulled_0_0,large,6,last100,pulled,0,0,FINISHED,,,,,,23.059,-5.72/+0.62/+0.91,1115/1194/1203,100,1,67017,83013,
+large_6_last100_detached_0_0,large,6,last100,detached,0,0,FINISHED,,,,,,22.927,-5.70/+0.53/+0.82,1115/1194/1203,100,1,67017,82539,
+large_6_last100_open_perm_0_0,large,6,last100,open_perm,0,0,FAULT,guard 3 (G3 runaway/weld),18.646,0,67124,3,18.646,-5.82/-5.87/-5.95,1118/1112/1110,100,1,67017,67124,67124 s guard 3 (G3 runaway/weld) zone 0
+large_6_last100_open60_dead_0_0,large,6,last100,open60_dead,0,0,FAULT,guard 4 (G4 drift),18.849,0,67858,4,18.849,-5.77/-5.69/-5.78,1113/1114/1113,100,1,67017,67858,67858 s guard 4 (G4 drift) zone 0
+large_6_last100_open60_weld_0_0,large,6,last100,open60_weld,0,0,FAULT,guard 3 (G3 runaway/weld),18.689,0,67282,3,18.689,-5.72/-5.83/-5.92,1122/1112/1110,100,1,67017,67282,67282 s guard 3 (G3 runaway/weld) zone 0
+large_6_last100_open20_dead_0_0,large,6,last100,open20_dead,0,0,FAULT,guard 4 (G4 drift),18.849,0,67858,4,18.849,-5.77/-5.69/-5.78,1113/1114/1113,100,1,67017,67858,67858 s guard 4 (G4 drift) zone 0
+large_6_hold_pulled_0_0,large,6,hold,pulled,0,0,FINISHED,,,,,,24.321,-0.33/+0.94/+1.02,1198/1199/1203,100,1,82422,87554,
+large_6_hold_detached_0_0,large,6,hold,detached,0,0,FINISHED,,,,,,24.321,-0.29/+0.94/+1.02,1198/1199/1203,100,1,82422,87555,
+large_6_hold_open_perm_0_0,large,6,hold,open_perm,0,0,FAULT,guard 3 (G3 runaway/weld),22.925,0,82529,3,22.925,-0.42/-0.41/-0.40,1198/1198/1198,100,1,82422,82529,82529 s guard 3 (G3 runaway/weld) zone 0
+large_6_hold_open60_dead_0_0,large,6,hold,open60_dead,0,0,FAULT,guard 4 (G4 drift),23.096,0,83144,4,23.096,-0.37/-0.24/-0.23,1198/1198/1198,100,1,82422,83144,83144 s guard 4 (G4 drift) zone 0
+large_6_hold_open60_weld_0_0,large,6,hold,open60_weld,0,0,FAULT,guard 3 (G3 runaway/weld),23.108,0,83190,3,23.108,-0.01/-0.16/-0.15,1210/1199/1198,100,1,82422,83190,83190 s guard 3 (G3 runaway/weld) zone 0
+large_6_hold_open20_dead_0_0,large,6,hold,open20_dead,0,0,FAULT,guard 4 (G4 drift),23.096,0,83144,4,23.096,-0.37/-0.24/-0.23,1198/1198/1198,100,1,82422,83144,83144 s guard 4 (G4 drift) zone 0
+large_6_last100_pulled_0_1,large,6,last100,pulled,0,1,FAULT,guard 1 (G1 heating failed),18.839,1,67822,1,18.839,-5.65/-5.60/-5.74,1115/1123/1114,000,1,67523,67822,67822 s guard 1 (G1 heating failed) zone 0
+large_6_last100_detached_0_1,large,6,last100,detached,0,1,FAULT,guard 4 (G4 drift),18.961,1,68258,4,18.961,-5.58/-5.39/-5.59,1115/1129/1118,000,1,67523,68258,68258 s guard 4 (G4 drift) zone 0
+large_6_last100_open_perm_0_1,large,6,last100,open_perm,0,1,FAULT,guard 3 (G3 runaway/weld),18.786,1,67630,3,18.786,-5.72/-5.71/-5.79,1115/1118/1114,010,1,67523,67630,67630 s guard 3 (G3 runaway/weld) zone 0
+large_6_last100_open60_dead_0_1,large,6,last100,open60_dead,0,1,FAULT,guard 1 (G1 heating failed),18.970,1,68291,1,18.970,-5.57/-5.67/-5.59,1115/1113/1117,010,1,67523,68291,68291 s guard 1 (G1 heating failed) zone 0
+large_6_last100_open60_weld_0_1,large,6,last100,open60_weld,0,1,FAULT,guard 3 (G3 runaway/weld),18.851,1,67862,3,18.851,-5.64/-5.58/-5.73,1115/1124/1114,010,1,67523,67862,67862 s guard 3 (G3 runaway/weld) zone 0
+large_6_last100_open20_dead_0_1,large,6,last100,open20_dead,0,1,FAULT,guard 1 (G1 heating failed),18.970,1,68291,1,18.970,-5.57/-5.67/-5.59,1115/1113/1117,010,1,67523,68291,68291 s guard 1 (G1 heating failed) zone 0
+large_6_hold_pulled_0_1,large,6,hold,pulled,0,1,FAULT,guard 1 (G1 heating failed),23.056,1,83000,1,23.056,-0.23/-0.17/-0.21,1199/1204/1198,000,1,82422,83000,83000 s guard 1 (G1 heating failed) zone 0
+large_6_hold_detached_0_1,large,6,hold,detached,0,1,FAULT,guard 1 (G1 heating failed),23.056,1,83000,1,23.056,-0.23/-0.17/-0.21,1199/1204/1198,000,1,82422,83000,83000 s guard 1 (G1 heating failed) zone 0
+large_6_hold_open_perm_0_1,large,6,hold,open_perm,0,1,FAULT,guard 3 (G3 runaway/weld),22.925,1,82529,3,22.925,-0.43/-0.41/-0.40,1198/1198/1198,010,1,82422,82529,82529 s guard 3 (G3 runaway/weld) zone 0
+large_6_hold_open60_dead_0_1,large,6,hold,open60_dead,0,1,FAULT,guard 1 (G1 heating failed),23.087,1,83112,1,23.087,-0.21/-0.36/-0.18,1198/1198/1198,010,1,82422,83112,83112 s guard 1 (G1 heating failed) zone 0
+large_6_hold_open60_weld_0_1,large,6,hold,open60_weld,0,1,FAULT,guard 3 (G3 runaway/weld),23.085,1,83106,3,23.085,-0.21/-0.07/-0.18,1199/1207/1199,010,1,82422,83106,83106 s guard 3 (G3 runaway/weld) zone 0
+large_6_hold_open20_dead_0_1,large,6,hold,open20_dead,0,1,FAULT,guard 1 (G1 heating failed),23.076,1,83072,1,23.076,-0.22/-0.36/-0.19,1198/1198/1198,010,1,82422,83072,83072 s guard 1 (G1 heating failed) zone 0
+small_04_none_0_0_0,small,04,none,0,0,0,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,0,,35558,
+small_04_last100_pulled_0_0,small,04,last100,pulled,0,0,FINISHED,,,,,,10.010,-5.05/-0.02/+0.23,959/1058/1064,100,1,28892,36036,
+small_04_last100_detached_0_0,small,04,last100,detached,0,0,FINISHED,,,,,,10.023,-4.84/-0.02/+0.23,963/1058/1064,100,1,28892,36084,
+small_04_last100_open_perm_0_0,small,04,last100,open_perm,0,0,FAULT,guard 3 (G3 runaway/weld),8.055,0,28999,3,8.055,-4.83/-5.01/-5.01,976/962/961,100,1,28892,28999,28999 s guard 3 (G3 runaway/weld) zone 0
+small_04_last100_open60_dead_0_0,small,04,last100,open60_dead,0,0,FAULT,guard 4 (G4 drift),8.271,0,29776,4,8.271,-5.07/-4.65/-4.63,958/964/966,100,1,28892,29776,29776 s guard 4 (G4 drift) zone 0
+small_04_last100_open60_weld_0_0,small,04,last100,open60_weld,0,0,FAULT,guard 3 (G3 runaway/weld),8.126,0,29253,3,8.126,-3.51/-4.57/-4.60,1006/970/968,100,1,28892,29253,29253 s guard 3 (G3 runaway/weld) zone 0
+small_04_last100_open20_dead_0_0,small,04,last100,open20_dead,0,0,FAULT,guard 4 (G4 drift),8.271,0,29776,4,8.271,-5.07/-4.65/-4.63,958/964/966,100,1,28892,29776,29776 s guard 4 (G4 drift) zone 0
+small_04_hold_pulled_0_0,small,04,hold,pulled,0,0,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+small_04_hold_detached_0_0,small,04,hold,detached,0,0,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+small_04_hold_open_perm_0_0,small,04,hold,open_perm,0,0,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+small_04_hold_open60_dead_0_0,small,04,hold,open60_dead,0,0,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+small_04_hold_open60_weld_0_0,small,04,hold,open60_weld,0,0,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+small_04_hold_open20_dead_0_0,small,04,hold,open20_dead,0,0,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+small_04_last100_pulled_0_1,small,04,last100,pulled,0,1,FAULT,guard 4 (G4 drift),8.191,1,29488,4,8.191,-5.04/-2.84/-5.01,959/1018/960,000,1,28874,29488,29488 s guard 4 (G4 drift) zone 0
+small_04_last100_detached_0_1,small,04,last100,detached,0,1,FAULT,guard 4 (G4 drift),8.225,1,29609,4,8.225,-4.84/-2.68/-4.81,963/1021/963,000,1,28874,29609,29609 s guard 4 (G4 drift) zone 0
+small_04_last100_open_perm_0_1,small,04,last100,open_perm,0,1,FAULT,guard 3 (G3 runaway/weld),8.050,1,28981,3,8.050,-5.03/-4.85/-5.04,961/976/962,010,1,28874,28981,28981 s guard 3 (G3 runaway/weld) zone 0
+small_04_last100_open60_dead_0_1,small,04,last100,open60_dead,0,1,FAULT,guard 4 (G4 drift),8.267,1,29762,4,8.267,-4.67/-5.10/-4.67,965/958/964,010,1,28874,29762,29762 s guard 4 (G4 drift) zone 0
+small_04_last100_open60_weld_0_1,small,04,last100,open60_weld,0,1,FAULT,guard 3 (G3 runaway/weld),8.123,1,29244,3,8.123,-4.58/-3.53/-4.58,969/1005/969,010,1,28874,29244,29244 s guard 3 (G3 runaway/weld) zone 0
+small_04_last100_open20_dead_0_1,small,04,last100,open20_dead,0,1,FAULT,guard 4 (G4 drift),8.267,1,29762,4,8.267,-4.67/-5.10/-4.67,965/958/964,010,1,28874,29762,29762 s guard 4 (G4 drift) zone 0
+small_04_hold_pulled_0_1,small,04,hold,pulled,0,1,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+small_04_hold_detached_0_1,small,04,hold,detached,0,1,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+small_04_hold_open_perm_0_1,small,04,hold,open_perm,0,1,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+small_04_hold_open60_dead_0_1,small,04,hold,open60_dead,0,1,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+small_04_hold_open60_weld_0_1,small,04,hold,open60_weld,0,1,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+small_04_hold_open20_dead_0_1,small,04,hold,open20_dead,0,1,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,1,35556,35558,
+large_1z_sep_04_none_0_0_0,large_1z_sep,04,none,0,0,0,FINISHED,,,,,,14.297,+0.04/+0.00/+0.00,1071/0/0,000,0,,51470,
+large_1z_sep_04_last100_pulled_0_0,large_1z_sep,04,last100,pulled,0,0,FAULT,guard 4 (G4 drift),11.319,0,40749,4,11.319,-3.45/+0.00/+0.00,1002/0/0,000,1,40149,40749,40749 s guard 4 (G4 drift) zone 0
+large_1z_sep_04_last100_detached_0_0,large_1z_sep,04,last100,detached,0,0,FAULT,guard 4 (G4 drift),11.353,0,40870,4,11.353,-3.70/+0.00/+0.00,998/0/0,000,1,40149,40870,40870 s guard 4 (G4 drift) zone 0
+large_1z_sep_04_last100_open_perm_0_0,large_1z_sep,04,last100,open_perm,0,0,FAULT,guard 7 (G7 sensor invalid),11.167,0,40200,7,11.167,-5.28/+0.00/+0.00,964/0/0,100,1,40149,40200,40200 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_04_last100_open60_dead_0_0,large_1z_sep,04,last100,open60_dead,0,0,FAULT,guard 7 (G7 sensor invalid),11.167,0,40200,7,11.167,-5.34/+0.00/+0.00,958/0/0,100,1,40149,40200,40200 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_04_last100_open60_weld_0_0,large_1z_sep,04,last100,open60_weld,0,0,FAULT,guard 7 (G7 sensor invalid),11.167,0,40200,7,11.167,-5.28/+0.00/+0.00,964/0/0,100,1,40149,40200,40200 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_04_last100_open20_dead_0_0,large_1z_sep,04,last100,open20_dead,0,0,FAULT,guard 1 (G1 heating failed),11.372,0,40940,1,11.372,-5.28/+0.00/+0.00,958/0/0,100,1,40149,40940,40940 s guard 1 (G1 heating failed) zone 0
+large_1z_sep_04_hold_pulled_0_0,large_1z_sep,04,hold,pulled,0,0,FAULT,guard 1 (G1 heating failed),14.343,0,51634,1,14.343,+0.79/+0.00/+0.00,1104/0/0,000,1,51119,51634,51634 s guard 1 (G1 heating failed) zone 0
+large_1z_sep_04_hold_detached_0_0,large_1z_sep,04,hold,detached,0,0,FAULT,guard 1 (G1 heating failed),14.343,0,51634,1,14.343,+0.79/+0.00/+0.00,1104/0/0,000,1,51119,51634,51634 s guard 1 (G1 heating failed) zone 0
+large_1z_sep_04_hold_open_perm_0_0,large_1z_sep,04,hold,open_perm,0,0,FAULT,guard 7 (G7 sensor invalid),14.214,0,51170,7,14.214,-0.10/+0.00/+0.00,1069/0/0,100,1,51119,51170,51170 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_04_hold_open60_dead_0_0,large_1z_sep,04,hold,open60_dead,0,0,FAULT,guard 7 (G7 sensor invalid),14.214,0,51170,7,14.214,-0.10/+0.00/+0.00,1069/0/0,100,1,51119,51170,51170 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_04_hold_open60_weld_0_0,large_1z_sep,04,hold,open60_weld,0,0,FAULT,guard 7 (G7 sensor invalid),14.214,0,51170,7,14.214,-0.10/+0.00/+0.00,1069/0/0,100,1,51119,51170,51170 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_04_hold_open20_dead_0_0,large_1z_sep,04,hold,open20_dead,0,0,FAULT,guard 1 (G1 heating failed),14.380,0,51769,1,14.380,-0.10/+0.00/+0.00,1069/0/0,100,1,51119,51769,51769 s guard 1 (G1 heating failed) zone 0
+large_1z_sep_6_none_0_0_0,large_1z_sep,6,none,0,0,0,FINISHED,,,,,,15.105,+0.05/+0.00/+0.00,1221/0/0,000,0,,54379,
+large_1z_sep_6_last100_pulled_0_0,large_1z_sep,6,last100,pulled,0,0,FAULT,guard 1 (G1 heating failed),11.764,0,42352,1,11.764,-7.63/+0.00/+0.00,1139/0/0,000,1,42041,42352,42352 s guard 1 (G1 heating failed) zone 0
+large_1z_sep_6_last100_detached_0_0,large_1z_sep,6,last100,detached,0,0,FAULT,guard 4 (G4 drift),11.878,0,42762,4,11.878,-6.72/+0.00/+0.00,1152/0/0,000,1,42041,42762,42762 s guard 4 (G4 drift) zone 0
+large_1z_sep_6_last100_open_perm_0_0,large_1z_sep,6,last100,open_perm,0,0,FAULT,guard 7 (G7 sensor invalid),11.692,0,42092,7,11.692,-8.65/+0.00/+0.00,1120/0/0,100,1,42041,42092,42092 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_6_last100_open60_dead_0_0,large_1z_sep,6,last100,open60_dead,0,0,FAULT,guard 7 (G7 sensor invalid),11.692,0,42092,7,11.692,-8.68/+0.00/+0.00,1114/0/0,100,1,42041,42092,42092 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_6_last100_open60_weld_0_0,large_1z_sep,6,last100,open60_weld,0,0,FAULT,guard 7 (G7 sensor invalid),11.692,0,42092,7,11.692,-8.65/+0.00/+0.00,1120/0/0,100,1,42041,42092,42092 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_6_last100_open20_dead_0_0,large_1z_sep,6,last100,open20_dead,0,0,FAULT,guard 1 (G1 heating failed),11.896,0,42825,1,11.896,-8.52/+0.00/+0.00,1114/0/0,100,1,42041,42825,42825 s guard 1 (G1 heating failed) zone 0
+large_1z_sep_6_hold_pulled_0_0,large_1z_sep,6,hold,pulled,0,0,FAULT,guard 4 (G4 drift),15.049,0,54177,4,15.049,+0.38/+0.00/+0.00,1243/0/0,000,1,53577,54177,54177 s guard 4 (G4 drift) zone 0
+large_1z_sep_6_hold_detached_0_0,large_1z_sep,6,hold,detached,0,0,FAULT,guard 1 (G1 heating failed),15.050,0,54179,1,15.050,+0.29/+0.00/+0.00,1241/0/0,000,1,53577,54179,54179 s guard 1 (G1 heating failed) zone 0
+large_1z_sep_6_hold_open_perm_0_0,large_1z_sep,6,hold,open_perm,0,0,FAULT,guard 7 (G7 sensor invalid),14.897,0,53628,7,14.897,-0.29/+0.00/+0.00,1218/0/0,100,1,53577,53628,53628 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_6_hold_open60_dead_0_0,large_1z_sep,6,hold,open60_dead,0,0,FAULT,guard 7 (G7 sensor invalid),14.897,0,53628,7,14.897,-0.29/+0.00/+0.00,1218/0/0,100,1,53577,53628,53628 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_6_hold_open60_weld_0_0,large_1z_sep,6,hold,open60_weld,0,0,FAULT,guard 7 (G7 sensor invalid),14.897,0,53628,7,14.897,-0.29/+0.00/+0.00,1218/0/0,100,1,53577,53628,53628 s guard 7 (G7 sensor invalid) zone 0
+large_1z_sep_6_hold_open20_dead_0_0,large_1z_sep,6,hold,open20_dead,0,0,FAULT,guard 1 (G1 heating failed),15.063,0,54227,1,15.063,-0.26/+0.00/+0.00,1218/0/0,100,1,53577,54227,54227 s guard 1 (G1 heating failed) zone 0

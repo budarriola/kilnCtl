@@ -41,13 +41,14 @@ static void json_escape(const char *src, char *out, size_t out_cap)
 }
 
 /* json_cap sizing (recomputed 2026-09-18 when SETUP_WIZARD_STEP_COUNT grew
- * 13 -> 14, and again 2026-09-19 when it went back to 13 -- see
+ * 13 -> 14, 2026-09-19 when it went back to 13, and 2026-12-13 when it went
+ * to 11 (CT mapping verification merged into step 7) -- see
  * setup_wizard_progress.h's header comment on the "Coupling matrix
  * (optional)" step's removal): each row's worst case is `,"12":{"state":
  * "skipped","ts":4294967295,"note":"<62-char escaped note>"}` = 113 bytes
  * (index up to 2 digits, longest state name "skipped", ts at UINT32_MAX,
  * note escaped to its full 2*(SETUP_WIZARD_NOTE_MAX-1)=62-byte worst case),
- * so 13 such rows plus the 22-byte `{"version":1,"steps":{` prefix and
+ * so 13 such rows (the worst case ever shipped; 11 rows now, ~1.2 KB) plus the 22-byte `{"version":1,"steps":{` prefix and
  * 2-byte `}}` suffix, minus one byte since the first row has no leading
  * comma, comes to 1492 bytes -- comfortably under SETUP_PROGRESS_JSON_CAP=
  * 2048 with 556 bytes of margin (more margin than before the removal, since
@@ -106,11 +107,11 @@ static esp_err_t api_setup_progress_get_handler(httpd_req_t *req)
                      "%s\"%u\":{\"state\":\"%s\",\"ts\":%u,\"note\":\"%s\"}", i == 0 ? "" : ",", (unsigned)i,
                      setup_wizard_step_state_name(s->steps[i].state), (unsigned)s->steps[i].ts, note_esc);
         if (n < 0 || (size_t)n >= sizeof(s->json) - o) {
-            /* Still unreachable at SETUP_WIZARD_STEP_COUNT=13 against a
-             * 2048-byte buffer (recomputed worst case 1492 bytes, see the
+            /* Still unreachable at SETUP_WIZARD_STEP_COUNT=11 against a
+             * 2048-byte buffer (worst case 1492 bytes at 13 rows, see the
              * SETUP_PROGRESS_JSON_CAP comment above) -- re-verified, not
              * merely re-asserted, each time the count has changed (13->14 on
-             * 2026-09-18, back to 13 on 2026-09-19). Never ship a truncated
+             * 2026-09-18, back to 13 on 2026-09-19, to 11 on 2026-12-13). Never ship a truncated
              * JSON document silently -- same discipline as readiness_http.c's
              * own overflow guard. */
             ESP_LOGE(TAG, "setup progress JSON did not fit SETUP_PROGRESS_JSON_CAP=%d", SETUP_PROGRESS_JSON_CAP);
@@ -135,7 +136,7 @@ static esp_err_t api_setup_progress_get_handler(httpd_req_t *req)
     return send_err;
 }
 
-/* POST /api/setup/progress -- form body "step=<0-12>&state=pending|done|skipped[&note=...]",
+/* POST /api/setup/progress -- form body "layout=<SETUP_WIZARD_LAYOUT>&step=<0-10>&state=pending|done|skipped[&note=...]",
  * same bounded-body-then-validate-then-commit shape as every other settings
  * POST in this codebase (settings_http.c's settings_tz_post_handler). One
  * step per call, matching docs/SETUP_WIZARD.md section 5 point 6:
@@ -168,6 +169,18 @@ static esp_err_t api_setup_progress_post_handler(httpd_req_t *req)
         received += (size_t)ret;
     }
     body[received] = '\0';
+
+    /* A page opened before a step renumbering must not mark the wrong step: require the layout it was built for. */
+    char layout_val[8];
+    int layout_len = http_form_find_field(body, "layout", layout_val, sizeof(layout_val));
+    char *lend = NULL;
+    long layout_num = (layout_len > 0) ? strtol(layout_val, &lend, 10) : -1;
+    if (layout_len <= 0 || lend == layout_val || *lend != '\0' || layout_num != SETUP_WIZARD_LAYOUT) {
+        /* Set explicitly: esp_http_server has no HTTPD_409_CONFLICT enumerator (same as kiln_cfg_http.c). */
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"This page is out of date; reload it.\"}");
+    }
 
     char step_val[8];
     int step_len = http_form_find_field(body, "step", step_val, sizeof(step_val));

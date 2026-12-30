@@ -1,0 +1,72 @@
+--- old plant (round 6a), as it ships: ambient 8.5 C
+bottom all 31.5 worst  71.0 | 15.1/-15.0 | 12.5/-11.8 |  2.5/ +0.3 | 16.6/-16.0 | 14.4/-13.9 | 44.9/+37.9
+mid    all 30.1 worst  67.6 | 17.5/-17.5 | 11.6/-10.9 |  2.1/ -0.7 | 16.9/-16.4 | 17.8/-17.6 | 42.0/+33.9
+top    all 23.5 worst  66.1 | 19.2/-19.1 | 12.9/-12.4 |  3.5/ +0.9 | 20.3/-19.7 | 21.4/-21.3 | 29.9/+21.4
+old plant (round 6a), as it ships: ambient 8.5 C mean model-obs: checkpoint hold (20400-21600 s) [-18.6 -17.6 -21.6] | 118 C hold (5000-7200) [-15.  -11.5 -12.9] | 948 C dwell (38000-52000) [52.9 49.9 40.6]
+   climb rate 30-100 C (C/min bot/mid/top): log [1.54 1.52 1.47] model [1.04 1.39 1.18]
+   climb rate 200-400 C (C/min bot/mid/top): log [3.81 3.96 3.88] model [4.   4.17 4.17]
+   climb rate 400-600 C (C/min bot/mid/top): log [2.76 2.76 2.72] model [2.67 2.67 2.6 ]
+   climb rate 600-700 C (C/min bot/mid/top): log [2.38 2.5  2.53] model [1.71 2.2  2.02]
+   climb rate 750-850 C (C/min bot/mid/top): log [1.75 1.83 1.82] model [1.77 1.8  1.77]
+   climb rate 850-940 C (C/min bot/mid/top): log [1.23 1.32 1.31] model [1.45 1.51 1.4 ]
+   first response (first heat to +1 C, s, 30 s bins) bot/mid/top: log [330, 210, 210] model [240, 150, 180]
+--- old plant, ambient and start 23.2 C as the log
+bottom all 36.8 worst  81.5 |  1.8/ -0.1 |  5.3/ +3.0 | 13.6/+13.4 |  5.6/ -3.6 |  3.8/ -1.4 | 54.6/+49.3
+mid    all 34.5 worst  77.4 |  3.2/ -3.0 |  4.8/ +2.9 | 11.2/+11.1 |  6.6/ -5.3 |  6.7/ -6.2 | 50.8/+44.5
+top    all 25.9 worst  75.4 |  5.1/ -4.8 |  3.5/ +0.8 | 11.9/+11.4 | 10.4/ -9.5 | 10.9/-10.6 | 37.3/+30.2
+old plant, ambient and start 23.2 C as the log mean model-obs: checkpoint hold (20400-21600 s) [ -6.1  -6.6 -11.3] | 118 C hold (5000-7200) [-0.4  2.3  0.6] | 948 C dwell (38000-52000) [64.  60.2 50.4]
+   climb rate 30-100 C (C/min bot/mid/top): log [1.54 1.52 1.47] model [1.43 1.44 1.41]
+   climb rate 200-400 C (C/min bot/mid/top): log [3.81 3.96 3.88] model [3.96 4.08 4.12]
+   climb rate 400-600 C (C/min bot/mid/top): log [2.76 2.76 2.72] model [2.74 2.74 2.65]
+   climb rate 600-700 C (C/min bot/mid/top): log [2.38 2.5  2.53] model [2.17 2.22 2.22]
+   climb rate 750-850 C (C/min bot/mid/top): log [1.75 1.83 1.82] model [1.8  1.83 1.82]
+   climb rate 850-940 C (C/min bot/mid/top): log [1.23 1.32 1.31] model [1.53 1.53 1.49]
+   first response (first heat to +1 C, s, 30 s bins) bot/mid/top: log [330, 210, 210] model [240, 120, 180]
+--- new plant, bracket nom
+bottom all  4.6 worst  13.5 |  3.1/ -1.1 |  4.7/ -1.6 |  4.3/ +2.6 |  9.0/ +8.7 |  4.1/ +3.8 |  1.5/ -0.6
+mid    all  3.9 worst  11.2 |  2.1/ -1.6 |  3.4/ -0.5 |  4.1/ -3.3 |  5.8/ +3.7 |  2.1/ -0.1 |  3.5/ -0.9
+top    all  3.8 worst  11.7 |  2.9/ -2.8 |  3.0/ -0.0 |  4.6/ +4.1 |  6.9/ +6.2 |  2.5/ +0.7 |  2.0/ -0.9
+nom mean model-obs: checkpoint hold (20400-21600 s) [9.  4.9 5.7] | 118 C hold (5000-7200) [-4.5 -0.4 -1.6] | 948 C dwell (38000-52000) [ 0.1  1.5 -0.1]
+   climb rate 30-100 C (C/min bot/mid/top): log [1.54 1.52 1.47] model [1.35 1.4  1.43]
+   climb rate 200-400 C (C/min bot/mid/top): log [3.81 3.96 3.88] model [3.77 3.77 3.88]
+   climb rate 400-600 C (C/min bot/mid/top): log [2.76 2.76 2.72] model [2.88 2.84 2.8 ]
+   climb rate 600-700 C (C/min bot/mid/top): log [2.38 2.5  2.53] model [2.38 2.44 2.44]
+   climb rate 750-850 C (C/min bot/mid/top): log [1.75 1.83 1.82] model [1.63 1.65 1.65]
+   climb rate 850-940 C (C/min bot/mid/top): log [1.23 1.32 1.31] model [1.12 1.2  1.15]
+   first response (first heat to +1 C, s, 30 s bins) bot/mid/top: log [330, 210, 210] model [240, 120, 180]
+--- new plant, bracket low
+bottom all  4.6 worst  13.5 |  3.1/ -1.1 |  4.7/ -1.6 |  4.3/ +2.6 |  9.0/ +8.7 |  4.1/ +3.8 |  1.5/ -0.6
+mid    all  3.9 worst  11.2 |  2.1/ -1.6 |  3.4/ -0.5 |  4.1/ -3.3 |  5.8/ +3.7 |  2.1/ -0.1 |  3.6/ -0.9
+top    all  3.8 worst  11.7 |  2.9/ -2.8 |  3.0/ -0.0 |  4.6/ +4.1 |  6.9/ +6.2 |  2.5/ +0.7 |  2.0/ -0.9
+low mean model-obs: checkpoint hold (20400-21600 s) [9.  4.9 5.7] | 118 C hold (5000-7200) [-4.5 -0.4 -1.6] | 948 C dwell (38000-52000) [ 0.1  1.5 -0.1]
+   climb rate 30-100 C (C/min bot/mid/top): log [1.54 1.52 1.47] model [1.35 1.4  1.43]
+   climb rate 200-400 C (C/min bot/mid/top): log [3.81 3.96 3.88] model [3.77 3.77 3.88]
+   climb rate 400-600 C (C/min bot/mid/top): log [2.76 2.76 2.72] model [2.88 2.84 2.8 ]
+   climb rate 600-700 C (C/min bot/mid/top): log [2.38 2.5  2.53] model [2.38 2.44 2.44]
+   climb rate 750-850 C (C/min bot/mid/top): log [1.75 1.83 1.82] model [1.63 1.65 1.65]
+   climb rate 850-940 C (C/min bot/mid/top): log [1.23 1.32 1.31] model [1.12 1.2  1.15]
+   first response (first heat to +1 C, s, 30 s bins) bot/mid/top: log [330, 210, 210] model [240, 120, 180]
+--- new plant, bracket high
+bottom all  4.6 worst  13.5 |  3.1/ -1.1 |  4.7/ -1.6 |  4.3/ +2.6 |  9.0/ +8.7 |  4.1/ +3.8 |  1.5/ -0.6
+mid    all  3.9 worst  11.2 |  2.1/ -1.6 |  3.4/ -0.5 |  4.1/ -3.3 |  5.8/ +3.7 |  2.1/ -0.1 |  3.5/ -1.0
+top    all  3.8 worst  11.7 |  2.9/ -2.8 |  3.0/ -0.0 |  4.6/ +4.1 |  6.9/ +6.2 |  2.5/ +0.7 |  2.0/ -0.9
+high mean model-obs: checkpoint hold (20400-21600 s) [9.  4.9 5.7] | 118 C hold (5000-7200) [-4.5 -0.4 -1.6] | 948 C dwell (38000-52000) [ 0.   1.5 -0.1]
+   climb rate 30-100 C (C/min bot/mid/top): log [1.54 1.52 1.47] model [1.35 1.4  1.43]
+   climb rate 200-400 C (C/min bot/mid/top): log [3.81 3.96 3.88] model [3.77 3.77 3.88]
+   climb rate 400-600 C (C/min bot/mid/top): log [2.76 2.76 2.72] model [2.88 2.84 2.8 ]
+   climb rate 600-700 C (C/min bot/mid/top): log [2.38 2.5  2.53] model [2.38 2.44 2.44]
+   climb rate 750-850 C (C/min bot/mid/top): log [1.75 1.83 1.82] model [1.63 1.65 1.65]
+   climb rate 850-940 C (C/min bot/mid/top): log [1.23 1.32 1.31] model [1.12 1.2  1.15]
+   first response (first heat to +1 C, s, 30 s bins) bot/mid/top: log [330, 210, 210] model [240, 120, 180]
+--- new plant, bracket asrun
+bottom all  5.6 worst  12.7 |  6.4/ -4.5 |  6.8/ -5.3 |  8.0/ +6.9 |  8.9/ +8.8 |  3.7/ +3.4 |  1.7/ -0.5
+mid    all  3.7 worst   9.2 |  2.5/ -2.0 |  3.3/ -0.6 |  3.2/ -1.1 |  4.7/ +3.4 |  2.3/ -1.4 |  3.9/ -0.9
+top    all  3.8 worst   9.7 |  1.8/ -1.8 |  3.2/ +2.1 |  6.1/ +5.7 |  5.9/ +5.5 |  2.3/ -1.0 |  2.3/ -1.1
+asrun mean model-obs: checkpoint hold (20400-21600 s) [8.1 4.5 5.4] | 118 C hold (5000-7200) [-7.7  0.8  0.9] | 948 C dwell (38000-52000) [0.4 1.8 0.3]
+   climb rate 30-100 C (C/min bot/mid/top): log [1.54 1.52 1.47] model [1.28 1.41 1.47]
+   climb rate 200-400 C (C/min bot/mid/top): log [3.81 3.96 3.88] model [3.96 3.85 3.88]
+   climb rate 400-600 C (C/min bot/mid/top): log [2.76 2.76 2.72] model [2.86 2.86 2.8 ]
+   climb rate 600-700 C (C/min bot/mid/top): log [2.38 2.5  2.53] model [2.38 2.41 2.41]
+   climb rate 750-850 C (C/min bot/mid/top): log [1.75 1.83 1.82] model [1.65 1.65 1.65]
+   climb rate 850-940 C (C/min bot/mid/top): log [1.23 1.32 1.31] model [1.11 1.2  1.15]
+   first response (first heat to +1 C, s, 30 s bins) bot/mid/top: log [330, 210, 210] model [300, 150, 180]

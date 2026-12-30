@@ -298,15 +298,6 @@ ALLOWLIST = {
     # Pattern 2 (local caller_stack_is_external() guard), see this file's
     # own comment mirroring kiln_cfg_store.c's.
     "profile_executor_firing_stats.c",
-    # Pattern 2, borrowed rather than duplicated: firing_shadow_finish_firing()
-    # (ITER_TUNE_REDESIGN.md step 8) has no caller_stack_is_external()
-    # check of its own -- its one call site, profile_executor_firing_stats.c's
-    # firing_stats_persist(), already refuses and returns BEFORE calling it
-    # when the calling task's stack is external (see that function's own
-    # guard, just above firing_shadow_finish_firing()'s call). Adding a
-    # second, redundant check here would just be pattern 2 duplicated across
-    # a call boundary with no additional caller.
-    "firing_shadow.c",
     # Pattern 3 (internal-SRAM-stack caller, reached live, not init-time),
     # the same shape and the same established facts as profiles_builtin.c's
     # entry directly above -- this file stores the favorite masks the way
@@ -352,24 +343,6 @@ ALLOWLIST = {
     # Pattern 3 (init-time only): touch calibration is saved once from the
     # commissioning flow's own internal-SRAM-stack task.
     "touch_cal_store.c",
-    # Pattern 3 (internal-SRAM-stack caller, reached live, not init-time) --
-    # same shape as display_power_cfg.c's/unit_pref.c's/zones_config_store.c's
-    # own entries. iter_tune_store_set_zone()'s only write call site is
-    # iter_tune_restore_post_handler() (drivers/http/iter_tune_http.c, POST
-    # /api/iter_tune/restore_commissioned), registered on
-    # wifi_provision_http_get_server()'s httpd instance -- config.stack_size
-    # = 8192 (wifi_provision_http.c:1151), a plain stack_size on
-    # HTTPD_DEFAULT_CONFIG() with no MALLOC_CAP_SPIRAM task-creation flag, the
-    # same internal-SRAM-stack fact those other files' entries rely on.
-    # iter_tune_store_start() (the file's other write site, via
-    # nvs_save_raw() inside its file/NVS rev-reconciliation) runs once from
-    # iter_tune_http_start(), called synchronously during bringup before this
-    # httpd server itself is even created -- no concurrency, no PSRAM stack.
-    # Neither call site dispatches through
-    # uart_bridge_ext_run_on_flash_worker(), so the re-entrancy half of this
-    # lint does not apply; this covers only the direct-hal_kv-write and
-    # cfg_fs-write halves (see CFG_FS_ALLOWLIST's twin entry below).
-    "iter_tune_store.c",
     # Pattern 3 (internal-SRAM-stack caller, reached live, not init-time) --
     # same shape as estop_verification.c's/display_power_cfg.c's own
     # entries. web_auth_store_set_password()/_set_pin()/_set_policy() (via
@@ -518,11 +491,6 @@ CFG_FS_ALLOWLIST = {
     "pref_cfg_fs.c",
     "profiles_cfg_fs.c",
     "zones_config_cfg_fs.c",
-    # iter_tune_store_set_zone()'s pref_cfg_fs_commit() call (the only write
-    # since the 2026-10-07 dual-write close; the NVS half is gone) -- see
-    # ALLOWLIST's twin entry above for the httpd-task/internal-SRAM-stack
-    # reasoning, same call site, same caller.
-    "iter_tune_store.c",
     # firing_stats_cfg_fs_delete() (PROFILE_SLOTS_100.md sec 7 task 10):
     # deletes the firing-history mirror file for a profile id being erased,
     # called only from profile_executor_firing_stats.c's firing_stats_erase(),
@@ -556,6 +524,14 @@ CFG_FS_ALLOWLIST = {
     # cfg_fs_* write added anywhere in profiles_builtin.c; such an addition
     # needs its own justification here.
     "profiles_builtin.c",
+    # tc_suspect_erase_for_reset() / witness_offsets_erase_for_reset(): Pattern 1 by
+    # transitivity, same as kiln_scope_cfg_files.c above -- their only caller is
+    # kiln_scope_cfg_files.c (kiln_scope_cfg_files_delete()), itself reached only
+    # from factory_reset.c execute_scope_job() on the flash worker (internal-SRAM
+    # stack, re-entrancy guarded at the dispatcher). No other caller allowed
+    # without its own review.
+    "tc_suspect_store.c",
+    "witness_offsets_store.c",
 }
 
 WRITE_CALL_RE = re.compile(
@@ -712,7 +688,7 @@ def scan_reentrancy(path: Path):
 HELD_LOCK_WRITE_RE = re.compile(
     r"\b(pref_cfg_fs_commit|pref_cfg_fs_save\w*|profiles_cfg_fs_save\w*|"
     r"zones_config_cfg_fs_save\w*|cfg_fs_write_atomic\w*|cfg_fs_delete\w*|"
-    r"uart_bridge_ext_run_on_flash_worker\w*|relay_cycles_maybe_persist|"
+    r"uart_bridge_ext_run_on_flash_worker\w*|relay_cycles_maybe_persist\w*|"
     r"relay_names_save\w*|zone_normals_save\w*)\s*\("
 )
 HELD_LOCK_TAKE_RE = re.compile(r"\bxSemaphoreTake(?:Recursive)?\s*\(\s*([^,]+?)\s*,")

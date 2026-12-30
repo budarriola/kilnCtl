@@ -285,8 +285,8 @@ lv_obj_t *s_ui_home_rail_watts_label;
  * comment): this is now the PLANNED-ahead curve, not a trailing recorded
  * desired_c -- see ui_home_refresh_cb()'s ui_home_plan_lookup()/plan_pts usage. No size
  * change from part 1 (still one int32 per bucket). */
-int32_t s_ui_home_chart_actual_pts[UI_PAGE_HOME_CHART_POINTS];
-int32_t s_ui_home_chart_planned_pts[UI_PAGE_HOME_CHART_POINTS];
+EXT_RAM_BSS_ATTR int32_t s_ui_home_chart_actual_pts[UI_PAGE_HOME_CHART_POINTS]; /* PSRAM: 2026-12-25 120 points */
+EXT_RAM_BSS_ATTR int32_t s_ui_home_chart_planned_pts[UI_PAGE_HOME_CHART_POINTS];
 
 /* Temp/time scale overlay -- 2026-08-21 owner request ("make it so that i can
  * see a temp and time scale on the graph"). LVGL 9.5 removed
@@ -360,21 +360,11 @@ bool s_ui_home_chart_y_ticks_visible; /* false hides labels AND tick marks */
  * ui_page_home_active_y_axis_range()'s header comment in
  * ui_page_home_graph.h) -- the axis this function returned on the previous
  * tick of the CURRENT run, so it can only ever widen from here, never shrink
- * back in. s_ui_home_axis_hold_have is reset to false exactly once per run, at the
- * state_active false->true transition detected in ui_home_refresh_cb() -- see that
- * call site's own comment. */
+ * back in. LCDIDLE: shared by the run view and the after view, and dropped when the
+ * log's epoch changes (ui_home_whole_axis_apply() in ui_page_home_live.c). */
 bool s_ui_home_axis_hold_have;
 int32_t s_ui_home_axis_hold_lo, s_ui_home_axis_hold_hi;
-bool s_ui_home_axis_hold_prev_active;
-/* total_elapsed_s observed on the previous "active" refresh tick -- fed to
- * ui_page_home_axis_ratchet_should_reset() alongside s_ui_home_axis_hold_prev_active
- * so the ratchet reset is keyed to RUN IDENTITY (a total_elapsed_s decrease)
- * rather than just the IDLE->active state edge, which misses a new run
- * started from DONE/FAULTED (no IDLE tick in between) and a stop/restart
- * that happens between two refreshes. See that function's header comment in
- * ui_page_home_graph.h for the full reasoning. Only meaningful/updated while
- * state_active; stale while idle, but never read in that state. */
-uint32_t s_ui_home_axis_hold_prev_elapsed_s;
+uint32_t s_ui_home_axis_hold_epoch_s; /* the log epoch (its start second) the hold belongs to: a new firing or autotune drops it (ui_home_whole_axis_apply) */
 /* 2026-08-31 owner request ("the times for the lcd graph should be at the
  * bottom of the graph"): replaces the old single top-right "0:00-MM:SS" chip
  * with four individually positioned tick labels along the BOTTOM edge of the
@@ -477,18 +467,6 @@ lv_obj_t *s_ui_home_status_label;
 /* format_duration/freezing_point_disp were file-local utility helpers in
  * the pre-split ui_page_home.c; widened here only because
  * ui_page_home_refresh.c now calls both. See ui_page_home_internal.h. */
-
-void ui_home_format_duration(uint32_t seconds, char *out, size_t out_cap)
-{
-    uint32_t h = seconds / 3600;
-    uint32_t m = (seconds % 3600) / 60;
-    uint32_t s = seconds % 60;
-    if (h > 0) {
-        snprintf(out, out_cap, "%lu:%02lu:%02lu", (unsigned long)h, (unsigned long)m, (unsigned long)s);
-    } else {
-        snprintf(out, out_cap, "%lu:%02lu", (unsigned long)m, (unsigned long)s);
-    }
-}
 
 /* 2026-08-21 owner request: "the charts should never show below freezing
  * temp." The clamp belongs on the AXIS, never on the DATA: a thermocouple
@@ -746,7 +724,6 @@ lv_obj_t *ui_page_home_build(void)
      * rather than displacing the button at the bottom. */
     /* One line: 16 px font + 2 * 3 px pad. Fixed height makes LONG_DOT truncate
      * instead of wrapping (audit L20). */
-#define UI_PAGE_HOME_STRIP_HEIGHT_PX (16 + 6)
     s_ui_home_trip_strip = lv_label_create(content);
     lv_obj_set_height(s_ui_home_trip_strip, UI_PAGE_HOME_STRIP_HEIGHT_PX);
     lv_obj_add_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
@@ -793,6 +770,20 @@ lv_obj_t *ui_page_home_build(void)
     lv_obj_set_style_pad_all(s_ui_home_lag_notice, 3, 0);
     lv_label_set_text(s_ui_home_lag_notice, "");
 
+    /* LCD-COOL (owner 2026-12-26): the cooling banner, directly below the notices and above the graph row, so the graph (flex_grow) gives up the
+     * height while it shows. Hidden = zero height. Up to three lines of montserrat_14 (the second one wraps), text from control/cooling_text.c, driven
+     * by ui_page_home_cool.c. Card background like the lag notice (information, not an alarm). */
+    s_ui_home_cool_banner = lv_label_create(content);
+    lv_obj_add_flag(s_ui_home_cool_banner, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_width(s_ui_home_cool_banner, lv_pct(100));
+    lv_label_set_long_mode(s_ui_home_cool_banner, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_bg_color(s_ui_home_cool_banner, UI_THEME_COLOR_CARD, 0);
+    lv_obj_set_style_bg_opa(s_ui_home_cool_banner, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(s_ui_home_cool_banner, UI_THEME_COLOR_TEXT_PRIMARY, 0);
+    lv_obj_set_style_radius(s_ui_home_cool_banner, UI_THEME_CORNER_RADIUS_PX, 0);
+    lv_obj_set_style_pad_all(s_ui_home_cool_banner, 3, 0);
+    lv_label_set_text(s_ui_home_cool_banner, "");
+
     /* UI_PLAN.md 6.5 -- graph_row replaces the chart as the flex_grow(1)
      * child of `content`: it takes the same residual vertical space the
      * chart used to take alone, and splits it 74/25 horizontally between
@@ -829,6 +820,7 @@ lv_obj_t *ui_page_home_build(void)
      * still claims exactly the same residual space it did before). */
     ui_theme_apply_card_shadow(s_ui_home_chart, 1);
     lv_obj_set_style_pad_all(s_ui_home_chart, 2, 0);
+    lv_obj_set_style_pad_bottom(s_ui_home_chart, UI_PAGE_HOME_X_ROW_PX, 0); /* time-axis row below the plot */
     lv_chart_set_type(s_ui_home_chart, LV_CHART_TYPE_LINE);
     /* Owner report 2026-08-22: "the LCD has 3 sections in the graph, it
      * should only be one", confirmed against a photo of the screen.
@@ -898,6 +890,7 @@ lv_obj_t *ui_page_home_build(void)
         s_ui_home_chart_actual_pts[i] = LV_CHART_POINT_NONE;
         s_ui_home_chart_planned_pts[i] = LV_CHART_POINT_NONE;
     }
+    ui_home_chart_sig_reset();
     lv_chart_set_series_ext_y_array(s_ui_home_chart, s_ui_home_chart_actual_series, s_ui_home_chart_actual_pts);
     lv_chart_set_series_ext_y_array(s_ui_home_chart, s_ui_home_chart_planned_series, s_ui_home_chart_planned_pts);
     lv_chart_set_axis_range(s_ui_home_chart, LV_CHART_AXIS_PRIMARY_Y, 0, 100);
@@ -1017,20 +1010,36 @@ lv_obj_t *ui_page_home_build(void)
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
 
+        /* Line marks, not dots: the average is a thick solid bar, the plan two thin dashes. */
         lv_obj_t *swatch = lv_obj_create(row);
         lv_obj_remove_flag(swatch, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_size(swatch, 6, 6);
-        lv_obj_set_style_radius(swatch, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(swatch, i == 0 ? UI_THEME_ACCENT_1 : lv_color_hex(UI_PAGE_HOME_PLAN_COLOR_HEX), 0);
-        lv_obj_set_style_bg_opa(swatch, LV_OPA_COVER, 0);
+        lv_obj_set_size(swatch, 14, UI_PAGE_HOME_AVG_LINE_WIDTH_PX);
+        lv_obj_set_style_radius(swatch, 0, 0);
         lv_obj_set_style_border_width(swatch, 0, 0);
         lv_obj_set_style_pad_all(swatch, 0, 0);
+        if (i == 0) {
+            lv_obj_set_style_bg_color(swatch, UI_THEME_ACCENT_1, 0);
+            lv_obj_set_style_bg_opa(swatch, LV_OPA_COVER, 0);
+        } else {
+            lv_obj_set_style_bg_opa(swatch, LV_OPA_TRANSP, 0);
+            for (int d = 0; d < 2; d++) {
+                lv_obj_t *dash = lv_obj_create(swatch);
+                lv_obj_remove_flag(dash, LV_OBJ_FLAG_SCROLLABLE);
+                lv_obj_set_size(dash, 6, UI_PAGE_HOME_PLAN_LINE_WIDTH_PX);
+                lv_obj_set_pos(dash, d * 8, 1);
+                lv_obj_set_style_radius(dash, 0, 0);
+                lv_obj_set_style_border_width(dash, 0, 0);
+                lv_obj_set_style_pad_all(dash, 0, 0);
+                lv_obj_set_style_bg_color(dash, lv_color_hex(UI_PAGE_HOME_PLAN_COLOR_HEX), 0);
+                lv_obj_set_style_bg_opa(dash, LV_OPA_COVER, 0);
+            }
+        }
 
         lv_obj_t *label = lv_label_create(row);
         lv_obj_set_style_text_color(label, UI_THEME_COLOR_TEXT_PRIMARY, 0);
         lv_obj_set_style_bg_opa(label, LV_OPA_TRANSP, 0);
         lv_obj_set_style_text_font(label, &lv_font_montserrat_10, 0);
-        lv_label_set_text(label, i == 0 ? "Actual" : "Plan");
+        lv_label_set_text(label, i == 0 ? "Average" : "Plan");
 
         s_ui_home_chart_legend_row[i] = row;
         s_ui_home_chart_legend_swatch[i] = swatch;
@@ -1179,7 +1188,6 @@ lv_obj_t *ui_page_home_build(void)
 #define UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX \
     ((2 * UI_THEME_SPACE_1) + 11 + 18 + (3 * (11 + 2 + 16 + 2 + 8)) + 11 + (5 * UI_THEME_SPACE_1))
 #define UI_PAGE_HOME_ACTION_ROW_PX 36
-#define UI_PAGE_HOME_PROGRESS_WRAP_PX (UI_THEME_PADDING_PX / 2 + 8 + 2 + 16)
 #define UI_PAGE_HOME_CONTENT_GAP_PX (UI_THEME_PADDING_PX / 2)
 /* graph_row + action_row + one optional block = 3 children = 2 gaps. */
 _Static_assert(UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX <=
@@ -1192,11 +1200,16 @@ _Static_assert(UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX <=
                     UI_PAGE_HOME_PROGRESS_WRAP_PX - (2 * UI_PAGE_HOME_CONTENT_GAP_PX)),
                "ui_page_home.c: dashboard rail no longer fits beside the visible progress bar -- "
                "split across more pages, don't scroll");
+/* LCD-COOL: the cooling banner (3 lines) shares the column with only the graph row and the action row: the progress block and the lag notice give
+ * way to it, a trip strip hides it, and the rail's watts line (11 px + 1 gap) is hidden while it shows. */
+_Static_assert(UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX - (11 + UI_THEME_SPACE_1) <=
+                   (UI_THEME_PAGE_CONTENT_BUDGET_PX - UI_PAGE_HOME_ACTION_ROW_PX -
+                    UI_PAGE_HOME_COOL_BANNER_PX - (2 * UI_PAGE_HOME_CONTENT_GAP_PX)),
+               "ui_page_home.c: dashboard rail no longer fits beside the visible cooling banner -- "
+               "shorten the banner or the rail, don't scroll");
 #undef UI_PAGE_HOME_RAIL_WORST_CASE_HEIGHT_PX
 #undef UI_PAGE_HOME_ACTION_ROW_PX
-#undef UI_PAGE_HOME_PROGRESS_WRAP_PX
 #undef UI_PAGE_HOME_CONTENT_GAP_PX
-#undef UI_PAGE_HOME_STRIP_HEIGHT_PX
 
     /* Progress bar -- see s_ui_home_progress_wrap's own static-declaration comment.
      * Sits directly under the chart, above action_row (the Start/Stop

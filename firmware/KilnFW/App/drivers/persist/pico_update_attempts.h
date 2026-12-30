@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-/* CRC32 (same table-less IEEE/zlib routine as boot_guard.c's crc32_compute(),
+/* CRC32 (kiln_crc32_le(0, ...), the shared IEEE/zlib routine,
  * verified against the same "123456789" -> 0xCBF43926 vector in
  * test_pico_update_attempts.c) over `expected` (NUL-terminated) followed by
  * `observed[0..observed_len)` (NOT NUL-terminated -- the wire's commit bytes

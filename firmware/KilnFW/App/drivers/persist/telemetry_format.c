@@ -8,22 +8,26 @@
  * key=value parsing (space/tab, '=', '"') with '_', in place, so a free-text
  * field (only abort_reason today) can be embedded without quoting rules a
  * simple split(" ") parser would otherwise need to understand. Truncates at
- * cap-1 and always NUL-terminates, same convention as json_escape()
+ * cap-1 and always NUL-terminates; a unit marker byte (unit_text.h) is
+ * dropped, telemetry is plain Celsius. Same convention as json_escape()
  * (dashboard_json.c) for the equivalent problem in JSON. */
 static void telemetry_sanitize_token(const char *in, char *out, size_t cap)
 {
     if (cap == 0) {
         return;
     }
-    size_t i = 0;
-    for (; in != NULL && in[i] != '\0' && i < cap - 1; i++) {
+    size_t o = 0;
+    for (size_t i = 0; in != NULL && in[i] != '\0' && o < cap - 1; i++) {
         char c = in[i];
+        if (c == '\x01' || c == '\x02') {
+            continue;
+        }
         if (c == ' ' || c == '\t' || c == '=' || c == '"' || c == '\n' || c == '\r') {
             c = '_';
         }
-        out[i] = c;
+        out[o++] = c;
     }
-    out[i] = '\0';
+    out[o] = '\0';
 }
 
 /* Worst case at MAX31856_CHANNEL_COUNT==5 all-active zones: header (~70B at
@@ -179,4 +183,90 @@ int telemetry_ramp_lag_event_for_transition(bool prev_sustained, bool cur_sustai
     out_note[1] = telemetry_ramp_lag_encode_rate_byte(prev_achieved_rate);
     *out_arg = (int32_t)lroundf(prev_held_s);
     return EVENT_CODE_FIRING_RAMP_LAG_CLEARED;
+}
+
+/* E3h: an executor autotune run (profile_id 0xFF = PROFILE_EXEC_AT_PROFILE_ID) is not a firing: no STARTED/DONE/PAUSED/
+ * RESUMED events. FAULTED is still logged, it is the only persistent record of a guard trip and its fault_guard. */
+bool telemetry_firing_event_allowed(int firing_code, uint8_t profile_id)
+{
+    if (profile_id != 0xFFu) return true;
+    return firing_code == EVENT_CODE_FIRING_FAULTED;
+}
+
+size_t telemetry_format_g4_follow_note(char *out, size_t cap, int zone1, int follow1)
+{
+    if (out == NULL || cap == 0) return 0;
+    if (zone1 < 1 || zone1 > 99) zone1 = 0;
+    int n;
+    if (follow1 >= 1 && follow1 <= 99) n = snprintf(out, cap, "g4 stall z%d>z%d", zone1, follow1);
+    else n = snprintf(out, cap, "g4 stall z%d", zone1);
+    if (n < 0) { out[0] = '\0'; return 0; }
+    return ((size_t)n < cap) ? (size_t)n : cap - 1u;
+}
+
+bool telemetry_leadback_event_due(bool *prev, bool deferred, bool running)
+{
+    if (prev == NULL) return false;
+    const bool due = deferred && !*prev && running;
+    *prev = deferred;
+    return due;
+}
+
+size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existing, int zone1)
+{
+    if (out == NULL || cap == 0) return 0;
+    char g4[24];
+    int gn = snprintf(g4, sizeof(g4), "g4 short z%d", zone1);
+    if (gn < 0 || (size_t)gn >= sizeof(g4)) gn = (int)(sizeof(g4) - 1u);
+    char ex[EVENT_LOG_NOTE_LEN]; /* a copy: `existing` may be `out` itself */
+    ex[0] = '\0';
+    if (existing != NULL) { strncpy(ex, existing, sizeof(ex) - 1u); ex[sizeof(ex) - 1u] = '\0'; }
+    const size_t el = strlen(ex);
+    int n;
+    if (el > 0u && el + 1u + (size_t)gn < cap) n = snprintf(out, cap, "%s %s", ex, g4);
+    else n = snprintf(out, cap, "%s", g4);
+    if (n < 0) { out[0] = '\0'; return 0; }
+    return ((size_t)n < cap) ? (size_t)n : cap - 1u;
+}
+
+size_t telemetry_format_end_note(char *out, size_t cap, const char *existing, const char *tag, int zone1)
+{
+    if (out == NULL || cap == 0) return 0;
+    char ex[EVENT_LOG_NOTE_LEN]; /* a copy: `existing` may be `out` itself */
+    ex[0] = '\0';
+    if (existing != NULL) { strncpy(ex, existing, sizeof(ex) - 1u); ex[sizeof(ex) - 1u] = '\0'; }
+    char note[24];
+    int nn = snprintf(note, sizeof(note), "%s z%d", tag, zone1);
+    if (nn < 0 || (size_t)nn >= sizeof(note)) nn = (int)(sizeof(note) - 1u);
+    const size_t el = strlen(ex);
+    int n;
+    if (el > 0u && el + 1u + (size_t)nn < cap) n = snprintf(out, cap, "%s %s", ex, note);
+    else n = snprintf(out, cap, "%s", note);
+    if (n < 0) { out[0] = '\0'; return 0; }
+    return ((size_t)n < cap) ? (size_t)n : cap - 1u;
+}
+
+size_t telemetry_format_plateau_end_note(char *out, size_t cap, const char *existing, int zone1) { return telemetry_format_end_note(out, cap, existing, "plateau", zone1); }
+
+size_t telemetry_format_heatwork_end_note(char *out, size_t cap, const char *existing, int zone1) { return telemetry_format_end_note(out, cap, existing, "hwend", zone1); }
+
+/* onezone1a: the guard 1 J7 end's note. An existing note (dwc=) is kept: the full "g1 short zN" when both fit, else the compact "g1s zN" appended, else the g1 note alone. */
+size_t telemetry_format_j7_end_note(char *out, size_t cap, const char *existing, int zone1)
+{
+    if (out == NULL || cap == 0) return 0;
+    char ex[EVENT_LOG_NOTE_LEN]; /* a copy: `existing` may be `out` itself */
+    ex[0] = '\0';
+    if (existing != NULL) { strncpy(ex, existing, sizeof(ex) - 1u); ex[sizeof(ex) - 1u] = '\0'; }
+    const size_t el = strlen(ex);
+    char full[24], cmp[24];
+    int fn = snprintf(full, sizeof(full), "g1 short z%d", zone1);
+    int cn = snprintf(cmp, sizeof(cmp), "g1s z%d", zone1);
+    if (fn < 0 || (size_t)fn >= sizeof(full)) fn = (int)(sizeof(full) - 1u);
+    if (cn < 0 || (size_t)cn >= sizeof(cmp)) cn = (int)(sizeof(cmp) - 1u);
+    int n;
+    if (el > 0u && el + 1u + (size_t)fn < cap) n = snprintf(out, cap, "%s %s", ex, full);
+    else if (el > 0u && el + 1u + (size_t)cn < cap) n = snprintf(out, cap, "%s %s", ex, cmp);
+    else n = snprintf(out, cap, "%s", full);
+    if (n < 0) { out[0] = '\0'; return 0; }
+    return ((size_t)n < cap) ? (size_t)n : cap - 1u;
 }

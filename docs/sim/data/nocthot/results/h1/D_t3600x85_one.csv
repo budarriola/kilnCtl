@@ -1,0 +1,19 @@
+key,plant,cone,ct,pwr,weak,fault,at,zone,state,detail,tripzone,end_h,cone_bmt,peakS
+s6h_04_0__0.85___0,s6h,04,0,,0.85,,,0,DONE,,,16.849,-0.16/+0.17/-0.15,1046/1057/1050
+s6h_04_0__0.7___0,s6h,04,0,,0.7,,,0,FAULT,guard 1 (G1 heating failed),0,10.037,-22.08/-20.03/-20.03,676/704/704
+s6h_04_0__0.5___0,s6h,04,0,,0.5,,,0,FAULT,guard 1 (G1 heating failed),0,4.934,,
+s6h_04_0__0.85___1,s6h,04,0,,0.85,,,1,DONE,,,15.825,+0.20/-0.23/+0.22,1059/1046/1061
+s6h_04_0__0.7___1,s6h,04,0,,0.7,,,1,FAULT,guard 1 (G1 heating failed),1,10.198,-18.76/-20.74/-18.77,721/693/721
+s6h_04_0__0.5___1,s6h,04,0,,0.5,,,1,FAULT,guard 1 (G1 heating failed),1,5.425,,
+s6h_04_0__0.85___2,s6h,04,0,,0.85,,,2,FAULT,guard 1 (G1 heating failed),2,11.336,-7.22/-7.22/-8.58,908/908/882
+s6h_04_0__0.7___2,s6h,04,0,,0.7,,,2,FAULT,guard 1 (G1 heating failed),2,9.594,-22.16/-22.15/-24.31,677/677/649
+s6h_04_0__0.5___2,s6h,04,0,,0.5,,,2,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,14.302,-11.96/-11.96/-14.53,828/828/777
+s6h_6_0__0.85___0,s6h,6,0,,0.85,,,0,FAULT,guard 1 (G1 heating failed),0,10.633,-28.26/-25.59/-25.59,884/909/909
+s6h_6_0__0.7___0,s6h,6,0,,0.7,,,0,FAULT,guard 1 (G1 heating failed),0,8.038,-59.11/-54.88/-54.88,651/679/679
+s6h_6_0__0.5___0,s6h,6,0,,0.5,,,0,FAULT,guard 1 (G1 heating failed),0,4.199,,
+s6h_6_0__0.85___1,s6h,6,0,,0.85,,,1,FAULT,guard 1 (G1 heating failed),1,10.186,-27.61/-30.30/-27.61,890/865/891
+s6h_6_0__0.7___1,s6h,6,0,,0.7,,,1,FAULT,guard 1 (G1 heating failed),1,7.455,-60.54/-64.89/-60.54,645/620/646
+s6h_6_0__0.5___1,s6h,6,0,,0.5,,,1,FAULT,guard 1 (G1 heating failed),1,3.541,,
+s6h_6_0__0.85___2,s6h,6,0,,0.85,,,2,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,10.829,-24.07/-24.07/-26.65,924/924/898
+s6h_6_0__0.7___2,s6h,6,0,,0.7,,,2,FAULT,guard 1 (G1 heating failed),2,7.137,-65.06/-65.07/-69.67,620/620/594
+s6h_6_0__0.5___2,s6h,6,0,,0.5,,,2,FAULT,guard 1 (G1 heating failed),2,3.202,,

@@ -24,7 +24,7 @@
 // tests.ps1's exe17 comment).
 //
 // WHAT IS REAL, WHAT IS MIRRORED (same posture as sim_scenarios.c's own
-// header): pid.c, pid_fuzzy.c, pid_autotune.c, sim_plant.c, adaptive_tune.c,
+// header): pid.c, pid_fuzzy.c, the removed pid_autotune.c, sim_plant.c, adaptive_tune.c,
 // adaptive_tune_model.c, adaptive_tune_ki.c, zone_coupling_solve.c are ALL
 // linked for real, unmodified. Only the per-tick orchestration (which
 // function gets called in which order against which scenario row) is
@@ -41,7 +41,7 @@
 //   - Ki is NEVER written by this module (88bb4333, docs/audits/
 //     simc_sole_gain_writer_2026-09-14.md: adaptive_tune_ki.c's write path
 //     is gone, z->ki_applied is hardcoded false). Ki still moves, but only
-//     as a SIDE EFFECT of pid_autotune_tune_from_fopdt()'s SIMC recompute
+//     as a SIDE EFFECT of sim_simc_pid()'s SIMC recompute
 //     against the refined K_dc -- reported as such below, never implied to
 //     come from the withdrawn Ki heuristic.
 //   - SIM_ARM_FUZZY_AT's dwell segments run with strength_pct FORCED TO 0
@@ -121,6 +121,36 @@ bool zone_is_monitor_only(uint8_t zone_index)
     return false;
 }
 
+/* C1: provenance stub (default ISOLATED = pre-C1 behaviour); the *_and_pid_checked stub records what was written. */
+static uint8_t s_c1_model_source[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+/* C3: no loss model, no fit context in this harness (adaptive_tune_model.c only normalises when both exist). */
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
+{
+    (void)zone_index;
+    *out_source = 0; *out_alpha = 0.0f; *out_beta = 0.0f; *out_t_amb_c = 0.0f; *out_t_lo_c = 0.0f; *out_t_hi_c = 0.0f;
+    return true;
+}
+
+/* C3: the zone's max_temp_c (the loss model's evaluation ceiling); a fixed value in this harness. */
+float zones_config_peek_slot_max_temp_c(uint8_t zone_index)
+{
+    (void)zone_index;
+    return 1300.0f;
+}
+bool zones_config_get_model_fit_context(uint8_t zone_index, float *out_fit_temp_c, float *out_fit_ambient_c)
+{
+    (void)zone_index;
+    *out_fit_temp_c = -273.15f; *out_fit_ambient_c = -273.15f;
+    return true;
+}
+
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
+{
+    if (!out_source || zone_index >= 8) return false;
+    *out_source = s_c1_model_source[zone_index];
+    return true;
+}
 bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
     if (zone_index >= TEST_MAX_ZONES) return false;
@@ -268,6 +298,7 @@ bool profile_executor_get_active_id(uint8_t *out_id)
 
 #include "../drivers/control/pid.h"
 #include "../drivers/control/pid_autotune.h"
+#include "sim_mistune.h"
 #include "../drivers/control/pid_fuzzy.h"
 #include "sim_plant.h"
 #include "sim_scenario_table.h"
@@ -502,7 +533,7 @@ static bool run_chain(const sim_scenario_t *sc, bool fuzzy_at, float *out_final_
         .k_gain_c_per_duty = sc->model_k_dc, .tau_s = sc->model_tau_s, .dead_time_s = sc->model_dead_time_s,
         .valid = true, .settled = true, .tau_consistent_with_gain = true, .extrapolation_converged = true,
     };
-    autotune_gains_t gains0 = pid_autotune_tune_from_fopdt(&model, AUTOTUNE_RULE_SIMC, 0.0f);
+    autotune_gains_t gains0 = sim_simc_pid(&model, 0.0f);
     if (gains0.refusal != AUTOTUNE_REFUSAL_OK) {
         printf("SCENARIO_REFUSED %s %s: initial SIMC tune refused: %s\n", sc->id,
                fuzzy_at ? "A_FUZZY_AT" : "A_PID_AT", gains0.refusal_reason);
@@ -718,8 +749,9 @@ int main(void)
 static bool s_stub_claim_busy = false; /* models the real setter's in-lock heat-claim re-check */
 zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, float k_dc, float tau_s,
                                                           float dead_time_s, float kp, float ki, float kd,
-                                                          const float *expect_prior_pid)
+                                                          const float *expect_prior_pid, uint8_t model_source)
 {
+    if (zone_index < 8) s_c1_model_source[zone_index] = model_source;
     if (s_stub_claim_busy) {
         return ZONES_SET_BUSY_RUNNING;
     }

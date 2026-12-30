@@ -1,0 +1,361 @@
+From 77338862990aec515e6af3de3f704445fa8043eb Mon Sep 17 00:00:00 2001
+From: budarriola <budarriola@gmail.com>
+Date: Wed, 23 Dec 2026 08:08:12 -0800
+Subject: [PATCH] Lead back-off 10 C to 5 C (WZR_LEAD_BACKOFF_C); tests pin the
+ new behaviour
+
+A weak zone of a slow cone 10 firing ended 0.53 to 0.62 cone under at 10 C
+(docs/sim/C10WEAK_STUDY.md). The prestart lead tests used a zone 6 C above the
+lowest as 'near the lowest'; at 5 C it is a lead, so those tests use 3 C and the
+back-off setpoint expectation is 1195 C (lowest + 5). New test pins the engage
+edge (5 C), the hysteresis (half the back-off, 2.5 C) and the 4 C / 6 C cases.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../control/profile_executor_weak_release.h   |   2 +-
+ .../App/test/test_profile_executor_prestart.c | 111 ++++++++++++------
+ firmware/KilnFW/App/test/test_weak_release.c  |   2 +-
+ 3 files changed, 74 insertions(+), 41 deletions(-)
+
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h b/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h
+index 4c1a6d424..c12d66000 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h
+@@ -39,7 +39,7 @@ extern "C" {
+ // Lead back-off (coordinator ruling 2026-12-20, the only place this number lives): while a lagging zone holds the schedule, a zone
+ // reading more than this above the lowest valid controlling reading is controlled to that lowest reading + this (never above its own
+ // setpoint). C.
+-#define WZR_LEAD_BACKOFF_C 10.0f
++#define WZR_LEAD_BACKOFF_C 5.0f   // 10 C until 2026-12-23: at 10 C a weak zone of a slow cone 10 firing ended 0.53 to 0.62 cone under (docs/sim/C10WEAK_STUDY.md); the release hysteresis is half of this
+ // The back-off acts only while the schedule's commanded temperature is within this of the plan's highest setpoint (coordinator ruling 2026-12-21: lower down it saves
+ // no heat work and starves the laggard of coupled heat). An active offset releases at WZR_LEAD_RELEASE_C_PER_S when the schedule leaves the span. C.
+ #define WZR_BACKOFF_NEAR_PEAK_C 100.0f
+diff --git a/firmware/KilnFW/App/test/test_profile_executor_prestart.c b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+index 089334172..1cf9cd7b0 100644
+--- a/firmware/KilnFW/App/test/test_profile_executor_prestart.c
++++ b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+@@ -15527,16 +15527,48 @@ static void lead_make(s_exec_state_t *ex, float r0, float r1, float r2)
+     for (int z = 0; z < 3; z++) ex->zones[z].lead_backoff_c = 0.0f;
+ }
+ 
++/* backoff5 (docs/sim/C10WEAK_STUDY.md, 2026-12-23): the lead back-off is 5 C, so a zone 6 C above the lowest held-back reading is a lead (at the old 10 C it was not),
++ * 4 C is not, and the release hysteresis (half the back-off, 2.5 C) keeps an engaged lead held at 3 C above the lowest and lets it go at 2 C. Pins the behaviour of
++ * the size, not only the number: a lead must be held when it is more than the back-off over the laggard, and a lead must not flip when it sits near the edge. */
++static void test_wzr_lead_backoff5(void)
++{
++    TEST_SECTION("backoff5: a zone more than 5 C above the lowest is held to lowest + 5 C, one 4 C above is not; an engaged lead stays held down to 2.5 C above and is released below");
++    static s_exec_state_t ex;
++    const bool ok3[3] = {true, true, true};
++    lead_make(&ex, 1196.0f, 1190.0f, 1194.0f); /* zone 1 the laggard (1190), zone 0 6 C above, zone 2 4 C above */
++    ex.target_c = 1214.0f; s_exec.target_c = 1214.0f;
++    weak_release_lead_tick(&ex, ok3, 1.0f);
++    TEST_CHECK(ex.zones[0].lead_backoff_c < 0.0f && (ex.wzr_backoff_mask & 1u), "6 C above the lowest: held back (at the old 10 C it was not)");
++    TEST_CHECK_NEAR(ex.zones[0].lead_backoff_c, (1190.0f + WZR_LEAD_BACKOFF_C) - 1214.0f, 1e-3f, "and controlled to lowest + 5 C");
++    TEST_CHECK(ex.zones[2].lead_backoff_c == 0.0f && !(ex.wzr_backoff_mask & 4u), "4 C above the lowest: not held back");
++    /* hysteresis: zone 0 sinks to 3 C above the lowest: still held (above 2.5 C); then 2 C above: released (the offset is slewed back, the mask clears) */
++    ex.zones[0].actual_c = 1193.0f;
++    weak_release_lead_tick(&ex, ok3, 1.0f);
++    TEST_CHECK(ex.wzr_backoff_mask & 1u, "an engaged lead 3 C above the lowest stays held (hysteresis 2.5 C)");
++    ex.zones[0].actual_c = 1192.0f;
++    weak_release_lead_tick(&ex, ok3, 1.0f);
++    TEST_CHECK(!(ex.wzr_backoff_mask & 1u), "2 C above the lowest: released");
++    /* a newly seen zone at 4.9 C does not engage, one at 5.1 C does: the engage edge is the back-off itself */
++    lead_make(&ex, 1194.9f, 1190.0f, 1190.0f);
++    ex.target_c = 1214.0f; s_exec.target_c = 1214.0f;
++    weak_release_lead_tick(&ex, ok3, 1.0f);
++    TEST_CHECK(!(ex.wzr_backoff_mask & 1u), "4.9 C above the lowest: not engaged");
++    lead_make(&ex, 1195.1f, 1190.0f, 1190.0f);
++    ex.target_c = 1214.0f; s_exec.target_c = 1214.0f;
++    weak_release_lead_tick(&ex, ok3, 1.0f);
++    TEST_CHECK(ex.wzr_backoff_mask & 1u, "5.1 C above the lowest: engaged");
++}
++
+ static void test_wzr_lead(void)
+ {
+-    TEST_SECTION("weaktop lead back-off: only while a sustained-lagging zone holds the schedule, to the lowest reading + 10 C, never raises, excludes unusable zones");
++    TEST_SECTION("weaktop lead back-off: only while a sustained-lagging zone holds the schedule, to the lowest reading + 5 C, never raises, excludes unusable zones");
+     static s_exec_state_t ex;
+     const bool ok3[3] = {true, true, true};
+-    // zone 0 reads 1262, zone 1 (the laggard) 1190, zone 2 1196: the setpoint is 1214
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    // zone 0 reads 1262, zone 1 (the laggard) 1190, zone 2 1193 (3 C above the lowest, inside the 5 C back-off): the setpoint is 1214
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+-    TEST_CHECK_NEAR(ex.zones[0].lead_backoff_c, (1190.0f + WZR_LEAD_BACKOFF_C) - 1214.0f, 1e-3f, "the lead (72 C above the lowest) is controlled to the lowest reading + 10 C");
+-    TEST_CHECK(ex.zones[1].lead_backoff_c == 0.0f && ex.zones[2].lead_backoff_c == 0.0f, "the laggard and a zone within 10 C of the lowest are untouched");
++    TEST_CHECK_NEAR(ex.zones[0].lead_backoff_c, (1190.0f + WZR_LEAD_BACKOFF_C) - 1214.0f, 1e-3f, "the lead (72 C above the lowest) is controlled to the lowest reading + 5 C");
++    TEST_CHECK(ex.zones[1].lead_backoff_c == 0.0f && ex.zones[2].lead_backoff_c == 0.0f, "the laggard and a zone within 5 C of the lowest are untouched");
+     TEST_CHECK(zone_commanded_setpoint_c(&ex.zones[0], 0) < 1214.0f && zone_commanded_setpoint_c(&ex.zones[1], 1) == 1214.0f, "zone_commanded_setpoint_c carries the offset (guards and PID see it)");
+     ex.wzr_cand = 0;
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+@@ -15545,37 +15577,37 @@ static void test_wzr_lead(void)
+     TEST_CHECK(ex.zones[0].lead_backoff_c > ((1190.0f + WZR_LEAD_BACKOFF_C) - 1214.0f) + 0.5f, "after the grace the earlier offset returns at the release rate");
+     for (int k = 0; k < 2000; k++) weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.zones[0].lead_backoff_c == 0.0f, "and reaches 0 after the slew");
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     ex.target_c = 1185.0f; s_exec.target_c = 1185.0f; // the own setpoint is already below lowest + 10
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.zones[0].lead_backoff_c == 0.0f, "the offset never raises a setpoint: 1185 C is already under 1200 C");
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     {
+         const bool ok_z1[3] = {true, false, true}; // the laggard's reading is invalid: not a controlling reading
+         weak_release_lead_tick(&ex, ok_z1, 1.0f);
+         TEST_CHECK(ex.zones[0].lead_backoff_c == 0.0f, "a candidate with an invalid reading gives no reference: no back-off (the leads are never each other's reference)");
+     }
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     ex.zones[1].faulted = true;
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.zones[0].lead_backoff_c == 0.0f, "a faulted candidate gives no reference: no back-off");
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     s_exec.zones[1].active = true; s_exec.zones[1].rt_active = true; // ride-through zone (its reading is dead): not a controlling reading
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.zones[0].lead_backoff_c == 0.0f, "a ride-through candidate gives no reference: no back-off");
+     s_exec.zones[1].rt_active = false;
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     ex.zones[1].tc_held = true; // tcdrop: a held (last trusted) value is not a controlling reading either
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.zones[0].lead_backoff_c == 0.0f, "a held-reading candidate gives no reference: no back-off");
+     ex.zones[1].tc_held = false;
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     ex.zones[2].active = false;
+     ex.zones[1].active = false;
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.zones[0].lead_backoff_c == 0.0f, "one controlling zone: nothing to back off from");
+     // Heating end: the executor finishes the dwell at once, keeps the lowered setpoint and clears the offsets.
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     ex.wzr_finish_req = true;
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.dwelling && ex.at_end_hold_req && ex.wzr_finish_req, "the heating end enters the end-of-hold path");
+@@ -15696,7 +15728,7 @@ static void test_wzr_backoff_span(void)
+         else TEST_CHECK(ex.zones[0].lead_backoff_c < 0.0f && (ex.wzr_backoff_mask & 1u), "peak - 99 C: the back-off engages");
+     }
+     /* an active offset releases (at the normal rate) when the schedule leaves the span, e.g. a cool-down after the peak */
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     const float b0 = ex.zones[0].lead_backoff_c;
+     TEST_CHECK(b0 < 0.0f && (ex.wzr_backoff_mask & 1u), "engaged on the peak");
+@@ -15704,14 +15736,14 @@ static void test_wzr_backoff_span(void)
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.wzr_backoff_mask == 0 && ex.zones[0].lead_backoff_c > b0 && ex.zones[0].lead_backoff_c < b0 + 2.0f * WZR_LEAD_RELEASE_C_PER_S, "leaving the span disengages and the offset returns at 3 C/min, not at once");
+     /* 60 s without a candidate: the back-off ends only then */
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     ex.wzr_cand = 0;
+     for (int t = 1; t <= 59; t++) weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.wzr_backoff_mask & 1u, "59 s without a candidate: still engaged");
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.wzr_backoff_mask == 0, "60 s without a candidate: disengaged");
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     ex.wzr_cand = 0;
+     for (int t = 1; t <= 30; t++) weak_release_lead_tick(&ex, ok3, 1.0f);
+@@ -15721,14 +15753,14 @@ static void test_wzr_backoff_span(void)
+     for (int t = 1; t <= 59; t++) weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.wzr_backoff_mask & 1u, "a candidate inside the grace restarts it");
+     /* no new engagement in the grace: only an already engaged zone stays */
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     ex.wzr_cand = 0;
+     ex.zones[2].actual_c = 1262.0f;
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK((ex.wzr_backoff_mask & 1u) && !(ex.wzr_backoff_mask & 4u) && ex.zones[2].lead_backoff_c == 0.0f, "inside the grace an engaged zone stays and no other zone newly engages");
+     /* a held-back candidate is a laggard, never backed off, even when it reads far above the lowest candidate */
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     ex.wzr_cand = 0x3;
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.zones[0].lead_backoff_c == 0.0f && !(ex.wzr_backoff_mask & 1u), "a zone that is itself a held-back candidate is not backed off");
+@@ -15745,13 +15777,13 @@ static void test_wzr_review_delta(void)
+     const bool ok3[3] = {true, true, true};
+     const float stale[2] = {575.0f, 0.0f};
+     for (int k = 0; k < 2; k++) {
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.wzr_low_c = stale[k]; ex.wzr_nocand_s = 5000.0f; ex.wzr_cand = 0; /* post mode: no candidate this tick, an old back-off reference planted */
+         ex.wzr_finish_req = true;
+         weak_release_lead_tick(&ex, ok3, 1.0f);
+         TEST_CHECK_NEAR(ex.target_c, 1190.0f, 1e-3f, "the heating end sets the setpoint to the lowest usable reading of THIS tick, never the stale back-off reference");
+     }
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     ex.zones[0].active = false; ex.zones[1].active = false; ex.zones[2].active = false;
+     ex.wzr_finish_req = true;
+     const float t0 = ex.target_c;
+@@ -15808,7 +15840,7 @@ static void test_wzr_review_delta(void)
+     /* MED: an approach-rate capped zone. Its base setpoint is effective_target_c, which follows a drop of the shared target only at the cap rate: at the
+      * end no zone's commanded setpoint (base + trim + offset) may rise, on the end tick or after it. */
+     {
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.zones[0].lead_backoff_c = -35.0f; /* the lead backed off to low + 10 */
+         g_stub_approach_rate_cap_c_per_hr[0] = 60.0f;
+         for (int z = 0; z < 3; z++) ex.zones[z].effective_target_c = 1262.0f;
+@@ -15830,12 +15862,12 @@ static void test_wzr_review_delta(void)
+     }
+     /* LOW-a: a held laggard (and one with a positive trim) is part of the end's start */
+     {
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.zones[1].tc_held = true;
+         ex.wzr_finish_req = true;
+         weak_release_lead_tick(&ex, ok3, 1.0f);
+         TEST_CHECK_NEAR(ex.target_c, 1190.0f, 1e-3f, "a laggard whose reading is held on the end tick still sets the start (not commanded up from the lowest lead)");
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.zones[1].trim_applied_c = 8.0f;
+         ex.wzr_finish_req = true;
+         weak_release_lead_tick(&ex, ok3, 1.0f);
+@@ -15914,7 +15946,7 @@ static void test_wzr_cool_next(void)
+             TEST_CHECK(fin, msg);
+             if (next == 2) TEST_CHECK(ex.wzr.released && ex.wzr.n_rel >= 1, "and it is committed (the end rule no longer refuses before a rate-controlled cool)");
+         }
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         if (next > 0) {
+             ex.profile.segment_count = 2;
+             ex.profile.segments[1].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+@@ -15959,21 +15991,21 @@ static void test_wzr_cool_start(void)
+     static s_exec_state_t ex;
+     const bool ok3[3] = {true, true, true};
+     for (int next = 0; next < 2; next++) { /* 0 = free cool next, 1 = rate-controlled cool next */
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.profile.segment_count = 2;
+         ex.profile.segments[1].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+         ex.profile.segments[1].target_c = 30.0f;
+         ex.profile.segments[1].ramp_c_per_hr = next ? 150.0f : 0.0f;
+-        weak_release_lead_tick(&ex, ok3, 1.0f); /* zone 0 backed off to 1200 C, zone 2 within 10 C of the lowest: no offset, reading 1196 C */
+-        ex.zones[0].actual_c = 1200.0f;
++        weak_release_lead_tick(&ex, ok3, 1.0f); /* zone 0 backed off to 1195 C (the lowest 1190 C + 5 C), zone 2 within 5 C of the lowest: no offset, reading 1193 C */
++        ex.zones[0].actual_c = 1195.0f;
+         ex.wzr_finish_req = true;
+         weak_release_lead_tick(&ex, ok3, 1.0f);
+-        if (next) TEST_CHECK_NEAR(ex.target_c, 1200.0f, 0.6f, "rate-controlled cool: the shared target is the highest lead's commanded setpoint (1200 C), not the lowest reading (1190 C)");
++        if (next) TEST_CHECK_NEAR(ex.target_c, 1195.0f, 0.6f, "rate-controlled cool: the shared target is the highest lead's commanded setpoint (1195 C), not the lowest reading (1190 C)");
+         else TEST_CHECK_NEAR(ex.target_c, 1190.0f, 0.6f, "free cool: the shared target is the lowest reading (unchanged behaviour)");
+         TEST_CHECK(ex.wzr_lowered && ex.wzr_lowered_c == ex.target_c && ex.at_end_hold_req, "the end latches the lowered target and requests the end hold");
+     }
+     { /* never a rise: a lead commanded above its own reading is capped at the reading */
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.profile.segment_count = 2;
+         ex.profile.segments[1].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; ex.profile.segments[1].target_c = 30.0f; ex.profile.segments[1].ramp_c_per_hr = 150.0f;
+         ex.zones[0].actual_c = 1185.0f; ex.zones[2].actual_c = 1186.0f; ex.zones[1].actual_c = 1180.0f;
+@@ -15982,7 +16014,7 @@ static void test_wzr_cool_start(void)
+         TEST_CHECK(ex.target_c <= 1186.0f + 0.01f && ex.target_c >= 1180.0f, "a lead below its commanded setpoint: the cool starts at its reading, no rise is commanded");
+     }
+     { /* a held (last trusted) reading or a missing one is not a lead for the start point and not a participant of the forecast */
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.profile.segment_count = 2;
+         ex.profile.segments[1].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; ex.profile.segments[1].target_c = 30.0f; ex.profile.segments[1].ramp_c_per_hr = 150.0f;
+         ex.zones[0].tc_held = true; /* the hot lead's reading is a held value */
+@@ -15990,7 +16022,7 @@ static void test_wzr_cool_start(void)
+         ex.wzr_finish_req = true;
+         weak_release_lead_tick(&ex, ok3, 1.0f);
+         TEST_CHECK(ex.target_c <= 1196.0f + 0.01f, "a held reading is not a lead: the start point never follows it");
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.zones[0].actual_c = NAN; ex.zones[2].actual_c = NAN;
+         ex.wzr_finish_req = true;
+         const float t0 = ex.target_c;
+@@ -15999,7 +16031,7 @@ static void test_wzr_cool_start(void)
+     }
+     { /* the cool the executor hands to the forecast: rate and end, none for a free cool or no cool */
+         float rate = -1.0f, end_c = -1.0f;
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.profile.segment_count = 2;
+         ex.profile.segments[1].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; ex.profile.segments[1].target_c = 30.0f; ex.profile.segments[1].ramp_c_per_hr = 150.0f;
+         TEST_CHECK(weak_release_cool_params(&ex, &rate, &end_c) && rate > 149.0f && rate < 151.0f && fabsf(end_c - fmaxf(30.0f, ex.profile.segments[0].target_c - 150.0f)) < 0.01f, "a rate-controlled cool after the peak: its rate and its end (peak - 150 C) go to the forecast");
+@@ -16060,15 +16092,15 @@ static void test_wzr_cool_multizone(void)
+     TEST_SECTION("endrule2 review: leads plus a laggard through the end and the cool: highest lead's setpoint, no rise, a trim leaves room, a blocking IO dwell");
+     static s_exec_state_t ex;
+     const bool ok3[3] = {true, true, true};
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f); /* zone 0 the hot lead, zone 1 the laggard, zone 2 a lead near the lowest */
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f); /* zone 0 the hot lead, zone 1 the laggard, zone 2 near the lowest (3 C above it, inside the 5 C back-off) */
+     ex.profile.segment_count = 2;
+     ex.profile.segments[1].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; ex.profile.segments[1].target_c = 30.0f; ex.profile.segments[1].ramp_c_per_hr = 150.0f;
+     ex.wzr_cand = 0x2; ex.wzr_cand_seen = 0x2;
+-    weak_release_lead_tick(&ex, ok3, 1.0f); /* zone 0 backed off to 1200 C */
+-    ex.zones[0].actual_c = 1200.0f;
++    weak_release_lead_tick(&ex, ok3, 1.0f); /* zone 0 backed off to 1195 C */
++    ex.zones[0].actual_c = 1195.0f;
+     ex.wzr_finish_req = true;
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+-    TEST_CHECK_NEAR(ex.target_c, 1200.0f, 0.6f, "the end: the cool starts from the highest lead's commanded setpoint (1200 C), above the laggard (1190 C)");
++    TEST_CHECK_NEAR(ex.target_c, 1195.0f, 0.6f, "the end: the cool starts from the highest lead's commanded setpoint (1195 C), above the laggard (1190 C)");
+     TEST_CHECK(ex.wzr_lowered, "the lowered-target latch is set");
+     (void)weak_release_take_end(&ex); /* the executor consumes the end */
+     TEST_CHECK(!ex.wzr_finish_req, "precondition: the end is taken");
+@@ -16087,7 +16119,7 @@ static void test_wzr_cool_multizone(void)
+     TEST_CHECK(!rise, "no rise is commanded through the cool (the end never raises the target, however the readings move)");
+     TEST_CHECK(fell, "precondition: the target did follow the falling readings (the loop exercises the real end path)");
+     {   /* LOW-5: a lead with a positive trim is not commanded up by its trim: the start leaves room for it */
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.profile.segment_count = 2;
+         ex.profile.segments[1].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; ex.profile.segments[1].target_c = 30.0f; ex.profile.segments[1].ramp_c_per_hr = 150.0f;
+         ex.wzr_cand = 0x0; ex.wzr_cand_seen = 0x2; /* no back-off engaged: the leads' own setpoints are the shared target */
+@@ -16115,7 +16147,7 @@ static void test_wzr_cool_multizone(void)
+         TEST_CHECK(!rose && ex.target_c < old_t, "mixed trims and a back-off: no zone's setpoint is raised by the end (the cool starts at or below the most backed-off lead's setpoint)");
+     }
+     {   /* MED-3: a blocking IO dwell between the tail and the cool: hold minutes and held target, the plan counts it */
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.profile.segment_count = 3;
+         ex.profile.segments[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; ex.profile.segments[0].target_c = 1285.0f; ex.profile.segments[0].ramp_c_per_hr = 60.0f;
+         memset(&ex.profile.segments[1], 0, sizeof ex.profile.segments[1]);
+@@ -16350,7 +16382,7 @@ static void test_wzr_review_round(void)
+         memset(&ex.witness, 0, sizeof ex.witness);
+     }
+     { /* the finish path: lowering, no raise, the end path to the normal end state, terminal clears */
+-        lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++        lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+         ex.target_c = 1100.0f; s_exec.target_c = 1100.0f; /* already below the lowest reading */
+         ex.wzr_finish_req = true;
+         weak_release_lead_tick(&ex, ok3, 1.0f);
+@@ -21169,7 +21201,7 @@ static void test_wzr_gate_shapes(void)
+         TEST_CHECK(fin, rate ? "a hold in the tail and an IO segment before a rate-controlled cool: the end is taken (the IO segment is skipped, the cool is found behind it)" : "the same tail before a free cool: the end is taken");
+     }
+     /* a live edit adds a cool behind the peak while a back-off is engaged: the back-off simply stays */
+-    lead_make(&ex, 1262.0f, 1190.0f, 1196.0f);
++    lead_make(&ex, 1262.0f, 1190.0f, 1193.0f);
+     weak_release_lead_tick(&ex, ok3, 1.0f);
+     TEST_CHECK(ex.zones[0].lead_backoff_c < -1.0f, "precondition: the lead is backed off");
+     const float before = ex.zones[0].lead_backoff_c;
+@@ -22632,6 +22664,7 @@ void run_test_profile_executor_prestart(void)
+     test_wzr_executor();
+     test_wzr_guard_wire();
+     test_wzr_lead();
++    test_wzr_lead_backoff5();
+     test_wzr_backoff_span();
+     test_wzr_review_delta();
+     test_wzr_cool_next();
+diff --git a/firmware/KilnFW/App/test/test_weak_release.c b/firmware/KilnFW/App/test/test_weak_release.c
+index a45d9e1c6..f26dc3a50 100644
+--- a/firmware/KilnFW/App/test/test_weak_release.c
++++ b/firmware/KilnFW/App/test/test_weak_release.c
+@@ -9,7 +9,7 @@
+ #include <stdio.h>
+ 
+ _Static_assert(WZR_BACKSTOP_EXCESS_CONE <= 0.30 + 1e-9, "the lead cap is the coordinator ruling 0.30 cone, inside the owner band 0.35");
+-_Static_assert(WZR_LEAD_BACKOFF_C == 10.0f, "the lead back-off is the ruled 10 C, defined in one place");
++_Static_assert(WZR_LEAD_BACKOFF_C == 5.0f, "the lead back-off is the ruled 5 C (coordinator 2026-12-23, C10WEAK_STUDY.md), defined in one place");
+ 
+ static void test_offset_precedence(void)
+ {
+-- 
+2.52.0.windows.1
+

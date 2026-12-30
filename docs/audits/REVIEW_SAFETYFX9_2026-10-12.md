@@ -62,7 +62,7 @@ spurious-trip path that the LOW-3 fix opened: it compares two millisecond ages t
 ## Callers of `relay_authority_pico_tripped()` (all fail toward OFF)
 
 - `owners/relay_authority.h:395` `relay_authority_start_blocked()` refuses firing, autotune and resume starts
-  (`profile_executor_run.c:415,1441`, `profile_executor_status.c:369`, `autotune_engine.c:1102`).
+  (`profile_executor_run.c:415,1441`, `profile_executor_status.c:369`, `autotune_engine.c`).
 - `control/profile_executor.c:744,754` `pre_lock_pico_tripped` feeds `profile_executor_aux_fault_drop()`
   (aux dropped even while IDLE), `io_seg_start_pico()` and `profile_executor_aux_tick_pico()`.
 - `control/profile_executor.c:2093` gates the segment retry.

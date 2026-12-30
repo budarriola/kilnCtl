@@ -1,0 +1,2 @@
+key,plant,cone,pwr,ct,slip,zone,seed,fault,state,detail,trip_h,trip_zone,end_h,cones,peak,ons,flips,inj
+ok2_wt85_10_1.0_1_5.0_0,ok2_wt85,10,1.0,1,5.0,2,0,,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,19.444,-7.78/-7.56/-7.88,1156/1158/1155,1789,2,1

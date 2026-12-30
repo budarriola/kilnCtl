@@ -19,14 +19,16 @@
  * Checked against SET_MODE, WRITE and READ alike -- "never touch" means
  * never touch, not "never write".
  *
- * SAFETY_TX_IO/SAFETY_RX_IO (GPIO4/5) are deliberately *not* on this list,
- * unlike GPIO6: they carry the safety-link UART data, not a one-way status
- * claim, so probing them cannot make the safety processor believe something
- * false -- at worst it collides with UART1 and the link stops responding,
- * which is self-evident rather than silent. `firmware/SaftyFW/docs/HARDWARE.md`
- * section 1's coordinated GPIO test (`tools/PcTools/TODO.md` capability 1c)
- * requires driving/reading exactly these two pins from the probe; denying
- * them here would make that test impossible to run through this path.
+ * SAFETY_TX_IO/SAFETY_RX_IO (safety-link UART data) ARE on this list since the
+ * owner ruling of 2026-12-28 (single-owner review item F): a probe session
+ * that drives them drops the link to the safety processor (heat refused or a
+ * run aborted) on a build that may be near a heater. The relays and the
+ * E-stop do not reach the ESP as GPIOs: relays sit behind the SX1509
+ * expander (its I2C, IRQ and RESET pins are listed) and the E-stop is read
+ * by the safety processor and reaches the ESP only through SAFETY_FAULT_IO
+ * and the link, both listed. The older coordinated GPIO test in
+ * `firmware/SaftyFW/docs/HARDWARE.md` section 1 that drove these two pins
+ * from the probe is gone with this ruling.
  *
  * Factored into its own header, dependency-free past settings.h (no
  * FreeRTOS, no uart_protocol.h), the same way bx_worker_reentrancy.h split
@@ -50,7 +52,7 @@ static inline bool gpio_probe_pin_is_denied(int gpio_num)
         SX1509_IRQ_IO, SX1509_RESET_IO,
         DISPLAY_CS_IO,
         UART_OWNER_TX_IO, UART_OWNER_RX_IO,
-        SAFETY_FAULT_IO,
+        SAFETY_TX_IO, SAFETY_RX_IO, SAFETY_FAULT_IO,
         THERMO_FAULT0_IO, THERMO_FAULT1_IO, THERMO_FAULT2_IO,
     };
     for (size_t i = 0; i < sizeof(denied) / sizeof(denied[0]); ++i) {

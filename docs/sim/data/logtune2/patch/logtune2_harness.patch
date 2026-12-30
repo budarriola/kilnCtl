@@ -1,0 +1,66 @@
+diff --git a/firmware/KilnFW/App/test/sim_plant.c b/firmware/KilnFW/App/test/sim_plant.c
+index d6781705b..909ed3112 100644
+--- a/firmware/KilnFW/App/test/sim_plant.c
++++ b/firmware/KilnFW/App/test/sim_plant.c
+@@ -684,11 +684,22 @@ static void sim_kiln_sensor_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *
+ /* TCNOISE study (docs/sim/TCNOISE_STUDY.md), host only, DEFAULT OFF. KILN_TCNOISE="zone,A_off,B_on,tau_s[,T0[,seed]]": the reading of that physical zone carries an additive x that follows the zone's own relay:
+  * relay opens -> x = -A (A_off C, +-25 % per edge) at once; relay closes -> x = +B (B_on C median, 20 % of edges 4 x larger), then decays with tau_s; x is scaled by a ramp of the true sensor temperature from T0 to T0+10 C
+  * (default T0 = 940 C, the real onset lies between 846 and 946 C). Real numbers (measured on the owner's kiln 2026-12-26): A 11, B 2.5 (median first sample after closing), tau 15 s. */
+-static struct { int init, zone; float a, b, tau, t0; uint32_t seed; } g_tcn;
++/* TCNOISE two-level model (2026-12-26 correction, docs/sim/TCNOISE_STUDY.md section 8): KILN_TCNOISE_LEVEL="zone,H0,H1,decay_s[,T0[,seed]]". The RAW reading (the value the executor and the Pico get,
++ * before the executor's lag compensation) is H(t) higher while the zone's own relay is closed and exact while it is open: a two-level offset that follows the relay within one sample and stays flat
++ * (what the owner kiln's raw reading does). H falls linearly from H0 at the onset (true sensor temperature reaching T0, default 940 C) to H1 after decay_s (8 C falling to 1.5 C in 7200 s; or
++ * H0 = H1 for a constant step); each edge draws its own scale 0.75 to 1.25 (the seed selects the draw). */
++static struct { int init, zone, level; float a, b, tau, t0, h0, h1, decay_s, age_s, scale; uint32_t seed; } g_tcn;
+ static void tcn_init(void)
+ {
+     g_tcn.init = 1, g_tcn.zone = -1;
+     const char *e = getenv("KILN_TCNOISE");
++    const char *lv = getenv("KILN_TCNOISE_LEVEL");
++    if ((!e || !*e) && lv && *lv) {
++        double h0 = 8, h1 = 1.5, dec = 7200, t0 = 940, seed = 77; int z = 2;
++        if (sscanf(lv, "%d,%lf,%lf,%lf,%lf,%lf", &z, &h0, &h1, &dec, &t0, &seed) < 1) return;
++        g_tcn.level = 1, g_tcn.zone = z, g_tcn.h0 = (float)h0, g_tcn.h1 = (float)h1, g_tcn.decay_s = (float)(dec > 1 ? dec : 1), g_tcn.t0 = (float)t0, g_tcn.seed = (uint32_t)seed, g_tcn.scale = 1.0f;
++        return;
++    }
+     if (!e || !*e) return;
+     double a = 11, b = 2.5, tau = 15, t0 = 940, seed = 77; int z = 2;
+     if (sscanf(e, "%d,%lf,%lf,%lf,%lf,%lf", &z, &a, &b, &tau, &t0, &seed) < 1) return;
+@@ -704,6 +715,14 @@ static void tcn_step(sim_kiln_state_t *s, const sim_kiln_cfg_t *cfg, const float
+     const bool on = (cfg->ok4.on && cfg->ok4.one_zone ? duty[0] : duty[z]) > 0.5f;
+     float ramp = (s->zone[z].sensor_c - g_tcn.t0) / 10.0f; ramp = ramp < 0.0f ? 0.0f : (ramp > 1.0f ? 1.0f : ramp);
+     if (!s->tcn_have_prev[z]) s->tcn_have_prev[z] = true, s->tcn_prev_on[z] = on;
++    if (g_tcn.level) {
++        if (ramp > 0.0f) g_tcn.age_s += dt_s;
++        const float frac = g_tcn.age_s >= g_tcn.decay_s ? 1.0f : g_tcn.age_s / g_tcn.decay_s;
++        const float h = g_tcn.h0 + (g_tcn.h1 - g_tcn.h0) * frac;
++        if (on != s->tcn_prev_on[z]) { s->tcn_edges++; g_tcn.scale = 0.75f + 0.5f * tcn_unit(s); s->tcn_prev_on[z] = on; }
++        s->tcn_x[z] = on ? h * g_tcn.scale * ramp : 0.0f;
++        return;
++    }
+     if (on != s->tcn_prev_on[z]) {
+         s->tcn_edges++;
+         const float scale = 0.75f + 0.5f * tcn_unit(s);
+diff --git a/firmware/KilnFW/App/test/test_profile_executor_prestart.c b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+index 11809590e..868f49117 100644
+--- a/firmware/KilnFW/App/test/test_profile_executor_prestart.c
++++ b/firmware/KilnFW/App/test/test_profile_executor_prestart.c
+@@ -1114,9 +1114,18 @@ bool zones_config_get_fuzzy_strength_pct(uint8_t zone_index, float *out_pct)
+     return s_test_fuzzy_strength_present;
+ }
+ 
++extern float g_stub_guard_extra[5]; extern bool g_stub_guard_extra_present; /* defined below */
+ bool zones_config_get_cross_zone_delta(uint8_t zone_index, float *out_max_delta_c)
+ {
+     (void)zone_index;
++    /* LOGTUNE2 study patch (scratch, never committed): RX_XZONE_C=<delta C> [RX_XZONE_PERIOD_S=<s>] turns guard 8 on, as the owner set it (150 C for 1800 s) */
++    const char *xz = getenv("RX_XZONE_C");
++    if (xz && atof(xz) > 0.0) {
++        if (out_max_delta_c) *out_max_delta_c = (float)atof(xz);
++        g_stub_guard_extra[4] = getenv("RX_XZONE_PERIOD_S") ? (float)atof(getenv("RX_XZONE_PERIOD_S")) : 1800.0f;
++        g_stub_guard_extra_present = true;
++        return true;
++    }
+     if (out_max_delta_c) *out_max_delta_c = 0.0f;
+     return false;
+ }

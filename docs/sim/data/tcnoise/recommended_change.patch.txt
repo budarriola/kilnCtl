@@ -1,0 +1,41 @@
+TCNOISE recommended change (a) + (c), patch text. NOT applied, NOT compiled except `arm-none-eabi-gcc -fsyntax-only` of tc_noise_detect.c.
+Size S to M. Shipped behaviour of a healthy kiln must stay bit-identical (the detector only reads; nothing changes a reading).
+
+NEW  firmware/KilnFW/App/drivers/control/tc_noise_detect.h, tc_noise_detect.c     (pure core, copy from data/tcnoise/recommended/)
+NEW  firmware/KilnFW/App/test/test_tc_noise_detect.c                                (from recommended/test_tc_noise_detect.c.txt; register in build_host_tests.ps1 next to test_tc_reading_hold.c, and in the C source list of the executor host tests)
+
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h   (zone_runtime_t, next to the tcstep fields)
++    tc_noise_t tn;          /* TCNOISE: advice-only detector of a reading that follows the zone's own relay (tc_noise_detect.h); latch lasts the firing */
++void tcnoise_tick(uint8_t zi, const float *raw_c, const bool *ok);   /* next to tcstep_tick */
+
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c   (next to tcstep_tick, same shared 10 s sample clock)
++RT_NOINLINE void tcnoise_tick(uint8_t zi, const float *raw_c, const bool *sensor_ok)
++{
++    zone_runtime_t *z = &s_exec.zones[zi];
++    if (!s_exec.ts_due || s_exec.state != PROFILE_EXEC_RUNNING || !z->active || z->rt_active) return;   /* held readings (tc_held) are not samples either */
++    if (z->tc_held) return;
++    const bool was = z->tn.latched;
++    /* raw_c, not actual_c: the detector must see the reading the guards see; the relay state is the zone's own command */
++    tc_noise_sample(&z->tn, raw_c[zi], sensor_ok[zi], z->relay_commanded_on, s_exec.elapsed_s_u32, tc_noise_dmin_c(tcnoise_zone_rate_c_per_s(zi)));
++    if (!was && z->tn.latched)
++        ESP_LOGW(PE_TAG, "zone %u thermocouple reading jumps when the zone's heater switches (%+.0f C); check the thermocouple, its tube and wiring, the firing continues", (unsigned)zi + 1u, (double)z->tn.last_step_c);
++}
+   (tcnoise_zone_rate_c_per_s = max(max_ramp_c_per_hr / 3600, 0.108); clear the latch with tc_noise_clear_latch() where tc_step_c is cleared at start)
+
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c            (line ~2597, after the tcstep_tick call)
+             tcstep_tick(zi, raw_c, sensor_ok, dt_s); /* tcstep: persisting reading-step notice, advice only */
++            tcnoise_tick(zi, raw_c, sensor_ok);      /* tcnoise: reading follows the zone's own relay, advice only */
+
+Status / UI: add `tc_noise` (0/1) per zone to /api/profile_exec next to `tc_step_c`, one web notice line "Zone N: its thermocouple reading jumps whenever its heater switches. Check the thermocouple, its tube and the wiring (kiln cold)." (advice only, never a setup item, never "Setup NOT complete": owner decision 2026-12-18). No LCD line (LCD pages must not scroll).
+
+Autotune flag (c): in autotune_engine_allzones*.c run the same tc_noise_sample on the engine's 10 s sample of each zone (readings from thermo_channels_read, relay state = the engine's own command); on a latched zone set AUTOTUNE_AZ_RF_TC_DISTURBED (new bit of the per-zone result flags, autotune_engine.h) and add its name "tc_disturbed" to k_az_res_flag_names in drivers/http/dashboard_autotune_http.c (load_flag_tables in docs/sim/data/ownerkiln/ownerkiln_rows.py fails loudly if a bit has no name). The flag NEVER refuses and never changes the result kind or `storable`.
+
+NOT in this change (candidate b, only if the owner wants it after the kiln is fixed): slew limiter tc_noise_slew(out, in, 0.15 C/s, dt) on zr->actual_c ONLY, applied before tc_lag_comp_step, only while z->tn.latched; guards keep raw_c.
+
+Tests it needs
+ 1. test_tc_noise_detect.c.txt (latch / no latch / window / lifetime / dmin / slew).
+ 2. A host test: a firing replayed with the detector compiled in and a healthy sim has no latch on any zone and the run record is byte-identical to the run without the call (hash).
+ 3. test_autotune_engine_prestart: a zone whose reading is driven with the real pattern (off sample -11 C, +2 +2 +1 +0.3 after) gets AUTOTUNE_AZ_RF_TC_DISTURBED; the result kind and storable are unchanged against the same run without the pattern.
+ 4. A web status test: tc_noise appears only once latched; the notice text is not in the setup list.
+ 5. Negative tests through tools/negtest.ps1 (not run here): TCN_D_MIN_C 5 -> 15, TCN_N_EV 3 -> 1, drop the edge condition, drop the sign check, window 1800 -> 100000: each must fail a named check of test 1.
+ 6. Replay of the real log through the C core (the host test can read data/tcnoise/readings_cols.csv columns): first latch at 06:31:30Z for z0, never for z1 and z2 (expected from docs/sim/tcnoise_detector.py).

@@ -1,0 +1,6 @@
+  detail zone HRC DWELL_FINISH soaked 0 dwell_n 1440 t_test 931.1 why dwell ended at the 4 h maximum without settling: flagged not soaked
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.8048 wmean 0.7982
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 0 dz_conv 1 u_inf 0.2052 wmean 0.0000
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.9260 wmean 0.9164
+autotune: state 5 (DONE) flags 0x10346, ended at 52542 s (14.60 h), T_test 931 C, dwell 14400 s, peak 939 C, reason "dwell ended at the 4 h maximum without settling: flagged not soaked"
+  phases: RAMP@1s HOLD@26261s CLIMB@29854s SETTLE@31051s DWELL@38441s; checkpoint tick 29851, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 3600 s remaining

@@ -21,6 +21,7 @@
 // doc comment on that section, and reboot_announce.h's comment two lines up
 // for the precedent this follows.
 #include "safety_core.h"
+#include "kiln/read_order.h"
 #include "ct_blind_policy.h" // PN-02
 #include "trip_seq.h" // trip_seq_next(), F4 (link-free header; link_frame.h is off limits here)
 #include "hal_barrier.h" // HAL_DMB(): publish/acquire of the trip-event fields across cores, F5
@@ -45,6 +46,7 @@
 #include "watchdog_task.h"
 
 #include "boot_reason.h"
+#include "own_ok_persist.h"
 #include "clock_health.h" // 2026-08-23 stalled-get_absolute_time() detector, see its own header comment
 #include "tick_timing.h" // 2026-08-27 audit items 1/2: measured dt_s and snapshot freshness -- see its own header comment
 #include "clear_trip_diag.h" // 2026-08-23 round 4, CLEAR_TRIP crash checkpoints that survive the reboot -- see its own header comment
@@ -72,6 +74,7 @@
                               // link->safety_core boundary tools/check_isolation.ps1 enforces.
 #include "relay_grace.h" // relay_energize_allowed_during_update() -- see safety_core_request_enable()
 #include "relay_owner.h"
+#include "max31856_tc_range_policy.h" // AT: zone TC plausibility for the zone reduction
 #include "safety_guards.h"
 #include "snapshots.h" // context_snapshot_t + link_task_get_context_snapshot()/
                         // link_task_get_degraded_no_context()/link_task_link_up()/
@@ -80,6 +83,7 @@
                         // #include naming "link"/"uart"; see snapshots.h's own doc comment
                         // on that section for the full reasoning, and reboot_announce.h's
                         // comment just above for the precedent this follows.
+#include "sensor_reverify.h"
 #include "thermo_task.h"
 #include "update_task.h" // update_task_transfer_active() -- NOT link/uart-shaped (no "link"/"uart"
                           // substring, tools/check_isolation.ps1's actual grep target), and this
@@ -283,8 +287,10 @@ static safety_guard_cfg_t s_guard_cfg;
 // boot, so the very first sighting of a zone can never manufacture a false
 // "advancing" (or "stalled") verdict by comparing against zero-initialized
 // state that was never a real reading.
-static uint8_t s_borrowed_last_sample_counter[CONTEXT_SNAPSHOT_MAX_ZONES];
-static bool    s_borrowed_sample_counter_known[CONTEXT_SNAPSHOT_MAX_ZONES];
+// AT (owner 2026-11-19): per-zone freshness trackers for the zone TC reduction
+// (context_reduce_hottest()). Every fitted zone is an in-chamber TC for S1/S2/S8.
+static context_zone_track_t s_zone_track[CONTEXT_SNAPSHOT_MAX_ZONES];
+static uint8_t s_proof_last_gen; /* j7ride: the snapshot proof generation the trackers were last reset for */
 
 // Edge-latch for the borrowed-channel tc_type mismatch diagnostic
 // (context_borrowed_type_mismatch(), snapshots.h) -- docs/THERMOCOUPLE.md
@@ -313,6 +319,24 @@ static bool s_unconfigured_armed_warned;
 // unclearable trip off a reading nothing has calibrated.
 static bool s_current_sensing_commissioned = false;
 static safety_guard_state_t s_guard_state;
+// Owner 2026-11-29: S7 latched at the previous deliberate reboot (boot_reason_estop_latched_at_reboot, set by
+// main.c before the scheduler starts). OR-ed into the first tick's estop_pressed so S7 latches through the normal
+// trip path regardless of GPIO9; kept ORed on every tick until S7 has actually latched once (an earlier-evaluated
+// trip such as CONFIG_CORRUPT or S6a may take the single reason first). Adds no stack: a static and a conditional.
+static volatile bool s_estop_restore_pending;
+static volatile bool s_s9_restore_pending; // L1: S9 latched before a watchdog reset
+static inline void safety_core_restore_consume_if_latched(void)
+{
+    if (s_estop_restore_pending && s_guard_state.is_tripped && s_guard_state.reason == SAFETY_TRIP_ESTOP) {
+        s_estop_restore_pending = false;
+        boot_reason_hold_estop(false);
+    }
+}
+// Last tick's S9 gate inputs, published for safety_core_s9_evidence_building() (update reboot/rollback gate).
+// Statics, not a recompute of safety_core_build_input() from another task.
+static volatile bool s_last_current_sensing_disabled;
+static volatile bool s_last_any_current_present;
+static volatile bool s_last_current_sensing_commissioned;
 
 // Copies every commissioned threshold out of config_store into s_guard_cfg.
 //
@@ -355,23 +379,12 @@ static void safety_core_load_guard_cfg(const config_store_record_t *rec)
     // cannot express "unset" (CHAMBER_AGREED is 0, which is also the
     // zero-init value AND the value that arms S2/S10), so the validity flag
     // carries that -- see safety_guards.h's tc_placement_valid comment.
-    s_guard_cfg.tc_placement_valid = (rec->fields_set & CONFIG_STORE_SET_TC_PLACEMENT_MODE) != 0u;
-    s_guard_cfg.tc_placement_mode = (rec->tc_placement_mode == CONFIG_STORE_TC_PLACEMENT_EXTERNAL_OVERHEAT)
-                                         ? SAFETY_TC_EXTERNAL_OVERHEAT
-                                         : SAFETY_TC_CHAMBER_AGREED;
-
-    // tc_source gates S13. OWN_J7 is the conservative uncommissioned reading
-    // (safety_guards.h). sample_counter_advancing (safety_core_build_input())
-    // now has a real producer -- see that call site -- so BORROWED_ZONE/BOTH
-    // is safe to commission once borrowed_zone_index is also set.
+    // AT (owner 2026-11-19): tc_placement_mode and tc_source are DEPRECATED and ignored.
+    // The own J7 TC is always an in-chamber TC alongside the zones, so S2/S10 always run
+    // (CHAMBER_AGREED); the stored values stay readable for backup round trips only.
+    s_guard_cfg.tc_placement_valid = true;
+    s_guard_cfg.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
     s_guard_cfg.tc_source = SAFETY_TC_SOURCE_OWN_J7;
-    if (rec->fields_set & CONFIG_STORE_SET_TC_SOURCE) {
-        if (rec->tc_source == CONFIG_STORE_TC_SOURCE_BORROWED_ZONE) {
-            s_guard_cfg.tc_source = SAFETY_TC_SOURCE_BORROWED_ZONE;
-        } else if (rec->tc_source == CONFIG_STORE_TC_SOURCE_BOTH) {
-            s_guard_cfg.tc_source = SAFETY_TC_SOURCE_BOTH;
-        }
-    }
 
     // S5 / S11 / S12 / S13 / S2 / S3 / S6b / S9 / S10 windows and thresholds.
     // Each of these is a "0 -> documented default" field in safety_guards.c's
@@ -451,6 +464,17 @@ static void safety_core_load_guard_cfg(const config_store_record_t *rec)
     config_store_effective_zone_ct_channel(rec, s_guard_cfg.zone_ct_channel);
     s_guard_cfg.zone_ct_channel_valid =
         (rec->fields_set & CONFIG_STORE_SET_ZONE_CT_CHANNEL) != 0u;
+
+    // M2: a committed non-identity ct_channel_map with no committed zone_ct_channel makes the legacy per_zone S14
+    // arm skip (safety_guards.c); see safety_guard_cfg_t::ct_channel_map_nonidentity.
+    s_guard_cfg.ct_channel_map_nonidentity = false;
+    if ((rec->fields_set & CONFIG_STORE_SET_CT_CHANNEL_MAP) != 0u) {
+        for (unsigned ch = 0; ch < 3; ch++) {
+            if (rec->ct_channel_map[ch] != (uint8_t)ch) {
+                s_guard_cfg.ct_channel_map_nonidentity = true;
+            }
+        }
+    }
 
     // S9's gate on whether the current reading is a MEASUREMENT or a
     // heuristic. 2026-08-27: safety_guards.c gained
@@ -808,6 +832,17 @@ static safety_guard_input_t safety_core_build_input(void)
     // is that it is derived FROM this same clock -- feeding a clock-derived
     // number back into its own stall detector would make a stalled clock
     // measure itself as healthy (dt_s would stall right alongside now_ms).
+    // Stamp first, clock second (docs/agent_rules/FIRMWARE_GOTCHAS.md): the link task and the sensor tasks stamp
+    // these records from the same clock, so a record read AFTER now_ms can be newer than now_ms; the unsigned age
+    // then wraps to about 49 days (context "stale", current "stale", reboot grace "expired" for good).
+    // Every record whose age is computed from now_ms below is therefore read here, before the clock.
+    context_snapshot_t ctx;
+    const bool ctx_published = link_task_get_context_snapshot(&ctx);
+    current_snapshot_t current;
+    current_task_get_snapshot(&current);
+    uint32_t announced_at_ms = 0;
+    const bool announced = reboot_announce_get(&announced_at_ms);
+    KILN_READ_ORDER_FENCE();
     uint32_t now_ms = to_ms_since_boot(get_absolute_time());
     bool clock_stalled =
         clock_health_observe(&s_clock_health, now_ms, SAFETY_CORE_DT_NOMINAL_S);
@@ -890,9 +925,8 @@ static safety_guard_input_t safety_core_build_input(void)
     // the grace window", and the safe answer to an unanswerable question
     // here is "not suppressed", exactly like a boot that was never announced
     // at all.
-    uint32_t announced_at_ms = 0;
     bool reboot_grace_active = false;
-    if (!clock_stalled && reboot_announce_get(&announced_at_ms)) {
+    if (!clock_stalled && announced) {
         // Unsigned subtraction is deliberately safe here even across a
         // pico/time wraparound: both operands come from the same
         // to_ms_since_boot() clock, so (now_ms - announced_at_ms) wraps
@@ -914,8 +948,7 @@ static safety_guard_input_t safety_core_build_input(void)
     // pushes into it" discipline as the thermo snapshot above. This was the
     // TODO (Phase 7) this function carried for every prior pass: context_
     // snapshot_t is now actually read, not just declared reachable.
-    context_snapshot_t ctx;
-    bool ctx_published = link_task_get_context_snapshot(&ctx);
+    // (ctx was read above, before the clock.)
 
     // "Stale context is no context" -- collapses never-received, stale, a
     // version mismatch (DEGRADED_NO_CONTEXT, SAFETY_MODEL.md section 6a:
@@ -971,11 +1004,12 @@ static safety_guard_input_t safety_core_build_input(void)
     // tick", the same inactive treatment as context_valid == false itself
     // (safety_guards.c resets S2/S10's own accumulators either way).
     uint8_t zone_count = 0;
+    uint8_t s2_only_zone_count = 0;
     float   max_zone_setpoint_c = 0.0f;
     float   nearest_zone_measured_c = 0.0f;
     if (context_valid) {
         context_reduce_zones(&ctx, thermo.tc_c, &zone_count, &max_zone_setpoint_c,
-                              &nearest_zone_measured_c);
+                              &nearest_zone_measured_c, &s2_only_zone_count);
     }
 
     // S3/S4/S6b/S11's current-presence fact -- current_task is a real, already-
@@ -989,8 +1023,7 @@ static safety_guard_input_t safety_core_build_input(void)
     // regardless of context (SAFETY_MODEL.md section 2: "a quiet link with
     // current flowing" needs current sensing to work even with no ESP
     // context at all).
-    current_snapshot_t current;
-    current_task_get_snapshot(&current);
+    // (current was read above, before the clock.)
     // 2026-08-24: current_any_present() used to take i_present_a here and
     // recompute amps[n] > i_present_a itself (this file kept its own
     // SAFETY_CORE_I_PRESENT_A_DEFAULT copy of the substitution, removed
@@ -1096,35 +1129,24 @@ static safety_guard_input_t safety_core_build_input(void)
         safety_tc_not_installed_declared = s_last_good_tc_not_installed_declared;
     }
 
-    // S13's sample_counter_advancing. GUARD_TEST_MATRIX.md section 6 (row
-    // S13) found the actual gap: `borrowed_zone_index` IS a real config_store
-    // field (config_store.h/.c, config_params.c param 0x0102) -- the comment
-    // that used to sit here, claiming it "does not exist anywhere in this
-    // codebase yet", was written before that field landed and went stale.
-    // The real gap was always the one-step plumbing GUARD_TEST_MATRIX.md
-    // describes: nothing read it back out to decide whether the context
-    // frame's per-zone sample_counter was moving. Fixed here by calling
-    // snapshots.h's context_borrowed_sample_counter_advancing() -- see that
-    // function's own doc comment for the zone_index-vs-array-position
-    // subtlety and the "missing zone doesn't reset the remembered counter"
-    // rule. Indexed into the file-static last-seen arrays by
-    // cfg_rec.borrowed_zone_index itself (always 0..2, config_params.c's
-    // CHECK_U8_MAX(2u) on param 0x0102), which is safe to do even when the
-    // index is uncommissioned (defaults to 0, config_store.c's zero-record) --
-    // have_index below is what actually gates whether the result means
-    // anything, not the array indexing.
-    bool sample_counter_advancing = context_borrowed_sample_counter_advancing(
-        &ctx, context_valid, (cfg_rec.fields_set & CONFIG_STORE_SET_BORROWED_ZONE_INDEX) != 0u,
-        cfg_rec.borrowed_zone_index, &s_borrowed_sample_counter_known[cfg_rec.borrowed_zone_index],
-        &s_borrowed_last_sample_counter[cfg_rec.borrowed_zone_index]);
-
-    // PN-01 inputs (consumed in the guard input below).
-    bool    use_borrowed_tc = (s_guard_cfg.tc_source == SAFETY_TC_SOURCE_BORROWED_ZONE);
-    float   borrowed_c = 0.0f;
-    uint8_t borrowed_fault = 0u;
-    bool    borrowed_ok = use_borrowed_tc && context_borrowed_guard_reading(
-        &ctx, context_valid, (cfg_rec.fields_set & CONFIG_STORE_SET_BORROWED_ZONE_INDEX) != 0u,
-        cfg_rec.borrowed_zone_index, &borrowed_c, &borrowed_fault);
+    // AT: reduce every zone TC (hottest working reading, working count, stall flag) for
+    // S1/S2/S8/S13. s6b_active is the link-dead condition S6b trips on.
+    context_zone_reduction_t zone_red;
+    if (context_valid) {
+        (void)context_proof_gen_sync(s_zone_track, &s_proof_last_gen, ctx.proof_gen); /* capability is re-earned per ESP session (j7ride) */
+    }
+    context_reduce_hottest_ex(&ctx, context_valid, !link_task_link_up(), now_ms,
+                              (cfg_rec.borrowed_stale_s > 0u && cfg_rec.borrowed_stale_s <= 10u)
+                                  ? (float)cfg_rec.borrowed_stale_s : 10.0f, /* AT-12: cap at 10 s */
+                              s_zone_track, max31856_tc_range_is_plausible, max31856_tc_range_is_above_max,
+                              &zone_red);
+    // j7ride (owner 2026-12-20): the PROVEN subset of the working zones (conversion counter live, value not stuck) is
+    // used ONLY to decide whether a lost own thermocouple may be tolerated (safety_guards.c). S1/S2/S8/SR-33 keep judging
+    // every WORKING zone, proven or not: a hot reading is never excluded from the trip direction (review H1). With an
+    // ESP older than protocol 20 proof_capable stays false and everything is as before.
+    // proof_capable = peer protocol >= 20 AND at least one zone's conversion counter has advanced since this session's announce.
+    // An ESP at protocol 20 whose DRDY provider is missing never advances it, so every rule stays the pre-20 rule (guard_zones_work).
+    const bool proof_capable = context_proof_capable(context_valid, ctx.conv_counter_valid, s_zone_track);
 
     // docs/THERMOCOUPLE.md "Type checking a borrowed channel" / THERMOCOUPLE.md's
     // own open checklist item -- same have_index gate as sample_counter_advancing
@@ -1282,11 +1304,10 @@ static safety_guard_input_t safety_core_build_input(void)
     // not be allowed to arm or clear S14 any more than it may arm/clear
     // S3/S4/S9 above. relay_commanded_now_for_ct[ch] answers "is THIS
     // channel's own mapped relay commanded on right now", read from
-    // ctx.relay_now_mask at bit ct_channel_map[ch] -- zone/relay ids and
-    // relay_now_mask bit positions are both 0-2 for the three heated zones
-    // (config_store.h's own "zone/relay id" comment on ct_channel_map;
-    // relay_now_mask's bits 0-3 cover relays 1-4, of which relays 1-3 are
-    // the three zone heaters this guard cares about). Requires the whole
+    // ctx.relay_now_mask at bit ct_channel_map[ch]. The map value is a RELAY
+    // index 0-3 (relay_now_mask bits 0-3 are the four contactors K3/J8, K5/J11,
+    // K2/J4, K1/J3; any relay may drive any zone, so it is not a zone id).
+    // Requires the whole
     // ct_channel_map group to be commissioned (CONFIG_STORE_SET_CT_CHANNEL_
     // MAP) as well as context_valid -- an uncommissioned map has nothing
     // meaningful to index relay_now_mask with.
@@ -1333,14 +1354,10 @@ static safety_guard_input_t safety_core_build_input(void)
             clipped_for_ct[ch] = current.clipped[ch];
         }
     }
-    if (context_valid && (cfg_rec.fields_set & CONFIG_STORE_SET_CT_CHANNEL_MAP) != 0u) {
-        for (unsigned ch = 0; ch < 3; ch++) {
-            uint8_t relay_id = cfg_rec.ct_channel_map[ch];
-            if (relay_id < 3u) {
-                relay_commanded_now_for_ct[ch] = (ctx.relay_now_mask & (1u << relay_id)) != 0u;
-            }
-        }
-    }
+    bool relay_commanded_now_for_zone[3] = { false, false, false };
+    context_build_commanded_now(&ctx, context_valid, cfg_rec.ct_channel_map,
+                                (cfg_rec.fields_set & CONFIG_STORE_SET_CT_CHANNEL_MAP) != 0u,
+                                relay_commanded_now_for_ct, relay_commanded_now_for_zone);
 
     // S14 (summed topology)/S15. Per-ZONE commanded-now, straight off
     // ctx.relay_now_mask by zone id (0-2) -- unlike relay_commanded_now_
@@ -1350,13 +1367,6 @@ static safety_guard_input_t safety_core_build_input(void)
     // it happens to name. Gated on context_valid alone (not on ct_channel_
     // map being commissioned) since summed mode's S14/S15 do not consult
     // that map at all -- see safety_guards.c's summed-topology block.
-    bool relay_commanded_now_for_zone[3] = { false, false, false };
-    if (context_valid) {
-        for (unsigned z = 0; z < 3; z++) {
-            relay_commanded_now_for_zone[z] = (ctx.relay_now_mask & (1u << z)) != 0u;
-        }
-    }
-
     // S2/S3/S4 SIM_PLANT disable (TODO.md "Honour the SIM_PLANT flag"). See
     // safety_guard_input_t::sim_plant_disable_active's own comment
     // (safety_guards.h) for the full reasoning -- in short, this ANDs the
@@ -1395,16 +1405,16 @@ static safety_guard_input_t safety_core_build_input(void)
         // PN-01: in BORROWED_ZONE mode S1/S5/S11/S12 run on the borrowed zone's
         // measured_c (invalid when absent/stale/non-finite -> S5 handles it),
         // not the Pico's own J7. The cold junction stays the Pico's own.
-        .tc_valid = use_borrowed_tc ? borrowed_ok : (thermo.valid && thermo_fresh),
-        .tc_c = use_borrowed_tc ? (borrowed_ok ? borrowed_c : NAN) : thermo.tc_c,
+        .tc_valid = thermo.valid && thermo_fresh,
+        .tc_c = thermo.tc_c,
         // TC sheath lag (0x010B) is a fact about the Pico's own J7 probe:
         // none for a borrowed zone reading, none for a stale snapshot.
-        .tc_lead_c = (use_borrowed_tc || !thermo_fresh) ? 0.0f : thermo.tc_lead_c,
+        .tc_lead_c = (!thermo_fresh) ? 0.0f : thermo.tc_lead_c,
         .cj_c = thermo.cj_c,
         .cj_invalid = !thermo.cj_valid || !thermo_fresh, // review saftyfx6 F5
-        .fault_bits = use_borrowed_tc ? (borrowed_ok ? borrowed_fault : 0u) : thermo.fault_bits,
-        .spi_failed = use_borrowed_tc ? false : thermo.spi_failed,
-        .safety_tc_not_installed_declared = safety_tc_not_installed_declared && !use_borrowed_tc,
+        .fault_bits = thermo_fresh ? thermo.fault_bits : 0u, /* LOW-5: a stale snapshot grants no own-fault tolerance */
+        .spi_failed = thermo.spi_failed,
+        .safety_tc_not_installed_declared = safety_tc_not_installed_declared,
         .estop_pressed = discrete_task_estop_pressed(),
         // S6a, the sibling of estop_pressed above and read exactly the same
         // way: discrete_task samples GPIO10 as `!gpio_get(...)` (active low)
@@ -1417,6 +1427,9 @@ static safety_guard_input_t safety_core_build_input(void)
         .context_valid = context_valid,
         .sim_plant_disable_active = sim_plant_disable_active,
         .zone_count = zone_count,
+        .s2_only_zone_count = s2_only_zone_count,
+        .proof_capable = proof_capable,
+        .zone_proven_count = proof_capable ? zone_red.proven_count : 0u,
         .max_zone_setpoint_c = max_zone_setpoint_c,
         .nearest_zone_measured_c = nearest_zone_measured_c,
         .any_current_present = any_current_present,
@@ -1424,7 +1437,15 @@ static safety_guard_input_t safety_core_build_input(void)
         .current_sensing_disabled = cts_disabled,
         .relay_commanded_recently = relay_commanded_recently,
         .relay_commanded_continuously = relay_commanded_continuously,
-        .sample_counter_advancing = sample_counter_advancing,
+        .zone_hot_max_c = zone_red.hot_max_c,
+        .zone_working_count = zone_red.working_count,
+        .zone_ok = {zone_red.working[0], zone_red.working[1], zone_red.working[2]},
+        .zone_c = {zone_red.c[0], zone_red.c[1], zone_red.c[2]},
+        .zone_tcrange = {zone_red.tcrange[0], zone_red.tcrange[1], zone_red.tcrange[2]},
+        .zone_open = {zone_red.open[0], zone_red.open[1], zone_red.open[2]},
+        .zone_stalled_any = zone_red.stalled_any,
+        .zone_over_any = zone_red.over_any,
+        .zone_over_c = zone_red.over_c,
         .link_up = link_task_link_up(),
         .reboot_grace_active = reboot_grace_active,
         // S9's "did the hardware actually respond". The INVERSE of
@@ -1509,6 +1530,11 @@ static void safety_core_task(void *arg)
     (void)arg;
 
     safety_guards_reset(&s_guard_state);
+    // AT-15: benign reboot of an active firing keeps the own-TC ride-through allowance.
+    bool own_ok_persisted = false;
+    if (own_ok_persist_restored()) {
+        safety_guards_restore_ride_through(&s_guard_state);
+    }
     s_have_good_guard_cfg = false;
     s_last_good_tc_not_installed_declared = false;
 
@@ -1518,8 +1544,27 @@ static void safety_core_task(void *arg)
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(SAFTYFW_PERIOD_SAFETY_CORE_MS));
 
         safety_guard_input_t input = safety_core_build_input();
+        if (s_estop_restore_pending) {
+            input.estop_pressed = true;
+        }
+        s_last_current_sensing_disabled = input.current_sensing_disabled;
+        s_last_any_current_present = input.any_current_present;
+        s_last_current_sensing_commissioned = input.current_sensing_commissioned;
 
-        bool newly_tripped = safety_guards_tick(&s_guard_state, &s_guard_cfg, &input);
+        bool s9_restored = false;
+        if (s_s9_restore_pending) {
+            s_s9_restore_pending = false;
+            s9_restored = safety_guards_restore_trip(&s_guard_state, SAFETY_TRIP_INEFFECTIVE);
+        }
+        bool newly_tripped = safety_guards_tick(&s_guard_state, &s_guard_cfg, &input) || s9_restored;
+        safety_core_restore_consume_if_latched();
+        if (s_guard_state.s5_own_ok_in_run && own_ok_persisted) {
+            own_ok_persist_write(true); // AT-23: idempotent re-assert; a recovered 0xD9 mark clears slot 5
+        }
+        if (s_guard_state.s5_own_ok_in_run != own_ok_persisted) {
+            own_ok_persisted = s_guard_state.s5_own_ok_in_run; // AT-15: persist on change only
+            own_ok_persist_write(own_ok_persisted);
+        }
         if (newly_tripped) {
             // SAFETY_MODEL.md section 6's 4-step trip order: (1) relay_owner
             // de-energizes K4 first, before anything else, before logging;
@@ -1663,6 +1708,7 @@ static void safety_core_task(void *arg)
                                       0u);
 
                 try_clear_result = safety_guards_try_clear(&s_guard_state, &s_guard_cfg, &input);
+                safety_core_restore_consume_if_latched();
 
                 s_clear_trip_post_call_count++; // reached iff the call above actually returned
                 clear_trip_diag_mark(CLEAR_TRIP_DIAG_STAGE_POST_TRY_CLEAR, reason_u8, fault_bits_u8,
@@ -1688,6 +1734,9 @@ static void safety_core_task(void *arg)
                 // runs this same tick, right after this block) makes the
                 // actual attempt.
                 s_clear_command_owed = true;
+                // Owner 2026-11-29: an operator clear wipes the persisted S7 flag so a cleared S7 never
+                // comes back after a reboot.
+                boot_reason_clear_trip();
             }
 
             s_clear_trip_processed++;
@@ -1758,6 +1807,32 @@ void safety_core_get_output_status(bool *out_relay_energized, bool *out_heating_
     if (out_heating_enabled) {
         *out_heating_enabled = (relay_owner_get_state() == RELAY_OWNER_STATE_ARMED);
     }
+}
+
+void safety_core_restore_estop_latch(void)
+{
+    s_estop_restore_pending = true;
+    boot_reason_hold_estop(true);
+}
+
+void safety_core_restore_s9_latch(void)
+{
+    s_s9_restore_pending = true;
+}
+
+// j7ride diagnostic (debug stats, no wire field is spare): the longest run, in heat-requested seconds, that a
+// forwarded zone's value stayed bit-identical since boot (saturating). Lets the real kiln confirm the 60 s
+// stuck-value window (CONTEXT_PROVEN_VALUE_WINDOW_S) against the converter noise actually seen.
+uint16_t safety_core_zone_longest_identical_s(uint8_t zone_index)
+{
+    return (zone_index < CONTEXT_SNAPSHOT_MAX_ZONES) ? s_zone_track[zone_index].longest_identical_s : 0u;
+}
+
+bool safety_core_s9_evidence_building(void)
+{
+    return safety_guards_s9_evidence_building(&s_guard_state, s_last_current_sensing_disabled,
+                                              s_last_any_current_present,
+                                              s_last_current_sensing_commissioned);
 }
 
 void safety_core_get_diag_status(safety_trip_t *out_trip_reason, bool *out_warn_active,
@@ -1971,6 +2046,14 @@ bool safety_core_request_enable(bool enable)
         return false;
     }
 
+    // Refuse the ON direction until the safety MAX31856 has been re-verified after a
+    // sensor-config change (tc_type reapply, including a skipped/diverged one):
+    // sensor_reverify.h. No timeout -- it never decays to "allowed".
+    if (enable && sensor_reverify_pending()) {
+        log_task_log(LOG_LEVEL_WARN, "request_enable", "refused: sensor re-verification pending");
+        return false;
+    }
+
     // safety_tc_installed (config param 0x0211) refusal -- the other half
     // of the S5 trade documented in safety_guards.c's grace-exceeded block
     // and in config_store.h's own field comment. When the operator has
@@ -1997,6 +2080,24 @@ bool safety_core_request_enable(bool enable)
         config_store_record_t cfg_rec;
         config_store_get_full_record(&cfg_rec);
         if (cfg_rec.safety_tc_installed == 0u) {
+            return false;
+        }
+        // AT-10 (owner 2026-11-19): a persistently faulted own TC never STARTS a firing. Ride-through
+        // (safety_guards.c s5_own_ok_in_run) covers only a fault that began mid-run.
+        // AT-16: refuse only on a PERSISTENT own-TC fault (S5's own count and time bars), not one
+        // glitch; and not before the guard has seen one own-TC sample since boot / trip clear.
+        if (!s_guard_state.s5_seen_read) {
+            log_task_log(LOG_LEVEL_WARN, "request_enable", "refused: no own TC sample yet");
+            return false;
+        }
+        // L4: not even for ~5 s after a boot or clear while the own TC is currently faulted: the persistence bars
+        // below only cover a glitch; a start needs a good latest own sample (ride-through allowance excepted).
+        if (safety_guards_s5_latest_sample_bad(&s_guard_state) && !s_guard_state.s5_own_ok_in_run) {
+            log_task_log(LOG_LEVEL_WARN, "request_enable", "refused: latest own TC sample is faulted");
+            return false;
+        }
+        if (safety_guards_s5_persistently_bad(&s_guard_state, &s_guard_cfg) && !s_guard_state.s5_own_ok_in_run) {
+            log_task_log(LOG_LEVEL_WARN, "request_enable", "refused: safety TC faulted");
             return false;
         }
 
@@ -2061,8 +2162,10 @@ uint32_t safety_core_ms_since_last_enable_true_request(bool *out_ever_seen)
     if (!s_last_enable_true_request_seen) {
         return UINT32_MAX;
     }
+    const uint32_t stamp_ms = s_last_enable_true_request_ms; // stamp first, clock second
+    KILN_READ_ORDER_FENCE();
     uint32_t now_ms = to_ms_since_boot(get_absolute_time());
-    return now_ms - s_last_enable_true_request_ms; // wraparound-safe unsigned subtraction
+    return now_ms - stamp_ms;
 }
 
 bool safety_core_start(void)

@@ -1,0 +1,16 @@
+v4_3z|L|1355|16|base
+v4_3z|L|1355|17|base
+v4_3z|B|1355|16|base
+v4_3z|B|1355|17|base
+v5_3z|L|1355|16|base
+v5_3z|L|1355|17|base
+v5_3z|B|1355|16|base
+v5_3z|B|1355|17|base
+v4_1z|L|1355|16|base
+v4_1z|L|1355|17|base
+v4_1z|B|1355|16|base
+v4_1z|B|1355|17|base
+v5_1z|L|1355|16|base
+v5_1z|L|1355|17|base
+v5_1z|B|1355|16|base
+v5_1z|B|1355|17|base

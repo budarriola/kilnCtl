@@ -2,7 +2,7 @@
 //
 // WI-3 (docs/SCENARIO_SIMULATION.md sec 2.4): gives "a PID tune that
 // was never good" a reproducible, interpretable, directional meaning by
-// running the project's OWN tuning rule (pid_autotune_tune_from_fopdt(),
+// running the project's OWN tuning rule (the SIMC rule (sim_simc_pid()),
 // real production code -- LINKED here, never reimplemented) against a
 // deliberately wrong {K, tau, L} model, with the wrongness stated as three
 // named factors on the TRUE plant's own FOPDT parameters.
@@ -39,10 +39,13 @@ sim_mistune_factors_t sim_mistune_factors(sim_mistune_level_t level);
 
 /* Builds model' = {true_k*mismatch_k, true_tau*mismatch_tau,
  * true_l*mismatch_l, valid=true} and calls
- * pid_autotune_tune_from_fopdt(&model', AUTOTUNE_RULE_SIMC, 0.0f) --
- * REAL production code, not a reimplementation. At SIM_MISTUNE_MATCHED this
+ * sim_simc_pid(&model', 0.0f) --
+ * the simulators' SIMC rule. At SIM_MISTUNE_MATCHED this
  * is exactly a direct call against the true model (all three factors are
  * 1.0), by construction -- not a special case in this function. */
+/* SIMC PID gains (series Td = L/2), simulators only. */
+autotune_gains_t sim_simc_pid(const fopdt_model_t *model, float lambda_s);
+
 autotune_gains_t sim_mistune_tune(float true_k_c_per_duty, float true_tau_s, float true_l_s,
                                    sim_mistune_level_t level);
 

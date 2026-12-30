@@ -2697,220 +2697,6 @@ def judge_ota_pico_refused_with_trip_pending(
 
 
 # ---------------------------------------------------------------------------
-# AT-* -- autotune on the 4W fixture (plan doc section 3.5, Wave 3 part A)
-# ---------------------------------------------------------------------------
-
-#: Stable prefix of AT-04's fixture-ceiling INCONCLUSIVE reason; the case keys its
-#: ceiling-vs-setpoint annotation on it.
-FIXTURE_AMPLITUDE_REASON = "fixture could not sustain the oscillation amplitude"
-
-
-def judge_autotune_fit(
-    method: str,
-    model_valid: bool,
-    baseline_c: Optional[float],
-    ambient_ref: float,
-    k_gain_c_per_duty: Optional[float],
-    tau_s: Optional[float],
-    max_temp_c: Optional[float],
-    tripped: bool,
-    relay_valid: bool = True,
-    relay_amplitude_c: Optional[float] = None,
-    swing_pp_c: Optional[float] = None,
-    min_relay_amplitude_c: float = 2.0,
-    rest_band_c: float = 2.0,
-    k_expected_c_per_duty: float = 38.0,
-    k_tol_fraction: float = 0.15,
-    tau_expected_s: float = 265.0,
-    tau_tol_fraction: float = 0.25,
-    max_temp_limit_c: float = 70.0,
-) -> CaseResult:
-    """AT-01 (method='step') / AT-04 (method='relay'): the run reaches a
-    fitted result; ``baseline_c`` within ``rest_band_c`` of the rested
-    ambient reference; fitted ``K`` within +-15% of the last committed
-    bench value (~38 C/duty, memory project_bench_is_a_4w_test_fixture);
-    ``tau`` within +-25% of ~265s; no trip; max temperature stayed under
-    70 C. AT-04's relay method gets one extra, plan-mandated escape hatch:
-    if the relay result is invalid *because the fixture could not sustain
-    the oscillation amplitude*, that is INCONCLUSIVE (with the amplitude
-    recorded), never a FAIL -- a real, expected limit of a ~4W fixture, not
-    a defect. Any other invalid-relay-result cause is still a FAIL."""
-    observed = {
-        "baseline_c": baseline_c, "ambient_ref": ambient_ref, "k_gain_c_per_duty": k_gain_c_per_duty,
-        "tau_s": tau_s, "max_temp_c": max_temp_c, "tripped": tripped,
-    }
-    if tripped:
-        return CaseResult(Verdict.FAIL, reason="a safety trip occurred during the run", observed=observed)
-    if max_temp_c is not None and max_temp_c >= max_temp_limit_c:
-        return CaseResult(
-            Verdict.FAIL,
-            reason=f"max temperature {max_temp_c:.1f}C reached/exceeded the {max_temp_limit_c:.0f}C limit",
-            observed=observed,
-        )
-    if method == "relay" and not relay_valid:
-        if relay_amplitude_c is not None and relay_amplitude_c < min_relay_amplitude_c:
-            if swing_pp_c is not None:
-                why = (
-                    f"relay swing {swing_pp_c:.2f}C peak-to-peak (amplitude {relay_amplitude_c:.2f}C) "
-                    f"< {min_relay_amplitude_c:.2f}C"
-                )
-            else:
-                why = f"({relay_amplitude_c:.2f}C < {min_relay_amplitude_c:.2f}C)"
-            return CaseResult(
-                Verdict.INCONCLUSIVE,
-                reason=f"{FIXTURE_AMPLITUDE_REASON}: {why}",
-                observed={**observed, "relay_amplitude_c": relay_amplitude_c, "swing_pp_c": swing_pp_c},
-            )
-        return CaseResult(
-            Verdict.FAIL, reason="relay result invalid for a reason other than insufficient amplitude",
-            observed={**observed, "relay_amplitude_c": relay_amplitude_c},
-        )
-    if not model_valid:
-        return CaseResult(Verdict.FAIL, reason="no fitted model was produced (model_valid is false)", observed=observed)
-    if baseline_c is None:
-        return CaseResult(Verdict.FAIL, reason="no valid baseline temperature reading", observed=observed)
-    if abs(baseline_c - ambient_ref) > rest_band_c:
-        return CaseResult(
-            Verdict.FAIL,
-            reason=f"baseline {baseline_c:.1f}C is more than {rest_band_c:.1f}C from the rested reference {ambient_ref:.1f}C",
-            observed=observed,
-        )
-    if k_gain_c_per_duty is None or abs(k_gain_c_per_duty - k_expected_c_per_duty) > k_tol_fraction * k_expected_c_per_duty:
-        return CaseResult(
-            Verdict.FAIL,
-            reason=f"fitted K={k_gain_c_per_duty!r} outside +-{k_tol_fraction*100:.0f}% of {k_expected_c_per_duty:.1f}C/duty",
-            observed=observed, expected={"k_expected_c_per_duty": k_expected_c_per_duty, "k_tol_fraction": k_tol_fraction},
-        )
-    if tau_s is None or abs(tau_s - tau_expected_s) > tau_tol_fraction * tau_expected_s:
-        return CaseResult(
-            Verdict.FAIL,
-            reason=f"fitted tau={tau_s!r} outside +-{tau_tol_fraction*100:.0f}% of {tau_expected_s:.0f}s",
-            observed=observed, expected={"tau_expected_s": tau_expected_s, "tau_tol_fraction": tau_tol_fraction},
-        )
-    return CaseResult(Verdict.PASS, observed=observed)
-
-
-def judge_autotune_abort_immediate(
-    state_name: str, duties: "list[float]", relays_off: Optional[bool], elapsed_since_abort_s: float,
-    timeout_s: float = 5.0,
-) -> CaseResult:
-    """AT-02: status leaves the running states (firmware reports ``aborted``;
-    ``idle`` also accepted) within 5s of ``autotune_abort()``, every zone
-    duty reads 0 within one control tick, and ``io_read()`` shows the
-    heater relays off. ``relays_off=None`` (the read failed / no host) is
-    reported INCONCLUSIVE for that half of the check rather than a silent
-    PASS, matching ``judge_relay_energized``'s discipline elsewhere in this
-    module."""
-    observed = {"state_name": state_name, "duties": duties, "relays_off": relays_off, "elapsed_since_abort_s": elapsed_since_abort_s}
-    if elapsed_since_abort_s > timeout_s:
-        return CaseResult(
-            Verdict.FAIL,
-            reason=f"status did not leave the running states within {timeout_s:.0f}s of autotune_abort() (took {elapsed_since_abort_s:.1f}s)",
-            observed=observed,
-        )
-    if state_name not in ("aborted", "idle"):
-        return CaseResult(
-            Verdict.FAIL, reason=f"state is {state_name!r}, expected 'aborted' (or 'idle') after abort", observed=observed
-        )
-    nonzero = [d for d in duties if d]
-    if nonzero:
-        return CaseResult(Verdict.FAIL, reason=f"{len(nonzero)} zone(s) had nonzero duty after abort", observed=observed)
-    if relays_off is None:
-        return CaseResult(
-            Verdict.INCONCLUSIVE, reason="could not read io_read() to confirm heater relays are off", observed=observed
-        )
-    if not relays_off:
-        return CaseResult(Verdict.FAIL, reason="io_read() shows a heater relay still on after abort", observed=observed)
-    return CaseResult(Verdict.PASS, observed=observed)
-
-
-def judge_autotune_accept_guarded(
-    accept_ok: bool, accept_reason: str, gains_before: tuple, gains_after: tuple,
-) -> CaseResult:
-    """AT-03: ``autotune_accept()`` (no ``ack_unsettled``) is refused on an
-    unsettled fit, and ``control_get_zones``' gains are unchanged either
-    way -- the guard must be all-or-nothing, never "refused but wrote
-    anyway"."""
-    observed = {"accept_ok": accept_ok, "accept_reason": accept_reason, "gains_before": gains_before, "gains_after": gains_after}
-    if accept_ok:
-        return CaseResult(
-            Verdict.FAIL, reason="autotune_accept() succeeded on an unsettled fit; expected a refusal", observed=observed
-        )
-    if gains_before != gains_after:
-        return CaseResult(
-            Verdict.FAIL, reason="zone PID gains changed despite the accept being refused", observed=observed
-        )
-    return CaseResult(Verdict.PASS, observed=observed)
-
-
-def judge_autotune_matrix(matrix: Any, zone_row: int = 0) -> CaseResult:
-    """AT-05: ``GET /api/autotune/matrix`` is a well-formed 3x3 with the
-    given zone's row populated (three finite numeric entries -- coupling
-    onto itself and both neighbors)."""
-    if not isinstance(matrix, list) or len(matrix) != 3 or any(not isinstance(row, list) or len(row) != 3 for row in matrix):
-        return CaseResult(Verdict.FAIL, reason="matrix is not well-formed 3x3", observed={"matrix": matrix})
-    row = matrix[zone_row]
-    bad = [v for v in row if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)]
-    if bad:
-        return CaseResult(
-            Verdict.FAIL, reason=f"zone {zone_row}'s row is not fully populated with numbers: {row!r}",
-            observed={"matrix": matrix},
-        )
-    return CaseResult(Verdict.PASS, observed={"matrix": matrix, "row": row})
-
-
-def autotune_matrix_from_cells(body: Any) -> "tuple[Optional[list], Optional[str]]":
-    """Convert ``GET /api/autotune/matrix``'s wire shape
-    (``{"zone_count":3,"cells":[{"i","j","valid","k",...}, ...]}``,
-    ``autotune_matrix_get_handler`` in dashboard_autotune_http.c) into a
-    zone_count x zone_count list: the ``k`` value where ``valid`` is true,
-    else ``None``. Returns ``(matrix, None)`` or ``(None, error)``. A legacy
-    top-level ``matrix`` list is passed through unchanged."""
-    if not isinstance(body, dict):
-        return None, f"body is not a JSON object: {body!r}"
-    if isinstance(body.get("matrix"), list):
-        return body["matrix"], None
-    n = body.get("zone_count")
-    if isinstance(n, bool) or n != 3:
-        return None, f"zone_count={n!r}, expected 3 (bench precondition: three thermocouples enabled)"
-    cells = body.get("cells")
-    if not isinstance(cells, list):
-        return None, "cells is missing or not a list"
-    if len(cells) != n * n:
-        return None, f"cells has {len(cells)} entries, expected {n * n}"
-    matrix: list = [[None] * n for _ in range(n)]
-    seen = set()
-    for c in cells:
-        if not isinstance(c, dict):
-            return None, f"cell is not an object: {c!r}"
-        i, j = c.get("i"), c.get("j")
-        if any(isinstance(v, bool) or not isinstance(v, int) or not 0 <= v < n for v in (i, j)):
-            return None, f"cell index out of range: i={i!r} j={j!r}"
-        if (i, j) in seen:
-            return None, f"duplicate cell ({i}, {j})"
-        seen.add((i, j))
-        if c.get("valid") is True:
-            k = c.get("k")
-            if isinstance(k, bool) or not isinstance(k, (int, float)) or not math.isfinite(k):
-                return None, f"cell ({i}, {j}) is valid but k={k!r} is not a finite number"
-            matrix[i][j] = k
-    return matrix, None
-
-
-def judge_autotune_matrix_body(body: Any, zone_row: int = 0) -> CaseResult:
-    """AT-05 on the raw response body: convert the wire shape, then apply
-    :func:`judge_autotune_matrix`. A malformed body is a FAIL, not
-    INCONCLUSIVE. The full body is always recorded in ``observed``."""
-    matrix, err = autotune_matrix_from_cells(body)
-    if err is not None:
-        return CaseResult(Verdict.FAIL, reason=f"autotune matrix body malformed: {err}", observed={"body": body})
-    result = judge_autotune_matrix(matrix, zone_row=zone_row)
-    observed = dict(result.observed) if isinstance(result.observed, dict) else {}
-    observed["body"] = body
-    return CaseResult(result.verdict, reason=result.reason, observed=observed)
-
-
-# ---------------------------------------------------------------------------
 # HP-03 / HP-07 -- on/off zone cycling and a provoked software fault
 # (plan doc section 3.6, Wave 3 part A)
 # ---------------------------------------------------------------------------
@@ -3508,12 +3294,13 @@ def judge_web_zone_graphic(status: Optional[int], body: Any) -> CaseResult:
     owned = 0
     zsummary = []
     no_tc_zones: List[int] = []
+    j7_zones: List[int] = []
     for i in range(tc):
         z = zones[i]
         if not isinstance(z, dict):
             problems.append(f"zones[{i}] is not an object")
             continue
-        for key, lo, hi in (("relay_mask", 0, 15), ("thermo_mask", 0, 7),
+        for key, lo, hi in (("relay_mask", 0, 15), ("thermo_mask", 0, 8),
                             ("ct_mask", 0, 7), ("zone_type", 0, 1)):
             v = z.get(key)
             if not _int(v) or not lo <= v <= hi:
@@ -3521,15 +3308,23 @@ def judge_web_zone_graphic(status: Optional[int], body: Any) -> CaseResult:
         if _int(z.get("relay_mask")):
             owned |= z["relay_mask"] & 0xF
         tm = z.get("thermo_mask")
-        if _int(tm) and 0 <= tm <= 7:
-            if tm & ~((1 << tc) - 1):
-                problems.append(
-                    f"zones[{i}].thermo_mask {tm} has a bit outside thermo_count {tc} "
-                    "(the POST's own rule)"
-                )
+        if _int(tm) and tm == 8:
+            # J7 safety thermocouple as the zone sensor: exactly bit 3, never mixed with channels.
+            j7_zones.append(i)
+        elif _int(tm) and 0 <= tm <= 7:
+            # A6: any channel for any zone, independent of thermo_count (the zone count).
             if tm == 0:
                 no_tc_zones.append(i)
         zsummary.append({k: z.get(k) for k in ("relay_mask", "thermo_mask", "ct_mask", "zone_type")})
+    # A6: no two zones may share a thermocouple channel (J7 counts as channel 3).
+    masks = [z.get("thermo_mask") if isinstance(z, dict) else None for z in zones[:tc]]
+    for a in range(len(masks)):
+        for b in range(a + 1, len(masks)):
+            if _int(masks[a]) and _int(masks[b]) and masks[a] & masks[b] & 0xF:
+                ch = next(c for c in range(4) if (masks[a] & masks[b]) >> c & 1)
+                problems.append(f"thermocouple {ch} is assigned to zone {a} and zone {b}")
+    if len(j7_zones) > 1:
+        problems.append(f"zones {j7_zones} all use the safety thermocouple (J7); at most one may")
     declared = body.get("relay_zone_owned_mask")
     if not _int(declared):
         problems.append(f"relay_zone_owned_mask {declared!r} is not an integer")

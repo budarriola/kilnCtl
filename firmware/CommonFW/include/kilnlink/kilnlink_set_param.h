@@ -1,6 +1,7 @@
 #ifndef KILNLINK_SET_PARAM_H
 #define KILNLINK_SET_PARAM_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -40,6 +41,10 @@ extern "C" {
 #define KILNLINK_SET_PARAM_CMD 0x1Cu
 #define KILNLINK_SET_PARAM_HDR_LEN 4u /* cmd(1) + param_id u16(2) + type(1) */
 #define KILNLINK_SET_PARAM_MAX_LEN (KILNLINK_SET_PARAM_HDR_LEN + 4u) /* + widest value (f32) */
+/* M3 (LINKSIL): a SET_PARAM with this id (type U8, value 0) is not a field: it tells the Pico to DISCARD every staged edit. The ESP sends it before a save
+ * starts and whenever it gives up on one, so edits left behind by a lost COMMIT or a lost SET_PARAM can never be committed by an unrelated later save. No
+ * real param id is this high (ids stay below 0x1000); a Pico that predates it refuses the unknown id and stages nothing, which is the old behaviour. */
+#define KILNLINK_SET_PARAM_DISCARD_STAGED_ID 0xFFFEu
 
 typedef enum {
     KILNLINK_SET_PARAM_OK = 0,
@@ -73,6 +78,16 @@ size_t kilnlink_set_param_encode(const kilnlink_set_param_t *msg, uint8_t *out, 
  * across an isolated link (CommonFW/README.md rule 6). */
 kilnlink_set_param_status_t kilnlink_set_param_decode(const uint8_t *payload, size_t len,
                                                        kilnlink_set_param_t *out);
+
+/* M-b: the Pico refuses an i_present_a (id 0x0301) above this ceiling (config_params.h
+ * CONFIG_PARAMS_I_PRESENT_A_MAX). */
+#define KILNLINK_I_PRESENT_A_MAX 20.0f
+
+/* If `msg` is an F32 i_present_a (0x0301) finite and above KILNLINK_I_PRESENT_A_MAX, lowers it
+ * to the ceiling and returns true (the caller logs it). Any other message is left alone. Used
+ * before every ESP -> Pico push so a stored value from older firmware never makes a swap,
+ * restore or SET_PARAM fail. */
+bool kilnlink_set_param_clamp_i_present(kilnlink_set_param_t *msg);
 
 #ifdef __cplusplus
 }

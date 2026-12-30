@@ -311,8 +311,8 @@ processor is never told and does not enforce it. The safety relay does not offer
 
 <!-- ============================================================
      Guided flow (COMMISSIONING_UX.md sec 4): four questions writing six
-     parameters (abs_max_temp_c, safety_tc_installed, tc_source,
-     tc_placement_mode, mains_voltage_v, max_expected_power_w). Everything
+     parameters (abs_max_temp_c, safety_tc_installed, mains_voltage_v, max_expected_power_w; plus the deprecated tc_source/
+     tc_placement_mode/borrowed_zone_index trio sent as fixed 0 for the Pico gate bits). Everything
      else stays defaulted/derived and is only reachable in Advanced below.
      ============================================================ -->
 <div id="guided">
@@ -327,10 +327,10 @@ processor is never told and does not enforce it. The safety relay does not offer
          commit attempt (see gSetWriteWindowBanner()); this initial text is
          only shown before the first attempt. -->
     <div id="gWriteWindow" class="writewindow ww-unknown">Write window: unknown until you try to save.</div>
-    <p class="hint">Config writes are refused unless the safety processor's relay owner is still
-    in its ~60&nbsp;second boot-grace window. You can fill in every answer below at any time --
-    the values are only staged in this browser tab. The commit step at the end tells you if the
-    write window is closed and walks you through reopening it (power-cycle the safety processor).</p>
+    <p class="hint">Config writes are accepted whenever heat is off (relay de-energized and no
+    firing or autotune running). They are refused while heat is on or a run is active. You can fill
+    in every answer below at any time -- the values are only staged in this browser tab. The commit
+    step at the end tells you if the write was refused and why.</p>
     <p id="gLoadFailedMsg" class="hint guard-disabled" hidden></p>
     <div class="gnav"><button type="button" id="gStartBtn" onclick="gStart()">Start</button></div>
   </div>
@@ -340,7 +340,7 @@ processor is never told and does not enforce it. The safety relay does not offer
     <label for="gAbsMax">What is the highest temperature this kiln may ever reach?</label>
     <p class="hint">The highest temperature the kiln's furniture, elements and brick can survive --
     not the hottest firing you plan to do. Required. No "unlimited" option.</p>
-    <input type="number" step="any" min="0.0001" id="gAbsMax" placeholder="°C, e.g. 1300">
+    <input type="number" step="any" id="gAbsMax" data-tkind="abs" data-tunit="c" placeholder="C, e.g. 1300">
     <p class="hint" id="gAbsMaxTcHint"></p>
 
     <label for="gMainsSelect">Mains supply voltage</label>
@@ -357,27 +357,21 @@ processor is never told and does not enforce it. The safety relay does not offer
   </div>
 
   <div class="gscreen" id="gscreen2" hidden>
-    <h3>Q4: Where is the safety processor's own thermocouple?</h3>
+    <h3>Q4: Is the safety processor's own thermocouple fitted?</h3>
+    <p class="hint">Over-temperature protection (S1, S2, S10) checks every thermocouple on the kiln: this
+    one plus every zone's own. Where the thermocouple sits no longer needs to be declared
+    (`tc_source`, `tc_placement_mode` and `borrowed_zone_index` are deprecated and ignored by the safety
+    processor).</p>
+    <label class="radio-card" id="gCardChamber">
+      <input type="radio" name="gq2" value="chamber">Fitted (J7)
+      <span class="consequence">The safety processor reads its own thermocouple and the zone readings; S2
+      and S10 compare them.</span>
+    </label>
     <label class="radio-card" id="gCardNotFitted">
       <input type="radio" name="gq2" value="not_fitted">Not fitted
-      <span class="consequence">Borrows one zone's own thermocouple reading instead (`tc_source`
-      BORROWED_ZONE) -- this trades away the sensor independence S13 exists to protect: if that
-      zone's channel ever goes bad, the safety processor loses its only temperature reading too.
-      `tc_placement_mode` is forced to CHAMBER_AGREED (S2/S10 active, same as the chamber option).
-      S13 watches the borrowed zone's own sample counter and trips if it stops advancing.</span>
-      <select id="gBorrowedZoneSelect" hidden>
-        <option value="">-- Choose the zone to borrow --</option>
-      </select>
-    </label>
-    <label class="radio-card" id="gCardChamber">
-      <input type="radio" name="gq2" value="chamber">In the kiln chamber
-      <span class="consequence">S2 and S10 active. S1's ceiling may be tightened by the running
-      profile's peak + margin.</span>
-    </label>
-    <label class="radio-card" id="gCardExternal">
-      <input type="radio" name="gq2" value="external">External overheat sensor (shell, exhaust, enclosure)
-      <span class="consequence">S2 and S10 are OFF -- an external sensor has no obligation to agree
-      with the zone readings. S1 uses your kiln maximum as a flat ceiling.</span>
+      <span class="consequence">The safety processor relies on the zone thermocouples only. Its own
+      thermocouple is reported missing; over-temperature protection keeps running while at least one zone
+      thermocouple works, and trips the moment none does.</span>
     </label>
     <div class="gnav"><button type="button" onclick="gGoto(1)">Back</button>
       <button type="button" onclick="gValidateScreen2() &amp;&amp; gGoto(3)">Next</button></div>
@@ -425,12 +419,13 @@ The four questions above already cover the fields most commissioning passes need
  *   type     - 'f32' | 'u16' | 'u8' | 'enum' | 'bool' -- drives the input
  *              widget and value coercion on save. u8 with an `enum` list
  *              renders as a <select>; a bare 'u8'/'u16'/'f32' is a number
- *              box. Every temperature field stays in raw Celsius input per
- *              this repo's kcUnit convention (see app.js's comment on
- *              window.kcUnit) -- kcUnit is used for DISPLAY of the live
- *              telemetry-derived text only, never for what gets typed into
- *              or posted from a form field.
- *   unit     - display suffix only, never affects the posted value
+ *              box. Temperature fields (those with a `tkind`) are shown and
+ *              typed in the SELECTED C/F unit (owner decision 2026-12-05, see
+ *              app.js's comment on window.kcUnit) and always POSTED in C;
+ *              an untouched box posts its stored C bit-for-bit.
+ *   tkind    - 'abs' | 'delta' | 'rate': how kcUnit converts this field
+ *   unit     - display suffix only, never affects the posted value (a field
+ *              with a tkind shows the selected unit instead, see tUnitText)
  *   risk     - 'dangerous' | 'nuisance' | 'cosmetic', CONFIG_REFERENCE.md's
  *              legend (🔴/🟠/⚪ badges)
  *   guards   - array of guard names this field affects, for the
@@ -469,30 +464,12 @@ var GROUPS = [
     hint: 'These fields have no defensible compiled-in default. Until each ' +
       'is set, the guards named under it stay disabled and the Pico reports ' +
       'calibration_missing.',
+    // 257/258/259 (tc_source, borrowed_zone_index, tc_placement_mode) are deprecated 2026-11-19: not rendered,
+    // always sent as fixed 0 by DEPRECATED_TC_PAIRS because the Pico commissioning gate still needs their fields_set bits.
     fields: [
-      { id: 257, name: 'tc_source', type: 'enum', risk: 'dangerous', noDefault: true,
-        guards: ['S1', 'S2', 'S5', 'S8', 'S9', 'S10', 'S11', 'S12', 'S13'],
-        enumOpts: [ [0, 'OWN_J7'], [1, 'BORROWED_ZONE'], [2, 'BOTH'] ],
-        note: 'Where the safety processor gets its temperature. BORROWED_ZONE trades ' +
-          'away sensor independence -- weigh that carefully before choosing it. ' +
-          '(Numeric codes here -- OWN_J7=0/BORROWED_ZONE=1/BOTH=2 -- are this page\'s ' +
-          'assumption, not independently confirmed; the safety processor\'s own reply is ' +
-          'the tie-breaker if these ever disagree.)' },
-      { id: 258, name: 'borrowed_zone_index', type: 'u8', risk: 'dangerous', unit: '0-2',
-        guards: ['S13'],
-        note: 'Only meaningful when tc_source is not OWN_J7. Must name a zone the ESP ' +
-          'actually reports.' },
-      { id: 259, name: 'tc_placement_mode', type: 'enum', risk: 'dangerous',
-        guards: ['S1 (ceiling mode)', 'S2', 'S10'],
-        enumOpts: [ [0, 'CHAMBER_AGREED'], [1, 'EXTERNAL_OVERHEAT'] ],
-        note: 'A statement about where the sensor physically is, not a preference. Wrong ' +
-          'in one direction silences the only cross-check; wrong the other way makes S10 ' +
-          'fire constantly on correct readings. Forced to CHAMBER_AGREED when tc_source is ' +
-          'BORROWED_ZONE (enforced client-side below AND independently by the Pico at ' +
-          'commit -- see the contradiction-check comment near the bottom of this script).' },
-      { id: 260, name: 'abs_max_temp_c', type: 'f32', risk: 'dangerous', unit: '°C', noDefault: true,
+      { id: 260, name: 'abs_max_temp_c', tkind: 'abs', type: 'f32', risk: 'dangerous', unit: '°C', noDefault: true,
         guards: ['S1'], prefillFromTcMax: true,
-        note: 'In CHAMBER_AGREED: what the furniture/elements survive (~1300 for cone 10). ' +
+        note: 'In CHAMBER_AGREED: what the furniture/elements survive (~{a:1300} for cone 10). ' +
           'In EXTERNAL_OVERHEAT: what that location must never exceed -- unrelated to any ' +
           'firing temperature. Must be a real positive ceiling -- there is no "no limit" ' +
           'value any more; 0 is refused by the safety processor at commit exactly like NaN, ' +
@@ -510,7 +487,7 @@ var GROUPS = [
           'a different, physically separate sensor from any zone thermocouple on the main ' +
           'board. A mismatch reads plausible and wrong, usually low.',
         confirmOnChange: true },
-      { id: 266, name: 'tc_offset_c', type: 'f32', risk: 'dangerous', unit: '°C', def: 0,
+      { id: 266, name: 'tc_offset_c', tkind: 'delta', type: 'f32', risk: 'dangerous', unit: '°C', def: 0,
         guards: ['every guard that reads the safety processor\'s own thermocouple'],
         confirmOnChange: true,
         note: 'A calibration correction ADDED to the safety board\'s own MAX31856 reading, ' +
@@ -518,16 +495,19 @@ var GROUPS = [
           'below, which only ever compare against a zone reading and never change what the ' +
           'safety processor believes its own sensor says. 0 means no correction. A wrong value ' +
           'here silently shifts every reading the independent over-temperature protection relies ' +
-          'on. The safety processor refuses NaN/Infinity and any |offset| above 50 C; ' +
+          'on. The safety processor refuses NaN/Infinity and any |offset| above {d:50}; ' +
           'a smaller but wrong correction is your own responsibility to cross-check, the same as ' +
           'this page\'s sibling tc_expected_offset_c field.' },
       { id: 267, name: 'tc_sheath_tau_s', type: 'u16', risk: 'dangerous', unit: 's', def: 0, min: 0, max: 600,
         guards: ['S1', 'S2'],
         note: '0x010B. Time constant of the safety thermocouple\'s protection tube. 0 = bare TC ' +
-          '(no compensation). Tubed TC: about 60 s is a typical starting value. The safety ' +
+          '(no compensation). Tubed TC: 60 s; heavy-walled tube: 90 s. Do not enter a cold step time ' +
+          'measured through a protection tube. The safety ' +
           'processor estimates the hotter true temperature from the reading\'s rise rate and ' +
-          'S1/S2 trip on the higher of the raw and estimated values, so a larger value can only ' +
-          'trip earlier. 0..600 s; the safety processor refuses anything outside that range.' },
+          'S1/S2 trip on the higher of the raw and estimated values, so the estimate never makes ' +
+          'them trip later than the raw reading alone. The lead shrinks at high temperature (a hot tube lags less), ' +
+          'and a value from 60 to 90 s strengthens the hot lead (up to 1.5 times the curve, never more than 60 s); values above 90 s act as 90 s. ' +
+          '0..600 s; the safety processor refuses anything outside that range.' },
       { id: 265, name: 'ct_installed', type: 'enum', risk: 'dangerous', noDefault: true,
         guards: ['S3', 'S4', 'S9', 'S14'],
         enumOpts: [ [1, 'Yes -- current transformers are fitted'],
@@ -555,20 +535,20 @@ var GROUPS = [
       { id: 529, name: 'safety_tc_installed', type: 'bool', risk: 'dangerous', noDefault: true,
         guards: ['S2', 'S10', 'S13'],
         note: 'The boolean form of ' +
-          '"where is the safety processor\'s own thermocouple": true whenever ' +
-          'tc_source is OWN_J7 or BOTH, false only for BORROWED_ZONE. Written by the guided ' +
-          'flow\'s second question, not typed here directly.' },
+          '"is the safety processor\'s own thermocouple fitted". False means it is reported ' +
+          'missing and the zone thermocouples carry over-temperature protection. Written by the ' +
+          'guided flow\'s second question, not typed here directly.' },
     ] },
 
   { title: '2. Temperature guards', fields: [
-      { id: 513, name: 'firing_margin_c', type: 'f32', risk: 'nuisance', unit: '°C', def: 100,
+      { id: 513, name: 'firing_margin_c', tkind: 'delta', type: 'f32', risk: 'nuisance', unit: '°C', def: 100,
         guards: ['S1'], note: 'Inert: the firing-ceiling tightening was retired 2026-09-24; S1 always uses abs_max_temp_c.' },
-      { id: 514, name: 'overshoot_margin_c', type: 'f32', risk: 'nuisance', unit: '°C', def: 75,
+      { id: 514, name: 'overshoot_margin_c', tkind: 'delta', type: 'f32', risk: 'nuisance', unit: '°C', def: 75,
         guards: ['S2'], note: 'Generous on purpose -- ramp-end overshoot and TC placement spread ' +
           'both live inside this.' },
       { id: 515, name: 'overshoot_time_s', type: 'u16', risk: 'nuisance', unit: 's', def: 120,
         guards: ['S2'], note: 'Two minutes of sustained excess, not a transient.' },
-      { id: 516, name: 'max_rate_c_per_min', type: 'f32', risk: 'nuisance', unit: '°C/min', def: 0,
+      { id: 516, name: 'max_rate_c_per_min', tkind: 'rate', type: 'f32', risk: 'nuisance', unit: '°C/min', def: 0,
         guards: ['S8'], offColor: 0,
         note: 'Ships disabled (0). Enable only after logging a real full-power ramp; set at ' +
           '~2x the measured maximum.' },
@@ -578,16 +558,16 @@ var GROUPS = [
           'wiggle, short enough that a whole firing cannot run blind.' },
       { id: 519, name: 'frozen_window_s', type: 'u16', risk: 'nuisance', unit: 's', def: 600,
         guards: ['S11'], note: 'Only armed while heat is happening.' },
-      { id: 520, name: 'tc_disagreement_c', type: 'f32', risk: 'nuisance', unit: '°C', def: 200,
+      { id: 520, name: 'tc_disagreement_c', tkind: 'delta', type: 'f32', risk: 'nuisance', unit: '°C', def: 200,
         guards: ['S10'], note: 'Vs the nearest valid zone, not the mean. CHAMBER_AGREED only.' },
       { id: 521, name: 'tc_disagreement_time_s', type: 'u16', risk: 'nuisance', unit: 's', def: 300, guards: ['S10'] },
-      { id: 522, name: 'tc_expected_offset_c', type: 'f32', risk: 'nuisance', unit: '°C', def: 0,
+      { id: 522, name: 'tc_expected_offset_c', tkind: 'delta', type: 'f32', risk: 'nuisance', unit: '°C', def: 0,
         guards: ['S10'], note: 'Optional captured steady-state offset; compares the change, not ' +
           'the raw difference.' },
-      { id: 523, name: 'cj_warn_c', type: 'f32', risk: 'cosmetic', unit: '°C', def: 60,
+      { id: 523, name: 'cj_warn_c', tkind: 'abs', type: 'f32', risk: 'cosmetic', unit: '°C', def: 60,
         guards: ['S12'], note: 'Enclosure warning.' },
-      { id: 524, name: 'cj_max_c', type: 'f32', risk: 'nuisance', unit: '°C', def: 85,
-        guards: ['S12'], note: 'Well inside the MAX31856\'s +-125 °C limit.' },
+      { id: 524, name: 'cj_max_c', tkind: 'abs', type: 'f32', risk: 'nuisance', unit: '°C', def: 85,
+        guards: ['S12'], note: 'Well inside the MAX31856\'s +-{d:125} limit.' },
       { id: 525, name: 'cj_time_s', type: 'u16', risk: 'nuisance', unit: 's', def: 60, guards: ['S12'] },
       { id: 526, name: 'borrowed_stale_s', type: 'u16', risk: 'dangerous', unit: 's', def: 10,
         guards: ['S13'], note: 'sample_counter not advancing => reading treated as invalid. ' +
@@ -842,8 +822,8 @@ var TC_MAX_C_BY_TYPE = {
  * (ROADMAP.md M12, this table's own header comment) is "abs_max_temp_c
  * cannot contradict the sensor [tc_type]": wired here, client-side, same
  * "advisory-and-enforced on THIS side only for immediacy, NOT the safety
- * boundary" status applyContradictionRule() above already documents for the
- * tc_source/tc_placement_mode pair -- the Pico's own COMMIT_CONFIG range
+ * boundary" status the (removed) tc_source/tc_placement_mode contradiction rule had for the
+ * pair -- the Pico's own COMMIT_CONFIG range
  * check is what actually enforces abs_max_temp_c (CONFIG_REFERENCE.md sec 1),
  * this only stops an obviously-contradictory pair from ever being submitted
  * and catches the mistake immediately, by name, with both numbers, instead
@@ -854,12 +834,12 @@ function checkTcMaxContradiction() {
   if (!tcTypeSel || !maxInput) return null; // fields not rendered -- nothing to check
   if (tcTypeSel.value === '' || maxInput.value === '') return null;  // neither is being submitted
   var tcType = parseInt(tcTypeSel.value, 10);
-  var maxVal = parseFloat(maxInput.value);
+  var maxVal = tCOf(maxInput);
   var limit = TC_MAX_C_BY_TYPE[tcType];
   if (limit === undefined || isNaN(maxVal)) return null; // unrecognised code or unparsable -- let the Pico judge
-  if (maxVal > limit) {
-    return 'abs_max_temp_c (' + maxVal + ' °C) exceeds the selected thermocouple type\'s own maximum ' +
-      '(' + limit + ' °C) -- the kiln ceiling cannot exceed what the sensor itself can report.';
+  if (maxVal > limit + 1e-6) {
+    return 'abs_max_temp_c (' + tTxt(maxVal, 'abs') + ') exceeds the selected thermocouple type\'s own maximum ' +
+      '(' + tTxt(limit, 'abs') + ') -- the kiln ceiling cannot exceed what the sensor itself can report.';
   }
   return null;
 }
@@ -883,8 +863,8 @@ function checkFieldRanges(bodyPairs) {
       return (f.name || ('id ' + pair.id)) + ' must be a number, not "' + pair.value + '".';
     }
     if ((f.min !== undefined && v < f.min) || (f.max !== undefined && v > f.max)) {
-      return (f.name || ('id ' + pair.id)) + ' (' + pair.value + ') is outside the accepted range ' +
-        f.min + ' to ' + f.max + ' -- refused. Correct the value; it will not be defaulted for you.';
+      return (f.name || ('id ' + pair.id)) + ' (' + (f.tkind ? tTxt(v, f.tkind) : pair.value) + ') is outside the accepted range ' +
+        (f.tkind ? window.kcUnit.fmtRange(f.min, f.max, f.tkind) : f.min + ' to ' + f.max) + ' -- refused. Correct the value; it will not be defaulted for you.';
     }
   }
   return null;
@@ -893,6 +873,66 @@ function checkFieldRanges(bodyPairs) {
 /* Flat lookup by id, built once, used by both the render pass and the save
  * pass so the two never iterate the GROUPS tree independently and risk
  * disagreeing about a field's shape. */
+/* Owner decision 2026-12-05: temperature fields use the selected C/F unit.
+   tTxt/tNote/tUnitText build display text; the posted value stays in C. */
+function tTxt(c, kind) { return window.kcUnit.inputText(c, kind) + ' ' + window.kcUnit.label(); }
+/* {a:N} (absolute) and {d:N} (difference) tokens in prose are given in C. */
+function tNote(text) {
+  return String(text).replace(/\{([ad]):(-?[0-9.]+)\}/g, function (m, k, n) {
+    return tTxt(Number(n), k === 'a' ? 'abs' : 'delta');
+  });
+}
+function tUnitText(f) {
+  if (!f.tkind) return f.unit;
+  return window.kcUnit.label() + (f.tkind === 'rate' ? '/min' : '');
+}
+function tDefText(f) {
+  return f.tkind ? window.kcUnit.inputText(f.def, f.tkind) : String(f.def);
+}
+function unitSpanHtml(f) {
+  if (!f.unit) return '';
+  return ' <span class="hint ulab" data-fid="' + f.id + '">(' + window.kcEscapeHtml(tUnitText(f)) + ')</span>';
+}
+/* A typed temperature box in C, rounded to 4 places when it was edited (so
+   212 F posts 100, not 100.00000000000001); untouched it is the stored C. */
+function tCOf(el) {
+  var c = window.kcUnit.readInput(el);
+  if (isFinite(c) && (el.getAttribute('data-raw') === null ||
+      String(el.value).trim() !== el.getAttribute('data-disp'))) c = Math.round(c * 1e4) / 1e4;
+  return c;
+}
+function tPlaceholder(f, tcMax) {
+  if (tcMax !== undefined) return 'not set -- ' + tTxt(tcMax, 'abs') + ' is the selected thermocouple\'s own limit';
+  return 'not set' + (f.def !== undefined ? ' -- firmware default ' + tDefText(f) + (f.tkind ? ' ' + tUnitText(f) : '') : '');
+}
+var tBannerData = null;
+/* Unit toggled: relabel everything that names a temperature unit. The boxes
+   are converted in place by app.js. */
+function refreshUnitText() {
+  document.querySelectorAll('#fields .ulab').forEach(function (el) {
+    var f = FIELD_BY_ID[el.getAttribute('data-fid')];
+    if (f) el.textContent = '(' + tUnitText(f) + ')';
+  });
+  document.querySelectorAll('#fields .fnote').forEach(function (el) {
+    var f = FIELD_BY_ID[el.getAttribute('data-fid')];
+    if (f && f.note) el.textContent = tNote(f.note);
+  });
+  document.querySelectorAll('#fields .fdef').forEach(function (el) {
+    var f = FIELD_BY_ID[el.getAttribute('data-fid')];
+    if (f) el.textContent = 'Firmware default: ' + tDefText(f);
+  });
+  document.querySelectorAll('#fields input[data-tkind]').forEach(function (el) {
+    var f = FIELD_BY_ID[el.getAttribute('data-id')];
+    if (!f) return;
+    var mc = el.getAttribute('data-maxc');
+    if (mc !== null) el.setAttribute('max', window.kcUnit.toDisplay(Number(mc), f.tkind));
+    if (el.getAttribute('data-raw') === null) el.setAttribute('placeholder', tPlaceholder(f, mc !== null ? Number(mc) : undefined));
+  });
+  if (tBannerData) renderTcOffsetBanner(tBannerData);
+  if (typeof gOnUnitChange === 'function') gOnUnitChange();
+}
+window.addEventListener('kcunitchange', refreshUnitText);
+
 var FIELD_BY_ID = {};
 GROUPS.forEach(function (g) { g.fields.forEach(function (f) { FIELD_BY_ID[f.id] = f; }); });
 
@@ -1005,7 +1045,7 @@ function fieldInputHtml(f, paramsById) {
     // <input> below, which IS the element the save pass's `[data-id]` walk
     // finds -- exactly one SET_PARAM candidate for this id no matter which
     // path (known voltage vs "Other...") was used. wireVoltageSelects()
-    // (called after every render, same as applyContradictionRule()) keeps
+    // (called after every render) keeps
     // the input's value in sync with the select and toggles its visibility.
     var html = '<select class="voltage-select" data-voltage-for="' + f.id + '">';
     html += '<option value="unset"' + (!isSet ? ' selected' : '') + '>-- Not set --</option>';
@@ -1042,7 +1082,7 @@ function fieldInputHtml(f, paramsById) {
     var h = '<output class="readonly-field">' + window.kcEscapeHtml(dz) + '</output>';
     h += '<p class="note">DERIVED from the zone current-sweep on the ' +
       '<a href="/settings/zones">zones page</a>: CT' + f.derivedCt + ' was the only channel ' +
-      'carrying load while zone ' + (dz + 1) + ' was energized, and that value was written ' +
+      'carrying load while Relay' + dz + ' (' + (['K3/J8', 'K5/J11', 'K2/J4', 'K1/J3'][dz] || '?') + ') was energized, and that value was written ' +
       'to the safety processor at the end of the sweep.';
     if (isSet && Number(val) !== dz) {
       h += ' <b>The safety processor currently holds ' + window.kcEscapeHtml(val) +
@@ -1056,7 +1096,7 @@ function fieldInputHtml(f, paramsById) {
     h += '<label class="bool-label"><input type="checkbox" class="ct-manual" data-ct-for="' +
       f.id + '"><span>Override and enter by hand</span></label>';
     h += '<input type="number" step="1" hidden data-id="' + f.id + '" data-type="' + f.type +
-      '" placeholder="zone/relay id, 0-2">';
+      '" placeholder="relay id, 0-3">';
     return h;
   }
   // CT_COMMISSIONING_PLAN.md step 1: A_fs/zero_mv are NOT Pico param ids --
@@ -1132,6 +1172,13 @@ function fieldInputHtml(f, paramsById) {
   var tcMax = f.prefillFromTcMax ? tcTypeMaxFor(paramsById) : undefined;
   var valueAttr = isSet ? (' value="' + window.kcEscapeHtml(val) + '"') : '';
   var maxAttr = (tcMax !== undefined) ? (' max="' + tcMax + '"') : '';
+  if (f.tkind) {
+    // Selected-unit box (kcUnit tags it with its kind/unit/stored C so an untouched
+    // box posts the stored C exactly); an unset box still carries the tags.
+    valueAttr = window.kcUnit.inputAttrs(isSet ? val : undefined, f.tkind);
+    maxAttr = (tcMax !== undefined)
+      ? (' max="' + window.kcUnit.toDisplay(tcMax, f.tkind) + '" data-maxc="' + tcMax + '"') : '';
+  }
   // A field may declare its own accepted range (f.min/f.max). The browser
   // then refuses an out-of-range entry before checkFieldRanges() does, the
   // same belt-and-braces shape the tcMax `max` above uses -- neither is the
@@ -1139,10 +1186,7 @@ function fieldInputHtml(f, paramsById) {
   // this can never emit two `max` attributes for one input.
   var rangeAttr = (f.min !== undefined ? ' min="' + f.min + '"' : '') +
     ((f.max !== undefined && tcMax === undefined) ? ' max="' + f.max + '"' : '');
-  var placeholder = isSet ? ''
-    : (tcMax !== undefined
-        ? (' placeholder="not set -- ' + tcMax + ' is the selected thermocouple\'s own limit"')
-        : (' placeholder="not set' + (f.def !== undefined ? ' -- firmware default ' + f.def : '') + '"'));
+  var placeholder = isSet ? '' : (' placeholder="' + window.kcEscapeHtml(tPlaceholder(f, tcMax)) + '"');
   return '<input type="number" step="' + step + '" data-id="' + f.id + '" data-type="' + f.type + '"' +
     valueAttr + maxAttr + rangeAttr + placeholder + '>';
 }
@@ -1177,21 +1221,19 @@ function fieldBlock(f, paramsById) {
   var bodyHtml;
   if (f.type === 'bool' && !f.readonly) {
     headHtml = '<label class="bool-label">' + fieldInputHtml(f, paramsById) +
-      '<span>' + window.kcEscapeHtml(f.name) +
-      (f.unit ? ' <span class="hint">(' + window.kcEscapeHtml(f.unit) + ')</span>' : '') +
+      '<span>' + window.kcEscapeHtml(f.name) + unitSpanHtml(f) +
       '</span></label>' +
       '<span class="risk-badge risk-' + f.risk + '">' + RISK_BADGE[f.risk] + '</span>';
     bodyHtml = '';
   } else {
-    headHtml = '<label for="f' + f.id + '">' + window.kcEscapeHtml(f.name) +
-      (f.unit ? ' <span class="hint">(' + window.kcEscapeHtml(f.unit) + ')</span>' : '') + '</label>' +
+    headHtml = '<label for="f' + f.id + '">' + window.kcEscapeHtml(f.name) + unitSpanHtml(f) + '</label>' +
       '<span class="risk-badge risk-' + f.risk + '">' + RISK_BADGE[f.risk] + '</span>';
     bodyHtml = fieldInputHtml(f, paramsById);
   }
 
-  var noteHtml = f.note ? '<p class="note">' + window.kcEscapeHtml(f.note) + '</p>' : '';
+  var noteHtml = f.note ? '<p class="note fnote" data-fid="' + f.id + '">' + window.kcEscapeHtml(tNote(f.note)) + '</p>' : '';
   if (f.def !== undefined && isSet) {
-    noteHtml += '<p class="note">Firmware default: ' + window.kcEscapeHtml(f.def) + '</p>';
+    noteHtml += '<p class="note fdef" data-fid="' + f.id + '">Firmware default: ' + window.kcEscapeHtml(tDefText(f)) + '</p>';
   }
 
   var guardHtml = '';
@@ -1234,7 +1276,6 @@ function renderGroups(data) {
       el.appendChild(fieldBlock(f, paramsById));
     });
   });
-  applyContradictionRule();
   wireVoltageSelects();
   wireCtManualToggles();
   wireCtInstalledToggle();
@@ -1542,7 +1583,7 @@ function wireCtManualToggles() {
 
 // Task 2 (COMMISSIONING_UX.md sec 2.1): wires every mains-voltage <select>
 // (there is exactly one, mains_voltage_v, but this walks all of them the
-// same way applyContradictionRule() above walks a fixed pair, in case a
+// same way the (removed) contradiction rule walked a fixed pair, in case a
 // second voltage-typed field is ever added) to its own hidden numeric
 // input -- picking a known voltage writes that number into the input and
 // hides it; picking "Other..." reveals it empty (or keeps whatever it
@@ -1615,6 +1656,7 @@ function renderCrcLine(data) {
 // old to report it reliably (unset_reporting_reliable:false) -- an unknown
 // value must never be rendered as "no correction".
 function renderTcOffsetBanner(data) {
+  tBannerData = data;
   var el = document.getElementById('tcOffsetBanner');
   if (!el) return;
   var p = (data.params || []).filter(function (pp) { return pp.id === 266; })[0];
@@ -1624,8 +1666,8 @@ function renderTcOffsetBanner(data) {
     return;
   }
   el.hidden = false;
-  el.textContent = 'Safety thermocouple calibration offset is currently ' + window.kcEscapeHtml(p.value) +
-    ' °C (non-zero) -- every reading from the safety processor\'s own sensor is shifted by ' +
+  el.textContent = 'Safety thermocouple calibration offset is currently ' + window.kcEscapeHtml(tTxt(p.value, 'delta')) +
+    ' (non-zero) -- every reading from the safety processor\'s own sensor is shifted by ' +
     'this amount before any guard sees it. Clear it on the Advanced panel below if this was left ' +
     'over from a prior calibration pass.';
 }
@@ -1679,7 +1721,7 @@ function loadCurrent(isBg) {
   // rendered. A failed/absent CT-map fetch is not fatal -- it just leaves
   // ctMapDerived at "nothing derived" (see its own comment).
   fetch('/api/zones/ct_channel_map').then(function (r) { return r.json(); }).then(function (m) {
-    if (m && typeof m.mask === 'number' && m.zone && m.zone.length === 3) ctMapDerived = m;
+    if (m && typeof m.mask === 'number' && m.zone && m.zone.length === 3) ctMapDerived = m; // zone[] holds relay indices since B2 (same as relay[])
     // M12b: the CT scale rides the same response, and is validated
     // independently -- an older board that predates it answers with no
     // k_mask at all, and must keep rendering the map half normally.
@@ -1761,35 +1803,6 @@ function loadCommissioning(isBg) {
   });
 }
 
-/* ---- Client-side contradiction check (COMMISSIONING.md section 4 / 3.1):
- * tc_placement_mode is forced to CHAMBER_AGREED when tc_source is
- * BORROWED_ZONE. This is advisory-and-enforced on THIS side only for
- * immediacy -- disabling the control and showing why -- but it is NOT the
- * safety boundary. The Pico validates the whole staged set again at
- * COMMIT_CONFIG independently of whatever this page did or failed to do,
- * and a browser bug, a hand-crafted POST, or a stale page here must not be
- * able to commission a contradictory pair -- see COMMISSIONING.md section 2.1's
- * "validation happens at COMMIT_CONFIG, not at SET_PARAM" and CONFIG_REFERENCE.md
- * section 1's "rejected, not silently reconciled". */
-function applyContradictionRule() {
-  var srcSel = document.querySelector('select[data-id="257"]'); // tc_source
-  var modeSel = document.querySelector('select[data-id="259"]'); // tc_placement_mode
-  if (!srcSel || !modeSel) return;
-  function sync() {
-    var forced = srcSel.value === '1'; // BORROWED_ZONE, per this page's enum-code note above
-    if (forced) {
-      modeSel.value = '0'; // CHAMBER_AGREED
-      modeSel.disabled = true;
-      modeSel.title = 'Forced to CHAMBER_AGREED because tc_source is BORROWED_ZONE.';
-    } else {
-      modeSel.disabled = false;
-      modeSel.title = '';
-    }
-  }
-  srcSel.addEventListener('change', sync);
-  sync();
-}
-
 // RELAY_LIFE_BUDGET.md: saved immediately on change, independent
 // of the guided flow's/Advanced section's own staged-and-committed writes --
 // see this control's own HTML comment for why. "ssr" is never an option in
@@ -1810,6 +1823,9 @@ document.getElementById('relayTypeSelect').addEventListener('change', function (
 
 document.getElementById('saveBtn').addEventListener('click', function () {
   var msg = document.getElementById('msg');
+  // WIZ2-R2 M1: a number the page did not understand ("10,800" emptied with a note) is never left out as if it were blank.
+  var pendNum = (window.kcNumberComma ? window.kcNumberComma.pendingText() : "");
+  if (pendNum) { msg.textContent = 'Rejected: ' + pendNum; return; }
   // M2: refuse client-side before ever building the request body -- see
   // checkTcMaxContradiction()'s own comment for why this is advisory, not
   // the safety boundary (the Pico's COMMIT_CONFIG still validates for real).
@@ -1832,6 +1848,12 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     var id = el.dataset.id, type = el.dataset.type, v;
     if (type === 'bool') { v = el.checked ? 1 : 0; }
     else if (el.value === '') { return; }
+    else if (el.getAttribute('data-tkind')) {
+      // Temperature box: typed in the selected unit, posted in C.
+      var tc = tCOf(el);
+      if (!isFinite(tc)) { return; }
+      v = String(tc);
+    }
     else { v = el.value; }
     body.push('id=' + encodeURIComponent(id) + '&value=' + encodeURIComponent(v));
   });
@@ -1873,7 +1895,11 @@ document.getElementById('saveBtn').addEventListener('click', function () {
   // this page's wording is the shared module's default (it is the older,
   // proven-on-hardware behaviour the defaults were set to match), so nothing
   // here should ever read differently than it did before this retrofit.
-  window.kcCommissioningCommitAndVerify(bodyPairs, criticalChanges, {
+  // Deprecated TC-source trio rides along as fixed 0 (see DEPRECATED_TC_PAIRS) so the Pico gate bits get set.
+  var sendPairs = bodyPairs.length ? bodyPairs.concat(DEPRECATED_TC_PAIRS.map(function (d) {
+    return { id: d.id, value: String(d.value), name: FIELD_BY_ID[d.id] && FIELD_BY_ID[d.id].name };
+  })) : bodyPairs;
+  window.kcCommissioningCommitAndVerify(sendPairs, criticalChanges, {
     setMsg: function (t) { msg.textContent = t; },
   }).then(function (res) {
     msg.textContent = res.message;
@@ -1923,9 +1949,7 @@ document.getElementById('benchBtn').addEventListener('click', function () {
  * typo shows up as "field not rendered" instead of a silent wrong id):
  *   260 abs_max_temp_c        (Q1)
  *   529 safety_tc_installed   (Q2, 0x0211)
- *   257 tc_source             (Q2, 0x0101)
- *   258 borrowed_zone_index   (Q2, 0x0102 -- "Not fitted" branch only)
- *   259 tc_placement_mode     (Q2, 0x0103)
+ *   257/258/259 tc_source, borrowed_zone_index, tc_placement_mode (0x0101-3): deprecated, fixed 0
  *   782 mains_voltage_v       (Q3, 0x030E)
  *   793 max_expected_power_w  (Q4, 0x0319)
  * ============================================================ */
@@ -1940,7 +1964,15 @@ var gPrefilled = false;
 // this is true, rather than let the guided flow proceed on device state it
 // never actually loaded.
 var gLoadFailed = false;
-var gQ2Choice = null; // 'chamber' | 'external' | 'not_fitted'
+var gQ2Choice = null; // 'chamber' (own TC fitted) | 'not_fitted'
+// Deprecated 2026-11-19: the Pico ignores these three, but its commissioning gate still requires their
+// fields_set bits, so every guided and Advanced commit sends them as fixed 0 (OWN_J7, J7 placement agreed, zone 0).
+// The server forces 0 too (safety_cfg_http.c), so a stale page or old client cannot store anything else.
+var DEPRECATED_TC_PAIRS = [
+  { id: 257, value: 0, label: 'tc_source (deprecated, fixed 0)' },
+  { id: 258, value: 0, label: 'borrowed_zone_index (deprecated, fixed 0)' },
+  { id: 259, value: 0, label: 'tc_placement_mode (deprecated, fixed 0)' }
+];
 // Populated from GET /api/zones (zones_http.c) -- name-by-index for the
 // "Not fitted" zone picker. borrowed_zone_index is validated 0-2 server-side
 // (config_params.c CHECK_U8_MAX(2u)), matching CONTEXT_SNAPSHOT_MAX_ZONES
@@ -1949,7 +1981,7 @@ var gQ2Choice = null; // 'chamber' | 'external' | 'not_fitted'
 // channels this board has configured -- so only indices 0-2 are ever
 // offered here even on a 5-channel board.
 var gZoneNames = [];
-var GSTEP_NAMES = ['Start', 'This kiln', 'TC location', 'Review', 'Save'];
+var GSTEP_NAMES = ['Start', 'This kiln', 'Own thermocouple', 'Review', 'Save'];
 
 function gGoto(n) {
   for (var i = 0; i <= 4; i++) {
@@ -2000,7 +2032,10 @@ function gRenderStepper() {
 
 function gValidateScreen1() {
   var msg = document.getElementById('g1msg');
-  var v = parseFloat(document.getElementById('gAbsMax').value);
+  /* WIZ2-R2 M1: the optional power box with a number the page did not understand is refused, not left out. */
+  var pendNum = (window.kcNumberComma ? window.kcNumberComma.pendingText() : "");
+  if (pendNum) { msg.textContent = pendNum; return false; }
+  var v = tCOf(document.getElementById('gAbsMax'));
   if (!isFinite(v) || v <= 0) {
     msg.textContent = 'Enter the kiln\'s highest survivable temperature -- a positive number, no unlimited option.';
     return false;
@@ -2018,11 +2053,7 @@ function gValidateScreen2() {
   var msg = document.getElementById('g2msg');
   var checked = document.querySelector('input[name="gq2"]:checked');
   if (!checked) {
-    msg.textContent = 'Choose where the safety processor\'s own thermocouple is fitted.';
-    return false;
-  }
-  if (checked.value === 'not_fitted' && document.getElementById('gBorrowedZoneSelect').value === '') {
-    msg.textContent = 'Choose which zone\'s thermocouple to borrow.';
+    msg.textContent = 'Say whether the safety processor\'s own thermocouple is fitted.';
     return false;
   }
   gQ2Choice = checked.value;
@@ -2042,28 +2073,17 @@ function gMainsValue() {
 }
 
 function gBuildAnswers() {
-  var absMax = document.getElementById('gAbsMax').value;
+  var absMaxC = tCOf(document.getElementById('gAbsMax'));
+  var absMax = isFinite(absMaxC) ? String(absMaxC) : '';
   var power = document.getElementById('gPower').value;
   var mains = gMainsValue();
   var pairs = [];
   if (absMax !== '') pairs.push({ id: G_IDS.ABS_MAX, value: absMax, label: 'abs_max_temp_c' });
   if (mains !== undefined) pairs.push({ id: G_IDS.MAINS, value: mains, label: 'mains_voltage_v' });
   if (power !== '') pairs.push({ id: G_IDS.POWER, value: power, label: 'max_expected_power_w' });
-  if (gQ2Choice === 'chamber') {
-    pairs.push({ id: G_IDS.TC_INSTALLED, value: 1, label: 'safety_tc_installed' });
-    pairs.push({ id: G_IDS.TC_SOURCE, value: 0, label: 'tc_source (OWN_J7)' });
-    pairs.push({ id: G_IDS.TC_PLACEMENT, value: 0, label: 'tc_placement_mode (CHAMBER_AGREED)' });
-  } else if (gQ2Choice === 'external') {
-    pairs.push({ id: G_IDS.TC_INSTALLED, value: 1, label: 'safety_tc_installed' });
-    pairs.push({ id: G_IDS.TC_SOURCE, value: 0, label: 'tc_source (OWN_J7)' });
-    pairs.push({ id: G_IDS.TC_PLACEMENT, value: 1, label: 'tc_placement_mode (EXTERNAL_OVERHEAT)' });
-  } else if (gQ2Choice === 'not_fitted') {
-    var zoneIdx = document.getElementById('gBorrowedZoneSelect').value;
-    var zoneLabel = gZoneNames[Number(zoneIdx)] || ('Zone ' + Number(zoneIdx));
-    pairs.push({ id: G_IDS.TC_INSTALLED, value: 0, label: 'safety_tc_installed' });
-    pairs.push({ id: G_IDS.TC_SOURCE, value: 1, label: 'tc_source (BORROWED_ZONE)' });
-    pairs.push({ id: G_IDS.TC_PLACEMENT, value: 0, label: 'tc_placement_mode (forced CHAMBER_AGREED)' });
-    pairs.push({ id: G_IDS.BORROWED_ZONE_INDEX, value: zoneIdx, label: 'borrowed_zone_index (' + zoneLabel + ')' });
+  if (gQ2Choice === 'chamber' || gQ2Choice === 'not_fitted') {
+    pairs.push({ id: G_IDS.TC_INSTALLED, value: gQ2Choice === 'chamber' ? 1 : 0, label: 'safety_tc_installed' });
+    DEPRECATED_TC_PAIRS.forEach(function (d) { pairs.push({ id: d.id, value: d.value, label: d.label }); });
   }
   return pairs;
 }
@@ -2086,7 +2106,7 @@ function gUpdateAbsMaxTcHint() {
   }
   var limit = TC_MAX_C_BY_TYPE[Number(tcTypeParam.value)];
   el.textContent = (limit !== undefined)
-    ? ('The currently-configured thermocouple type tops out at ' + limit + ' °C -- ' +
+    ? ('The currently-configured thermocouple type tops out at ' + tTxt(limit, 'abs') + ' -- ' +
        'this value cannot exceed that.')
     : '';
 }
@@ -2096,24 +2116,39 @@ function gRenderReview() {
   var pairs = gBuildAnswers();
   var html = '';
   pairs.forEach(function (p) {
+    var shown = (p.id === G_IDS.ABS_MAX) ? tTxt(Number(p.value), 'abs') : String(p.value);
     html += '<div class="review-row"><span>' + window.kcEscapeHtml(p.label) + '</span>' +
-      '<span class="rv">' + window.kcEscapeHtml(String(p.value)) + '</span></div>';
+      '<span class="rv">' + window.kcEscapeHtml(shown) + '</span></div>';
   });
   if (!html) html = '<p class="empty">Nothing answered yet -- go back and fill in the questions.</p>';
   // Same tc_type cross-check the Advanced view enforces server-side too
   // (checkTcMaxContradiction's comment) -- shown here as information, not
   // as a blocker, since tc_type itself is not one of the four questions.
   var tcTypeParam = latest && (latest.params || []).filter(function (p) { return p.id === 261; })[0];
-  var absMaxVal = parseFloat(document.getElementById('gAbsMax').value);
+  var absMaxVal = tCOf(document.getElementById('gAbsMax'));
   if (tcTypeParam && tcTypeParam.set && isFinite(absMaxVal)) {
     var limit = TC_MAX_C_BY_TYPE[Number(tcTypeParam.value)];
-    if (limit !== undefined && absMaxVal > limit) {
-      html += '<p class="note guard-disabled">Warning: ' + absMaxVal + ' °C exceeds the ' +
-        'currently-configured thermocouple type\'s own maximum (' + limit + ' °C) -- the kiln ' +
+    if (limit !== undefined && absMaxVal > limit + 1e-6) {
+      html += '<p class="note guard-disabled">Warning: ' + tTxt(absMaxVal, 'abs') + ' exceeds the ' +
+        'currently-configured thermocouple type\'s own maximum (' + tTxt(limit, 'abs') + ') -- the kiln ' +
         'ceiling cannot exceed what the sensor can report. Fix this before committing.</p>';
     }
   }
   el.innerHTML = html;
+}
+
+var gAbsMaxTcMax;
+/* Unit toggled (also run after the prefill): the abs-max box's own max,
+   placeholder, and the texts that quote a temperature. */
+function gOnUnitChange() {
+  var el = document.getElementById('gAbsMax');
+  if (!el) return;
+  if (gAbsMaxTcMax !== undefined) el.setAttribute('max', window.kcUnit.toDisplay(gAbsMaxTcMax, 'abs'));
+  el.setAttribute('placeholder', (gAbsMaxTcMax !== undefined
+    ? window.kcUnit.label() + ' -- ' + tTxt(gAbsMaxTcMax, 'abs') + ' is the selected thermocouple\'s own limit'
+    : window.kcUnit.label() + ', e.g. ' + window.kcUnit.inputText(1300, 'abs')));
+  gUpdateAbsMaxTcHint();
+  gRenderReview();
 }
 
 function gPrefill(data) {
@@ -2141,12 +2176,13 @@ function gPrefill(data) {
   // gValidateScreen1()'s own "a positive number" check is what then stops
   // them skipping it (screen 1 will not advance on an empty field),
   // rather than a silent default sliding through.
-  if (tcMax !== undefined) gAbsMaxEl.max = tcMax;
+  gAbsMaxTcMax = tcMax;
   if (absMax && absMax.set) {
-    gAbsMaxEl.value = absMax.value;
-  } else if (tcMax !== undefined) {
-    gAbsMaxEl.placeholder = '°C -- ' + tcMax + ' is the selected thermocouple\'s own limit';
+    window.kcUnit.bindInput(gAbsMaxEl, absMax.value, 'abs');
+  } else {
+    window.kcUnit.bindInput(gAbsMaxEl, undefined, 'abs');
   }
+  gOnUnitChange();
   gUpdateAbsMaxTcHint();
   document.getElementById('gAbsMax').addEventListener('input', gUpdateAbsMaxTcHint);
 
@@ -2173,53 +2209,20 @@ function gPrefill(data) {
   if (power && power.set) document.getElementById('gPower').value = power.value;
 
   var tcInstalled = byId[G_IDS.TC_INSTALLED];
-  var tcSource = byId[G_IDS.TC_SOURCE];
-  var tcPlacement = byId[G_IDS.TC_PLACEMENT];
-  var borrowedZone = byId[G_IDS.BORROWED_ZONE_INDEX];
 
-  // "Not fitted" zone picker -- populated from gZoneNames (loadZoneNames(),
-  // GET /api/zones), falling back to a plain "Zone N" label if that fetch
-  // failed or predates this firmware. 2026-08-30: this option used to be
-  // shown-disabled ("S13 is dormant, sample_counter_advancing is hardcoded
-  // false") per spec section 2.4/OQ7 -- now that safety_core_build_input()
-  // has a real producer for it (see SAFETY_MODEL.md's guard table), the
-  // option is reachable like the other two.
-  var zoneSel = document.getElementById('gBorrowedZoneSelect');
-  for (var zi = 0; zi < 3; zi++) {
-    var opt = document.createElement('option');
-    opt.value = String(zi);
-    opt.textContent = gZoneNames[zi] || ('Zone ' + zi);
-    zoneSel.appendChild(opt);
-  }
-
-  if (tcInstalled && tcInstalled.set && tcSource && tcSource.set && tcPlacement && tcPlacement.set) {
+  if (tcInstalled && tcInstalled.set) {
     if (Number(tcInstalled.value) === 0) {
-      // safety_tc_installed==0 is Q2's "Not fitted" branch (COMMISSIONING_UX.md
-      // section 2.4) regardless of tc_source/tc_placement's own values -- those
-      // two are FORCED (BORROWED_ZONE / CHAMBER_AGREED) by this branch, not
-      // independently meaningful facts to re-derive the choice from.
       gQ2Choice = 'not_fitted';
       document.querySelector('#gCardNotFitted input').checked = true;
-      zoneSel.hidden = false;
-      if (borrowedZone && borrowedZone.set) {
-        zoneSel.value = String(borrowedZone.value);
-      }
-    } else if (Number(tcInstalled.value) === 1 && Number(tcPlacement.value) === 0) {
+    } else if (Number(tcInstalled.value) === 1) {
       gQ2Choice = 'chamber';
       document.querySelector('#gCardChamber input').checked = true;
-    } else if (Number(tcInstalled.value) === 1 && Number(tcPlacement.value) === 1) {
-      gQ2Choice = 'external';
-      document.querySelector('#gCardExternal input').checked = true;
     }
   }
   document.querySelectorAll('input[name="gq2"]').forEach(function (r) {
     r.addEventListener('change', function () {
       document.querySelectorAll('.radio-card').forEach(function (c) { c.classList.remove('selected'); });
       if (r.checked) r.closest('.radio-card').classList.add('selected');
-      // Zone picker is only meaningful for the "Not fitted" branch -- shown
-      // exactly while that radio is the checked one, same discipline
-      // #gMainsOther's own change handler uses for "Other..." mains voltage.
-      zoneSel.hidden = !(r.checked && r.value === 'not_fitted');
     });
   });
 
@@ -2255,7 +2258,7 @@ function gRenderPreflight(data) {
  * whenever the operator does power-cycle the processor, a retry lands inside
  * the window rather than after it. The banner states only what is actually
  * known -- the write was refused because the processor is ARMED, the
- * operator needs to power-cycle it, and retries are in progress -- never a
+ * operator must get heat off (2026-11-29: no power-cycle needed), and retries are in progress -- never a
  * countdown of a window this code cannot observe opening or closing. */
 var gRetryTimer = null;
 var gRetryCount = 0;
@@ -2341,8 +2344,8 @@ function gStartWriteWindowRetry(reason) {
   gRetryCount++;
   if (gRetryCount > GRETRY_MAX_ATTEMPTS) {
     msg.textContent = 'Still refused after ' + GRETRY_MAX_ATTEMPTS + ' attempts: ' + reason +
-      '. If the safety processor has not been power-cycled, do so now, then press ' +
-      '"Stage & commit" again once it has finished booting.';
+      '. Config writes need heat off: stop any firing or autotune and wait for the ' +
+      'relay to open, then press "Stage & commit" again.';
     gSetWriteWindowBanner('ww-armed', 'Write window closed -- ' + reason);
     gRetryCount = 0;
     return;
@@ -2352,11 +2355,11 @@ function gStartWriteWindowRetry(reason) {
   // State only what is known: the write was refused because the processor is
   // ARMED, and retries are being attempted in case the operator power-cycles
   // it (or already has, and GRACE just hasn't caught this attempt yet).
-  msg.textContent = 'Refused: ' + reason + '. Power-cycle the safety processor now if you have not ' +
-    'already -- retrying automatically (attempt ' + gRetryCount + '/' + GRETRY_MAX_ATTEMPTS + ').';
+  msg.textContent = 'Refused: ' + reason + '. Config writes need heat off (no firing or autotune, relay open) -- ' +
+    'retrying automatically (attempt ' + gRetryCount + '/' + GRETRY_MAX_ATTEMPTS + ').';
   gSetWriteWindowBanner('ww-waiting', 'Refused (ARMED) -- retrying every ' + GRETRY_INTERVAL_S +
-    's, attempt ' + gRetryCount + '/' + GRETRY_MAX_ATTEMPTS + '. Power-cycle the safety processor ' +
-    'if you have not already.');
+    's, attempt ' + gRetryCount + '/' + GRETRY_MAX_ATTEMPTS + '. Config writes need heat off ' +
+    '(no firing or autotune running).');
   if (gRetryTimer) clearTimeout(gRetryTimer);
   gRetryTimer = setTimeout(function () {
     gRetryTimer = null;
@@ -2367,7 +2370,10 @@ function gStartWriteWindowRetry(reason) {
 
 gGoto(0);
 
-loadCurrent();
+/* Deferred: app.js is <script defer>, so window.kc* helpers do not exist while this inline script runs. */
+function bootPage() { loadCurrent(); }
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPage);
+else bootPage();
 // Refetch periodically so a `stale` flag that clears on its own (the ESP's
 // own cache refetch, COMMISSIONING.md section 3) is reflected here without
 // a manual reload -- same cadence class as zones_page.html's autotune poll.
@@ -2403,11 +2409,6 @@ setInterval(function () { loadCurrent(true); }, 5000);
         -- they are being built in parallel against COMMISSIONING.md section
         3.1's contract, which is the exact shape this file's fetch/render/
         POST code was written against.
-     4. The tc_source / tc_placement_mode integer-to-enum mapping used above
-        is this page's best reading of COMMISSIONING.md's one worked example,
-        not a confirmed firmware fact -- see the long comment on the GROUPS
-        array's tc_source entry. Whoever wires the handler should confirm (or
-        correct) those codes against config_store.c.
      ============================================================ -->
 </body>
 </html>

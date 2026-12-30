@@ -7,7 +7,7 @@ Adversarial review of one dev commit:
 | `e5c057fe5` | autotune host test: link-up stub reports a fresh DIAG so the start gate passes |
 | `f844f041b` | autotune host test: ARMED DIAG in the link-up stub, plus a stale-DIAG start refusal case (added after the first pass of this review; see "Follow-up" below) |
 
-Background: `docs/audits/REVIEW_SAFETYFX7_2026-10-12.md` MED-1. Since `7592416a0`, `autotune_begin_run_locked()` (`autotune_engine.c:1102`) goes through `relay_authority_start_blocked()`. That gate now needs a DIAG received since the Pico's last reboot, no older than `SAFETY_LINK_DIAG_FRESH_MS` (`relay_authority_pico_diag_fresh()`, `relay_authority.h`). The stub `safety_link_get_status()` in `test_autotune_engine_prestart.c` never reported a DIAG, so every positive-control autotune start was refused and the KilnFW host suite was red.
+Background: `docs/audits/REVIEW_SAFETYFX7_2026-10-12.md` MED-1. Since `7592416a0`, `autotune_begin_run_locked()` (`autotune_engine.c`) goes through `relay_authority_start_blocked()`. That gate now needs a DIAG received since the Pico's last reboot, no older than `SAFETY_LINK_DIAG_FRESH_MS` (`relay_authority_pico_diag_fresh()`, `relay_authority.h`). The stub `safety_link_get_status()` in `test_autotune_engine_prestart.c` never reported a DIAG, so every positive-control autotune start was refused and the KilnFW host suite was red.
 
 The fix makes the stub report `diag_ever_received = diag_since_reboot = true` and `diag_frame_age_ms = 0`, in link-up mode (`s_stub_link_mode == 0`) only.
 

@@ -1,0 +1,103 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_boot_pi_wire.c b/firmware/KilnFW/App/drivers/control/autotune_boot_pi_wire.c
+index 5091dc326..4abda55b7 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_boot_pi_wire.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_boot_pi_wire.c
+@@ -1,6 +1,9 @@
+ // E3i: see autotune_boot_pi_wire.h.
+ #include "autotune_boot_pi_wire.h"
+ 
++#include <stdlib.h>
++float g_atok_ti_s = 0.0f; /* ATOK2 prototype (default off): set by the engine while it waits in SETTLE: KILN_ATOK_TI shortens Ti to at most this */
++
+ unsigned at_bp_wire_tick(boot_pi_t *bp, zone_runtime_t *z, uint8_t zi, float q, bool relay_on, float duty, bool bad,
+                          float dt_s, float ambient_c)
+ {
+@@ -18,6 +21,7 @@ unsigned at_bp_wire_tick(boot_pi_t *bp, zone_runtime_t *z, uint8_t zi, float q,
+          * rescales the integral just seeded by ki_old / ki_new. */
+         z->fuzzy_prev_effective_ki = z->pid_cfg.ki;
+     }
++    if (g_atok_ti_s > 0.0f && bp->k_est > 0.0f && z->pid_cfg.ki * g_atok_ti_s < z->pid_cfg.kp) z->pid_cfg.ki = z->pid_cfg.kp / g_atok_ti_s; /* faster integral while settling; no bump (ki scales the error only) */
+     return r;
+ }
+ 
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index e093bcb3a..9e35cbe0d 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ #include "autotune_engine_internal.h"
+ #include "persist_scratch.h"
+ #include "profile_feasibility.h"
+@@ -971,6 +972,7 @@ bool autotune_engine_az_dismiss(void)
+ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
+ {
+     AZ_OUTSIDE_LOCK("run exit");
++    { extern float g_atok_ti_s; g_atok_ti_s = 0.0f; } /* ATOK2 prototype */
+     if (!w->finishing) { /* the first call fixes the outcome and its text; a retry keeps both */
+         w->finishing = true;
+         w->finish_ok = ok_result;
+@@ -1178,6 +1180,7 @@ static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
+     }
+     w->t_test_c = t_c;
+     w->fire_pending = false;
++    { extern float g_atok_ti_s; const char *e = getenv("KILN_ATOK_TI"); g_atok_ti_s = e ? (float)atof(e) : 0.0f; } /* ATOK2 prototype */
+     w->ph = AZ_P_SETTLE;
+     w->settle_n = 0u;
+     w->band_run = 0u;
+@@ -1193,6 +1196,7 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
+     w->settle_n++;
+     if (w->fire_pending) return true; /* a hold-now is still to be taken (refused, retried): never start the dwell at the old T_test meanwhile */
+     if (az_ws_band_step(w, w->t_test_c)) {
++        if (!getenv("KILN_ATOK_TIKEEP")) { extern float g_atok_ti_s; g_atok_ti_s = 0.0f; } /* ATOK2 prototype */
+         w->ph = AZ_P_DWELL;
+         return true;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index c54eb2b5b..03deb3b64 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -742,12 +742,25 @@ static float az_cw_mean_t(const az_ws_t *w, uint8_t k)
+     return m / (float)AZ_BAND_SAMPLES;
+ }
+ 
++#include <stdlib.h>
++float atok_band_c(const az_ws_t *w) /* ATOK2 prototype (default off): KILN_ATOK_BAND = half width of the settle band; KILN_ATOK_BAND_W / KILN_ATOK_BAND_T = a wider band that applies once the settle has lasted T seconds */
++{
++    static float v = -1.0f, wide = -1.0f, after = -1.0f;
++    if (v < 0.0f) {
++        const char *e = getenv("KILN_ATOK_BAND"); v = e ? (float)atof(e) : AZ_BAND_C;
++        e = getenv("KILN_ATOK_BAND_W"); wide = e ? (float)atof(e) : 0.0f;
++        e = getenv("KILN_ATOK_BAND_T"); after = e ? (float)atof(e) : 0.0f;
++    }
++    if (wide > v && (float)w->settle_n * (float)AAZ_GB_SAMPLE_S >= after) return wide;
++    return v;
++}
++
+ bool az_ws_band_step(az_ws_t *w, float t_c)
+ {
+     bool in = w->cw_n >= AZ_BAND_SAMPLES;
+     for (uint8_t k = 0; in && k < w->nz; k++) {
+         const float m = az_cw_mean_t(w, k);
+-        in = isfinite(m) && fabsf(m - t_c) <= AZ_BAND_C;
++        in = isfinite(m) && fabsf(m - t_c) <= atok_band_c(w);
+     }
+     w->band_run = in ? (uint16_t)(w->band_run + 1u) : 0u;
+     if (w->band_run < AZ_BAND_SAMPLES) return false;
+diff --git a/firmware/KilnFW/App/test/sim_kiln_presets.c b/firmware/KilnFW/App/test/sim_kiln_presets.c
+index 5f4b89c90..7083c2c85 100644
+--- a/firmware/KilnFW/App/test/sim_kiln_presets.c
++++ b/firmware/KilnFW/App/test/sim_kiln_presets.c
+@@ -1,3 +1,4 @@
++#include <stdio.h>
+ #include "sim_kiln_presets.h"
+ 
+ #include <math.h>
+@@ -288,6 +289,7 @@ static bool ownerkiln_build(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *ou
+     if (getenv("KILN_OWNERKILN_HILOSS")) q.hiloss = atof(getenv("KILN_OWNERKILN_HILOSS"));
+     q.mass_j_per_k *= cs, q.c_face_j_per_k *= cs;
+     if (!sim_kiln_preset_ownerkiln_from(&q, out)) return false;
++    if (getenv("KILN_OK2_OFFADD")) { float a[3] = {0, 0, 0}; sscanf(getenv("KILN_OK2_OFFADD"), "%f,%f,%f", &a[0], &a[1], &a[2]); for (int i = 0; i < 3; i++) out->ok4.offset_c[i] += a[i]; } /* ATOK2 prototype: reading offset added (reading = bead - offset), sensitivity only */
+     for (int i = 0; i < 3; i++) out->zone[i].plant.heater_power_w = p->power_w[i];
+     if (p->zones == 1) { /* the TRUE one-zone plant (ONEZ-PLANT): one engine zone, one relay duty on all three element groups, one thermocouple (KILN_OWNERKILN_ONEZ_TC = bottom | mid | top, default mid) */
+         int node = 1;

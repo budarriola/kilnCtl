@@ -1,0 +1,21 @@
+key,un,plant,cone,pwr,ct,j7,noise,step,seed,fault,at,state,detail,trip_s,trueC,end_s,end_h,cone_bmt,cone_err,peakS,inj,trip
+ok3z1_04_0.85_1_none_0_8_1__,0,ok3z1,04,0.85,1,none,0,8,1,,,DONE,,,,42663,11.851,-0.91/+0.00/+0.00,-0.91,1026/0/0,0,
+ok3z1_04_0.85_0_none_0_5_1__,0,ok3z1,04,0.85,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,41197,11.444,-1.18/+0.00/+0.00,-1.18,1028/0/0,0,
+ok3z1_6_0.85_1_none_3_8_1__,0,ok3z1,6,0.85,1,none,3,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40312,11.198,-8.22/+0.00/+0.00,-8.22,1079/0/0,0,
+ok3z1_6_0.85_0_none_3_5_1__,0,ok3z1,6,0.85,0,none,3,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40312,11.198,-8.20/+0.00/+0.00,-8.20,1080/0/0,0,
+ok3z1_10_0.85_1_none_0_5_1__,0,ok3z1,10,0.85,1,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59885,16.635,-14.68/+0.00/+0.00,-14.68,1094/0/0,0,
+ok2z1_04_0.85_1_none_3_5_1__,0,ok2z1,04,0.85,1,none,3,5,1,,,FAULT,guard 1,44652,1029,44652,12.403,-0.70/+0.00/+0.00,-0.70,1032/0/0,0,TRIP h10 cone 04 t=44652 s (12.403 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.35C in 15.0min (need >=2.25C) [true sensor node 1029 1032 1030 C]
+ok2z1_04_0.85_0_none_0_8_1__,0,ok2z1,04,0.85,0,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,42988,11.941,-1.23/+0.00/+0.00,-1.23,1025/0/0,0,
+ok2z1_6_0.85_0_none_3_8_1__,0,ok2z1,6,0.85,0,none,3,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,40312,11.198,-9.72/+0.00/+0.00,-9.72,1062/0/0,0,
+ok2z1_10_0.85_1_none_0_8_1__,0,ok2z1,10,0.85,1,none,0,8,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59960,16.656,-16.07/+0.00/+0.00,-16.07,1081/0/0,0,
+ok2z1_10_0.85_0_none_0_5_1__,0,ok2z1,10,0.85,0,none,0,5,1,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,59960,16.656,-16.06/+0.00/+0.00,-16.06,1081/0/0,0,
+large1z_04_0.85_1_none_3_8_1__,0,large1z,04,0.85,1,none,3,8,1,,,DONE,,,,40230,11.175,-0.44/+0.00/+0.00,-0.44,1051/0/0,0,
+large1z_04_0.85_0_none_3_5_1__,0,large1z,04,0.85,0,none,3,5,1,,,DONE,,,,40278,11.188,-0.31/+0.00/+0.00,-0.31,1055/0/0,0,
+large1z_6_0.85_1_none_0_5_1__,0,large1z,6,0.85,1,none,0,5,1,,,DONE,,,,42883,11.912,-0.38/+0.00/+0.00,-0.38,1208/0/0,0,
+large1z_10_0.85_1_none_3_5_1__,0,large1z,10,0.85,1,none,3,5,1,,,DONE,,,,59454,16.515,-0.40/+0.00/+0.00,-0.40,1268/0/0,0,
+large1z_10_0.85_0_none_0_8_1__,0,large1z,10,0.85,0,none,0,8,1,,,DONE,,,,59336,16.482,-0.50/+0.00/+0.00,-0.50,1267/0/0,0,
+s90z1_04_0.85_0_none_3_8_1__,0,s90z1,04,0.85,0,none,3,8,1,,,DONE,,,,36294,10.082,-0.31/+0.00/+0.00,-0.31,1050/0/0,0,
+s90z1_6_0.85_1_none_0_8_1__,0,s90z1,6,0.85,1,none,0,8,1,,,FAULT,guard 1,45850,884,45850,12.736,-28.09/+0.00/+0.00,-28.09,884/0/0,0,TRIP h10 cone 6 t=45850 s (12.736 h) zone 0 guard 1 (G1 heating failed) zone latch: heating but rose only -1.34C in 10.0min (need >=5.00C) [true sensor node 884 354 183 C]
+s90z1_6_0.85_0_none_0_5_1__,0,s90z1,6,0.85,0,none,0,5,1,,,FAULT,guard 3,889,57,889,0.247,,,,0,TRIP h10 cone 6 t=889 s (0.247 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 34.5C -- possible welded relay [true sensor node 57 22 20 C]
+s90z1_10_0.85_1_none_3_8_1__,0,s90z1,10,0.85,1,none,3,8,1,,,FAULT,guard 4,44822,1015,44822,12.451,-25.07/+0.00/+0.00,-25.07,1023/0/0,0,TRIP h10 cone 10 t=44822 s (12.451 h) zone 0 guard 4 (G4 drift) zone latch: drifted >30C from setpoint for 600s after settling [true sensor node 1015 393 188 C]
+s90z1_10_0.85_0_none_3_5_1__,0,s90z1,10,0.85,0,none,3,5,1,,,FAULT,guard 3,1609,61,1609,0.447,,,,0,TRIP h10 cone 10 t=1609 s (0.447 h) zone 0 guard 3 (G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 32.8C -- possible welded relay [true sensor node 61 22 20 C]

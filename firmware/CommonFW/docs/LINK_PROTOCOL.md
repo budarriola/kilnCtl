@@ -357,13 +357,58 @@ Per-zone block (**14 bytes**):
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u8 | `zone_index` |
-| 1 | u8 | zone flags: bit0 `measured_valid`, bit1 `active`, bit2 `relay_on`, bit3 `guard_tripped` |
+| 1 | u8 | zone flags: bit0 `measured_valid`, bit1 `active`, bit2 `relay_on`, bit3 `guard_tripped`, bit4 `source_safety_tc` (protocol 19) |
 | 2..5 | f32 LE | `setpoint_c` |
 | 6..9 | f32 LE | `measured_c` — **raw**, uncalibrated |
-| 10 | u8 | **`sample_counter`** — increments on every *fresh conversion* read from this channel, wrapping. See below |
+| 10 | u8 | **`sample_counter`** — wrapping; advances on every context frame in which every channel in the zone's mask is ok (no fault bits, not NaN, no SPI failure, at most 3 s old for a continuous channel, and for a one-shot channel only with a new conversion); `measured_valid` means the zone has a usable reading by the same per-channel rule. The Pico S13 stall detector therefore mostly fires for a multi-channel zone with one frozen channel; for a single-channel zone the ESP clears `measured_valid` and holds the counter together. See below |
 | 11 | u8 | **`tc_type`** — the thermocouple type this channel is configured for (`THERMO_TC_*`) |
 | 12 | u8 | `tc_fault` — that channel's MAX31856 SR bits |
-| 13 | u8 | reserved, 0 |
+| 13 | u8 | **`conv_counter`** (protocol 20; reserved, 0 before) — true conversion counter of the zone's thermocouple, wrapping. Counts converter conversions the ESP actually consumed, judged by the hardware ~DRDY line only; never advanced on timing alone (a board without a DRDY provider keeps it frozen). A J7 zone sends 0. A pre-20 ESP sends 0 here, so the Pico trusts it only from a peer that announced protocol >= 20 |
+
+### Protocol 19 (2026-11-27): J7 zone flag and `relay_on` meaning
+
+`KILNLINK_PROTOCOL_VERSION` 18 -> 19, additive; `KILNLINK_MIN_COMPATIBLE` stays 7.
+Both changes are gated on the Pico side by `peer_version_known && peer_protocol_version >= 19`
+(docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md).
+
+- **`source_safety_tc` (zone flag bit4).** The zone's temperature source is the Pico's own J7
+  thermocouple. The ESP sends such an entry with `measured_valid` clear, `measured_c` NaN,
+  `tc_fault` 0, `sample_counter` frozen. A Pico of any version therefore treats it as a
+  not-working zone (no over, stalled, tcrange or S10 contribution). A v19 Pico additionally lets
+  an `active` entry with this flag count toward its S2 max zone setpoint only, so a J7-only kiln
+  keeps S2.
+  The Pico enforces the flag in every consumer: an entry carrying bit4 is never working,
+  measured, over, stalled or a tcrange candidate even if `measured_valid` is also set (the Pico's
+  own J7 reading echoed back is not an independent zone). The S2-only rule (`s2_only`) is not
+  version-gated on the Pico: a pre-19 ESP never sets bit4, so it is benign.
+- **`relay_on` (zone flag bit2) meaning change.** From v19 the ESP sets it when
+  `safety_pico_relay_mask(shadow) & zone.relay_mask != 0` (hardware shadow, any relay may drive
+  any zone). A v19 Pico uses this per-zone flag; a Pico that has not seen a peer >= 19, or has
+  no valid context, keeps `relay_now_mask & (1u << zone)` for zones 0..2.
+  The Pico decides this after applying the context session (a new ESP boot_id clears a stale
+  announce) and requires a known announce with version >= 19. Within one `boot_id` the recorded
+  peer version never goes down (PL-01); a firmware's protocol version is constant for a boot, so a
+  lower same-`boot_id` ANNOUNCE is corrupt or replayed, and ignoring it is the safe choice. A
+  rollback reboot draws a new `boot_id` and resets the version (an 8-bit `boot_id` collision is the
+  residual case).
+- **`HEAT_REQUESTED` (context flag bit2) meaning change.** From v19 it is
+  `relay_now_mask & zone relay_mask` (any relay driving any zone), not a fixed zone-to-relay map;
+  the Pico's tc-type change gate reads it (`link_task.c`, `link_task_heat_is_safe_for_tc_type_change`).
+
+### Protocol 20 (2026-12-20): conversion counter and the J7 ride-through proof
+
+`KILNLINK_PROTOCOL_VERSION` 19 -> 20, additive, frame length unchanged (zone block byte 13, formerly reserved);
+`KILNLINK_MIN_COMPATIBLE` stays 7. A Pico at 20 with an ESP at 19 (byte 13 = 0, announce < 20) never proves a zone live: today's
+behaviour (J7 loss trips S5 at `blind_grace_s`). An ESP at 20 with a Pico at 19: the Pico ignores the byte and the ESP keeps today's
+behaviour for a J7 zone (its executor rides through only when the peer reports >= 20), so either update order is safe and the Pico stays
+updatable over the link.
+
+The Pico proves a forwarded zone **live** only while: (a) every "working" condition holds (context valid, `measured_valid`, finite, no
+fault bits, plausible, `sample_counter` fresh); (b) `conv_counter` advanced at least once in the last 3 s (`CONTEXT_PROVEN_CONV_WINDOW_MS`);
+(c) while heat is requested (context flags `HEAT_REQUESTED` or `HEAT_OWNER_ACTIVE`), the float `measured_c` changed bit-for-bit at least once in the last 60 s of
+heat-requested time (`CONTEXT_PROVEN_VALUE_WINDOW_S`). Both are compile-time constants in `snapshots.h`, not Pico parameters. An unproven zone is
+excluded, never trusted and never a safe value. The proven set decides ONLY whether a lost own thermocouple may be tolerated; S1/S2/S8 keep judging every working zone, proven or not (a hot reading is never excluded). The Pico treats the peer as proof-capable only when it announced protocol >= 20 AND at least one zone's conversion counter has advanced since the current session's announce (the latch is cleared on every announce); an ESP without a DRDY provider never advances it, so every rule stays the pre-20 rule. With a proof-capable ESP the own-thermocouple fault (J7 used as a zone, or not) is tolerated (no S5 trip at `blind_grace_s`) while at least one zone is proven and the own TC was good earlier in the run; when no zone is proven the
+10 s no-zone grace runs and S5 trips. An ESP reboot clears the announce, so the proof is lost on the first frame and S5 trips (the ESP never resumes a firing across its own reboot). Diagnostic: `safety_core_zone_longest_identical_s(zone)` = longest bit-identical run (heat-requested seconds, saturating) per zone since boot.
 
 ### `sample_counter` is what makes a borrowed thermocouple safe to use
 
@@ -377,16 +422,15 @@ ESP forwards it faithfully, at 500 ms, forever. **From the Pico's side that is
 indistinguishable from a genuinely stable temperature** — which is exactly the
 condition under which a kiln at setpoint sits for hours.
 
-`sample_counter` breaks the ambiguity. It increments **only when a new
-conversion was actually read** from that channel — driven by `~DRDY` (or the
-elapsed-time fallback `firmware/KilnFW/docs/MAX31856.md` documents), never by the mere act
-of building this frame. So:
+`sample_counter` breaks the ambiguity. It advances on every context frame in which every channel in the zone's mask is ok (no fault bits, not NaN, no SPI failure, at most 3 s old for a continuous channel, and for a one-shot channel only with a new conversion); `measured_valid` means the zone has a usable reading by the same per-channel rule. The Pico S13 stall detector therefore mostly fires for a multi-channel zone with one frozen channel; for a single-channel zone the ESP clears `measured_valid` and holds the counter together. (Not by the mere act of building the frame.) So:
 
 | `sample_counter` | `measured_c` | Meaning |
 |---|---|---|
 | advancing | changing | healthy |
 | advancing | identical for a long time | **stable kiln** — fine, unless heat is going in (`S11`) |
 | **not advancing** | anything | **the channel has stopped converting** — `S13` |
+
+*OT-01 (owner 2026-11-28): a zone now uses exactly one thermocouple; multi-channel masks are refused on every write and a legacy stored one cannot fire. The multi-channel behaviour described here applies only to a legacy config until it is re-saved.*
 
 Without this field the Pico would have to infer staleness from value changes
 alone, which is precisely the inference that fails on a kiln holding a soak.
@@ -783,6 +827,9 @@ permission would drop that supervision mid-firing. The refusal — *and*, unlike
 | 0 | `NONE` — accepted; `reason` carries nothing |
 | 1 | `ARMED` — refused, the relay is ARMED (same gate `SET_CONFIG`/`ROLLBACK` use) |
 | 2 | `UNKNOWN` — fallback; should not occur in practice |
+| 3 | `TRANSFER_ACTIVE` — refused, a firmware transfer is in progress |
+| 4 | `TRIP_INEFFECTIVE` — refused, S9 is latched |
+| 5 | `ESTOP_RELEASED` — refused, S7 is latched and the E-stop is released (press it or clear S7); the ESP's Pico update treats this as a deferral. New value of an existing byte: no protocol bump |
 
 **Symmetric, unlike `ROLLBACK_RESULT`.** A rollback cannot ACK its own
 acceptance because `update_task_request_rollback()` never returns once it
@@ -1509,8 +1556,23 @@ neither.
 
 | Silence | Action | Rationale |
 |---|---|---|
-| > **1.5 s** (3 × 500 ms, matching the existing `SAFETY_LINK_UP_PERIODS = 3`) | Assert `SAFETY_FAULT_SRC_SAFETY_LINK`. **All relay-on refused.** Clears automatically on the next good frame | Cheap, reversible, and self-healing. One dropped frame costs nothing |
-| > **30 s** | **Abort the firing** — `profile_executor` faults, relays dropped and retried until the write succeeds | Half a minute of silence is a dead safety processor, not a glitch |
+| > **1.5 s** (3 x 500 ms, matching the existing `SAFETY_LINK_UP_PERIODS = 3`) | Set `SAFETY_FAULT_SRC_SAFETY_LINK` in the ESP's source mask. **All relay-on refused** (heaters off; a running firing holds with its heat blocked and carries on by itself when the Pico is back). **The isolated line stays low** (LINKSIL, 2026-12-28): the line follows this bit only from 30 s of quiet, or when the link was never confirmed this boot, or when the peer's version is known to be incompatible. Clears automatically on the next good frame and a known version | Cheap, reversible, and self-healing. One dropped frame costs nothing, and a Pico that restarts for a few seconds (2250 ms measured, bench 2026-09-06) is not tripped (S6a) by the line |
+| > **30 s** | **Abort the firing** -- `profile_executor` faults, relays dropped and retried until the write succeeds. The isolated line rises at the same moment (`safety_link_fault_line_deferred_decide()`), so the Pico trips S6a | Half a minute of silence is a dead safety processor, not a glitch |
+
+Why the line no longer rises at 1.5 s (LINKSIL H2): until then a quiet of 1.8 s ended the firing with a latched S6a trip, although the rule above says 30 s. What
+the line was protecting is covered without it: heaters are off from 1.5 s (the source bit still blocks every relay-on), a hung ESP is the Pico's own S6b (link
+dead) and the ESP's guard 9, and a welded relay while the Pico is quiet is found by the Pico itself (S3, S9) whatever the line does (`sim_realexec` rows
+"linksil"). A real ESP fault keeps the line (`MANUAL`, `PC_LINK`, `THERMO`, `APP`, `THERMAL_SANITY` are unchanged).
+That argument needs the poll loop to run on time: the old back-off (up to 5 s per pass after missed replies) now applies only to a Pico that was never confirmed this
+boot (`safety_link_backoff_extra_ms`), because the 1.5 s block, the 30 s line and the return of heat are all decided once per pass, and the Pico's S3 and S6b need our
+frames. Known limit (L2): a relay or IO segment that is already ON when the quiet starts is not opened during the 1.5 to 30 s block (only new ONs are gated); zone relays
+cannot be such a target, and before this change S6a ended the run. L3: the all-zones autotune still ends at the first block, and its end text says the safety processor was
+silent. M1: a commit without values answers an error and keeps what is staged. M3: after a commit the ESP repeats its FW_VERSION request every pass until one is answered.
+L5: an owed read-back is tried at most once a second, with no limit in number.
+
+M3 (LINKSIL): a `SET_PARAM` with `param_id` 0xFFFE (`KILNLINK_SET_PARAM_DISCARD_STAGED_ID`, type U8) tells the Pico to discard every staged edit. The ESP sends it
+before a save starts and when it gives up on one before the commit was ACKed. L7: `warn_mask` bit 7 (S7) means the E-stop was pressed while another trip was
+latched; it survives the clear and ends when heat is next commanded.
 
 A single dropped telemetry frame must not abort a twelve-hour firing. Thirty
 seconds of silence must not be survivable.

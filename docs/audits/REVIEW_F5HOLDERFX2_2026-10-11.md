@@ -43,7 +43,7 @@ if that one assignment names a non-APP `SAFETY_FAULT_SRC_*` constant. Negtest ag
 The match also ignores function scope, so a same-named variable in another function can satisfy
 it. A `NAME == X` comparison can match too, because `\s*=\s*([^;]+)` absorbs the second `=`.
 None of the current sites is wrong. The only resolved site today
-(`autotune_engine_guard.c:188`) is a THERMO/THERMAL_SANITY ternary. Fix: accept a variable only
+(`autotune_engine_guard.c`) is a THERMO/THERMAL_SANITY ternary. Fix: accept a variable only
 if every assignment to it in the file, `=` and `|=`, consists solely of non-APP
 `SAFETY_FAULT_SRC_*` constants, `?`, `:`, `|`, parentheses and identifiers used as conditions.
 Otherwise fail closed, or allowlist the site by file and line.
@@ -92,7 +92,7 @@ loop. The placement (LOW-1 above) is unverified by any test, and so is the `stat
   can be stale by the lock wait. Every other reader of it has the same window, and the
   off-epoch-guarded write still refuses a write after any force-off.
 - Deasserts are still not checked. The only non-executor deassert
-  (`autotune_engine.c:1387`, `s_at.global_fault_source`) is written only from the THERMO /
+  (`autotune_engine.c`, `s_at.global_fault_source`) is written only from the THERMO /
   THERMAL_SANITY ternary, so it cannot clear the APP boot latch today.
 
 ## Checked and correct

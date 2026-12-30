@@ -46,6 +46,7 @@ typedef struct {
     bool     in_use;
     bool     wedged;
     int      enqueue_timeout_remaining;
+    int      enqueue_timeout_skip; /* transfers accepted before the timeouts start */
     int      completion_timeout_remaining;
     fake_spi_pending_async_t pending[FAKE_SPI_MAX_PENDING_ASYNC];
 } fake_spi_bus_slot_t;
@@ -55,13 +56,14 @@ static fake_spi_device_slot_t s_devices[FAKE_SPI_MAX_DEVICES];
 
 static fake_spi_transfer_record_t s_log[FAKE_SPI_TRANSFER_LOG_CAP];
 static size_t                      s_log_count;
+static bool                        s_log_overflow;
 
 static void log_transfer(fake_spi_xfer_kind_t kind, int dev_slot,
                           const uint8_t *tx, size_t tx_len,
                           const uint8_t *rx, size_t rx_len,
                           uint32_t timeout_ms)
 {
-    if (s_log_count >= FAKE_SPI_TRANSFER_LOG_CAP) return;
+    if (s_log_count >= FAKE_SPI_TRANSFER_LOG_CAP) { s_log_overflow = true; return; }
     fake_spi_transfer_record_t *r = &s_log[s_log_count++];
     r->kind = kind;
     r->dev_slot = dev_slot;
@@ -130,6 +132,7 @@ void fake_spi_reset_all(void)
     memset(s_devices, 0, sizeof(s_devices));
     memset(s_log, 0, sizeof(s_log));
     s_log_count = 0;
+    s_log_overflow = false;
 }
 
 bool fake_spi_bus_is_live(const hal_spi_bus_t *bus)
@@ -145,6 +148,11 @@ bool fake_spi_device_is_live(const hal_spi_device_t *dev)
 size_t fake_spi_transfer_count(void)
 {
     return s_log_count;
+}
+
+bool fake_spi_transfer_log_overflowed(void)
+{
+    return s_log_overflow;
 }
 
 const fake_spi_transfer_record_t *fake_spi_transfer(size_t index)
@@ -190,6 +198,15 @@ void fake_spi_inject_enqueue_timeout(hal_spi_bus_t *bus, int count)
 {
     fake_spi_bus_slot_t *b = get_bus(bus);
     if (!b || count < 0) return;
+    b->enqueue_timeout_skip = 0;
+    b->enqueue_timeout_remaining = count;
+}
+
+void fake_spi_inject_enqueue_timeout_after(hal_spi_bus_t *bus, int skip, int count)
+{
+    fake_spi_bus_slot_t *b = get_bus(bus);
+    if (!b || count < 0 || skip < 0) return;
+    b->enqueue_timeout_skip = skip;
     b->enqueue_timeout_remaining = count;
 }
 
@@ -362,7 +379,9 @@ static hal_status_t do_sync_transfer(fake_spi_xfer_kind_t kind,
     if (tx_len > FAKE_SPI_MAX_TX_BYTES || rx_len > FAKE_SPI_MAX_RX_BYTES) return HAL_INVALID_SIZE;
 
     fake_spi_bus_slot_t *b = &s_buses[d->bus_slot];
-    if (b->enqueue_timeout_remaining > 0) {
+    if (b->enqueue_timeout_remaining > 0 && b->enqueue_timeout_skip > 0) {
+        b->enqueue_timeout_skip--;
+    } else if (b->enqueue_timeout_remaining > 0) {
         b->enqueue_timeout_remaining--;
         /* Enqueue-timeout: the request was never accepted, so it must not
          * appear in the ordered transfer log (see fake_spi.h). */
@@ -401,7 +420,9 @@ hal_status_t hal_spi_transfer_async(hal_spi_device_t *dev,
     if (len > FAKE_SPI_MAX_TX_BYTES) return HAL_INVALID_SIZE;
 
     fake_spi_bus_slot_t *b = &s_buses[d->bus_slot];
-    if (b->enqueue_timeout_remaining > 0) {
+    if (b->enqueue_timeout_remaining > 0 && b->enqueue_timeout_skip > 0) {
+        b->enqueue_timeout_skip--;
+    } else if (b->enqueue_timeout_remaining > 0) {
         b->enqueue_timeout_remaining--;
         return HAL_TIMEOUT;
     }

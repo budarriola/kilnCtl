@@ -190,6 +190,7 @@ UPDATE_STATE_NAMES: dict[int, str] = {
     7: "FAILED",
     8: "REJECTED_SLOT_LINKAGE",
     9: "REFUSED_RUNNING_IMAGE_OVERLAP",
+    10: "REFUSED_CONFIRM_PENDING",
 }
 
 #: UPDATE_STATUS_ERR_* bitmask (same source file), name only.

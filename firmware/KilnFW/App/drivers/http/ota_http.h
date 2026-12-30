@@ -47,18 +47,21 @@
 extern "C" {
 #endif
 
+// Owner 2026-12-26: source of the live reading for safety_ceiling_sync_set_live_reading_source(): the hottest valid
+// raw reading among the thermocouples the Pico compares (active zones' own sensors and its J7), plus the refusal
+// sentence in the selected unit. false = no valid reading. Wired in main_control_bringup.c.
+bool ota_http_live_hottest_for_ceiling(float *hot_c, char *text, size_t cap);
+
 // Registers the OTA/factory-reset/sw-reset routes on the server
 // wifi_provision_http.c already started.
 //
 // `io_or_null`/`thermo_bus_or_null`/`safety_or_null` are the same pointers
 // main.c already hands to dashboard_http_start() -- NULL-tolerant, same
 // convention as every other driver's *_start(). ota_http_check_interlocks()
-// below reads them directly (kiln_io_read()/MAX31856_read_all(), the same
-// way dashboard_http.c's /api/status does) rather than through
-// profile_executor_get_status(), so the interlock's per-zone temperature/
-// heater-commanded checks see the kiln's actual current state whether or
-// not a profile happens to be running -- see that function's doc comment
-// for why profile_executor's own zones[] array is the wrong source. With no
+// below reads the relay state directly (kiln_io_owner_command_read()) rather
+// than through profile_executor_get_status(), so its heater-commanded check
+// sees the kiln's actual current state whether or not a profile happens to be
+// running. There is no temperature check (owner 2026-12-26). With no
 // safety link this boot, the link is treated as down (safe default, matches
 // "no valid data -> refuse" -- see ota_interlock.h), not as an exception.
 esp_err_t ota_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_bus_or_null,
@@ -101,6 +104,11 @@ esp_err_t ota_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_bus_or_
 // abort, failure, disconnect) -- an unreleased claim would permanently
 // refuse every future update until reboot.
 bool ota_http_update_try_begin(ota_http_context_t ctx);
+// The user's text for a refused ota_http_update_try_begin(): what is really in the way (another update, or a
+// restore / kiln change / reset).
+const char *ota_http_update_refusal_text(void);
+// The matching machine name for JSON answers: "settings_change_in_progress" or "update_in_progress".
+const char *ota_http_update_refusal_name(void);
 
 // Releases whatever claim is held, if any. Idempotent -- calling this with
 // no claim held is a harmless no-op, so a future handler's cleanup path can

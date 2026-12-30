@@ -75,7 +75,7 @@ if (-not (Test-Path $netDir)) { throw "check_no_bench_text_in_ui: $netDir not fo
 # user, not the whole net/ directory (which also holds low-level link/state
 # code with no user-visible strings).
 $NetHtmlNames = @("ota_page.html", "security_page.html", "wifi_provision_page.html")
-$NetHttpCNames = @("wifi_prov_api.c", "web_auth_login.c", "ota_auth.c", "ota_pico_relay.c")
+$NetHttpCNames = @("wifi_prov_api.c", "web_auth_login.c", "ota_pico_relay.c")
 
 # --- Forbidden word list. Word-boundary regex, case-insensitive. Kept narrow
 # and specific on purpose -- broad words like "test" or "board" alone would

@@ -33,6 +33,7 @@
 // zones_http_start()'s hardware bring-up) is compiled into this one
 // translation unit and must link, even though these tests call
 // zones_http_parse_zone_fields() directly and never invoke any of the real handlers.
+/* HOTSAVE L3: the build passes -DKILNCTL_PERSIST_SCRATCH_TEST_HOOK for this executable; test_zones_config_cfg_fs.c defines the three counters (persist_scratch_test_fail_size/_nth/_seen), used below to fail the ceiling scratch of POST /api/zones */
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -137,6 +138,41 @@ bool kiln_cfg_store_autosave_from_live_for_dispatcher(void *dispatcher_task, cha
     return g_stub_autosave_result;
 }
 
+// KCFG-STALE: the sweep's landed-confirms owe the active slot a Pico-half refresh; counted so the sweep tests
+// can prove a confirmed commit refreshes and an unconfirmed one does not.
+int g_stub_kcfg_refresh_calls = 0;
+bool g_stub_diag_persisted = true; // safety_cfg_write_diag_persisted_since(): false models a RAM-only apply
+int g_stub_snapshot_calls = 0;
+int g_stub_note_send_calls = 0;
+void kiln_cfg_store_refresh_note_commit_send(void)
+{
+    g_stub_note_send_calls++;
+}
+void kiln_cfg_store_refresh_snapshot_dependents(void)
+{
+    g_stub_snapshot_calls++;
+}
+uint16_t g_stub_kcfg_ids[32];
+void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        if (g_stub_kcfg_refresh_calls + (int)i < 32) {
+            g_stub_kcfg_ids[g_stub_kcfg_refresh_calls + (int)i] = ids[i];
+        }
+    }
+    g_stub_kcfg_refresh_calls += (int)n;
+}
+static bool kcfg_ids_have(uint16_t id)
+{
+    for (int i = 0; i < g_stub_kcfg_refresh_calls && i < 32; i++) {
+        if (g_stub_kcfg_ids[i] == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
 // nvs_save() dispatches the autosave call above through this (see
 // zones_config_store.c's own comment on why it is dispatched rather than
 // called directly -- the stack-budget fix). Host-test fake runs the job
@@ -154,6 +190,23 @@ esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg)
     return ESP_OK;
 }
 
+// WP8b M-c: the refetch listener posts its flush NON-BLOCKINGLY. The stub counts posts and runs the job at once (a real
+// worker would run it later); g_stub_post_refuse models "a previous post is still outstanding".
+int g_stub_flash_post_count = 0;
+bool g_stub_flash_post_refuse = false;
+esp_err_t uart_bridge_ext_post_witness_on_flash_worker(void (*fn)(void *arg))
+{
+    if (!fn) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    g_stub_flash_post_count++;
+    if (g_stub_flash_post_refuse) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    fn(NULL);
+    return ESP_OK;
+}
+
 // nvs_save() runs the autosave inline when already on the flash worker
 // (SET_ZONE_PID/MODEL, AUTOTUNE ACCEPT jobs). Controllable so a test can take
 // both branches.
@@ -163,6 +216,8 @@ bool uart_bridge_ext_is_on_flash_worker(void) { return g_stub_on_flash_worker; }
 #include "../drivers/http/zones_http.c"
 #include "../drivers/persist/zones_config_store.c"
 #include "../drivers/persist/zones_config_accessors.c"
+#include "../drivers/control/autotune_az_accept.c" /* MIDCURVE-3: the real all-zones Accept against the real zones store */
+static void test_midcurve_586_all_seeds_end_to_end(void);
 #include "../drivers/control/pid_fuzzy.c" /* pid_fuzzy_derive_bands() -- zones_http_get.c's
                                             * fuzzy_model_valid call site (GAP 2,
                                             * docs/audits/observability_gaps_closed_2026-09-14.md) */
@@ -172,6 +227,7 @@ bool uart_bridge_ext_is_on_flash_worker(void) { return g_stub_on_flash_worker; }
 #include "../drivers/http/http_async_job.h"
 #include "../drivers/http/zones_http_post.c"
 #include "../drivers/http/zones_http_pid.c"
+#include "../drivers/control/tc_reading_hold.h"
 #include "../drivers/control/zones_current_sweep_engine.c"
 #include "../drivers/control/zones_current_sweep_task.c"
 
@@ -315,15 +371,6 @@ const uint8_t zones_page_html_gz_start[1] = { 0 };
 const uint8_t zones_page_html_gz_end[1] = { 0 };
 const uint8_t safety_config_page_html_gz_start[1] = { 0 };
 const uint8_t safety_config_page_html_gz_end[1] = { 0 };
-// tuning_recommendations_json_start/_end (2026-09-02 host-link fix, commit
-// 333dd4e's build_host_tests.ps1 break): same 1-byte-placeholder convention
-// as the gz pairs above -- these two are ESP-IDF EMBED_FILES symbols with no
-// host-toolchain equivalent, and tuning_rec_get_handler() is never called by
-// these tests (only its extracted tuning_rec_body_len() helper is, with a
-// real synthetic buffer -- see test_tuning_rec_body_len_* below). A 1-byte
-// pair is enough for the linker.
-const uint8_t tuning_recommendations_json_start[1] = { 0 };
-const uint8_t tuning_recommendations_json_end[1] = { 0 };
 
 // ---- ota_http.c's interlock gate --------------------------------------------
 // zones_http.c's POST handler now refuses to rewrite zone config while a
@@ -340,6 +387,7 @@ const uint8_t tuning_recommendations_json_end[1] = { 0 };
  * Every pre-existing test in this file ignores this counter, so it is
  * inert for them. */
 int g_probe_interlock_called = 0;
+int g_probe_interlock_in_save = 0; /* L14: how often the save's success answer was sent while a save bracket was open */
 ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                  size_t reason_cap)
 {
@@ -480,6 +528,7 @@ esp_err_t httpd_resp_sendstr(httpd_req_t *r, const char *s)
 {
     (void)r;
     s_test_ok_called = true;
+    if (safety_ceiling_sync_save_in_progress()) g_probe_interlock_in_save++;
     /* Also captured into s_last_resp_body, same as httpd_resp_send() above --
      * added for zones_get_handler()'s malloc-failure 500 path (2026-08-31
      * PSRAM fix), which sends its error body via httpd_resp_sendstr(), not
@@ -556,15 +605,37 @@ void MAX31856_config_default(MAX31856Config *cfg)
 {
     if (cfg) memset(cfg, 0, sizeof(*cfg));
 }
+static unsigned s_cfgchan_calls[MAX31856_CHANNEL_COUNT]; /* per-channel config_channel() calls at boot */
+static uint8_t s_cfgchan_tc_type[MAX31856_CHANNEL_COUNT];
+static esp_err_t s_cfgchan_force_err = ESP_OK; /* test hook: config_channel() result */
+static void (*s_cfgchan_once_hook)(void); /* runs once inside the next config_channel() call */
+static void (*s_cfgchan_every_hook)(void); /* runs inside every config_channel() call until cleared */
+static int s_cfgchan_total_sends;
+static int s_cfgchan_min_depth_at_send = 1000; /* lowest g_test_stub_lock_depth seen at a send */
 esp_err_t thermo_owner_command_config_channel(uint8_t channel, uint8_t tc_type, uint8_t avg_mode,
                                               bool filter_50hz, bool auto_convert)
 {
-    (void)channel;
+    s_cfgchan_total_sends++;
+    if (g_test_stub_lock_depth < s_cfgchan_min_depth_at_send) {
+        s_cfgchan_min_depth_at_send = g_test_stub_lock_depth;
+    }
+    if (s_cfgchan_once_hook) {
+        void (*h)(void) = s_cfgchan_once_hook;
+        s_cfgchan_once_hook = NULL;
+        h();
+    }
+    if (s_cfgchan_every_hook) {
+        s_cfgchan_every_hook();
+    }
+    if (channel < MAX31856_CHANNEL_COUNT) {
+        s_cfgchan_calls[channel]++;
+        s_cfgchan_tc_type[channel] = tc_type;
+    }
     (void)tc_type;
     (void)avg_mode;
     (void)filter_50hz;
     (void)auto_convert;
-    return ESP_OK;
+    return s_cfgchan_force_err;
 }
 // 2026-09-24: configurable, defaulting to the old fixed "no readings"
 // behaviour (s_test_thermo_read_ok == false) so every pre-existing test that
@@ -674,18 +745,64 @@ static int s_test_owner_set_relay_mask_calls = 0;
 static int s_test_owner_all_relays_off_calls = 0;
 static uint8_t s_test_owner_last_mask = 0;
 static uint8_t s_test_owner_last_value = 0;
+// K4 sequencing log for the sweep energize binding: E = relay write, A = heat_enable acquire, O = relays off,
+// L = heat_enable release. Order is the assertion.
+static char s_test_k4_events[32];
+static size_t s_test_k4_event_n = 0;
+static kiln_io_owner_relay_result_t s_test_owner_set_result = KILN_IO_OWNER_RELAY_OK;
+static uint32_t s_test_owner_set_sources = 0;
+static int s_test_sweep_claim_held = 0;
+static void test_k4_event(char c)
+{
+    if (s_test_k4_event_n + 1 < sizeof(s_test_k4_events)) {
+        s_test_k4_events[s_test_k4_event_n++] = c;
+        s_test_k4_events[s_test_k4_event_n] = '\0';
+    }
+}
+bool heat_enable_acquire(heat_enable_claimant_t who)
+{
+    if (who == HEAT_ENABLE_CLAIMANT_SWEEP) {
+        s_test_sweep_claim_held = 1;
+        test_k4_event('A');
+    }
+    return true;
+}
+static int s_test_limit_armed;
+void heat_enable_claim_limit_arm(heat_enable_claimant_t who, uint32_t now_ms, uint32_t limit_ms, void (*cb)(void))
+{
+    (void)now_ms; (void)limit_ms;
+    if (who == HEAT_ENABLE_CLAIMANT_SWEEP && cb) s_test_limit_armed = 1;
+}
+void heat_enable_claim_limit_disarm(heat_enable_claimant_t who)
+{
+    if (who == HEAT_ENABLE_CLAIMANT_SWEEP) s_test_limit_armed = 0;
+}
+void heat_enable_release(heat_enable_claimant_t who)
+{
+    if (who == HEAT_ENABLE_CLAIMANT_SWEEP) {
+        s_test_sweep_claim_held = 0;
+        test_k4_event('L');
+    }
+}
 kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay_mask(uint8_t mask, uint8_t value,
                                                                    uint32_t *out_safety_sources)
 {
     s_test_owner_set_relay_mask_calls++;
     s_test_owner_last_mask = mask;
     s_test_owner_last_value = value;
-    if (out_safety_sources) *out_safety_sources = 0;
-    return KILN_IO_OWNER_RELAY_OK;
+    test_k4_event('E');
+    if (out_safety_sources) *out_safety_sources = s_test_owner_set_sources;
+    return s_test_owner_set_result;
+}
+kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay_mask_commissioning(uint8_t mask, uint8_t value,
+                                                                                  uint32_t *out_safety_sources)
+{
+    return kiln_io_owner_command_set_relay_mask(mask, value, out_safety_sources);
 }
 esp_err_t kiln_io_owner_command_all_relays_off(void)
 {
     s_test_owner_all_relays_off_calls++;
+    test_k4_event('O');
     return ESP_OK;
 }
 
@@ -756,6 +873,7 @@ void relay_authority_heat_sweep_claim_end(void)
  * zones_current_sweep_start() refusal checks exercises the identical
  * scenario here too, per this file's own "single source of truth" fake
  * convention. */
+void relay_authority_heat_run_active_manual(bool *profile_running_out, bool *autotune_running_out);
 void relay_authority_heat_run_active(bool *profile_running_out, bool *autotune_running_out)
 {
     if (profile_running_out) {
@@ -765,6 +883,10 @@ void relay_authority_heat_run_active(bool *profile_running_out, bool *autotune_r
     if (autotune_running_out) {
         *autotune_running_out = s_test_autotune_active;
     }
+}
+void relay_authority_heat_run_active_manual(bool *profile_running_out, bool *autotune_running_out)
+{
+    relay_authority_heat_run_active(profile_running_out, autotune_running_out);
 }
 
 // LOW-1 (review 10): test-controlled stand-in for kiln_cfg_swap_zone_edits_at_risk().
@@ -837,11 +959,38 @@ esp_err_t safety_link_send_set_param(SafetyLinkClass *link, uint16_t param_id, u
     s_setparam_count++;
     return fail ? ESP_FAIL : ESP_OK;
 }
+// DIAG apply counter model: safety_link_send_commit_config() bumps it by g_stub_diag_during_send (a DIAG the
+// send drained), and safety_cfg_write_diag_persisted_since() bumps it once more per call when
+// g_stub_diag_later is set (a fresh DIAG that arrives after the confirm), then believes only an advance past `mark`.
+uint32_t g_stub_diag_count = 0u;
+int g_stub_diag_during_send = 0;
+bool g_stub_diag_later = true;
+uint32_t safety_cfg_write_diag_mark(SafetyLinkClass *link)
+{
+    (void)link;
+    return g_stub_diag_count;
+}
+bool g_stub_diag_fresh = true; // false models a DIAG that predates the commit (never believed)
+void (*g_stub_since_hook)(void) = NULL; // runs once inside the persisted-DIAG wait (another writer moves the cache)
+bool safety_cfg_write_diag_persisted_since(SafetyLinkClass *link, uint32_t mark)
+{
+    (void)link;
+    if (g_stub_since_hook) {
+        void (*h)(void) = g_stub_since_hook;
+        g_stub_since_hook = NULL;
+        h();
+    }
+    if (g_stub_diag_later) {
+        g_stub_diag_count++;
+    }
+    return g_stub_diag_fresh && g_stub_diag_persisted && (int32_t)(g_stub_diag_count - mark) > 0;
+}
 esp_err_t safety_link_send_commit_config(SafetyLinkClass *link, uint16_t *out_param_id,
                                           uint8_t *out_reason, bool *out_rejected)
 {
     (void)link;
     s_commit_count++;
+    g_stub_diag_count += (uint32_t)g_stub_diag_during_send;
     if (out_param_id) *out_param_id = 0x0308;
     if (out_reason) *out_reason = 3;
     if (out_rejected) *out_rejected = s_commit_rejected;
@@ -1008,6 +1157,10 @@ bool safety_cfg_store_refetch(SafetyLinkClass *link, uint16_t config_crc)
                 (id >= 0x031Au && id < (uint16_t)(0x031Au + MAX31856_CHANNEL_COUNT))) {
                 test_cfg_set_f32(id, s_setparam_log[i].value.f32_val, true);
             }
+            /* ct_channel_map 0x0106-0x0108 and zone_ct_channel 0x0320-0x0322 are u8 ids, disjoint from the f32 ids. */
+            if ((id >= 0x0106u && id <= 0x0108u) || (id >= 0x0320u && id <= 0x0322u)) {
+                test_cfg_set_u8(id, s_setparam_log[i].value.u8_val, true);
+            }
         }
     }
     return true;
@@ -1032,6 +1185,16 @@ static bool s_test_backup_restore_in_flight = false;
 // (the Dekker order backup_import_job() relies on), not merely that it
 // refuses.
 static bool s_test_restore_probe_saw_sweep_active = false;
+static bool s_test_danger_open;
+bool danger_mode_blocks_start(void) { return s_test_danger_open; }
+static bool s_test_update_blocks_heat;
+bool ota_http_heat_blocked_by_update(char *reason_out, size_t reason_cap)
+{
+    if (s_test_update_blocks_heat && reason_out && reason_cap) {
+        snprintf(reason_out, reason_cap, "a firmware update is running");
+    }
+    return s_test_update_blocks_heat;
+}
 bool backup_import_restore_in_flight(void)
 {
     s_test_restore_probe_saw_sweep_active = zones_current_sweep_is_active();
@@ -1057,6 +1220,13 @@ bool safety_cfg_store_cache_is_stale(void)
 uint32_t safety_cfg_store_cache_generation(void)
 {
     return 0;
+}
+// WP8b H1: zones_config_store.c's nvs_load registers a refetch listener here; the stub keeps it so a test can model a
+// refetch that landed (the real safety_cfg_store.c is not linked).
+static void (*s_test_refetch_listener)(void) = NULL;
+void safety_cfg_store_set_refetch_listener(void (*fn)(void))
+{
+    s_test_refetch_listener = fn;
 }
 bool safety_cfg_store_recent_armed_refusal(void)
 {
@@ -1219,6 +1389,7 @@ static zone_cfg_t make_stored_zone(void)
     z.cross_zone_max_delta_c = 40.0f;
     z.tc_type = 3;
     z.model_k_dc = 12.0f;
+    z.model_source = ZONE_MODEL_SOURCE_ISOLATED;
     z.model_tau_s = 300.0f;
     z.model_dead_time_s = 30.0f;
     return z;
@@ -1530,6 +1701,56 @@ static void test_in_range_zone_thermo_mask_legacy_fallback_unchanged(void)
                                              "not the stored value and not zero");
 }
 
+static void test_zr41_thermo_mask_refusal_text(void)
+{
+    TEST_SECTION("ZR-41 -- J7 mixed mask gets its own refusal text; plain unconfigured keeps the old one");
+    zone_cfg_t current = make_stored_zone();
+    zone_cfg_t out;
+    const char *err_reason = "unset";
+    memset(&out, 0, sizeof(out));
+    const char *b9 = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=9&z0_timingprofile=0&"
+                     "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+                     "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
+    bool ok = zones_http_parse_zone_fields(b9, 0, 2, 4, 1, &current, &out, &err_reason);
+    TEST_CHECK(!ok, "mask 9 (J7 + channel 0) must be refused");
+    TEST_CHECK(strstr(err_reason, "safety thermocouple (J7) cannot be combined") != NULL,
+               "mask 9 must name the J7 combination, not an unconfigured channel");
+    const char *b16 = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=16&z0_timingprofile=0&"
+                      "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+                      "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
+    err_reason = "unset";
+    ok = zones_http_parse_zone_fields(b16, 0, 2, 4, 1, &current, &out, &err_reason);
+    TEST_CHECK(!ok, "mask 16 must be refused");
+    TEST_CHECK(strstr(err_reason, "unconfigured thermocouple channel") != NULL,
+               "a plain stray bit keeps the unconfigured-channel text");
+}
+
+static bool onoff_tc_parse(const char *zonetype, const char *mask, const char **err_reason)
+{
+    zone_cfg_t current = make_stored_zone();
+    zone_cfg_t out;
+    memset(&out, 0, sizeof(out));
+    char body[512];
+    snprintf(body, sizeof(body),
+             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=%s&z0_zonetype=%s&z0_timingprofile=0&"
+             "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+             "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0",
+             mask, zonetype);
+    *err_reason = "unset";
+    return zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, err_reason);
+}
+
+static void test_onoff_zone_thermocouple_rule(void)
+{
+    TEST_SECTION("owner 2026-11-29 -- on/off zone needs no thermocouple; heater still needs exactly one");
+    const char *why = NULL;
+    TEST_CHECK(onoff_tc_parse("1", "0", &why), "on/off zone with 0 thermocouples must be accepted");
+    TEST_CHECK(!onoff_tc_parse("0", "0", &why), "heater zone with 0 thermocouples must be refused");
+    TEST_CHECK(!onoff_tc_parse("0", "3", &why), "heater zone with 2 thermocouples must be refused");
+    TEST_CHECK(!onoff_tc_parse("1", "3", &why), "on/off zone with 2 thermocouples must still be refused");
+    TEST_CHECK(onoff_tc_parse("0", "1", &why), "heater zone with exactly 1 thermocouple stays accepted");
+}
+
 // Negative control (this is the "prove the check can fail" pass): with the
 // OLD behaviour (return true immediately for i >= thermo_count, leaving a
 // zero-initialized `out` untouched) this same test would fail. Demonstrated
@@ -1632,6 +1853,24 @@ static void test_parse_float_field_accepts_clean_value(void)
 static void run_zones_post(const char *body)
 {
     test_post_hooks_reset();
+    /* OT-01: POST thermo_count=0 is refused ("at least one zone is required"). Tests written before that
+     * rule use thermo_count=0 as a minimal body; rewrite such a body to one valid zone so they keep
+     * exercising what they were written for. A body that names zone fields itself is left alone.
+     * Rewrites exactly: a body starting "thermo_count=0&" with no "z0_name" -> "thermo_count=1&" plus a full valid
+     * zone 0 block (name Top, channel 0, relay mask 0) followed by the rest of the original body. */
+    static char s_rewritten[2048];
+    if (strncmp(body, "thermo_count=0&", 15) == 0 && strstr(body, "z0_name") == NULL) {
+        int rn = snprintf(s_rewritten, sizeof(s_rewritten),
+                 "thermo_count=1&z0_name=Top&z0_tctype=2&z0_relay_mask=0&z0_thermo_mask=1&"
+                 "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
+                 "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"
+                 "z0_settings_source=255&%s", body + 15);
+        TEST_CHECK(rn > 0 && (size_t)rn < sizeof(s_rewritten), "run_zones_post: rewritten body must not truncate");
+        if (rn < 0 || (size_t)rn >= sizeof(s_rewritten)) {
+            return;
+        }
+        body = s_rewritten;
+    }
     s_test_post_body = body;
     httpd_req_t req;
     memset(&req, 0, sizeof(req));
@@ -1691,6 +1930,17 @@ static void test_fuzz_zone_fields_hostile_values(void)
     }
     TEST_CHECK(!fuzz_parse_with("z0_relay_mask", "16"), "relay_mask bit 4 with relay_count 4 refused");
     TEST_CHECK(!fuzz_parse_with("z0_relay_mask", "255"), "relay_mask 255 with relay_count 4 refused");
+    /* Owner 2026-11-29: relay_count no longer gates relay bits -- bit 3 is accepted even when the legacy relay_count arg is 3. */
+    {
+        zone_cfg_t cur = make_stored_zone(), o;
+        memset(&o, 0, sizeof(o));
+        const char *er = "unset";
+        const char *b8 = "z0_name=Top&z0_tctype=2&z0_relay_mask=8&z0_thermo_mask=1&z0_timingprofile=0&z0_cal=1.5&z0_kp=2.0&"
+                         "z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&z0_maxtemp=1300&z0_mintemp=-10&"
+                         "z0_window=60000&z0_minon=0&z0_minoff=0";
+        TEST_CHECK(zones_http_parse_zone_fields(b8, 0, 1, 3, 1, &cur, &o, &er) && o.relay_mask == 8,
+                   "relay_mask bit 3 accepted regardless of relay_count 3");
+    }
     TEST_CHECK(!fuzz_parse_with("z0_thermo_mask", "255"), "thermo_mask 255 refused");
     TEST_CHECK(!fuzz_parse_with("z0_tctype", "8"), "tctype 8 (voltage mode) refused");
     TEST_CHECK(!fuzz_parse_with("z0_mode", "4"), "control_mode 4 refused");
@@ -1763,6 +2013,80 @@ static void test_parse_zone_fields_sheath_tau(void)
         TEST_CHECK(ok == cases[i].ok, cases[i].msg);
         if (ok && cases[i].ok) {
             TEST_CHECK(out.tc_sheath_tau_s == cases[i].want, cases[i].msg);
+        }
+    }
+}
+
+/* C1: the whole-page POST builds z field by field, so model_source must be carried through it: a
+ * save that leaves the three model numbers alone keeps the provenance, a typed model is ISOLATED
+ * (pre-C1 meaning), a cleared model has none. MUST GO RED if parse_zone_fields drops the carry. */
+static void test_parse_zone_fields_model_source(void)
+{
+    TEST_SECTION("parse_zone_fields -- model_source carried: unchanged model keeps it, typed model ISOLATED, cleared NONE");
+    zone_cfg_t current = make_stored_zone();
+    current.model_k_dc = 31.0f;
+    current.model_tau_s = 150.0f;
+    current.model_dead_time_s = 9.0f;
+    current.model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+    static const char base[] = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+                               "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
+                               "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
+    struct { const char *extra; uint8_t want; const char *msg; } cases[] = {
+        {"", ZONE_MODEL_SOURCE_EFFECTIVE, "model keys omitted: provenance preserved"},
+        {"&z0_k=31&z0_tau=150&z0_deadtime=9", ZONE_MODEL_SOURCE_EFFECTIVE, "model re-posted unchanged: provenance preserved"},
+        {"&z0_k=40&z0_tau=150&z0_deadtime=9", ZONE_MODEL_SOURCE_ISOLATED, "typed model: ISOLATED"},
+        {"&z0_k=0&z0_tau=0&z0_deadtime=0", ZONE_MODEL_SOURCE_NONE, "cleared model: NONE"},
+        {"&z0_k=31&z0_tau=150&z0_deadtime=9.04", ZONE_MODEL_SOURCE_ISOLATED, "dead time off the stored value: ISOLATED"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char body[640];
+        snprintf(body, sizeof(body), "%s%s", base, cases[i].extra);
+        zone_cfg_t out;
+        memset(&out, 0, sizeof(out));
+        const char *err_reason = "unset";
+        bool ok = zones_http_parse_zone_fields(body, 0, 1, 4, 1, &current, &out, &err_reason);
+        TEST_CHECK(ok, "model_source case parses");
+        if (ok) {
+            TEST_CHECK(out.model_source == cases[i].want, cases[i].msg);
+        }
+    }
+}
+
+/* Review fix (C1): GET prints tau/dead time %.9g now, but an older 1-decimal client re-posts the ROUNDED value; a
+ * step-fit tau is off the 0.1 grid, so exact equality used to relabel an EFFECTIVE model ISOLATED. */
+static void test_parse_zone_fields_non_grid_tau_keeps_source(void)
+{
+    TEST_SECTION("parse_zone_fields -- a non-grid tau (271.3456) re-posted exactly or rounded to 1 decimal keeps "
+                 "EFFECTIVE and the stored values; a real edit does not");
+    zone_cfg_t current = make_stored_zone();
+    current.model_k_dc = 31.0f;
+    current.model_tau_s = 271.3456f;
+    current.model_dead_time_s = 9.04f;
+    current.model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+    static const char base[] = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+                               "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
+                               "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
+    char exact[128], rounded[128], edited[128];
+    snprintf(exact, sizeof(exact), "&z0_k=31&z0_tau=%.9g&z0_deadtime=%.9g", (double)current.model_tau_s,
+             (double)current.model_dead_time_s);
+    snprintf(rounded, sizeof(rounded), "&z0_k=31&z0_tau=%.1f&z0_deadtime=%.1f", (double)current.model_tau_s,
+             (double)current.model_dead_time_s);
+    snprintf(edited, sizeof(edited), "&z0_k=31&z0_tau=271.5&z0_deadtime=9.0");
+    const char *extras[3] = { exact, rounded, edited };
+    for (int i = 0; i < 3; i++) {
+        char body[640];
+        snprintf(body, sizeof(body), "%s%s", base, extras[i]);
+        zone_cfg_t out;
+        memset(&out, 0, sizeof(out));
+        const char *err_reason = "unset";
+        TEST_CHECK(zones_http_parse_zone_fields(body, 0, 1, 4, 1, &current, &out, &err_reason), "parses");
+        if (i < 2) {
+            TEST_CHECK(out.model_source == ZONE_MODEL_SOURCE_EFFECTIVE &&
+                           (i == 1 || (out.model_tau_s == current.model_tau_s &&
+                                       out.model_dead_time_s == current.model_dead_time_s)),
+                       i == 0 ? "exact re-post keeps EFFECTIVE and the exact values" : "1-decimal re-post keeps EFFECTIVE");
+        } else {
+            TEST_CHECK(out.model_source == ZONE_MODEL_SOURCE_ISOLATED, "a genuine tau edit relabels ISOLATED");
         }
     }
 }
@@ -1891,6 +2215,28 @@ static void test_zones_post_refused_while_async_job_busy(void)
               "refusal body must carry the busy discriminator marker");
 }
 
+#define MINIMAL_TIMING_PROFILE_BODY \
+    "tp0_name=Default&tp0_progressduty=0&tp0_progresswindow=0&tp0_drifthyst=0&" \
+    "tp0_frozeneps=0&tp0_xzoneperiod=0&tp0_bbhyst=0&tp0_coolmargin=0&tp0_coolhold=0&tp0_ramplock=0"
+// Owner 2026-12-26: no temperature rule on a settings save.
+static void test_zones_post_save_consults_the_one_gate_once(void)
+{
+    TEST_SECTION("zones_post_handler -- a save consults the one interlock gate exactly once and completes when it passes (no temperature rule)");
+    g_probe_interlock_in_save = 0;
+    g_probe_interlock_called = 0;
+    s_last_resp_body[0] = '\0';
+    s_test_profile_status.state = PROFILE_EXEC_IDLE;
+    s_test_ok_called = false;
+    uint32_t zcfg_rev_before = s_zones_cfg_rev;
+    run_zones_post("thermo_count=0&relay_count=0&max_simultaneous_relays=2&" MINIMAL_TIMING_PROFILE_BODY);
+    TEST_CHECK(s_test_ok_called && strcmp(s_last_resp_body, "ok") == 0, "ZR-02: the save completed with a success response");
+    TEST_CHECK(s_zones_cfg_rev != zcfg_rev_before, "ZR-02: the zones config was actually stored (rev advanced)");
+
+    TEST_CHECK(g_probe_interlock_called == 1, "POST /api/zones consults the one interlock gate exactly once");
+    TEST_CHECK(g_probe_interlock_in_save == 1, "L14: the save is bracketed (a ceiling-divergence save window is open while the save runs)");
+    TEST_CHECK(!safety_ceiling_sync_save_in_progress(), "L14: and the bracket is closed again when the save has answered");
+}
+
 static void test_zones_post_refused_while_rollback_pending(void)
 {
     TEST_SECTION("zones_post_handler -- LOW-1 (review 10): refuses with 409 naming the pending rollback while a "
@@ -1920,14 +2266,33 @@ static void test_zones_post_max_simultaneous_relays_rejects_trailing_garbage(voi
               "error message should name the offending field");
 }
 
+// BACKUP-GAPS F9: the save accepts a body of exactly ZONES_BODY_MAX bytes and refuses one byte more.
+static void test_zones_post_body_limit_is_exact(void)
+{
+    TEST_SECTION("zones_post_handler -- BACKUP-GAPS F9: a body of exactly ZONES_BODY_MAX bytes is read, one byte more is refused as too large");
+    static char big[ZONES_BODY_MAX + 8];
+    const char *head = "thermo_count=1&relay_count=0&pad=";
+    for (size_t extra = 0; extra < 2; extra++) {
+        size_t total = ZONES_BODY_MAX + extra;
+        size_t hl = strlen(head);
+        memcpy(big, head, hl);
+        memset(big + hl, 'x', total - hl);
+        big[total] = '\0';
+        run_zones_post(big);
+        const bool too_large = s_test_err_called && strstr(s_test_err_msg, "too large") != NULL;
+        if (extra == 0) {
+            TEST_CHECK(!too_large, "a body of exactly ZONES_BODY_MAX bytes passes the size gate");
+        } else {
+            TEST_CHECK(too_large, "a body one byte over ZONES_BODY_MAX is refused as too large");
+        }
+    }
+}
+
 // A single minimal-but-complete timing profile (tp0_*), all nine fields at
 // their legal 0 ("use the firmware default") -- the minimum every whole-page
 // submit must carry as of ZONES_CFG_VERSION 9 (see zones_post_handler()'s own
 // comment: timing_profile_count must never be 0). Reused by every test below
 // that needs zones_post_handler() to reach past the profile-parsing block.
-#define MINIMAL_TIMING_PROFILE_BODY \
-    "tp0_name=Default&tp0_progressduty=0&tp0_progresswindow=0&tp0_drifthyst=0&" \
-    "tp0_frozeneps=0&tp0_xzoneperiod=0&tp0_bbhyst=0&tp0_coolmargin=0&tp0_coolhold=0&tp0_ramplock=0"
 
 static void test_zones_post_safety_tc_type_is_ignored_even_when_garbage(void)
 {
@@ -1939,6 +2304,74 @@ static void test_zones_post_safety_tc_type_is_ignored_even_when_garbage(void)
               "an otherwise-clean submission -- the Pico's commissioning page is the only writer now");
     TEST_CHECK(s_test_ok_called, "an otherwise-clean submission must still report success");
     TEST_CHECK(s_zones.cfg.safety_tc_type == 3, "the stored value must be untouched by the submitted field");
+}
+
+// EA C1 (docs/ELEMENT_AGING_PLAN.md F1): a ramp_lock_band_c above drift_hysteresis_c - 5 makes guard 4 trip
+// certain while the lock holds, so a config save refuses it when both are set.
+static void test_zones_post_rejects_ramp_lock_band_too_close_to_drift(void)
+{
+    TEST_SECTION("zones_post_handler -- EA C1: ramp_lock_band_c > drift_hysteresis_c - 5 rejected, equal accepted");
+    run_zones_post("thermo_count=0&relay_count=0&"
+                   "tp0_name=Default&tp0_progressduty=0&tp0_progresswindow=0&tp0_drifthyst=25&"
+                   "tp0_frozeneps=0&tp0_xzoneperiod=0&tp0_bbhyst=0&tp0_coolmargin=0&tp0_coolhold=0&tp0_ramplock=21");
+    TEST_CHECK(s_test_err_called, "ramp lock 21 with drift 25 (> 25 - 5) must be rejected");
+    TEST_CHECK(strstr(s_test_err_msg, "ramp_lock_band_c") != NULL, "error must name ramp_lock_band_c");
+    run_zones_post("thermo_count=0&relay_count=0&"
+                   "tp0_name=Default&tp0_progressduty=0&tp0_progresswindow=0&tp0_drifthyst=25&"
+                   "tp0_frozeneps=0&tp0_xzoneperiod=0&tp0_bbhyst=0&tp0_coolmargin=0&tp0_coolhold=0&tp0_ramplock=20");
+    TEST_CHECK(!s_test_err_called, "ramp lock 20 with drift 25 (== 25 - 5) is the boundary and must be accepted");
+    run_zones_post("thermo_count=0&relay_count=0&"
+                   "tp0_name=Default&tp0_progressduty=0&tp0_progresswindow=0&tp0_drifthyst=0&"
+                   "tp0_frozeneps=0&tp0_xzoneperiod=0&tp0_bbhyst=0&tp0_coolmargin=0&tp0_coolhold=0&tp0_ramplock=21");
+    TEST_CHECK(s_test_err_called, "EA-12: drift 0 means the 25 C default, so ramp lock 21 is rejected too");
+    // EA-12 review: lock 0 means the 25 C default, so drift 10 with lock 0 is rejected; all-zero stays valid.
+    run_zones_post("thermo_count=0&relay_count=0&"
+                   "tp0_name=Default&tp0_progressduty=0&tp0_progresswindow=0&tp0_drifthyst=10&"
+                   "tp0_frozeneps=0&tp0_xzoneperiod=0&tp0_bbhyst=0&tp0_coolmargin=0&tp0_coolhold=0&tp0_ramplock=0");
+    TEST_CHECK(s_test_err_called, "EA-12 review: drift 10 with lock 0 (= 25 C) must be rejected");
+    run_zones_post("thermo_count=0&relay_count=0&" MINIMAL_TIMING_PROFILE_BODY);
+    TEST_CHECK(!s_test_err_called, "EA-12 review: drift 0 and lock 0 (all defaults) stays accepted");
+}
+
+void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
+/* WEBUNIT-2: a zone field refusal goes out as plain text through zones_post_send_refusal(): words, the default in the user's unit. */
+static void test_zones_post_hysteresis_refusal_follows_the_unit(void)
+{
+    TEST_SECTION("zones_post_handler -- WEBUNIT-2: the hysteresis refusal names the field as the page does, default 2.0 C / 3.6 F");
+    static const char *k_body = "thermo_count=1&relay_count=4&"
+             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
+             "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
+             "z0_timingprofile=0&z0_hystc=0.1&" MINIMAL_TIMING_PROFILE_BODY;
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    run_zones_post(k_body);
+    TEST_CHECK(s_test_err_called && strstr(s_test_err_msg, "zone Temperature hysteresis is out of range (0 = firmware default 3.6F)") != NULL &&
+                   strchr(s_test_err_msg, '\x02') == NULL && strstr(s_test_err_msg, "hyst_c") == NULL,
+               "F: the default reads 3.6F (a difference, no +32), no marker byte, no field name");
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    run_zones_post(k_body);
+    TEST_CHECK(s_test_err_called && strstr(s_test_err_msg, "zone Temperature hysteresis is out of range (0 = firmware default 2.0C)") != NULL &&
+                   strchr(s_test_err_msg, '\x02') == NULL,
+               "C: the default reads 2.0C, no marker byte");
+}
+
+/* WEBUNIT-2 review: the renderer's 96 B scratch must not cut a refusal without a marker; the end of the text says what to do. */
+static void test_zones_post_long_refusal_is_sent_whole(void)
+{
+    TEST_SECTION("zones_post_handler -- WEBUNIT-2 review: a refusal longer than the renderer's scratch is sent whole");
+    static const char *k_body = "thermo_count=1&relay_count=4&"
+             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
+             "z0_maxtemp=1300&z0_mintemp=-20&z0_window=1000&z0_minon=0&z0_minoff=0&"
+             "z0_timingprofile=0&" MINIMAL_TIMING_PROFILE_BODY;
+    for (int f = 1; f >= 0; f--) {
+        unit_pref_fake_set(f ? UNIT_PREF_FAHRENHEIT : UNIT_PREF_CELSIUS);
+        run_zones_post(k_body);
+        TEST_CHECK(s_test_err_called && strcmp(s_test_err_msg, "zone heater_window_ms too short for its heater_min_on_ms: the window must be at "
+                                                               "least 3x the minimum on-time or no fractional duty can be rendered "
+                                                               "(use 0 for the firmware default)") == 0,
+                   "the whole heater window refusal reaches the page, with its last sentence");
+    }
 }
 
 static void test_zones_post_accepts_clean_minimal_body(void)
@@ -1964,6 +2397,7 @@ static void strict_zones_seed(void)
     s_zones.cfg.max_simultaneous_relays = 3;
     s_zones.cfg.continue_on_zone_trip = 1;
     s_zones.cfg.pc_link_abort_silence_ms = 1234.0f;
+    s_zones.cfg.kiln_volume_dl = 1970; /* wizsize: 197 L entered */
     s_relay_names.cfg.types[0] = 2;
 }
 
@@ -1974,7 +2408,8 @@ static void strict_zones_expect_400_untouched(const char *body, const char *what
     TEST_CHECK(s_test_err_called, what);
     TEST_CHECK(!s_test_ok_called, "a rejected strict-parse POST must not report success");
     TEST_CHECK(s_zones.cfg.max_simultaneous_relays == 3 && s_zones.cfg.continue_on_zone_trip == 1 &&
-                   s_zones.cfg.pc_link_abort_silence_ms == 1234.0f && s_relay_names.cfg.types[0] == 2,
+                   s_zones.cfg.pc_link_abort_silence_ms == 1234.0f && s_relay_names.cfg.types[0] == 2 &&
+                   s_zones.cfg.kiln_volume_dl == 1970,
                "a rejected strict-parse POST must leave the stored config untouched");
 }
 
@@ -1997,6 +2432,12 @@ static void test_zones_post_strict_optional_keys(void)
     strict_zones_expect_400_untouched(STRICT_BASE "&max_simultaneous_relays=0%00", "max_simultaneous_relays=0%00 -> 400");
     strict_zones_expect_400_untouched(STRICT_BASE "&continue_on_zone_trip=1%00", "continue_on_zone_trip=1%00 -> 400");
     strict_zones_expect_400_untouched(STRICT_BASE "&continue_on_zone_trip=0%00", "continue_on_zone_trip=0%00 -> 400");
+    /* wizsize: the kiln size is optional, 0 = not entered, 1..5000 liters; anything else is refused with the config untouched */
+    strict_zones_expect_400_untouched(STRICT_BASE "&kiln_volume_l=abc", "garbage kiln_volume_l -> 400");
+    strict_zones_expect_400_untouched(STRICT_BASE "&kiln_volume_l=-5", "negative kiln_volume_l -> 400");
+    strict_zones_expect_400_untouched(STRICT_BASE "&kiln_volume_l=5000.5", "kiln_volume_l above 5000 liters -> 400");
+    strict_zones_expect_400_untouched(STRICT_BASE "&kiln_volume_l=0.04", "kiln_volume_l below one liter (not zero) -> 400");
+    strict_zones_expect_400_untouched(STRICT_BASE "&kiln_volume_l=1e999", "non-finite kiln_volume_l -> 400");
 
     TEST_SECTION("zones_post_handler -- valid optional keys are accepted and applied");
     strict_zones_seed();
@@ -2006,6 +2447,18 @@ static void test_zones_post_strict_optional_keys(void)
     TEST_CHECK(s_zones.cfg.continue_on_zone_trip == 0, "continue_on_zone_trip applied");
     TEST_CHECK(s_zones.cfg.pc_link_abort_silence_ms == 500.0f, "pc_link_abort_silence_ms applied");
     TEST_CHECK(s_relay_names.cfg.types[0] == 3, "relay1_type applied");
+    strict_zones_seed();
+    run_zones_post(STRICT_BASE "&kiln_volume_l=197.5");
+    TEST_CHECK(!s_test_err_called && s_test_ok_called && s_zones.cfg.kiln_volume_dl == 1975, "kiln_volume_l=197.5 stores 1975 tenths of a liter");
+    strict_zones_seed();
+    run_zones_post(STRICT_BASE "&kiln_volume_l=5000");
+    TEST_CHECK(!s_test_err_called && s_zones.cfg.kiln_volume_dl == 50000, "kiln_volume_l=5000 (the ceiling) is accepted");
+    strict_zones_seed();
+    run_zones_post(STRICT_BASE "&kiln_volume_l=0");
+    TEST_CHECK(!s_test_err_called && s_zones.cfg.kiln_volume_dl == 0, "kiln_volume_l=0 clears the size (not entered)");
+    strict_zones_seed();
+    run_zones_post(STRICT_BASE "&kiln_volume_l=");
+    TEST_CHECK(!s_test_err_called && s_zones.cfg.kiln_volume_dl == 1970, "a blank kiln_volume_l keeps the stored size");
 
     TEST_SECTION("zones_post_handler -- omitted optional keys are accepted; pc_link and relay type preserve, "
                  "max_simultaneous_relays/continue_on_zone_trip fall to their documented 0 default");
@@ -2013,6 +2466,7 @@ static void test_zones_post_strict_optional_keys(void)
     run_zones_post(STRICT_BASE);
     TEST_CHECK(!s_test_err_called && s_test_ok_called, "omitting every optional key must be accepted");
     TEST_CHECK(s_zones.cfg.pc_link_abort_silence_ms == 1234.0f, "omitted pc_link_abort_silence_ms preserves the stored value");
+    TEST_CHECK(s_zones.cfg.kiln_volume_dl == 1970, "an omitted kiln_volume_l preserves the stored kiln size");
     TEST_CHECK(s_relay_names.cfg.types[0] == 2, "omitted relay1_type preserves the stored type");
     TEST_CHECK(s_zones.cfg.max_simultaneous_relays == 0 && s_zones.cfg.continue_on_zone_trip == 0,
                "omitted max_simultaneous_relays/continue_on_zone_trip take the documented 0 default");
@@ -2162,6 +2616,146 @@ static void test_zones_post_refuses_lost_update_on_concurrent_generation_bump(vo
     test_cfg_rows_reset();
 }
 
+// Owner 2026-12-26 (HOTSAVE): a save whose max temperature is BELOW what the kiln reads now is refused as a bad value
+// (S1 would trip on the lowered Pico ceiling); a raise, an unchanged ceiling, or no valid reading always saves.
+static bool s_live_src_valid = true;
+static float s_live_src_hot_c = 0.0f;
+static int s_live_src_calls = 0;
+static bool test_live_reading_source(float *hot_c, char *text, size_t cap)
+{
+    s_live_src_calls++;
+    *hot_c = s_live_src_hot_c; /* set even when invalid: a stale/faulted reading's number must never refuse */
+    if (!s_live_src_valid) {
+        return false;
+    }
+    snprintf(text, cap, "The kiln is at %.0f F now. Set the maximum temperature to %.0f F or more, or save it after the kiln cools.",
+             (double)(s_live_src_hot_c * 1.8f + 32.0f), (double)((s_live_src_hot_c + 10.0f) * 1.8f + 32.0f));
+    return true;
+}
+
+static void run_zones_post_with_max(int max_c)
+{
+    char body[1500];
+    const char *base = TWO_ZONE_MINIMAL_BODY("255", "255");
+    char needle[24];
+    snprintf(needle, sizeof(needle), "maxtemp=1300");
+    size_t o = 0;
+    const char *s = base;
+    while (*s && o + 16 < sizeof(body)) {
+        if (strncmp(s, needle, strlen(needle)) == 0) {
+            o += (size_t)snprintf(body + o, sizeof(body) - o, "maxtemp=%d", max_c);
+            s += strlen(needle);
+        } else {
+            body[o++] = *s++;
+        }
+    }
+    body[o] = '\0';
+    run_zones_post(body);
+}
+
+static void test_zones_post_refuses_max_temp_below_live_reading(void)
+{
+    TEST_SECTION("POST /api/zones -- a max temperature below the live reading is refused; raise/unchanged/no reading save (HOTSAVE)");
+    seed_two_zone_pid_baseline(); /* live max 1300 on both zones */
+    safety_ceiling_sync_set_live_reading_source(test_live_reading_source);
+    s_hw_safety = (SafetyLinkClass *)1;
+    test_cfg_rows_reset();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    s_ceiling_writer_on_write = test_ceiling_cache_follows_write;
+
+    /* kiln at 500 C: lowering to 505 (inside the +10 margin) refuses, nothing written */
+    s_live_src_valid = true;
+    s_live_src_hot_c = 500.0f;
+    zones_cfg_t before = s_zones.cfg;
+    uint32_t gen_before = s_config_generation;
+    s_ceiling_writer_calls = 0;
+    s_live_src_calls = 0;
+    run_zones_post_with_max(505);
+    TEST_CHECK(strncmp(s_test_last_status, "409", 3) == 0, "lowered to 505 C at a 500 C kiln answers 409");
+    TEST_CHECK(strstr(s_last_resp_body, "max_temp_below_live") != NULL, "409 names max_temp_below_live");
+    TEST_CHECK(strstr(s_last_resp_body, "The kiln is at 932 F now.") != NULL,
+               "the sentence carries the live reading in the selected unit");
+    TEST_CHECK(strstr(s_last_resp_body, "save it after the kiln cools") != NULL, "the sentence says what to do");
+    TEST_CHECK(memcmp(&before, &s_zones.cfg, sizeof(before)) == 0, "live config untouched");
+    TEST_CHECK(s_config_generation == gen_before, "generation not advanced");
+    TEST_CHECK(s_ceiling_writer_calls == 0, "the Pico ceiling was never written");
+
+    /* lowered but comfortably above the kiln: saves */
+    run_zones_post_with_max(600);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "lowered to 600 C at a 500 C kiln saves");
+    TEST_CHECK(s_zones.cfg.zones[0].max_temp_c == 600.0f, "the lowered ceiling is live");
+
+    /* exactly hot + 10 saves (not strictly below) */
+    seed_two_zone_pid_baseline();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    run_zones_post_with_max(510);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "lowered to exactly hot + 10 saves");
+
+    /* unchanged ceiling at a kiln hotter than it: saves */
+    seed_two_zone_pid_baseline();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    s_live_src_hot_c = 1400.0f;
+    run_zones_post_with_max(1300);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "an unchanged ceiling saves even above it");
+
+    /* raised ceiling at a hot kiln: saves */
+    run_zones_post_with_max(1350);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "a raised ceiling saves at a hot kiln");
+
+    /* L2: the Pico's cached ceiling sits ABOVE the ESP's (an earlier lowering failed): an unrelated save that leaves the
+     * ESP maximum unchanged would still lower the Pico under the live temperature, so it is judged against the Pico's. */
+    seed_two_zone_pid_baseline();
+    test_cfg_rows_reset();
+    run_zones_post_with_max(1300); /* a first save makes the stored config valid, so the required ceiling (1300) is known */
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "L2 setup: the unchanged save succeeds");
+    test_cfg_rows_reset();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1350.0f, true);
+    s_live_src_valid = true;
+    s_live_src_hot_c = 1320.0f;
+    run_zones_post_with_max(1300);
+    TEST_CHECK(strncmp(s_test_last_status, "409", 3) == 0 && strstr(s_last_resp_body, "max_temp_below_live") != NULL,
+               "L2: ESP 1300, Pico 1350, kiln 1320, maximum unchanged: refused (the Pico would be lowered under the kiln)");
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    run_zones_post_with_max(1300);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "L2 control: Pico and ESP equal, unchanged: saves");
+
+    /* L3: the scratch allocation fails: the whole save is refused with a 500 and a plain sentence, never unchecked. */
+    seed_two_zone_pid_baseline();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    s_live_src_hot_c = 500.0f;
+    {
+        zones_cfg_t before3 = s_zones.cfg;
+        persist_scratch_test_fail_size = 192u + 224u + 300u; /* ceiling_scratch_t */
+        persist_scratch_test_fail_nth = 1;
+        persist_scratch_test_seen = 0;
+        run_zones_post_with_max(505); /* a lowering inside the margin: must never pass unchecked */
+        persist_scratch_test_fail_nth = 0;
+        TEST_CHECK(strncmp(s_test_last_status, "500", 3) == 0, "L3: scratch allocation failed: 500");
+        TEST_CHECK(strstr(s_last_resp_body, "nothing was saved") != NULL, "L3: plain sentence says nothing was saved");
+        TEST_CHECK(memcmp(&before3, &s_zones.cfg, sizeof(before3)) == 0, "L3: live config untouched");
+    }
+
+    /* missing/faulted/stale reading: never refuses */
+    seed_two_zone_pid_baseline();
+    test_cfg_set_f32(SAFETY_PARAM_ID_ABS_MAX_TEMP_C, 1300.0f, true);
+    s_live_src_valid = false;
+    run_zones_post_with_max(200);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "no valid reading: the lowering saves");
+
+    /* no safety link: nothing would be lowered, never refuses */
+    seed_two_zone_pid_baseline();
+    s_live_src_valid = true;
+    s_live_src_hot_c = 1000.0f;
+    s_hw_safety = NULL;
+    run_zones_post_with_max(200);
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "no safety link: the lowering saves");
+
+    s_ceiling_writer_on_write = NULL;
+    s_hw_safety = NULL;
+    safety_ceiling_sync_set_live_reading_source(NULL);
+    test_cfg_rows_reset();
+}
+
 static void test_zones_post_expected_generation(void)
 {
     TEST_SECTION("POST /api/zones -- optional expected_generation: stale -> 409 and nothing written; "
@@ -2263,6 +2857,282 @@ static void test_zones_post_refused_while_load_undecided_keeps_fault(void)
     TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_NONE, "guard released after the refusal");
     zones_config_load_fault_reset_for_test();
     s_zones_config_valid = true;
+}
+
+/* WITNESS_CONE WP8: a zone write that changes what a learned cone offset is a statement about (calibration,
+ * TC type, thermocouple assignment, sheath lag tau) clears THAT zone's offset through the single nvs_save()
+ * choke point; a write that does not (PID gains) keeps every offset. */
+static void test_witness_offsets_cleared_on_zone_meaning_change(void)
+{
+    TEST_SECTION("zones save -- a calibration/TC/lag change clears that zone's learned witness offset only");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save records the meaning stamps");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK && witness_offsets_set(1, -3.0f, 1) == ESP_OK,
+               "setup: zones 0 and 1 learned");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(zones_config_set_pid(0, 0.07f, 0.0003f, 1.5f), "a PID write");
+    TEST_CHECK(witness_offsets_get(0, &l, &n) && witness_offsets_get(1, &l, &n), "a PID write keeps every offset");
+    TEST_CHECK(zones_config_set_cal_offset(0, 1.5f), "zone 0 calibration changes");
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "zone 0 lost its offset");
+    TEST_CHECK(witness_offsets_get(1, &l, &n) && l == -3.0f && n == 1, "zone 1 kept its offset");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "relearn zone 0");
+    TEST_CHECK(zones_config_set_tc_sheath_tau(0, 20.0f), "zone 0 lag tau changes");
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "a lag tau change clears the zone");
+    TEST_CHECK(witness_offsets_set(1, -3.0f, 1) == ESP_OK, "relearn zone 1");
+    uint8_t tc = 0;
+    TEST_CHECK(zones_config_get_tc_type(1, &tc), "read zone 1 TC type");
+    TEST_CHECK(zones_config_set_tc_type(1, (uint8_t)(tc == 1 ? 2 : 1)), "zone 1 TC type changes");
+    TEST_CHECK(!witness_offsets_get(1, &l, &n), "a TC type change clears the zone");
+    witness_offsets_reset_for_test();
+}
+
+/* WITNESS_CONE WP8 review: the offset must not outlive a RAM meaning change whose save failed or was refused,
+ * and the clear must reach the file through the autosave job's flush. */
+static void test_witness_offsets_refused_when_zone_save_fails(void)
+{
+    TEST_SECTION("zones save -- a calibration change whose save FAILS or is refused still refuses the learned offset");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK && witness_offsets_set(1, -3.0f, 1) == ESP_OK,
+               "setup: zones 0 and 1 learned");
+    float l = 0;
+    int n = 0;
+    zones_config_cfg_fs_set_write_fn(zh_failing_cfg_write_fn);
+    TEST_CHECK(!zones_config_set_cal_offset(0, 2.5f), "the setter reports the failed save");
+    zones_config_cfg_fs_reset_write_fn_for_test();
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "a failed save leaves RAM changed: the stale offset is refused");
+    TEST_CHECK(witness_offsets_get(1, &l, &n), "zone 1 untouched");
+    float sl[3];
+    int sn[3];
+    uint32_t sm[3];
+    TEST_CHECK(witness_offsets_snapshot(sl, sn, sm) == 3 && sn[0] == 0 && sn[1] == 1,
+               "the hook ran after the FAILED save and cleared zone 0 only");
+    /* A refused save (kiln swap at risk): same. */
+    TEST_CHECK(zones_config_set_cal_offset(0, 0.0f), "setup: back to the learned calibration");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "relearn zone 0");
+    s_test_swap_zone_edits_at_risk = true;
+    TEST_CHECK(!zones_config_set_tc_sheath_tau(0, 25.0f), "refused save");
+    s_test_swap_zone_edits_at_risk = false;
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "a refused save leaves RAM changed: the offset is refused");
+    TEST_CHECK(witness_offsets_snapshot(sl, sn, sm) == 3 && sn[0] == 0, "the hook ran on the refused-save path too");
+    witness_offsets_reset_for_test();
+}
+
+static void test_witness_offsets_clear_persisted_by_autosave_flush(void)
+{
+    TEST_SECTION("zones save -- the learned-offset clear reaches the file via the autosave job's flush");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "setup: zone 0 learned");
+    TEST_CHECK(zones_config_set_cal_offset(0, 1.25f), "calibration changes (save + autosave)");
+    TEST_CHECK(!witness_offsets_dirty(), "the autosave job flushed the clear");
+    witness_offsets_reset_for_test();
+    TEST_CHECK(witness_offsets_store_start() == ESP_OK, "reload the file");
+    TEST_CHECK(nvs_save() == ESP_OK, "the stamps are reported again");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "the file no longer carries the zone 0 offset");
+    witness_offsets_reset_for_test();
+}
+
+static void test_witness_offsets_undecided_boot_stamps_nothing(void)
+{
+    TEST_SECTION("zones -- undecided boot: no live stamp, set refused, valid RAM offsets kept");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "setup: zone 0 learned");
+    s_zones_cfg_undecided = true;
+    uint32_t m = 0;
+    TEST_CHECK(!zones_config_witness_meaning(0, &m), "no live stamp while undecided");
+    TEST_CHECK(witness_offsets_set(1, 1.0f, 1) == ESP_ERR_INVALID_STATE, "set refused while undecided");
+    (void)nvs_save();
+    float sl[3];
+    int sn[3];
+    uint32_t sm[3];
+    TEST_CHECK(witness_offsets_snapshot(sl, sn, sm) == 3 && sn[0] == 2, "the refused save did not clear the valid offset");
+    s_zones_cfg_undecided = false;
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(witness_offsets_get(0, &l, &n), "served again once decided");
+    witness_offsets_reset_for_test();
+}
+
+/* WP8b H1: a J7 (safety-TC) zone's learned-offset stamp hashes the PICO's tc_type and tc_offset_c (the zone's own
+ * tc_type/cal_offset_c are dead for J7). Unknown Pico values serve nothing and refuse set, never clear anything. */
+static void test_wp8b_j7_stamp_follows_pico_values(void)
+{
+    TEST_SECTION("WP8b H1 -- J7 zone: Pico tc_type / tc_offset_c are the stamp; unknown serves nothing, clears nothing");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    tc_suspect_reset_for_test();
+    s_cfg_row_count = 0;
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    s_zones.cfg.zones[0].thermo_mask = (uint8_t)THERMO_MASK_SAFETY_TC;
+    uint32_t m = 7;
+    TEST_CHECK(zones_config_witness_meaning(0, &m) && m == 0u, "J7 with no Pico values fetched: unknown stamp");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_ERR_INVALID_STATE, "set refuses while the Pico values are unknown");
+    test_cfg_set_u8(0x0105, 4, true);
+    TEST_CHECK(zones_config_witness_meaning(0, &m) && m == 0u, "tc_type alone is not enough (tc_offset_c unknown)");
+    test_cfg_set_f32(0x010A, 0.5f, true);
+    TEST_CHECK(zones_config_witness_meaning(0, &m) && m != 0u, "both known: a stamp");
+    zones_witness_report_live(); /* what the Pico refetch listener / a save does: the stores now know the J7 stamp */
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK && witness_offsets_get(0, &l, &n), "learned under the Pico values");
+    /* the zone's own (dead for J7) tc_type / cal_offset_c do not matter */
+    s_zones.cfg.zones[0].tc_type = (uint8_t)(s_zones.cfg.zones[0].tc_type + 1);
+    s_zones.cfg.zones[0].cal_offset_c += 3.0f;
+    TEST_CHECK(witness_offsets_get(0, &l, &n), "the zone's own dead tc_type / cal_offset_c do not change a J7 stamp");
+    /* a BLOCK latch for the same zone */
+    tc_suspect_note_run_end(0x1u, 0u);
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_BLOCK, "setup: BLOCK latch stamped");
+    /* the Pico values become unknown (cache row unset): serve nothing, clear nothing, latch holds */
+    test_cfg_set_f32(0x010A, 0.5f, false);
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "unknown Pico value: nothing served");
+    zones_witness_on_pico_cfg_changed();
+    TEST_CHECK(!witness_offsets_dirty(), "unknown clears nothing");
+    TEST_CHECK(tc_suspect_get(0) == TC_SUSPECT_BLOCK, "the tc_suspect BLOCK latch survives an unknown stamp");
+    TEST_CHECK(tc_suspect_start_refusal(0x1u, NULL, 0), "and still refuses a start");
+    test_cfg_set_f32(0x010A, 0.5f, true);
+    TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 5.0f, "the same Pico values again: the offset serves again");
+    /* the Pico tc_offset_c changes */
+    test_cfg_set_f32(0x010A, 0.7f, true);
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "Pico tc_offset_c changed: refused at once");
+    zones_witness_on_pico_cfg_changed();
+    float sl[3];
+    int sn[3];
+    uint32_t sm[3];
+    TEST_CHECK(witness_offsets_snapshot(sl, sn, sm) == 3 && sn[0] == 0 && !witness_offsets_dirty(), "cleared and persisted by the hook");
+    TEST_CHECK(tc_suspect_get(0) == TC_SUSPECT_NONE, "a KNOWN changed stamp releases the latch (a different thermocouple setup)");
+    /* the Pico tc_type changes */
+    tc_suspect_reset_for_test();
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK && witness_offsets_get(0, &l, &n), "relearned");
+    test_cfg_set_u8(0x0105, 5, true);
+    zones_witness_on_pico_cfg_changed();
+    TEST_CHECK(witness_offsets_snapshot(sl, sn, sm) == 3 && sn[0] == 0, "Pico tc_type changed: the offset is cleared");
+    s_cfg_row_count = 0;
+    witness_offsets_reset_for_test();
+    tc_suspect_reset_for_test();
+}
+
+/* WP8b M-c + P2: the refetch listener never waits on the flash worker (it posts); a J7 pending BLOCK noted while the Pico
+ * values were unknown is not lost and is persisted by that posted job once the stamp is known. */
+static void test_wp8b_listener_posts_and_p2_pending_block(void)
+{
+    TEST_SECTION("WP8b M-c/P2 -- the refetch listener posts non-blocking; a J7 BLOCK noted with an unknown stamp persists once known");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    tc_suspect_reset_for_test();
+    s_cfg_row_count = 0;
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    s_zones.cfg.zones[0].thermo_mask = (uint8_t)THERMO_MASK_SAFETY_TC;
+    zones_witness_report_live(); /* J7 stamp unknown: no Pico rows */
+    const int disp_before = g_stub_flash_worker_dispatches;
+    tc_suspect_note_run_end(0x1u, 0u); /* run end: stamp unknown */
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_BLOCK, "the BLOCK is kept pending (not lost, not stamped)");
+    TEST_CHECK(tc_suspect_start_refusal(0x1u, NULL, 0), "and refuses a start");
+    /* the Pico values arrive */
+    test_cfg_set_u8(0x0105, 4, true);
+    test_cfg_set_f32(0x010A, 0.5f, true);
+    g_stub_flash_post_count = 0;
+    zones_witness_on_pico_cfg_changed();
+    TEST_CHECK(g_stub_flash_post_count == 1, "tc_suspect dirtiness (a pending mark) alone triggers the non-blocking post");
+    TEST_CHECK(g_stub_flash_worker_dispatches == disp_before, "the listener never used the blocking dispatch");
+    uint8_t st[3];
+    uint32_t sm[3];
+    TEST_CHECK(tc_suspect_snapshot(st, sm) == 3 && st[0] == TC_SUSPECT_BLOCK && sm[0] != 0u, "P2: the BLOCK is now stamped and persisted");
+    /* a refused post leaves the tables dirty for a later flush */
+    witness_offsets_reset_for_test();
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "setup: learned");
+    test_cfg_set_u8(0x0105, 5, true);
+    g_stub_flash_post_refuse = true;
+    g_stub_flash_post_count = 0;
+    zones_witness_on_pico_cfg_changed();
+    g_stub_flash_post_refuse = false;
+    TEST_CHECK(g_stub_flash_post_count == 1 && witness_offsets_dirty(), "a refused post is a not-yet: still dirty");
+    TEST_CHECK(witness_offsets_flush() == ESP_OK && !witness_offsets_dirty(), "a later flush persists it");
+    s_cfg_row_count = 0;
+    witness_offsets_reset_for_test();
+    tc_suspect_reset_for_test();
+}
+
+/* WP8b M1 / L4 on the real accessor: a zone with no TC (mask 0) has an unknown stamp; a zone disabled then re-enabled loses its offset. */
+static void test_wp8b_mask0_and_disable_reenable(void)
+{
+    TEST_SECTION("WP8b M1/L4 -- mask 0 refuses set; a zone disabled then re-enabled loses its learned offset");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    uint32_t m = 7;
+    TEST_CHECK(witness_offsets_set(1, 3.0f, 1) == ESP_OK, "setup: zone 1 learned");
+    const uint8_t keep_mask = s_zones.cfg.zones[2].thermo_mask;
+    s_zones.cfg.zones[2].thermo_mask = 4u; /* a real ESP channel */
+    TEST_CHECK(zones_config_witness_meaning(2, &m) && m != 0u, "a zone with a thermocouple has a known stamp");
+    {   /* A1/A2: the witness-offsets stamp is salted for a tubed zone; the shared (TC-suspect) stamp is exactly the pre-A1 hash for any tau */
+        uint32_t plain = 0, wit = 0;
+        const uint16_t keep_tau = s_zones.cfg.zones[2].tc_sheath_tau_s;
+        s_zones.cfg.zones[2].tc_sheath_tau_s = 0;
+        TEST_CHECK(zones_config_witness_meaning(2, &plain) && zones_config_witness_offsets_meaning(2, &wit) && wit == plain, "A1/A2: tau 0: both stamps are the same");
+        s_zones.cfg.zones[2].tc_sheath_tau_s = 60;
+        const uint32_t legacy60 = witness_offsets_meaning_hash(4u, s_zones.cfg.zones[2].tc_type, s_zones.cfg.zones[2].cal_offset_c, 60u);
+        TEST_CHECK(zones_config_witness_meaning(2, &plain) && plain == legacy60, "A1/A2: tau 60: the shared stamp (TC-suspect) is exactly the pre-A1 hash, so a stored latch survives");
+        TEST_CHECK(zones_config_witness_offsets_meaning(2, &wit) && wit != plain && wit == witness_offsets_series_salt(plain), "A1/A2: tau 60: the witness-offsets stamp is salted (old offsets are dropped)");
+        s_zones.cfg.zones[2].tc_sheath_tau_s = keep_tau;
+    }
+    s_zones.cfg.zones[2].thermo_mask = 0u;
+    TEST_CHECK(zones_config_witness_meaning(2, &m) && m == 0u, "mask 0: unknown stamp");
+    TEST_CHECK(witness_offsets_set(2, 1.0f, 1) == ESP_ERR_INVALID_STATE, "mask-0 zone refuses set");
+    s_zones.cfg.zones[2].thermo_mask = keep_mask;
+    const uint8_t keep_count = s_zones.cfg.thermo_count;
+    s_zones.cfg.thermo_count = 1; /* zone 1 disabled */
+    TEST_CHECK(nvs_save() == ESP_OK, "a save with zone 1 disabled");
+    s_zones.cfg.thermo_count = keep_count; /* ... re-enabled */
+    TEST_CHECK(nvs_save() == ESP_OK, "a save with it re-enabled");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(!witness_offsets_get(1, &l, &n), "zone 1 lost its offset while disabled");
+    witness_offsets_reset_for_test();
+}
+
+static esp_err_t wp8b_failing_cfg_write(const char *rel_path, const void *data, size_t len)
+{
+    (void)rel_path;
+    (void)data;
+    (void)len;
+    return ESP_FAIL;
+}
+
+static void test_wp8b_tc_checked_reports_failed_clear(void)
+{
+    TEST_SECTION("WP8b M3 -- tc_checked answers ok:false when the learned-offset clear did not reach the file");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "setup: learned");
+    run_zones_pid_post("zone=0&tc_checked=1");
+    TEST_CHECK(strstr(s_last_resp_body, "\"ok\":true") != NULL, "a clean clear answers ok:true");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "learned again");
+    pref_cfg_fs_set_write_fn(wp8b_failing_cfg_write);
+    run_zones_pid_post("zone=0&tc_checked=1");
+    pref_cfg_fs_reset_write_fn_for_test();
+    TEST_CHECK(strstr(s_last_resp_body, "\"ok\":false") != NULL && strstr(s_last_resp_body, "ok\":true") == NULL,
+               "a failed clear is NOT ok:true");
+    TEST_CHECK(witness_offsets_dirty(), "the failed clear stays dirty for the retry");
+    TEST_CHECK(witness_offsets_flush() == ESP_OK && !witness_offsets_dirty(), "the retry persists it");
+    witness_offsets_reset_for_test();
 }
 
 /* persfx3 LOW-5: the narrow setters must refuse -- and leave RAM alone -- while the stored config is undecided. */
@@ -2378,7 +3248,7 @@ static void test_zones_cfg_lock_covers_commit_and_setters(void)
     uint32_t a0 = s_zones_cfg_lock_acquires;
     run_zones_post(body);
     TEST_CHECK(s_test_ok_called && !s_test_err_called, "submit commits");
-    TEST_CHECK(s_zones_cfg_lock_acquires == a0 + 1 + save_acq + names_acq,
+    TEST_CHECK(s_zones_cfg_lock_acquires == a0 + 1 + 1 + save_acq + names_acq, /* +1: tc_type apply snapshot */
                "the successful commit took the lock once, plus its two saves' snapshots");
 
     a0 = s_zones_cfg_lock_acquires;
@@ -2461,6 +3331,18 @@ static void test_zones_pid_post_refused_while_profile_running(void)
 
 /* PROFILESFX10 LOW-3: the narrow PID writer answers the zones 409 (with the recovery routes), not a bare 500, when
  * the stored zones config was unreadable at boot. */
+static void test_zones_config_pid_is_set_rule(void)
+{
+    TEST_SECTION("decision 71 -- zones_config_pid_is_set(): a finite kp > 0 is 'set' (ki 0 allowed); kd alone, all zero and a zone beyond thermo_count are not");
+    seed_two_zone_pid_baseline();
+    TEST_CHECK(zones_config_set_pid_no_save(0, 0.02f, 0.0f, 0.0f) && zones_config_pid_is_set(0), "kp only (ki 0): set");
+    TEST_CHECK(zones_config_set_pid_no_save(0, 0.0f, 0.0f, 0.5f) && !zones_config_pid_is_set(0), "kd alone: not set");
+    TEST_CHECK(zones_config_set_pid_no_save(0, 0.0f, 0.0f, 0.0f) && !zones_config_pid_is_set(0), "all zero: not set");
+    TEST_CHECK(zones_config_set_pid_no_save(0, 0.0f, 0.001f, 0.0f) && !zones_config_pid_is_set(0), "ki alone: not set");
+    TEST_CHECK(!zones_config_pid_is_set(7), "a zone beyond thermo_count: not set");
+    seed_two_zone_pid_baseline();
+}
+
 static void test_zones_pid_post_undecided_is_409_with_remedy(void)
 {
     TEST_SECTION("POST /api/zones/pid -- undecided zones config answers 409 zones_config_undecided, gains unchanged (PROFILESFX10 LOW-3)");
@@ -2536,7 +3418,7 @@ static void test_zones_fix_review9_atomic_pair_and_claim_gated_writers(void)
 {
     TEST_SECTION("zones_config_set_model_and_pid_checked -- atomic pair, stale-prior detection; F5 writers refuse mid-run");
     seed_two_zone_pid_baseline();
-    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 11.0f, 111.0f, 6.0f, 0.4f, 0.002f, 0.7f, NULL) == ZONES_SET_OK,
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 11.0f, 111.0f, 6.0f, 0.4f, 0.002f, 0.7f, NULL, ZONE_MODEL_SOURCE_ISOLATED) == ZONES_SET_OK,
                "idle combined write succeeds");
     float k = 0, t = 0, d = 0, kp = 0, ki = 0, kd = 0;
     TEST_CHECK(zones_config_get_model(0, &k, &t, &d) && zones_config_get_pid(0, &kp, &ki, &kd), "readable");
@@ -2545,7 +3427,8 @@ static void test_zones_fix_review9_atomic_pair_and_claim_gated_writers(void)
     // mid-pair BUSY: a claim held at the call -> NEITHER model nor gains change (no mixed state).
     for (int pass = 0; pass < 2; pass++) {
         if (pass == 0) s_test_profile_status.state = PROFILE_EXEC_RUNNING; else s_test_autotune_active = true;
-        TEST_CHECK(zones_config_set_model_and_pid_checked(0, 22.0f, 222.0f, 9.0f, 0.9f, 0.009f, 0.9f, NULL) ==
+        TEST_CHECK(zones_config_set_model_and_pid_checked(0, 22.0f, 222.0f, 9.0f, 0.9f, 0.009f, 0.9f, NULL,
+                                                          ZONE_MODEL_SOURCE_ISOLATED) ==
                        ZONES_SET_BUSY_RUNNING, "combined write BUSY while a run holds the claim");
         TEST_CHECK(!zones_config_set_coupling_cell_if_idle(0, 1, 0.3f, 50.0f, 5.0f), "F5: cell write refuses mid-run");
         TEST_CHECK(!zones_config_set_autotune_baseline_k_dc_no_save(0, 5.0f), "F5: baseline write refuses mid-run");
@@ -2567,12 +3450,415 @@ static void test_zones_fix_review9_atomic_pair_and_claim_gated_writers(void)
     // stale prior: another writer changed the gains after the planner's snapshot.
     const float expect[3] = {0.4f, 0.002f, 0.7f};
     TEST_CHECK(zones_config_set_pid_checked(0, 0.5f, 0.003f, 0.8f) == ZONES_SET_OK, "external writer");
-    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 33.0f, 333.0f, 7.0f, 0.6f, 0.004f, 0.9f, expect) ==
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 33.0f, 333.0f, 7.0f, 0.6f, 0.004f, 0.9f, expect,
+                                                          ZONE_MODEL_SOURCE_ISOLATED) ==
                    ZONES_SET_STALE_PRIOR, "gains changed since plan -> STALE_PRIOR");
     TEST_CHECK(zones_config_get_model(0, &k, &t, &d), "readable");
     TEST_CHECK_NEAR(k, 11.0, 1e-6, "STALE_PRIOR wrote nothing (model unchanged)");
     // idle positive controls for the F5 writers.
     TEST_CHECK(zones_config_set_coupling_cell_if_idle(0, 1, 0.3f, 50.0f, 5.0f), "idle cell write succeeds");
+}
+
+/* C1: model provenance written atomically with the model; defaults and refusals. MUST GO RED if the
+ * and_pid setter stops writing the source, if set_model stops defaulting it, or if a bad code lands. */
+static void test_zones_model_source_setters(void)
+{
+    TEST_SECTION("zones_config model_source (C1) -- written with the model, defaulted by set_model, refusals");
+    seed_two_zone_pid_baseline();
+    uint8_t src = 99;
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 11.0f, 111.0f, 6.0f, 0.4f, 0.002f, 0.7f, NULL,
+                                                      ZONE_MODEL_SOURCE_EFFECTIVE) == ZONES_SET_OK,
+               "effective write succeeds");
+    TEST_CHECK(zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "and_pid write stores EFFECTIVE with the model");
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 12.0f, 112.0f, 6.0f, 0.4f, 0.002f, 0.7f, NULL, 3) ==
+                   ZONES_SET_REJECTED,
+               "source 3 refused");
+    TEST_CHECK(zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "refused write leaves the source (and model) alone");
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 0.0f, 0.0f, 0.0f, 0.4f, 0.002f, 0.7f, NULL,
+                                                      ZONE_MODEL_SOURCE_EFFECTIVE) == ZONES_SET_OK,
+               "clearing write succeeds");
+    TEST_CHECK(zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_NONE,
+               "a cleared model (k = 0) has no source whatever the caller passed");
+    TEST_CHECK(zones_config_set_model_checked(0, 20.0f, 200.0f, 5.0f) == ZONES_SET_OK &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_ISOLATED,
+               "set_model without provenance defaults to ISOLATED (pre-C1 meaning)");
+    TEST_CHECK(zones_config_set_model_source_no_save(0, ZONE_MODEL_SOURCE_EFFECTIVE) &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "set_model_source_no_save overrides");
+    TEST_CHECK(!zones_config_set_model_source_no_save(0, 3), "set_model_source_no_save refuses 3");
+    TEST_CHECK(zones_config_set_model_checked(1, 0.0f, 0.0f, 0.0f) == ZONES_SET_OK &&
+                   !zones_config_set_model_source_no_save(1, ZONE_MODEL_SOURCE_ISOLATED),
+               "a source on a modelless zone is refused");
+    /* Review fix: NONE on a model is refused (setter), and a re-send of the stored triple keeps the source. */
+    TEST_CHECK(!zones_config_set_model_source_no_save(0, ZONE_MODEL_SOURCE_NONE) &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "NONE on a zone with a model is refused, source unchanged");
+    TEST_CHECK(zones_config_set_model_checked(0, 20.0f, 200.0f, 5.0f) == ZONES_SET_OK &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "re-sending the stored model through set_model keeps EFFECTIVE (not relabelled ISOLATED)");
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 11.0f, 271.3456f, 6.04f, 0.4f, 0.002f, 0.7f, NULL,
+                                                      ZONE_MODEL_SOURCE_EFFECTIVE) == ZONES_SET_OK &&
+                   zones_config_set_model_checked(0, 11.0f, 271.3f, 6.0f) == ZONES_SET_OK &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "a non-grid tau re-sent rounded to 1 decimal keeps EFFECTIVE");
+    float gk = 0, gt = 0, gd = 0;
+    TEST_CHECK(zones_config_get_model(0, &gk, &gt, &gd) && gt == 271.3456f && gd == 6.04f,
+               "...and the exact stored tau/dead time were not overwritten by the rounded values");
+    TEST_CHECK(zones_config_set_model_checked(0, 11.0f, 272.0f, 6.0f) == ZONES_SET_OK &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_ISOLATED,
+               "a genuinely different model is ISOLATED");
+}
+
+
+static void make_minimal_valid_cfg(zones_cfg_t *cfg);
+static void make_fully_populated_cfg(zones_cfg_t *cfg);
+
+/* ---- C3: two-term loss model (docs/AUTOTUNE_ALL_ZONES.md C3) ------------------------------------------- */
+
+/* Independent reference for the model, in double (powf-free of the firmware's float path). */
+static double c3_ref_u_hold(double alpha, double beta, double t_amb, double t)
+{
+    double tk = t + 273.15, ak = t_amb + 273.15;
+    return alpha * (t - t_amb) + beta * (tk * tk * tk * tk - ak * ak * ak * ak);
+}
+
+static void c3_store_model_with_loss(uint8_t zi, float k, float tau, float dead, float fit_t, float fit_amb)
+{
+    TEST_CHECK(zones_config_set_model_checked(zi, k, tau, dead) == ZONES_SET_OK, "c3: model stored");
+    TEST_CHECK(zones_config_set_model_fit_context_no_save(zi, fit_t, fit_amb), "c3: fit context stored");
+}
+
+static void test_c3_zone_model_at_without_loss_is_bit_identical(void)
+{
+    TEST_SECTION("zone_model_at (C3) -- with NO loss model every T_c answers the stored triple, bit for bit");
+    seed_two_zone_pid_baseline();
+    c3_store_model_with_loss(0, 31.96f, 166.9f, 12.5f, 1105.0f, 20.0f);
+    uint8_t src = 9;
+    float a, b, t, d;
+    TEST_CHECK(zones_config_get_loss_model(0, &src, &a, &b, &t, &d, &d) && src == ZONE_LOSS_SOURCE_NONE && a == 0.0f &&
+                   b == 0.0f && t == 0.0f && d == 0.0f,
+               "a zone that was never given a loss model reads NONE with every parameter 0");
+    float k0, tau0, dt0;
+    TEST_CHECK(zones_config_get_model(0, &k0, &tau0, &dt0), "stored model reads");
+    const float temps[] = {NAN, -50.0f, 0.0f, 20.0f, 25.0f, 300.0f, 600.0f, 1105.0f, 5000.0f, INFINITY};
+    for (size_t i = 0; i < sizeof(temps) / sizeof(temps[0]); i++) {
+        float k, tau, dt;
+        TEST_CHECK(zone_model_at(0, temps[i], &k, &tau, &dt) && memcmp(&k, &k0, sizeof(k)) == 0 &&
+                       memcmp(&tau, &tau0, sizeof(tau)) == 0 && memcmp(&dt, &dt0, sizeof(dt)) == 0,
+                   "zone_model_at without a loss model equals zones_config_get_model() bit-identically at every T_c");
+    }
+}
+
+static void test_c3_zone_model_at_uses_t_c_with_loss(void)
+{
+    TEST_SECTION("zone_model_at (C3) -- with a loss model K follows T_c; ignoring T_c would fail this");
+    seed_two_zone_pid_baseline();
+    const double alpha = 2.0e-4, beta = 1.0e-13, amb = 20.0, t_fit = 1105.0, t_hi = 1105.0;
+    const float k_fit = (float)((t_fit - amb) / c3_ref_u_hold(alpha, beta, amb, t_fit));
+    c3_store_model_with_loss(0, k_fit, 600.0f, 60.0f, (float)t_fit, 20.0f);
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_CHECKPOINT, (float)alpha, (float)beta, (float)amb, 300.0f,
+                                                   (float)t_hi),
+               "valid loss model stored");
+    float k, tau, dt;
+    TEST_CHECK(zone_model_at(0, (float)t_fit, &k, &tau, &dt) && fabsf(k - k_fit) < 1e-3f * k_fit && fabsf(tau - 600.0f) < 0.6f,
+               "at the fit temperature the answer is the stored model (K and tau)");
+    const double want600 = k_fit * ((600.0 - amb) / c3_ref_u_hold(alpha, beta, amb, 600.0)) /
+                           ((t_fit - amb) / c3_ref_u_hold(alpha, beta, amb, t_fit));
+    TEST_CHECK(zone_model_at(0, 600.0f, &k, &tau, &dt) && fabs((double)k - want600) < 1e-3 * want600,
+               "at 600 C K is the loss model's gain there (independent double reference)");
+    TEST_CHECK(fabs((double)tau - 600.0 * want600 / (double)k_fit) < 0.6 && dt == 60.0f,
+               "tau scales with K (tau = K/k', the climb rate does not move), dead time unchanged");
+    TEST_CHECK(want600 > 1.2 * k_fit, "the model gain at 600 C really differs from the single K (the point of C3)");
+    float klow, kmid;
+    TEST_CHECK(zone_model_at(0, 25.0f, &klow, &tau, &dt) && zone_model_at(0, 400.0f, &kmid, &tau, &dt) && klow > kmid && kmid > k,
+               "K falls monotonically with temperature: near ambient > 400 C > the K at 1105 C");
+    TEST_CHECK(zone_model_at(0, 5.0f, &k, &tau, &dt) && zone_model_at(0, 25.0f, &klow, &tau, &dt) && k == klow,
+               "below ambient + 5 C the model is evaluated at ambient + 5 C (no 0/0)");
+    /* Above loss_t_hi_c the model EXTRAPOLATES (to the zone's max_temp_c, 1300 in this baseline); it never falls
+     * back to the stored single K. Beyond max_temp_c the evaluation clamps. */
+    float ks, ts, ds, kx, kclamp, kmax;
+    TEST_CHECK(zones_config_get_model(0, &ks, &ts, &ds), "stored triple");
+    const double want1250 = k_fit * ((1250.0 - amb) / c3_ref_u_hold(alpha, beta, amb, 1250.0)) /
+                            ((t_fit - amb) / c3_ref_u_hold(alpha, beta, amb, t_fit));
+    TEST_CHECK(zone_model_at(0, 1250.0f, &kx, &tau, &dt) && fabs((double)kx - want1250) < 1e-3 * want1250 && kx != ks,
+               "above loss_t_hi_c: the two-term law extrapolated (independent reference), not the stored single K");
+    TEST_CHECK(zone_model_at(0, 1300.0f, &kmax, &tau, &dt) && zone_model_at(0, 1400.0f, &kclamp, &tau, &dt) && kclamp == kmax,
+               "beyond max_temp_c the evaluation is clamped at max_temp_c");
+    TEST_CHECK(zone_model_at(0, NAN, &k, &tau, &dt) && k == ks && tau == ts, "a NaN T_c answers the stored single K");
+    /* Fit temperature unknown: refused (the shape has no anchor), setter and validator. */
+    TEST_CHECK(!zones_config_set_model_fit_context_no_save(0, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN),
+               "moving the fit temperature to the unknown sentinel under a loss model is refused");
+    TEST_CHECK(!zones_config_set_model_fit_context_no_save(0, 1200.0f, 20.0f),
+               "...and so is moving it above loss_t_hi_c");
+    TEST_CHECK(zone_model_at(0, 600.0f, &k, &tau, &dt) && fabs((double)k - want600) < 1e-3 * want600,
+               "the refused writes left the curve in place");
+    /* Zone 1 has no loss model and is unaffected. */
+    TEST_CHECK(zone_model_at(1, 600.0f, &k, &tau, &dt), "zone 1 answers");
+}
+
+static void test_c3_loss_model_setter_validation(void)
+{
+    TEST_SECTION("zones_config_set_loss_model (C3) -- garbage refused, nothing written; clear needs all zeros");
+    seed_two_zone_pid_baseline();
+    const uint8_t C = ZONE_LOSS_SOURCE_CHECKPOINT;
+    /* No model / fit temperature yet: a loss model has no anchor and is refused; so is one whose range excludes it. */
+    TEST_CHECK(!zones_config_set_loss_model_no_save(0, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f),
+               "no model stored: refused");
+    c3_store_model_with_loss(0, 30.0f, 500.0f, 50.0f, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN);
+    TEST_CHECK(!zones_config_set_loss_model_no_save(0, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f),
+               "fit temperature unknown: refused, not silently ignored");
+    TEST_CHECK(zones_config_set_model_fit_context_no_save(0, 1200.0f, 20.0f) &&
+                   !zones_config_set_loss_model_no_save(0, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f),
+               "fit temperature above t_hi: refused");
+    TEST_CHECK(zones_config_set_model_fit_context_no_save(0, 22.0f, 20.0f) &&
+                   !zones_config_set_loss_model_no_save(0, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f),
+               "fit temperature within 5 C of ambient: refused");
+    TEST_CHECK(zones_config_set_model_fit_context_no_save(0, 1000.0f, 20.0f), "fit temperature set inside the range");
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f), "valid model accepted");
+    uint8_t src; float a, b, ta, tl, th;
+    TEST_CHECK(zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == C && a == 2.0e-4f && b == 1.0e-13f &&
+                   ta == 20.0f && tl == 300.0f && th == 1100.0f,
+               "getter returns exactly what was set");
+    struct { uint8_t s; float a, b, ta, tl, th; const char *why; } bad[] = {
+        {C, -1e-4f, 1e-13f, 20, 300, 1100, "negative alpha"},
+        {C, 2e-4f, -1e-13f, 20, 300, 1100, "negative beta"},
+        {C, 0.0f, 0.0f, 20, 300, 1100, "alpha and beta both zero"},
+        {C, NAN, 1e-13f, 20, 300, 1100, "NaN alpha"},
+        {C, 2e-4f, INFINITY, 20, 300, 1100, "infinite beta"},
+        {C, 0.9f, 1e-13f, 20, 300, 1100, "alpha above the plausibility ceiling"},
+        {C, 2e-4f, 1e-8f, 20, 300, 1100, "beta above the plausibility ceiling"},
+        {C, 2e-4f, 1e-13f, 200, 300, 1100, "ambient above its range"},
+        {C, 2e-4f, 1e-13f, -80, 300, 1100, "ambient below its range"},
+        {C, 2e-4f, 1e-13f, 20, 1100, 1100, "t_hi not above t_lo"},
+        {C, 2e-4f, 1e-13f, 20, 300, 1600, "t_hi above the 1500 C ceiling"},
+        {C, 2e-4f, 1e-13f, 20, 300, 22, "t_hi within 5 C of ambient"},
+        {C, 1e-9f, 1e-15f, 20, 300, 1100, "gain at t_hi above the model_k_dc ceiling"},
+        {C, 0.4f, 1e-9f, 20, 300, 1100, "gain at t_hi below 1 C per duty"},
+        {3, 2e-4f, 1e-13f, 20, 300, 1100, "unknown source code"},
+        {ZONE_LOSS_SOURCE_NONE, 2e-4f, 1e-13f, 20, 300, 1100, "source NONE carrying parameters"},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        TEST_CHECK(!zones_config_set_loss_model_no_save(0, bad[i].s, bad[i].a, bad[i].b, bad[i].ta, bad[i].tl, bad[i].th), bad[i].why);
+        TEST_CHECK(zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == C && a == 2.0e-4f && th == 1100.0f,
+                   "a refused write leaves the stored loss model untouched");
+    }
+    TEST_CHECK(!zones_config_set_loss_model_no_save(7, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f), "bad zone index refused");
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_NONE, 0, 0, 0, 0, 0) &&
+                   zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == 0 && a == 0 && b == 0 && th == 0,
+               "an all-zero NONE clears the loss model");
+}
+
+static void test_c3_set_model_supersedes_loss_model_adaptive_keeps_it(void)
+{
+    TEST_SECTION("zones_config (C3) -- a changed single-K model clears the loss model, a re-send keeps it, adaptive keeps it");
+    seed_two_zone_pid_baseline();
+    c3_store_model_with_loss(0, 30.0f, 500.0f, 50.0f, 1000.0f, 20.0f);
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_DWELL, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f), "loss stored");
+    uint8_t src = 0; float a, b, ta, tl, th;
+    TEST_CHECK(zones_config_set_model_checked(0, 30.0f, 500.0f, 50.0f) == ZONES_SET_OK &&
+                   zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == ZONE_LOSS_SOURCE_DWELL,
+               "re-sending the stored triple keeps the loss model");
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 27.0f, 500.0f, 50.0f, 0.4f, 0.002f, 0.7f, NULL,
+                                                      ZONE_MODEL_SOURCE_EFFECTIVE) == ZONES_SET_OK &&
+                   zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == ZONE_LOSS_SOURCE_DWELL && a == 2.0e-4f,
+               "adaptive_tune's model+gains write rescales K and keeps the loss model (the curve scales with K)");
+    TEST_CHECK(zones_config_set_model_checked(0, 35.0f, 400.0f, 40.0f) == ZONES_SET_OK &&
+                   zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == ZONE_LOSS_SOURCE_NONE && a == 0.0f && th == 0.0f,
+               "a different single-K model (new Accept / hand edit) clears the loss model fitted around the old one");
+}
+
+static void test_c3_zone_model_at_ratio_survives_adaptive_k_move(void)
+{
+    TEST_SECTION("zone_model_at (C3) -- adaptive_tune moving model_k_dc rescales the whole curve by the same factor");
+    seed_two_zone_pid_baseline();
+    c3_store_model_with_loss(0, 30.0f, 500.0f, 50.0f, 1000.0f, 20.0f);
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_CHECKPOINT, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f), "loss stored");
+    float k1, k2, t, d;
+    TEST_CHECK(zone_model_at(0, 600.0f, &k1, &t, &d), "answer before");
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 24.0f, 500.0f, 50.0f, 0.4f, 0.002f, 0.7f, NULL,
+                                                      ZONE_MODEL_SOURCE_EFFECTIVE) == ZONES_SET_OK &&
+                   zone_model_at(0, 600.0f, &k2, &t, &d),
+               "model_k_dc 30 -> 24 (x0.8)");
+    TEST_CHECK(fabsf(k2 / k1 - 0.8f) < 1e-4f, "the gain at 600 C moved by the same factor");
+}
+
+static void test_c3_validate_loss_model_and_round_trips(void)
+{
+    TEST_SECTION("zones_cfg (C3) -- validator refuses a bad loss model; canonical, NVS and blob round-trips carry it");
+    zones_cfg_t v;
+    make_minimal_valid_cfg(&v);
+    v.version = ZONES_CFG_VERSION;
+    const char *why = "";
+    TEST_CHECK(zones_config_json_validate(&v, &why), "control: a config with no loss model validates");
+    v.zones[0].loss_source = ZONE_LOSS_SOURCE_CHECKPOINT;
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "loss model") != NULL,
+               "a source with all-zero parameters is refused");
+    v.zones[0].loss_alpha = 2.0e-4f; v.zones[0].loss_beta = 1.0e-13f; v.zones[0].loss_t_amb_c = 20.0f;
+    v.zones[0].loss_t_lo_c = 300.0f; v.zones[0].loss_t_hi_c = 1100.0f;
+    v.zones[0].model_fit_temp_c = ZONE_MODEL_FIT_TEMP_UNKNOWN;
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "model_fit_temp_c") != NULL,
+               "a loss model with an unknown fit temperature is refused");
+    v.zones[0].model_fit_temp_c = 1200.0f;
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "model_fit_temp_c") != NULL,
+               "a fit temperature above loss_t_hi_c is refused");
+    v.zones[0].model_fit_temp_c = 1000.0f;
+    TEST_CHECK(zones_config_json_validate(&v, &why), "a plausible loss model validates");
+    v.zones[0].loss_beta = NAN;
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "loss model") != NULL, "NaN beta refused");
+    v.zones[0].loss_beta = 1.0e-13f; v.zones[0].loss_alpha = -1.0f;
+    TEST_CHECK(!zones_config_json_validate(&v, &why), "negative alpha refused");
+    v.zones[0].loss_alpha = 2.0e-4f; v.zones[0].loss_source = 0;
+    TEST_CHECK(!zones_config_json_validate(&v, &why), "parameters with source NONE refused");
+
+    /* Canonical form (kiln packages / hash): every field of the loss model survives a round trip, and an older
+     * (pre-v29) form drops it. */
+    zones_cfg_t a;
+    make_fully_populated_cfg(&a);
+    a.version = ZONES_CFG_VERSION;
+    uint8_t buf[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t len = 0;
+    TEST_CHECK(zones_config_export_canonical(&a, buf, sizeof(buf), &len), "canonical export");
+    zones_cfg_t a2 = a;
+    a2.zones[1].loss_alpha += 1.0e-5f;
+    uint8_t buf2[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t len2 = 0;
+    TEST_CHECK(zones_config_export_canonical(&a2, buf2, sizeof(buf2), &len2) && len2 == len && memcmp(buf, buf2, len) != 0,
+               "a changed loss_alpha reaches the canonical form (the kiln package hash covers it)");
+    uint8_t p29[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t l29 = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v29(&a, p29, sizeof(p29), &l29) && len > l29 && (len - l29) % 21u == 2u,
+               "the pre-v29 canonical form is exactly the current one minus 21 bytes per zone (five floats + source) and the 2-byte kiln size");
+    uint8_t p30[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t l30 = 0;
+    a.kiln_volume_dl = 1970;
+    TEST_CHECK(zones_config_export_canonical(&a, buf, sizeof(buf), &len), "canonical export with a kiln size");
+    TEST_CHECK(zones_config_export_canonical_pre_v30(&a, p30, sizeof(p30), &l30) && len - l30 == 2u,
+               "the pre-v30 canonical form is exactly the current one minus the 2-byte kiln size");
+    zones_cfg_t a3 = a;
+    a3.kiln_volume_dl = 4321;
+    uint8_t buf3[ZONES_CONFIG_BLOB_MAX_SIZE], p30b[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t len3 = 0, l30b = 0;
+    TEST_CHECK(zones_config_export_canonical(&a3, buf3, sizeof(buf3), &len3) && len3 == len && memcmp(buf, buf3, len) != 0,
+               "a changed kiln size reaches the canonical form (the kiln package hash covers it)");
+    TEST_CHECK(zones_config_export_canonical_pre_v30(&a3, p30b, sizeof(p30b), &l30b) && l30b == l30 && memcmp(p30, p30b, l30) == 0,
+               "and the pre-v30 form ignores it: a package hashed by v29 firmware still verifies whatever size is stored");
+    zones_cfg_t b = a;
+    b.zones[1].loss_alpha = 7.0e-4f; b.zones[2].loss_source = 0; b.zones[2].loss_alpha = 0; b.zones[2].loss_beta = 0;
+    b.zones[2].loss_t_amb_c = 0; b.zones[2].loss_t_lo_c = 0; b.zones[2].loss_t_hi_c = 0;
+    uint8_t p29b[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t l29b = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v29(&b, p29b, sizeof(p29b), &l29b) && l29b == l29 && memcmp(p29, p29b, l29) == 0,
+               "the pre-v29 form ignores the loss model entirely");
+
+    /* NVS round trip through the real save/load path. */
+    nvs_test_enable(true);
+    nvs_test_clear();
+    seed_two_zone_pid_baseline();
+    c3_store_model_with_loss(0, 31.0f, 400.0f, 40.0f, 1000.0f, 20.0f);
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_DWELL, 2.5e-4f, 1.25e-13f, 21.0f, 310.0f, 1120.0f),
+               "loss set");
+    TEST_CHECK(nvs_save() == ESP_OK, "nvs_save");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    bool found = false, valid = false;
+    TEST_CHECK(nvs_load(&found, &valid) == ESP_OK && found && valid, "reload succeeds");
+    uint8_t src; float al, be, ta, tl, th;
+    TEST_CHECK(zones_config_get_loss_model(0, &src, &al, &be, &ta, &tl, &th) && src == ZONE_LOSS_SOURCE_DWELL &&
+                   al == 2.5e-4f && be == 1.25e-13f && ta == 21.0f && tl == 310.0f && th == 1120.0f,
+               "the loss model survives a real NVS save and reload, bit-identical");
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+static void test_c3_zones_diag_emits_loss_model_post_carries_it(void)
+{
+    TEST_SECTION("GET /api/zones_diag (C3) -- emits the loss model; a whole-page POST carries it");
+    seed_two_zone_pid_baseline();
+    c3_store_model_with_loss(0, 31.0f, 400.0f, 40.0f, 1000.0f, 20.0f);
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_CHECKPOINT, 2.5e-4f, 1.25e-13f, 21.0f, 310.0f, 1120.0f),
+               "loss set");
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    TEST_CHECK(zones_diag_get_handler(&req) == ESP_OK, "diag handler ok");
+    TEST_CHECK(strstr(s_last_resp_body, "\"loss_source\":1,\"loss_alpha\":") != NULL &&
+                   strstr(s_last_resp_body, "\"loss_t_amb_c\":21,\"loss_t_lo_c\":310,\"loss_t_hi_c\":1120") != NULL,
+               "zone 0's loss model is emitted");
+    TEST_CHECK(strstr(s_last_resp_body, "\"loss_source\":0,\"loss_alpha\":0,") != NULL, "a zone without one emits source 0 and zeros");
+    /* A whole-page POST that leaves the model numbers alone must not wipe the loss model; one that changes them clears it. */
+    zone_cfg_t current = make_stored_zone();
+    current.model_k_dc = 31.0f; current.model_tau_s = 400.04f; current.model_dead_time_s = 40.04f;
+    current.model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+    current.loss_source = ZONE_LOSS_SOURCE_CHECKPOINT; current.loss_alpha = 2.5e-4f; current.loss_beta = 1.25e-13f;
+    current.loss_t_amb_c = 21.0f; current.loss_t_lo_c = 310.0f; current.loss_t_hi_c = 1120.0f;
+    static const char base[] = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+                               "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
+                               "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
+    struct { const char *extra; bool keep; const char *msg; } cases[] = {
+        {"&z0_k=31&z0_tau=400.04&z0_deadtime=40.04", true, "model re-posted unchanged: the loss model is carried"},
+        {"&z0_k=31&z0_tau=400.0&z0_deadtime=40.0", true,
+         "a legacy 1-decimal re-post (within the 0.1 rounding the provenance rule tolerates): the loss model is carried"},
+        {"&z0_k=33&z0_tau=400.04&z0_deadtime=40.04", false, "a typed (changed) model clears the loss model"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char body[640];
+        snprintf(body, sizeof(body), "%s%s", base, cases[i].extra);
+        zone_cfg_t out;
+        memset(&out, 0, sizeof(out));
+        const char *err_reason = "unset";
+        TEST_CHECK(zones_http_parse_zone_fields(body, 0, 1, 4, 1, &current, &out, &err_reason), "POST parses");
+        const bool kept = out.loss_source == ZONE_LOSS_SOURCE_CHECKPOINT && out.loss_alpha == 2.5e-4f &&
+                          out.loss_beta == 1.25e-13f && out.loss_t_amb_c == 21.0f && out.loss_t_lo_c == 310.0f &&
+                          out.loss_t_hi_c == 1120.0f;
+        const bool cleared = out.loss_source == 0 && out.loss_alpha == 0.0f && out.loss_t_hi_c == 0.0f;
+        TEST_CHECK(cases[i].keep ? kept : cleared, cases[i].msg);
+    }
+}
+
+/* Review fix (pre-existing): the in-lock undecided path returned `false`, i.e. ZONES_SET_OK, so a caller took a
+ * model that was never written as written. */
+static void test_set_model_and_pid_undecided_is_rejected_not_ok(void)
+{
+    TEST_SECTION("zones_config_set_model_and_pid_checked -- an undecided stored config answers REJECTED, never OK");
+    seed_two_zone_pid_baseline();
+    zones_cfg_mark_undecided("test: cannot decide", true);
+    zones_set_result_t r = zones_config_set_model_and_pid_checked(0, 11.0f, 111.0f, 6.0f, 0.4f, 0.002f, 0.7f, NULL,
+                                                                  ZONE_MODEL_SOURCE_EFFECTIVE);
+    zones_config_load_fault_reset_for_test();
+    TEST_CHECK(r == ZONES_SET_REJECTED, "undecided: REJECTED (a ZONES_SET_OK here would claim a write that never happened)");
+}
+
+/* Review follow-up: the setter formats floats outside the config lock and re-checks the generation after
+ * re-locking. A change in between is retried; a config that keeps moving gives up BUSY with nothing written. */
+static int s_gen_bump_remaining;
+static void gen_bump_hook(void)
+{
+    if (s_gen_bump_remaining != 0) {
+        if (s_gen_bump_remaining > 0) {
+            s_gen_bump_remaining--;
+        }
+        s_config_generation++;
+    }
+}
+static void test_set_model_generation_retry_path(void)
+{
+    TEST_SECTION("zones_config_set_model_no_save_checked -- a generation change between snapshot and re-lock is "
+                 "retried (OK, model written); a config that never settles answers BUSY and writes nothing");
+    seed_two_zone_pid_baseline();
+    TEST_CHECK(zones_config_set_model_checked(0, 20.0f, 200.0f, 5.0f) == ZONES_SET_OK, "setup: model 20/200/5");
+    float k = 0, t = 0, d = 0;
+    s_zones_cfg_unlock_test_hook = gen_bump_hook;
+    s_gen_bump_remaining = 1;
+    TEST_CHECK(zones_config_set_model_checked(0, 30.0f, 300.0f, 7.0f) == ZONES_SET_OK &&
+                   zones_config_get_model(0, &k, &t, &d) && k == 30.0f && t == 300.0f && d == 7.0f,
+               "one concurrent generation bump: retried, written");
+    s_gen_bump_remaining = -1; /* bump on every unlock */
+    zones_set_result_t r = zones_config_set_model_no_save_checked(0, 40.0f, 400.0f, 9.0f);
+    s_gen_bump_remaining = 0;
+    s_zones_cfg_unlock_test_hook = NULL;
+    TEST_CHECK(r == ZONES_SET_BUSY_RUNNING, "a config that keeps changing gives up with BUSY");
+    TEST_CHECK(zones_config_get_model(0, &k, &t, &d) && k == 30.0f && t == 300.0f && d == 7.0f,
+               "...and the model is unchanged");
 }
 
 static void test_zones_pid_post_accepts_while_idle(void)
@@ -2818,18 +4104,11 @@ static void test_zones_pid_post_ignores_safety_tc_type(void)
               "safety_tc_type must remain the seeded value (0) -- safety_tc_type=5 must be ignored");
 }
 
-// zones_http_parse_zone_fields()'s own per-zone chain-walk only ever checks the zone
-// being written against every OTHER zone's LIVE stored value -- it cannot
-// see a SECOND zone changing in the very same whole-page POST. z0's own
-// entry (z0_settings_source=1) is not a cycle against the pre-POST live
-// config (both zones start Custom -- see zones_post_handler()'s own body,
-// tmp is zero-initialized, and s_zones.cfg is never touched by this test
-// group before this call), and neither is z1's own entry
-// (z1_settings_source=0) checked in isolation -- only TOGETHER, once both
-// are assembled into tmp.zones[], do they close 0 -> 1 -> 0. This is exactly
-// what zones_post_handler()'s own post-loop re-walk (right after the
-// per-zone zones_http_parse_zone_fields() loop, before the commit point) exists to
-// catch.
+// the per-zone parser (zones_http_parse_zone_fields()) no longer probes the live links at all: the walk on
+// tmp->zones[] in zones_post_handler() (after every zone is assembled, before the commit point) is the ONLY cycle
+// check. A live-link pre-check per zone must not come back: it judged a zone's new link against the OTHER zones'
+// pre-POST values and falsely refused POSTs whose FINAL state is acyclic. Here z0_settings_source=1 and
+// z1_settings_source=0 are each fine in isolation and only close 0 -> 1 -> 0 TOGETHER in tmp.
 static void test_post_whole_page_cross_zone_cycle_refused(void)
 {
     TEST_SECTION("zones_post_handler -- two zones' settings_source keys in the SAME whole-page POST "
@@ -2885,31 +4164,47 @@ static void test_post_whole_page_cross_zone_legal_chain_accepted(void)
               "zone 1's link committed as Custom");
 }
 
-extern size_t persist_scratch_test_fail_size;
-extern int persist_scratch_test_fail_nth;
-extern int persist_scratch_test_seen;
-
-// The settings_source cycle-probe copy failing to allocate is a server fault: 503 with the shared
-// ZONES_HTTP_ERR_OOM text through httpd_resp_send_custom_err(), never a 400 naming a bad field.
-static void test_post_probe_oom_is_503(void)
+// LOW-3: cycle shapes the whole-page walk on tmp must catch. The walk on tmp is the ONLY cycle check (a live-link
+// pre-check per zone caused false refusals and must not come back).
+#define ZB(I, RELAY, MASK, SRCKEY) \
+    "z" I "_name=Zone&z" I "_tctype=2&z" I "_relay_mask=" RELAY "&z" I "_thermo_mask=" MASK "&" \
+    "z" I "_cal=0&z" I "_kp=1&z" I "_ki=0&z" I "_kd=0&z" I "_ramp=100&z" I "_sanity=0&z" I "_mode=3&" \
+    "z" I "_maxtemp=1300&z" I "_mintemp=-20&z" I "_window=0&z" I "_minon=0&z" I "_minoff=0&z" I "_timingprofile=0" SRCKEY
+static void test_post_whole_page_three_zone_cycle_and_omitted_zone(void)
 {
-    TEST_SECTION("zones_post_handler -- cycle-probe scratch OOM answers 503 'out of memory', not 400");
+    TEST_SECTION("zones_post_handler -- a 3-zone cycle is refused; a POST omitting a zone's keys closes a cycle "
+                 "against that zone's live value");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 3;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
+    run_zones_post("thermo_count=3&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"
+                   ZB("0", "1", "1", "&z0_settings_source=1") "&" ZB("1", "2", "2", "&z1_settings_source=2") "&"
+                   ZB("2", "4", "4", "&z2_settings_source=0"));
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "z0->1, z1->2, z2->0 is refused");
+    TEST_CHECK(strstr(s_test_err_msg, "cycle") != NULL, "and the refusal names the cycle");
+    uint8_t v = 0xAA;
+    for (uint8_t z = 0; z < 3; z++) {
+        v = 0xAA;
+        TEST_CHECK(zones_config_get_settings_source(z, SRC_GROUP_LIMITS, &v) && v == ZONE_SETTINGS_SOURCE_CUSTOM,
+                   "nothing committed (all three zones)");
+    }
+
+    /* Omitted zone: live z1 -> 0, POST sets z0 -> 1 and omits z1's settings_source key. */
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 2;
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
-        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-            s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
-        }
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
     }
-    persist_scratch_test_fail_size = sizeof(zone_cfg_t) * MAX31856_CHANNEL_COUNT;
-    persist_scratch_test_seen = 0;
-    persist_scratch_test_fail_nth = 1;
-    run_zones_post(TWO_ZONE_MINIMAL_BODY("1", "255"));
-    persist_scratch_test_fail_nth = 0;
-    TEST_CHECK(strcmp(s_test_last_status, "503 Service Unavailable") == 0, "probe OOM is a 503");
-    TEST_CHECK(!s_test_err_called, "and not a 400 through httpd_resp_send_err");
-    TEST_CHECK(strstr(s_last_resp_body, ZONES_HTTP_ERR_OOM) != NULL, "body carries the out-of-memory text");
+    s_zones.cfg.zones[1].settings_source[SRC_GROUP_LIMITS] = 0;
+    run_zones_post("thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"
+                   ZB("0", "1", "1", "&z0_settings_source=1") "&" ZB("1", "2", "2", ""));
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "z0 posted ->1 with omitted z1 live ->0 closes a cycle: refused");
+    TEST_CHECK(strstr(s_test_err_msg, "cycle") != NULL, "and names the cycle");
+    TEST_CHECK(zones_config_get_settings_source(1, SRC_GROUP_LIMITS, &v) && v == 0, "live z1 link untouched");
 }
+
 
 // ---------------------------------------------------------------------------
 // FIX 1 -- a found-but-refused newer-version zones blob must not look like
@@ -3346,6 +4641,8 @@ static void test_import_blob_pass1_rejects_cyclic_settings_source(void)
     }
     blob.zones[0].settings_source[SRC_GROUP_LIMITS] = 1; // the 2-cycle this pass-1 check must catch
     blob.zones[1].settings_source[SRC_GROUP_LIMITS] = 0;
+    blob.zones[0].thermo_mask = 0x01;
+    blob.zones[1].thermo_mask = 0x02;
     blob.crc32 = zones_config_json_compute_crc(&blob);
 
     char reason[128];
@@ -3393,6 +4690,8 @@ static void test_import_blob_pass1_accepts_acyclic_settings_source(void)
         }
     }
     blob.zones[0].settings_source[SRC_GROUP_LIMITS] = 1; // 0 -> 1 -> Custom: terminates cleanly, no cycle
+    blob.zones[0].thermo_mask = 0x01;
+    blob.zones[1].thermo_mask = 0x02;
     blob.crc32 = zones_config_json_compute_crc(&blob);
 
     char reason[128];
@@ -3403,6 +4702,65 @@ static void test_import_blob_pass1_accepts_acyclic_settings_source(void)
     TEST_CHECK(s_zones_config_valid, "and marked valid/committed");
     TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == 1,
               "the imported link is actually live in the committed config");
+}
+
+// wizsize: applying a saved kiln (a slot, the whole-blob import) carries the kiln size with it. A slot written
+// before the size existed holds a v29 blob: it migrates to "size not entered" and so clears the live size, by design
+// (a slot is a whole configuration; docs/sim/WIZSIZE_STUDY.md). A v30 slot restores its own size exactly.
+static void test_import_blob_kiln_size_from_old_and_new_slots(void)
+{
+    TEST_SECTION("zones_config_import_blob -- kiln size: a v29 slot leaves it unknown, a v30 slot restores its own value");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.timing_profile_count = 1;
+    s_zones.cfg.kiln_volume_dl = 1970;
+    s_zones_config_valid = false;
+
+    zones_cfg_v29_t old;
+    memset(&old, 0, sizeof(old));
+    old.version = 29;
+    old.thermo_count = 2;
+    old.timing_profile_count = 1;
+    old.pad_v29[0] = 0xFF; /* undefined padding on a real v29 board */
+    old.pad_v29[1] = 0xFF;
+    old.zones[0].thermo_mask = 0x01;
+    old.zones[1].thermo_mask = 0x02;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            old.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        }
+    }
+    {
+        static const uint8_t zero4[sizeof(uint32_t)] = {0};
+        uint32_t crc = esp_crc32_le(0, (const uint8_t *)&old, offsetof(zones_cfg_v29_t, crc32));
+        old.crc32 = esp_crc32_le(crc, zero4, sizeof(zero4));
+    }
+    char reason[128];
+    reason[0] = '\0';
+    TEST_CHECK(zones_config_import_blob(&old, sizeof(old), reason, sizeof(reason)), "a v29 slot imports");
+    TEST_CHECK(s_zones.cfg.kiln_volume_dl == 0, "and leaves the kiln size unknown (the live 197 L is not kept, the padding is not adopted)");
+
+    zones_cfg_t cur;
+    memset(&cur, 0, sizeof(cur));
+    cur.version = ZONES_CFG_VERSION;
+    cur.thermo_count = 2;
+    cur.timing_profile_count = 1;
+    cur.kiln_volume_dl = 2345;
+    cur.zones[0].thermo_mask = 0x01;
+    cur.zones[1].thermo_mask = 0x02;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            cur.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        }
+    }
+    cur.crc32 = zones_config_json_compute_crc(&cur);
+    TEST_CHECK(zones_config_import_blob(&cur, sizeof(cur), reason, sizeof(reason)), "a v30 slot imports");
+    TEST_CHECK(s_zones.cfg.kiln_volume_dl == 2345, "and restores its own kiln size exactly");
+    cur.kiln_volume_dl = 60000;
+    cur.crc32 = zones_config_json_compute_crc(&cur);
+    TEST_CHECK(!zones_config_import_blob(&cur, sizeof(cur), reason, sizeof(reason)) && strstr(reason, "kiln_volume_dl") != NULL,
+               "an out-of-range size in a slot is refused by name");
+    TEST_CHECK(s_zones.cfg.kiln_volume_dl == 2345, "and the live size is untouched");
 }
 
 static void test_nvs_load_from_newer_than_firmware_is_found_but_not_valid(void)
@@ -3561,6 +4919,83 @@ static void test_zones_http_start_refused_newer_blob_not_overwritten(void)
     nvs_test_clear();
 }
 
+/* WIZDRIVE H1: a store with no usable content starts with the one "Default" timing profile, so a blank board's first whole-page
+ * save (which replays the listed profiles and must carry tp0_name) is accepted. A board that has profiles is left alone. */
+static void test_zones_http_start_blank_store_seeds_default_profile(void)
+{
+    TEST_SECTION("zones_http_start -- H1: a blank, too-old or corrupt store starts with the Default timing profile");
+    /* 1. a new board: nothing stored */
+    nvs_test_enable(true);
+    nvs_test_clear();
+    zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+    (void)zones_http_start();
+    TEST_CHECK(s_zones.cfg.timing_profile_count == 1, "new board: one timing profile");
+    TEST_CHECK(strcmp(s_zones.cfg.timing_profiles[0].name, "Default") == 0, "new board: it is named Default");
+    {
+        hal_kv_handle_t h; size_t n = 0;
+        bool stored = hal_kv_open(&h, NVS_NAMESPACE, HAL_KV_MODE_READ_ONLY, KILN_NVS_PARTITION) == HAL_OK;
+        if (stored) { stored = hal_kv_get_blob(&h, NVS_KEY_ZONES, NULL, &n) == HAL_OK; hal_kv_close(&h); }
+        TEST_CHECK(!stored, "new board: the seed is RAM only, nothing was written");
+    }
+    /* 2. a refused too-old blob stays on flash untouched, and the RAM copy still gets the profile */
+    nvs_test_clear();
+    {
+        zones_cfg_t old; memset(&old, 0, sizeof(old));
+        old.version = (uint8_t)(ZONES_CFG_MIGRATION_EXPIRY_FLOOR - 1);
+        old.thermo_count = 2;
+        uint8_t before[sizeof(old)]; memcpy(before, &old, sizeof(old));
+        stage_zones_blob(&old, sizeof(old));
+        zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+        (void)zones_http_start();
+        TEST_CHECK(!s_zones_config_valid, "too-old blob: config not valid");
+        TEST_CHECK(s_zones.cfg.timing_profile_count == 1 && strcmp(s_zones.cfg.timing_profiles[0].name, "Default") == 0,
+                   "too-old blob: Default profile seeded in RAM");
+        hal_kv_handle_t h; uint8_t rb[sizeof(old)]; size_t n = sizeof(rb);
+        bool ok = hal_kv_open(&h, NVS_NAMESPACE, HAL_KV_MODE_READ_ONLY, KILN_NVS_PARTITION) == HAL_OK;
+        if (ok) { ok = hal_kv_get_blob(&h, NVS_KEY_ZONES, rb, &n) == HAL_OK; hal_kv_close(&h); }
+        TEST_CHECK(ok && n == sizeof(old) && memcmp(rb, before, n) == 0, "too-old blob: bytes on flash unchanged");
+    }
+    /* 3. a corrupt blob (wrong size garbage) */
+    nvs_test_clear();
+    {
+        uint8_t junk[37]; for (size_t i = 0; i < sizeof(junk); i++) junk[i] = (uint8_t)(0xA7u ^ (i * 31u));
+        junk[0] = (uint8_t)ZONES_CFG_VERSION; /* a version byte this firmware knows, then the wrong length: corrupt, not newer */
+        stage_zones_blob(junk, sizeof(junk));
+        zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+        (void)zones_http_start();
+        TEST_CHECK(!s_zones_config_valid, "corrupt blob: config not valid");
+        TEST_CHECK(s_zones.cfg.timing_profile_count == 1 && strcmp(s_zones.cfg.timing_profiles[0].name, "Default") == 0,
+                   "corrupt blob: Default profile seeded in RAM");
+    }
+    /* 4. a board WITH profiles keeps exactly its own */
+    nvs_test_clear();
+    zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+    (void)zones_http_start();
+    s_zones.cfg.timing_profile_count = 2;
+    snprintf(s_zones.cfg.timing_profiles[0].name, sizeof(s_zones.cfg.timing_profiles[0].name), "Fast");
+    snprintf(s_zones.cfg.timing_profiles[1].name, sizeof(s_zones.cfg.timing_profiles[1].name), "Slow");
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: save a board with two profiles");
+    zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+    (void)zones_http_start();
+    TEST_CHECK(s_zones.cfg.timing_profile_count == 2 && strcmp(s_zones.cfg.timing_profiles[0].name, "Fast") == 0 &&
+                   strcmp(s_zones.cfg.timing_profiles[1].name, "Slow") == 0,
+               "board with profiles: both kept, nothing replaced by Default");
+    /* 5. a blob from a NEWER firmware is not seeded: a web save would otherwise be able to overwrite it */
+    nvs_test_clear();
+    {
+        zones_cfg_t newer; memset(&newer, 0, sizeof(newer));
+        newer.version = (uint8_t)(ZONES_CFG_VERSION + 1);
+        newer.thermo_count = 3;
+        stage_zones_blob(&newer, sizeof(newer));
+        zones_config_load_fault_clear(); /* a reboot starts with no load fault */
+        (void)zones_http_start();
+        TEST_CHECK(!s_zones_config_valid, "newer blob: config not valid");
+        TEST_CHECK(s_zones.cfg.timing_profile_count == 0, "newer blob: no Default profile seeded (the save stays refused)");
+    }
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
 // Single-migration-step hazard (2026-09-16 coordinator finding, closed same
 // day): an operator who installs vN+1, boots it (migrating vN bytes to RAM
 // only), then installs vN+2 loses the config even though every step was
@@ -3699,6 +5134,420 @@ static void test_zones_http_migration_persist_fault_latches_on_lying_write(void)
               "the latched fault must name the firmware version the migration was TO, not a stale value");
     zones_config_cfg_fs_reset_write_fn_for_test();
 
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+// LOW: the boot loop programs EVERY channel: tc_type from the zone that owns the channel (any zone index), Type K
+// for a channel no zone points at.
+static void test_boot_programs_every_channel_with_owner_tc_type(void)
+{
+    TEST_SECTION("zones_http_start -- boot programs every MAX31856 channel, tc_type from its owner, K when unowned");
+    nvs_test_enable(true);
+    nvs_test_clear();
+    zones_cfg_v26_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = 26;
+    src.timing_profile_count = 1;
+    src.thermo_count = 1;
+    src.relay_count = 1;
+    src.max_simultaneous_relays = 1;
+    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
+    src.zones[0].relay_mask = 0x01;
+    src.zones[0].pid_kp = 2.0f;
+    src.zones[0].max_temp_c = 1000.0f;
+    src.zones[0].tc_type = 3; /* a non-K type on the migrated zone 0 */
+    zh_stamp_v26_crc(&src);
+    stage_zones_file_blob(&src, sizeof(src));
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    memset(s_cfgchan_tc_type, 0xEE, sizeof(s_cfgchan_tc_type));
+    s_zones_config_valid = false;
+    (void)zones_http_start();
+    TEST_CHECK(s_zones_config_valid, "the migrated blob loads valid");
+    for (uint8_t c = 0; c < MAX31856_CHANNEL_COUNT; c++) {
+        TEST_CHECK(s_cfgchan_calls[c] == 1u, "every channel is programmed once at boot, owned or not");
+    }
+    TEST_CHECK(s_cfgchan_tc_type[0] == 3, "channel 0 gets its owner's tc_type");
+    TEST_CHECK(s_cfgchan_tc_type[MAX31856_CHANNEL_COUNT - 1] == THERMO_TC_K, "an unowned channel gets Type K");
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+// Live commit: moving a zone's thermocouple to another channel (or changing its type) reconfigures exactly the
+// channels whose derived type changed, through the thermo owner command; a no-op reapply issues nothing.
+static void test_live_apply_reconfigures_changed_channels_only(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- zone TC0 -> TC2 with Type S reprograms ch2=S and ch0=K; "
+                 "a second apply is a no-op");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_J;
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types(); /* baseline (what boot does) */
+    TEST_CHECK(s_cfgchan_tc_type[0] == THERMO_TC_J, "baseline: ch0 owned by zone 0 with its type");
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_apply_channel_tc_types();
+    for (uint8_t c = 0; c < MAX31856_CHANNEL_COUNT; c++) {
+        TEST_CHECK(s_cfgchan_calls[c] == 0u, "no-op apply issues no reconfig");
+    }
+    s_zones.cfg.zones[0].thermo_mask = 0x04; /* TC0 -> TC2 */
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[2] == 1u && s_cfgchan_tc_type[2] == THERMO_TC_S, "ch2 reconfigured to Type S");
+    TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_tc_type[0] == THERMO_TC_K, "vacated ch0 goes to Type K");
+    TEST_CHECK(s_cfgchan_calls[1] == 0u, "untouched ch1 is not reprogrammed");
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K; /* type-only change on the same channel */
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[2] == 1u && s_cfgchan_tc_type[2] == THERMO_TC_K && s_cfgchan_calls[0] == 0u,
+               "a type-only change reprograms just that channel");
+    s_zones_config_valid = false;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[2] == 0u, "an invalid (unloaded) config programs nothing");
+    s_zones_config_valid = true;
+}
+
+// Review MED: a failed send resets the cache to unknown so the next apply resends, even when the type
+// reverted to what was programmed before the failure (the owner may have applied the timed-out command).
+static void test_live_apply_error_resets_cache_and_resends(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- a failed K->S send, then S->K revert, resends K");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K;
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types(); /* baseline K */
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    s_cfgchan_force_err = ESP_ERR_TIMEOUT;
+    zones_config_apply_channel_tc_types();
+    s_cfgchan_force_err = ESP_OK;
+    TEST_CHECK(s_prog_tc_plus1[0] == 0, "an error leaves the channel unknown, not the previous value");
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K; /* reverted to the pre-failure type */
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_tc_type[0] == THERMO_TC_K, "K is resent after the failure");
+}
+
+// Review LOW: a PC tool reprogramming a channel invalidates the cache entry so the next commit resends.
+static void test_live_apply_cache_invalidate_resends(void)
+{
+    TEST_SECTION("zones_config_tc_cache_invalidate -- next apply resends that channel only");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_J;
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types();
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_tc_cache_invalidate(0);
+    zones_config_tc_cache_invalidate(MAX31856_CHANNEL_COUNT); /* out of range: ignored */
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_calls[1] == 0u, "only the invalidated channel is resent");
+}
+
+static int s_test_take_seen;
+static void test_take_seen_hook(void)
+{
+    s_test_take_seen++;
+}
+
+// Opus review: the apply lock is created by zones_http_start, and set_thermo_mask applies channel types.
+static void test_tc_apply_lock_and_thermo_mask_apply(void)
+{
+    TEST_SECTION("tc apply lock created in zones_http_start; set_thermo_mask applies; invalidate zeroes");
+    s_tc_apply_lock = NULL;
+    (void)zones_http_start();
+    TEST_CHECK(s_tc_apply_lock != NULL, "zones_http_start creates s_tc_apply_lock");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    TEST_CHECK(zones_config_set_thermo_mask(0, 0x02), "thermo mask moved to TC1");
+    TEST_CHECK(s_cfgchan_calls[1] >= 1u && s_cfgchan_tc_type[1] == THERMO_TC_S,
+               "set_thermo_mask reprograms the new channel with the zone's type");
+    s_prog_tc_plus1[1] = 7;
+    s_test_take_seen = 0;
+    g_test_stub_semaphore_take_hook = test_take_seen_hook;
+    zones_config_tc_cache_invalidate(1);
+    g_test_stub_semaphore_take_hook = 0;
+    TEST_CHECK(s_test_take_seen == 1, "invalidate takes the apply lock");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "invalidate gives the lock back");
+    TEST_CHECK(s_prog_tc_plus1[1] == 0u, "invalidate zeroes the cache entry under the lock");
+    s_prog_tc_plus1[1] = 7;
+    g_test_stub_semaphore_fail_nth = 1; /* the take times out: the byte is still zeroed, no give */
+    int gives_before = g_test_stub_give_count;
+    zones_config_tc_cache_invalidate(1);
+    g_test_stub_semaphore_fail_nth = 0;
+    TEST_CHECK(g_test_stub_give_count == gives_before, "a timed-out invalidate gives nothing (give counter)");
+    TEST_CHECK(s_prog_tc_plus1[1] == 0u, "invalidate zeroes the entry even when the lock take times out");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "a timed-out invalidate does not give an unheld lock");
+    /* lock-wait timeout: nothing sent, whole cache zeroed so the next commit resends */
+    s_prog_tc_plus1[0] = 4;
+    s_prog_tc_plus1[2] = 4;
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    g_test_stub_semaphore_fail_nth = 1;
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] == 0u && s_cfgchan_calls[1] == 0u, "a lock timeout sends nothing");
+    TEST_CHECK(s_prog_tc_plus1[0] == 0u && s_prog_tc_plus1[2] == 0u, "a lock timeout zeroes the cache");
+    g_test_stub_semaphore_fail_nth = 0;
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] >= 1u, "the next commit resends");
+}
+
+/* Model: committer B changes the type to S and times out on the lock while holder A is mid-send. */
+static void test_pending_b_commits_and_times_out(void)
+{
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    g_test_stub_semaphore_fail_nth = 1;
+    zones_config_apply_channel_tc_types(); /* B: times out, sets the pending flag */
+    g_test_stub_semaphore_fail_nth = 0;
+}
+
+// Opus review LOW-2: a timed-out apply is not dropped; the lock holder re-applies once with a fresh snapshot.
+static void test_tc_apply_pending_reapplied_by_holder(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- timed-out commit is re-applied by the holder");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K;
+    s_zones_config_valid = true;
+    s_tc_apply_pending = 0;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    s_cfgchan_once_hook = test_pending_b_commits_and_times_out; /* fires during A's first send */
+    zones_config_apply_channel_tc_types(); /* A */
+    TEST_CHECK(s_tc_apply_pending == 0, "the holder clears the pending flag");
+    TEST_CHECK(s_cfgchan_calls[0] == 2u && s_cfgchan_tc_type[0] == THERMO_TC_S,
+               "the holder's extra pass sends B's new type");
+    TEST_CHECK(s_prog_tc_plus1[0] == (uint8_t)(THERMO_TC_S + 1u), "cache records the re-applied type");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "lock released after the extra pass");
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    int takes_before = g_test_stub_take_count;
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] == 0u, "no resend when the cache is current");
+    TEST_CHECK(g_test_stub_take_count - takes_before == 1, "one apply takes the lock exactly once");
+}
+
+static void test_pending_c_times_out_in_pass2(void)
+{
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K;
+    g_test_stub_semaphore_fail_nth = 1;
+    zones_config_apply_channel_tc_types(); /* C: times out during the holder's pass 2 */
+    g_test_stub_semaphore_fail_nth = 0;
+}
+
+static void test_pending_c_gate(void)
+{
+    if (s_tc_apply_pending) { /* still pass 1 (B's flag not yet consumed): wait for pass 2 */
+        s_cfgchan_once_hook = test_pending_c_gate;
+        return;
+    }
+    test_pending_c_times_out_in_pass2();
+}
+
+static void test_pending_b_then_c_in_pass2(void)
+{
+    test_pending_b_commits_and_times_out();
+    s_cfgchan_once_hook = test_pending_c_gate; /* C fires in pass 2's first send */
+}
+
+// A waiter timing out during the holder's pass 2 is applied by the holder's post-give retry.
+static void test_tc_apply_pending_during_pass2(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- timeout during pass 2 is applied by the post-give retry");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K;
+    s_zones_config_valid = true;
+    s_tc_apply_pending = 0;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    s_cfgchan_once_hook = test_pending_b_then_c_in_pass2;
+    zones_config_apply_channel_tc_types(); /* A */
+    TEST_CHECK(s_tc_apply_pending == 0, "the post-give retry consumes a pass-2 timeout's pending flag");
+    TEST_CHECK(s_cfgchan_tc_type[0] == THERMO_TC_K && s_prog_tc_plus1[0] == (uint8_t)(THERMO_TC_K + 1u),
+               "C's type is applied in the same call (post-give retry)");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "lock released");
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] == 0u, "the cache already holds C's type: a later apply resends nothing");
+    TEST_CHECK(s_tc_apply_pending == 0, "the later apply clears the flag");
+}
+
+/* Every send flips ch0's type and re-arms pending, for the first 5 sends (bounded so a `while` mutant ends). */
+static void test_rearm_every_send(void)
+{
+    if (s_cfgchan_total_sends <= 5) {
+        s_zones.cfg.zones[0].tc_type = (s_zones.cfg.zones[0].tc_type == THERMO_TC_K) ? THERMO_TC_S : THERMO_TC_K;
+        s_tc_apply_pending = 1;
+    }
+}
+
+static void test_re_arm_first_two(void)
+{
+    if (s_cfgchan_total_sends <= 2) {
+        s_zones.cfg.zones[0].tc_type = (s_zones.cfg.zones[0].tc_type == THERMO_TC_K) ? THERMO_TC_S : THERMO_TC_K;
+        s_tc_apply_pending = 1;
+    }
+}
+
+static void test_retry_setup(void)
+{
+    g_test_stub_lock_depth = 0;
+    TEST_CHECK(s_tc_apply_lock != NULL, "retry setup: the apply lock exists");
+    s_cfgchan_once_hook = NULL;
+    g_test_stub_semaphore_take_hook = 0;
+    g_test_stub_semaphore_fail_nth = 0;
+    s_cfgchan_force_err = ESP_OK;
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    s_zones_config_valid = true;
+    s_tc_apply_pending = 0;
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+        s_prog_tc_plus1[i] = (uint8_t)(THERMO_TC_K + 1u); /* only ch0 (now S) differs: one send per pass */
+    }
+    s_cfgchan_total_sends = 0;
+    s_cfgchan_min_depth_at_send = 1000;
+    s_cfgchan_every_hook = test_rearm_every_send;
+}
+
+// The post-give retry is bounded (2 loop passes + 1 retry), takes the lock without blocking, and holds it.
+static void test_tc_apply_retry_pinned(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- post-give retry: lock held, take(0), bounded, take-fail skips");
+    test_retry_setup();
+    g_test_stub_last_take_ticks = (TickType_t)0xFFFFFFFF;
+    zones_config_apply_channel_tc_types();
+    s_cfgchan_every_hook = NULL;
+    TEST_CHECK(s_cfgchan_total_sends == 3, "re-armed every send: 2 loop passes + exactly 1 retry pass = 3 sends");
+    TEST_CHECK(s_cfgchan_min_depth_at_send >= 1, "every send, including the retry's, runs with the apply lock held");
+    TEST_CHECK(g_test_stub_last_take_ticks == 0, "the retry takes the lock with a zero-tick (non-blocking) wait");
+    TEST_CHECK(s_tc_apply_pending == 1, "a flag re-armed during the retry stays set for the next commit");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "lock released");
+
+    test_retry_setup();
+    g_test_stub_semaphore_fail_nth = 2; /* take #1 = the main wait, take #2 = the retry's take(0) */
+    zones_config_apply_channel_tc_types();
+    g_test_stub_semaphore_fail_nth = 0;
+    s_cfgchan_every_hook = NULL;
+    TEST_CHECK(s_cfgchan_total_sends == 2, "a failed retry take runs no pass (only the 2 loop passes sent)");
+    TEST_CHECK(s_tc_apply_pending == 1, "a failed retry take leaves pending set");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "lock depth back to 0 after the failed retry take");
+    s_tc_apply_pending = 0;
+
+    test_retry_setup();
+    s_cfgchan_every_hook = test_re_arm_first_two; /* re-armed by sends 1-2 only: the retry's send leaves it clear */
+    zones_config_apply_channel_tc_types();
+    s_cfgchan_every_hook = NULL;
+    TEST_CHECK(s_cfgchan_total_sends == 3, "re-armed on sends 1-2: 2 loop passes + 1 retry = 3 sends");
+    TEST_CHECK(s_tc_apply_pending == 0, "the retry clears pending before its pass");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "lock released");
+}
+
+static int s_test_pending_at_take = -1;
+static void test_pending_at_take_hook(void)
+{
+    s_test_pending_at_take = s_tc_apply_pending;
+}
+
+static void test_clear_pending_hook(void)
+{
+    s_tc_apply_pending = 0; /* the holder consumed the flag while we waited */
+}
+
+// Opus review LOW-1: pending is set BEFORE the lock wait; a waiter whose flag was consumed sends nothing.
+static void test_tc_apply_pending_set_before_wait(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- pending set before the lock wait");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K;
+    s_zones_config_valid = true;
+    s_tc_apply_pending = 0;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    s_test_pending_at_take = -1;
+    g_test_stub_semaphore_take_hook = test_pending_at_take_hook;
+    zones_config_apply_channel_tc_types();
+    g_test_stub_semaphore_take_hook = 0;
+    TEST_CHECK(s_test_pending_at_take == 1, "pending is already 1 while apply waits in xSemaphoreTake");
+    /* flag consumed by the holder before we get the lock: nothing to send */
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    s_tc_apply_pending = 0;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1)); /* a pass would send */
+    g_test_stub_semaphore_take_hook = test_clear_pending_hook;
+    zones_config_apply_channel_tc_types();
+    g_test_stub_semaphore_take_hook = 0;
+    TEST_CHECK(s_cfgchan_calls[0] == 0u && s_cfgchan_calls[1] == 0u, "a waiter with a consumed flag sends nothing");
+    TEST_CHECK(s_tc_apply_pending == 0 && g_test_stub_lock_depth == 0, "flag clear, lock released");
+}
+
+// Review HIGH: a kiln-config slot import (zones_config_import_blob) reprograms channels itself.
+static void test_import_blob_applies_channel_tc_types(void)
+{
+    TEST_SECTION("zones_config_import_blob -- a Type S slot on TC2 reprograms ch2=S and vacated ch0=K");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.timing_profile_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_J;
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types();
+    zones_cfg_t blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.version = ZONES_CFG_VERSION;
+    blob.thermo_count = 1;
+    blob.timing_profile_count = 1;
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        blob.zones[0].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
+    blob.zones[0].thermo_mask = 0x04;
+    blob.zones[0].tc_type = THERMO_TC_S;
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    char reason[128];
+    bool ok = zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason));
+    TEST_CHECK(ok, "the slot import is accepted");
+    TEST_CHECK(s_cfgchan_calls[2] == 1u && s_cfgchan_tc_type[2] == THERMO_TC_S, "ch2 reprogrammed to Type S");
+    TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_tc_type[0] == THERMO_TC_K, "vacated ch0 back to Type K");
+}
+
+// Review LOW: POST /api/zones end-to-end moves a TC and reprograms.
+static void test_post_handler_moves_tc_and_reprograms(void)
+{
+    TEST_SECTION("zones_post_handler -- moving zone 0's TC to channel 2 reprograms ch2 and vacated ch0=K");
+    seed_two_zone_pid_baseline();
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types(); /* baseline from the seeded masks (TC0, TC1) */
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    /* zone 0 moves TC0 -> TC2 with tctype 2; zone 1 unchanged */
+    run_zones_post("thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"
+                   "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=4&"
+                   "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
+                   "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"
+                   "z0_settings_source=255&"
+                   "z1_name=Bottom&z1_tctype=2&z1_relay_mask=2&z1_thermo_mask=2&"
+                   "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&"
+                   "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&"
+                   "z1_settings_source=255");
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "the move POST is accepted");
+    TEST_CHECK(s_cfgchan_calls[2] == 1u && s_cfgchan_tc_type[2] == 2u, "ch2 reprogrammed to the zone's type");
+    TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_tc_type[0] == THERMO_TC_K, "vacated ch0 back to Type K");
     nvs_test_enable(false);
     nvs_test_clear();
 }
@@ -3950,11 +5799,787 @@ static void test_nvs_load_from_failed_validation_is_rejected(void)
     nvs_test_clear();
 }
 
+// H1: a config stored with a zone-zone relay overlap (legal before B1) must LOAD (not be dropped as unreadable),
+// surface through zones_config_get_live_conflict() so a firing start refuses, and must still be refused by the strict
+// write paths (import) without disturbing the live config.
+static void test_nvs_load_from_stored_relay_overlap_loads_and_flags(void)
+{
+    TEST_SECTION("nvs_load_from -- H1: a stored relay overlap LOADS, flags the live conflict, latches no load fault");
+    nvs_test_enable(true);
+    nvs_test_clear();
+    zones_config_load_fault_reset_for_test();
+
+    zones_cfg_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = ZONES_CFG_VERSION;
+    src.thermo_count = 2;
+    src.relay_count = 4;
+    src.timing_profile_count = 1;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            src.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        }
+    }
+    src.zones[0].relay_mask = 0x01;
+    src.zones[1].relay_mask = 0x02;
+    src.zones[0].thermo_mask = 0x01;
+    src.zones[1].thermo_mask = 0x02;
+    src.crc32 = zones_config_json_compute_crc(&src);
+    stage_zones_blob(&src, sizeof(src));
+    zones_cfg_t out_cfg;
+    bool found = false, valid = false;
+    TEST_CHECK(nvs_load_from("kiln_nvs", &out_cfg, &found, &valid) == ESP_OK && valid,
+               "H1 control: the same blob without an overlap loads (so the overlap is the only variable)");
+
+    src.zones[1].relay_mask = 0x03; /* shares K3/J8 with zone 1 */
+    src.crc32 = zones_config_json_compute_crc(&src);
+    nvs_test_clear();
+    stage_zones_blob(&src, sizeof(src));
+    found = false;
+    valid = false;
+    TEST_CHECK(nvs_load_from("kiln_nvs", &out_cfg, &found, &valid) == ESP_OK, "load is a handled outcome");
+    TEST_CHECK(found && valid, "H1: a stored overlap is adopted, not rejected as unreadable");
+    TEST_CHECK(!zones_config_get_load_fault(NULL), "H1: no UNREADABLE load fault is latched for an overlap");
+    TEST_CHECK(out_cfg.thermo_count == 2 && out_cfg.zones[1].relay_mask == 0x03, "H1: the stored masks are kept as-is");
+
+    s_zones.cfg = out_cfg;
+    s_zones_config_valid = true;
+    char msg[96];
+    TEST_CHECK(zones_config_get_live_conflict(msg, sizeof(msg)), "H1: the live config reports the overlap");
+    TEST_CHECK(strcmp(msg, "K3/J8 is assigned to zone 1 and zone 2") == 0, "H1: message names contactor and zones");
+
+    /* Strict write path: importing the overlapping blob is refused and the live config is untouched. */
+    zones_cfg_t live_before = s_zones.cfg;
+    uint32_t gen_before = s_config_generation;
+    char reason[128];
+    reason[0] = '\0';
+    TEST_CHECK(!zones_config_import_blob(&src, sizeof(src), reason, sizeof(reason)), "H1: import of an overlap is refused");
+    TEST_CHECK(strstr(reason, "K3/J8 is assigned to zone 1 and zone 2") != NULL, "H1: import refusal names the overlap");
+    TEST_CHECK(memcmp(&live_before, &s_zones.cfg, sizeof(live_before)) == 0 && s_config_generation == gen_before,
+               "H1: a refused import leaves the live config untouched");
+    TEST_CHECK(zones_config_import_blob_tolerant(&src, sizeof(src), reason, sizeof(reason)),
+               "H1: the boot-time/rollback restore path tolerates the overlap");
+
+    s_zones.cfg.zones[1].relay_mask = 0x02;
+    TEST_CHECK(!zones_config_get_live_conflict(msg, sizeof(msg)), "H1: fixing the overlap clears the conflict");
+
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+// A1/A6 + H1 mechanism: a STORED config with a J7 zone, an out-of-order assignment, or a shared thermocouple must LOAD
+// as saved (never reset to defaults), flag a live conflict only for the illegal ones, and be refused by strict import.
+static void test_nvs_load_from_stored_thermo_masks_loads_as_saved(void)
+{
+    TEST_SECTION("nvs_load_from -- A6: a stored J7 / out-of-order config loads intact; a stored thermocouple conflict loads and flags");
+    nvs_test_enable(true);
+    nvs_test_clear();
+    zones_config_load_fault_reset_for_test();
+    struct { uint8_t m0, m1; float cal0; bool conflict; const char *what; } cases[] = {
+        {THERMO_MASK_SAFETY_TC, 0x02, 0.0f, false, "J7 on zone 0"},
+        {0x04, 0x01, 0.0f, false, "out of order (zone 0 = ch2, zone 1 = ch0)"},
+        {0x04, THERMO_MASK_SAFETY_TC, 0.0f, false, "ch2 and J7"},
+        {0x04, 0x04, 0.0f, true, "shared channel"},
+        {THERMO_MASK_SAFETY_TC, THERMO_MASK_SAFETY_TC, 0.0f, true, "two J7 zones"},
+        {THERMO_MASK_SAFETY_TC, 0x01, 2.5f, true, "nonzero cal on a J7 zone"},
+    };
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        zones_cfg_t src;
+        memset(&src, 0, sizeof(src));
+        src.version = ZONES_CFG_VERSION;
+        src.thermo_count = 2;
+        src.relay_count = 4;
+        src.timing_profile_count = 1;
+        for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+                src.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+            }
+        }
+        src.zones[0].relay_mask = 0x01;
+        src.zones[1].relay_mask = 0x02;
+        src.zones[0].thermo_mask = cases[c].m0;
+        src.zones[1].thermo_mask = cases[c].m1;
+        src.zones[0].cal_offset_c = cases[c].cal0;
+        src.crc32 = zones_config_json_compute_crc(&src);
+        nvs_test_clear();
+        stage_zones_blob(&src, sizeof(src));
+        zones_cfg_t out_cfg;
+        bool found = false, valid = false;
+        TEST_CHECK(nvs_load_from("kiln_nvs", &out_cfg, &found, &valid) == ESP_OK && found && valid, cases[c].what);
+        TEST_CHECK(out_cfg.zones[0].thermo_mask == cases[c].m0 && out_cfg.zones[1].thermo_mask == cases[c].m1 &&
+                       out_cfg.zones[0].cal_offset_c == cases[c].cal0,
+                   "A6: the stored masks and cal are kept as saved (not reset to defaults)");
+        TEST_CHECK(!zones_config_get_load_fault(NULL), "A6: no load fault latched");
+        s_zones.cfg = out_cfg;
+        s_zones_config_valid = true;
+        char msg[128];
+        TEST_CHECK(zones_config_get_live_conflict(msg, sizeof(msg)) == cases[c].conflict,
+                   "A6: live conflict flagged exactly for the illegal assignments");
+        if (cases[c].m0 == THERMO_MASK_SAFETY_TC && cases[c].cal0 != 0.0f) {
+            TEST_CHECK(zones_config_apply_cal(0, 100.0f) == 100.0f, "A3: a loaded J7 zone with a stored offset still passes raw through");
+        }
+        char reason[128];
+        reason[0] = '\0';
+        bool strict_ok = zones_config_import_blob(&src, sizeof(src), reason, sizeof(reason));
+        TEST_CHECK(strict_ok != cases[c].conflict, "A6: strict import refuses exactly the conflicts");
+        TEST_CHECK(zones_config_import_blob_tolerant(&src, sizeof(src), reason, sizeof(reason)),
+                   "A6: the tolerant restore path adopts every one");
+    }
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+// INFO-9: a J7 zone is refused on save while the safety processor is unknown or older than protocol 19; a load adopts
+// it anyway (a later downgrade makes the J7 sample invalid, which is the sensor-fault path).
+static bool s_j7_peer_ok_stub = false;
+static bool j7_peer_ok_stub(void) { return s_j7_peer_ok_stub; }
+static void test_j7_peer_pre19_refused_on_save_tolerated_on_load(void)
+{
+    TEST_SECTION("INFO-9: J7 zone refused on strict save with an unknown/pre-19 peer, adopted on load");
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
+    s_zones.cfg.zones[1].thermo_mask = 0x02u;
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    s_j7_peer_ok_stub = false;
+    uint32_t lk0 = s_zones_cfg_lock_acquires;
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(1, THERMO_MASK_SAFETY_TC), "INFO-9: setter refuses J7 against a pre-19 peer");
+    /* HIGH-1: the provider takes a blocking mutex, so the refusal happens BEFORE the zones_cfg spinlock is taken
+     * (and a refusal cannot leak it): zero acquisitions for a refused J7 set. */
+    TEST_CHECK(s_zones_cfg_lock_acquires == lk0, "HIGH-1: a refused J7 set never enters zones_cfg_lock");
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(1, 0x04u), "INFO-9: a normal channel is unaffected");
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC;
+    const char *why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) && strstr(why, "safety processor update") != NULL,
+               "INFO-9: strict validate refuses a J7 zone with a pre-19 peer");
+    TEST_CHECK(zones_config_json_validate_load_tolerant(&s_zones.cfg, &why), "INFO-9: load-tolerant validate adopts it");
+    s_j7_peer_ok_stub = true;
+    why = "";
+    TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "INFO-9: v19+ peer: J7 validates");
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(1, THERMO_MASK_SAFETY_TC), "INFO-9: v19+ peer: setter accepts J7");
+    zones_config_json_set_j7_peer_provider(NULL);
+}
+
+// OT-01: a tc-group source must never name a J7 zone (its tc type lives on the Pico); J7 zone's own tc source is CUSTOM.
+#define OT01_BODY(M0, EXTRA0, EXTRA1) \
+    "thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&" \
+    "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=" M0 "&" \
+    "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&" \
+    "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&" \
+    "z0_settings_source=255" EXTRA0 "&" \
+    "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=2&" \
+    "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&" \
+    "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&" \
+    "z1_settings_source=255" EXTRA1
+static void test_ot01_tc_source_never_names_j7_zone(void)
+{
+    TEST_SECTION("OT-01: POST commits a tc source naming a J7 zone as CUSTOM, keeps own tc_type");
+    seed_two_zone_pid_baseline();
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    s_j7_peer_ok_stub = true;
+    run_zones_post(OT01_BODY("8", "", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "OT-01: save accepted");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "OT-01: tc source to J7 zone rewritten to CUSTOM");
+    TEST_CHECK(s_zones.cfg.zones[1].tc_type == 5, "OT-01: zone's own tc_type kept");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("8", "&z0_settings_source_tc=1", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "OT-01: cycle through a J7 zone is not refused");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM &&
+                   s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "OT-01: J7 cycle collapsed to CUSTOM both");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("1", "", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_ok_called && s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == 0,
+               "OT-01: non-J7 source untouched");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("8", "", "&z1_settings_source_control=0"));
+    TEST_CHECK(s_test_ok_called && s_zones.cfg.zones[1].settings_source[SRC_GROUP_CONTROL] == 0,
+               "OT-01: other groups pointing at a J7 zone untouched");
+    /* Residual closed: the target (zone 1) is non-J7 live and becomes J7 only in THIS body; zone 0's tc link to it
+     * is accepted and normalised to CUSTOM (no live-config pre-check judges it). */
+    seed_two_zone_pid_baseline();
+    run_zones_post(
+        "thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"
+        "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+        "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
+        "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"
+        "z0_settings_source=255&z0_settings_source_tc=1&"
+        "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=8&"
+        "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&"
+        "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&"
+        "z1_settings_source=255");
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "OT-01: link to a zone that becomes J7 in the same POST accepted");
+    TEST_CHECK(zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[1].thermo_mask),
+               "OT-01: target became J7");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "OT-01: tc link to the new J7 zone normalised to CUSTOM");
+
+    /* A real cycle among non-J7 zones is still refused. */
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("1", "&z0_settings_source_tc=1", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "OT-01: non-J7 tc cycle still refused");
+    zones_config_json_set_j7_peer_provider(NULL);
+
+    TEST_SECTION("OT-01: load-path normalisation of a stored bad pointer");
+    zones_cfg_t c;
+    memset(&c, 0, sizeof(c));
+    c.thermo_count = 2;
+    for (uint8_t z = 0; z < 2; z++)
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) c.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    c.zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    c.zones[1].thermo_mask = 0x02u;
+    c.zones[1].tc_type = 5;
+    c.zones[1].settings_source[SRC_GROUP_TC] = 0;
+    c.zones[1].settings_source[SRC_GROUP_CONTROL] = 0;
+    zones_config_json_normalize_settings_source_cycles(&c, "test:ot01");
+    TEST_CHECK(c.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM && c.zones[1].tc_type == 5,
+               "OT-01: load normalises tc pointer, keeps tc_type");
+    TEST_CHECK(c.zones[1].settings_source[SRC_GROUP_CONTROL] == 0, "OT-01: load leaves other groups alone");
+}
+
+static void ot01_blob_base(zones_cfg_t *b, uint8_t count)
+{
+    memset(b, 0, sizeof(*b));
+    b->version = ZONES_CFG_VERSION;
+    b->thermo_count = count;
+    b->timing_profile_count = 1;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++)
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) b->zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    b->zones[0].thermo_mask = 0x01;
+    if (count > 1) b->zones[1].thermo_mask = 0x02;
+    if (count > 2) b->zones[2].thermo_mask = 0x04;
+}
+
+// OT-01 (opus review): import_blob normalises (direct, indirect chain, hidden zone), and the compare helper the
+// kiln-config swap read-back uses reproduces exactly what import leaves live.
+static void test_ot01_import_blob_normalises_and_compare_helper_matches(void)
+{
+    TEST_SECTION("OT-01: import_blob normalises J7 tc links; swap compare helper matches the live export");
+    zones_cfg_t blob;
+    char reason[128];
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones_config_valid = true;
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    s_j7_peer_ok_stub = true;
+
+    ot01_blob_base(&blob, 3);
+    blob.zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    blob.zones[1].settings_source[SRC_GROUP_TC] = 0; /* direct link to J7 */
+    blob.zones[1].settings_source[SRC_GROUP_CONTROL] = 0;
+    blob.zones[2].settings_source[SRC_GROUP_TC] = 1; /* indirect: 2 -> 1 -> J7 zone 0 */
+    blob.zones[0].settings_source[SRC_GROUP_TC] = 1; /* J7 zone's own non-CUSTOM source */
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    zones_cfg_t orig = blob;
+    s_zones_cfg_undecided = true; /* nvs_save returns early: only import_blob_impl itself can restamp the CRC */
+    TEST_CHECK(zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason)), "J7 link blob imports");
+    s_zones_cfg_undecided = false;
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "direct link to J7 normalised");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "J7 zone's own tc source normalised");
+    TEST_CHECK(s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == 1,
+               "indirect link (zone 2 -> non-J7 zone 1) is kept");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_CONTROL] == 0, "other groups untouched");
+
+    uint8_t *cmp = malloc(sizeof(zones_cfg_t));
+    uint8_t *live = malloc(sizeof(zones_cfg_t));
+    memcpy(cmp, &orig, sizeof(orig));
+    TEST_CHECK(zones_config_blob_normalize_for_compare(cmp, sizeof(orig), sizeof(zones_cfg_t)) == sizeof(zones_cfg_t), "normalise keeps the full size");
+    TEST_CHECK(zones_config_export_blob(live, sizeof(zones_cfg_t)), "export ok");
+    TEST_CHECK(memcmp(cmp, live, sizeof(zones_cfg_t)) == 0, "normalised target equals the live export byte for byte");
+    free(cmp);
+    free(live);
+
+    // Hidden zone: thermo_count 2 blob, zone 2 (hidden) holds a stale link to the J7 zone; it is not touched.
+    ot01_blob_base(&blob, 2);
+    blob.zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    blob.zones[2].settings_source[SRC_GROUP_TC] = 0;
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    TEST_CHECK(zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason)), "hidden-zone blob imports");
+    TEST_CHECK(s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == 0, "hidden zone's link not rewritten");
+    zones_config_json_set_j7_peer_provider(NULL);
+}
+
+
+// C3 fix round (HIGH-2): a kiln saved before the update holds an OLDER zones blob. The swap imports it (the decoder
+// migrates it) and reads back through the compare helper, which must migrate it the same way: the helper's output
+// must equal the live export byte for byte, at the current size, for the real v27 and v28 fixture blobs.
+static void test_older_version_slot_import_and_compare_helper_agree(void)
+{
+    zones_cfg_t *saved = malloc(sizeof(*saved));
+    *saved = s_zones.cfg;
+    const bool saved_valid = s_zones_config_valid;
+    uint8_t saved_prog[MAX31856_CHANNEL_COUNT];
+    memcpy(saved_prog, s_prog_tc_plus1, sizeof(saved_prog));
+    TEST_SECTION("HIGH-2: real v27/v28 fixture blobs: import_blob then the swap compare helper equals the live export");
+    static const char *const files[2] = {"cfg_blobs/zones_v28.bin", "cfg_blobs/zones_v27.bin"};
+    for (int i = 0; i < 2; i++) {
+        uint8_t *raw = malloc(sizeof(zones_cfg_t));
+        uint8_t *live = malloc(sizeof(zones_cfg_t));
+        memset(raw, 0, sizeof(zones_cfg_t));
+        char *path = test_resolve_from_here(__FILE__, files[i]);
+        FILE *f = path ? fopen(path, "rb") : NULL;
+        free(path);
+        size_t n = f ? fread(raw, 1, sizeof(zones_cfg_t), f) : 0;
+        if (f) {
+            fclose(f);
+        }
+        TEST_CHECK(n == sizeof(zones_cfg_v28_t), "fixture is the 896-byte older blob");
+        {
+            /* The synthesized fixtures are real captures with stripped settings; make the zones import-valid (every
+             * zone Custom, one TC each) and restamp the old version's CRC (over the bytes with the crc field zeroed;
+             * v26..v28 share this tail layout). */
+            zones_cfg_v28_t *v = (zones_cfg_v28_t *)raw;
+            for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+                for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+                    v->zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+                }
+                v->zones[z].thermo_mask = (uint8_t)(1u << z);
+            }
+            static const uint8_t zero4[4] = {0};
+            uint32_t crc = esp_crc32_le(0, raw, offsetof(zones_cfg_v28_t, crc32));
+            crc = esp_crc32_le(crc, zero4, sizeof(zero4));
+            memcpy(raw + offsetof(zones_cfg_v28_t, crc32), &crc, sizeof(crc));
+        }
+        memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+        s_zones_config_valid = true;
+        char reason[128] = {0};
+        s_zones_cfg_undecided = true;
+        TEST_CHECK(zones_config_import_blob_tolerant(raw, n, reason, sizeof(reason)), "older-version blob imports");
+        s_zones_cfg_undecided = false;
+        TEST_CHECK(s_zones.cfg.version == ZONES_CFG_VERSION, "live struct is current-version");
+        size_t cmp_len = zones_config_blob_normalize_for_compare(raw, n, sizeof(zones_cfg_t));
+        TEST_CHECK(cmp_len == sizeof(zones_cfg_t), "compare helper widens the blob to the current size");
+        TEST_CHECK(zones_config_export_blob(live, sizeof(zones_cfg_t)), "export ok");
+        TEST_CHECK(memcmp(raw, live, sizeof(zones_cfg_t)) == 0, "normalised older slot equals the live export");
+        /* an undecodable blob is left alone and fails closed */
+        memset(raw, 0x5A, 32);
+        raw[0] = 200;
+        TEST_CHECK(zones_config_blob_normalize_for_compare(raw, 32, sizeof(zones_cfg_t)) == 32,
+                   "an undecodable blob keeps its length");
+        free(raw);
+        free(live);
+    }
+    s_zones.cfg = *saved; /* later tests lean on the config earlier ones left behind: put it back */
+    s_zones_config_valid = saved_valid;
+    memcpy(s_prog_tc_plus1, saved_prog, sizeof(saved_prog));
+    free(saved);
+}
+
+// Blob import collapses a link into a closed slot; the compare helper and persisted view agree.
+static void test_blob_import_collapses_closed_slot_links(void)
+{
+    TEST_SECTION("import_blob / compare normalize: link into a closed slot collapses to Custom");
+    zones_cfg_t blob;
+    char reason[128];
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones_config_valid = true;
+    ot01_blob_base(&blob, 2);
+    blob.zones[0].settings_source[SRC_GROUP_LIMITS] = 2; /* closed slot at count 2 */
+    blob.zones[1].settings_source[SRC_GROUP_TC] = 0;     /* open link, kept */
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    zones_cfg_t orig = blob;
+    s_zones_cfg_undecided = true;
+    TEST_CHECK(zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason)), "stale-link blob imports");
+    s_zones_cfg_undecided = false;
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "closed-slot link is 255 in RAM after blob import");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == 0, "open link kept");
+
+    uint8_t *cmp = malloc(sizeof(zones_cfg_t));
+    uint8_t *live = malloc(sizeof(zones_cfg_t));
+    memcpy(cmp, &orig, sizeof(orig));
+    TEST_CHECK(zones_config_blob_normalize_for_compare(cmp, sizeof(orig), sizeof(zones_cfg_t)) == sizeof(zones_cfg_t), "normalise keeps the full size");
+    TEST_CHECK(zones_config_export_blob(live, sizeof(zones_cfg_t)), "export ok");
+    TEST_CHECK(memcmp(cmp, live, sizeof(zones_cfg_t)) == 0, "compare-normalised target equals live export (swap readback)");
+    free(cmp);
+    free(live);
+}
+
+#define OTAM_Z(N, SRC) \
+    "&z" N "_name=Z" N "&z" N "_tctype=5&z" N "_relay_mask=4&z" N "_thermo_mask=4&" \
+    "z" N "_cal=0&z" N "_kp=1&z" N "_ki=0&z" N "_kd=0&z" N "_ramp=100&z" N "_sanity=0&z" N "_mode=3&" \
+    "z" N "_maxtemp=1300&z" N "_mintemp=-20&z" N "_window=0&z" N "_minon=0&z" N "_minoff=0&z" N "_timingprofile=0" SRC
+#define OTAM_BODY3(COUNT, SRC2) \
+    "thermo_count=" COUNT "&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&" \
+    "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&" \
+    "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&" \
+    "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&" \
+    "z0_settings_source=255&" \
+    "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=2&" \
+    "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&" \
+    "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&" \
+    "z1_settings_source=255" OTAM_Z("2", SRC2)
+static void test_post_grow_new_slots_custom_and_closed_link_collapses(void)
+{
+    TEST_SECTION("POST /api/zones growing thermo_count: omitted new zone opens Custom, posted links win, a link to "
+                 "a slot >= new count is accepted and collapsed to Custom");
+    seed_two_zone_pid_baseline();
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        s_zones.cfg.zones[2].settings_source[g] = 0; /* factory raw 0 = "copy zone 0" */
+    }
+    run_zones_post(OTAM_BODY3("3", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "grow 2->3 with zone 2 settings_source omitted is accepted");
+    bool all_custom = true;
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        if (s_zones.cfg.zones[2].settings_source[g] != ZONE_SETTINGS_SOURCE_CUSTOM) all_custom = false;
+    }
+    TEST_CHECK(all_custom, "newly opened zone 2 omitted from the settings_source keys is Custom in every group");
+
+    seed_two_zone_pid_baseline();
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        s_zones.cfg.zones[2].settings_source[g] = 0;
+    }
+    run_zones_post(OTAM_BODY3("3", "&z2_settings_source_tc=1&z2_settings_source_limits=0"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "grow with explicit per-group links is accepted");
+    TEST_CHECK(s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == 1 &&
+                   s_zones.cfg.zones[2].settings_source[SRC_GROUP_LIMITS] == 0,
+               "explicitly posted links in the new zone are kept");
+    TEST_CHECK(s_zones.cfg.zones[2].settings_source[SRC_GROUP_CONTROL] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "...and the unmentioned group of that new zone is Custom");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("1", "", "&z1_settings_source_tc=2"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "a link to closed slot 2 (in hardware range) is accepted");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "...and stored as Custom (255), not as the closed-slot link");
+}
+
+/* Body with zone 0's settings_source key controlled by Z0SRC (may be empty = omitted); Z2 is "" or OTAM_Z("2", ""). */
+#define OTAO_BODY(COUNT, Z0SRC, Z2)     "thermo_count=" COUNT "&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"     "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"     "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"     "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0" Z0SRC "&"     "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=2&"     "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&"     "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&"     "z1_settings_source=255" Z2
+
+static bool otao_all_custom(uint8_t zone)
+{
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        if (s_zones.cfg.zones[zone].settings_source[g] != ZONE_SETTINGS_SOURCE_CUSTOM) return false;
+    }
+    return true;
+}
+
+static void test_post_closed_slot_links_collapse_to_custom(void)
+{
+    TEST_SECTION("POST /api/zones -- a link into a closed slot collapses to Custom (posted, legacy, carried live, "
+                 "shrink then grow); a link past the hardware range is still refused");
+    /* Posted per-group link to closed slot 2 with count 2. */
+    seed_two_zone_pid_baseline();
+    run_zones_post(OTAO_BODY("2", "&z0_settings_source_limits=2&z0_settings_source_tc=1", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "posted link to a closed slot is accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "stored byte for the closed-slot link is 255");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == 1, "an open-zone link in the same POST is kept");
+
+    /* Legacy scalar, no group keys, closed slot. */
+    seed_two_zone_pid_baseline();
+    run_zones_post(OTAO_BODY("2", "", "&z1_settings_source=2"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "legacy scalar z1_settings_source=2 accepted");
+    TEST_CHECK(otao_all_custom(1), "legacy scalar to a closed slot collapses every group to 255");
+
+    /* Shrink 3 -> 2 with zone 0 live-linked to 2 and its keys omitted; then grow again. */
+    seed_two_zone_pid_baseline();
+    run_zones_post(OTAO_BODY("3", "&z0_settings_source=255", OTAM_Z("2", "&z2_settings_source=255")));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "3-zone baseline accepted");
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 2;
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_CONTROL] = 2;
+    run_zones_post(OTAO_BODY("2", "", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "shrink with zone 0 keys omitted is accepted");
+    TEST_CHECK(otao_all_custom(0), "zone 0's carried live link into the closed slot is 255 after the shrink");
+    run_zones_post(OTAO_BODY("3", "", OTAM_Z("2", "")));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "grow back to 3 accepted");
+    TEST_CHECK(otao_all_custom(0), "after growing again zone 0 is still 255 (stale link did not revive)");
+
+    /* Stale RAM link at/past the OLD live count (as a pre-fix blob import leaves it): a grow must not revive it. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 2;
+    run_zones_post(OTAO_BODY("3", "", OTAM_Z("2", "")));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "grow over a stale carried link accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "stale carried link to slot 2 (closed before the POST) collapses to 255 on the grow");
+
+    /* A zone below the live count with omitted keys keeps its live links untouched by the new-slot fill. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 1;
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_CONTROL] = 1;
+    run_zones_post(OTAO_BODY("3", "", OTAM_Z("2", "")));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "grow with zone 0 keys omitted accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == 1 &&
+                   s_zones.cfg.zones[0].settings_source[SRC_GROUP_CONTROL] == 1,
+               "an already-open zone with omitted keys keeps its live links (new-slot fill is for new slots only)");
+    TEST_CHECK(otao_all_custom(2), "the newly opened zone 2 is Custom");
+
+    /* A link past MAX31856_CHANNEL_COUNT is still refused: named reason, byte unchanged, generation unmoved. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 1;
+    uint32_t gen_before = s_config_generation;
+    run_zones_post(OTAO_BODY("2", "&z0_settings_source_limits=3", ""));
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "link >= MAX31856_CHANNEL_COUNT is refused");
+    TEST_CHECK(strstr(s_test_err_msg, "settings_source") != NULL && strstr(s_test_err_msg, "exist") != NULL,
+               "the refusal names settings_source and that the zone does not exist");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == 1, "stored byte unchanged by the refusal");
+    TEST_CHECK(s_config_generation == gen_before, "generation did not move");
+}
+
+static void test_load_normalizer_collapses_closed_slot_links(void)
+{
+    TEST_SECTION("nvs_load_from -- a stored link into a closed slot collapses to Custom on load");
+    nvs_test_enable(true);
+    nvs_test_clear();
+    zones_cfg_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = ZONES_CFG_VERSION;
+    src.thermo_count = 2;
+    src.timing_profile_count = 1;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) src.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
+    src.zones[0].settings_source[SRC_GROUP_LIMITS] = 2; /* stale: slot 2 is closed */
+    src.zones[0].settings_source[SRC_GROUP_CONTROL] = 1; /* valid open link */
+    src.zones[1].pid_kp = 3.5f;
+    src.crc32 = zones_config_json_compute_crc(&src);
+    stage_zones_blob(&src, sizeof(src));
+    zones_cfg_t out_cfg;
+    bool found = false, valid = false;
+    esp_err_t err = nvs_load_from("kiln_nvs", &out_cfg, &found, &valid);
+    TEST_CHECK(err == ESP_OK && found && valid, "blob loads valid");
+    TEST_CHECK(out_cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "stale closed-slot link is 255 after load");
+    TEST_CHECK(out_cfg.zones[0].settings_source[SRC_GROUP_CONTROL] == 1, "open-zone link is kept");
+    TEST_CHECK_NEAR(out_cfg.zones[1].pid_kp, 3.5f, 1e-6, "rest of the config untouched");
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+// OT-01 (opus review LOW): the per-zone tc pre-check ran against the LIVE config before the normaliser.
+static void test_ot01_post_j7_zone_tc_source_precheck_skipped(void)
+{
+    TEST_SECTION("OT-01: POST of a J7 zone with a non-CUSTOM own tc source (self, live reverse link) is accepted");
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    s_j7_peer_ok_stub = true;
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("8", "&z0_settings_source_tc=0", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "J7 zone posting its own tc source (self) is accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "...and stored as CUSTOM");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("8", "&z0_settings_source_tc=1", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "J7 zone posting a link to another zone is accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM, "...as CUSTOM");
+
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] = 0; /* live reverse link 1 -> 0 */
+    run_zones_post(OT01_BODY("8", "&z0_settings_source_tc=1", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called,
+               "J7 zone linking to a zone whose LIVE link points back is accepted");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("1", "&z0_settings_source_tc=0", ""));
+    TEST_CHECK(s_test_err_called, "non-J7 self-reference still refused");
+    zones_config_json_set_j7_peer_provider(NULL);
+}
+
+// OT-01 LOW-4: zones_config_normalize_tc_j7_no_save() directly: changed/unchanged result, generation bump only on
+// change, the undecided guard, and a live zone (outside any backup) that links to a zone that became J7.
+/* OT-01: the single J7 tc-link predicate shared by the normaliser and the backup-restore warning. */
+static void test_ot01_tc_link_needs_j7_rewrite_predicate(void)
+{
+    TEST_SECTION("zones_config_json_tc_link_needs_j7_rewrite: own J7, link to J7, Custom, link to non-J7");
+    const uint8_t j7 = 8u; /* safety TC bit */
+    TEST_CHECK(zones_thermo_mask_is_safety_tc(j7), "premise: mask 8 is the safety TC");
+    TEST_CHECK(zones_config_json_tc_link_needs_j7_rewrite(1u, j7, 1u, 3u), "zone itself J7 with a non-Custom tc source");
+    TEST_CHECK(zones_config_json_tc_link_needs_j7_rewrite(0u, 1u, j7, 3u), "link to a J7 zone");
+    TEST_CHECK(!zones_config_json_tc_link_needs_j7_rewrite(ZONE_SETTINGS_SOURCE_CUSTOM, j7, j7, 3u),
+               "link already Custom: no rewrite even for a J7 zone");
+    TEST_CHECK(!zones_config_json_tc_link_needs_j7_rewrite(0u, 2u, 1u, 3u), "link to a non-J7 zone: no rewrite");
+    TEST_CHECK(!zones_config_json_tc_link_needs_j7_rewrite(3u, 1u, j7, 3u), "link past thermo_count: link mask ignored");
+}
+
+static void test_ot01_normalize_tc_j7_no_save_direct(void)
+{
+    TEST_SECTION("OT-01: zones_config_normalize_tc_j7_no_save -- result, generation, undecided guard, live link to a J7 zone");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 3;
+    for (uint8_t z = 0; z < 3; z++) {
+        s_zones.cfg.zones[z].thermo_mask = (uint8_t)(1u << z);
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
+    s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] = 1; /* live zone 2 -> 1 (not J7) */
+    uint32_t gen = s_config_generation;
+    TEST_CHECK(!zones_config_normalize_tc_j7_no_save(), "no J7 zone: unchanged");
+    TEST_CHECK(s_config_generation == gen && s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == 1,
+               "unchanged: no generation bump, link kept");
+
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC; /* zone 1 became J7 (e.g. via a backup) */
+    s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] = 0;
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_CONTROL] = 1; /* other groups must not be touched */
+    TEST_CHECK(zones_config_normalize_tc_j7_no_save(), "live zone naming a now-J7 zone: changed");
+    TEST_CHECK(s_config_generation == gen + 1u, "changed: generation bumped exactly once");
+    TEST_CHECK(s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "live zone 2 (outside the backup) rewritten to CUSTOM");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "the J7 zone's own tc link rewritten to CUSTOM");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_CONTROL] == 1, "other groups untouched");
+    TEST_CHECK(!zones_config_normalize_tc_j7_no_save() && s_config_generation == gen + 1u,
+               "second run: unchanged, no further bump");
+
+    s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] = 1;
+    gen = s_config_generation;
+    zones_cfg_mark_undecided("test: ot01 normaliser guard", true);
+    TEST_CHECK(!zones_config_normalize_tc_j7_no_save(), "undecided: reports unchanged");
+    TEST_CHECK(s_config_generation == gen && s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == 1,
+               "undecided: RAM untouched, no bump");
+    zones_config_load_fault_reset_for_test();
+    s_zones_config_valid = true;
+    /* restore: zone 1 back to non-J7 so later tests do not inherit the J7 mask/links */
+    s_zones.cfg.zones[1].thermo_mask = (uint8_t)(1u << 1);
+    for (uint8_t z = 0; z < 3; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
+}
+
+// OT-01 (opus review MED): the tc link of a zone is judged by the POSTED masks, not the live ones.
+static void test_ot01_post_j7_link_judged_by_posted_mask(void)
+{
+    TEST_SECTION("OT-01: a tc link whose target becomes J7 in the same POST is not a cycle; real cycles still refused");
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    s_j7_peer_ok_stub = true;
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] = 1; /* live 0 -> 1, zone 0 not J7 yet */
+    run_zones_post(OT01_BODY("8", "", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "zone 1 -> zone 0 accepted when zone 0 becomes J7 in this POST");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM, "...stored as CUSTOM");
+
+    /* MED-1: live 0 -> 1, this POST re-points zone 1 at 0 but also sets z0 to CUSTOM (z0_settings_source=255):
+     * the FINAL state is acyclic, so it must be accepted (the old live probe refused it). */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] = 1;
+    run_zones_post(OT01_BODY("1", "", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "live 0->1 plus posted z1->0 with z0 CUSTOM: acyclic, accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM &&
+                   s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == 0,
+               "...stored as posted");
+
+    /* LOW-2: a live J7 mask on zone 0 must not matter when the POST gives zone 0 a non-J7 mask: real cycle refused. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    run_zones_post(OT01_BODY("1", "&z0_settings_source_tc=1", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_err_called, "live-J7 zone 0 re-posted non-J7: genuine posted cycle refused");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("1", "&z0_settings_source_tc=1", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_err_called, "genuine non-J7 cycle posted in one request still refused");
+    TEST_CHECK(strstr(s_test_err_msg, "cycle") != NULL, "...and the refusal names the cycle");
+    zones_config_json_set_j7_peer_provider(NULL);
+}
+
+// OT-01 M1/L2: the restore validate and setter tolerate a legacy mask, the strict ones do not.
+static void test_ot01_restore_validate_and_setter_tolerate_legacy_mask(void)
+{
+    TEST_SECTION("OT-01 M1: zones_config_json_validate_restore and the restore setter accept legacy masks, strict refuse");
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = 0x03u;
+    s_zones.cfg.zones[1].thermo_mask = 0x04u;
+    const char *why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) && strstr(why, "exactly one thermocouple") != NULL,
+               "strict validate (direct package import) refuses a legacy multi-channel mask");
+    why = "";
+    TEST_CHECK(zones_config_json_validate_restore(&s_zones.cfg, &why), "restore validate accepts a legacy multi-channel mask");
+    s_zones.cfg.zones[0].thermo_mask = 0u;
+    why = "";
+    TEST_CHECK(zones_config_json_validate_restore(&s_zones.cfg, &why), "restore validate accepts legacy mask 0");
+    s_zones.cfg.zones[0].thermo_mask = 0x13u;
+    TEST_CHECK(!zones_config_json_validate_restore(&s_zones.cfg, &why), "restore validate refuses stray bits");
+    s_zones.cfg.zones[0].thermo_mask = 0x04u;
+    TEST_CHECK(!zones_config_json_validate_restore(&s_zones.cfg, &why), "restore validate refuses a shared channel");
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
+    s_zones.cfg.zones[0].relay_mask = 0x01u;
+    s_zones.cfg.zones[1].relay_mask = 0x01u;
+    TEST_CHECK(!zones_config_json_validate_restore(&s_zones.cfg, &why), "restore validate refuses a relay overlap");
+    s_zones.cfg.zones[1].relay_mask = 0x02u;
+
+    seed_two_zone_pid_baseline();
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(0, 0x03u), "strict setter refuses a legacy multi-channel mask");
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(0, 0u), "strict setter refuses mask 0");
+    TEST_CHECK(zones_config_restore_thermo_mask_no_save(0, 0x03u), "restore setter accepts a multi-channel mask");
+    TEST_CHECK(s_zones.cfg.zones[0].thermo_mask == 0x03u, "restore setter committed the mask");
+    TEST_CHECK(zones_config_restore_thermo_mask_no_save(0, 0u), "restore setter accepts mask 0");
+    TEST_CHECK(!zones_config_restore_thermo_mask_no_save(0, 0x13u), "restore setter refuses stray bits");
+    {
+        char cbuf[96] = "";
+        TEST_CHECK(zones_config_get_live_conflict(cbuf, sizeof(cbuf)) && strstr(cbuf, "exactly one thermocouple") != NULL,
+                   "M1: the restored legacy mask is reported as a live conflict (blocks firing)");
+    }
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
+}
+
+// H1: POST /api/zones with an overlap answers 409 and commits nothing. A revert of the explicit check in
+// zones_http_post.c would otherwise go unseen (POST commits without zones_config_json_validate()).
+#define TWO_ZONE_BODY_FMT \
+    "thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&" \
+    "z0_name=A&z0_tctype=2&z0_relay_mask=%d&z0_thermo_mask=1&z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&" \
+    "z0_mode=3&z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&z0_settings_source=255&" \
+    "z1_name=B&z1_tctype=2&z1_relay_mask=%d&z1_thermo_mask=2&z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&" \
+    "z1_mode=3&z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&z1_settings_source=255"
+static void test_zones_post_relay_overlap_is_409_and_commits_nothing(void)
+{
+    TEST_SECTION("zones_post_handler -- H1/B1: two zones on one relay is refused 409, nothing committed");
+    char body[2400];
+    strict_zones_seed();
+    snprintf(body, sizeof(body), TWO_ZONE_BODY_FMT, 1, 2);
+    run_zones_post(body);
+    TEST_CHECK(!s_test_err_called && s_test_ok_called && strncmp(s_test_last_status, "409", 3) != 0,
+               "H1 control: the same body with disjoint relays is accepted");
+
+    strict_zones_seed();
+    snprintf(body, sizeof(body), TWO_ZONE_BODY_FMT, 1, 3);
+    uint8_t before_mask0 = s_zones.cfg.zones[0].relay_mask;
+    uint32_t gen_before = s_config_generation;
+    run_zones_post(body);
+    TEST_CHECK(strstr(s_last_resp_body, "K3/J8 is assigned to zone 1 and zone 2") != NULL,
+               "H1: the refusal body names the contactor and both zones");
+    TEST_CHECK(strncmp(s_test_last_status, "409", 3) == 0, "H1: the overlap refusal is HTTP 409");
+    TEST_CHECK(s_zones.cfg.zones[0].relay_mask == before_mask0 && s_config_generation == gen_before,
+               "H1: the refused POST committed nothing");
+}
+
+static void test_zones_post_j7_pre19_peer_is_409_and_commits_nothing(void)
+{
+    TEST_SECTION("zones_post_handler -- INFO-9: a J7 zone is refused 409 while the safety peer is unknown or pre-19");
+    char body[2400];
+    snprintf(body, sizeof(body), TWO_ZONE_BODY_FMT, 1, 2);
+    char *p = strstr(body, "z1_thermo_mask=2");
+    TEST_CHECK(p != NULL, "INFO-9 setup: body has z1_thermo_mask=2");
+    if (p == NULL) {
+        return;
+    }
+    p[15] = '8';
+    s_j7_peer_ok_stub = true;
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    strict_zones_seed();
+    run_zones_post(body);
+    TEST_CHECK(strncmp(s_test_last_status, "409", 3) != 0 && s_zones.cfg.zones[1].thermo_mask == THERMO_MASK_SAFETY_TC,
+               "INFO-9 control: v19+ peer accepts the J7 zone");
+    s_j7_peer_ok_stub = false;
+    strict_zones_seed();
+    s_zones.cfg.zones[1].thermo_mask = 2;
+    uint32_t gen_before = s_config_generation;
+    run_zones_post(body);
+    TEST_CHECK(strncmp(s_test_last_status, "409", 3) == 0 && strstr(s_last_resp_body, "protocol 19") != NULL,
+               "INFO-9: pre-19 peer refuses the J7 zone with 409 naming protocol 19");
+    TEST_CHECK(s_zones.cfg.zones[1].thermo_mask != THERMO_MASK_SAFETY_TC && s_config_generation == gen_before,
+               "INFO-9: the refused POST committed nothing");
+    zones_config_json_set_j7_peer_provider(NULL);
+}
+
 /* Save mutex (dev review 5 L5): nvs_save()'s rev read, cfg write and rev bump run under the
  * save mutex. The host semaphore stub is single-threaded, so this proves ownership at each
  * seam (g_test_stub_lock_depth > 0) -- the rev read (observed through the first
  * zones_cfg_unlock() hook after it) and the file write -- and that consecutive saves get
  * distinct, increasing revs; it does not exercise a real race. */
+static bool s_zm_before_write;
+static int s_zm_post_unlocks;
 static int s_zm_depth_at_write;
 static int s_zm_min_depth_at_unlock;
 static uint32_t s_zm_revs[4];
@@ -3966,11 +6591,14 @@ static esp_err_t zm_write_fn(const char *rel_path, const void *data, size_t len)
     }
     s_zm_writes++;
     (void)rel_path; (void)data; (void)len;
+    s_zm_before_write = false;
     return ESP_OK;
 }
 static void zm_unlock_hook(void)
 {
-    if (g_test_stub_lock_depth < s_zm_min_depth_at_unlock) {
+    /* Every unlock before the file write (the rev read) plus the FIRST one after it (the rev publish); later
+     * ones (the witness report after the save mutex is released) run at depth 0 by design. */
+    if ((s_zm_before_write || s_zm_post_unlocks++ == 0) && g_test_stub_lock_depth < s_zm_min_depth_at_unlock) {
         s_zm_min_depth_at_unlock = g_test_stub_lock_depth;
     }
 }
@@ -3984,6 +6612,8 @@ static void test_nvs_save_runs_under_save_mutex_with_distinct_revs(void)
     zones_config_cfg_fs_set_write_fn(zm_write_fn);
     s_zones_cfg_unlock_test_hook = zm_unlock_hook;
     for (int i = 0; i < 3; i++) {
+        s_zm_before_write = true;
+        s_zm_post_unlocks = 0;
         TEST_CHECK(nvs_save() == ESP_OK, "save ok");
         s_zm_revs[i] = s_zones_cfg_rev;
     }
@@ -4180,6 +6810,7 @@ static void test_nvs_save_load_round_trip_current_version(void)
         z->pid_kp = 2.0f + i;
         z->max_temp_c = 1200.0f + 10.0f * i;
         z->model_k_dc = 12.0f + i;
+        z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
         z->timing_profile = (uint8_t)(i % 2); // exercise both profiles, not just 0
     }
     zones_cfg_t saved_copy = s_zones.cfg; // captured before nvs_save() stamps version/crc32 in place
@@ -4332,6 +6963,22 @@ static void test_validate_rejects_out_of_range_v8_fields(void)
         cfg.pc_link_abort_silence_ms = ZONE_PC_LINK_SILENCE_MS_MAX + 1.0f;
         const char *reason = NULL;
         TEST_CHECK(!zones_config_json_validate(&cfg, &reason), "pc_link_abort_silence_ms past its ceiling is rejected");
+    }
+    {   /* wizsize: kiln_volume_dl is 0 (not entered) or KILN_VOLUME_DL_MIN..MAX */
+        zones_cfg_t cfg;
+        const char *reason = NULL;
+        make_minimal_valid_cfg(&cfg);
+        cfg.kiln_volume_dl = 0;
+        TEST_CHECK(zones_config_json_validate(&cfg, &reason), "kiln_volume_dl 0 (not entered) validates");
+        cfg.kiln_volume_dl = KILN_VOLUME_DL_MIN;
+        TEST_CHECK(zones_config_json_validate(&cfg, &reason), "kiln_volume_dl at its floor validates");
+        cfg.kiln_volume_dl = KILN_VOLUME_DL_MAX;
+        TEST_CHECK(zones_config_json_validate(&cfg, &reason), "kiln_volume_dl at its ceiling validates");
+        cfg.kiln_volume_dl = KILN_VOLUME_DL_MIN - 1u;
+        TEST_CHECK(!zones_config_json_validate(&cfg, &reason) && reason && strstr(reason, "kiln_volume_dl") != NULL,
+                   "kiln_volume_dl below its floor is rejected and named");
+        cfg.kiln_volume_dl = KILN_VOLUME_DL_MAX + 1u;
+        TEST_CHECK(!zones_config_json_validate(&cfg, &reason), "kiln_volume_dl above its ceiling is rejected");
     }
     /* ZONES_CFG_VERSION 15->16: ease_off_window_mult's range check --
      * NEGATIVE tests on both ceiling and floor (a zero-or-negative window
@@ -4554,111 +7201,6 @@ static void test_validate_rejects_out_of_range_v8_fields(void)
 
 
 
-static void corpus_migrate_case_v19(void)
-{
-    zones_cfg_v19_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 19;
-    src.thermo_count = 2;
-    src.relay_count = 2;
-    src.max_simultaneous_relays = 2;
-    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].pid_kp = 3.5f;
-    src.zones[0].max_temp_c = 1150.0f;
-    src.timing_profile_count = 1;
-    zones_cfg_t out;
-    const char *reason = "";
-    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
-    char msg[192];
-    snprintf(msg, sizeof(msg), "v19 blob must migrate forward to current cleanly (decode_blob "
-             "reason if not: %s)", reason);
-    if (r != ZONES_DECODE_OK) {
-        printf("    v19 decode reason: %s\n", reason);
-    }
-    TEST_CHECK(r == ZONES_DECODE_OK, msg);
-    if (r == ZONES_DECODE_OK) {
-        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v19 migrated result stamped current version");
-        TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
-                  "v19 top-level thermo_count/relay_count survive migration");
-        TEST_CHECK(strcmp(out.zones[0].name, "ZoneA") == 0, "v19 zone name survives migration");
-        TEST_CHECK(out.zones[0].relay_mask == 0x01, "v19 zones[0].relay_mask survives migration");
-        TEST_CHECK_NEAR(out.zones[0].pid_kp, 3.5f, 1e-6, "v19 zones[0].pid_kp survives migration");
-        TEST_CHECK_NEAR(out.zones[0].max_temp_c, 1150.0f, 1e-6,
-                        "v19 zones[0].max_temp_c survives migration");
-    }
-}
-
-static void corpus_migrate_case_v20(void)
-{
-    zones_cfg_v20_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 20;
-    src.thermo_count = 2;
-    src.relay_count = 2;
-    src.max_simultaneous_relays = 2;
-    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].pid_kp = 3.5f;
-    src.zones[0].max_temp_c = 1150.0f;
-    src.timing_profile_count = 1;
-    zones_cfg_t out;
-    const char *reason = "";
-    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
-    char msg[192];
-    snprintf(msg, sizeof(msg), "v20 blob must migrate forward to current cleanly (decode_blob "
-             "reason if not: %s)", reason);
-    if (r != ZONES_DECODE_OK) {
-        printf("    v20 decode reason: %s\n", reason);
-    }
-    TEST_CHECK(r == ZONES_DECODE_OK, msg);
-    if (r == ZONES_DECODE_OK) {
-        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v20 migrated result stamped current version");
-        TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
-                  "v20 top-level thermo_count/relay_count survive migration");
-        TEST_CHECK(strcmp(out.zones[0].name, "ZoneA") == 0, "v20 zone name survives migration");
-        TEST_CHECK(out.zones[0].relay_mask == 0x01, "v20 zones[0].relay_mask survives migration");
-        TEST_CHECK_NEAR(out.zones[0].pid_kp, 3.5f, 1e-6, "v20 zones[0].pid_kp survives migration");
-        TEST_CHECK_NEAR(out.zones[0].max_temp_c, 1150.0f, 1e-6,
-                        "v20 zones[0].max_temp_c survives migration");
-    }
-}
-
-static void corpus_migrate_case_v21(void)
-{
-    zones_cfg_v21_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 21;
-    src.thermo_count = 2;
-    src.relay_count = 2;
-    src.max_simultaneous_relays = 2;
-    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].pid_kp = 3.5f;
-    src.zones[0].max_temp_c = 1150.0f;
-    src.timing_profile_count = 1;
-    zones_cfg_t out;
-    const char *reason = "";
-    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
-    char msg[192];
-    snprintf(msg, sizeof(msg), "v21 blob must migrate forward to current cleanly (decode_blob "
-             "reason if not: %s)", reason);
-    if (r != ZONES_DECODE_OK) {
-        printf("    v21 decode reason: %s\n", reason);
-    }
-    TEST_CHECK(r == ZONES_DECODE_OK, msg);
-    if (r == ZONES_DECODE_OK) {
-        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v21 migrated result stamped current version");
-        TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
-                  "v21 top-level thermo_count/relay_count survive migration");
-        TEST_CHECK(strcmp(out.zones[0].name, "ZoneA") == 0, "v21 zone name survives migration");
-        TEST_CHECK(out.zones[0].relay_mask == 0x01, "v21 zones[0].relay_mask survives migration");
-        TEST_CHECK_NEAR(out.zones[0].pid_kp, 3.5f, 1e-6, "v21 zones[0].pid_kp survives migration");
-        TEST_CHECK_NEAR(out.zones[0].max_temp_c, 1150.0f, 1e-6,
-                        "v21 zones[0].max_temp_c survives migration");
-    }
-}
-
 static void corpus_migrate_case_v22(void)
 {
     zones_cfg_v22_t src;
@@ -4749,6 +7291,8 @@ static void corpus_migrate_case_v24(void)
     src.zones[0].relay_mask = 0x01;
     src.zones[0].pid_kp = 3.5f;
     src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_fit_temp_c = 812.5f;
+    src.zones[0].model_fit_ambient_c = 23.5f;
     src.timing_profile_count = 1;
     {
         static const uint8_t zero4[sizeof(uint32_t)] = {0};
@@ -4766,6 +7310,8 @@ static void corpus_migrate_case_v24(void)
     }
     TEST_CHECK(r == ZONES_DECODE_OK, msg);
     if (r == ZONES_DECODE_OK) {
+        TEST_CHECK_NEAR(out.zones[0].model_fit_temp_c, 812.5f, 1e-6, "v24 -> current: the REAL model_fit_temp_c survives (not the UNKNOWN sentinel)");
+        TEST_CHECK_NEAR(out.zones[0].model_fit_ambient_c, 23.5f, 1e-6, "v24 -> current: the REAL model_fit_ambient_c survives");
         TEST_CHECK(out.version == ZONES_CFG_VERSION, "v24 migrated result stamped current version");
         TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
                   "v24 top-level thermo_count/relay_count survive migration");
@@ -4797,6 +7343,8 @@ static void corpus_migrate_case_v25(void)
     src.zones[0].relay_mask = 0x01;
     src.zones[0].pid_kp = 3.5f;
     src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_fit_temp_c = 812.5f;
+    src.zones[0].model_fit_ambient_c = 23.5f;
     src.timing_profile_count = 1;
     {
         static const uint8_t zero4[sizeof(uint32_t)] = {0};
@@ -4814,6 +7362,8 @@ static void corpus_migrate_case_v25(void)
     }
     TEST_CHECK(r == ZONES_DECODE_OK, msg);
     if (r == ZONES_DECODE_OK) {
+        TEST_CHECK_NEAR(out.zones[0].model_fit_temp_c, 812.5f, 1e-6, "v25 -> current: the REAL model_fit_temp_c survives (not the UNKNOWN sentinel)");
+        TEST_CHECK_NEAR(out.zones[0].model_fit_ambient_c, 23.5f, 1e-6, "v25 -> current: the REAL model_fit_ambient_c survives");
         TEST_CHECK(out.version == ZONES_CFG_VERSION, "v25 migrated result stamped current version");
         TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
                   "v25 top-level thermo_count/relay_count survive migration");
@@ -4837,6 +7387,9 @@ static void corpus_migrate_case_v26(void)
     src.zones[0].relay_mask = 0x01;
     src.zones[0].pid_kp = 3.5f;
     src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_fit_temp_c = 812.5f;
+    src.zones[0].model_fit_ambient_c = 23.5f;
+    src.zones[0].model_k_dc = 10.0f; /* identified model: C1 backfill must label it ISOLATED */
     src.timing_profile_count = 1;
     /* v26 offset 222 is struct padding: firmware that wrote it never
      * initialized it, so the migration must zero tc_sheath_tau_s rather
@@ -4859,6 +7412,8 @@ static void corpus_migrate_case_v26(void)
     }
     TEST_CHECK(r == ZONES_DECODE_OK, msg);
     if (r == ZONES_DECODE_OK) {
+        TEST_CHECK_NEAR(out.zones[0].model_fit_temp_c, 812.5f, 1e-6, "v26 -> current: the REAL model_fit_temp_c survives (not the UNKNOWN sentinel)");
+        TEST_CHECK_NEAR(out.zones[0].model_fit_ambient_c, 23.5f, 1e-6, "v26 -> current: the REAL model_fit_ambient_c survives");
         TEST_CHECK(out.version == ZONES_CFG_VERSION, "v26 migrated result stamped current version");
         TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
                   "v26 top-level thermo_count/relay_count survive migration");
@@ -4869,11 +7424,151 @@ static void corpus_migrate_case_v26(void)
                         "v26 zones[0].max_temp_c survives migration");
         TEST_CHECK(out.zones[0].tc_sheath_tau_s == 0 && out.zones[1].tc_sheath_tau_s == 0,
                    "v26 -> v27: padding garbage at the new tc_sheath_tau_s offset is zeroed (tau off)");
+        TEST_CHECK(out.zones[0].model_source == ZONE_MODEL_SOURCE_ISOLATED &&
+                       out.zones[1].model_source == ZONE_MODEL_SOURCE_NONE,
+                   "v26 -> v28 (tail case): identified model backfills ISOLATED, no model NONE");
     }
+}
+
+/* C1: the one D1 step, v27 -> v28. model_source lands in v27's padding at offset 213: stray bytes
+ * there must never be adopted; an identified model (model_k_dc > 0) becomes ISOLATED, none NONE. */
+static void corpus_migrate_case_v27(void)
+{
+    zones_cfg_v27_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = 27;
+    src.thermo_count = 2;
+    src.relay_count = 2;
+    src.max_simultaneous_relays = 2;
+    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
+    src.zones[0].relay_mask = 0x01;
+    src.zones[0].pid_kp = 3.5f;
+    src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_fit_temp_c = 812.5f;
+    src.zones[0].model_fit_ambient_c = 23.5f;
+    src.zones[0].model_k_dc = 31.96f;
+    src.zones[0].model_tau_s = 166.9f;
+    src.zones[0].tc_sheath_tau_s = 90;
+    src.timing_profile_count = 1;
+    memset((uint8_t *)&src.zones[0] + 213, 0x7F, 1);
+    memset((uint8_t *)&src.zones[1] + 213, 0x02, 1); /* stray value that looks like a valid EFFECTIVE */
+    {
+        static const uint8_t zero4[sizeof(uint32_t)] = {0};
+        uint32_t crc = esp_crc32_le(0, (const uint8_t *)&src, offsetof(zones_cfg_v27_t, crc32));
+        src.crc32 = esp_crc32_le(crc, zero4, sizeof(zero4));
+    }
+    zones_cfg_t out;
+    const char *reason = "";
+    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_OK, "v27 blob must migrate forward through the D1 step cleanly");
+    if (r == ZONES_DECODE_OK) {
+        TEST_CHECK_NEAR(out.zones[0].model_fit_temp_c, 812.5f, 1e-6, "v27 -> current: the REAL model_fit_temp_c survives (not the UNKNOWN sentinel)");
+        TEST_CHECK_NEAR(out.zones[0].model_fit_ambient_c, 23.5f, 1e-6, "v27 -> current: the REAL model_fit_ambient_c survives");
+        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v27 migrated result stamped current version");
+        TEST_CHECK(out.zones[0].model_source == ZONE_MODEL_SOURCE_ISOLATED,
+                   "v27 -> v28: an identified model migrates to ISOLATED (stray padding 0x7F not adopted)");
+        TEST_CHECK(out.zones[1].model_source == ZONE_MODEL_SOURCE_NONE,
+                   "v27 -> v28: no model migrates to NONE (stray padding 0x02 not adopted)");
+        TEST_CHECK(out.zones[0].tc_sheath_tau_s == 90 && out.zones[0].pid_kp == 3.5f &&
+                       strcmp(out.zones[0].name, "ZoneA") == 0,
+                   "v27 -> v28: the real v27 fields (tc_sheath_tau_s, gains, name) are carried");
+    }
+    /* A flipped byte fails the v27 CRC gate. */
+    ((uint8_t *)&src)[30] ^= 0x01u;
+    r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_CORRUPT, "v27 blob with a flipped byte fails the v27 CRC gate");
+}
+
+static void corpus_migrate_case_v28(void)
+{
+    zones_cfg_v28_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = 28;
+    src.thermo_count = 2;
+    src.relay_count = 2;
+    src.max_simultaneous_relays = 2;
+    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
+    src.zones[0].relay_mask = 0x01;
+    src.zones[0].pid_kp = 3.5f;
+    src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_fit_temp_c = 812.5f;
+    src.zones[0].model_fit_ambient_c = 23.5f;
+    src.zones[0].model_k_dc = 31.96f;
+    src.zones[0].model_tau_s = 166.9f;
+    src.zones[0].model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+    src.zones[0].tc_sheath_tau_s = 90;
+    src.timing_profile_count = 1;
+    {
+        static const uint8_t zero4[sizeof(uint32_t)] = {0};
+        uint32_t crc = esp_crc32_le(0, (const uint8_t *)&src, offsetof(zones_cfg_v28_t, crc32));
+        src.crc32 = esp_crc32_le(crc, zero4, sizeof(zero4));
+    }
+    zones_cfg_t out;
+    const char *reason = "";
+    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_OK, "v28 blob must migrate forward through the D1 step cleanly");
+    if (r == ZONES_DECODE_OK) {
+        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v28 migrated result stamped current version");
+        TEST_CHECK(out.zones[0].model_source == ZONE_MODEL_SOURCE_EFFECTIVE && out.zones[1].model_source == ZONE_MODEL_SOURCE_NONE,
+                   "v28 -> v29: the real v28 model_source values are kept");
+        TEST_CHECK_NEAR(out.zones[0].model_fit_temp_c, 812.5f, 1e-6, "v28 -> current: the REAL model_fit_temp_c survives");
+        for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            TEST_CHECK(out.zones[z].loss_source == ZONE_LOSS_SOURCE_NONE && out.zones[z].loss_alpha == 0.0f &&
+                           out.zones[z].loss_beta == 0.0f && out.zones[z].loss_t_hi_c == 0.0f,
+                       "v28 -> v29: no zone has a loss model");
+        }
+        TEST_CHECK(out.zones[0].tc_sheath_tau_s == 90 && out.zones[0].pid_kp == 3.5f && strcmp(out.zones[0].name, "ZoneA") == 0,
+                   "v28 -> v29: the real v28 fields are carried");
+    }
+    ((uint8_t *)&src)[30] ^= 0x01u;
+    r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_CORRUPT, "v28 blob with a flipped byte fails the v28 CRC gate");
+}
+
+static void corpus_migrate_case_v29(void)
+{
+    zones_cfg_v29_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = 29;
+    src.thermo_count = 2;
+    src.relay_count = 2;
+    src.max_simultaneous_relays = 2;
+    src.pad_v29[0] = 0xFF; /* v29 padding is undefined: the migration must never adopt it as kiln_volume_dl */
+    src.pad_v29[1] = 0xFF;
+    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
+    src.zones[0].relay_mask = 0x01;
+    src.zones[0].pid_kp = 3.5f;
+    src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].loss_alpha = 2.0e-4f; src.zones[0].loss_beta = 1.0e-13f; src.zones[0].loss_t_amb_c = 20.0f;
+    src.zones[0].loss_t_lo_c = 300.0f; src.zones[0].loss_t_hi_c = 1100.0f; src.zones[0].model_fit_temp_c = 800.0f;
+    src.zones[0].loss_source = ZONE_LOSS_SOURCE_CHECKPOINT;
+    src.zones[0].tc_sheath_tau_s = 90;
+    src.timing_profile_count = 1;
+    {
+        static const uint8_t zero4[sizeof(uint32_t)] = {0};
+        uint32_t crc = esp_crc32_le(0, (const uint8_t *)&src, offsetof(zones_cfg_v29_t, crc32));
+        src.crc32 = esp_crc32_le(crc, zero4, sizeof(zero4));
+    }
+    zones_cfg_t out;
+    const char *reason = "";
+    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_OK, "v29 blob must migrate forward through the D1 step cleanly");
+    if (r == ZONES_DECODE_OK) {
+        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v29 migrated result stamped current version");
+        TEST_CHECK(out.kiln_volume_dl == 0, "v29 -> v30: kiln size is unknown (the undefined padding is never adopted)");
+        TEST_CHECK(out.zones[0].loss_alpha == 2.0e-4f && out.zones[0].tc_sheath_tau_s == 90 && out.zones[0].pid_kp == 3.5f &&
+                       strcmp(out.zones[0].name, "ZoneA") == 0 && out.thermo_count == 2 && out.max_simultaneous_relays == 2,
+                   "v29 -> v30: the real v29 fields (loss model, sheath tau, gains, name, counts) are carried");
+    }
+    ((uint8_t *)&src)[30] ^= 0x01u;
+    r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_CORRUPT, "v29 blob with a flipped byte fails the v29 CRC gate");
 }
 
 /* D2 expiry (docs/CONFIG_MIGRATION_CHAIN.md sec 4.2): ZONES_CFG_VERSION 27
  * put ZONES_CFG_MIGRATION_EXPIRY_FLOOR at 19 and deleted the v1..v18 tail
+ * converters; the 27->28 bump moved it to 20 and deleted v19; the 28->29 bump moved it to 21 and deleted v20;
+ * the 29->30 bump moved it to 22 and deleted v21
  * converters (and the per-version migration tests that went with them). Each
  * of those versions, at its own correct length, is now refused as too old to
  * consume, never migrated and never treated as a fresh default. */
@@ -4882,8 +7577,8 @@ static void corpus_expired_versions_refused(void)
     static uint8_t blob[sizeof(zones_cfg_t)];
     for (unsigned v = 1; v < ZONES_CFG_MIGRATION_EXPIRY_FLOOR; v++) {
         /* The floor is checked before any length check, so one length serves
-         * every expired version; v18's real size is the closest-to-valid case. */
-        size_t len = (v == 18) ? sizeof(zones_cfg_v18_t) : sizeof(zones_cfg_v26_t);
+         * every expired version. */
+        size_t len = sizeof(zones_cfg_v26_t);
         memset(blob, 0, sizeof(blob));
         blob[0] = (uint8_t)v;
         zones_cfg_t out;
@@ -4899,23 +7594,23 @@ static void corpus_expired_versions_refused(void)
 static void test_zones_config_migration_corpus_every_historical_version_forward(void)
 {
     TEST_SECTION("zones_config_json_decode_blob -- release-hardening corpus: every historical "
-                 "zones_cfg version v19..v26 migrates (v1..v18 refused) forward to current cleanly, not just the "
+                 "zones_cfg version v22..v29 migrates (v1..v21 refused) forward to current cleanly, not just the "
                  "individually-named versions other tests exercise");
     corpus_expired_versions_refused();
-    corpus_migrate_case_v19();
-    corpus_migrate_case_v20();
-    corpus_migrate_case_v21();
     corpus_migrate_case_v22();
     corpus_migrate_case_v23();
     corpus_migrate_case_v24();
     corpus_migrate_case_v25();
     corpus_migrate_case_v26();
+    corpus_migrate_case_v27();
+    corpus_migrate_case_v28();
+    corpus_migrate_case_v29();
 
     /* This corpus must actually track ZONES_CFG_VERSION rather than silently
      * going stale the next time it bumps: fail loudly, at test-run time, the
      * day a v26 (or later) historical layout exists and this file has not
      * been extended to cover it. */
-    _Static_assert(ZONES_CFG_VERSION == 27,
+    _Static_assert(ZONES_CFG_VERSION == 30,
                    "a new zones_cfg version was added -- extend this corpus with a new "
                    "corpus_migrate_case_vN() for the version that just became historical, then "
                    "update this assert to the new ZONES_CFG_VERSION");
@@ -5232,7 +7927,7 @@ static void test_post_on_off_fields_optional_range_and_preserve(void)
     err_reason = "unset";
     ok = zones_http_parse_zone_fields(body_bad_hyst, 0, 1, 4, 1, &current, &out, &err_reason);
     TEST_CHECK(!ok, "z0_hystc=0.1 is below ZONE_HYST_C_MIN (0.5) and must be refused");
-    TEST_CHECK(err_reason && strstr(err_reason, "hyst_c") != NULL, "the refusal names the field");
+    TEST_CHECK(err_reason && strstr(err_reason, "Temperature hysteresis") != NULL && strstr(err_reason, "hyst_c") == NULL, "the refusal names the field as the page does");
 
     // min_on_s past ZONE_MIN_ON_OFF_S_MAX is refused.
     char body_bad_minon[700];
@@ -5879,9 +8574,9 @@ static void test_post_then_get_round_trips_model_across_an_omitting_save(void)
     TEST_CHECK(strstr(s_last_resp_body, "\"model_k_dc\":42.730999") != NULL,
               "GET after the omitting save must still report the ORIGINAL model_k_dc -- this is "
               "the exact assertion that would have caught the live incident before it happened");
-    TEST_CHECK(strstr(s_last_resp_body, "\"model_tau_s\":255.6") != NULL,
+    TEST_CHECK(strstr(s_last_resp_body, "\"model_tau_s\":255.600006") != NULL,
               "GET after the omitting save must still report the original model_tau_s");
-    TEST_CHECK(strstr(s_last_resp_body, "\"model_dead_time_s\":40.3") != NULL,
+    TEST_CHECK(strstr(s_last_resp_body, "\"model_dead_time_s\":40.2999992") != NULL,
               "GET after the omitting save must still report the original model_dead_time_s");
     TEST_CHECK(strstr(s_last_resp_body, "\"pid_kp\":2,") != NULL,
               "the field POST 2 actually changed (pid_kp) did take effect -- proves this is a real "
@@ -6017,6 +8712,26 @@ static void test_get_and_diag_emit_matching_generation(void)
               "GET /api/zones_diag reflects the SAME bumped generation");
 }
 
+// E3x: autotune_baseline_k_dc up to ZONE_MODEL_K_MAX (5000) is legal (K is extrapolated, an overpowered small kiln exceeds 2500): the setter stores 3000 and a config blob
+// holding it decodes back; a value past 5000 is refused by both.
+static void test_e3x_baseline_k_dc_above_2500_round_trip(void)
+{
+    TEST_SECTION("E3x: autotune_baseline_k_dc 3000 -- setter and blob load accept it, 5001 refused by both");
+    seed_two_zone_pid_baseline();
+    TEST_CHECK(zones_config_set_autotune_baseline_k_dc_no_save(0, 3000.0f), "setter accepts 3000");
+    TEST_CHECK(!zones_config_set_autotune_baseline_k_dc_no_save(0, 5001.0f), "setter refuses 5001");
+    zones_cfg_t blob;
+    memcpy(&blob, &s_zones.cfg, sizeof(blob));
+    TEST_CHECK(blob.zones[0].autotune_baseline_k_dc == 3000.0f, "the stored baseline is 3000");
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    zones_cfg_t out;
+    const char *why = "unset";
+    TEST_CHECK(zones_config_json_decode_blob(&blob, sizeof(blob), &out, &why) == ZONES_DECODE_OK && out.zones[0].autotune_baseline_k_dc == 3000.0f, "a blob holding 3000 loads back at 3000");
+    blob.zones[0].autotune_baseline_k_dc = 5001.0f;
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    TEST_CHECK(zones_config_json_decode_blob(&blob, sizeof(blob), &out, &why) != ZONES_DECODE_OK, "a blob holding 5001 is refused on load");
+}
+
 // docs/audits/zones_get_autotune_baseline_exposure_2026-09-13.md: GET /api/
 // zones never emitted autotune_baseline_k_dc even though POST accepts it
 // (preserved-only, no z%u_ key of its own -- adaptive_tune.c is its sole
@@ -6110,6 +8825,7 @@ static void test_get_emits_fuzzy_model_valid(void)
     s_zones.cfg.zones[0].fuzzy_strength_pct = 75.0f;
     /* Zone 1: a real fit. */
     s_zones.cfg.zones[1].model_k_dc = 42.0f;
+    s_zones.cfg.zones[1].model_source = ZONE_MODEL_SOURCE_ISOLATED;
     s_zones.cfg.zones[1].model_tau_s = 260.0f;
     s_zones.cfg.zones[1].fuzzy_strength_pct = 75.0f;
 
@@ -6171,6 +8887,7 @@ static void test_get_fuzzy_model_valid_single_sourced_past_thermo_count(void)
      * control tick's zone_model_at() call) refuses any zone_index >=
      * thermo_count regardless of what is stored. */
     s_zones.cfg.zones[2].model_k_dc = 42.0f;
+    s_zones.cfg.zones[2].model_source = ZONE_MODEL_SOURCE_ISOLATED;
     s_zones.cfg.zones[2].model_tau_s = 260.0f;
     s_zones.cfg.zones[2].fuzzy_strength_pct = 75.0f;
 
@@ -6249,6 +8966,7 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
     s_zones.cfg.max_simultaneous_relays = 255;
     s_zones.cfg.continue_on_zone_trip = true;
     s_zones.cfg.safety_tc_type = 255;
+    s_zones.cfg.kiln_volume_dl = 50000; /* widest: 5000.0 liters */
     s_zones.cfg.pc_link_abort_silence_ms = 600000.0f;
 
     for (uint8_t r = 0; r < KILN_IO_RELAY_COUNT; r++) {
@@ -6295,7 +9013,7 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
         z->control_mode = 255;
         z->max_temp_c = -1.23456793e-5f;
         z->min_temp_c = -1.23456793e-5f;
-        z->heater_window_ms = ZONE_HEATER_WINDOW_MS_MAX;
+        z->heater_window_ms = ZONE_HEATER_WINDOW_MS_LOAD_MAX; /* a stored window can be 600000 */
         z->heater_min_on_ms = ZONE_HEATER_MIN_ON_OFF_MS_MAX;
         z->heater_min_off_ms = ZONE_HEATER_MIN_ON_OFF_MS_MAX;
         z->guard_wrong_dir_window_s = ZONE_GUARD_TIME_S_MAX;
@@ -6308,8 +9026,10 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
         z->guard_frozen_window_s = ZONE_GUARD_TIME_S_MAX;
         z->cross_zone_max_delta_c = ZONE_CROSS_ZONE_DELTA_C_MAX;
         z->model_k_dc = ZONE_MODEL_K_MAX;
-        z->model_tau_s = ZONE_MODEL_TIME_MAX_S;
-        z->model_dead_time_s = ZONE_MODEL_TIME_MAX_S;
+        z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
+        /* widest %.9g a float can print: FLT_MIN is "1.17549435e-38" (14 characters; the 86400 cap prints 5) */
+        z->model_tau_s = 1.17549435e-38f;
+        z->model_dead_time_s = 1.17549435e-38f;
         z->tc_type = 255;
         z->ct_mask = 255;
         z->timing_profile = 255;
@@ -6471,6 +9191,13 @@ static void test_zones_diag_get_handler_max_width_response_fits_json_cap(void)
         }
         z->model_fit_temp_c = ZONE_MAX_TEMP_C_MAX;
         z->model_fit_ambient_c = ZONE_MAX_TEMP_C_MAX;
+        /* C3 loss model at its widest rendering (%.9g of a long mantissa and a negative exponent). */
+        z->loss_source = ZONE_LOSS_SOURCE_MAX;
+        z->loss_alpha = 0.123456789f;
+        z->loss_beta = 1.23456789e-13f;
+        z->loss_t_amb_c = -12.3456789f;
+        z->loss_t_lo_c = -12.3456789f;
+        z->loss_t_hi_c = 1234.56789f;
     }
 
     httpd_req_t req;
@@ -6481,7 +9208,7 @@ static void test_zones_diag_get_handler_max_width_response_fits_json_cap(void)
     TEST_CHECK(err == ESP_OK, "zones_diag_get_handler must return ESP_OK even at max field width");
     /* json_cap itself (zones_http_get.c, zones_diag_get_handler()) -- kept in
      * sync by hand, same discipline as the /api/zones sibling test above. */
-    const size_t json_cap = 1024;
+    const size_t json_cap = 2048;
     char headroom_msg[500];
     snprintf(headroom_msg, sizeof(headroom_msg),
              "max-width GET /api/zones_diag must fit inside its json_cap without hitting the "
@@ -6503,36 +9230,6 @@ static void test_zones_diag_get_handler_max_width_response_fits_json_cap(void)
     printf("  GET /api/zones_diag max-width render: %zu bytes, against json_cap=%zu -- measured "
           "headroom = %zd bytes\n",
           s_last_resp_len, json_cap, (ptrdiff_t)json_cap - (ptrdiff_t)s_last_resp_len);
-}
-
-// tuning_rec_body_len() (2026-09-02 host-link fix, commit 333dd4e): the
-// real tuning_recommendations_json_start/_end symbols are ESP-IDF
-// EMBED_FILES symbols this host build cannot reproduce (see this file's
-// placeholder definitions above), so this exercises the extracted length
-// arithmetic directly with a real, deliberately-adjacent synthetic buffer --
-// the exact case the handler's own comment documents: EMBED_TXTFILES
-// appends a NUL after the file content and places _end past it, so the
-// reported length must be (end - start) - 1, never the bare difference.
-static void test_tuning_rec_body_len_strips_the_idf_appended_nul(void)
-{
-    TEST_SECTION("tuning_rec_body_len -- EMBED_TXTFILES trailing-NUL arithmetic");
-
-    // Ordinary case: content "abc" (3 bytes) + IDF's appended NUL (1 byte) =
-    // a 4-byte buffer, exactly like tuning_recommendations_json's real
-    // start/end pair.
-    static const uint8_t buf[] = { 'a', 'b', 'c', '\0' };
-    size_t n = tuning_rec_body_len(buf, buf + sizeof(buf));
-    TEST_CHECK(n == 3, "3 content bytes + 1 appended NUL must report length 3, not 4");
-
-    // Degenerate: start == end (diff 0) must floor at 0, not underflow a
-    // size_t to SIZE_MAX -- the `raw > 0 ? raw - 1 : 0` guard this tests.
-    n = tuning_rec_body_len(buf, buf);
-    TEST_CHECK(n == 0, "start == end must report length 0, not underflow");
-
-    // Degenerate: a 1-byte buffer (just the appended NUL, empty content)
-    // must also report 0, the same floor as start == end.
-    n = tuning_rec_body_len(buf, buf + 1);
-    TEST_CHECK(n == 0, "a 1-byte (NUL-only) buffer must report length 0");
 }
 
 // Coordinator review, 2026-08-31 httpd_worker stack-overflow fix:
@@ -6608,6 +9305,16 @@ static void test_zones_get_handler_succeeds_when_malloc_does_not_fail(void)
               "the heap-allocated buffer must render real config, same as the stack version did");
     TEST_CHECK(strstr(s_last_resp_body, "Kiln Zone") != NULL,
               "a real zone name set just above must actually appear in the rendered JSON");
+    TEST_CHECK(strstr(s_last_resp_body, "\"kiln_volume_l\":0.0") != NULL, "no kiln size entered: kiln_volume_l is 0.0");
+    TEST_CHECK(strstr(s_last_resp_body, "\"heater_window_ms_max\":60000,") != NULL,
+               "HWINDOW-G3: /api/zones serves the heater window use limit for the page note");
+    s_zones.cfg.kiln_volume_dl = 1975;
+    s_last_resp_body[0] = '\0';
+    s_last_resp_len = 0;
+    err = zones_get_handler(&req);
+    TEST_CHECK(err == ESP_OK && strstr(s_last_resp_body, "\"kiln_volume_l\":197.5") != NULL,
+               "GET reports the kiln size in liters with one decimal (stored tenths / 10)");
+    s_zones.cfg.kiln_volume_dl = 0;
 }
 
 // Finds `"<key>":<number>` in body and parses the number with strtod(). Not a
@@ -7068,6 +9775,24 @@ static void test_settings_source_setter_round_trip_and_bounds(void)
     TEST_CHECK(!zones_config_set_settings_source(0, SRC_GROUP_LIMITS, 3), "zone index 3 does not exist (thermo_count is 3, 0-2 valid)");
     TEST_CHECK(zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &out) && out == ZONE_SETTINGS_SOURCE_CUSTOM,
               "every refused call above left the stored value at CUSTOM (refuse, not clamp)");
+
+    /* A link into a closed slot (count <= link < MAX) collapses to Custom in all three setters. */
+    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 1;
+    TEST_CHECK(zones_config_set_settings_source(0, SRC_GROUP_LIMITS, 2), "checked setter: closed-slot link accepted");
+    TEST_CHECK(zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &out) && out == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "checked setter: closed-slot link stored as Custom");
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 1;
+    TEST_CHECK(zones_config_set_settings_source_unchecked(0, SRC_GROUP_LIMITS, 2), "unchecked setter: closed-slot accepted");
+    TEST_CHECK(zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &out) && out == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "unchecked setter: stored as Custom");
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 1;
+    TEST_CHECK(zones_config_set_settings_source_unchecked_no_save(0, SRC_GROUP_LIMITS, 2), "no_save setter: closed-slot accepted");
+    TEST_CHECK(zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &out) && out == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "no_save setter: stored as Custom");
+    TEST_CHECK(zones_config_set_settings_source(0, SRC_GROUP_LIMITS, 1) &&
+               zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &out) && out == 1, "open link still stored");
+    s_zones.cfg.thermo_count = 3;
 
     nvs_test_enable(false);
     nvs_test_clear();
@@ -7580,174 +10305,6 @@ static void test_approach_rate_cap_accessor_get_set_and_range(void)
 // bit-identical 20.0/0.5" proof, alongside every pre-existing v18 field
 // surviving completely unchanged.
 
-static void test_nvs_load_from_v19_blob_defaults_relay_type_to_ssr(void)
-{
-    TEST_SECTION("nvs_load_from -- a v19 blob upconverts to v20: every zone's new "
-                 "relay_type lands on the 0 (ssr) sentinel -- while error_band_c/rate_band_c_per_s/"
-                 "approach_rate_cap_c_per_hr/model_k_dc/settings_source/etc survive unchanged");
-    nvs_test_enable(true);
-    nvs_test_clear();
-
-    zones_cfg_v19_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 19;
-    src.thermo_count = 3;
-    src.relay_count = 3;
-    src.continue_on_zone_trip = 1;
-    src.safety_tc_type = 3;
-    src.pc_link_abort_silence_ms = 45000.0f;
-    src.timing_profile_count = 1;
-    snprintf(src.timing_profiles[0].name, sizeof(src.timing_profiles[0].name), "Default");
-
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].thermo_mask = 0x01;
-    src.zones[0].max_temp_c = 1300.0f;
-    src.zones[0].model_k_dc = 20.969f;
-    src.zones[0].error_band_c = 15.0f; /* a REAL, non-default per-zone fuzzy band -- must survive */
-    src.zones[0].rate_band_c_per_s = 0.8f;
-    src.zones[0].approach_rate_cap_c_per_hr = 30.0f;
-    src.zones[0].settings_source = 1; /* real link to zone 1 -- not self-referencing, so normalize_settings_source_cycles() cannot silently mask a fan-out bug the way the CUSTOM/0 sentinel could for zone 0 */
-
-    src.zones[1].relay_mask = 0x02;
-    src.zones[1].thermo_mask = 0x02;
-    src.zones[1].max_temp_c = 1250.0f;
-    src.zones[1].settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
-
-    src.zones[2].relay_mask = 0x04;
-    src.zones[2].thermo_mask = 0x04;
-    src.zones[2].max_temp_c = 1200.0f;
-    src.zones[2].settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
-
-    src.crc32 = 0; // v19's own CRC is not checked on the old-version path
-
-    stage_zones_blob(&src, sizeof(src));
-
-    zones_cfg_t out_cfg;
-    bool found = false, valid = false;
-    esp_err_t err = nvs_load_from("kiln_nvs", &out_cfg, &found, &valid);
-
-    TEST_CHECK(err == ESP_OK, "no NVS error");
-    TEST_CHECK(found && valid, "a well-formed v19 blob must migrate to a valid current (v20) config");
-    TEST_CHECK(out_cfg.version == ZONES_CFG_VERSION, "migrated config is stamped the current version");
-
-    // THE thing this test is really about: relay_type must land at the legal
-    // 0 (ssr) sentinel on EVERY zone (v19 never stored this field at all) --
-    // which is also, per RELAY_LIFE_BUDGET.md's design, exactly the
-    // correct answer for every existing board's EE2-12NUH heater relays.
-    for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
-        TEST_CHECK(out_cfg.zones[j].relay_type == 0,
-                  "v19 has no relay_type -- every migrated zone lands on the 0 (ssr) sentinel");
-    }
-
-    // Pre-existing v19 fields, including a REAL, non-default per-zone
-    // error_band_c/rate_band_c_per_s pair, must survive the upgrade
-    // completely unchanged.
-    TEST_CHECK(out_cfg.thermo_count == 3 && out_cfg.relay_count == 3, "counts carried through");
-    TEST_CHECK_NEAR(out_cfg.pc_link_abort_silence_ms, 45000.0f, 1e-6, "pc_link_abort_silence_ms carried through");
-    TEST_CHECK(out_cfg.zones[0].relay_mask == 0x01 && out_cfg.zones[1].relay_mask == 0x02 &&
-              out_cfg.zones[2].relay_mask == 0x04, "relay_mask must NOT be shifted for any zone");
-    TEST_CHECK_NEAR(out_cfg.zones[0].model_k_dc, 20.969f, 1e-6, "zones[0].model_k_dc survives");
-    TEST_CHECK_NEAR(out_cfg.zones[0].error_band_c, 15.0f, 1e-6,
-                    "zones[0]'s REAL, non-default error_band_c survives the v19->v20 hop");
-    TEST_CHECK_NEAR(out_cfg.zones[0].rate_band_c_per_s, 0.8f, 1e-6,
-                    "zones[0]'s REAL, non-default rate_band_c_per_s survives the v19->v20 hop");
-    TEST_CHECK_NEAR(out_cfg.zones[0].approach_rate_cap_c_per_hr, 30.0f, 1e-6,
-                    "zones[0].approach_rate_cap_c_per_hr survives the v19->v20 hop");
-    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-        char ss_msg[96];
-        snprintf(ss_msg, sizeof(ss_msg), "zones[0].settings_source group %u carried through verbatim (Opus "
-                "review of 5672719, item 1: the prefix+tail helper's fan-out must reach every group, not "
-                "just LIMITS)", (unsigned)g);
-        TEST_CHECK(out_cfg.zones[0].settings_source[g] == 1, ss_msg);
-    }
-
-    // relay_cycles_set_type() push: nvs_load() (not nvs_load_from() directly,
-    // which this test calls to isolate the migration itself) is the call
-    // site that pushes relay_type out to relay_cycles.c -- covered by
-    // zones_config_push_relay_type_pushes_to_relay_cycles below, which
-    // exercises s_zones.cfg + the push helper directly rather than
-    // duplicating the full nvs_load() path here.
-
-    nvs_test_enable(false);
-    nvs_test_clear();
-}
-
-// docs/ARCHITECTURE_DECISIONS.md#zones-page-clean-up-info-disclosure-schema-v20-v21-chartjs, ZONES_CFG_VERSION 20->21: the single whole-zone
-// settings_source byte becomes settings_source[SRC_GROUP_COUNT]. THE thing
-// this test is about: a v20 blob with settings_source=1 must migrate to
-// FIVE 1s (one per group), not a fresh CUSTOM on four of the five -- a board
-// mid-firing with zone 1 set to "same as zone 0" must keep behaving
-// identically on every group after this upgrade.
-static void test_nvs_load_from_v20_blob_fans_out_settings_source_to_every_group(void)
-{
-    TEST_SECTION("nvs_load_from -- a v20 blob upconverts to v21: settings_source=1 fans out to "
-                 "all SRC_GROUP_COUNT groups, and CUSTOM (0xFF) does the same");
-    nvs_test_enable(true);
-    nvs_test_clear();
-
-    zones_cfg_v20_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 20;
-    src.thermo_count = 3;
-    src.relay_count = 3;
-    src.continue_on_zone_trip = 1;
-    src.safety_tc_type = 3;
-    src.pc_link_abort_silence_ms = 45000.0f;
-    src.timing_profile_count = 1;
-    snprintf(src.timing_profiles[0].name, sizeof(src.timing_profiles[0].name), "Default");
-
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].thermo_mask = 0x01;
-    src.zones[0].max_temp_c = 1300.0f;
-    src.zones[0].settings_source = 1; // "copies zone 1" -- must land as 1 on all five groups
-
-    src.zones[1].relay_mask = 0x02;
-    src.zones[1].thermo_mask = 0x02;
-    src.zones[1].max_temp_c = 1250.0f;
-    src.zones[1].settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
-
-    src.zones[2].relay_mask = 0x04;
-    src.zones[2].thermo_mask = 0x04;
-    src.zones[2].max_temp_c = 1200.0f;
-    src.zones[2].settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
-
-    src.crc32 = 0; // v20's own CRC is not checked on the old-version path
-
-    stage_zones_blob(&src, sizeof(src));
-
-    zones_cfg_t out_cfg;
-    bool found = false, valid = false;
-    esp_err_t err = nvs_load_from("kiln_nvs", &out_cfg, &found, &valid);
-
-    TEST_CHECK(err == ESP_OK, "no NVS error");
-    TEST_CHECK(found && valid, "a well-formed v20 blob must migrate to a valid current (v21) config");
-    TEST_CHECK(out_cfg.version == ZONES_CFG_VERSION, "migrated config is stamped the current version");
-
-    // THE assertion: all five groups, not just one.
-    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-        char msg[96];
-        snprintf(msg, sizeof(msg), "zone 0's old scalar (1) fanned out to group %u", (unsigned)g);
-        TEST_CHECK(out_cfg.zones[0].settings_source[g] == 1, msg);
-    }
-    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-        TEST_CHECK(out_cfg.zones[1].settings_source[g] == ZONE_SETTINGS_SOURCE_CUSTOM,
-                  "zone 1's CUSTOM sentinel fanned out to every group too");
-    }
-
-    // A field from BEFORE settings_source (relay_mask, prefix) and a field
-    // from AFTER it (tuning_valid onward has nothing set here, but
-    // max_temp_c sits in the prefix too) must both still land correctly --
-    // proves the split copy (prefix, then fanned-out settings_source, then
-    // tail) did not corrupt either side of the widened field.
-    TEST_CHECK(out_cfg.zones[0].relay_mask == 0x01 && out_cfg.zones[1].relay_mask == 0x02 &&
-              out_cfg.zones[2].relay_mask == 0x04, "relay_mask (prefix field) must NOT be shifted for any zone");
-    TEST_CHECK_NEAR(out_cfg.zones[0].max_temp_c, 1300.0f, 1e-6, "max_temp_c (prefix field) survives");
-    TEST_CHECK(out_cfg.zones[0].tuning_valid == 0, "tuning_valid (tail field, v20 never set it) defaults false");
-
-    nvs_test_enable(false);
-    nvs_test_clear();
-}
-
 // Per-group resolution is cycle-safe INDEPENDENTLY per group: zone 0 -> zone
 // 1 on LIMITS while zone 1 -> zone 0 on CONTROL must be accepted (each
 // group's own chain terminates cleanly), and each door (get/set) must
@@ -7995,77 +10552,6 @@ static void test_NEGATIVE_wrong_zone_progress_band_read_is_caught(void)
     nvs_test_clear();
 }
 
-static void test_nvs_load_from_v21_blob_defaults_progress_band_c_to_default(void)
-{
-    TEST_SECTION("nvs_load_from -- a v21 blob upconverts to v22: every zone's new progress_band_c "
-                 "lands on the 0 sentinel, resolved by the REAL accessor to the 3.0 firmware default "
-                 "-- while error_band_c/rate_band_c_per_s/relay_type/settings_source/etc survive unchanged");
-    nvs_test_enable(true);
-    nvs_test_clear();
-
-    zones_cfg_v21_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 21;
-    src.thermo_count = 2;
-    src.relay_count = 2;
-    src.safety_tc_type = 3;
-    src.pc_link_abort_silence_ms = 45000.0f;
-    src.timing_profile_count = 1;
-    snprintf(src.timing_profiles[0].name, sizeof(src.timing_profiles[0].name), "Default");
-
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].thermo_mask = 0x01;
-    src.zones[0].max_temp_c = 1300.0f;
-    src.zones[0].error_band_c = 15.0f; /* a REAL, non-default sibling field -- must survive untouched */
-    src.zones[0].relay_type = 1; /* RELAY_TYPE_CONTACTOR -- must also survive untouched */
-    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-        src.zones[0].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
-    }
-
-    src.zones[1].relay_mask = 0x02;
-    src.zones[1].thermo_mask = 0x02;
-    src.zones[1].max_temp_c = 1250.0f;
-    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-        src.zones[1].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
-    }
-
-    src.crc32 = 0; // v21's own CRC is not checked on the old-version path
-
-    stage_zones_blob(&src, sizeof(src));
-
-    zones_cfg_t out_cfg;
-    bool found = false, valid = false;
-    esp_err_t err = nvs_load_from("kiln_nvs", &out_cfg, &found, &valid);
-
-    TEST_CHECK(err == ESP_OK, "no NVS error");
-    TEST_CHECK(found && valid, "a well-formed v21 blob must migrate to a valid current (v22) config");
-    TEST_CHECK(out_cfg.version == ZONES_CFG_VERSION, "migrated config is stamped the current version");
-
-    for (uint8_t j = 0; j < 2; j++) {
-        TEST_CHECK_NEAR(out_cfg.zones[j].progress_band_c, 0.0f, 1e-9,
-                        "v21 has no progress_band_c -- the raw migrated field lands on the 0 sentinel");
-    }
-    TEST_CHECK_NEAR(out_cfg.zones[0].error_band_c, 15.0f, 1e-6, "sibling error_band_c survives the hop unchanged");
-    TEST_CHECK(out_cfg.zones[0].relay_type == 1, "sibling relay_type survives the hop unchanged");
-
-    s_zones.cfg = out_cfg;
-    float got = -1.0f;
-    TEST_CHECK(zones_config_get_progress_band_c(0, &got) && fabsf(got - ZONE_PROGRESS_BAND_C_DEFAULT) < 1e-6,
-              "CAUGHT (would fail if the accessor stopped resolving the sentinel): the REAL accessor "
-              "resolves the migrated 0 sentinel to the 3.0 firmware default, not the raw 0.0 -- a "
-              "board upgrading from v21 gets today's guard-1 arrival-band behaviour, not a near-zero "
-              "band that demands a rise the moment it settles");
-
-    nvs_test_enable(false);
-    nvs_test_clear();
-}
-
-// ---------------------------------------------------------------------------
-// docs/ON_OFF_ZONE.md step 1 (ZONES_CFG_VERSION 22->23): zone_type/
-// failsafe_state/hyst_c/min_on_s/min_off_s, tail-appended after
-// progress_band_c. Same shape as the progress_band_c tests just above.
-
-// Accessor pair for zone_cfg_t::zone_type.
 static void test_zone_type_accessor_get_set_and_range(void)
 {
     TEST_SECTION("zones_config_get/set_zone_type() -- round trip, per-zone isolation, "
@@ -8723,6 +11209,120 @@ static void test_settings_source_save_reload_inheritance_round_trip(void)
 // the 2-cycle and the 3-cycle, through both doors (the direct setter and
 // zones_http_parse_zone_fields()), and a legal (acyclic) chain is still storable so
 // this isn't a blanket refusal.
+static void test_import_has_cycle_thermo_count_param(void)
+{
+    TEST_SECTION("settings_source_import_has_cycle -- walks the PASSED thermo_count (live 0), clamps it, and maps "
+                 "unopened live slots to Custom");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 0;
+    bool ov[MAX31856_CHANNEL_COUNT] = {0};
+    uint8_t src[MAX31856_CHANNEL_COUNT] = {0};
+    uint8_t cz = 0xAA;
+    ov[0] = true; src[0] = 1;
+    ov[1] = true; src[1] = 0;
+    TEST_CHECK(zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 2, &cz) && cz <= 1,
+               "0->1, 1->0 with passed count 2 (live 0) is a cycle");
+    TEST_CHECK(zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 9, NULL),
+               "count 9 clamps to MAX31856_CHANNEL_COUNT and still finds the cycle");
+    src[1] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 2, NULL),
+               "valid chain 0->1->Custom is no cycle");
+    /* Backup omits zone 0 (live slot zeroed = raw 0); zone 1 -> 0 must not close a fake cycle. */
+    ov[0] = false;
+    TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 2, NULL),
+               "omitted unopened zone 0 counts as Custom: no cycle");
+    ov[1] = true; src[1] = 0;
+    TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 2, NULL),
+               "zone 1 -> omitted zone 0 (zeroed live slot): no cycle");
+    /* LOW-3: the unopened rule's bound. Live thermo_count 2, live zone 1 -> 0, override zone 0 -> 1, zone 1
+     * omitted: slot 1 is a LIVE slot (i < live), so its real link 1->0 stands and 0->1->0 is a cycle. */
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.zones[1].settings_source[SRC_GROUP_LIMITS] = 0;
+    memset(ov, 0, sizeof(ov));
+    memset(src, 0, sizeof(src));
+    ov[0] = true; src[0] = 1;
+    TEST_CHECK(zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 2, NULL),
+               "live slot 1 omitted keeps its real link: 0->1->0 is a cycle");
+    /* LOW-3: the clamp. Acyclic input with passed count 9 must walk only the arrays. */
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    memset(ov, 0, sizeof(ov));
+    TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 9, NULL),
+               "count 9 on an acyclic (all-Custom) input clamps and returns no cycle");
+    /* A link to slot 8 (== MAX31856_CHANNEL_COUNT) is only "in range" for an unclamped count of 9. */
+    ov[7] = true; src[7] = 8;
+    TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 9, NULL),
+               "count 9 clamps: a link to the nonexistent slot 8 is not followed");
+}
+
+static void test_topology_0_to_n_opens_slots_custom(void)
+{
+    TEST_SECTION("zones_config_set_topology_no_save -- MED-1: a 0->N transition opens every slot/group Custom, "
+                 "never the zeroed factory 'copy zone 0'");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 0;
+    TEST_CHECK(zones_config_set_topology_no_save(3, 4), "0->3 applies on a factory board");
+    bool all_custom = true;
+    for (uint8_t z = 0; z < 3; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            if (s_zones.cfg.zones[z].settings_source[g] != ZONE_SETTINGS_SOURCE_CUSTOM) {
+                all_custom = false;
+            }
+        }
+    }
+    TEST_CHECK(all_custom, "every opened slot and group is Custom");
+    TEST_CHECK(s_zones.cfg.zones[3].settings_source[0] == 0, "slots past N are untouched");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+}
+
+/* Owner 2026-11-27/29: relay_count is inert. POST accepts it absent or 0..4 (stores 4 either way), refuses >4;
+ * validate and set_relay_mask accept relay bits 0-3 even when a legacy blob carries relay_count < 4. */
+static void test_relay_count_is_inert(void)
+{
+    TEST_SECTION("relay_count inert -- POST absent/in-range OK and stores 4, out of range 400; legacy stored "
+                 "relay_count < 4 still accepts relay bits 0-3 in validate and set_relay_mask");
+    s_zones.cfg.relay_count = 1;
+    run_zones_post("thermo_count=0&" MINIMAL_TIMING_PROFILE_BODY);
+    TEST_CHECK(!s_test_err_called && s_test_ok_called, "POST without relay_count is accepted");
+    TEST_CHECK(s_zones.cfg.relay_count == KILN_IO_RELAY_COUNT && KILN_IO_RELAY_COUNT == 4, "absent relay_count stores 4");
+    s_zones.cfg.relay_count = 1;
+    run_zones_post("thermo_count=0&relay_count=2&" MINIMAL_TIMING_PROFILE_BODY);
+    TEST_CHECK(!s_test_err_called && s_test_ok_called, "POST with relay_count=2 is accepted");
+    TEST_CHECK(s_zones.cfg.relay_count == 4, "relay_count=2 still stores 4");
+    s_zones.cfg.relay_count = 1;
+    run_zones_post("thermo_count=0&relay_count=5&" MINIMAL_TIMING_PROFILE_BODY);
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "relay_count=5 refused (400)");
+    TEST_CHECK(s_zones.cfg.relay_count == 1, "a refused POST leaves the stored relay_count alone");
+
+    /* A successful POST left a valid config in s_zones.cfg; reuse it as the validate candidate. */
+    run_zones_post("thermo_count=0&" MINIMAL_TIMING_PROFILE_BODY);
+    zones_cfg_t cand = s_zones.cfg;
+    const char *why = "unset";
+    TEST_CHECK(zones_config_json_validate(&cand, &why), "baseline candidate validates");
+    cand.relay_count = 1;
+    cand.zones[0].relay_mask = 0x0F;
+    TEST_CHECK(zones_config_json_validate(&cand, &why), "legacy relay_count 1 still accepts relay bits 0-3");
+    cand.zones[0].relay_mask = 0x10;
+    TEST_CHECK(!zones_config_json_validate(&cand, &why), "relay bit 4 is still refused");
+
+    s_zones.cfg.relay_count = 1;
+    TEST_CHECK(zones_config_set_relay_mask_no_save(0, 0x08), "set_relay_mask accepts bit 3 with stored relay_count 1");
+    TEST_CHECK(!zones_config_set_relay_mask_no_save(0, 0x10), "set_relay_mask still refuses bit 4");
+    s_zones.cfg.relay_count = 0;
+    TEST_CHECK(zones_config_set_relay_mask_no_save(0, 0x01), "set_relay_mask accepts bit 0 with stored relay_count 0");
+}
+
+static void test_topology_set_stores_hardware_relay_count(void)
+{
+    TEST_SECTION("zones_config_set_topology_no_save stores relay_count 4 (same byte as POST) for any in-range argument");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    TEST_CHECK(zones_config_set_topology_no_save(2, 1), "0->2 with legacy relay arg 1 applies");
+    TEST_CHECK(s_zones.cfg.relay_count == KILN_IO_RELAY_COUNT, "stored relay_count is the hardware count, not the argument");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    TEST_CHECK(!zones_config_set_topology_no_save(2, 5), "relay arg > 4 is still refused");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+}
+
 static void test_settings_source_two_and_three_zone_cycles_are_refused(void)
 {
     TEST_SECTION("settings_source -- FIX: a 2-zone and a 3-zone inheritance cycle are BOTH refused "
@@ -8807,13 +11407,19 @@ static void test_settings_source_two_and_three_zone_cycles_are_refused(void)
     zone_cfg_t current0 = make_stored_zone();
     zone_cfg_t out0;
     const char *reason = "unset";
-    TEST_CHECK(!post_body_with_extra("z0_settings_source=1", &reason, &out0),
-              "zones_http_parse_zone_fields() (the POST/import door) REFUSES the identical 2-cycle a whole-page POST "
-              "or backup_http.c's importer would create: zone 1 already points at zone 0 live, so posting "
-              "z0_settings_source=1 (zone 0 -> zone 1) would close 0 -> 1 -> 0 -- refused through this "
-              "door too, not just the direct setter");
-    TEST_CHECK(reason && strstr(reason, "settings_source") != NULL && strstr(reason, "cycle") != NULL,
-              "the refusal names the field and calls out the cycle specifically");
+    /* MED-1 (OT-01 review): the parse door no longer probes the LIVE config (it refused valid final states); it only
+     * refuses self-reference. A cycle is judged on the assembled tmp by the whole-page POST handler's walk. */
+    TEST_CHECK(post_body_with_extra("z0_settings_source=1", &reason, &out0),
+              "the parse door alone accepts z0 -> 1 even though zone 1 points at 0 live (judged on the assembled POST)");
+    TEST_CHECK(!post_body_with_extra("z0_settings_source=0", &reason, &out0) && reason != NULL &&
+                   strstr(reason, "itself") != NULL,
+              "the parse door still refuses self-reference");
+    {
+        s_zones.cfg.thermo_count = 2;
+        run_zones_post(OT01_BODY("1", "&z0_settings_source_limits=1", "&z1_settings_source_limits=0"));
+        TEST_CHECK(s_test_err_called && strstr(s_test_err_msg, "cycle") != NULL,
+                  "a whole-page POST closing a 2-cycle in a non-tc group is refused by the handler's whole-set walk");
+    }
     (void)current0;
 
     nvs_test_enable(false);
@@ -9709,6 +12315,7 @@ typedef struct {
     int ceiling_hit_at_poll;    /* -1 = never */
     int link_lost_at_poll;      /* -1 = never */
     int trip_latched_at_poll;   /* -1 = never (N10) */
+    int relays_dropped_at_poll; /* -1 = never; the relays read as switched off from this poll onward */
     int invalid_temp_from_poll; /* -1 = never; read_temp reports !valid from this poll onward (N1) */
     int invalid_temp_only_at_poll; /* -1 = never; read_temp reports !valid on EXACTLY this one poll (N1) */
     int poll_count;
@@ -9734,6 +12341,7 @@ static void fake_sweep_ctx_reset(fake_sweep_ctx_t *c)
     c->ceiling_hit_at_poll = -1;
     c->link_lost_at_poll = -1;
     c->trip_latched_at_poll = -1;
+    c->relays_dropped_at_poll = -1;
     c->invalid_temp_from_poll = -1;
     c->invalid_temp_only_at_poll = -1;
     c->energize_result = KILN_IO_OWNER_RELAY_OK;
@@ -9821,6 +12429,13 @@ static bool fake_sweep_abort_requested(void *ctx)
     return false;
 }
 
+static bool fake_sweep_relays_dropped(void *ctx, uint8_t relay_mask)
+{
+    (void)relay_mask;
+    fake_sweep_ctx_t *c = (fake_sweep_ctx_t *)ctx;
+    return c->relays_dropped_at_poll >= 0 && c->poll_count >= c->relays_dropped_at_poll;
+}
+
 static void fake_sweep_delay_poll(void *ctx)
 {
     /* Advances the fake clock -- the real deps->delay_poll() actually sleeps
@@ -9839,6 +12454,7 @@ static const zone_sweep_zone_deps_t s_fake_sweep_deps = {
     .abort_requested = fake_sweep_abort_requested,
     .delay_poll = fake_sweep_delay_poll,
     .ctx = NULL, /* set per-test */
+    .relays_dropped = fake_sweep_relays_dropped,
 };
 
 static void test_zone_sweep_hw_bindings_route_through_owner(void)
@@ -9882,6 +12498,68 @@ static void test_zone_sweep_hw_bindings_route_through_owner(void)
     zones_http_set_hw(NULL, NULL, NULL);
 }
 
+static void test_zone_sweep_energize_closes_k4_and_unwinds(void)
+{
+    // The sweep used to write only the relay mask: K4 stayed open and every CT reading was a dead circuit.
+    // zone_sweep_hw_energize_k4() must claim REQUEST_ENABLE after the relay write and wait for the Pico's
+    // SAFETY_FLAG_RELAY; every failure drops relays first and the claim second; force_off does the same.
+    TEST_SECTION("zone_sweep_hw_energize_k4() closes K4 via the SWEEP claimant and unwinds on every failure");
+    static kiln_io_t dummy_io;
+    memset(&dummy_io, 0, sizeof(dummy_io));
+    zones_http_set_hw(&dummy_io, NULL, NULL);
+    s_hw_safety = (SafetyLinkClass *)1;
+    memset(&s_test_safety_status, 0, sizeof(s_test_safety_status));
+    s_test_safety_link_up = true;
+    uint32_t sources = 0;
+
+    // 1. K4 reports closed: relay write, then claim, no unwind; the claim stays held for the dwell.
+    s_test_safety_status.flags = SAFETY_FLAG_RELAY;
+    s_test_k4_event_n = 0; s_test_k4_events[0] = '\0';
+    s_test_owner_set_result = KILN_IO_OWNER_RELAY_OK;
+    kiln_io_owner_relay_result_t rr = zone_sweep_hw_energize_k4(NULL, 0x01, &sources);
+    TEST_CHECK(rr == KILN_IO_OWNER_RELAY_OK, "K4 closed -> energize OK");
+    TEST_CHECK(strcmp(s_test_k4_events, "EA") == 0, "relay written first, then the SWEEP claim, nothing unwound");
+    TEST_CHECK(s_test_sweep_claim_held == 1, "the claim is held while the zone dwells");
+    TEST_CHECK(s_test_limit_armed == 1, "an independent claim limit is armed while the sweep claim is held");
+    zone_sweep_hw_force_off(NULL);
+    TEST_CHECK(s_test_limit_armed == 0, "force_off disarms the claim limit");
+    TEST_CHECK(strcmp(s_test_k4_events, "EAOL") == 0, "force_off: relays off FIRST, claim released second");
+    TEST_CHECK(s_test_sweep_claim_held == 0, "claim released on the exit path");
+
+    // 2. K4 never closes: everything unwound, reported as a failure (not OK).
+    s_test_safety_status.flags = 0;
+    s_test_k4_event_n = 0; s_test_k4_events[0] = '\0';
+    rr = zone_sweep_hw_energize_k4(NULL, 0x01, &sources);
+    TEST_CHECK(rr == KILN_IO_OWNER_RELAY_ERR_TIMEOUT, "K4 never closed -> ERR_TIMEOUT");
+    TEST_CHECK(strcmp(s_test_k4_events, "EAOL") == 0, "unwind order is relays off, then claim released");
+    TEST_CHECK(s_test_sweep_claim_held == 0, "no claim left behind after a K4 timeout");
+
+    // 3. Link down: a stale RELAY flag is not K4 closed.
+    s_test_safety_status.flags = SAFETY_FLAG_RELAY;
+    s_test_safety_link_up = false;
+    s_test_k4_event_n = 0; s_test_k4_events[0] = '\0';
+    rr = zone_sweep_hw_energize_k4(NULL, 0x01, &sources);
+    TEST_CHECK(rr == KILN_IO_OWNER_RELAY_ERR_TIMEOUT, "link down -> K4 not confirmed closed");
+    TEST_CHECK(s_test_sweep_claim_held == 0, "claim released when the link was down");
+    s_test_safety_link_up = true;
+
+    // 4. Relay write refused: no claim is ever taken; the real refusal and its sources survive.
+    s_test_owner_set_result = KILN_IO_OWNER_RELAY_ERR_SAFETY;
+    s_test_owner_set_sources = 0x02u;
+    s_test_k4_event_n = 0; s_test_k4_events[0] = '\0';
+    sources = 0;
+    rr = zone_sweep_hw_energize_k4(NULL, 0x01, &sources);
+    TEST_CHECK(rr == KILN_IO_OWNER_RELAY_ERR_SAFETY && sources == 0x02u, "the owner's refusal and sources are reported unchanged");
+    TEST_CHECK(strchr(s_test_k4_events, 'A') == NULL, "no REQUEST_ENABLE for a relay write that was refused");
+    TEST_CHECK(s_test_sweep_claim_held == 0, "no claim held after a refused write");
+    s_test_owner_set_result = KILN_IO_OWNER_RELAY_OK;
+    s_test_owner_set_sources = 0;
+
+    s_hw_safety = NULL;
+    s_test_safety_link_up = false;
+    zones_http_set_hw(NULL, NULL, NULL);
+}
+
 // 2026-09-24: zone_sweep_read_zone_temp() (reached through the real
 // zone_sweep_hw_read_temp() binding, same convention as this function's
 // energize/force-off siblings just above) used to duplicate thermo_channel_
@@ -9913,7 +12591,7 @@ static void test_zone_sweep_hw_read_temp_filters_bad_fault_bits(void)
     float c;
     bool valid;
 
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 500.0f, false, 0x00u);
     c = NAN; valid = false;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
@@ -9923,19 +12601,19 @@ static void test_zone_sweep_hw_read_temp_filters_bad_fault_bits(void)
     // The three bits thermo_channel_read.c treats as fault-bad, one at a
     // time -- each must invalidate the reading even though spi_failed is
     // false and the reported temperature is itself a plausible number.
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 500.0f, false, 0x01u);
     c = NAN; valid = true;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
     TEST_CHECK(!valid, "fault_status 0x01 set -> invalid, matching thermo_channels_read()'s filter");
 
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 500.0f, false, 0x02u);
     c = NAN; valid = true;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
     TEST_CHECK(!valid, "fault_status 0x02 set -> invalid");
 
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 500.0f, false, 0x40u);
     c = NAN; valid = true;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
@@ -9943,16 +12621,23 @@ static void test_zone_sweep_hw_read_temp_filters_bad_fault_bits(void)
 
     // A fault bit OUTSIDE the 0x01/0x02/0x40 mask must not be treated as bad
     // -- proves this isn't just "any nonzero fault_status invalidates".
-    reset_test_thermo_readings();
-    set_test_thermo_reading(0, 500.0f, false, 0x80u);
+    reset_test_thermo_readings(); tc_hold_bank_reset();
+    set_test_thermo_reading(0, 500.0f, false, 0x04u);
     c = NAN; valid = false;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
     TEST_CHECK(valid && fabsf(c - 500.0f) < 0.01f,
-              "a fault bit outside 0x01/0x02/0x40 does not invalidate the reading");
+              "a fault bit outside 0x01/0x02/0x40/0x80 does not invalidate the reading");
+
+    // ZR-15: CJRANGE (0x80) with a finite temperature is invalid too.
+    reset_test_thermo_readings(); tc_hold_bank_reset();
+    set_test_thermo_reading(0, 500.0f, false, 0x80u);
+    c = NAN; valid = true;
+    zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
+    TEST_CHECK(!valid, "fault_status 0x80 (CJRANGE) set -> invalid");
 
     // Recovery: clearing the fault bit on a later poll reads valid again --
     // the filter is per-poll, not a latch.
-    reset_test_thermo_readings();
+    reset_test_thermo_readings(); tc_hold_bank_reset();
     set_test_thermo_reading(0, 501.0f, false, 0x00u);
     c = NAN; valid = false;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
@@ -10065,6 +12750,7 @@ static void test_zone_sweep_run_one_zone_abort_mid_run_still_forces_off(void)
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, NULL, NULL, NULL);
@@ -10086,6 +12772,7 @@ static void test_zone_sweep_run_one_zone_ceiling_hit_forces_off(void)
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, NULL, NULL, NULL);
@@ -10105,12 +12792,68 @@ static void test_zone_sweep_run_one_zone_link_loss_forces_off(void)
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, NULL, NULL, NULL);
 
     TEST_CHECK(outcome == ZONE_SWEEP_ZONE_LINK_LOST, "the safety link drops mid-poll -> LINK_LOST");
     TEST_CHECK(strcmp(ctx.call_log, "on,off") == 0, "the link-loss exit is also a choke-point exit: on, then off");
+}
+
+static void test_zone_sweep_run_one_zone_relays_dropped_stores_nothing(void)
+{
+    // Danger mode, a stop or any relays-off command can switch the relays off in the middle of the measuring
+    // window. The readings after that are the idle current: the zone must end without an average, and the sweep
+    // must report it as failed, not as a (too low) normal current.
+    fake_sweep_ctx_t ctx;
+    fake_sweep_ctx_reset(&ctx);
+    ctx.relays_dropped_at_poll = 3;
+    ctx.sample_value = 20.0f;
+    zone_sweep_zone_deps_t deps = s_fake_sweep_deps;
+    deps.ctx = &ctx;
+
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+
+    float avg = NAN;
+    float per_ch[ZONE_CT_CHANNEL_COUNT];
+    zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, per_ch, NULL, NULL);
+
+    TEST_CHECK(outcome == ZONE_SWEEP_ZONE_RELAYS_DROPPED, "relays switched off mid-window -> RELAYS_DROPPED");
+    TEST_CHECK(isnan(avg), "no average current is reported for a zone whose relays were switched off");
+    TEST_CHECK(isnan(per_ch[0]), "no per-channel average either");
+    TEST_CHECK(strcmp(ctx.call_log, "on,off") == 0, "the exit is a choke-point exit: on, then off");
+}
+
+static void test_zone_sweep_relays_dropped_hw_binding(void)
+{
+    static kiln_io_t io;
+    memset(&io, 0, sizeof(io));
+    zones_http_set_hw(&io, NULL, NULL);
+    s_test_relay_shadow = 0x03;
+    TEST_CHECK(!zone_sweep_hw_relays_dropped(NULL, 0x03), "both commanded relays on: not dropped");
+    s_test_relay_shadow = 0x01;
+    TEST_CHECK(zone_sweep_hw_relays_dropped(NULL, 0x03), "one of two commanded relays off: dropped");
+    s_test_relay_shadow = 0x00;
+    TEST_CHECK(zone_sweep_hw_relays_dropped(NULL, 0x01), "all off: dropped");
+
+    // K4 opened by the safety processor (short restart, enable=false): the relay shadow does not change.
+    s_test_relay_shadow = 0x03;
+    s_hw_safety = (SafetyLinkClass *)1;
+    memset(&s_test_safety_status, 0, sizeof(s_test_safety_status));
+    s_test_safety_link_up = true;
+    s_test_safety_status.flags = SAFETY_FLAG_RELAY;
+    TEST_CHECK(!zone_sweep_hw_relays_dropped(NULL, 0x03), "relays on and K4 closed: not dropped");
+    s_test_safety_status.flags = 0;
+    TEST_CHECK(zone_sweep_hw_relays_dropped(NULL, 0x03), "relays on but K4 open: dropped");
+    s_test_safety_link_up = false;
+    TEST_CHECK(!zone_sweep_hw_relays_dropped(NULL, 0x03), "link down is the link check's business, not this one's");
+    s_hw_safety = NULL;
+    s_test_relay_shadow = 0;
+    zones_http_set_hw(NULL, NULL, NULL);
 }
 
 static void test_zone_sweep_run_one_zone_energize_refused_is_a_choke_point_exit_too(void)
@@ -10128,6 +12871,7 @@ static void test_zone_sweep_run_one_zone_energize_refused_is_a_choke_point_exit_
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     uint32_t refused_sources = 0;
@@ -10161,6 +12905,7 @@ static void test_zone_sweep_run_one_zone_reports_refused_result_for_crash_unack(
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     uint32_t refused_sources = 0xFFFFFFFFu; /* poison -- must not be trusted for this reason */
@@ -10189,6 +12934,7 @@ static void test_zone_sweep_run_one_zone_temp_lost_forces_off(void)
 
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
 
     float avg = NAN;
@@ -10197,6 +12943,60 @@ static void test_zone_sweep_run_one_zone_temp_lost_forces_off(void)
     TEST_CHECK(outcome == ZONE_SWEEP_ZONE_TEMP_LOST,
               "N1: two consecutive invalid thermocouple reads -> TEMP_LOST, not a silent 5s unsupervised run");
     TEST_CHECK(strcmp(ctx.call_log, "on,off") == 0, "N1: the temp-lost exit is also a choke-point exit: on, then off");
+}
+
+// A TC-less ON/OFF zone (thermo_mask 0) must not abort a sweep with TEMP_LOST: it has no reading to lose.
+// A HEATER with mask 0 (restored legacy config) must still be supervised and give TEMP_LOST.
+static zone_sweep_zone_outcome_t sweep_one_zone_mask0(uint8_t zone_type, char *log, size_t log_cap)
+{
+    fake_sweep_ctx_t ctx;
+    fake_sweep_ctx_reset(&ctx);
+    ctx.invalid_temp_from_poll = 1; /* every read invalid, exactly what a mask-0 zone returns */
+    zone_sweep_zone_deps_t deps = s_fake_sweep_deps;
+    deps.ctx = &ctx;
+
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].zone_type = zone_type;
+    s_zones.cfg.zones[0].thermo_mask = 0;
+    s_zones.cfg.zones[0].max_temp_c = 500.0f;
+
+    float avg = NAN;
+    zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, NULL, NULL, NULL);
+    snprintf(log, log_cap, "%s", ctx.call_log);
+    return outcome;
+}
+
+static void test_zone_sweep_run_one_zone_tc_less_zone_does_not_temp_lost(void)
+{
+    char log[64];
+    zone_sweep_zone_outcome_t outcome = sweep_one_zone_mask0((uint8_t)ZONE_TYPE_ON_OFF, log, sizeof(log));
+    TEST_CHECK(outcome == ZONE_SWEEP_ZONE_OK, "TC-less ON/OFF zone: no TEMP_LOST, the relay current sweep completes");
+    TEST_CHECK(strcmp(log, "on,off") == 0, "TC-less zone still ends through the force-off choke point");
+
+    outcome = sweep_one_zone_mask0((uint8_t)ZONE_TYPE_HEATER, log, sizeof(log));
+    TEST_CHECK(outcome == ZONE_SWEEP_ZONE_TEMP_LOST, "HEATER zone with mask 0 is still supervised: TEMP_LOST");
+}
+
+// zones_config_zone_is_tc_less_onoff(): true only for a readable ON/OFF zone with mask 0.
+static void test_zones_config_zone_is_tc_less_onoff(void)
+{
+    TEST_SECTION("zones_config_zone_is_tc_less_onoff() -- skip supervision only for readable ON/OFF + mask 0");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    /* zones[3] exists only when the build has four channels; indexing it with three wrote past the config struct */
+    s_zones.cfg.thermo_count = MAX31856_CHANNEL_COUNT;
+    s_zones.cfg.zones[0].zone_type = (uint8_t)ZONE_TYPE_ON_OFF; s_zones.cfg.zones[0].thermo_mask = 0;
+    s_zones.cfg.zones[1].zone_type = (uint8_t)ZONE_TYPE_HEATER; s_zones.cfg.zones[1].thermo_mask = 0;
+    s_zones.cfg.zones[2].zone_type = (uint8_t)ZONE_TYPE_ON_OFF; s_zones.cfg.zones[2].thermo_mask = 0x04;
+    if (MAX31856_CHANNEL_COUNT > 3) {
+        s_zones.cfg.zones[MAX31856_CHANNEL_COUNT > 3 ? 3 : 0].zone_type = (uint8_t)ZONE_TYPE_ON_OFF;
+        s_zones.cfg.zones[MAX31856_CHANNEL_COUNT > 3 ? 3 : 0].thermo_mask = 8;
+    }
+    TEST_CHECK(zones_config_zone_is_tc_less_onoff(0), "ON/OFF + mask 0 skips");
+    TEST_CHECK(!zones_config_zone_is_tc_less_onoff(1), "HEATER + mask 0 does not skip");
+    TEST_CHECK(!zones_config_zone_is_tc_less_onoff(2), "ON/OFF with a TC does not skip");
+    TEST_CHECK(MAX31856_CHANNEL_COUNT <= 3 || !zones_config_zone_is_tc_less_onoff(3), "ON/OFF on the J7 TC does not skip");
+    TEST_CHECK(!zones_config_zone_is_tc_less_onoff(MAX31856_CHANNEL_COUNT), "getter failure (out of range) does not skip");
 }
 
 // N1 negative half: a single dropped/garbled read must NOT abort the zone --
@@ -10214,6 +13014,7 @@ static void test_zone_sweep_run_one_zone_single_invalid_poll_does_not_abort(void
 
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
 
     float avg = NAN;
@@ -10966,31 +13767,80 @@ static void test_ct_verify_bad_input_lands_on_inconclusive(void)
 // S14 aims the over-current guard with. These two exercise them directly.
 static void test_zone_sweep_record_ct_refuses_a_zone_whose_relay_is_not_its_own_bit(void)
 {
-    // ct_channel_map[] is indexed straight into the Pico's relay_now_mask, so
-    // the derived value is only meaningful while zone id == relay id. Zone 0
-    // wired to relay bit 1 (or to two relays at once) breaks that: the sweep
-    // measured real, unambiguous current, and it STILL must not map it --
-    // writing the zone index would point S14 at somebody else's relay.
+    // B2: ct_channel_map[] is a RELAY index. A zone on a relay that is not its own bit now maps that relay
+    // (zone 0 on relay bit 1 commits relay index 1); a zone on several relays derives per relay through
+    // record_relay_ct (each relay energized alone) and the whole-zone step derives nothing.
     memset(&s_ct_derive, 0, sizeof(s_ct_derive));
     float per_ch[ZONE_CT_CHANNEL_COUNT] = { 0.1f, 14.0f, 0.2f };
 
     zone_sweep_task_record_ct_channels(NULL, 0, 0x02, per_ch);       /* zone 0, relay bit 1 */
-    zone_sweep_task_record_ct_channels(NULL, 1, 0x03, per_ch);       /* zone 1, TWO relays */
+    TEST_CHECK(s_ct_derive.derived_mask == 0x02u && s_ct_derive.relay_for_ch[1] == 1 &&
+                   s_ct_derive.zone_for_ch[1] == 0,
+               "B2: zone 0 on relay 1 maps CT1 -> relay index 1 (not the zone index)");
 
-    TEST_CHECK(s_ct_derive.derived_mask == 0,
-              "a zone whose relay_mask is not exactly its own bit must derive NOTHING -- the same "
-              "current that would map cleanly for a zone/relay-identity board must be refused here");
-    TEST_CHECK((s_ct_derive.unresolved_zone_mask & 0x03u) == 0x03u,
-              "both refused zones must land in unresolved_zone_mask so the page asks for them by "
-              "hand, rather than the refusal being silent");
-
-    // Negative half: the SAME current, on a zone that does satisfy the
-    // identity, maps -- proving the refusal above is the relay_mask check
-    // and not the measurement failing to resolve.
     memset(&s_ct_derive, 0, sizeof(s_ct_derive));
-    zone_sweep_task_record_ct_channels(NULL, 0, 0x01, per_ch);
-    TEST_CHECK(s_ct_derive.derived_mask == 0x02u && s_ct_derive.zone_for_ch[1] == 0,
-              "control: relay_mask == 1<<zone_index maps that same measurement to CT1");
+    zone_sweep_task_record_ct_channels(NULL, 1, 0x03, per_ch);       /* zone 1, TWO relays */
+    TEST_CHECK(s_ct_derive.derived_mask == 0 && s_ct_derive.unresolved_zone_mask == 0,
+               "B2: a multi-relay whole-zone step derives nothing and is not unresolved (probes decide)");
+
+    // Two relays of one zone, each energized alone, each raising its own channel.
+    float rel_a[ZONE_CT_CHANNEL_COUNT] = { 12.0f, 0.1f, 0.2f };
+    float rel_b[ZONE_CT_CHANNEL_COUNT] = { 0.1f, 0.2f, 13.0f };
+    zone_sweep_task_record_relay_ct(NULL, 1, 1, rel_a);
+    zone_sweep_task_record_relay_ct(NULL, 1, 3, rel_b);
+    TEST_CHECK(s_ct_derive.derived_mask == 0x05u && s_ct_derive.relay_for_ch[0] == 1 &&
+                   s_ct_derive.relay_for_ch[2] == 3 && s_ct_derive.zone_for_ch[0] == 1,
+               "B2: one zone with two relays gets one CT channel per relay (relay index 3 allowed)");
+
+    // A relay whose channel cannot be resolved lands in unresolved_zone_mask.
+    float none[ZONE_CT_CHANNEL_COUNT] = { 0.1f, 0.1f, 0.1f };
+    zone_sweep_task_record_relay_ct(NULL, 2, 0, none);
+    TEST_CHECK((s_ct_derive.unresolved_zone_mask & 0x04u) != 0, "B2: an unresolvable relay is reported unresolved");
+
+    // A relay index beyond KILN_IO_RELAY_COUNT is never committed.
+    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
+    zone_sweep_task_record_relay_ct(NULL, 0, KILN_IO_RELAY_COUNT, rel_a);
+    TEST_CHECK(s_ct_derive.derived_mask == 0, "B2: relay index capped at KILN_IO_RELAY_COUNT-1");
+}
+
+static void test_zone_sweep_mb_phantom_cap_and_same_zone_clamp(void)
+{
+    TEST_SECTION("M-B/M2/cap: two relays of one zone on one clamp, absent-zone phantom, zone_ct_map_set relay cap");
+    /* M-B end to end through record_ct_channels + record_relay_ct (no injected s_ct_derive). */
+    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
+    float whole[ZONE_CT_CHANNEL_COUNT] = { 20.0f, 0.1f, 0.2f };
+    float a[ZONE_CT_CHANNEL_COUNT] = { 10.0f, 0.1f, 0.2f };
+    float b[ZONE_CT_CHANNEL_COUNT] = { 10.0f, 0.1f, 0.2f };
+    s_zones.cfg.thermo_count = 1;
+    zone_sweep_task_record_ct_channels(NULL, 0, 0x03, whole);
+    zone_sweep_task_record_relay_ct(NULL, 0, 0, a);
+    zone_sweep_task_record_relay_ct(NULL, 0, 1, b);
+    TEST_CHECK((s_ct_derive.derived_mask & 0x01u) != 0 && s_ct_derive.conflict_mask == 0 &&
+                   (s_ct_derive.zone_multi_ch_mask & 0x01u) != 0,
+               "M-B: two relays of one zone on one clamp stay derived, no conflict, flagged multi");
+    TEST_CHECK(s_ct_derive.measured_total_a > 19.9f && s_ct_derive.measured_total_a < 20.1f,
+               "M-B: the zone's total is the sum of the two probe readings, counted once");
+
+    /* M2 phantom: thermo_count=2, zone 0 on CT1 and zone 1 on CT0 (swapped); the absent zone 2 must get CT2, not a
+     * channel a present zone owns. */
+    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
+    s_zones.cfg.thermo_count = 2;
+    s_ct_derive.derived_mask = 0x03u;
+    s_ct_derive.zone_for_ch[1] = 0;
+    s_ct_derive.relay_for_ch[1] = 0;
+    s_ct_derive.zone_for_ch[0] = 1;
+    s_ct_derive.relay_for_ch[0] = 1;
+    char note[96] = "";
+    TEST_CHECK(zone_sweep_plan_zone_ct_channel(note, sizeof(note)), "M2: the plan is accepted");
+    TEST_CHECK(s_zone_ct_plan[0] == 1 && s_zone_ct_plan[1] == 0 && s_zone_ct_plan[2] == 2,
+               "M2: the absent zone gets the one channel no present zone uses (no phantom duplicate)");
+
+    /* zone_ct_map_set relay cap */
+    zone_ct_map_clear();
+    TEST_CHECK(zone_ct_map_set(0, 3), "cap: relay index 3 is accepted");
+    TEST_CHECK(!zone_ct_map_set(0, 4), "cap: relay index 4 is refused");
+    zone_ct_map_clear();
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
 }
 
 static void test_zone_sweep_record_ct_refuses_two_zones_claiming_one_channel(void)
@@ -11040,6 +13890,7 @@ static void test_zone_sweep_run_one_zone_trip_latched_forces_off(void)
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, NULL, NULL, NULL);
@@ -11233,6 +14084,118 @@ static void test_zone_sweep_run_all_zones_never_energizes_two_zones_at_once(void
               "zones are measured strictly in order, one at a time");
     TEST_CHECK(actx.record_call_count == 3, "all three zones recorded a measured normal");
 
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+}
+
+static uint8_t s_b2_energize_log[16];
+static uint8_t s_b2_energize_n;
+static uint8_t s_b2_probe_relays[8];
+static uint8_t s_b2_probe_n;
+
+static kiln_io_owner_relay_result_t fake_b2_energize(void *ctx, uint8_t relay_mask, uint32_t *out_safety_sources)
+{
+    if (s_b2_energize_n < sizeof(s_b2_energize_log)) {
+        s_b2_energize_log[s_b2_energize_n++] = relay_mask;
+    }
+    return fake_all_energize(ctx, relay_mask, out_safety_sources);
+}
+
+static void fake_b2_record_relay_ct(void *ctx, uint8_t zi, uint8_t relay_idx, const float *per_ch_avg_a)
+{
+    (void)ctx;
+    (void)zi;
+    (void)per_ch_avg_a;
+    if (s_b2_probe_n < sizeof(s_b2_probe_relays)) {
+        s_b2_probe_relays[s_b2_probe_n++] = relay_idx;
+    }
+}
+
+static void test_zone_sweep_run_all_zones_multi_relay_zone_probes_each_relay_alone(void)
+{
+    TEST_SECTION("B2: a zone with several relays is also energized one relay at a time");
+    fake_all_ctx_t actx;
+    memset(&actx, 0, sizeof(actx));
+    actx.relay_masks[0] = 0x0A; /* relays 1 and 3 */
+    actx.relay_masks[1] = 0x01; /* single relay: no probes */
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[1].max_temp_c = 500.0f;
+    zone_sweep_zone_deps_t deps = s_fake_all_zone_deps;
+    deps.energize = fake_b2_energize;
+    zone_sweep_all_hooks_t hooks = s_fake_all_hooks;
+    hooks.ctx = &actx;
+    hooks.record_relay_ct = fake_b2_record_relay_ct;
+    s_all_any_relay_on = false;
+    s_all_overlap_detected = false;
+    s_b2_energize_n = 0;
+    s_b2_probe_n = 0;
+    zone_sweep_all_result_t result;
+    zone_sweep_run_all_zones(2, &deps, &hooks, &result);
+    TEST_CHECK(result.state == ZONE_SWEEP_DONE && result.zones_done == 2, "B2: sweep completes, zones counted once");
+    TEST_CHECK(s_b2_energize_n == 4 && s_b2_energize_log[0] == 0x0A && s_b2_energize_log[1] == 0x02 &&
+                   s_b2_energize_log[2] == 0x08 && s_b2_energize_log[3] == 0x01,
+               "B2: whole zone, then relay 1 alone, then relay 3 alone, then the next zone");
+    TEST_CHECK(s_b2_probe_n == 2 && s_b2_probe_relays[0] == 1 && s_b2_probe_relays[1] == 3,
+               "B2: record_relay_ct reports relay indices 1 and 3");
+    TEST_CHECK(!s_all_overlap_detected, "B2: never two energize steps on at once");
+    TEST_CHECK(actx.zone_index_call_count == 2 && actx.record_call_count == 2,
+               "B2: probes do not repeat the zone index or the recorded normal");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+}
+
+static bool fake_b2_probe_never(void *ctx, uint8_t zi)
+{
+    (void)ctx;
+    (void)zi;
+    return false;
+}
+
+static kiln_io_owner_relay_result_t fake_b2_energize_refuse_second(void *ctx, uint8_t relay_mask, uint32_t *out_safety_sources)
+{
+    if (s_b2_energize_n == 1u) {
+        s_b2_energize_n++;
+        if (out_safety_sources) *out_safety_sources = 0;
+        return KILN_IO_OWNER_RELAY_ERR_CRASH_UNACK;
+    }
+    return fake_b2_energize(ctx, relay_mask, out_safety_sources);
+}
+
+static void test_zone_sweep_probe_wanted_and_probe_refusal(void)
+{
+    TEST_SECTION("L6/M-B: probe_wanted skips probes; a refused probe step ends the sweep, zone not counted");
+    fake_all_ctx_t actx;
+    memset(&actx, 0, sizeof(actx));
+    actx.relay_masks[0] = 0x0A;
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    zone_sweep_zone_deps_t deps = s_fake_all_zone_deps;
+    deps.energize = fake_b2_energize;
+    zone_sweep_all_hooks_t hooks = s_fake_all_hooks;
+    hooks.ctx = &actx;
+    hooks.record_relay_ct = fake_b2_record_relay_ct;
+    hooks.probe_wanted = fake_b2_probe_never;
+    s_all_any_relay_on = false;
+    s_b2_energize_n = 0;
+    s_b2_probe_n = 0;
+    zone_sweep_all_result_t result;
+    zone_sweep_run_all_zones(1, &deps, &hooks, &result);
+    TEST_CHECK(result.state == ZONE_SWEEP_DONE && result.zones_done == 1 && s_b2_energize_n == 1 && s_b2_probe_n == 0,
+               "L6: probe_wanted false -> only the whole-zone step runs, no probe energize");
+
+    memset(&actx, 0, sizeof(actx));
+    actx.relay_masks[0] = 0x0A;
+    hooks.probe_wanted = NULL;
+    deps.energize = fake_b2_energize_refuse_second;
+    s_all_any_relay_on = false;
+    s_b2_energize_n = 0;
+    s_b2_probe_n = 0;
+    zone_sweep_run_all_zones(1, &deps, &hooks, &result);
+    TEST_CHECK(result.state == ZONE_SWEEP_FAILED, "L6: a refused probe step ends the sweep FAILED");
+    TEST_CHECK(result.zones_done == 0, "L6: the zone with a refused probe is not counted done");
+    TEST_CHECK(s_b2_probe_n == 0, "L6: no probe result recorded for the refused step");
+    TEST_CHECK(!s_all_any_relay_on, "L6: relays are forced off after the refusal");
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
 }
 
@@ -12148,6 +15111,41 @@ static void test_ct_channel_map_get_handler_committed_only(void)
     test_cfg_rows_reset();
 }
 
+static void test_ct_channel_map_get_handler_reports_relay_index_three(void)
+{
+    TEST_SECTION("ct_channel_map_get_handler: M1 -- a committed relay index 3 (K1/J3) is reported, 4 is not");
+
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+    test_cfg_set_u8(0x0106u, 3u, true);
+    test_cfg_set_u8(0x0107u, 1u, true);
+    test_cfg_set_u8(0x0108u, 2u, true);
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    TEST_CHECK(ct_channel_map_get_handler(&req) == ESP_OK, "handler returns ESP_OK");
+    TEST_CHECK(strstr(s_last_resp_body, "\"committed_mask\":7") != NULL, "M1: a map holding relay 3 is a complete committed map");
+    TEST_CHECK(strstr(s_last_resp_body, "\"committed_zone\":[3,1,2]") != NULL, "M1: relay index 3 is reported exactly");
+    TEST_CHECK(strstr(s_last_resp_body, "\"committed_relay\":[3,1,2]") != NULL,
+               "CTR: committed_relay[] carries the same relay indices as the legacy committed_zone[]");
+    TEST_CHECK(strstr(s_last_resp_body, "\"relay\":[0,0,0],\"committed_relay\":[3,1,2]") != NULL,
+               "CTR: relay[] and committed_relay[] pinned exactly (nothing derived yet)");
+    TEST_CHECK(zone_ct_map_set(0, 2) && zone_ct_map_set(2, 3), "derive CT0 -> relay 2, CT2 -> relay 3");
+    TEST_CHECK(ct_channel_map_get_handler(&req) == ESP_OK, "handler returns ESP_OK (derived map)");
+    TEST_CHECK(strstr(s_last_resp_body, "\"relay\":[2,0,3],\"committed_relay\":[3,1,2]") != NULL,
+               "CTR: derived relay[] [2,0,3] and committed_relay[] [3,1,2] pinned exactly, kept separate");
+    zone_ct_map_clear();
+
+    test_cfg_rows_reset();
+    test_cfg_set_u8(0x0106u, 4u, true);
+    test_cfg_set_u8(0x0107u, 1u, true);
+    test_cfg_set_u8(0x0108u, 2u, true);
+    TEST_CHECK(ct_channel_map_get_handler(&req) == ESP_OK, "handler returns ESP_OK (out of range)");
+    TEST_CHECK(strstr(s_last_resp_body, "\"committed_mask\":0") != NULL, "M1: relay index 4 is out of range, map not complete");
+
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+}
+
 static void test_ct_channel_map_get_handler_two_of_three_partial_reports_zero(void)
 {
     TEST_SECTION("ct_channel_map_get_handler: a 2-of-3 committed partial is NOT reported as committed");
@@ -12220,7 +15218,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     zones_http_set_hw(NULL, NULL, NULL);
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_NO_HW,
               "no hardware registered at all -> the real start function refuses");
 
@@ -12234,7 +15232,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, NULL, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_NO_HW,
               "H1: relay I/O present but no thermo bus -> the real start function refuses NO_HW, "
               "not just NO relay I/O");
@@ -12250,7 +15248,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
         zones_http_set_hw(&dummy_io, &uninitialized_thermo, &dummy_safety);
     }
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_NO_HW,
               "H1: a thermo bus struct that is registered but never initialized -> still refused NO_HW");
 
@@ -12263,28 +15261,28 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_profile_status.state = PROFILE_EXEC_RUNNING;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_PROFILE_RUNNING,
               "profile_executor_get_status() reporting RUNNING -> the real start function refuses");
 
     reset_sweep_state_for_test();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_autotune_active = true;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_AUTOTUNE_RUNNING,
               "autotune_engine_is_active() true -> the real start function refuses");
 
     reset_sweep_state_for_test();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_safety_link_up = false;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_LINK_DOWN,
               "safety_link_get_status() reporting link down -> the real start function refuses");
 
     reset_sweep_state_for_test();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_safety_status.fault_asserted = true;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_TRIP_LATCHED,
               "a latched fault (fault_asserted) -> the real start function refuses");
@@ -12294,20 +15292,42 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     // that just ended -- must refuse the start outright.
     reset_sweep_state_for_test();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_relay_shadow = 0x01;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_RELAYS_ON,
               "N9: any relay already on (per kiln_io_get_relay_shadow()) -> the real start function refuses, "
               "so a foreign load can never ride along on the sweep's measurement");
     s_test_relay_shadow = 0;
 
+    // Danger mode and a firmware update refuse a sweep like they refuse a firing: leaving danger mode commands all
+    // relays off in the middle of a sampling window, and the refused start gives its claims back.
+    for (int which = 0; which < 2; which++) {
+        reset_sweep_state_for_test();
+        s_zones_config_valid = true;
+        s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
+        s_test_danger_open = (which == 0);
+        s_test_update_blocks_heat = (which == 1);
+        TEST_CHECK(zones_current_sweep_start() != ZONE_SWEEP_REFUSE_OK,
+                   which == 0 ? "danger mode open -> the real start function refuses"
+                              : "a firmware update running -> the real start function refuses");
+        TEST_CHECK(!s_sweep.active, "a refused start leaves the sweep inactive");
+        s_test_danger_open = false;
+        s_test_update_blocks_heat = false;
+    }
+
     // Now clear every refusal reason -- OK, and starts (xTaskCreate() stub
     // succeeds without ever running the task body, per stubs/freertos/task.h).
     reset_sweep_state_for_test();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
+    // Review 2026-12-05: the nameplate advisory is written only on success, so a previous sweep's value must
+    // be cleared at start or a failed/aborted sweep reports it as its own.
+    s_sweep.nameplate_mismatch_mask = 0x05;
+    strcpy((char *)s_sweep.nameplate_reason, "zone 0: stale advisory from the previous sweep");
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_OK, "every refusal cleared -> starts cleanly");
     TEST_CHECK(s_sweep.active, "a started sweep is marked active");
+    TEST_CHECK(s_sweep.nameplate_mismatch_mask == 0 && s_sweep.nameplate_reason[0] == '\0',
+               "a new sweep clears the previous sweep's nameplate advisory");
 
     // And a second start while the first is still (per s_sweep.active)
     // running must be refused -- proves ALREADY_RUNNING really is checked
@@ -12322,7 +15342,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false); // present but unset -- never committed
     s_test_safety_link_up = false;
@@ -12342,7 +15362,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -12360,7 +15380,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -12379,7 +15399,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -12427,7 +15447,7 @@ static void test_zones_current_sweep_start_atomic_gate_closes_the_race(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_heat_sweep_claim_result = RELAY_HEAT_SWEEP_CLAIM_REFUSE_PROFILE;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_PROFILE_RUNNING,
               "the atomic gate alone must be able to produce PROFILE_RUNNING even when the early "
@@ -12438,7 +15458,7 @@ static void test_zones_current_sweep_start_atomic_gate_closes_the_race(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_heat_sweep_claim_result = RELAY_HEAT_SWEEP_CLAIM_REFUSE_AUTOTUNE;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_AUTOTUNE_RUNNING,
               "the atomic gate alone must be able to produce AUTOTUNE_RUNNING even when the early "
@@ -12451,7 +15471,7 @@ static void test_zones_current_sweep_start_atomic_gate_closes_the_race(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_OK,
               "with the atomic gate allowing it, the identical setup must start cleanly");
     TEST_CHECK(s_sweep.active, "a started sweep is marked active");
@@ -12485,7 +15505,7 @@ static void test_zones_current_sweep_start_refused_while_config_writer_busy(void
         reset_sweep_state_for_test();
         zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
         s_zones_config_valid = true;
-        s_zones.cfg.thermo_count = 1;
+        s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
         TEST_CHECK(safety_cfg_writer_try_claim(others[i]), "test setup: other writer holds the guard");
         TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_CONFIG_WRITER_BUSY,
                    "a sweep start must be refused while another safety-config writer holds the guard");
@@ -12504,7 +15524,7 @@ static void test_zones_current_sweep_start_refused_while_config_writer_busy(void
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_OK, "free guard: sweep starts");
     TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_SWEEP, "a running sweep owns the guard");
     TEST_CHECK(!safety_cfg_writer_try_claim(SAFETY_CFG_WRITER_ASYNC_JOB),
@@ -12514,7 +15534,7 @@ static void test_zones_current_sweep_start_refused_while_config_writer_busy(void
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     g_test_stub_xtaskcreate_result = 0;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_NO_HW,
                "a failed task create reports NO_HW");
@@ -12563,7 +15583,7 @@ static void test_zones_current_sweep_start_restore_in_flight_refused(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_backup_restore_in_flight = true;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_RESTORE_IN_FLIGHT,
               "a backup restore in flight refuses the sweep even when every other gate is clean");
@@ -12574,12 +15594,44 @@ static void test_zones_current_sweep_start_restore_in_flight_refused(void)
     TEST_CHECK(s_test_heat_sweep_claim_end_calls == 0,
               "no claim was taken, so there is nothing to give back");
 
+    // M-C: a loaded relay overlap refuses the sweep before any claim is taken.
+    reset_sweep_state_for_test();
+    zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
+    s_zones_config_valid = true;
+    s_zones.cfg.thermo_count = 2; s_zones.cfg.zones[0].thermo_mask = 1; s_zones.cfg.zones[1].thermo_mask = 2;
+    s_zones.cfg.zones[0].relay_mask = 0x01;
+    s_zones.cfg.zones[1].relay_mask = 0x01;
+    s_test_backup_restore_in_flight = false;
+    TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
+               "M-C: a loaded zone relay overlap refuses the sweep");
+    TEST_CHECK(s_test_heat_sweep_claim_begin_calls == 0 && !s_sweep.active, "M-C: refused before any claim");
+    TEST_CHECK(strstr(zone_sweep_refusal_str(ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP), "assigned to zone") != NULL,
+               "M-C/L3: the overlap refusal passes the live conflict text through");
+    zone_sweep_refusal_set_conflict_detail(NULL);
+    TEST_CHECK(strstr(zone_sweep_refusal_str(ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP), "same relay") != NULL,
+               "M-C: with no detail the generic overlap text is used");
+    // L3: an OT-01 conflict (legacy mask 0 on an active zone) refuses the sweep with its own text.
+    s_zones.cfg.zones[1].relay_mask = 0x02;
+    s_zones.cfg.zones[1].thermo_mask = 0;
+    TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
+               "L3: an OT-01 thermocouple conflict refuses the sweep");
+    TEST_CHECK(strstr(zone_sweep_refusal_str(ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP), "exactly one thermocouple") != NULL,
+               "L3: the sweep refusal names the one-thermocouple rule");
+    zone_sweep_refusal_set_conflict_detail(NULL);
+    s_zones.cfg.zones[1].thermo_mask = 2;
+    s_zones.cfg.zones[1].relay_mask = 0x02;
+    TEST_CHECK(zones_current_sweep_start() != ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
+               "M-C control: disjoint relays are not refused as an overlap");
+    s_zones.cfg.zones[0].relay_mask = 0;
+    s_zones.cfg.zones[1].relay_mask = 0;
+    s_test_backup_restore_in_flight = true;
+
     // GREEN: identical setup, flag now clear -- proves the RED result above
     // was really this check, not some other stub failing closed.
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_OK,
               "with the flag clear, the identical setup starts cleanly");
     TEST_CHECK(s_sweep.active, "a started sweep is marked active");
@@ -12617,7 +15669,7 @@ static void test_zones_current_sweep_start_restore_in_flight_refused_early(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -12641,7 +15693,7 @@ static void test_zones_current_sweep_start_restore_in_flight_refused_early(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -12682,7 +15734,7 @@ static void test_zones_current_sweep_start_restore_in_flight_refused_during_refe
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -12733,7 +15785,7 @@ static void test_zones_current_sweep_start_refused_when_factory_reset_in_flight(
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_reset_in_flight = false;
     s_test_reset_mark_set_at_sweep_claim = true;
 
@@ -12752,7 +15804,7 @@ static void test_zones_current_sweep_start_refused_when_factory_reset_in_flight(
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_OK, "with no reset the identical setup starts");
 
     reset_sweep_state_for_test();
@@ -12767,7 +15819,7 @@ static void test_zones_config_set_coupling_cell_refused_during_factory_reset(voi
 {
     TEST_SECTION("zones_config_set_coupling_cell() -- refused during a factory reset, RAM untouched");
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
-    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.thermo_count = 2; s_zones.cfg.zones[0].thermo_mask = 1; s_zones.cfg.zones[1].thermo_mask = 2;
     s_zones.cfg.zones[0].coupling_coeff[1] = 0.25f;
     s_zones.cfg.zones[0].coupling_tau_s[1] = 100.0f;
     s_zones.cfg.zones[0].coupling_dead_time_s[1] = 10.0f;
@@ -12816,7 +15868,7 @@ static void test_reconcile_on_link_up_null_link_is_a_noop(void)
 {
     reconcile_test_reset();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_zones.cfg.zones[0].max_temp_c = 1200.0f;
 
     safety_ceiling_sync_reconcile_on_link_up(NULL);
@@ -12848,7 +15900,7 @@ static void test_reconcile_on_link_up_raises_when_pico_ceiling_is_unknown(void)
     memset(&dummy_safety, 0, sizeof(dummy_safety));
     reconcile_test_reset();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_zones.cfg.zones[0].max_temp_c = 1200.0f;
 
     // safety_ceiling_sync_get_current_pico_ceiling() reads safety_cfg_store's
@@ -13724,6 +16776,115 @@ static int kct_setparam_count_for(uint16_t param_id)
     return n;
 }
 
+/* M2/M3: the sweep push derives zone_ct_channel for a non-identity map, refuses a zone spanning two CTs, and says why. */
+static void ct_push_setup(uint8_t thermo_count)
+{
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+    test_link_reset();
+    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
+    s_zones.cfg.thermo_count = thermo_count;
+    s_cfg_refetch_ok = true;
+    s_cfg_refetch_applies_staged = true;
+    s_hw_safety = (SafetyLinkClass *)1;
+}
+
+static int setparam_index_of(uint16_t id)
+{
+    for (int i = 0; i < s_setparam_count && i < TEST_SETPARAM_LOG_MAX; i++) {
+        if (s_setparam_log[i].param_id == id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void test_zone_sweep_push_ct_map_remap_commits_zone_ct_channel(void)
+{
+    TEST_SECTION("zone_sweep_push_ct_channel_map -- M2: a remapped map also commits zone_ct_channel per zone");
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x07;
+    s_ct_derive.relay_for_ch[0] = 1; s_ct_derive.zone_for_ch[0] = 1;
+    s_ct_derive.relay_for_ch[1] = 0; s_ct_derive.zone_for_ch[1] = 0;
+    s_ct_derive.relay_for_ch[2] = 2; s_ct_derive.zone_for_ch[2] = 2;
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0x07 && s_sweep.ct_map_reason[0] == '\0', "M2: the remapped map commits cleanly");
+    TEST_CHECK(s_commit_count == 1, "M2: one COMMIT_CONFIG carries map and zone_ct_channel together");
+    int i0 = setparam_index_of(0x0320u), i1 = setparam_index_of(0x0321u), i2 = setparam_index_of(0x0322u);
+    TEST_CHECK(i0 >= 0 && i1 >= 0 && i2 >= 0, "M2: all three zone_ct_channel ids are staged");
+    TEST_CHECK(i0 >= 0 && s_setparam_log[i0].value.u8_val == 1 && i1 >= 0 && s_setparam_log[i1].value.u8_val == 0 &&
+                   i2 >= 0 && s_setparam_log[i2].value.u8_val == 2,
+               "M2: zone 0 reads CT 1, zone 1 reads CT 0, zone 2 reads CT 2");
+
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x07;
+    for (uint8_t c = 0; c < 3; c++) { s_ct_derive.relay_for_ch[c] = c; s_ct_derive.zone_for_ch[c] = c; }
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0x07 && setparam_index_of(0x0320u) < 0,
+               "M2 control: an identity map (relay c on CT c, zone c) stays on the legacy arm, no zone_ct_channel written");
+    s_hw_safety = NULL;
+    s_cfg_refetch_applies_staged = false;
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+}
+
+static void test_zone_sweep_push_ct_map_zone_spanning_two_cts_is_refused(void)
+{
+    TEST_SECTION("zone_sweep_push_ct_channel_map -- M3: a zone whose relays land on two CTs is not committed");
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x03;
+    s_ct_derive.relay_for_ch[0] = 0; s_ct_derive.zone_for_ch[0] = 0;
+    s_ct_derive.relay_for_ch[1] = 1; s_ct_derive.zone_for_ch[1] = 0; /* zone 0 owns relays 0 and 1 */
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0, "M3: nothing reported as derived");
+    TEST_CHECK(strstr((const char *)s_sweep.ct_map_reason, "zone 1 spans CT 0 and 1; S14 covers only one") != NULL,
+               "M3: the result names the zone and both CTs");
+    TEST_CHECK(s_setparam_count == 0 && s_commit_count == 0, "M3: no SET_PARAM and no commit");
+
+    /* A remapped map with a present zone that owns no channel cannot be paired either. */
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x03;
+    s_ct_derive.relay_for_ch[0] = 1; s_ct_derive.zone_for_ch[0] = 1;
+    s_ct_derive.relay_for_ch[1] = 0; s_ct_derive.zone_for_ch[1] = 0;
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0 && strstr((const char *)s_sweep.ct_map_reason, "zone 3 has no CT channel") != NULL,
+               "M2: a remapped map that leaves a present zone without a CT is not committed, and says why");
+    TEST_CHECK(s_setparam_count == 0 && s_commit_count == 0, "M2: nothing staged for the refused map");
+    s_hw_safety = NULL;
+    s_cfg_refetch_applies_staged = false;
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+}
+
+static void test_zone_sweep_push_ct_map_relay3_refusal_note_and_unstage(void)
+{
+    TEST_SECTION("zone_sweep_push_ct_channel_map -- relay 3 refused by an older Pico: note, back-out, nothing derived");
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x07;
+    s_ct_derive.relay_for_ch[0] = 3; s_ct_derive.zone_for_ch[0] = 0;
+    s_ct_derive.relay_for_ch[1] = 1; s_ct_derive.zone_for_ch[1] = 1;
+    s_ct_derive.relay_for_ch[2] = 2; s_ct_derive.zone_for_ch[2] = 2;
+    s_commit_rejected = true;
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0, "relay 3 rejected: nothing reported as derived");
+    TEST_CHECK(strstr((const char *)s_sweep.ct_map_reason, "relay id 3: update the safety processor") != NULL,
+               "the result tells the operator to update the safety processor");
+    int first_map = setparam_index_of(0x0106u);
+    bool restaged = false;
+    for (int i = first_map + 1; first_map >= 0 && i < s_setparam_count && i < TEST_SETPARAM_LOG_MAX; i++) {
+        if (s_setparam_log[i].param_id == 0x0106u) {
+            restaged = true; /* the second 0x0106 write is the unstage repair */
+        }
+    }
+    TEST_CHECK(restaged, "the staged map channel is backed out after the rejected commit");
+    TEST_CHECK(s_ct_derive.map_push_failed, "the push is flagged failed so the k_ct push does not stack on it");
+    s_commit_rejected = false;
+    s_hw_safety = NULL;
+    s_cfg_refetch_applies_staged = false;
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+}
+
 static void test_zone_sweep_push_k_ct_happy_path_writes_and_confirms(void)
 {
     TEST_SECTION("zone_sweep_push_k_ct_v_per_a -- stages, commits, and confirms by read-back");
@@ -13892,9 +17053,13 @@ static void test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guar
     TEST_CHECK(zone_normals_set(1, 3.0f), "zone 1 has a measured normal under the OLD scale");
     s_cfg_refetch_applies_staged = true; // a Pico that genuinely applies every commit
     s_hw_safety = (SafetyLinkClass *)1;
+    g_stub_kcfg_refresh_calls = 0;
 
     zone_sweep_push_kct_and_inormal();
 
+    TEST_CHECK((kcfg_ids_have(0x0308u) || kcfg_ids_have(0x0309u) || kcfg_ids_have(0x030Au)) &&
+                   (kcfg_ids_have(0x031Au) || kcfg_ids_have(0x031Bu) || kcfg_ids_have(0x031Cu)),
+               "KCFG-STALE: a confirmed combined sweep commit records both k_ct and i_normal_a ids");
     // k_new = k_old * ratio = 0.0333 * (15.0/30.0) = 0.01665.
     TEST_CHECK(s_sweep.k_ct_derived_mask != 0, "the k_ct change is confirmed and derived");
     TEST_CHECK(s_sweep.k_ct_reason[0] == '\0', "a confirmed k_ct write says nothing");
@@ -13936,6 +17101,145 @@ static void test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guar
 
     s_hw_safety = NULL;
     s_ct_topology_summed = false;
+    memset(&s_zone_normals.cfg, 0, sizeof(s_zone_normals.cfg));
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+static void sweep_cache_moves_hook(void)
+{
+    test_cfg_set_f32(0x0309u, 0.5f, true); // channel 1's committed k_ct changes under us
+}
+
+static void test_zone_sweep_forward_success_refreshes_and_backout_does_not(void)
+{
+    TEST_SECTION("KCFG-STALE: a sweep push refreshes the slot only on its FORWARD success (confirmed + a DIAG "
+                 "applied after the commit says persisted); the back-out/unstage paths record nothing");
+
+    // ct_map (remap, so zone_ct_channel is committed too) -- confirmed.
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x07;
+    s_ct_derive.relay_for_ch[0] = 1; s_ct_derive.zone_for_ch[0] = 1;
+    s_ct_derive.relay_for_ch[1] = 0; s_ct_derive.zone_for_ch[1] = 0;
+    s_ct_derive.relay_for_ch[2] = 2; s_ct_derive.zone_for_ch[2] = 2;
+    s_cfg_refetch_applies_staged = true;
+    g_stub_kcfg_refresh_calls = 0;
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0x07, "ct_map push confirms");
+    TEST_CHECK(kcfg_ids_have(0x0106u) && kcfg_ids_have(0x0108u) && kcfg_ids_have(0x0320u) &&
+                   kcfg_ids_have(0x0322u) && g_stub_kcfg_refresh_calls == 6,
+               "ct_map forward success records the three map ids and the three zone_ct_channel ids");
+
+    // ct_map -- read-back disagrees, staged buffer is backed out: nothing recorded.
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x07;
+    s_ct_derive.relay_for_ch[0] = 1; s_ct_derive.zone_for_ch[0] = 1;
+    s_ct_derive.relay_for_ch[1] = 0; s_ct_derive.zone_for_ch[1] = 0;
+    s_ct_derive.relay_for_ch[2] = 2; s_ct_derive.zone_for_ch[2] = 2;
+    s_cfg_refetch_applies_staged = false;
+    g_stub_kcfg_refresh_calls = 0;
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0, "ct_map unconfirmed derives nothing");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "ct_map back-out records nothing");
+    s_hw_safety = NULL;
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+
+    // k_ct -- confirmed.
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = true;
+    s_hw_safety = (SafetyLinkClass *)1;
+    g_stub_kcfg_refresh_calls = 0;
+    g_stub_snapshot_calls = 0;
+    g_stub_note_send_calls = 0;
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 3 && kcfg_ids_have(0x0308u) && kcfg_ids_have(0x030Au),
+               "k_ct forward success records exactly the three k_ct ids");
+    TEST_CHECK(g_stub_snapshot_calls >= 1 && g_stub_note_send_calls == g_stub_snapshot_calls,
+               "the sweep takes the dependents snapshot and notes the commit send before COMMIT_CONFIG");
+
+    // k_ct -- unconfirmed read-back (back-out path calls the confirm again with the prior values): nothing.
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = false;
+    g_stub_kcfg_refresh_calls = 0;
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "k_ct back-out (its own landed-confirm of the restored values) records nothing");
+
+    // k_ct -- RAM-only apply (DIAG still volatile-dirty).
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = true;
+    g_stub_diag_persisted = false;
+    g_stub_kcfg_refresh_calls = 0;
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(s_sweep.k_ct_derived_mask == 0x07 && g_stub_kcfg_refresh_calls == 0, "a RAM-only apply records nothing");
+    g_stub_diag_persisted = true;
+
+    // k_ct -- another writer moves the cache inside the persisted-DIAG wait: not ours any more, record nothing.
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = true;
+    g_stub_since_hook = sweep_cache_moves_hook;
+    g_stub_kcfg_refresh_calls = 0;
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(s_sweep.k_ct_derived_mask == 0x07, "cache-moved case: the push itself confirmed");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "a cache value that changed after the confirm is not recorded");
+    g_stub_since_hook = NULL;
+
+    // k_ct -- a DIAG drained INSIDE the commit send must not count (the mark is sampled after the send); no
+    // later DIAG arrives, so there is nothing to believe.
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = true;
+    g_stub_diag_during_send = 1;
+    g_stub_diag_later = false;
+    g_stub_kcfg_refresh_calls = 0;
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(s_sweep.k_ct_derived_mask == 0x07, "drained-DIAG case: the push still confirmed");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "a DIAG drained during the commit send is not post-commit proof");
+    g_stub_diag_during_send = 0;
+    g_stub_diag_later = true;
+
+    // k_ct -- only a DIAG that predates the commit is available: never believed.
+    kct_setup_clean_run();
+    s_ct_derive.measured_total_a = 60.0f;
+    s_cfg_refetch_applies_staged = true;
+    g_stub_diag_fresh = false;
+    g_stub_kcfg_refresh_calls = 0;
+    zone_sweep_push_k_ct_v_per_a();
+    TEST_CHECK(s_sweep.k_ct_derived_mask == 0x07, "stale-DIAG case: the push still confirmed");
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "a stale (pre-commit) DIAG records nothing");
+    g_stub_diag_fresh = true;
+
+    s_hw_safety = NULL;
+    s_cfg_refetch_applies_staged = false;
+}
+
+static void test_zone_sweep_unconfirmed_commit_does_not_refresh_slot(void)
+{
+    TEST_SECTION("KCFG-STALE: a sweep commit whose read-back does NOT show the values landed must not refresh "
+                 "the active slot's Pico half");
+    kct_setup_clean_summed_run();
+    s_ct_topology_summed = true;
+    s_ct_derive.measured_total_a = 15.0f;
+    s_zones.cfg.thermo_count = 3;
+    nvs_test_enable(true);
+    nvs_test_clear();
+    memset(&s_zone_normals.cfg, 0, sizeof(s_zone_normals.cfg));
+    TEST_CHECK(zone_normals_set(1, 3.0f), "zone 1 has a measured normal");
+    s_cfg_refetch_ok = false; // the read-back cannot confirm the commit landed
+    s_hw_safety = (SafetyLinkClass *)1;
+    g_stub_kcfg_refresh_calls = 0;
+
+    zone_sweep_push_kct_and_inormal();
+
+    TEST_CHECK(g_stub_kcfg_refresh_calls == 0, "no refresh for an unconfirmed sweep commit");
+
+    s_hw_safety = NULL;
+    s_ct_topology_summed = false;
+    s_cfg_refetch_ok = true;
     memset(&s_zone_normals.cfg, 0, sizeof(s_zone_normals.cfg));
     nvs_test_enable(false);
     nvs_test_clear();
@@ -14297,6 +17601,95 @@ static void test_stored_short_window_is_raised_on_load(void)
 }
 
 /* ------------------------------------------------------------------------
+ * HWINDOW-G3 (candidate B): the heater window use limit is 60 s. Writes above it are refused, a stored
+ * value up to the 600 s load limit still loads and is clamped at use by zones_config_get_heater_cfg().
+ * ---------------------------------------------------------------------- */
+static void test_hwindow_use_limit(void)
+{
+    TEST_SECTION("HWINDOW-G3 -- write refuses > 60000, getter clamps, stored 180000 still loads");
+    const char *reason = "unset";
+
+    /* HTTP door (the zones page and the wizard both POST through it). */
+    TEST_CHECK(post_body_with_window("60000", "0", &reason), "POST window 60000 accepted");
+    TEST_CHECK(post_body_with_window("30000", "0", &reason), "POST window 30000 accepted");
+    TEST_CHECK(!post_body_with_window("60001", "0", &reason), "POST window 60001 refused");
+    TEST_CHECK(reason && strstr(reason, "between 30 and 60 seconds") != NULL, "the refusal says 30 to 60 seconds");
+    TEST_CHECK(!post_body_with_window("180000", "0", &reason), "POST window 180000 refused");
+    TEST_CHECK(!post_body_with_window("600000", "0", &reason), "POST window 600000 refused");
+
+    /* A missing or non-numeric field keeps its own message; the range message is only for out-of-range. */
+    TEST_CHECK(!post_body_with_window("abc", "0", &reason), "POST window abc refused");
+    TEST_CHECK(reason && strstr(reason, "missing or not a number") != NULL && strstr(reason, "between 30") == NULL,
+               "a non-numeric window says missing or not a number, not the range");
+    {
+        const char *body_nowin =
+            "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+            "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+            "z0_maxtemp=1300&z0_mintemp=-20&z0_minon=0&z0_minoff=2000&z0_timingprofile=0";
+        zone_cfg_t cur = make_stored_zone();
+        zone_cfg_t o;
+        memset(&o, 0, sizeof(o));
+        const char *why = "unset";
+        TEST_CHECK(!zones_http_parse_zone_fields(body_nowin, 0, 1, 4, 1, &cur, &o, &why), "POST without z0_window refused");
+        TEST_CHECK(why && strstr(why, "missing or not a number") != NULL, "a missing window says so, not the range");
+    }
+
+    /* Setter door (any non-HTTP writer). */
+    zones_cfg_t saved = s_zones.cfg;
+    zones_cfg_t cfg;
+    make_minimal_valid_cfg(&cfg);
+    s_zones.cfg = cfg;
+    TEST_CHECK(zones_config_set_heater_cfg(0, 60000.0f, 10000.0f, 2000.0f), "setter accepts 60000");
+    TEST_CHECK(zones_config_set_heater_cfg(0, 30000.0f, 10000.0f, 2000.0f), "setter accepts 30000");
+    TEST_CHECK(!zones_config_set_heater_cfg(0, 60001.0f, 10000.0f, 2000.0f), "setter refuses 60001");
+    TEST_CHECK(!zones_config_set_heater_cfg(0, 180000.0f, 10000.0f, 2000.0f), "setter refuses 180000");
+
+    /* Restore door: accepts what a stored config may hold (up to the load limit). */
+    TEST_CHECK(zones_config_set_heater_cfg_no_save(0, 180000.0f, 30000.0f, 2000.0f), "restore setter accepts 180000");
+    TEST_CHECK(!zones_config_set_heater_cfg_no_save(0, 600001.0f, 30000.0f, 2000.0f), "restore setter refuses > load limit");
+
+    /* Getter clamp. */
+    float w, on, off;
+    TEST_CHECK(zones_config_get_heater_cfg(0, &w, &on, &off), "getter ok");
+    TEST_CHECK_NEAR(w, 60000.0f, 1e-6, "stored 180000 is used as 60000");
+    TEST_CHECK_NEAR(on, 20000.0f, 1e-6, "min_on 30000 is cut to window/3 so 3x min_on still fits the window");
+    TEST_CHECK_NEAR(off, 2000.0f, 1e-6, "a small min_off is untouched");
+    TEST_CHECK(w >= 3.0f * (on > 10000.0f ? on : 10000.0f), "window >= 3x effective min_on after the clamp");
+    const float in[] = {60001.0f, 180000.0f, 600000.0f, 30000.0f, 60000.0f};
+    const float want[] = {60000.0f, 60000.0f, 60000.0f, 30000.0f, 60000.0f};
+    for (unsigned i = 0; i < sizeof(in) / sizeof(in[0]); i++) {
+        s_zones.cfg.zones[0].heater_window_ms = in[i];
+        s_zones.cfg.zones[0].heater_min_on_ms = 0.0f;
+        s_zones.cfg.zones[0].heater_min_off_ms = 0.0f;
+        TEST_CHECK(zones_config_get_heater_cfg(0, &w, &on, &off), "getter ok");
+        TEST_CHECK_NEAR(w, want[i], 1e-6, "window clamped to the use limit, shorter values untouched");
+    }
+    s_zones.cfg.zones[0].heater_window_ms = 0.0f;
+    TEST_CHECK(zones_config_get_heater_cfg(0, &w, &on, &off) && w == 0.0f, "0 (not configured) stays 0");
+    s_zones.cfg.zones[0].heater_window_ms = 180000.0f;
+    s_zones.cfg.zones[0].heater_min_off_ms = 60000.0f;
+    zones_config_get_heater_cfg(0, &w, &on, &off);
+    TEST_CHECK_NEAR(off, 20000.0f, 1e-6, "a long min_off is cut to window/3 when the clamp fires");
+    s_zones.cfg = saved;
+
+    /* A stored config with a 180 s window and a 30 s min_on still loads, every other field kept. */
+    zones_cfg_t stored;
+    make_minimal_valid_cfg(&stored);
+    stored.zones[0].heater_window_ms = 180000.0f;
+    stored.zones[0].heater_min_on_ms = 30000.0f;
+    stored.zones[0].pid_kp = 1.25f;
+    stored.crc32 = 0;
+    stored.crc32 = zones_config_json_compute_crc(&stored);
+    zones_cfg_t out;
+    zones_decode_result_t r = zones_config_json_decode_blob(&stored, sizeof(stored), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_OK, "a stored 180000 window decodes");
+    TEST_CHECK(zones_config_json_validate(&out, &reason), "and validates");
+    TEST_CHECK_NEAR(out.zones[0].heater_window_ms, 180000.0f, 1e-6, "the stored window is kept as stored");
+    TEST_CHECK_NEAR(out.zones[0].heater_min_on_ms, 30000.0f, 1e-6, "min_on kept");
+    TEST_CHECK_NEAR(out.zones[0].pid_kp, 1.25f, 1e-6, "every other field kept");
+}
+
+/* ------------------------------------------------------------------------
  * sanity_rate_c_per_min -- thermal_guard.c guard 1's minimum rise rate, the
  * dead-element check, editable per zone on the Zones page as z%u_sanity.
  * 2026-08-29: this bench's zone 0 carried 5.0 C/min (a real kiln's figure)
@@ -14342,7 +17735,7 @@ static void test_post_sanity_rate_bounds(void)
      * the bound is decorative. */
     TEST_CHECK(!post_body_with_sanity("-0.2", &reason),
                "a negative minimum rise rate is meaningless and must be refused");
-    TEST_CHECK(reason && strstr(reason, "sanity_rate_c_per_min") != NULL,
+    TEST_CHECK(reason && strstr(reason, "Minimum rise rate") != NULL,
                "the refusal names the field, so the page can say which one");
     TEST_CHECK(!post_body_with_sanity("20.1", &reason),
                "above the 20 C/min ceiling is refused -- a rate no kiln sustains would trip everything");
@@ -14377,7 +17770,7 @@ static void test_validate_rejects_out_of_range_sanity_rate(void)
         const char *reason = NULL;
         TEST_CHECK(!zones_config_json_validate(&cfg, &reason),
                    "500 C/min does not validate, whichever door it came through");
-        TEST_CHECK(reason && strstr(reason, "sanity_rate_c_per_min") != NULL,
+        TEST_CHECK(reason && strstr(reason, "Minimum rise rate") != NULL,
                    "the reason names the field");
     }
     {
@@ -14427,6 +17820,7 @@ static void make_fully_populated_cfg_poisoned(zones_cfg_t *cfg, uint8_t poison)
     cfg->safety_tc_type = 3;
     cfg->timing_profile_count = MAX31856_CHANNEL_COUNT;
     cfg->pc_link_abort_silence_ms = 30000.5f;
+    cfg->kiln_volume_dl = 1970; /* a real field now, not padding */
 
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         zone_cfg_t *zc = &cfg->zones[z];
@@ -14495,6 +17889,7 @@ static void make_fully_populated_cfg_poisoned(zones_cfg_t *cfg, uint8_t poison)
         zc->error_band_c = 2.5f + (float)z;
         zc->rate_band_c_per_s = 0.5f + (float)z;
         zc->relay_type = 1;
+        zc->model_source = (uint8_t)(z % 3); /* v28: a real field now, no longer padding */
         zc->progress_band_c = 3.5f + (float)z;
         zc->zone_type = 0;
         zc->failsafe_state = 0;
@@ -14506,6 +17901,12 @@ static void make_fully_populated_cfg_poisoned(zones_cfg_t *cfg, uint8_t poison)
         zc->model_fit_ambient_c = 20.0f + (float)z;
         zc->coil_power_w = 1500.0f + (float)z;
         zc->autotune_baseline_k_dc = 6.5f + (float)z;
+        zc->loss_alpha = 2.0e-4f + 1.0e-5f * (float)z; /* v29 loss model: valid, distinct per zone */
+        zc->loss_beta = 1.0e-13f + 1.0e-14f * (float)z;
+        zc->loss_t_amb_c = 20.0f + (float)z;
+        zc->loss_t_lo_c = 100.0f + (float)z;
+        zc->loss_t_hi_c = 1100.0f + (float)z;
+        zc->loss_source = (uint8_t)(1 + (z % 2));
     }
     for (uint8_t t = 0; t < MAX31856_CHANNEL_COUNT; t++) {
         zone_timing_profile_t *tp = &cfg->timing_profiles[t];
@@ -14528,6 +17929,90 @@ static void make_fully_populated_cfg_poisoned(zones_cfg_t *cfg, uint8_t poison)
 static void make_fully_populated_cfg(zones_cfg_t *cfg)
 {
     make_fully_populated_cfg_poisoned(cfg, 0x00);
+}
+
+/* C1 review fix: the canonical form of a pre-v28 blob depends only on its REAL fields. Padding at the
+ * model_source offset (0x7F, a stale value) must not reach the hash, and a v28 blob's real model_source must. */
+static void test_canonical_pre_v28_ignores_model_source_padding(void)
+{
+    TEST_SECTION("zones_config_export_canonical -- a pre-v28 blob canonicalises model_source to 0 whatever its "
+                 "padding held; pre_v27/pre_v28 legacy forms stay shorter; validate refuses a v28 0x7F");
+    zones_cfg_t a, b;
+    make_fully_populated_cfg(&a);
+    a.version = 27;
+    a.zones[0].model_source = 0x7F;
+    b = a;
+    b.zones[0].model_source = 0;
+    uint8_t ba[ZONES_CONFIG_BLOB_MAX_SIZE], bb[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t la = 0, lb = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v28(&a, ba, sizeof(ba), &la) &&
+                   zones_config_export_canonical_pre_v28(&b, bb, sizeof(bb), &lb),
+               "both pre_v28 exports succeed");
+    TEST_CHECK(la == lb && memcmp(ba, bb, la) == 0, "the v27 canonical form never carries model_source (0x7F == 0)");
+    zones_cfg_t c = a;
+    c.version = 28;
+    c.zones[0].model_source = 2;
+    uint8_t bc[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t lc = 0;
+    TEST_CHECK(zones_config_export_canonical(&c, bc, sizeof(bc), &lc), "current export succeeds");
+    uint8_t bd[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t ld = 0;
+    TEST_CHECK(zones_config_export_canonical(&a, bd, sizeof(bd), &ld), "current export of the 0x7F struct succeeds");
+    TEST_CHECK(lc == ld && memcmp(bd, bc, lc) != 0, "the current canonical form carries model_source");
+    uint8_t p27[ZONES_CONFIG_BLOB_MAX_SIZE], p28[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t l27 = 0, l28 = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v27(&a, p27, sizeof(p27), &l27) &&
+                   zones_config_export_canonical_pre_v28(&a, p28, sizeof(p28), &l28),
+               "legacy forms export");
+    TEST_CHECK(l28 < ld && l27 < l28, "pre_v28 form is shorter than canonical; pre_v27 shorter still");
+    const char *why = "";
+    zones_cfg_t v;
+    make_minimal_valid_cfg(&v);
+    v.version = ZONES_CFG_VERSION;
+    v.zones[0].model_k_dc = 10.0f;
+    v.zones[0].model_source = ZONE_MODEL_SOURCE_ISOLATED;
+    TEST_CHECK(zones_config_json_validate(&v, &why), "control: a valid v28 cfg with a sourced model validates");
+    v.zones[0].model_source = 0x7F;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "out of range") != NULL,
+               "validate refuses a v28 blob with model_source 0x7F");
+    v.zones[0].model_source = ZONE_MODEL_SOURCE_NONE;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "model_source") != NULL,
+               "validate refuses a v28 zone with a model (k>0) and source NONE");
+    v.zones[0].model_k_dc = 0.0f;
+    v.zones[0].model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "model_source") != NULL,
+               "validate refuses a v28 zone with a source but no model (k == 0)");
+    TEST_CHECK(zones_config_json_validate_load_tolerant(&v, &why),
+               "the load-tolerant validator does not refuse over it (the load path coerces instead)");
+    v.version = 27;
+    v.zones[0].model_source = 0;
+    v.zones[0].model_k_dc = 10.0f;
+    TEST_CHECK(zones_config_json_validate(&v, &why), "an older-version candidate (padding normalised to 0) is not refused");
+
+    /* Load path (review fix): a stored v28 config with NONE on a model, or a source on no model, is coerced
+     * (ISOLATED / NONE) rather than quarantined. */
+    {
+        zones_cfg_t src;
+        make_minimal_valid_cfg(&src);
+        src.version = ZONES_CFG_VERSION;
+        src.thermo_count = 2;
+        src.zones[0].model_k_dc = 12.0f;
+        src.zones[0].model_source = ZONE_MODEL_SOURCE_NONE;
+        src.zones[1].model_k_dc = 0.0f;
+        src.zones[1].model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+        src.crc32 = zones_config_json_compute_crc(&src);
+        zones_cfg_t out;
+        const char *reason = "";
+        zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+        TEST_CHECK(r == ZONES_DECODE_OK, "load: NONE-on-a-model / source-without-model is not a corrupt config");
+        if (r == ZONES_DECODE_OK) {
+            TEST_CHECK(out.zones[0].model_source == ZONE_MODEL_SOURCE_ISOLATED, "load: NONE on a model coerces to ISOLATED");
+            TEST_CHECK(out.zones[1].model_source == ZONE_MODEL_SOURCE_NONE, "load: a source with no model coerces to NONE");
+        }
+    }
 }
 
 static void test_canonical_round_trip_byte_identical_and_hash_stable(void)
@@ -14747,7 +18232,21 @@ static void test_zone_free_for_aux(void)
     TEST_CHECK(z->thermo_mask == old.thermo_mask && strcmp(z->name, old.name) == 0, "name and thermocouple kept");
     TEST_CHECK(memcmp(&s_zones.cfg.zones[0], &other, sizeof(other)) == 0, "the other zone is untouched");
 
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types(); /* hardware matches the freed zone */
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    for (uint8_t c = 0; c < MAX31856_CHANNEL_COUNT; c++) {
+        zones_config_tc_cache_invalidate(c); /* so a restore-time apply is observable */
+    }
     TEST_CHECK(zones_http_zone_restore_after_aux(1), "restore succeeds");
+    {
+        unsigned total = 0;
+        for (uint8_t c = 0; c < MAX31856_CHANNEL_COUNT; c++) {
+            total += s_cfgchan_calls[c];
+        }
+        TEST_CHECK(total == MAX31856_CHANNEL_COUNT, "restore re-applies channel tc_types (every channel resent)");
+    }
     TEST_CHECK(memcmp(&s_zones.cfg.zones[1], &old, sizeof(old)) == 0, "restore is byte-exact");
     TEST_CHECK(!zones_http_zone_restore_after_aux(1), "the saved copy is consumed by restore");
 
@@ -14904,6 +18403,188 @@ static void test_zone_restore_refuses_on_aux_conflict(void)
     nvs_test_clear();
 }
 
+/* OT-01 (owner 2026-11-28): one zone, one thermocouple. */
+static void test_ot01_one_thermocouple_per_zone(void)
+{
+    TEST_SECTION("OT-01 -- write paths refuse mask 0/multi-bit with exact texts, 1/2/4/8 accepted; thermo_count 0 refused; "
+                 "a loaded legacy config is tolerated but reports a conflict (blocks firing/autotune/readiness)");
+    zone_cfg_t current = make_stored_zone();
+    static const struct { int mask; const char *text; } bad[] = {
+        {0, "each zone needs exactly one thermocouple"},
+        {3, "a zone uses exactly one thermocouple"},
+        {6, "a zone uses exactly one thermocouple"},
+        {7, "a zone uses exactly one thermocouple"},
+        {9, "the safety thermocouple (J7) cannot be combined with other thermocouples in one zone"},
+        {16, "zone thermo_mask references an unconfigured thermocouple channel"},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char body[400];
+        snprintf(body, sizeof(body),
+                 "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=%d&z0_timingprofile=0&"
+                 "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+                 "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0", bad[i].mask);
+        zone_cfg_t out;
+        memset(&out, 0, sizeof(out));
+        const char *why = "unset";
+        TEST_CHECK(!zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &why), "multi/zero mask refused on POST");
+        TEST_CHECK(strcmp(why, bad[i].text) == 0, bad[i].text);
+    }
+    static const int good[] = {1, 2, 4};
+    for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
+        char body[400];
+        snprintf(body, sizeof(body),
+                 "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=%d&z0_timingprofile=0&"
+                 "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+                 "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0", good[i]);
+        zone_cfg_t out;
+        memset(&out, 0, sizeof(out));
+        const char *why = "unset";
+        TEST_CHECK(zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &why) && out.thermo_mask == good[i],
+                   "single-bit mask accepted on POST");
+    }
+
+    /* Accessor setter. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
+    s_zones.cfg.zones[1].thermo_mask = 0x02u;
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(0, 0x00u), "setter refuses mask 0 on an active zone");
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(0, 0x03u), "setter refuses a multi-channel mask");
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(0, 0x04u), "setter accepts a single channel");
+
+    /* thermo_count 0 on POST. */
+    run_zones_post("thermo_count=0&z0_name=x&relay_count=0&tp0_name=Default");
+    TEST_CHECK(s_test_err_called && strcmp(s_test_err_msg, "at least one zone is required") == 0,
+               "POST thermo_count=0 refused with 'at least one zone is required'");
+
+    /* Legacy config: loads (tolerant validate), strict validate refuses, conflict blocks firing start. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = 0x03u;
+    s_zones.cfg.zones[1].thermo_mask = 0x04u;
+    const char *why = NULL;
+    TEST_CHECK(zones_config_json_validate_load_tolerant(&s_zones.cfg, &why), "legacy multi-bit mask still loads");
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why), "strict validate refuses a multi-bit mask");
+    char msg[96];
+    TEST_CHECK(zones_config_get_live_conflict(msg, sizeof(msg)) && strcmp(msg, "zone 1 must use exactly one thermocouple") == 0,
+               "firing start / autotune / readiness conflict names the zone");
+    s_zones.cfg.zones[0].thermo_mask = 0x00u;
+    TEST_CHECK(zones_config_json_validate_load_tolerant(&s_zones.cfg, &why), "legacy mask 0 still loads");
+    TEST_CHECK(zones_config_get_live_conflict(msg, sizeof(msg)) && strstr(msg, "zone 1 must use exactly one") != NULL,
+               "mask 0 on an active zone is a conflict too");
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
+    TEST_CHECK(!zones_config_get_live_conflict(msg, sizeof(msg)), "single-bit masks: no conflict");
+}
+
+/* A1/A3 (ZONE_SENSOR_RELAY_FLEX_PLAN): the J7 safety thermocouple as a zone's sensor. */
+static void test_j7_zone_mask_rule_and_accessors(void)
+{
+    TEST_SECTION("J7 zone -- mask rule, exclusivity, cal refusal, tc_type, validate, parse");
+    TEST_CHECK(zones_thermo_mask_valid(THERMO_MASK_SAFETY_TC, 2), "exact bit 3 is valid whatever thermo_count");
+    TEST_CHECK(zones_thermo_mask_valid(0x03u, 2), "ESP channels within thermo_count stay valid");
+    TEST_CHECK(!zones_thermo_mask_valid(THERMO_MASK_SAFETY_TC | 0x01u, 3), "J7 never mixes with an ESP channel");
+    TEST_CHECK(zones_thermo_mask_valid(0x04u, 2), "A6: a channel past the zone count is valid (any thermocouple for any zone)");
+    TEST_CHECK(!zones_thermo_mask_valid(0x10u, 3), "bit 4 refused");
+    uint8_t two[2] = { THERMO_MASK_SAFETY_TC, THERMO_MASK_SAFETY_TC };
+    TEST_CHECK(zones_thermo_mask_safety_tc_count(two, 2) == 2, "J7 zone counter");
+
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.safety_tc_type = 5;
+    s_zones.cfg.zones[0].cal_offset_c = 3.5f;
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(0, THERMO_MASK_SAFETY_TC), "zone 0 accepts J7");
+    TEST_CHECK(s_zones.cfg.zones[0].cal_offset_c == 0.0f, "moving a zone onto J7 zeroes its cal offset");
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(0, THERMO_MASK_SAFETY_TC), "re-asserting J7 is idempotent");
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(1, THERMO_MASK_SAFETY_TC), "a second J7 zone is refused");
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(1, THERMO_MASK_SAFETY_TC | 0x02u), "J7 + channel refused");
+    TEST_CHECK(!zones_config_set_cal_offset_no_save(0, 2.0f), "nonzero cal refused on a J7 zone");
+    TEST_CHECK(zones_config_set_cal_offset_no_save(0, 0.0f), "zero cal accepted on a J7 zone");
+    TEST_CHECK(zones_config_apply_cal(0, 500.0f) == 500.0f, "J7 zone reading passes through uncalibrated");
+    s_zones.cfg.zones[1].cal_offset_c = 2.0f;
+    TEST_CHECK(zones_config_apply_cal(1, 500.0f) == 502.0f, "an ESP zone still gets its cal");
+    uint8_t tt = 0;
+    TEST_CHECK(zones_config_get_tc_type(0, &tt), "J7 zone tc_type getter returns the stored per-zone field");
+
+    const char *why = "";
+    TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "one J7 zone with zero cal validates");
+    s_zones.cfg.zones[0].cal_offset_c = 1.0f;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) && strstr(why, "cal_offset") != NULL,
+               "validate refuses nonzero cal on a J7 zone");
+    s_zones.cfg.zones[0].cal_offset_c = 0.0f;
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) && strstr(why, "only one zone") != NULL,
+               "validate refuses two J7 zones");
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC | 0x01u;
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why), "validate refuses J7 mixed with a channel");
+    s_zones.cfg.zones[1].thermo_mask = 0x02u;
+
+    zone_cfg_t current = make_stored_zone();
+    zone_cfg_t out;
+    memset(&out, 0, sizeof(out));
+    const char *body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=8&"
+                       "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+                       "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
+    const char *err_reason = "unset";
+    s_j7_peer_ok_stub = true; /* v19 peer: the strict write rule accepts a J7 zone */
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    TEST_CHECK(zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &err_reason) &&
+                   out.thermo_mask == THERMO_MASK_SAFETY_TC,
+               "POST parse accepts thermo_mask=8 (J7) with a v19 peer");
+    zones_config_json_set_j7_peer_provider(NULL);
+    s_j7_peer_ok_stub = false;
+    body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=9&"
+           "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+           "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
+    TEST_CHECK(!zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &err_reason),
+               "POST parse refuses thermo_mask=9 (J7 + channel 0)");
+
+    /* A6: any thermocouple for any zone, out of order, independent of the zone count. */
+    {
+        uint8_t ooo[3] = { 0x04u, 0x01u, 0x02u }; /* zone0=ch2, zone1=ch0, zone2=ch1 */
+        uint8_t ch = 9, za = 9, zb = 9;
+        TEST_CHECK(!zones_thermo_mask_find_shared(ooo, 3, &ch, &za, &zb), "A6: out-of-order 3-zone masks share nothing");
+        uint8_t dup[3] = { 0x04u, 0x01u, 0x04u };
+        TEST_CHECK(zones_thermo_mask_find_shared(dup, 3, &ch, &za, &zb) && ch == 2 && za == 0 && zb == 2,
+                   "A6: shared channel found with its zones");
+        uint8_t jdup[2] = { THERMO_MASK_SAFETY_TC, THERMO_MASK_SAFETY_TC };
+        TEST_CHECK(zones_thermo_mask_find_shared(jdup, 2, &ch, &za, &zb) && ch == 3, "A6: J7 counts as a channel");
+        uint8_t multi[2] = { 0x03u, 0x02u };
+        TEST_CHECK(zones_thermo_mask_find_shared(multi, 2, &ch, &za, &zb) && ch == 1, "A6: overlap inside a multi-channel mask");
+    }
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = 0x04u; /* zone 0 = ch2 with only 2 zones configured */
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC;
+    why = "";
+    TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "A6: 2 zones, zone0=ch2 and zone1=J7 validates");
+    s_zones.cfg.zones[1].thermo_mask = 0x04u;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) &&
+                   strcmp(why, "TC2 is assigned to zone 1 and zone 2") == 0,
+               "A6: two zones on one channel refused with the exact message");
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
+    s_zones.cfg.zones[1].thermo_mask = 0x01u;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) &&
+                   strcmp(why, "TC0 is assigned to zone 1 and zone 2") == 0,
+               "TC0 named TC0 in the duplicate refusal");
+    s_zones.cfg.zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) && why != NULL,
+               "two J7 zones refused");
+    s_zones.cfg.zones[0].thermo_mask = 0x04u;
+    s_zones.cfg.zones[1].thermo_mask = 0x04u;
+    s_zones.cfg.zones[1].thermo_mask = 0x01u;
+    s_zones.cfg.zones[0].thermo_mask = 0x04u;
+    TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "A6: out-of-order 2 zones validates");
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(1, 0x02u) && zones_config_set_thermo_mask_no_save(0, 0x01u),
+               "A6: setters accept any channel regardless of zone count");
+    body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=4&"
+           "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+           "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
+    TEST_CHECK(zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &err_reason) && out.thermo_mask == 0x04u,
+               "A6: POST parse accepts channel 2 for zone 0 with 2 zones");
+}
+
 void run_test_zones_http(void)
 {
     test_zone_name_control_chars_refused();
@@ -14913,6 +18594,8 @@ void run_test_zones_http(void)
     // cfg is the only save target now, so every handler test that commits a
     // config needs it mounted: a save with cfg unmounted is refused (503).
     zh_cfg_remount_fresh();
+    test_j7_zone_mask_rule_and_accessors();
+    test_ot01_tc_link_needs_j7_rewrite_predicate();
     test_zone_free_for_aux();
     test_zone_restore_refuses_on_aux_conflict();
     test_zone_free_for_aux_nvs_failure_restores_ram();
@@ -14924,6 +18607,17 @@ void run_test_zones_http(void)
     test_gain_round_trip_at_9g_never_invalidates_any_magnitude();
     test_zones_config_set_pid_gain_tolerance_boundaries();
     test_in_range_zone_thermo_mask_legacy_fallback_unchanged();
+    test_witness_offsets_cleared_on_zone_meaning_change();
+    test_wp8b_j7_stamp_follows_pico_values();
+    test_wp8b_listener_posts_and_p2_pending_block();
+    test_wp8b_mask0_and_disable_reenable();
+    test_wp8b_tc_checked_reports_failed_clear();
+    test_witness_offsets_refused_when_zone_save_fails();
+    test_witness_offsets_clear_persisted_by_autosave_flush();
+    test_witness_offsets_undecided_boot_stamps_nothing();
+    test_zr41_thermo_mask_refusal_text();
+    test_onoff_zone_thermocouple_rule();
+    test_ot01_one_thermocouple_per_zone();
     test_old_behaviour_would_have_zeroed_it();
 
     test_parse_u8_field_rejects_trailing_garbage();
@@ -14932,13 +18626,17 @@ void run_test_zones_http(void)
     test_parse_float_field_rejects_unit_suffix();
     test_parse_float_field_accepts_clean_value();
     test_zones_post_max_simultaneous_relays_rejects_trailing_garbage();
+    test_zones_post_body_limit_is_exact();
     test_zones_post_safety_tc_type_is_ignored_even_when_garbage();
+    test_zones_post_rejects_ramp_lock_band_too_close_to_drift();
+    test_zones_post_hysteresis_refusal_follows_the_unit();
+    test_zones_post_long_refusal_is_sent_whole();
     test_zones_post_accepts_clean_minimal_body();
     test_zones_post_strict_optional_keys();
     test_zones_post_blank_guard_fields_and_pc_link();
     test_post_whole_page_cross_zone_cycle_refused();
     test_post_whole_page_cross_zone_legal_chain_accepted();
-    test_post_probe_oom_is_503();
+    test_post_whole_page_three_zone_cycle_and_omitted_zone();
     test_post_zone0_follows_zone1_accepted();
 
     test_zones_pid_post_refused_while_profile_running();
@@ -14949,6 +18647,18 @@ void run_test_zones_http(void)
     test_zones_pid_post_accepts_while_idle();
     test_zones_post_refused_by_mode_gate_before_interlock();
     test_parse_zone_fields_sheath_tau();
+    test_parse_zone_fields_model_source();
+    test_parse_zone_fields_non_grid_tau_keeps_source();
+    test_zones_model_source_setters();
+    test_c3_zone_model_at_without_loss_is_bit_identical();
+    test_c3_zone_model_at_uses_t_c_with_loss();
+    test_c3_loss_model_setter_validation();
+    test_c3_set_model_supersedes_loss_model_adaptive_keeps_it();
+    test_c3_zone_model_at_ratio_survives_adaptive_k_move();
+    test_c3_validate_loss_model_and_round_trips();
+    test_c3_zones_diag_emits_loss_model_post_carries_it();
+    test_set_model_and_pid_undecided_is_rejected_not_ok();
+    test_set_model_generation_retry_path();
     test_zones_post_sheath_tau_refused_while_running();
     test_zones_pid_post_refuses_embedded_nul();
     test_zones_pid_post_bumps_generation();
@@ -14963,6 +18673,7 @@ void run_test_zones_http(void)
     test_zones_pid_post_ignores_cal_offset();
     test_zones_pid_post_ignores_guard_thresholds();
     test_zones_pid_post_ignores_coupling_matrix();
+    test_zones_config_pid_is_set_rule();
     test_zones_pid_post_ignores_model_parameters();
     test_zones_pid_post_ignores_thermo_mask();
     test_zones_pid_post_ignores_settings_source();
@@ -14977,17 +18688,43 @@ void run_test_zones_http(void)
     test_nvs_load_from_zero_one_cycle_keeps_zero_resets_one();
     test_nvs_load_from_three_cycle_keeps_zero_and_one_resets_two();
     test_import_blob_pass1_rejects_cyclic_settings_source();
+    test_import_blob_kiln_size_from_old_and_new_slots();
     test_import_blob_pass1_accepts_acyclic_settings_source();
     test_nvs_load_from_newer_than_firmware_is_found_but_not_valid();
     test_nvs_load_from_newer_than_firmware_latches_real_load_fault();
     test_zones_http_start_refused_newer_blob_not_overwritten();
+    test_zones_http_start_blank_store_seeds_default_profile();
     test_zones_http_start_persists_migrated_blob_with_real_crc();
     test_zones_http_migration_persist_fault_latches_on_lying_write();
+    test_boot_programs_every_channel_with_owner_tc_type();
+    test_live_apply_reconfigures_changed_channels_only();
+    test_live_apply_error_resets_cache_and_resends();
+    test_live_apply_cache_invalidate_resends();
+    test_tc_apply_lock_and_thermo_mask_apply();
+    test_tc_apply_pending_reapplied_by_holder();
+    test_tc_apply_pending_during_pass2();
+    test_tc_apply_pending_set_before_wait();
+    test_tc_apply_retry_pinned();
+    test_import_blob_applies_channel_tc_types();
+    test_post_handler_moves_tc_and_reprograms();
 
     test_nvs_load_from_old_version_wrong_length_is_rejected();
     test_nvs_load_from_bad_crc_is_rejected();
     test_nvs_load_from_bad_crc_latches_real_load_fault_as_unreadable();
     test_nvs_load_from_failed_validation_is_rejected();
+    test_nvs_load_from_stored_relay_overlap_loads_and_flags();
+    test_nvs_load_from_stored_thermo_masks_loads_as_saved();
+    test_j7_peer_pre19_refused_on_save_tolerated_on_load();
+    test_ot01_tc_source_never_names_j7_zone();
+    test_ot01_import_blob_normalises_and_compare_helper_matches();
+    test_blob_import_collapses_closed_slot_links();
+    test_older_version_slot_import_and_compare_helper_agree();
+    test_ot01_post_j7_zone_tc_source_precheck_skipped();
+    test_ot01_post_j7_link_judged_by_posted_mask();
+    test_ot01_normalize_tc_j7_no_save_direct();
+    test_ot01_restore_validate_and_setter_tolerate_legacy_mask();
+    test_zones_post_relay_overlap_is_409_and_commits_nothing();
+    test_zones_post_j7_pre19_peer_is_409_and_commits_nothing();
     test_nvs_save_load_round_trip_current_version();
     test_nvs_save_dispatches_the_kiln_config_autosave();
     test_zones_saves_run_in_save_section();
@@ -15014,13 +18751,14 @@ void run_test_zones_http(void)
     test_post_then_get_round_trips_model_across_an_omitting_save();
     test_zones_diag_get_handler_round_trips_moved_fields();
     test_get_emits_autotune_baseline_k_dc();
+    test_e3x_baseline_k_dc_above_2500_round_trip();
+    test_midcurve_586_all_seeds_end_to_end();
     test_get_emits_fuzzy_model_valid();
     test_get_fuzzy_model_valid_single_sourced_past_thermo_count();
     test_get_and_diag_emit_matching_generation();
     test_zones_get_round_trip_precision_fields();
     test_zones_get_handler_max_width_response_fits_json_cap();
     test_zones_diag_get_handler_max_width_response_fits_json_cap();
-    test_tuning_rec_body_len_strips_the_idf_appended_nul();
     test_zones_get_handler_malloc_failure_returns_clean_500();
     test_zones_get_handler_succeeds_when_malloc_does_not_fail();
     test_zones_get_handler_small_gain_round_trips_at_full_precision();
@@ -15031,17 +18769,14 @@ void run_test_zones_http(void)
     test_coupling_single_cell_setter_preserves_other_cells();
     test_coupling_matrix_2026_09_02_adopted_orientation_not_transposed();
     test_settings_source_setter_round_trip_and_bounds();
-    test_nvs_load_from_v20_blob_fans_out_settings_source_to_every_group();
     test_settings_source_per_group_resolution_is_independent();
     test_tuning_quality_round_trip_asymmetric_per_zone();
     test_zones_config_set_pid_invalidates_tuning_quality();
     test_ease_off_window_mult_accessor_get_set_and_range();
     test_approach_rate_cap_accessor_get_set_and_range();
-    test_nvs_load_from_v19_blob_defaults_relay_type_to_ssr();
     test_fuzzy_bands_accessor_get_set_and_range();
     test_progress_band_c_accessor_get_set_and_range();
     test_NEGATIVE_wrong_zone_progress_band_read_is_caught();
-    test_nvs_load_from_v21_blob_defaults_progress_band_c_to_default();
     test_zone_type_accessor_get_set_and_range();
     test_zero_initialized_zone_cfg_is_heater_and_failsafe_off();
     test_nvs_load_from_v22_blob_defaults_zone_type_and_failsafe_to_zero();
@@ -15055,6 +18790,13 @@ void run_test_zones_http(void)
     test_NEGATIVE_migration_default_of_zero_instead_of_20_is_caught();
     test_settings_source_save_reload_inheritance_round_trip();
     test_settings_source_two_and_three_zone_cycles_are_refused();
+    test_import_has_cycle_thermo_count_param();
+    test_post_grow_new_slots_custom_and_closed_link_collapses();
+    test_post_closed_slot_links_collapse_to_custom();
+    test_load_normalizer_collapses_closed_slot_links();
+    test_topology_0_to_n_opens_slots_custom();
+    test_relay_count_is_inert();
+    test_topology_set_stores_hardware_relay_count();
     test_tc_type_write_is_identity_independent_of_settings_source();
 
     test_post_sanity_rate_bounds();
@@ -15067,6 +18809,7 @@ void run_test_zones_http(void)
     test_post_window_at_or_above_the_bound_is_accepted_exactly();
     test_setter_and_validate_reject_short_window();
     test_stored_short_window_is_raised_on_load();
+    test_hwindow_use_limit();
     test_stored_pre_floor_blob_is_raised_on_load_not_rejected();
 
     test_relay_name_get_set_round_trip();
@@ -15095,6 +18838,7 @@ void run_test_zones_http(void)
     test_zone_sweep_effective_ceiling_c();
     test_zone_sweep_timing_predicates();
     test_zone_sweep_hw_bindings_route_through_owner();
+    test_zone_sweep_energize_closes_k4_and_unwinds();
     test_zone_sweep_hw_read_temp_filters_bad_fault_bits();
     test_zone_sweep_run_one_zone_skips_unwired_zone();
     test_zone_sweep_run_one_zone_abort_before_energize_never_turns_relay_on();
@@ -15102,9 +18846,13 @@ void run_test_zones_http(void)
     test_zone_sweep_run_one_zone_abort_mid_run_still_forces_off();
     test_zone_sweep_run_one_zone_ceiling_hit_forces_off();
     test_zone_sweep_run_one_zone_link_loss_forces_off();
+    test_zone_sweep_run_one_zone_relays_dropped_stores_nothing();
+    test_zone_sweep_relays_dropped_hw_binding();
     test_zone_sweep_run_one_zone_energize_refused_is_a_choke_point_exit_too();
     test_zone_sweep_run_one_zone_reports_refused_result_for_crash_unack();
     test_zone_sweep_run_one_zone_temp_lost_forces_off();
+    test_zone_sweep_run_one_zone_tc_less_zone_does_not_temp_lost();
+    test_zones_config_zone_is_tc_less_onoff();
     test_zone_sweep_run_one_zone_single_invalid_poll_does_not_abort();
     test_zone_sweep_run_one_zone_trip_latched_forces_off();
     test_zone_sweep_derive_ct_channel_picks_the_dominant_channel();
@@ -15135,6 +18883,9 @@ void run_test_zones_http(void)
     test_zone_sweep_record_ct_refuses_a_zone_whose_relay_is_not_its_own_bit();
     test_zone_sweep_record_ct_refuses_two_zones_claiming_one_channel();
     test_zone_sweep_run_all_zones_never_energizes_two_zones_at_once();
+    test_zone_sweep_run_all_zones_multi_relay_zone_probes_each_relay_alone();
+    test_zone_sweep_probe_wanted_and_probe_refusal();
+    test_zone_sweep_mb_phantom_cap_and_same_zone_clamp();
     test_zone_sweep_run_all_zones_skipped_zone_records_nothing();
     test_zone_sweep_run_all_zones_energize_refused_reason_decodes_fault_words();
     test_zone_sweep_run_all_zones_energize_refused_reason_names_crash_unack();
@@ -15189,6 +18940,8 @@ void run_test_zones_http(void)
     test_zone_sweep_push_k_ct_partial_staging_failure_backs_out_what_staged();
     test_zone_sweep_push_k_ct_backout_restores_the_uncommissioned_zero();
     test_zone_sweep_push_kct_and_inormal_calibrating_sweep_arms_the_guard();
+    test_zone_sweep_unconfirmed_commit_does_not_refresh_slot();
+    test_zone_sweep_forward_success_refreshes_and_backout_does_not();
     test_zone_sweep_push_kct_and_inormal_no_kct_change_falls_back_unchanged();
 
     test_zone_sweep_plan_i_normal_nothing_measured_yet();
@@ -15205,6 +18958,10 @@ void run_test_zones_http(void)
 
     test_ct_channel_map_get_handler_sweep_and_committed_both_present();
     test_ct_channel_map_get_handler_committed_only();
+    test_ct_channel_map_get_handler_reports_relay_index_three();
+    test_zone_sweep_push_ct_map_remap_commits_zone_ct_channel();
+    test_zone_sweep_push_ct_map_zone_spanning_two_cts_is_refused();
+    test_zone_sweep_push_ct_map_relay3_refusal_note_and_unstage();
     test_ct_channel_map_get_handler_two_of_three_partial_reports_zero();
     test_ct_channel_map_get_handler_neither_present();
 
@@ -15225,6 +18982,7 @@ void run_test_zones_http(void)
     test_reconcile_on_link_up_raises_when_pico_ceiling_is_unknown();
 
     test_canonical_round_trip_byte_identical_and_hash_stable();
+    test_canonical_pre_v28_ignores_model_source_padding();
     test_canonical_import_zero_fills_even_when_buf_shorter_than_a_poisoned_struct();
     test_canonical_negative_MEMCPY_INSTEAD_OF_CANONICAL_breaks_the_round_trip();
     test_canonical_flushes_negative_zero_to_positive_zero();
@@ -15251,6 +19009,8 @@ void run_test_zones_http(void)
     test_narrow_setters_refuse_while_undecided();
     test_zones_post_failed_save_keeps_load_fault();
     test_zones_post_refuses_run_started_during_ceiling_raise();
+    test_zones_post_save_consults_the_one_gate_once();
+    test_zones_post_refuses_max_temp_below_live_reading();
     test_zones_post_refused_while_rollback_pending();
     test_zones_post_refused_while_restore_in_flight();
     test_zones_post_refused_while_async_job_busy();
@@ -15275,8 +19035,111 @@ extern void run_test_zones_blob_golden(void);
 /* test_aux_outputs_zones_side.c -- WP-1 of SPARE_RELAY_ONOFF_PLAN: validate hook + kiln-scope list. */
 extern void run_test_aux_outputs_zones_side(void);
 
+// MIDCURVE-3 end to end: the three REAL 586 C all-zones results (ownerkiln3, autotune seeds 0/1/2, docs/sim/data/midcurve/ownerkiln3/at_rows.jsonl, the RXZ lines; middle zone
+// K 8285 / 7923 / 7187 and tau 86927 / 86771 / 74419) are offered (the shared predicate), Accepted by the real commit into the real zones store (K and tau stored scaled), saved to the cfg file,
+// reloaded, served by GET /api/zones, switched to as a saved kiln configuration (the byte compare of kiln_cfg_swap) and exported and restored as a backup.
+static void zfa_seed(void);
+static az_accept_plan_t midcurve_plan_586(float mid_k, float mid_tau)
+{
+    az_accept_plan_t p;
+    memset(&p, 0, sizeof(p));
+    p.tuned_mask = 0x07u;
+    p.t_test_c = 586.099976f;
+    p.t_amb_c = 23.2000008f;
+    p.t_cp_c = 445.375f;
+    const float K[3] = {927.376221f, mid_k, 1397.71594f};
+    const float TAU[3] = {8036.29834f, mid_tau, 12667.2256f};
+    const float KP[3] = {0.0195388868f, 0.00383281708f, 0.0151732722f};
+    const float KI[3] = {8.10443089e-06f, 1.71677954e-07f, 3.99278997e-06f};
+    const float FFL[3] = {230.272659f, 231.50206f, 226.6017f};
+    const float AL[3] = {0.000981034013f, 0.0f, 0.000535277999f};
+    const float BE[3] = {1.01894872e-13f, 0.0f, 1.88728048e-13f};
+    for (int z = 0; z < 3; z++) {
+        az_result_t *r = &p.res[z];
+        r->kind = AUTOTUNE_AZ_RES_QUICK;
+        r->flags = (z == 1) ? 0u : AUTOTUNE_AZ_RF_TWO_POINT;
+        r->k = K[z];
+        r->tau_s = TAU[z];
+        r->l_s = 686.0f;
+        r->ff_l_s = FFL[z];
+        r->kp = KP[z];
+        r->ti_s = KP[z] / KI[z];
+        r->alpha = AL[z];
+        r->beta = BE[z];
+        r->ku = NAN; r->tu_s = NAN; r->l_meas_s = NAN; r->l_use_s = NAN; r->tan_l_s = NAN; r->tan_ratio = NAN; r->shadow_kp = NAN; r->shadow_ti_s = NAN;
+    }
+    return p;
+}
+
+static void test_midcurve_586_all_seeds_end_to_end(void)
+{
+    TEST_SECTION("MIDCURVE-3: the three real 586 C results: offer, Accept (stored scaled), store, reload, GET, switch compare, backup, restore");
+    const float ks[3] = {8285.0f, 7923.0f, 7186.55566f};
+    const float taus[3] = {86927.0f, 86771.0f, 74418.7344f};
+    for (int sd = 0; sd < 3; sd++) {
+        zfa_seed();
+        s_zones.cfg.thermo_count = 3;
+        s_zones.cfg.relay_count = 4;
+        for (uint8_t i = 0; i < 3; i++) {
+            snprintf(s_zones.cfg.zones[i].name, sizeof(s_zones.cfg.zones[i].name), "Z%u", i);
+            s_zones.cfg.zones[i].thermo_mask = (uint8_t)(1u << i);
+            s_zones.cfg.zones[i].relay_mask = (uint8_t)(1u << i);
+            s_zones.cfg.zones[i].zone_type = (uint8_t)ZONE_TYPE_HEATER;
+            s_zones.cfg.zones[i].max_temp_c = 1200.0f;
+            s_zones.cfg.zones[i].hyst_c = 0.0f;
+            s_zones.cfg.zones[i].min_on_s = 0;
+            s_zones.cfg.zones[i].min_off_s = 0;
+            memset(s_zones.cfg.zones[i].settings_source, ZONE_SETTINGS_SOURCE_CUSTOM, sizeof(s_zones.cfg.zones[i].settings_source));
+        }
+        az_accept_plan_t p = midcurve_plan_586(ks[sd], taus[sd]);
+        TEST_CHECK(p.res[1].k > ZONE_MODEL_K_MAX, "the middle K is over the stored bound");
+        for (int z = 0; z < 3; z++) TEST_CHECK(autotune_az_result_storable_inl(&p.res[z]), "the offer predicate (the one Accept uses) is true for the zone");
+        const float s = autotune_az_store_scale_inl(ks[sd], taus[sd]);
+        uint8_t n = 0;
+        az_accept_info_t info;
+        memset(&info, 0, sizeof(info));
+        const az_accept_status_t ast = autotune_az_accept_commit(&p, &n, &info);
+        if (ast != AZ_ACC_OK) printf("  seed %d: Accept status %d zone %u what %s value %g\n", sd, (int)ast, (unsigned)info.zone, info.what, (double)info.value);
+        TEST_CHECK(ast == AZ_ACC_OK && n == 3, "Accept stores all three zones");
+        float k = 0, tau = 0, dead = 0;
+        TEST_CHECK(zones_config_get_model(1, &k, &tau, &dead) && fabsf(k - ks[sd] * s) < 0.01f && fabsf(tau - taus[sd] * s) < 0.1f && k <= ZONE_MODEL_K_MAX && tau <= ZONE_MODEL_TIME_MAX_S,
+                   "RAM holds the scaled middle model, inside the store bounds");
+        TEST_CHECK(fabsf(k / tau - ks[sd] / taus[sd]) < 1e-6f, "the early slope K / tau is the measured one");
+        uint8_t lsrc = 9; float la, lb, lamb, llo, lhi;
+        TEST_CHECK(zones_config_get_loss_model(1, &lsrc, &la, &lb, &lamb, &llo, &lhi) && lsrc == ZONE_LOSS_SOURCE_NONE, "the middle zone has no loss curve");
+        TEST_CHECK(zones_config_get_loss_model(0, &lsrc, &la, &lb, &lamb, &llo, &lhi) && lsrc == ZONE_LOSS_SOURCE_DWELL, "an end zone keeps its two-point curve");
+        TEST_CHECK(zones_config_persisted_equals_ram(), "the cfg file holds exactly what Accept stored");
+        const float kstored = k;
+
+        memset(&s_zones.cfg, 0, sizeof(s_zones.cfg)); /* reload: RAM is dropped, only the cfg file remains */
+        bool found = false, valid = false;
+        TEST_CHECK(nvs_load(&found, &valid) == ESP_OK && found && valid, "the stored config reloads");
+        TEST_CHECK(zones_config_get_model(1, &k, &tau, &dead) && fabsf(k - kstored) < 0.001f, "after the reload the middle K is the stored one");
+
+        httpd_req_t req;
+        memset(&req, 0, sizeof(req));
+        TEST_CHECK(zones_get_handler(&req) == ESP_OK && strstr(s_last_resp_body, "\"model_k_dc\":") != NULL, "GET /api/zones serves the middle model");
+
+        static zones_cfg_t blob, cmp, again;
+        TEST_CHECK(zones_config_export_blob(&blob, sizeof(blob)), "the backup / saved-configuration blob exports");
+        TEST_CHECK(blob.version == ZONES_CFG_VERSION, "the blob carries the ordinary version number (no new one)");
+        memcpy(&cmp, &blob, sizeof(blob));
+        size_t cl = zones_config_blob_normalize_for_compare(&cmp, sizeof(blob), sizeof(cmp));
+        memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+        char reason[96] = "";
+        TEST_CHECK(zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason)), "the restore accepts the blob");
+        TEST_CHECK(zones_config_export_blob(&again, sizeof(again)) && cl == sizeof(blob) && memcmp(&again, &cmp, cl) == 0, "the swap's byte compare (normalized target against the read-back) matches");
+        TEST_CHECK(zones_config_get_model(1, &k, &tau, &dead) && fabsf(k - kstored) < 0.001f && zones_config_persisted_equals_ram(), "after the restore the model is back and persisted");
+        nvs_test_enable(false);
+        nvs_test_clear();
+    }
+}
+
 int main(void)
 {
+    /* WARNING: every lock in this executable now defaults to ACQUIRED. A future lock-timeout test must
+     * use g_test_stub_semaphore_fail_nth, not rely on the stub's default pdFALSE. */
+    g_test_stub_semaphore_take_default = pdTRUE; /* s_tc_apply_lock is a real (non-NULL) handle now */
     run_test_zones_http();
     run_test_zones_config_cfg_fs();
     run_test_cfgfs_pref_validate();

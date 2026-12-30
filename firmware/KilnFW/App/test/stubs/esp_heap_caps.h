@@ -11,6 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+#include <stdlib.h>
 
 #define MALLOC_CAP_SPIRAM (1 << 0)
 #define MALLOC_CAP_8BIT   (1 << 1)
@@ -36,6 +38,9 @@
 // real free() -- heap_caps_malloc()'s host allocation and its handler's
 // free(json) are symmetric, same as on target.
 static bool s_stub_heap_caps_malloc_fail = false;
+
+/* When set, every allocation is filled with 0xA5 first (a test proving a caller never reads unzeroed heap). */
+static bool s_stub_heap_caps_malloc_poison = false;
 
 /* Fail only allocations that request MALLOC_CAP_SPIRAM (internal RAM keeps working). */
 static bool s_stub_heap_caps_malloc_fail_spiram = false;
@@ -79,7 +84,11 @@ static inline void *heap_caps_malloc(size_t size, uint32_t caps)
     if (size >= s_stub_heap_caps_malloc_count_min_bytes) {
         s_stub_heap_caps_malloc_count++;
     }
-    return malloc(size);
+    void *p = malloc(size);
+    if (p && s_stub_heap_caps_malloc_poison) {
+        memset(p, 0xA5, size);
+    }
+    return p;
 }
 
 // profiles_live_http.c (docs/LIVE_PROFILE_EDIT.md pass 2) pairs its

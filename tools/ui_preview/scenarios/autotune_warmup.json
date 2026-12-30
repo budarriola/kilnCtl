@@ -1,0 +1,75 @@
+{
+ "format": 1,
+ "name": "autotune_warmup",
+ "title": "Autotune warming up",
+ "setup_complete": true,
+ "zones": 3,
+ "zone_names": [
+  "Top",
+  "Middle",
+  "Bottom"
+ ],
+ "thermocouple_lost": [
+  false,
+  false,
+  false
+ ],
+ "safety_link": "ok",
+ "trip": null,
+ "run": {
+  "state": "autotune",
+  "profile": "Autotune",
+  "segment": 0,
+  "segments": 0,
+  "segment_kind": "ramp",
+  "setpoint_c": 120,
+  "final_c": 600,
+  "elapsed_s": 600,
+  "remaining_s": 7200,
+  "held_back_zone": null,
+  "finished_short_reason": null,
+  "cost": 0.2,
+  "peak_c": null
+ },
+ "temps": [
+  {
+   "start_c": 60,
+   "rate_c_per_min": 1.0,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 0.75,
+   "current_a": 15.2
+  },
+  {
+   "start_c": 57,
+   "rate_c_per_min": 1.0,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 0.75,
+   "current_a": 15.2
+  },
+  {
+   "start_c": 54,
+   "rate_c_per_min": 1.0,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 0.75,
+   "current_a": 15.2
+  }
+ ],
+ "cooling": null,
+ "autotune": {
+  "phase": "warming_up",
+  "progress": 0.1,
+  "text": "Warming up to the test level",
+  "result": null
+ },
+ "update": {
+  "available": false,
+  "version": "1.2.3"
+ },
+ "web": {}
+}

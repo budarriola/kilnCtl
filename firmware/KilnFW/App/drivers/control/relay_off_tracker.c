@@ -12,8 +12,8 @@
 static uint8_t s_on_mask;             /* bits seen written ON and not yet written OFF */
 static uint8_t s_have_off_mask;       /* bits with a recorded ON-to-OFF time */
 static uint64_t s_last_off_us[TRACKED_RELAYS];
-/* Writers run on two tasks (kiln_io_owner's owner_task and the executor/HTTP
- * callers of apply_relay()/aux_apply_relay()/profile_executor_run()), and the
+/* The writer (the recorder in kiln_io.c, under io_lock) runs on the owner task or
+ * on a watchdog doing a direct all-off, the reader on other tasks, and the
  * 64-bit timestamps are not atomic on the 32-bit core, so every access is a
  * short critical section. The clock is read before entering it. */
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;

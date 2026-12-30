@@ -1,21 +1,17 @@
 // docs/LIVE_PROFILE_EDIT.md pass 2 -- section 10's five-route HTTP surface
 // over pass 1's live_profile.c/profile_executor_live_pickup.c backend.
 //
-// Window-check caveat: live_edit_check_window() needs a "running" profile_t
-// to diff the candidate against. The executor's own pickup path (pass 1,
-// authoritative -- re-checks under s_exec.lock at swap time) has the real
-// in-RAM running profile; this HTTP layer does not, and profile_executor.h
-// deliberately exposes only the small profile_executor_live_status_t slice
-// (identity + segment_index), not the full segment/rule set, to keep the
-// locked accessor surface small per this pass's own instructions. So this
-// accept handler diffs the candidate against the ORIGIN SLOT'S CURRENTLY
-// STORED content (profiles_http_get()/profiles_builtin_get()) as a
-// best-effort pre-check -- accurate for the common case (no prior live edit
-// adopted yet this run), potentially stale after a prior edit already got
-// picked up mid-run (stored slot content does not change, only s_exec's RAM
-// copy does). This is a soft, early 409; the executor's own pickup re-check
-// remains the authoritative gate regardless of what this handler decides.
+// Window-check reference (WP7b): live_edit_check_window() needs a "running"
+// profile_t to diff the candidate against. This layer asks the executor for
+// its RUNNING copy (profile_executor_get_running_profile(), a locked copy,
+// refused for an autotune run or another profile id), so the reference and
+// the fork source follow what the run actually executes, including an edit
+// already picked up mid-run and the start-time trim drop. Only when no run
+// holds a copy does it fall back to the origin slot's STORED content
+// (profiles_http_get()/profiles_builtin_get()). The executor's own pickup
+// re-check under s_exec.lock remains the authoritative gate either way.
 
+#include "profile_trims_json_fmt.h"
 #include "profiles_live_http.h"
 
 #include <stdlib.h>
@@ -34,8 +30,10 @@
 #include "http_form.h"
 #include "live_profile.h"
 #include "profile_executor.h"
+#include "profile_trim_zones.h"
 #include "profiles_builtin.h"
 #include "profiles_http_internal.h"
+#include "profiles_live_witness_http.h"
 #include "web_encoding.h"
 #include "wifi_provision_http.h"
 
@@ -62,10 +60,15 @@ static const char *live_http_name_at(void *ctx, uint8_t id)
 /* Best-effort "running" reference for the window check -- see file header. */
 static bool live_http_get_origin_reference(uint8_t origin_id, bool origin_is_builtin, profile_t *out)
 {
-    if (origin_is_builtin) {
-        return profiles_builtin_get(origin_id, out);
+    /* WP7b (WP5b hand-off): fork source and window reference = the executor's running copy (same source as live_edit_apply.c). */
+    if (profile_executor_get_running_profile(out, origin_id)) return true;
+    bool ok = origin_is_builtin ? profiles_builtin_get(origin_id, out) : profiles_http_get(origin_id, out);
+    if (ok) {
+        /* WP5a M2b: the fork source and window reference follow what the executor actually runs -- trims that fail
+         * the start-time rule are dropped here too (one shared rule), so a firing that dropped them can live-edit. */
+        (void)profile_trims_drop_invalid_now(out, NULL, NULL);
     }
-    return profiles_http_get(origin_id, out);
+    return ok;
 }
 
 static esp_err_t send_json(httpd_req_t *req, const char *json)
@@ -235,7 +238,7 @@ static esp_err_t live_send_working_content(httpd_req_t *req)
                     (unsigned long)sg->dwell_min, sg->io_target, sg->io_state, sg->io_blocking,
                     sg->io_leave_on_at_end);
     }
-    LIVE_APPEND("]}");
+    LIVE_APPEND("]," PROFILE_TRIMS_JSON_FMT "}", PROFILE_TRIMS_JSON_ARGS(w));
 #undef LIVE_APPEND
     heap_caps_free(w);
     if (truncated) {
@@ -293,7 +296,6 @@ static bool live_gen_stale(httpd_req_t *req)
     return present && g != live_profile_generation();
 }
 
-#define LIVE_GEN_STALE_MSG "working copy changed elsewhere -- reload and re-apply your edit"
 
 static esp_err_t api_profile_live_get_handler(httpd_req_t *req)
 {
@@ -471,12 +473,49 @@ static esp_err_t api_profile_live_post_handler(httpd_req_t *req)
         heap_caps_free(body);
         return send_server_error(req, "out of memory");
     }
+    memset(candidate, 0, sizeof(*candidate)); /* heap_caps_malloc is unzeroed: parser + HARD must never see poison */
     char err[160] = {0};
-    bool parsed = profiles_parse_profile_fields(body, candidate, err, sizeof(err));
+    /* WP5b: trims are never in the form; they are carried from the CURRENT working copy (what this POST replaces, and
+     * where witness applies write them), so an edit that does not mention them cannot drop or invent them. A working
+     * copy that cannot be read carries nothing: the trims clear, the safe direction. */
+    profile_t *carry = heap_caps_malloc(sizeof(profile_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint32_t carry_gen = 0;
+    if (carry == NULL) {
+        heap_caps_free(body);
+        heap_caps_free(candidate);
+        return send_server_error(req, "out of memory");
+    }
+    if (!live_profile_load_working_gen(carry, &carry_gen)) {
+        heap_caps_free(carry);
+        heap_caps_free(body);
+        heap_caps_free(candidate);
+        return send_server_error(req, "working copy is not readable");
+    }
+    bool trims_cleared = false;
+    bool parsed = profiles_parse_profile_fields(body, candidate, carry, &trims_cleared, err, sizeof(err));
+    /* On/off rules: the live page has no rule editor and posts no rule* fields, and the parser starts every candidate with zero rules. An
+     * edit that posts none keeps every rule of the working copy. A client that posts rule fields owns the list ("rule0_zone=" with no value clears it). A rule names its step
+     * by number, so rules are kept only while the steps are the same ones: another number of steps, or another kind of step in a place, would tie a rule to a different step. */
+    char rule_probe[8];
+    const bool rules_posted = http_form_find_field(body, "rule0_zone", rule_probe, sizeof(rule_probe)) != -1;
+    bool rules_lost_step = false;
+    if (parsed && !rules_posted && carry->on_off_rule_count > 0) {
+        rules_lost_step = candidate->segment_count != carry->segment_count;
+        for (uint8_t i = 0; i < candidate->segment_count && i < PROFILE_MAX_SEGMENTS && !rules_lost_step; i++) rules_lost_step = candidate->segments[i].seg_kind != carry->segments[i].seg_kind;
+    }
+    if (parsed && !rules_posted) {
+        candidate->on_off_rule_count = carry->on_off_rule_count;
+        memcpy(candidate->on_off_rules, carry->on_off_rules, sizeof(candidate->on_off_rules));
+    }
+    heap_caps_free(carry);
     heap_caps_free(body);
     if (!parsed) {
         heap_caps_free(candidate);
         return send_bad_request(req, err);
+    }
+    if (rules_lost_step) {
+        heap_caps_free(candidate);
+        return send_conflict(req, "this profile has on/off rules that belong to its steps, so steps cannot be added, removed or moved during the firing");
     }
 
     /* Review fix (landing pass): the warnings buffer was a 256-byte stack
@@ -524,13 +563,15 @@ static esp_err_t api_profile_live_post_handler(httpd_req_t *req)
 
     bool gen_present;
     uint32_t gen_val;
-    if (live_gen_parse(req, &gen_present, &gen_val)) {
+    if (live_gen_parse(req, &gen_present, &gen_val) || (gen_present && gen_val != carry_gen)) {
         heap_caps_free(warn_json);
         heap_caps_free(candidate);
         return send_conflict(req, LIVE_GEN_STALE_MSG);
     }
+    /* WP5b: always compare-and-save against the generation the trims were carried from, so a working-copy write that
+     * landed in between (a witness apply) is never lost. */
     uint32_t saved_gen = 0;
-    live_save_result_t sr = live_profile_save_working_if_gen(candidate, gen_present, gen_val, &saved_gen, err, sizeof(err));
+    live_save_result_t sr = live_profile_save_working_if_gen(candidate, true, carry_gen, &saved_gen, err, sizeof(err));
     heap_caps_free(candidate);
     if (sr == LIVE_SAVE_STALE) {
         heap_caps_free(warn_json);
@@ -544,14 +585,15 @@ static esp_err_t api_profile_live_post_handler(httpd_req_t *req)
         return send_server_error(req, err);
     }
 
-    size_t resp_cap = warn_json_cap + 80;
+    size_t resp_cap = warn_json_cap + 112;
     char *json = heap_caps_malloc(resp_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!json) {
         heap_caps_free(warn_json);
         return send_server_error(req, "out of memory");
     }
-    int rn = snprintf(json, resp_cap, "{\"ok\":true,\"generation\":%u,\"warnings\":%s}",
-                      (unsigned)saved_gen, warn_json[0] ? warn_json : "[]");
+    int rn = snprintf(json, resp_cap, "{\"ok\":true,\"generation\":%u,\"warnings\":%s%s}",
+                      (unsigned)saved_gen, warn_json[0] ? warn_json : "[]",
+                      trims_cleared ? ",\"trims_cleared\":true" : "");
     heap_caps_free(warn_json);
     if (rn < 0 || (size_t)rn >= resp_cap) {
         heap_caps_free(json);
@@ -908,6 +950,12 @@ esp_err_t profiles_live_http_start(void)
             ESP_LOGE(TAG, "register %s failed: %s", routes[i]->uri, esp_err_to_name(err));
             return err;
         }
+    }
+
+    /* WP9: POST /api/profile/live/witness (docs/WITNESS_CONE.md sec 5.2) rides with the live-edit routes. */
+    esp_err_t werr = profiles_live_witness_http_register(server);
+    if (werr != ESP_OK) {
+        return werr;
     }
 
     ESP_LOGI(TAG, "live profile edit HTTP routes registered");

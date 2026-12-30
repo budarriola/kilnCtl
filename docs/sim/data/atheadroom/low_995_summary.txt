@@ -1,0 +1,12 @@
+  u_cp = 0.655 0.220 0.611 at 22362 s
+  owner: ticks=57602 (16.0 h) state=5 flags=0x1030E cp_tick=22361 peak=1001 tau_climb=38539 s est_cp=20701 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/18769/22362/32333/44309/0/57602 reason="whole-run limit of 16 h reached in the dwell: flagged dwell result"
+autotune: state 5 (DONE) flags 0x1030E, ended at 57602 s (16.00 h), T_test 995 C, dwell 13580 s, peak 1001 C, reason "whole-run limit of 16 h reached in the dwell: flagged dwell result"
+  phases: RAMP@1s HOLD@18771s CLIMB@22364s SETTLE@32335s DWELL@44311s; checkpoint tick 22361, relay ticks 0; the engine's own estimate at the start 12.5 h (cap 16 h), at the end of the run 3600 s remaining
+  result zone 0 (bottom): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 189) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00080 K nan C tau nan s L nan s (ff_l nan, l_meas 178) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

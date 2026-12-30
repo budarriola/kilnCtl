@@ -19,6 +19,7 @@
 #include "http_session_iface.h"
 #include "mdns.h" // mdns_hostname_get() -- F4 Host allow-list
 #include "wifi_prov.h" // wifi_prov_request_arrived_on_ap() -- 2026-09-29 via_ap tagging
+#include "ota_client_ip.h" /* ota_http_get_client_ip*() */
 // ota_http_get_client_ip() -- same client-IP extraction helper ota_http.c's
 // own authenticated routes already use (no reason for a second one to
 // exist), declared here rather than via ota_http_internal.h: that header is
@@ -27,7 +28,6 @@
 // neither. The real function has external (non-static) linkage precisely
 // so a caller outside that split can reach it -- see ota_http.c's
 // definition and this repo's ota_http_internal.h header comment.
-void ota_http_get_client_ip(httpd_req_t *req, char *out, size_t out_len);
 
 static const char *AUTH_HTTP_TAG = "http_auth";
 
@@ -52,7 +52,7 @@ static const char *AUTH_HTTP_TAG = "http_auth";
 // flash-cache-disabled section, and no pointer into this table is ever
 // handed to a flash write. Same fix shape as s_profiles_fallback in
 // profiles_http.c.
-#define KILN_HTTP_MAX_ROUTES 192
+#define KILN_HTTP_MAX_ROUTES 200
 
 typedef struct {
     bool in_use;

@@ -103,3 +103,11 @@ class ProfilesGetExecStatusErrorPathTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DwellRemainingSentinelTests(unittest.TestCase):
+    def test_open_hold_sentinel_shows_dashes(self):
+        from kilnctrl import mcp_server_profiles as msp
+
+        self.assertEqual(msp._dwell_remaining_text(0xFFFFFFFF), "--")
+        self.assertEqual(msp._dwell_remaining_text(90), "90s")

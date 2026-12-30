@@ -1,11 +1,11 @@
 # check_js_host_tests.ps1 -- runs every Node-only JS test harness under this
 # directory automatically, closing the gap flagged during a 2026-09 audit:
-# test_guided_flow.js, test_firing_chart.js, test_longpress.js and
+# test_guided_flow.js, test_firing_chart.js and
 # test_zones_inheritance.js existed only as documentation -- nothing in the
 # repo invoked any of them without a human typing `node <path>` by hand.
 # Between them they are the only coverage for the firing-chart colour-
-# collision check, the per-zone trace sampler, the press-and-hold PID
-# gesture, and settings_source inheritance's cycle guard (whose failure mode
+# collision check, the per-zone trace sampler
+# and settings_source inheritance's cycle guard (whose failure mode
 # is an infinite loop, not a wrong answer -- see the timeout section below).
 #
 # Wired in as a check_*.ps1 (discovered by tools/run_all_checks.ps1's glob)

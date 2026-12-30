@@ -15,6 +15,7 @@
 #include "cfg_fs_status.h" /* cfg_fs_status_item_diverged() -- relay_cycles_get_dualwrite_status() below */
 #include "flash_worker_wait.h" /* bounded wait for the flash-safe worker -- see relay_cycles_init()'s
                                  * call site below and flash_worker_wait.h's header comment */
+#include "flash_worker.h"
 
 static const char *TAG = "relay_cycles";
 
@@ -30,22 +31,7 @@ static const char *TAG = "relay_cycles";
  * to resolve, so "still true" after boot correctly means "still NVS-only". */
 static bool s_migration_worker_wait_deferred = false;
 
-/* Hand-declared rather than #include "uart_bridge.h" -- same reasoning as
- * safety_cfg_store.c's identical block: that header pulls in
- * ILI9488.h/screen_idle.h/kiln_io.h for hardware-bridge task declarations
- * this file needs none of, and which are not part of this module's
- * host-test stub surface. Keep in sync with uart_bridge.h by hand if either
- * signature ever changes. Used by relay_cycles_reset() (RELAY_LIFE_BUDGET_
- * PLAN.md step 5) to persist a reset immediately from whichever task calls
- * it -- the LCD diagnostics page's two-tap confirm runs on the LVGL task,
- * whose stack is PSRAM-backed (DRAM_PSRAM_PLAN.md), so it cannot call
- * persist_locked() directly any more than relay_cycles_flush() can. */
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
-bool uart_bridge_ext_is_on_flash_worker(void);
-/* Bounded-wait sibling (flash_worker.h) used by relay_cycles_reset_timeout()
- * below -- same hand-declaration reasoning as the unbounded call above. */
-esp_err_t uart_bridge_ext_run_on_flash_worker_timeout(void (*fn)(void *arg), void *arg,
-                                                       uint32_t timeout_ms);
+/* uart_bridge_ext_* flash worker calls: declared once in flash_worker.h. */
 
 /* Same namespace as the rest of this board's configuration (zones_http.c,
  * rules_http.c) but its own key -- deliberately NOT folded into the
@@ -125,6 +111,9 @@ typedef struct {
     int64_t           last_persist_us;
     bool              initialized;
     uint32_t          rev; /* cfg-filesystem dual-write rev counter, see NVS_KEY_CYCLES_REV above */
+    /* RELAYREC: the recorder's change counters (kiln_io), and what this module last took from them. Both zero at start. */
+    const volatile uint32_t *edge_src;
+    uint32_t          edge_seen[KILN_IO_RELAY_COUNT];
 } relay_cycles_t;
 
 static relay_cycles_t s_rc;
@@ -288,6 +277,42 @@ static void migrate_from_default_partition(void)
     } else {
         ESP_LOGW(TAG, "relay cycle count migration to '%s' failed: %s", KILN_NVS_PARTITION, hal_status_to_name(err));
     }
+}
+
+/* RELAYREC: take the changes the recorder (kiln_io.c, under its own lock) counted since the last fetch. Caller holds s_rc.lock,
+ * never the io lock: the counters are read whole, so this waits for nothing the relay path holds. A counter that went
+ * backwards (kiln_io_init() again) is only re-seen, never subtracted. Saturates like relay_cycles_add(). */
+static bool ensure_lock(void);
+static void fetch_edges_locked(void)
+{
+    if (!s_rc.edge_src) {
+        return;
+    }
+    for (uint8_t r = 0; r < KILN_IO_RELAY_COUNT; r++) {
+        uint32_t e = s_rc.edge_src[r];
+        uint32_t d = (e >= s_rc.edge_seen[r]) ? (e - s_rc.edge_seen[r]) : 0u;
+        s_rc.edge_seen[r] = e;
+        if (d != 0u) {
+            s_rc.counts[r] = (s_rc.counts[r] > UINT32_MAX - d) ? UINT32_MAX : s_rc.counts[r] + d;
+            s_rc.dirty = true;
+        }
+    }
+}
+
+void relay_cycles_set_edge_source(const volatile uint32_t *edges)
+{
+    if (!ensure_lock()) {
+        return;
+    }
+    xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    s_rc.edge_src = edges;
+    memset(s_rc.edge_seen, 0, sizeof(s_rc.edge_seen));
+    xSemaphoreGive(s_rc.lock);
+}
+
+uint32_t relay_cycles_display_count(uint32_t cycles)
+{
+    return cycles / 2u; /* one closing plus one opening is one use (owner 2026-12-28); stored counts stay as counted */
 }
 
 static bool ensure_lock(void)
@@ -570,6 +595,7 @@ void relay_cycles_get(uint32_t *out)
         return;
     }
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     memcpy(out, s_rc.counts, sizeof(uint32_t) * KILN_IO_RELAY_COUNT);
     xSemaphoreGive(s_rc.lock);
 }
@@ -584,6 +610,7 @@ void relay_cycles_get_all(uint32_t *out)
         return;
     }
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     memcpy(out, s_rc.counts, sizeof(s_rc.counts));
     xSemaphoreGive(s_rc.lock);
 }
@@ -653,6 +680,7 @@ void relay_cycles_budget(uint8_t relay, relay_cycles_budget_t *out)
     }
 
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     uint32_t cycles = s_rc.counts[relay];
     relay_type_t type = (relay_type_t)s_rc.types[relay];
     uint32_t override_val = s_rc.rated_overrides[relay];
@@ -666,6 +694,7 @@ void relay_cycles_budget(uint8_t relay, relay_cycles_budget_t *out)
          * cycles must still be the real live count -- only percent/rated/
          * tier/has_budget are null for SSR (dashboard_status_http.c). */
         out->cycles = cycles;
+        out->uses = relay_cycles_display_count(cycles);
         return;
     }
 
@@ -680,11 +709,12 @@ void relay_cycles_budget(uint8_t relay, relay_cycles_budget_t *out)
 
     out->has_budget = true;
     out->cycles = cycles;
+    out->uses = relay_cycles_display_count(cycles);
     out->rated = rated;
     /* Computed on read, never stored, per the plan. Saturates past 100%
      * rather than wrapping -- a relay well past its rated life should read
      * as, say, 140%, not wrap back toward 0. */
-    out->percent = ((float)cycles / (float)rated) * 100.0f;
+    out->percent = ((float)out->uses / (float)rated) * 100.0f; /* the shown count: both the 80 and 90 percent tiers follow it */
     if (out->percent >= 90.0f) {
         out->tier = RELAY_BUDGET_TIER_ERROR;
     } else if (out->percent >= 80.0f) {
@@ -837,6 +867,7 @@ static bool relay_cycles_reset_snapshot(unsigned relay, reset_persist_job_arg_t 
         return false;
     }
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked(); /* first: changes still waiting must not be added to the fresh counter later */
     *out_old_count = s_rc.counts[relay];
     s_rc.counts[relay] = 0;
     relay_cycles_fill_snapshot_locked(snap);
@@ -897,6 +928,20 @@ static bool relay_cycles_reset_finish(unsigned relay, uint32_t old_count,
     return false;
 }
 
+/* Single-owner review 2026-12-28 (O): reset, reset_timeout and restore_all copy their snapshot and write it WITHOUT the
+ * lock the regular save holds from copy to completed write, so an older save copied earlier could be written after a
+ * newer reset (RAM says 0, the file says 500). They now hold persist_lock from snapshot to completed write too. A
+ * caller already ON the flash worker only tries (0 wait): a save holding persist_lock waits for that very worker, so
+ * blocking here would deadlock; a busy answer is returned instead. Lock order persist_lock -> s_rc.lock, as before. */
+#define RELAY_CYCLES_FLUSH_LOCK_WAIT_MS 3000
+/* A restore refused half way leaves the rest of the backup unwritten, so it waits much longer for a save to finish. */
+#define RELAY_CYCLES_RESTORE_LOCK_WAIT_MS 30000
+static bool persist_lock_take(uint32_t wait_ms)
+{
+    const TickType_t wait = uart_bridge_ext_is_on_flash_worker() ? 0 : pdMS_TO_TICKS(wait_ms);
+    return xSemaphoreTake(s_rc.persist_lock, wait) == pdTRUE;
+}
+
 bool relay_cycles_reset(unsigned relay)
 {
     if (relay >= RELAY_CYCLES_COUNT || !ensure_lock()) {
@@ -921,9 +966,14 @@ bool relay_cycles_reset(unsigned relay)
      * write itself failed" case -- a concurrent add() has already left
      * dirty=true on its own and this must not paper over that by
      * unconditionally forcing it back to whatever it was pre-snapshot. */
+    if (!persist_lock_take(RELAY_CYCLES_FLUSH_LOCK_WAIT_MS)) {
+        ESP_LOGW(TAG, "relay_cycles_reset(%u): a save is in progress -- not reset, try again", relay);
+        return false;
+    }
     reset_persist_job_arg_t snap;
     uint32_t old_count = 0;
     if (!relay_cycles_reset_snapshot(relay, &snap, &old_count)) {
+        xSemaphoreGive(s_rc.persist_lock);
         return false; /* out of range -- nothing snapshotted, so nothing to persist */
     }
 
@@ -944,7 +994,9 @@ bool relay_cycles_reset(unsigned relay)
         submit_err = uart_bridge_ext_run_on_flash_worker(reset_persist_job, &ctx);
     }
 
-    return relay_cycles_reset_finish(relay, old_count, &snap, &ctx, submit_err, NULL);
+    const bool done = relay_cycles_reset_finish(relay, old_count, &snap, &ctx, submit_err, NULL);
+    xSemaphoreGive(s_rc.persist_lock);
+    return done;
 }
 
 /* Bounded-wait sibling of relay_cycles_reset() above -- for the LCD Relay
@@ -974,19 +1026,30 @@ bool relay_cycles_reset_timeout(unsigned relay, uint32_t timeout_ms, bool *out_t
         return false;
     }
 
+    if (!persist_lock_take(timeout_ms)) {
+        if (out_timed_out) {
+            *out_timed_out = true;
+        }
+        return false;
+    }
     reset_persist_job_arg_t snap;
     uint32_t old_count = 0;
     if (!relay_cycles_reset_snapshot(relay, &snap, &old_count)) {
+        xSemaphoreGive(s_rc.persist_lock);
         return false; /* out of range -- nothing snapshotted, so nothing to persist */
     }
 
     reset_persist_job_ctx_t ctx = { .snap = &snap, .err = ESP_FAIL };
+    bool done;
     if (uart_bridge_ext_is_on_flash_worker()) {
         reset_persist_job(&ctx);
-        return relay_cycles_reset_finish(relay, old_count, &snap, &ctx, ESP_OK, out_timed_out);
+        done = relay_cycles_reset_finish(relay, old_count, &snap, &ctx, ESP_OK, out_timed_out);
+    } else {
+        esp_err_t submit_err = uart_bridge_ext_run_on_flash_worker_timeout(reset_persist_job, &ctx, timeout_ms);
+        done = relay_cycles_reset_finish(relay, old_count, &snap, &ctx, submit_err, out_timed_out);
     }
-    esp_err_t submit_err = uart_bridge_ext_run_on_flash_worker_timeout(reset_persist_job, &ctx, timeout_ms);
-    return relay_cycles_reset_finish(relay, old_count, &snap, &ctx, submit_err, out_timed_out);
+    xSemaphoreGive(s_rc.persist_lock);
+    return done;
 }
 
 /* Backup/restore support (2026-09-07 backup-gate pass): full_board_backup.py
@@ -1016,9 +1079,16 @@ bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t
         }
     }
 
+    if (!persist_lock_take(RELAY_CYCLES_RESTORE_LOCK_WAIT_MS)) {
+        ESP_LOGW(TAG, "relay_cycles_restore_all: a save is in progress -- nothing restored, try again");
+        return false;
+    }
     reset_persist_job_arg_t snap;
     relay_cycles_restore_result_t local_result;
+    uint32_t before[RELAY_CYCLES_COUNT]; /* CFGOWN: put back when the write fails */
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked(); /* first, so the live count the monotonic guard compares with is complete */
+    memcpy(before, s_rc.counts, sizeof(before));
     /* MONOTONIC GUARD (2026-09-20 review finding): the ceiling loop above is
      * the only validation that used to run -- a value below s_rc.counts[r]
      * (the board's live count) sailed straight through and silently moved a
@@ -1072,14 +1142,21 @@ bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t
         s_rc.rev = snap.rev;
         xSemaphoreGive(s_rc.lock);
     } else {
+        /* CFGOWN: a restore whose write failed leaves the counters as they were, in RAM too (the caller reports the
+         * restore as failed). Contact cycles counted during the failed write are kept on top of the old value. */
         xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+        for (uint8_t r = 0; r < RELAY_CYCLES_COUNT; r++) {
+            /* counts only grow while persist_lock is held (a reset needs it), so the difference is what was counted meanwhile */
+            s_rc.counts[r] = before[r] + (s_rc.counts[r] - snap.counts[r]);
+        }
         s_rc.dirty = true;
         xSemaphoreGive(s_rc.lock);
-        ESP_LOGW(TAG, "relay_cycles_restore_all: persist failed (%s) -- counts restored in RAM only",
-                 esp_err_to_name(err));
+        ESP_LOGW(TAG, "relay_cycles_restore_all: persist failed (%s) -- counts put back", esp_err_to_name(err));
+        xSemaphoreGive(s_rc.persist_lock);
         return false;
     }
 
+    xSemaphoreGive(s_rc.persist_lock);
     ESP_LOGI(TAG, "relay_cycles_restore_all: counts restored from backup and persisted");
     return true;
 }
@@ -1146,11 +1223,9 @@ bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t
  * reason, same as before; only how long a caller is willing to wait for it
  * changed. Lock order is still persist_lock -> s_rc.lock, never the
  * reverse -- unchanged from 1a04994. */
-#define RELAY_CYCLES_FLUSH_LOCK_WAIT_MS 3000
-
-static hal_status_t persist_snapshot_now(TickType_t persist_lock_wait_ticks)
+static hal_status_t persist_snapshot_now(uint32_t persist_lock_wait_ms)
 {
-    if (xSemaphoreTake(s_rc.persist_lock, persist_lock_wait_ticks) != pdTRUE) {
+    if (!persist_lock_take(persist_lock_wait_ms)) {
         /* Someone else (the other of maybe_persist()/flush()) is already
          * mid-persist. Nothing to undo -- this call never touched `dirty`
          * or took a snapshot, so whatever made a persist "due" is still
@@ -1160,6 +1235,7 @@ static hal_status_t persist_snapshot_now(TickType_t persist_lock_wait_ticks)
 
     reset_persist_job_arg_t snap;
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     relay_cycles_fill_snapshot_locked(&snap);
     xSemaphoreGive(s_rc.lock);
 
@@ -1195,14 +1271,15 @@ static hal_status_t persist_snapshot_now(TickType_t persist_lock_wait_ticks)
     return err;
 }
 
-void relay_cycles_maybe_persist(void)
+static void maybe_persist_every(int interval_s)
 {
     if (!ensure_lock()) {
         return;
     }
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     bool due = s_rc.dirty &&
-               ((int64_t)hal_time_now_us() - s_rc.last_persist_us) >= (int64_t)RELAY_CYCLES_PERSIST_INTERVAL_S * 1000000;
+               ((int64_t)hal_time_now_us() - s_rc.last_persist_us) >= (int64_t)interval_s * 1000000;
     xSemaphoreGive(s_rc.lock);
 
     /* Non-blocking: if relay_cycles_flush() (executor stop / httpd Stop) is
@@ -1219,12 +1296,24 @@ void relay_cycles_maybe_persist(void)
     }
 }
 
+void relay_cycles_maybe_persist(void)
+{
+    maybe_persist_every(RELAY_CYCLES_PERSIST_INTERVAL_S);
+}
+
+/* No run active: wear counts are not time critical, so write at most every 2 h (owner 2026-12-06). */
+void relay_cycles_maybe_persist_idle(void)
+{
+    maybe_persist_every(RELAY_CYCLES_IDLE_PERSIST_INTERVAL_S);
+}
+
 esp_err_t relay_cycles_flush(void)
 {
     if (!ensure_lock()) {
         return ESP_ERR_NO_MEM;
     }
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
+    fetch_edges_locked();
     bool dirty = s_rc.dirty;
     xSemaphoreGive(s_rc.lock);
 
@@ -1232,7 +1321,7 @@ esp_err_t relay_cycles_flush(void)
      * hang indefinitely behind the executor tick's periodic persist. On
      * timeout the counts are left dirty in RAM (not lost) and this reports
      * failure rather than pretending the flush happened. */
-    hal_status_t err = dirty ? persist_snapshot_now(pdMS_TO_TICKS(RELAY_CYCLES_FLUSH_LOCK_WAIT_MS)) : HAL_OK;
+    hal_status_t err = dirty ? persist_snapshot_now(RELAY_CYCLES_FLUSH_LOCK_WAIT_MS) : HAL_OK;
     if (err == HAL_BUSY) {
         ESP_LOGW(TAG, "flush timed out waiting %d ms for an in-progress persist -- counts remain "
                       "dirty in RAM, will retry on the next persist", RELAY_CYCLES_FLUSH_LOCK_WAIT_MS);
@@ -1242,6 +1331,15 @@ esp_err_t relay_cycles_flush(void)
         return hal_status_to_esp_err(err);
     }
     return ESP_OK;
+}
+
+void relay_cycles_flush_logged(const char *why)
+{
+    esp_err_t err = relay_cycles_flush();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "flush (%s) failed: %s -- continuing, newer wear counts stay dirty in RAM",
+                 why ? why : "?", esp_err_to_name(err));
+    }
 }
 
 /* GET /api/cfgfs dual-write picture -- see relay_cycles.h's doc comment.

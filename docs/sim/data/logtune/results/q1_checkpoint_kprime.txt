@@ -1,0 +1,10 @@
+# top=0 mid=1 bottom=2 (log order); k prime in C/s per delivered duty, from aaz_kprime on the last 10 min of ramp 1 against the checkpoint hold fit u_cp (real C)
+smooth 6 zone(log) 0 {'z': 0, 'u_cp': 0.5403, 'tau_cp': 794.7405, 'edge': False, 'ok': True, 'kp_ok': True, 'kprime': 0.0863, 'rate': 0.0341, 'u_win': 0.9361, 't_win': 703.786, 'last10': 0.5722}
+smooth 6 zone(log) 1 {'z': 1, 'u_cp': 0.2202, 'tau_cp': 452.5112, 'edge': False, 'ok': True, 'kp_ok': True, 'kprime': 0.1026, 'rate': 0.0341, 'u_win': 0.5528, 't_win': 708.0332, 'last10': 0.2}
+smooth 6 zone(log) 2 {'z': 2, 'u_cp': 0.6217, 'tau_cp': 492.3512, 'edge': False, 'ok': True, 'kp_ok': True, 'kprime': 0.0971, 'rate': 0.0367, 'u_win': 1.0, 't_win': 694.5295, 'last10': 0.6083}
+smooth 30 zone(log) 0 {'z': 0, 'u_cp': 0.5428, 'tau_cp': 734.2596, 'edge': False, 'ok': True, 'kp_ok': True, 'kprime': 0.0872, 'rate': 0.0341, 'u_win': 0.9344, 't_win': 703.786, 'last10': 0.5694}
+smooth 30 zone(log) 1 {'z': 1, 'u_cp': 0.2193, 'tau_cp': 497.8869, 'edge': False, 'ok': True, 'kp_ok': True, 'kprime': 0.0946, 'rate': 0.0341, 'u_win': 0.58, 't_win': 708.0332, 'last10': 0.2083}
+smooth 30 zone(log) 2 {'z': 2, 'u_cp': 0.6205, 'tau_cp': 519.7567, 'edge': False, 'ok': True, 'kp_ok': True, 'kprime': 0.0968, 'rate': 0.0367, 'u_win': 1.0, 't_win': 694.5295, 'last10': 0.6061}
+smooth 60 zone(log) 0 {'z': 0, 'u_cp': 0.5274, 'tau_cp': 902.9657, 'edge': False, 'ok': True, 'kp_ok': True, 'kprime': 0.0831, 'rate': 0.0341, 'u_win': 0.9383, 't_win': 703.786, 'last10': 0.5667}
+smooth 60 zone(log) 1 {'z': 1, 'u_cp': 0.2167, 'tau_cp': 580.4891, 'edge': False, 'ok': True, 'kp_ok': True, 'kprime': 0.0911, 'rate': 0.0341, 'u_win': 0.5911, 't_win': 708.0332, 'last10': 0.2119}
+smooth 60 zone(log) 2 {'z': 2, 'u_cp': 0.6079, 'tau_cp': 707.5504, 'edge': False, 'ok': True, 'kp_ok': True, 'kprime': 0.0937, 'rate': 0.0367, 'u_win': 1.0, 't_win': 694.5295, 'last10': 0.6067}

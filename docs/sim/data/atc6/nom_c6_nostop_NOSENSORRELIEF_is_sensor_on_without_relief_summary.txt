@@ -1,0 +1,19 @@
+ATC6 CHECKPOINT converged 1 u_plan 0.750 0.281 0.791 u_cp 0.750 0.281 0.791 run_est 51324 s cap 57600 plan.stop 0 worst_zone 2 t_cp 918.8 t_test_before 1222.2
+ATC6 CHECKPOINT_DECIDED cp_stop 0 flags 0x4 t_test 1222.2 t_plan 0.0
+ATC6 TEST_STOP zone 2 settle_n 391 t_test 1222.2
+  u_cp = 0.750 0.281 0.791 at 28962 s
+  owner: ticks=49720 (13.8 h) state=5 flags=0x08C cp_tick=28961 peak=1228 tau_climb=41462 s est_cp=26509 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25669/28962/45811/0/0/49720 reason="zone 3: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell"
+autotune: state 5 (DONE) flags 0x0008C, ended at 49720 s (13.81 h), T_test 1222 C, dwell 0 s, peak 1228 C, reason "zone 3: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell"
+  phases: RAMP@1s HOLD@25671s CLIMB@28964s SETTLE@45813s; checkpoint tick 28961, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 9246 s remaining
+  result zone 0 (bottom): kind 4 flags 0x00200 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00200 K nan C tau nan s L nan s (ff_l nan, l_meas 189) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00200 K nan C tau nan s L nan s (ff_l nan, l_meas 178) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  guard trips during the autotune (count mode; ESP+Pico): 4
+    false trip t=47160 s (13.10 h) ESP zone 0: G1 heating failed -- heating but rose only 0.91C in 5.0min (need >=2.50C) | rd 1217.6 sp 1222.2 duty 0.88; window 300 s avg duty 0.89 min duty 0.88 rise 0.91; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1215 1223 1208 C]
+    false trip t=47461 s (13.18 h) ESP zone 0: G1 heating failed -- heating but rose only 0.77C in 5.0min (need >=2.50C) | rd 1218.3 sp 1222.2 duty 0.87; window 300 s avg duty 0.88 min duty 0.87 rise 0.77; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1216 1224 1209 C]
+    false trip t=47762 s (13.27 h) ESP zone 0: G1 heating failed -- heating but rose only 0.60C in 5.0min (need >=2.50C) | rd 1218.9 sp 1222.2 duty 0.87; window 300 s avg duty 0.88 min duty 0.87 rise 0.60; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1218 1225 1210 C]
+    false trip t=48078 s (13.36 h) ESP zone 2: G1 heating failed -- heating but rose only 0.65C in 5.0min (need >=0.75C) | rd 1208.3 sp 1222.2 duty 1.00; window 300 s avg duty 1.00 min duty 1.00 rise 0.76; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1220 1228 1211 C]
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

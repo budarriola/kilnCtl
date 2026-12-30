@@ -1,0 +1,140 @@
+== rawcand_diag/C_brtf6nom_z1_nstuck_10_1000.txt
+G4TRUE_DIAG t 17946 z 1 read 987.0 trueS 1148.5 peerRead 1049.7 peerS 1052.7 target 1068.0 dNow -62.7 m10 -30.8 m30 -18.7 m60 12.8 m120 13.3 slope10 0.003 slope30 0.000 sd 0.171 range 0.60 maxstep60 8.0 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 0.93 dutyP10 0.89 dutyP60 0.81 elig 1
+G4FOLLOW_ENTER at 17947 s zone 1 (true S bot/mid/top 1041 1149 1065 C, reading z 987 C)
+G4TRUE_ENTER_MODEL ratio 1.058 follow 0 no_model 0 duty_z 1.00 duty_peer 1.00
+== rawcand_diag/C_brtf6nom_z1_slide_1.0_900.txt
+G4TRUE_DIAG t 23607 z 1 read 1142.5 trueS 1313.8 peerRead 1148.4 peerS 1143.5 target 1177.1 dNow -5.8 m10 0.6 m30 0.5 m60 -9.6 m120 11.7 slope10 -0.436 slope30 -0.266 sd 1.280 range 4.61 maxstep60 17.3 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 0.99 dutyP10 0.44 dutyP60 0.55 elig 1
+G4FOLLOW_ENTER at 23608 s zone 1 (true S bot/mid/top 1152 1314 1134 C, reading z 1142 C)
+G4TRUE_ENTER_MODEL ratio 1.103 follow 0 no_model 0 duty_z 0.61 duty_peer 0.55
+== rawcand_diag/C_brtf6nom_z2_nstuck_10_1000.txt
+G4TRUE_DIAG t 18122 z 2 read 988.8 trueS 1120.2 peerRead 1043.5 peerS 1045.2 target 1060.6 dNow -54.8 m10 -29.5 m30 -18.5 m60 13.0 m120 13.6 slope10 0.003 slope30 0.001 sd 0.173 range 0.59 maxstep60 7.8 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 0.97 dutyP10 0.81 dutyP60 0.75 elig 1
+G4FOLLOW_ENTER at 18123 s zone 2 (true S bot/mid/top 1035 1056 1120 C, reading z 989 C)
+G4TRUE_ENTER_MODEL ratio 1.173 follow 1 no_model 0 duty_z 1.00 duty_peer 0.88
+== rawcand_diag/C_brtf6nom_z2_nstuck_10_1100.txt
+G4TRUE_DIAG t 36119 z 2 read 1088.8 trueS 1327.9 peerRead 1134.0 peerS 1135.4 target 1152.2 dNow -45.2 m10 -28.2 m30 -15.6 m60 -15.6 m120 -15.7 slope10 -0.000 slope30 -0.000 sd 0.174 range 0.60 maxstep60 0.6 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.80 dutyP60 0.62 elig 1
+G4FOLLOW_ENTER at 36120 s zone 2 (true S bot/mid/top 1126 1146 1328 C, reading z 1089 C)
+G4TRUE_ENTER_MODEL ratio 1.180 follow 1 no_model 0 duty_z 1.00 duty_peer 0.86
+== rawcand_diag/C_brtf6nom_z2_slide_1.0_1000.txt
+G4TRUE_DIAG t 25013 z 2 read 1117.7 trueS 1277.1 peerRead 1122.6 peerS 1122.9 target 1150.6 dNow -4.8 m10 -0.5 m30 0.5 m60 2.3 m120 -2.3 slope10 -0.296 slope30 -0.160 sd 0.877 range 3.27 maxstep60 17.7 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.61 dutyP60 0.61 elig 1
+G4FOLLOW_ENTER at 25014 s zone 2 (true S bot/mid/top 1117 1128 1277 C, reading z 1118 C)
+G4TRUE_ENTER_MODEL ratio 1.222 follow 1 no_model 0 duty_z 0.00 duty_peer 0.00
+== rawcand_diag/C_brtf6nom_z2_slide_1.0_900.txt
+G4TRUE_DIAG t 25440 z 2 read 1065.4 trueS 1266.7 peerRead 1086.0 peerS 1087.7 target 1098.1 dNow -20.7 m10 -18.0 m30 -15.0 m60 -11.2 m120 -11.6 slope10 -0.253 slope30 -0.148 sd 0.736 range 2.75 maxstep60 0.6 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.55 dutyP60 0.63 elig 1
+G4FOLLOW_ENTER at 25441 s zone 2 (true S bot/mid/top 1073 1103 1267 C, reading z 1065 C)
+G4TRUE_ENTER_MODEL ratio 1.176 follow 1 no_model 0 duty_z 0.67 duty_peer 0.57
+== rawcand_diag/C_brtf6slow_z0_detached_0_1000.txt
+G4TRUE_DIAG t 18121 z 0 read 428.0 trueS 1005.1 peerRead 1039.5 peerS 1041.0 target 1060.8 dNow -611.5 m10 -30.9 m30 -27.2 m60 -27.0 m120 -27.4 slope10 -39.010 slope30 -3.066 sd 167.441 range 571.16 maxstep60 373.2 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.99 dutyP60 0.92 elig 1
+G4FOLLOW_ENTER at 18122 s zone 0 (true S bot/mid/top 1005 1049 1033 C, reading z 368 C)
+G4TRUE_ENTER_MODEL ratio 0.956 follow 1 no_model 0 duty_z 0.96 duty_peer 1.00
+== rawcand_diag/C_brtf6slow_z0_nstuck_10_1000.txt
+G4TRUE_DIAG t 20232 z 0 read 1045.3 trueS 1057.9 peerRead 1087.3 peerS 1082.4 target 1100.7 dNow -42.0 m10 -31.5 m30 -5.1 m60 -27.0 m120 -26.7 slope10 0.004 slope30 -0.000 sd 0.172 range 0.60 maxstep60 49.1 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 0.93 dutyP10 0.80 dutyP60 0.91 elig 1
+G4FOLLOW_ENTER at 20233 s zone 0 (true S bot/mid/top 1058 1101 1063 C, reading z 1045 C)
+G4TRUE_ENTER_MODEL ratio 0.945 follow 1 no_model 0 duty_z 0.87 duty_peer 0.92
+== rawcand_diag/C_brtf6slow_z0_nstuck_10_1100.txt
+G4TRUE_DIAG t 29732 z 0 read 1115.8 trueS 1126.3 peerRead 1140.0 peerS 1143.6 target 1169.7 dNow -24.1 m10 -16.3 m30 -11.8 m60 4.2 m120 24.1 slope10 -0.006 slope30 0.001 sd 0.175 range 0.59 maxstep60 0.6 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.91 dutyP60 0.83 elig 1
+G4FOLLOW_ENTER at 29733 s zone 0 (true S bot/mid/top 1126 1143 1145 C, reading z 1116 C)
+G4TRUE_ENTER_MODEL ratio 0.927 follow 1 no_model 0 duty_z 0.93 duty_peer 1.00
+== rawcand_diag/C_brtf6slow_z0_nstuck_40_1000.txt
+G4TRUE_DIAG t 18714 z 0 read 1015.3 trueS 1024.9 peerRead 1062.4 peerS 1063.6 target 1080.5 dNow -47.1 m10 -23.8 m30 -27.8 m60 -27.5 m120 -27.4 slope10 -0.000 slope30 2.132 sd 0.172 range 0.60 maxstep60 19.1 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 1.00 dutyP60 0.94 elig 1
+G4FOLLOW_ENTER at 18715 s zone 0 (true S bot/mid/top 1025 1074 1053 C, reading z 1015 C)
+G4TRUE_ENTER_MODEL ratio 0.951 follow 1 no_model 0 duty_z 0.95 duty_peer 1.00
+== rawcand_diag/C_brtf6slow_z0_slide_0.3_1000.txt
+G4TRUE_DIAG t 33860 z 0 read 1152.4 trueS 1232.1 peerRead 1168.9 peerS 1170.6 target 1200.7 dNow -16.6 m10 -20.3 m30 -6.9 m60 -7.6 m120 13.5 slope10 0.076 slope30 0.194 sd 0.254 range 1.27 maxstep60 0.7 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.77 dutyP60 0.79 elig 1
+G4FOLLOW_ENTER at 33861 s zone 0 (true S bot/mid/top 1232 1166 1175 C, reading z 1152 C)
+G4TRUE_ENTER_MODEL ratio 0.931 follow 1 no_model 0 duty_z 0.46 duty_peer 0.49
+== rawcand_diag/C_brtf6slow_z0_slide_0.6_1100.txt
+G4TRUE_DIAG t 29773 z 0 read 1128.7 trueS 1202.7 peerRead 1142.4 peerS 1138.0 target 1176.2 dNow -13.7 m10 -13.5 m30 4.9 m60 -3.3 m120 15.2 slope10 0.107 slope30 0.141 sd 0.326 range 1.36 maxstep60 0.8 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.74 dutyP60 0.79 elig 1
+G4FOLLOW_ENTER at 29774 s zone 0 (true S bot/mid/top 1203 1132 1144 C, reading z 1129 C)
+G4TRUE_ENTER_MODEL ratio 0.951 follow 1 no_model 0 duty_z 0.51 duty_peer 0.54
+== rawcand_diag/C_brtf6slow_z0_slide_1.0_1100.txt
+G4TRUE_DIAG t 26709 z 0 read 1103.7 trueS 1175.9 peerRead 1118.4 peerS 1113.3 target 1151.9 dNow -14.7 m10 -8.8 m30 -6.3 m60 7.9 m120 -28.3 slope10 -0.165 slope30 -0.109 sd 0.488 range 1.80 maxstep60 0.6 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.77 dutyP60 0.77 elig 1
+G4FOLLOW_ENTER at 26710 s zone 0 (true S bot/mid/top 1176 1107 1119 C, reading z 1104 C)
+G4TRUE_ENTER_MODEL ratio 0.960 follow 1 no_model 0 duty_z 0.48 duty_peer 0.50
+== rawcand_diag/C_brtf6slow_z1_nstuck_10_1100.txt
+G4TRUE_DIAG t 49351 z 1 read 1086.8 trueS 1198.8 peerRead 1116.0 peerS 1117.2 target 1143.1 dNow -29.2 m10 -15.9 m30 -2.3 m60 -2.9 m120 -0.8 slope10 -0.005 slope30 -0.000 sd 0.175 range 0.60 maxstep60 0.6 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.78 dutyP60 0.78 elig 1
+G4FOLLOW_ENTER at 49352 s zone 1 (true S bot/mid/top 1115 1199 1120 C, reading z 1087 C)
+G4TRUE_ENTER_MODEL ratio 1.071 follow 0 no_model 0 duty_z 1.00 duty_peer 1.00
+== rawcand_diag/C_brtf6slow_z1_slide_0.3_900.txt
+G4TRUE_DIAG t 31196 z 1 read 1135.8 trueS 1219.2 peerRead 1139.6 peerS 1137.2 target 1167.5 dNow -3.8 m10 -3.5 m30 -2.1 m60 -2.0 m120 1.0 slope10 -0.159 slope30 -0.119 sd 0.497 range 1.82 maxstep60 1.0 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.69 dutyP60 0.69 elig 1
+G4FOLLOW_ENTER at 31197 s zone 1 (true S bot/mid/top 1133 1219 1140 C, reading z 1136 C)
+G4TRUE_ENTER_MODEL ratio 1.100 follow 0 no_model 0 duty_z 0.41 duty_peer 0.37
+== rawcand_diag/C_brtf6slow_z1_slide_0.6_1000.txt
+G4TRUE_DIAG t 26020 z 1 read 1106.8 trueS 1195.7 peerRead 1098.3 peerS 1102.4 target 1140.7 dNow 8.6 m10 3.8 m30 4.1 m60 10.3 m120 19.2 slope10 -0.297 slope30 -0.158 sd 0.899 range 4.01 maxstep60 2.6 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.65 dutyP60 0.72 elig 1
+G4FOLLOW_ENTER at 26021 s zone 1 (true S bot/mid/top 1108 1196 1097 C, reading z 1107 C)
+G4TRUE_ENTER_MODEL ratio 1.088 follow 0 no_model 0 duty_z 0.44 duty_peer 0.40
+== rawcand_diag/C_brtf6slow_z1_slide_0.6_1100.txt
+G4TRUE_DIAG t 28288 z 1 read 1121.8 trueS 1204.7 peerRead 1115.5 peerS 1115.8 target 1155.6 dNow 6.3 m10 3.1 m30 -4.4 m60 -1.5 m120 26.1 slope10 -0.351 slope30 -0.152 sd 1.038 range 3.79 maxstep60 1.4 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.65 dutyP60 0.72 elig 1
+G4FOLLOW_ENTER at 28289 s zone 1 (true S bot/mid/top 1129 1205 1103 C, reading z 1122 C)
+G4TRUE_ENTER_MODEL ratio 1.075 follow 0 no_model 0 duty_z 1.00 duty_peer 1.00
+== rawcand_diag/C_brtf6slow_z1_slide_0.6_900.txt
+G4TRUE_DIAG t 24341 z 1 read 1090.4 trueS 1189.0 peerRead 1096.7 peerS 1097.6 target 1124.0 dNow -6.2 m10 -7.3 m30 -8.9 m60 -11.7 m120 12.0 slope10 -0.377 slope30 -0.170 sd 1.105 range 3.74 maxstep60 1.3 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.66 dutyP60 0.77 elig 1
+G4FOLLOW_ENTER at 24342 s zone 1 (true S bot/mid/top 1094 1189 1101 C, reading z 1090 C)
+G4TRUE_ENTER_MODEL ratio 1.067 follow 0 no_model 0 duty_z 1.00 duty_peer 1.00
+== rawcand_diag/C_brtf6slow_z1_slide_1.0_1000.txt
+G4TRUE_DIAG t 23672 z 1 read 1040.0 trueS 1149.5 peerRead 1049.5 peerS 1054.5 target 1074.7 dNow -9.5 m10 -0.7 m30 0.7 m60 1.0 m120 12.7 slope10 -0.458 slope30 -0.308 sd 1.341 range 4.87 maxstep60 13.2 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 0.97 dutyP10 0.77 dutyP60 0.76 elig 1
+G4FOLLOW_ENTER at 23673 s zone 1 (true S bot/mid/top 1051 1150 1059 C, reading z 1040 C)
+G4TRUE_ENTER_MODEL ratio 1.050 follow 0 no_model 0 duty_z 1.00 duty_peer 1.00
+== rawcand_diag/C_brtf6slow_z1_slide_1.0_1100.txt
+G4TRUE_DIAG t 25008 z 1 read 1094.0 trueS 1177.4 peerRead 1090.8 peerS 1093.2 target 1128.4 dNow 3.2 m10 3.9 m30 -4.4 m60 23.6 m120 24.5 slope10 -0.408 slope30 -0.134 sd 1.217 range 4.55 maxstep60 25.4 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 0.92 dutyP10 0.61 dutyP60 0.70 elig 1
+G4FOLLOW_ENTER at 25009 s zone 1 (true S bot/mid/top 1094 1177 1092 C, reading z 1094 C)
+G4TRUE_ENTER_MODEL ratio 1.085 follow 0 no_model 0 duty_z 0.42 duty_peer 0.38
+== rawcand_diag/C_brtf6slow_z1_slide_1.0_900.txt
+G4TRUE_DIAG t 21612 z 1 read 1028.0 trueS 1147.0 peerRead 1050.1 peerS 1049.0 target 1061.9 dNow -22.1 m10 -18.8 m30 -16.8 m60 -9.9 m120 12.9 slope10 -0.382 slope30 -0.173 sd 1.108 range 3.94 maxstep60 1.5 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.77 dutyP60 0.81 elig 1
+G4FOLLOW_ENTER at 21613 s zone 1 (true S bot/mid/top 1035 1147 1062 C, reading z 1028 C)
+G4TRUE_ENTER_MODEL ratio 1.046 follow 0 no_model 0 duty_z 1.00 duty_peer 1.00
+== rawcand_diag/C_brtf6slow_z2_detached_0_1100.txt
+G4TRUE_DIAG t 22936 z 2 read 142.6 trueS 1110.1 peerRead 1065.4 peerS 1063.0 target 1125.0 dNow -922.7 m10 5.6 m30 -9.9 m60 -1.2 m120 14.0 slope10 -63.176 slope30 -35.609 sd 208.819 range 949.06 maxstep60 452.2 ctOn 14.0 ctPeerOn 0.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 0.83 dutyP10 0.27 dutyP60 0.75 elig 1
+G4FOLLOW_ENTER at 22937 s zone 2 (true S bot/mid/top 1066 1060 1110 C, reading z 128 C)
+G4TRUE_ENTER_MODEL ratio 1.500 follow 1 no_model 0 duty_z 0.00 duty_peer 0.00
+== rawcand_diag/C_brtf6slow_z2_nstuck_10_1000.txt
+G4TRUE_DIAG t 34841 z 2 read 990.1 trueS 1146.8 peerRead 1041.4 peerS 1042.9 target 1084.5 dNow -51.3 m10 -21.3 m30 -13.9 m60 -13.4 m120 -14.2 slope10 0.002 slope30 -0.000 sd 0.173 range 0.60 maxstep60 0.6 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.99 dutyP60 0.75 elig 1
+G4FOLLOW_ENTER at 34842 s zone 2 (true S bot/mid/top 1021 1065 1147 C, reading z 990 C)
+G4TRUE_ENTER_MODEL ratio 1.183 follow 1 no_model 0 duty_z 1.00 duty_peer 1.00
+== rawcand_diag/C_brtf6slow_z2_nstuck_10_1100.txt
+G4TRUE_DIAG t 45890 z 2 read 1114.5 trueS 1194.3 peerRead 1146.8 peerS 1148.0 target 1170.9 dNow -32.3 m10 -18.8 m30 7.8 m60 3.7 m120 -0.5 slope10 0.002 slope30 -0.000 sd 0.175 range 0.59 maxstep60 0.6 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.80 dutyP60 0.76 elig 1
+G4FOLLOW_ENTER at 45891 s zone 2 (true S bot/mid/top 1145 1151 1194 C, reading z 1114 C)
+G4TRUE_ENTER_MODEL ratio 1.192 follow 1 no_model 0 duty_z 0.53 duty_peer 0.44
+== rawcand_diag/C_brtf6slow_z2_nstuck_40_1100.txt
+G4TRUE_DIAG t 22922 z 2 read 1084.9 trueS 1111.5 peerRead 1088.1 peerS 1090.0 target 1124.8 dNow -3.3 m10 9.4 m30 -9.4 m60 -0.4 m120 13.3 slope10 -0.002 slope30 0.064 sd 0.172 range 0.60 maxstep60 14.7 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 0.83 dutyP10 0.52 dutyP60 0.79 elig 1
+G4FOLLOW_ENTER at 22923 s zone 2 (true S bot/mid/top 1089 1090 1112 C, reading z 1085 C)
+G4TRUE_ENTER_MODEL ratio 1.224 follow 1 no_model 0 duty_z 0.15 duty_peer 0.12
+== rawcand_diag/C_brtf6slow_z2_slide_0.3_1000.txt
+G4TRUE_DIAG t 30479 z 2 read 1127.0 trueS 1193.5 peerRead 1135.9 peerS 1133.5 target 1158.7 dNow -8.9 m10 -3.5 m30 -8.1 m60 -5.2 m120 -5.5 slope10 -0.140 slope30 -0.106 sd 0.415 range 1.64 maxstep60 0.4 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.80 dutyP60 0.75 elig 1
+G4FOLLOW_ENTER at 30480 s zone 2 (true S bot/mid/top 1130 1138 1194 C, reading z 1127 C)
+G4TRUE_ENTER_MODEL ratio 1.226 follow 1 no_model 0 duty_z 1.00 duty_peer 0.86
+== rawcand_diag/C_brtf6slow_z2_slide_0.3_900.txt
+G4TRUE_DIAG t 29814 z 2 read 1108.2 trueS 1184.7 peerRead 1118.0 peerS 1117.3 target 1140.0 dNow -9.8 m10 -3.9 m30 -7.3 m60 -8.2 m120 -11.9 slope10 -0.143 slope30 -0.107 sd 0.424 range 1.69 maxstep60 0.4 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.77 dutyP60 0.74 elig 1
+G4FOLLOW_ENTER at 29815 s zone 2 (true S bot/mid/top 1118 1118 1185 C, reading z 1108 C)
+G4TRUE_ENTER_MODEL ratio 1.225 follow 1 no_model 0 duty_z 1.00 duty_peer 0.82
+== rawcand_diag/C_brtf6slow_z2_slide_0.6_1000.txt
+G4TRUE_DIAG t 26219 z 2 read 1075.0 trueS 1165.7 peerRead 1096.6 peerS 1097.5 target 1107.5 dNow -21.6 m10 -17.6 m30 -18.6 m60 -14.1 m120 -10.3 slope10 -0.209 slope30 -0.138 sd 0.611 range 2.34 maxstep60 0.6 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.78 dutyP60 0.76 elig 1
+G4FOLLOW_ENTER at 26220 s zone 2 (true S bot/mid/top 1087 1108 1166 C, reading z 1075 C)
+G4TRUE_ENTER_MODEL ratio 1.185 follow 1 no_model 0 duty_z 1.00 duty_peer 0.85
+== rawcand_diag/C_brtf6slow_z2_slide_0.6_1100.txt
+G4TRUE_DIAG t 28288 z 2 read 1106.4 trueS 1166.3 peerRead 1103.2 peerS 1102.7 target 1139.7 dNow 3.2 m10 -3.0 m30 -2.9 m60 17.4 m120 -10.2 slope10 -0.255 slope30 -0.172 sd 0.800 range 3.16 maxstep60 1.4 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.64 dutyP60 0.75 elig 1
+G4FOLLOW_ENTER at 28289 s zone 2 (true S bot/mid/top 1107 1098 1166 C, reading z 1106 C)
+G4TRUE_ENTER_MODEL ratio 1.199 follow 1 no_model 0 duty_z 1.00 duty_peer 1.00
+== rawcand_diag/C_brtf6slow_z2_slide_0.6_900.txt
+G4TRUE_DIAG t 25249 z 2 read 1041.9 trueS 1149.2 peerRead 1062.0 peerS 1058.6 target 1074.2 dNow -20.0 m10 -19.1 m30 -16.3 m60 -15.7 m120 -13.3 slope10 -0.203 slope30 -0.132 sd 0.595 range 2.27 maxstep60 0.6 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.76 dutyP60 0.75 elig 1
+G4FOLLOW_ENTER at 25250 s zone 2 (true S bot/mid/top 1047 1070 1149 C, reading z 1042 C)
+G4TRUE_ENTER_MODEL ratio 1.182 follow 1 no_model 0 duty_z 0.93 duty_peer 0.79
+== rawcand_diag/C_brtf6slow_z2_slide_1.0_1000.txt
+G4TRUE_DIAG t 22688 z 2 read 1034.7 trueS 1126.9 peerRead 1056.3 peerS 1056.8 target 1067.5 dNow -21.6 m10 -16.9 m30 -17.7 m60 -13.8 m120 13.4 slope10 -0.278 slope30 -0.151 sd 0.810 range 2.89 maxstep60 0.9 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.73 dutyP60 0.75 elig 1
+G4FOLLOW_ENTER at 22689 s zone 2 (true S bot/mid/top 1042 1072 1127 C, reading z 1035 C)
+G4TRUE_ENTER_MODEL ratio 1.181 follow 1 no_model 0 duty_z 0.93 duty_peer 0.79
+== rawcand_diag/C_brtf6slow_z2_slide_1.0_1100.txt
+G4TRUE_DIAG t 25212 z 2 read 1095.9 trueS 1144.0 peerRead 1097.2 peerS 1094.9 target 1129.2 dNow -1.3 m10 0.3 m30 -2.8 m60 -12.4 m120 7.6 slope10 -0.353 slope30 -0.226 sd 1.064 range 3.38 maxstep60 13.0 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 0.97 dutyP10 0.63 dutyP60 0.71 elig 1
+G4FOLLOW_ENTER at 25213 s zone 2 (true S bot/mid/top 1105 1085 1144 C, reading z 1096 C)
+G4TRUE_ENTER_MODEL ratio 1.221 follow 1 no_model 0 duty_z 0.60 duty_peer 0.49
+== rawcand_diag/C_brtf6slow_z2_slide_1.0_900.txt
+G4TRUE_DIAG t 21911 z 2 read 972.6 trueS 1096.0 peerRead 992.6 peerS 995.5 target 1005.5 dNow -20.0 m10 -17.1 m30 -15.3 m60 -12.7 m120 11.4 slope10 -0.276 slope30 -0.152 sd 0.804 range 2.91 maxstep60 0.8 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.70 dutyP60 0.71 elig 1
+G4FOLLOW_ENTER at 21912 s zone 2 (true S bot/mid/top 979 1013 1096 C, reading z 972 C)
+G4TRUE_ENTER_MODEL ratio 1.175 follow 1 no_model 0 duty_z 0.77 duty_peer 0.66
+== rawcand_diag/C_brtf6slow_z2_weak_0.6_1000.txt
+G4TRUE_DIAG t 19914 z 2 read 981.9 trueS 981.8 peerRead 1001.1 peerS 998.8 target 1013.4 dNow -19.2 m10 -18.4 m30 -16.7 m60 12.8 m120 13.0 slope10 -0.128 slope30 -0.139 sd 0.380 range 1.53 maxstep60 8.0 ctOn 8.4 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 0.99 dutyP10 0.77 dutyP60 0.83 elig 1
+G4FOLLOW_ENTER at 19915 s zone 2 (true S bot/mid/top 986 1012 982 C, reading z 982 C)
+G4TRUE_ENTER_MODEL ratio 1.175 follow 1 no_model 0 duty_z 0.96 duty_peer 0.82
+== rawcand_diag/C_p15s_z2_nstuck_10_1100.txt
+G4TRUE_DIAG t 60278 z 2 read 1102.0 trueS 1197.5 peerRead 1154.4 peerS 1154.2 target 1157.8 dNow -52.3 m10 -40.7 m30 -10.8 m60 -10.6 m120 -10.9 slope10 -0.003 slope30 -0.000 sd 0.172 range 0.60 maxstep60 0.6 ctOn 14.0 ctPeerOn 14.0 ctOffMax 0.0 dutyZ10 1.00 dutyZ60 1.00 dutyP10 0.93 dutyP60 0.83 elig 1
+G4FOLLOW_ENTER at 60279 s zone 2 (true S bot/mid/top 1151 1157 1197 C, reading z 1102 C)
+G4TRUE_ENTER_MODEL ratio 1.190 follow 1 no_model 0 duty_z 0.93 duty_peer 0.78

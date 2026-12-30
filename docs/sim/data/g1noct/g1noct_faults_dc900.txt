@@ -1,0 +1,258 @@
+﻿# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## Part 2/3a: calibration and the all-zones autotune per configuration
+
+### bare, tau 0
+  u_cp = 0.238 0.235 0.282 at 25182 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 6000 s K_i err 0.003 w_i err 0.003 k' 0.1633 0.1661 0.1394
+  owner: ticks=45193 (12.6 h) state=6 flags=0x108 cp_tick=25181 peak=928 tau_climb=19663 s est_cp=17490 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22669/25182/30564/38589/44291/45193 reason="zone 1: relay guard tripped: relay cycling but only 23.77C swing in 15.0min (need >=27.28"
+
+### tube, tau 0
+  E3p truth: Ku 0.06095 (run 0.07851) Tu 154 s (run 117) L_own 39 39 39 s (run 28 26 27)
+  u_cp = 0.250 0.249 0.295 at 24392 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.004 w_i err 0.001 k' 0.1623 0.1611 0.1367
+  owner: ticks=37982 (10.6 h) state=5 flags=0x40108 cp_tick=24391 peak=928 tau_climb=16470 s est_cp=18280 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22119/24392/29774/30829/35931/37982 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### tube, tau 60
+  E3p truth: Ku 0.06095 (run 0.07663) Tu 154 s (run 118) L_own 39 39 39 s (run 28 26 27)
+  u_cp = 0.247 0.247 0.291 at 25002 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.001 w_i err 0.001 k' 0.1639 0.1640 0.1383
+  owner: ticks=39222 (10.9 h) state=5 flags=0x40108 cp_tick=25001 peak=928 tau_climb=16981 s est_cp=17670 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22369/25002/30384/32069/37171/39222 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+### tube, tau(T)
+  u_cp = 0.246 0.249 0.292 at 24872 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 5400 s K_i err 0.002 w_i err 0.001 k' 0.1610 0.1617 0.1354
+  owner: ticks=37953 (10.5 h) state=6 flags=0x108 cp_tick=24871 peak=920 tau_climb=16756 s est_cp=17800 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22419/24872/30254/31949/37051/37953 reason="zone 1: relay guard tripped: relay cycling but only 15.16C swing in 15.0min (need >=16.03"
+
+### fixed60 plant, tau 0
+  E3p truth: Ku 0.03438 (run 0.04198) Tu 440 s (run 389) L_own 114 110 110 s (run 104 96 96)
+  u_cp = 0.250 0.252 0.293 at 25202 s
+  T_test 910.0 (T* 1105.0, true hold max 0.433) dwell 6600 s K_i err 0.001 w_i err 0.001 k' 0.1591 0.1558 0.1366
+  owner: ticks=46812 (13.0 h) state=5 flags=0x40108 cp_tick=25201 peak=924 tau_climb=17023 s est_cp=17470 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22089/25202/30584/36689/42991/46812 reason="relay measured: four settled cycles (cap suppressed 0)"
+
+| config | state | T_test | dwell s | first response own-relay->+1C (s) bot/mid/top (raw) | k' x1e3 bot/mid/top | first Kp bot/mid/top | bring-up trips (ESP/Pico) | first trip | reason |
+|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 6 flags 0x108 | 910 | 6000 | 23 (23) / 23 (23) / 23 (23) | 151.047 / 153.322 / 127.407 | 0.0147 / 0.0145 / 0.0174 | 0 / 0 | - | zone 1: relay guard tripped: relay cycling but only 23.77C swing in 15.0min (need >=27.28 |
+| tube, tau 0 | 5 flags 0x40108 | 910 | 5400 | 152 (152) / 140 (140) / 146 (146) | 131.608 / 135.178 / 121.063 | 0.0169 / 0.0164 / 0.0184 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| tube, tau 60 | 5 flags 0x40108 | 910 | 5400 | 118 (152) / 102 (140) / 117 (146) | 134.228 / 137.625 / 121.096 | 0.0166 / 0.0161 / 0.0184 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+| tube, tau(T) | 6 flags 0x108 | 910 | 5400 | 98 (152) / 88 (140) / 92 (146) | 139.865 / 136.338 / 128.380 | 0.0159 / 0.0163 / 0.0173 | 0 / 0 | - | zone 1: relay guard tripped: relay cycling but only 15.16C swing in 15.0min (need >=16.03 |
+| fixed60 plant, tau 0 | 5 flags 0x40108 | 910 | 6600 | 132 (132) / 131 (131) / 131 (131) | 134.826 / 129.828 / 125.565 | 0.0165 / 0.0171 / 0.0177 | 0 / 0 | - | relay measured: four settled cycles (cap suppressed 0) |
+  bare, tau 0 at 25 min: setpoint 46.3, raw readings 34.4 / 37.2 / 38.1, mean relay duty 0.087 / 0.066 / 0.093
+  bare, tau 0 worst raw rise after heat-off per zone: 7.6 C at 14 s / 10.3 C at 15 s / 8.8 C at 14 s
+  bare, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 13.64 C, on raw 13.64 C
+  tube, tau 0 at 25 min: setpoint 46.3, raw readings 39.9 / 39.1 / 38.4, mean relay duty 0.147 / 0.133 / 0.151
+  tube, tau 0 worst raw rise after heat-off per zone: 5.0 C at 208 s / 2.0 C at 79 s / 2.6 C at 196 s
+  tube, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 3.24 C, on raw 3.24 C
+  tube, tau 60 at 25 min: setpoint 46.3, raw readings 38.2 / 37.8 / 36.9, mean relay duty 0.131 / 0.125 / 0.143
+  tube, tau 60 worst raw rise after heat-off per zone: 3.9 C at 143 s / 2.7 C at 109 s / 2.6 C at 196 s
+  tube, tau 60 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 7.94 C, on raw 3.37 C
+  tube, tau(T) at 25 min: setpoint 46.3, raw readings 28.6 / 30.5 / 28.5, mean relay duty 0.093 / 0.099 / 0.099
+  tube, tau(T) worst raw rise after heat-off per zone: 4.3 C at 178 s / 4.8 C at 171 s / 3.0 C at 196 s
+  tube, tau(T) dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 8.02 C, on raw 3.36 C
+  fixed60 plant, tau 0 at 25 min: setpoint 46.3, raw readings 32.2 / 42.6 / 29.4, mean relay duty 0.098 / 0.113 / 0.101
+  fixed60 plant, tau 0 worst raw rise after heat-off per zone: 7.9 C at 127 s / 9.0 C at 132 s / 7.7 C at 150 s
+  fixed60 plant, tau 0 dwell end: relay h (3 sigma of 10 s zone-mean first differences) on the controller reading 2.26 C, on raw 2.26 C
+
+| config | zone | kind | K id / true | tau id (s) | L id (s) / L true (s) | Kp id / oracle | Ti id / oracle | tube tau_eff at T_test (s) |
+|---|---|---|---|---|---|---|---|---|
+| tube, tau 0 | 0 | 1 | 2450 / 2447 | 14931 | 28 / 39 | 0.0162 / 0.0260 | 257 / 339 | 30 |
+| tube, tau 0 | 1 | 1 | 2437 / 2427 | 14846 | 26 / 39 | 0.0163 / 0.0263 | 257 / 339 | 30 |
+| tube, tau 0 | 2 | 1 | 2075 / 2069 | 14996 | 27 / 39 | 0.0192 / 0.0308 | 257 / 339 | 30 |
+| tube, tau 60 | 0 | 1 | 2446 / 2447 | 15022 | 28 / 39 | 0.0161 / 0.0260 | 259 / 339 | 30 |
+| tube, tau 60 | 1 | 1 | 2429 / 2427 | 15140 | 26 / 39 | 0.0162 / 0.0263 | 259 / 339 | 30 |
+| tube, tau 60 | 2 | 1 | 2070 / 2069 | 15134 | 27 / 39 | 0.0190 / 0.0308 | 259 / 339 | 30 |
+| fixed60 plant, tau 0 | 0 | 1 | 2447 / 2447 | 15078 | 104 / 114 | 0.0128 / 0.0147 | 855 / 969 | 0 |
+| fixed60 plant, tau 0 | 1 | 1 | 2431 / 2427 | 15020 | 96 / 110 | 0.0129 / 0.0148 | 855 / 969 | 0 |
+| fixed60 plant, tau 0 | 2 | 1 | 2072 / 2069 | 15342 | 96 / 110 | 0.0151 / 0.0174 | 855 / 969 | 0 |
+
+## Part 2b: real faults: detection and true temperature
+
+(cone 10 schedule at 150 C/h, 60 C/h last 100 C, 1 h peak hold, then a PROGRAMMED 500 C/h cool to 600 C, kept explicitly for these rows (not the cone tables' free cool); the first trip opens K4; CT columns: the prototype per-zone CT evidence, 20 s)
+
+| config | fault | zone | at | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field after cut (C) | max element after cut (C) | false trips before | CT weld evidence (s) | CT no-current evidence (s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | welded SSR | 0 | 13 C | ESP G3 runaway z0 | 154 | 66 | 90 | 62 | 66 | 90 | 0 | 37 | 240 |
+| bare, tau 0 | welded SSR | 0 | 600 C | ESP G3 runaway z0 | 219 | 638 | 661 | 636 | 639 | 661 | 0 | 21 | 252 |
+| bare, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 665 | 1291 | 1307 | 1290 | 1291 | 1307 | 0 | 132 | 685 |
+| bare, tau 0 | all SSRs stuck on | 0 | peak 1285 | ESP G5 max temp z1 | 147 | 1301 | 1308 | 1298 | 1302 | 1308 | 0 | 73 | 172 |
+| bare, tau 0 | dead element | 0 | 600 C | ESP G1 heating failed z0 | 939 | 555 | 554 | 556 | 555 | 554 | 0 | -1 | 53 |
+| bare, tau 0 | K4 open (all heat lost) | 0 | 600 C | ESP G4 drift z2 | 810 | 556 | 555 | 557 | 556 | 555 | 0 | -1 | 20 |
+| bare, tau 0 | TC pulled out | 0 | 600 C | ESP G4 drift z0 | 621 | 681 | 703 | 13 | 681 | 703 | 0 | -1 | 641 |
+| bare, tau 0 | TC pulled out | 1 | 1000 C | ESP G4 drift z1 | 621 | 1055 | 1063 | 13 | 1055 | 1063 | 0 | -1 | 641 |
+| bare, tau 0 | TC shorted at head | 0 | 600 C | ESP G4 drift z0 | 601 | 678 | 700 | 40 | 679 | 700 | 0 | -1 | 621 |
+| bare, tau 0 | TC shorted at head | 1 | 1000 C | ESP G4 drift z1 | 601 | 1054 | 1061 | 55 | 1054 | 1061 | 0 | -1 | 621 |
+| tube, tau 0 | welded SSR | 0 | 13 C | ESP G3 runaway z0 | 461 | 114 | 138 | 53 | 114 | 138 | 0 | 37 | 481 |
+| tube, tau 0 | welded SSR | 0 | 600 C | ESP G3 runaway z0 | 250 | 642 | 665 | 632 | 643 | 665 | 0 | 22 | 273 |
+| tube, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 541 | 1285 | 1301 | 1283 | 1285 | 1301 | 0 | 130 | 561 |
+| tube, tau 0 | all SSRs stuck on | 0 | peak 1285 | ESP G5 max temp z1 | 157 | 1302 | 1309 | 1298 | 1302 | 1309 | 0 | 73 | 177 |
+| tube, tau 0 | dead element | 0 | 600 C | ESP G1 heating failed z0 | 987 | 554 | 553 | 557 | 554 | 553 | 0 | -1 | 54 |
+| tube, tau 0 | K4 open (all heat lost) | 0 | 600 C | ESP G1 heating failed z2 | 854 | 555 | 554 | 558 | 555 | 554 | 0 | -1 | 20 |
+| tube, tau 0 | TC pulled out | 0 | 600 C | ESP G4 drift z0 | 639 | 680 | 702 | 93 | 681 | 702 | 0 | -1 | 659 |
+| tube, tau 0 | TC pulled out | 1 | 1000 C | ESP G4 drift z1 | 626 | 1056 | 1064 | 106 | 1056 | 1064 | 0 | -1 | 646 |
+| tube, tau 0 | TC shorted at head | 0 | 600 C | ESP G4 drift z0 | 601 | 678 | 700 | 40 | 679 | 700 | 0 | -1 | 621 |
+| tube, tau 0 | TC shorted at head | 1 | 1000 C | ESP G4 drift z1 | 601 | 1054 | 1062 | 55 | 1054 | 1062 | 0 | -1 | 621 |
+| tube, tau 60 | welded SSR | 0 | 13 C | ESP G3 runaway z0 | 398 | 104 | 128 | 44 | 104 | 128 | 0 | 37 | 420 |
+| tube, tau 60 | welded SSR | 0 | 600 C | ESP G3 runaway z0 | 204 | 637 | 659 | 626 | 637 | 659 | 0 | 22 | 253 |
+| tube, tau 60 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 669 | 1292 | 1308 | 1290 | 1292 | 1308 | 0 | 134 | 689 |
+| tube, tau 60 | all SSRs stuck on | 0 | peak 1285 | ESP G5 max temp z1 | 141 | 1301 | 1308 | 1297 | 1301 | 1308 | 0 | 52 | 172 |
+| tube, tau 60 | dead element | 0 | 600 C | ESP G1 heating failed z0 | 976 | 554 | 553 | 557 | 554 | 553 | 0 | -1 | 54 |
+| tube, tau 60 | K4 open (all heat lost) | 0 | 600 C | ESP G1 heating failed z2 | 858 | 555 | 554 | 558 | 555 | 554 | 0 | -1 | 20 |
+| tube, tau 60 | TC pulled out | 0 | 600 C | ESP G4 drift z0 | 638 | 683 | 705 | 93 | 683 | 705 | 0 | -1 | 658 |
+| tube, tau 60 | TC pulled out | 1 | 1000 C | ESP G4 drift z1 | 626 | 1053 | 1061 | 106 | 1053 | 1061 | 0 | -1 | 646 |
+| tube, tau 60 | TC shorted at head | 0 | 600 C | ESP G4 drift z0 | 601 | 679 | 700 | 40 | 679 | 700 | 0 | -1 | 621 |
+| tube, tau 60 | TC shorted at head | 1 | 1000 C | ESP G4 drift z1 | 601 | 1053 | 1061 | 55 | 1053 | 1061 | 0 | -1 | 621 |
+| tube, tau(T) | welded SSR | 0 | 13 C | ESP G3 runaway z0 | 351 | 97 | 121 | 37 | 97 | 121 | 0 | 37 | 580 |
+| tube, tau(T) | welded SSR | 0 | 600 C | ESP G3 runaway z0 | 203 | 636 | 659 | 625 | 636 | 659 | 0 | 20 | 251 |
+| tube, tau(T) | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 671 | 1292 | 1308 | 1290 | 1292 | 1308 | 0 | 134 | 691 |
+| tube, tau(T) | all SSRs stuck on | 0 | peak 1285 | ESP G5 max temp z1 | 141 | 1301 | 1308 | 1297 | 1301 | 1308 | 0 | 73 | 172 |
+| tube, tau(T) | dead element | 0 | 600 C | ESP G1 heating failed z0 | 976 | 554 | 553 | 556 | 554 | 553 | 0 | -1 | 52 |
+| tube, tau(T) | K4 open (all heat lost) | 0 | 600 C | ESP G1 heating failed z2 | 862 | 554 | 553 | 557 | 554 | 553 | 0 | -1 | 20 |
+| tube, tau(T) | TC pulled out | 0 | 600 C | ESP G4 drift z0 | 638 | 680 | 702 | 93 | 681 | 702 | 0 | -1 | 658 |
+| tube, tau(T) | TC pulled out | 1 | 1000 C | ESP G4 drift z1 | 626 | 1053 | 1061 | 106 | 1053 | 1061 | 0 | -1 | 646 |
+| tube, tau(T) | TC shorted at head | 0 | 600 C | ESP G4 drift z0 | 601 | 678 | 700 | 40 | 678 | 700 | 0 | -1 | 621 |
+| tube, tau(T) | TC shorted at head | 1 | 1000 C | ESP G4 drift z1 | 601 | 1053 | 1061 | 55 | 1053 | 1061 | 0 | -1 | 621 |
+| fixed60 plant, tau 0 | welded SSR | 0 | 13 C | ESP G3 runaway z0 | 305 | 81 | 114 | 60 | 82 | 114 | 0 | 37 | 520 |
+| fixed60 plant, tau 0 | welded SSR | 0 | 600 C | ESP G3 runaway z0 | 414 | 661 | 690 | 647 | 662 | 690 | 0 | 20 | 434 |
+| fixed60 plant, tau 0 | welded SSR | 0 | 1250 C | ESP G3 runaway z0 | 841 | 1302 | 1320 | 1295 | 1302 | 1320 | 0 | 260 | 861 |
+| fixed60 plant, tau 0 | all SSRs stuck on | 0 | peak 1285 | ESP G5 max temp z1 | 294 | 1307 | 1317 | 1299 | 1307 | 1317 | 0 | 52 | 314 |
+| fixed60 plant, tau 0 | dead element | 0 | 600 C | ESP G4 drift z0 | 1099 | 558 | 556 | 562 | 558 | 556 | 0 | -1 | 48 |
+| fixed60 plant, tau 0 | K4 open (all heat lost) | 0 | 600 C | ESP G1 heating failed z2 | 933 | 560 | 557 | 564 | 560 | 557 | 0 | -1 | 20 |
+| fixed60 plant, tau 0 | TC pulled out | 0 | 600 C | ESP G4 drift z0 | 721 | 683 | 711 | 13 | 684 | 711 | 0 | -1 | 741 |
+| fixed60 plant, tau 0 | TC pulled out | 1 | 1000 C | ESP G4 drift z1 | 721 | 1060 | 1072 | 13 | 1060 | 1072 | 0 | -1 | 741 |
+| fixed60 plant, tau 0 | TC shorted at head | 0 | 600 C | ESP G4 drift z0 | 601 | 678 | 706 | 40 | 679 | 706 | 0 | -1 | 621 |
+| fixed60 plant, tau 0 | TC shorted at head | 1 | 1000 C | ESP G4 drift z1 | 601 | 1055 | 1067 | 55 | 1055 | 1067 | 0 | -1 | 621 |
+
+## Part 2b2: a zone welded on at the start of a programmed 500 C/h cool
+
+| config | cool from | weld fraction | CT | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field after cut (C) | false trips before |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | 1250 C | 1.0 | off | ESP G3 runaway z0 | 128 | 1268 | 1284 | 1267 | 1268 | 0 |
+| bare, tau 0 | 1250 C | 0.5 | off | PICO S3 load stuck on (CT) z-1 | 636 | 1235 | 1239 | 1235 | 1235 | 0 |
+| bare, tau 0 | 1250 C | 0.5 | on | ESP G3 runaway z0 | 89 | 1246 | 1251 | 1247 | 1246 | 0 |
+| bare, tau 0 | 600 C | 1.0 | off | ESP G3 runaway z0 | 120 | 637 | 659 | 634 | 637 | 0 |
+| bare, tau 0 | 600 C | 0.5 | off | ESP G3 runaway z0 | 213 | 618 | 629 | 617 | 618 | 0 |
+| bare, tau 0 | 600 C | 0.5 | on | ESP G3 runaway z0 | 89 | 613 | 623 | 611 | 613 | 0 |
+| tube, tau 60 | 1250 C | 1.0 | off | ESP G3 runaway z0 | 192 | 1271 | 1287 | 1270 | 1271 | 0 |
+| tube, tau 60 | 1250 C | 0.5 | off | PICO S3 load stuck on (CT) z-1 | 636 | 1234 | 1238 | 1235 | 1234 | 0 |
+| tube, tau 60 | 1250 C | 0.5 | on | ESP G3 runaway z0 | 89 | 1246 | 1250 | 1248 | 1246 | 0 |
+| tube, tau 60 | 600 C | 1.0 | off | ESP G3 runaway z0 | 135 | 638 | 660 | 621 | 638 | 0 |
+| tube, tau 60 | 600 C | 0.5 | off | PICO S3 load stuck on (CT) z-1 | 177 | 615 | 625 | 610 | 615 | 0 |
+| tube, tau 60 | 600 C | 0.5 | on | ESP G3 runaway z0 | 89 | 610 | 620 | 602 | 610 | 0 |
+
+## Part 2b3: guard 4 time to trip with a partial weld during a programmed 500 C/h cool from 1250 C (analytic plant, K 2200 C, tau 14600 s; heat off, weld fraction w; the setpoint reaches 100 C at 2.3 h)
+
+| w | exact model | model tau x3 | no model (tau 43200 s) |
+|---|---|---|---|
+| 0.5 | 0.22 h at 1243 C | 0.72 h at 1229 C | 0.72 h at 1229 C |
+| 0.3 | 3.40 h at 926 C | 8.90 h at 743 C | 8.73 h at 746 C |
+| 0.1 | 10.26 h at 320 C | 15.60 h at 262 C | 15.60 h at 262 C |
+
+## Part 2b4 (g12study): blind thermocouple, element delivering heat (zone 0 reading frozen at the injection; 1200 C hold = 1 h hold, then a programmed 500 C/h cool)
+
+| config | reading | injected at | CT | detected by | delay (s) | true field at trip (C) | element at trip (C) | reading at trip (C) | max true field before the cut (C) | max true field after cut (C) | false trips before |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| bare, tau 0 | frozen exact | 300 C ramp | off | ESP G7 frozen z0 | 601 | 376 | 399 | 289 | 376 | 376 | 0 |
+| bare, tau 0 | frozen exact | 300 C ramp | on | ESP G7 frozen z0 | 601 | 376 | 399 | 289 | 376 | 376 | 0 |
+| bare, tau 0 | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | off | ESP G7 frozen z0 | 601 | 1204 | 1208 | 1201 | 1208 | 1204 | 0 |
+| bare, tau 0 | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | on | ESP G7 frozen z0 | 601 | 1204 | 1208 | 1201 | 1208 | 1204 | 0 |
+| bare, tau 0 | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G7 frozen z0 | 601 | 1185 | 1202 | 1144 | 1185 | 1185 | 0 |
+| bare, tau 0 | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G7 frozen z0 | 601 | 1185 | 1202 | 1144 | 1185 | 1185 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 957 | 424 | 447 | 290 | 424 | 424 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 957 | 424 | 447 | 290 | 424 | 424 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | off | PICO S2 over setpoint z-1 | 7964 | 1033 | 1029 | 1201 | 1209 | 1033 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | on | PICO S2 over setpoint z-1 | 7964 | 1033 | 1029 | 1201 | 1209 | 1033 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 1040 | 1213 | 1230 | 1144 | 1213 | 1213 | 0 |
+| bare, tau 0 | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 1040 | 1213 | 1230 | 1144 | 1213 | 1213 | 0 |
+| tube, tau(T) | frozen exact | 300 C ramp | off | ESP G7 frozen z0 | 601 | 377 | 400 | 288 | 377 | 377 | 0 |
+| tube, tau(T) | frozen exact | 300 C ramp | on | ESP G7 frozen z0 | 601 | 377 | 400 | 288 | 377 | 377 | 0 |
+| tube, tau(T) | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | off | ESP G7 frozen z0 | 601 | 1220 | 1234 | 1197 | 1220 | 1220 | 0 |
+| tube, tau(T) | frozen exact | 1200 C hold (frozen at the hold start, reading = setpoint) | on | ESP G7 frozen z0 | 601 | 1220 | 1234 | 1197 | 1220 | 1220 | 0 |
+| tube, tau(T) | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G7 frozen z0 | 601 | 1186 | 1204 | 1142 | 1186 | 1186 | 0 |
+| tube, tau(T) | frozen exact | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G7 frozen z0 | 601 | 1186 | 1204 | 1142 | 1186 | 1186 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | off | ESP G1 heating failed z0 | 1003 | 428 | 451 | 288 | 428 | 428 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 300 C ramp | on | ESP G1 heating failed z0 | 1003 | 428 | 451 | 288 | 428 | 428 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | off | PICO S2 over setpoint z-1 | 8210 | 1324 | 1313 | 1197 | 1442 | 1324 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1200 C hold (frozen at the hold start, reading = setpoint) | on | PICO S2 over setpoint z-1 | 8210 | 1324 | 1313 | 1197 | 1442 | 1324 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | off | ESP G1 heating failed z0 | 935 | 1208 | 1225 | 1143 | 1208 | 1208 | 0 |
+| tube, tau(T) | frozen +0.3 C noise | 1150 C on the last ramp, then the 1200 C hold (reading 50 C low, duty high) | on | ESP G1 heating failed z0 | 935 | 1208 | 1225 | 1143 | 1208 | 1208 | 0 |
+
+## Part 2b5 (g12study): CT evidence for 'heat commanded, no current' (shadow detector, cumulative usable relay-on seconds N; CT model 14 A, rise 0.9 s, fall 7 s, noise 0.25 A, 4 % stale bursts of 1-4 s; threshold 3 A, 3 s K4 holdoff)
+
+| config | fault | injected at | thermal guard that tripped (delay s) | N=5 | N=10 | N=15 | N=20 | N=30 | N=45 | N=60 | false fires before |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| tube, tau(T) | dead element | 300 C ramp | ESP G1 heating failed (1062) | 48 | 53 | 58 | 104 | 114 | 170 | 187 | 0 |
+| tube, tau(T) | dead element | 900 C ramp | ESP G4 drift (838) | 36 | 45 | 50 | 59 | 95 | 114 | 129 | 0 |
+| tube, tau(T) | dead element | 1 h hold at 1200 C | ESP G4 drift (766) | 20 | 25 | 36 | 41 | 78 | 93 | 108 | 0 |
+| tube, tau(T) | K4 open (all heat lost) | 300 C ramp | ESP G1 heating failed (985) | 7 | 12 | 17 | 22 | 72 | 87 | 137 | 0 |
+| tube, tau(T) | K4 open (all heat lost) | 1 h hold at 1200 C | ESP G4 drift (702) | 15 | 21 | 26 | 41 | 66 | 87 | 102 | 0 |
+
+## Part 2b6 (g12study): shadow detector latency against the duty (60 s window, 10 s minimum on; element dead from a random phase; worst / median over 20 phases; seconds after the fault)
+
+| duty | N=5 | N=10 | N=15 | N=20 | N=30 | N=45 | N=60 |
+|---|---|---|---|---|---|---|---|
+| 0.17 | 75 / 39 | 120 / 95 | 180 / 122 | 234 / 158 | 318 / 251 | 437 / 383 | 575 / 508 |
+| 0.25 | 61 / 38 | 75 / 44 | 120 / 93 | 135 / 101 | 200 / 161 | 295 / 223 | 376 / 308 |
+| 0.50 | 48 / 23 | 53 / 32 | 58 / 46 | 75 / 54 | 107 / 86 | 143 / 117 | 180 / 155 |
+| 0.75 | 32 / 15 | 40 / 21 | 45 / 31 | 51 / 43 | 63 / 56 | 92 / 76 | 113 / 106 |
+| 1.00 | 17 / 14 | 24 / 20 | 29 / 25 | 39 / 30 | 49 / 41 | 66 / 57 | 82 / 74 |
+
+## Part 2b7 (g12study): healthy stress for the shadow detector (false fires over 4 h per row, a pause / re-close of K4 with the latch already set every 20 min)
+
+| duty | K4 close latency (s) | detector knows K4 | stale p | CT noise (A) | N=5 | N=10 | N=15 | N=20 | N=30 | N=45 | N=60 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.17 | 1 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.17 | 3 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.17 | 8 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.17 | 3 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.17 | 8 | no | 0.04 | 0.25 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.17 | 3 | yes | 0.30 | 0.80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 1 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 3 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 8 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 3 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 8 | no | 0.04 | 0.25 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.25 | 3 | yes | 0.30 | 0.80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 1 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 3 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 8 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 3 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 8 | no | 0.04 | 0.25 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.50 | 3 | yes | 0.30 | 0.80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 1 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 3 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 8 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 3 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 8 | no | 0.04 | 0.25 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.75 | 3 | yes | 0.30 | 0.80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 1 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 3 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 8 | yes | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 3 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 8 | no | 0.04 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 1.00 | 3 | yes | 0.30 | 0.80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## Part 2b8 (g12study phase 2): half-power zone (one of two elements opens), guards 1/2 with the duty-at-rail gate (gate) against the unmodified guards (base)
+
+| preset | injected at | guards | tripped by (delay s) | true field max (C) | cone/peak reached |
+|---|---|---|---|---|---|
+| small_tau30 | 300 C ramp | gate | ESP G3 runaway (165) | 334 | cut |
+| small_tau30 | 300 C ramp | base | ESP G3 runaway (165) | 334 | cut |
+| small_tau30 | hold at the peak | gate | ESP G1 heating failed (283) | 939 | cut |
+| small_tau30 | hold at the peak | base | ESP G1 heating failed (283) | 939 | cut |
+| size_90min_3z | 300 C ramp | gate | ESP G4 drift (26895) | 1000 | cut |
+| size_90min_3z | 300 C ramp | base | ESP G4 drift (26895) | 1000 | cut |
+| size_90min_3z | hold at the peak | gate | ESP G1 heating failed (1138) | 1007 | cut |
+| size_90min_3z | hold at the peak | base | ESP G1 heating failed (538) | 1007 | cut |
+| size_3h_3z | 300 C ramp | gate | none: the run finishes short | 964 | ran to the end |
+| size_3h_3z | 300 C ramp | base | ESP G1 heating failed (475) | 308 | cut |
+| size_3h_3z | hold at the peak | gate | ESP G1 heating failed (1010) | 1002 | cut |
+| size_3h_3z | hold at the peak | base | ESP G1 heating failed (410) | 1002 | cut |
+
+## g12study: CT shadow detector, false fires over every firing of this run (103 firings, 2779880 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+done (83 harness checks, 0 failed)

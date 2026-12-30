@@ -6,13 +6,27 @@
  * ui_page_home.c's own header comment for the full "why" history behind
  * each section below. See ui_page_home_internal.h for the shared
  * statics/prototypes this file reaches across the split. */
+#include "../common/unit_text.h"
+#include "zones_thermo_mask.h"
 #include "persist_scratch.h" /* RAM-02: status structs from PSRAM, internal fallback */
 #include "ui_page_home_internal.h"
+
+/* The TCNOISE line takes turns with the progress block, so it is as high as the block (UI_PAGE_HOME_PROGRESS_WRAP_PX, ui_page_home_internal.h): swapping them never resizes the flex-grow chart. */
+#include "profile_plan_remaining.h"
+#include "profile_executor_weak_release.h" /* WZR_HEATWORK_END */
+#include "autotune_engine.h" /* autotune_engine_allzones_active_unlocked(): Stop stays offered through the relay phase */
+#include "ui_page_home_rail.h"
+#include "run_state.h" /* run_state_boot_finish_short(): FSNOTICE-REBOOT */
+
+/* Plan still to come from the present setpoint (times relative to now): PSRAM .bss
+ * (200 B), so neither the 8192 B LVGL stack nor internal DRAM grows. */
+static EXT_RAM_BSS_ATTR profile_plan_point_t s_rest_pts[1 + 2 * PROFILE_MAX_SEGMENTS];
 
 #include <stdlib.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "relay_cycles.h"
 #include "kiln_cfg_store.h" /* docs/KILN_PROFILES_PLAN.md section 7.4 -- "Kiln: <name>" line */
 #include "safety_ceiling_sync.h" /* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md,
@@ -49,6 +63,86 @@
  * log directly -- this 1 Hz observation of natural expiry is the mechanism
  * actually used for the "cancel" ESP_LOGE, not a true button-press hook. */
 static bool s_ui_home_auth_reset_was_armed_live = false;
+
+static uint32_t s_chart_sig;
+static bool s_chart_sig_valid;
+
+void ui_home_chart_sig_reset(void)
+{
+    s_chart_sig_valid = false;
+}
+
+/* lv_chart_refresh() invalidates the whole chart (~22 ms flush on the
+ * ST7796); skip it when no point in either series changed. Axis-range
+ * changes invalidate on their own via lv_chart_set_axis_range(). */
+void ui_home_chart_refresh_if_changed(void)
+{
+    uint32_t sig = ui_page_home_chart_signature(s_ui_home_chart_actual_pts, s_ui_home_chart_planned_pts,
+                                                UI_PAGE_HOME_CHART_POINTS);
+    if (s_chart_sig_valid && sig == s_chart_sig) {
+        return;
+    }
+    s_chart_sig = sig;
+    s_chart_sig_valid = true;
+    lv_chart_refresh(s_ui_home_chart);
+}
+
+/* Out of line (noinline) so the refresh callback's own frame -- the LVGL task's deepest known dispatch target -- does not grow. */
+static __attribute__((noinline)) void ui_home_progress_line(const profile_exec_status_t *st, uint32_t elapsed_s, int64_t left_s,
+                                                            char *out, size_t cap)
+{
+    if (st->state == PROFILE_EXEC_FAULTED) { /* a fault is not "X elapsed, Y left" (review 2026-12-26) */
+        (void)ui_page_home_fault_text(st->fault_guard, out, cap);
+        return;
+    }
+    char finish_clock[32];
+    finish_clock[0] = '\0';
+    uint32_t utc = time_sync_utc_or_zero();
+    if (left_s >= 0 && st->state != PROFILE_EXEC_DONE && utc != 0u) {
+        time_t now_t = (time_t)utc;
+        time_t fin_t = now_t + (time_t)left_s;
+        struct tm now_tm, fin_tm;
+        if (localtime_r(&now_t, &now_tm) != NULL && localtime_r(&fin_t, &fin_tm) != NULL) {
+            (void)ui_page_home_finish_clock_text(&now_tm, &fin_tm, left_s, finish_clock, sizeof(finish_clock));
+        }
+    }
+    const bool upper = st->profile_id == PROFILE_EXEC_AT_PROFILE_ID && st->state == PROFILE_EXEC_RUNNING && autotune_engine_get_warmup_hold(); /* ATCANDLE-L5 */
+    profile_exec_weak_release_t wrd; /* G4SAG-R2: "about" while the finish time is counted from the measured climb (the page's deferred_about) */
+    profile_executor_get_weak_release(&wrd);
+    (void)ui_page_home_progress_text_about(elapsed_s, left_s, finish_clock, upper, wrd.defer_slow && st->state == PROFILE_EXEC_RUNNING, out, cap);
+}
+
+static __attribute__((noinline)) float ui_home_live_kiln_mean(const profile_exec_status_t *st)
+{
+    float live[MAX31856_CHANNEL_COUNT];
+    uint8_t live_mask = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        live[zi] = NAN;
+        if (st->zones[zi].active && st->zones[zi].actual_valid && !st->zones[zi].faulted) {
+            live[zi] = st->zones[zi].actual_c;
+            live_mask |= (uint8_t)(1u << zi);
+        }
+    }
+    return ui_page_home_kiln_mean(live, live_mask, MAX31856_CHANNEL_COUNT);
+}
+
+
+/* LCD-COOL: which text the lag notice picked this tick (the cooling banner yields to a standing divergence only). */
+/* TCTWO-ALONE: the finished-short line that names the zones whose thermocouples stopped working (live and after a reboot); the names are read here, the words are ui_page_home_tclost_end_text(). */
+static __attribute__((noinline)) size_t tclost_notice_text(bool boot, uint8_t lost_mask, char *out, size_t out_cap)
+{
+    char store[MAX31856_CHANNEL_COUNT][16];
+    const char *names[MAX31856_CHANNEL_COUNT];
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        store[zi][0] = '\0';
+        names[zi] = ((lost_mask & (1u << zi)) && zones_config_get_name(zi, store[zi], sizeof(store[zi])) && store[zi][0]) ? store[zi] : NULL;
+    }
+    return ui_page_home_tclost_end_text(boot, lost_mask, names, MAX31856_CHANNEL_COUNT, out, out_cap);
+}
+
+static ui_home_notice_t s_lag_pick = UI_HOME_NOTICE_LAG;
+/* LCD-COOL: why the banner opens with a lead this tick (the finish-short notice's reason, or the executor FAULTED). */
+static cooling_text_lead_t s_cool_lead = COOLING_LEAD_NONE;
 
 void ui_home_refresh_cb(lv_timer_t *timer)
 {
@@ -117,7 +211,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
             snprintf(status_buf + used, sizeof(status_buf) - used, "  Kiln: (none)");
         }
     }
-    lv_label_set_text(s_ui_home_status_label, status_buf);
+    ui_label_set_text_if_changed_dots(s_ui_home_status_label, status_buf);
 
     /* Same plain-C getters dashboard_http.c's GET /api/status and
      * GET /api/profile_exec handlers call -- TODO.md 10.1a's shared-backend
@@ -128,16 +222,21 @@ void ui_home_refresh_cb(lv_timer_t *timer)
     if (lv_obj_get_screen(s_ui_home_status_label) != lv_screen_active()) {
         return;
     }
-    dashboard_status_t ds;
-    dashboard_get_status(&ds);
+    /* PSRAM, not this frame: dashboard_status_t is 1136 B and the LVGL task's deepest stack path runs through this callback (check_all_task_stack_budgets). */
+    dashboard_status_t *ds = persist_scratch_alloc(sizeof(*ds));
+    if (ds == NULL) {
+        return; /* out of memory: skip this tick, the next one tries again */
+    }
+    dashboard_get_status(ds);
     /* ui_home_refresh_cb runs on the LVGL task's 1 Hz timer and is already
      * that task's deepest known dispatch target against the 4880 B
      * measured ceiling within its 8192 B stack (see this file's own header
      * comment above and check_all_task_stack_budgets.py) -- heap-allocate
-     * rather than add a 1512-byte profile_exec_status_t stack local here,
+     * rather than add a 1752-byte profile_exec_status_t stack local here,
      * same pattern as safety_cfg_http.c/dashboard_exec_http.c. */
     profile_exec_status_t *st = persist_scratch_alloc(sizeof(*st));
     if (!st) {
+        free(ds);
         return; /* out of memory -- skip this tick's repaint, next 1 Hz tick tries again */
     }
     profile_executor_get_status(st);
@@ -148,7 +247,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
      * stack frame does not grow -- it is already the lvgl task's deepest
      * known dispatch target against check_all_task_stack_budgets.py's
      * 4880 B ceiling. */
-    ui_home_rail_refresh(&ds, st);
+    ui_home_rail_refresh(ds, st);
 
     /* UI_PLAN.md 6.1 -- same st snapshot, no new producer call. Out-of-line
      * for the same stack-budget reason as ui_home_rail_refresh() above. */
@@ -163,7 +262,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         int64_t total_planned_s, remaining_s;
         uint32_t elapsed_s;
         bool remaining_is_estimate;
-        dashboard_plan_exec_fields(st, &total_planned_s, &elapsed_s, &remaining_s, &remaining_is_estimate);
+        dashboard_plan_exec_fields_bar(st, &total_planned_s, &elapsed_s, &remaining_s, &remaining_is_estimate);
 
         bool bar_running = (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED ||
                             st->state == PROFILE_EXEC_FAULTED || st->state == PROFILE_EXEC_DONE);
@@ -172,23 +271,25 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         } else {
             lv_obj_remove_flag(s_ui_home_progress_wrap, LV_OBJ_FLAG_HIDDEN);
 
-            char elapsed_buf[16];
-            char label_buf[64];
-            ui_home_format_duration(elapsed_s, elapsed_buf, sizeof(elapsed_buf));
-
+            char label_buf[80];
+            /* 2026-12-25 owner rule: hours and minutes ("3 h 43 min elapsed, 8 h 08 min left"), plus the 12-hour finish
+             * clock time when the clock is set. The remaining time is the
+             * dashboard's own figure (dashboard_plan_exec_fields), so the LCD and the web page never disagree and a
+             * bring-up run shows its own estimate, not the end of the segments loaded so far. */
+            int64_t left_s = remaining_s;
             if (total_planned_s < 0) {
                 /* No denominator -- elapsed only, no fill at all (matches
                  * renderProgress()'s total_planned_s==null branch). */
                 lv_obj_set_width(s_ui_home_progress_fill, 0);
                 lv_obj_set_style_bg_color(s_ui_home_progress_fill, UI_THEME_ACCENT_1, 0);
-                snprintf(label_buf, sizeof(label_buf), "Elapsed %s", elapsed_buf);
+                left_s = -1;
             } else if (remaining_s < 0) {
                 /* Unknown remaining (a zero/negative ramp segment) -- full
                  * track in a muted color stands in for the web's animated
                  * indeterminate stripe (see s_ui_home_progress_fill's own comment). */
                 lv_obj_set_width(s_ui_home_progress_fill, lv_pct(100));
                 lv_obj_set_style_bg_color(s_ui_home_progress_fill, UI_THEME_COLOR_TEXT_SECONDARY, 0);
-                snprintf(label_buf, sizeof(label_buf), "Elapsed %s -- time remaining unknown", elapsed_buf);
+                left_s = -1;
             } else {
                 int32_t pct = total_planned_s > 0
                                   ? (int32_t)((100 * (int64_t)elapsed_s) / total_planned_s)
@@ -197,12 +298,9 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 if (pct > 100) pct = 100;
                 lv_obj_set_width(s_ui_home_progress_fill, lv_pct(pct));
                 lv_obj_set_style_bg_color(s_ui_home_progress_fill, UI_THEME_ACCENT_1, 0);
-                char remaining_buf[16];
-                ui_home_format_duration((uint32_t)remaining_s, remaining_buf, sizeof(remaining_buf));
-                snprintf(label_buf, sizeof(label_buf), "Elapsed %s -- %s left%s", elapsed_buf, remaining_buf,
-                         remaining_is_estimate ? " (estimate)" : "");
             }
-            lv_label_set_text(s_ui_home_progress_label, label_buf);
+            ui_home_progress_line(st, elapsed_s, left_s, label_buf, sizeof(label_buf));
+            ui_label_set_text_if_changed_dots(s_ui_home_progress_label, label_buf);
         }
     }
 
@@ -242,8 +340,8 @@ void ui_home_refresh_cb(lv_timer_t *timer)
     if (s_ui_home_trip_strip != NULL) {
         /* Same live-trip predicate the Safety page uses (one shared derive,
          * ui_page_safety_logic.h) so the strip and the page cannot disagree. */
-        bool safety_tripped = ui_safety_view_derive(ds.diag_ever_received, ds.diag_state,
-                                                     ds.diag_age_ms).tripped_live;
+        bool safety_tripped = ui_safety_view_derive(ds->diag_ever_received, ds->diag_state,
+                                                     ds->diag_age_ms).tripped_live;
         s_ui_home_trip_strip_is_safety = safety_tripped;
         // The BOOT-button OTA-auth bypass banner that used to rank above the
         // safety-trip text here was retired 2026-09-29 along with the
@@ -252,16 +350,23 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         // to suspend. See boot_button.h/.c's deletion in the same change.
         if (safety_tripped) {
             char trip_buf[96];
-            snprintf(trip_buf, sizeof(trip_buf), "SAFETY TRIP -- %s",
-                     safety_trip_words_short(ds.diag_trip_reason));
-            lv_label_set_text(s_ui_home_trip_strip, trip_buf);
+            if (ds->diag_trip_reason == 6u) {
+                /* L1: S6a is "the main controller asked for it"; say why, from the fault the executor holds (the same words as after the trip). */
+                char why[48];
+                (void)ui_safety_s6a_why(st->state == PROFILE_EXEC_FAULTED, st->fault_guard, why, sizeof(why));
+                snprintf(trip_buf, sizeof(trip_buf), "SAFETY TRIP -- %s", why);
+            } else {
+                snprintf(trip_buf, sizeof(trip_buf), "SAFETY TRIP -- %s",
+                         safety_trip_words_short(ds->diag_trip_reason));
+            }
+            ui_label_set_text_if_changed_dots(s_ui_home_trip_strip, trip_buf);
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else if (ct_leak_alarm_is_active()) {
             /* H9 CT alarm (owner decision 2026-10-04): CT current with every
              * relay commanded off. Ranked just below a live safety trip and
              * above everything informational. Short: 96-char strip, 480x320,
              * no scrolling; the channel and peak are on the web dashboard. */
-            lv_label_set_text(s_ui_home_trip_strip, "CT CURRENT WITH ALL RELAYS OFF -- see dashboard");
+            ui_label_set_text_if_changed_dots(s_ui_home_trip_strip, "CT CURRENT WITH ALL RELAYS OFF -- see dashboard");
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else if (auth_reset_gesture_is_armed_and_live(auth_reset_gesture_singleton(),
                                                           (uint32_t)(hal_time_now_us() / 1000))) {
@@ -274,20 +379,20 @@ void ui_home_refresh_cb(lv_timer_t *timer)
              * time-boxed operator action in progress and deserves more
              * visibility than an informational config warning. Reused
              * verbatim -- same widget, same styling, no new LCD color. */
-            lv_label_set_text(s_ui_home_trip_strip, "AUTH RESET ARMED -- confirm within 30 s");
+            ui_label_set_text_if_changed_dots(s_ui_home_trip_strip, "AUTH RESET ARMED -- confirm within 30 s");
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else if (web_auth_store_storage_reset_latched()) {
             /* FS-02: nvs auth data was lost on a board that was set up before;
              * auth is failed closed until an admin is set again. */
-            lv_label_set_text(s_ui_home_trip_strip, web_auth_store_storage_reset_banner_text());
+            ui_label_set_text_if_changed_dots(s_ui_home_trip_strip, web_auth_store_storage_reset_banner_text());
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else if (web_auth_store_policy_lost()) {
             /* RV-04: login policy record lost; web is dashboards only and the LCD lock is on. */
-            lv_label_set_text(s_ui_home_trip_strip, web_auth_store_policy_lost_banner_text());
+            ui_label_set_text_if_changed_dots(s_ui_home_trip_strip, web_auth_store_policy_lost_banner_text());
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else if (web_auth_store_lcd_pin_pending()) {
             /* F2-01: recovered board keeps the LCD lock on with no admin PIN. */
-            lv_label_set_text(s_ui_home_trip_strip, web_auth_store_lcd_pin_pending_banner_text());
+            ui_label_set_text_if_changed_dots(s_ui_home_trip_strip, web_auth_store_lcd_pin_pending_banner_text());
             lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
         } else {
             /* Config-load-fault quarantine: the board could not decode its
@@ -322,7 +427,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                     size_t fl = strlen(fault_buf);
                     snprintf(fault_buf + fl, sizeof(fault_buf) - fl, " | +CFG SWAP FAULT");
                 }
-                lv_label_set_text(s_ui_home_trip_strip, fault_buf);
+                ui_label_set_text_if_changed_dots(s_ui_home_trip_strip, fault_buf);
                 lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
             } else if (kiln_cfg_swap_get_boot_fault_kind() != KILN_CFG_SWAP_BOOT_FAULT_NONE) {
                 /* M13 fix: an interrupted two-processor kiln-config swap
@@ -344,7 +449,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                  * of its 200-byte reason lands on this stack (ds already
                  * carries one). */
                 kiln_cfg_swap_boot_fault_kind_t swap_kind = kiln_cfg_swap_get_boot_fault_kind();
-                lv_label_set_text(s_ui_home_trip_strip,
+                ui_label_set_text_if_changed_dots(s_ui_home_trip_strip,
                                    swap_kind == KILN_CFG_SWAP_BOOT_FAULT_ACTIVE_ID_UNSAVED
                                        ? "KILN APPLIED -- active kiln not saved, retried at boot"
                                    : swap_kind == KILN_CFG_SWAP_BOOT_FAULT_ROLLBACK_ACTIVE_ID_UNSAVED
@@ -366,9 +471,9 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                     snprintf(mfault_buf, sizeof(mfault_buf),
                              "CONFIG MIGRATION v%u->v%u NOT CONFIRMED SAVED -- re-save zones",
                              (unsigned)mfault.on_disk_version, (unsigned)mfault.fw_version);
-                    lv_label_set_text(s_ui_home_trip_strip, mfault_buf);
+                    ui_label_set_text_if_changed_dots(s_ui_home_trip_strip, mfault_buf);
                     lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
-                } else if (ds.cfg_fs_format_pending) {
+                } else if (ds->cfg_fs_format_pending) {
                     /* cfg_fs ask-first format refusal (docs/CONFIG_FILESYSTEM.md):
                      * lowest priority. While this shows, cfg is unmounted and
                      * every save is refused (owner decision 2026-10-06), so
@@ -378,7 +483,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                      * dashboard/Settings page. Same strip, same 96-char/
                      * no-scroll constraint. Hides itself once the format
                      * completes (the flag clears). */
-                    lv_label_set_text(s_ui_home_trip_strip,
+                    ui_label_set_text_if_changed_dots(s_ui_home_trip_strip,
                                        "SAVES REFUSED: CONFIG FS NEEDS FORMAT CONFIRM -- see web Settings");
                     lv_obj_remove_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN);
                 } else {
@@ -423,13 +528,89 @@ void ui_home_refresh_cb(lv_timer_t *timer)
 
         /* No recapture poll here -- see this file's header comment. It runs
          * on safety_poll_task now. */
-        if (standing_diverged) {
+        char pause_buf[96];
+        char fs_buf[112]; /* ATWIN L2: "Autotune ended: " + a reason of up to 95 characters */
+        const bool pause_text = ui_page_home_pause_reason_text(st->pause_reason, pause_buf, sizeof(pause_buf)) > 0;
+        /* A DONE run with the finish_short flag: an early end (drift, J7 or plateau end) or only a missed target (the whole program ran). The release record is read only then (it takes the executor lock). */
+        bool fs_text = false;
+        s_cool_lead = COOLING_LEAD_NONE;
+        if (st->state == PROFILE_EXEC_DONE && pe_fs_told(st->finish_short)) {
+            profile_exec_weak_release_t wr;
+            profile_executor_get_weak_release(&wr);
+            const bool early_end = ui_page_home_release_reason_is_early_end(wr.reason);
+            fs_text = ui_page_home_finish_short_text(true, true, early_end, wr.reason == (uint8_t)WZR_PLATEAU_END && (wr.mask & (uint8_t)(wr.mask - 1u)) != 0u, fs_buf, sizeof(fs_buf)) > 0;
+            s_cool_lead = early_end ? COOLING_LEAD_SHORT : COOLING_LEAD_TARGET;
+            if (fs_text && wr.reason == (uint8_t)WZR_HEATWORK_END) {
+                fs_text = ui_page_home_heatwork_end_text(fs_buf, sizeof(fs_buf)) > 0; /* STALLEND: the cone was reached, so not "check elements" */
+                s_cool_lead = COOLING_LEAD_CONE;
+            } else if (fs_text && wr.reason == (uint8_t)WZR_BACKSTOP && wr.mask == 0u) {
+                fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* HOLDCAP: the lead-cap end named no zone short: every zone had the heat work */
+            } else if (fs_text && !early_end && wr.reason == (uint8_t)WZR_NONE && pe_fs_zones(st->finish_short) != 0u) {
+                char fs_names_store[MAX31856_CHANNEL_COUNT][16];
+                const char *fs_names[MAX31856_CHANNEL_COUNT];
+                for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+                    fs_names_store[zi][0] = '\0';
+                    fs_names[zi] = (zones_config_get_name(zi, fs_names_store[zi], sizeof(fs_names_store[zi])) && fs_names_store[zi][0]) ? fs_names_store[zi] : NULL;
+                }
+                if (ui_page_home_target_miss_text(pe_fs_zones(st->finish_short), fs_names, MAX31856_CHANNEL_COUNT, fs_buf, sizeof(fs_buf)) == 0) fs_text = false; /* only some zones missed: the line names them */
+            } else if (fs_text && (wr.reason == (uint8_t)WZR_OVERFIRE_END || wr.reason == (uint8_t)WZR_SLOW_END || wr.reason == (uint8_t)WZR_GLAZE_END)) {
+                fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* LEADBACK M2: not "check elements" */
+            } else if (fs_text && wr.reason == (uint8_t)WZR_TCLOST_END) {
+                fs_text = tclost_notice_text(false, wr.mask, fs_buf, sizeof(fs_buf)) > 0; /* TCTWO-ALONE: names the zones whose thermocouples stopped working */
+            } else if (fs_text && (wr.reason == (uint8_t)WZR_J7_END || (wr.reason == (uint8_t)WZR_PLATEAU_END && (wr.mask & (uint8_t)(wr.mask - 1u)) == 0u))) {
+                fs_text = ui_page_home_stall_end_text(false, fs_buf, sizeof(fs_buf)) > 0; /* ONEZONE-G1 M5: one zone stopped getting hotter: elements, relay, thermocouple */
+            }
+        }
+        { /* ATWIN L2: an all-zones autotune that ended on its own says so (it used to leave an idle page without a word); a later firing hides the notice for good (the latch) */
+            static ui_page_home_end_latch_t s_az_end_latch;
+            char end_reason[96];
+            const bool end_have = autotune_engine_allzones_ended_reason_unlocked(end_reason, sizeof(end_reason));
+            const bool end_firing = st->state != PROFILE_EXEC_IDLE && st->profile_id != PROFILE_EXEC_AT_PROFILE_ID;
+            if (!fs_text) fs_text = ui_page_home_autotune_end_line(&s_az_end_latch, st->state == PROFILE_EXEC_IDLE, end_firing, autotune_engine_allzones_active_unlocked(), end_have ? end_reason : NULL, fs_buf, sizeof(fs_buf)) > 0;
+            else (void)ui_page_home_autotune_end_line(&s_az_end_latch, st->state == PROFILE_EXEC_IDLE, end_firing, autotune_engine_allzones_active_unlocked(), NULL, fs_buf, 0u); /* keep the latch current while another line shows */
+        }
+        if (!fs_text && st->state == PROFILE_EXEC_IDLE && !autotune_engine_is_active_unlocked() && !autotune_engine_allzones_active_unlocked()) { /* FSNOTICE-REBOOT: after a reboot the executor is IDLE; the last run's finished-short flag, reason and mask come from the run-state record (until the next run starts) */
+            uint8_t boot_reason = 0, boot_mask = 0;
+            if (run_state_boot_finish_short(&boot_reason, &boot_mask)) {
+                fs_text = (boot_reason == (uint8_t)WZR_TCLOST_END ? tclost_notice_text(true, boot_mask, fs_buf, sizeof(fs_buf)) : ui_page_home_finish_short_boot_text(boot_reason, boot_mask, fs_buf, sizeof(fs_buf))) > 0;
+                /* a kiln still hot after the reboot shows the cooling banner over this strip: its first words say it, as for the live DONE run */
+                s_cool_lead = boot_reason == (uint8_t)WZR_HEATWORK_END ? COOLING_LEAD_CONE : (boot_reason >= (uint8_t)WZR_DRIFT_END ? COOLING_LEAD_SHORT : COOLING_LEAD_TARGET);
+            }
+        }
+        if (fs_text) unit_text_render_inplace(fs_buf, sizeof(fs_buf), unit_pref_get() == UNIT_PREF_FAHRENHEIT); /* WEBUNIT: a notice text may carry unit markers */
+        /* Every notice but the TCNOISE line uses the standard strip height; the TCNOISE line (below) uses the height of the progress block it alternates with, so the flex-grow chart keeps its size
+         * when the line and the progress block take turns every few seconds (LCD: no scrolling, no resizing chart). */
+        lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_STRIP_HEIGHT_PX);
+        /* LCDFIX 5: a silent safety processor (no fresh diagnostics, idle or running) is a runtime notice, never a setup item; first setup shows a line only while a Start would be refused for it
+         * (zones not configured). An available update is not shown here: the LCD cannot install one. */
+        static uint8_t s_silent_ticks;
+        const bool safety_silent = ui_page_home_safety_silent_visible(ui_safety_view_derive(ds->diag_ever_received, ds->diag_state, ds->diag_age_ms).diag_unknown, &s_silent_ticks);
+        const bool setup_text = st->state == PROFILE_EXEC_IDLE && !ds->zones_config_valid && !ds->zones_config_load_fault;
+        const ui_home_notice_t pick = ui_page_home_notice_pick(s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN), safety_silent, standing_diverged, pause_text, fs_text, setup_text);
+        s_lag_pick = pick;
+        if (pick == UI_HOME_NOTICE_HIDDEN_BY_TRIP) {
+            lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
+            goto lag_notice_done;
+        }
+        if (pick == UI_HOME_NOTICE_SAFETY_SILENT || pick == UI_HOME_NOTICE_SETUP) {
+            char line_buf[64];
+            float cool_hot_c = 0.0f;
+            const bool cooling_now = pick == UI_HOME_NOTICE_SAFETY_SILENT && ui_home_cool_hot_now(&cool_hot_c); /* both facts in the one line while the kiln cools */
+            const unit_pref_t line_unit = unit_pref_get();
+            (void)(pick == UI_HOME_NOTICE_SAFETY_SILENT ? ui_page_home_safety_silent_text(cooling_now, (int)lroundf(unit_pref_convert(cool_hot_c, line_unit, UNIT_PREF_KIND_ABSOLUTE)), unit_pref_suffix(line_unit), line_buf, sizeof(line_buf)) : ui_page_home_setup_text(line_buf, sizeof(line_buf)));
+            ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, line_buf);
+            lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
+            goto lag_notice_done;
+        }
+        if (pick == UI_HOME_NOTICE_DIVERGED) {
             /* The strip is one fixed-height line (~55-65 chars, LV_LABEL_LONG_DOT ellipsizes the tail,
              * never scrolls). config_divergence_lcd_notice() leads with the short ARMED action when
              * that hint applies (REVIEW_ZPRECFX6 LOW-B); the full text stays on web/readiness. */
             char notice_buf[CONFIG_DIVERGENCE_REASON_MAX + 32];
             config_divergence_lcd_notice(diverge_reason, notice_buf, sizeof(notice_buf));
-            lv_label_set_text(s_ui_home_lag_notice, notice_buf);
+            ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, notice_buf);
             lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
             s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
             goto lag_notice_done;
@@ -437,14 +618,20 @@ void ui_home_refresh_cb(lv_timer_t *timer)
 
         /* pause_reason (executor-initiated pause, or Pico-reboot heat withhold while RUNNING): shown in this
          * same strip so a cold firing explains itself. Below the config-mismatch message, above the lag notice. */
-        {
-            char pause_buf[96];
-            if (ui_page_home_pause_reason_text(st->pause_reason, pause_buf, sizeof(pause_buf)) > 0) {
-                lv_label_set_text(s_ui_home_lag_notice, pause_buf);
-                lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
-                s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
-                goto lag_notice_done;
-            }
+        if (pick == UI_HOME_NOTICE_PAUSE) {
+            ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, pause_buf);
+            lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
+            goto lag_notice_done;
+        }
+
+        /* G4CLIMB fix round: a DONE run with the finish_short flag says so here until the next run starts (the flag is cleared at run start): "Finished short, heat is off..." for an early end,
+         * "Target not reached, see web page" when the whole program ran but a zone missed its target by more than its band. Below the pause reason, above the lag notice. */
+        if (pick == UI_HOME_NOTICE_FINISH_SHORT) {
+            ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, fs_buf);
+            lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
+            goto lag_notice_done;
         }
 
         s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);
@@ -459,7 +646,36 @@ void ui_home_refresh_cb(lv_timer_t *timer)
         }
 
         if (!ui_page_home_lag_notice_active(true, any_sustained, s_ui_home_lag_notice_ticks)) {
-            lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            /* TCNOISE: the lowest-priority text of this strip, advice only: a zone whose thermocouple reading jumps at its own heater's edges this firing.
+             * The remedy ("check the thermocouple ... cold and unplugged") is on the web dashboard; this strip is one line. */
+            const uint8_t tcn_zones = (uint8_t)((st->tc_fall_mask & PE_TC_NOISE_MASK) / PE_TC_NOISE_BIT0);
+            const uint8_t cts_zones = (uint8_t)(st->ct_silent_mask & 0x07u); /* SENSOR-SILENT: shares the alternation; with both set the two lines take turns every 20 ticks */
+            char tcn_buf[96];
+            char tcn_name_store[MAX31856_CHANNEL_COUNT][16];
+            const char *tcn_names[MAX31856_CHANNEL_COUNT];
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+                tcn_name_store[zi][0] = '\0';
+                tcn_names[zi] = (((tcn_zones | cts_zones) & (1u << zi)) && zones_config_get_name(zi, tcn_name_store[zi], sizeof(tcn_name_store[zi])) && tcn_name_store[zi][0]) ? tcn_name_store[zi] : NULL;
+            }
+            const bool tcn_bar_running = (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED || st->state == PROFILE_EXEC_FAULTED || st->state == PROFILE_EXEC_DONE); /* the progress block is shown */
+            static uint16_t s_tcn_tick; /* the notice alternates with the progress block (it is latched for the whole firing) */
+            if (tcn_zones != 0u || cts_zones != 0u) {
+                s_tcn_tick++;
+                lv_obj_set_height(s_ui_home_lag_notice, UI_PAGE_HOME_PROGRESS_WRAP_PX); /* same height as the block it swaps with: the chart does not resize */
+            }
+            if (cts_zones != 0u && (tcn_zones == 0u || ((s_tcn_tick / 20u) & 1u) != 0u)) {
+                if (ui_page_home_tc_noise_visible(tcn_bar_running, s_tcn_tick) && ui_page_home_ct_silent_text(cts_zones, tcn_names, MAX31856_CHANNEL_COUNT, tcn_buf, sizeof(tcn_buf)) > 0) {
+                    ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, tcn_buf);
+                    lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+                } else {
+                    lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+                }
+            } else if (ui_page_home_tc_noise_visible(tcn_bar_running, s_tcn_tick) && ui_page_home_tc_noise_text(tcn_zones, tcn_names, MAX31856_CHANNEL_COUNT, tcn_buf, sizeof(tcn_buf)) > 0) {
+                ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, tcn_buf);
+                lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+            }
         } else {
             /* Zone names, not just indices -- ui_page_home_lagging_zone_indices()
              * (ui_page_home_graph.c) only hands back the pure index list;
@@ -481,7 +697,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 if (zname) {
                     snprintf(piece, sizeof(piece), "%s%s", zlen ? ", " : "", zname);
                 } else {
-                    snprintf(piece, sizeof(piece), "%sZone %u", zlen ? ", " : "", (unsigned)idx[i]);
+                    snprintf(piece, sizeof(piece), "%sZone %u", zlen ? ", " : "", (unsigned)idx[i] + 1u); /* 1-based like the web page */
                 }
                 size_t piece_len = strlen(piece);
                 if (zlen + piece_len < sizeof(zones_buf)) {
@@ -505,18 +721,36 @@ void ui_home_refresh_cb(lv_timer_t *timer)
              * below) still truncates with an ellipsis rather than wrap or
              * scroll if the name list itself runs long, per the LCD's
              * no-scroll rule. */
-            if (n == 1) {
+            /* STALLEND: when the "relay is on but no current flows" notice names a zone, say that here instead of "waiting on ... to catch up": a zone that draws no current is why the kiln cannot follow. */
+            const uint8_t ct_none_zones = (uint8_t)(st->ct_none_mask & 0x07u);
+            if (ct_none_zones != 0u) {
+                uint8_t cz = 0;
+                while (!(ct_none_zones & (1u << cz))) cz++;
+                char cname[16];
+                if (!(zones_config_get_name(cz, cname, sizeof(cname)) && cname[0])) snprintf(cname, sizeof(cname), "Zone %u", (unsigned)cz + 1u);
+                (void)ui_page_home_no_current_text(cname, notice_buf, sizeof(notice_buf));
+            } else if (n == 1) {
                 const profile_exec_zone_status_t *z = &st->zones[idx[0]];
+                /* Rates in the selected unit (owner 2026-12-05: unit used
+                 * everywhere); a rate scales by 9/5 with no +32. */
+                unit_pref_t lag_unit = unit_pref_get();
+                const char *lag_sfx = unit_pref_suffix(lag_unit);
+                char lag_t[24];
+                ui_page_home_format_lag_span(z->ramp_lag_held_s, lag_t, sizeof(lag_t)); /* L9: a lag of hours reads "2 h 00 min", never "7200s" */
                 snprintf(notice_buf, sizeof(notice_buf),
-                         "%s lagging %lus: %ldC/hr cmd vs %ldC/hr actual",
-                         zones_buf[0] ? zones_buf : "Zone", (unsigned long)lroundf(z->ramp_lag_held_s),
-                         lroundf(z->ramp_lag_commanded_rate_c_per_hr),
-                         lroundf(z->ramp_lag_achieved_rate_c_per_hr));
+                         "%s slow for %s: %ld%s/hr, plan %ld%s/hr",
+                         zones_buf[0] ? zones_buf : "Zone", lag_t,
+                         lroundf(unit_pref_convert(z->ramp_lag_achieved_rate_c_per_hr, lag_unit,
+                                                   UNIT_PREF_KIND_RATE)),
+                         lag_sfx,
+                         lroundf(unit_pref_convert(z->ramp_lag_commanded_rate_c_per_hr, lag_unit,
+                                                   UNIT_PREF_KIND_RATE)),
+                         lag_sfx);
             } else {
-                snprintf(notice_buf, sizeof(notice_buf), "Waiting on %s to catch up -- setpoint paused",
+                snprintf(notice_buf, sizeof(notice_buf), "Waiting for %s to catch up",
                          zones_buf[0] ? zones_buf : "a zone");
             }
-            lv_label_set_text(s_ui_home_lag_notice, notice_buf);
+            ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, notice_buf);
             lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
         }
 lag_notice_done:;
@@ -533,6 +767,18 @@ lag_notice_done:;
     if ((s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN)) ||
         (s_ui_home_lag_notice != NULL && !lv_obj_has_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN))) {
         lv_obj_add_flag(s_ui_home_progress_wrap, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    /* LCD-COOL (owner 2026-12-26): the cooling banner. A trip strip and the standing-divergence notice have priority and hide it; the other lag-notice
+     * texts (finish short, TC noise) and the progress block give way to it, so the column never holds more than the banner, the graph row and the
+     * action row (the _Static_assert in ui_page_home.c). A new run of any kind hides it in the same tick (run state read live). */
+    ui_home_cool_refresh(st, (s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN)) ||
+                                 (s_ui_home_lag_notice != NULL && !lv_obj_has_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN) && (s_lag_pick == UI_HOME_NOTICE_DIVERGED || s_lag_pick == UI_HOME_NOTICE_SAFETY_SILENT)),
+                         st->state == PROFILE_EXEC_FAULTED ? COOLING_LEAD_FAULT : (s_lag_pick == UI_HOME_NOTICE_FINISH_SHORT ? s_cool_lead : COOLING_LEAD_NONE));
+    if (s_ui_home_cool_visible) {
+        if (s_ui_home_lag_notice != NULL) lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_ui_home_progress_wrap, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_ui_home_rail_watts_label, LV_OBJ_FLAG_HIDDEN);
     }
 
     /* Compact home chart -- see this file's header comment ("DESIRED SERIES
@@ -553,139 +799,32 @@ lag_notice_done:;
     static size_t s_plan_cache_n = 0;
     static uint32_t s_plan_cache_key = 0;
     static bool s_plan_cache_valid = false;
-    static float s_hist_t[UI_PAGE_HOME_CHART_POINTS];
-    static float s_hist_c[UI_PAGE_HOME_CHART_POINTS];
+    static EXT_RAM_BSS_ATTR float s_hist_t[UI_PAGE_HOME_CHART_POINTS];
+    static EXT_RAM_BSS_ATTR float s_hist_c[UI_PAGE_HOME_CHART_POINTS];
+    static EXT_RAM_BSS_ATTR float s_hist_d[UI_PAGE_HOME_CHART_POINTS];
     size_t plan_n = 0;
-    if (st->state == PROFILE_EXEC_IDLE && profile_executor_get_history_count() == 0) {
-        for (uint32_t i = 1; i < UI_PAGE_HOME_CHART_POINTS; i++) {
-            s_ui_home_chart_actual_pts[i] = LV_CHART_POINT_NONE;
-            s_ui_home_chart_planned_pts[i] = LV_CHART_POINT_NONE;
-        }
-        /* Representative zone -- same "first configured zone" convention
-         * build_zone_row()'s loop and ui_page_history.c's idle-fallback
-         * both use; zone_mask is meaningless before a profile has ever
-         * started this boot, so there is no mask to read yet. */
-        float val = NAN;
-        if (s_ui_home_zone_count > 0) {
-            for (size_t i = 0; i < ds.channel_count; i++) {
-                if (ds.channels[i].channel == 0) {
-                    if (ds.channels[i].valid && !ds.channels[i].stale) {
-                        val = unit_pref_convert(ds.channels[i].temp_c, ds.temp_unit, UNIT_PREF_KIND_ABSOLUTE);
-                    }
-                    break;
-                }
-            }
-        }
-        /* No planned curve without a running profile -- same rule
-         * ui_page_history.c's idle branch documents. */
-        s_ui_home_chart_planned_pts[0] = LV_CHART_POINT_NONE;
-        /* No time axis in the idle single-dot case -- there is nothing to
-         * span yet (the dot never moves, see this file's header comment), so
-         * a "0:00-0:00" label would be a confident lie rather than a scale.
-         * Hidden here unconditionally; the running branch below is the only
-         * place that ever un-hides it. */
-        ui_home_chart_set_x_ticks(0.0f, false);
-        /* No series drawn either (a single dot, not a line) -- see
-         * ui_page_home_legend_visibility()'s own header comment for why
-         * has_span=false forces the legend hidden regardless. */
-        ui_home_chart_set_legend(false, false, false);
-        /* No planned curve, so no "current position along the curve" to mark
-         * either -- same honesty rule as the x-label above. */
-        lv_obj_add_flag(s_ui_home_chart_now_dot, LV_OBJ_FLAG_HIDDEN);
-        if (!isnan(val)) {
-            int32_t v = (int32_t)lroundf(val);
-            s_ui_home_chart_actual_pts[0] = v;
-            /* Freezing floor (see ui_home_freezing_point_disp()'s comment): only
-             * raise the lower bound when the real point (v) is itself at or
-             * above freezing -- i.e. only the fixed +/-10 padding dipped
-             * below the floor, not a genuine sub-zero/fault reading. If v
-             * itself is below freezing, axis_lo is left at v-10 unclamped so
-             * the excursion stays visible instead of being clamped off the
-             * bottom of the plot. */
-            int32_t floor_i = (int32_t)lroundf(ui_home_freezing_point_disp(ds.temp_unit));
-            int32_t axis_lo = v - 10;
-            int32_t axis_hi = v + 10;
-            if (axis_lo < floor_i && v >= floor_i) {
-                axis_lo = floor_i;
-            }
-            lv_chart_set_axis_range(s_ui_home_chart, LV_CHART_AXIS_PRIMARY_Y, axis_lo, axis_hi);
-            ui_home_chart_set_y_ticks(axis_lo, axis_hi, ds.temp_unit);
-        } else {
-            s_ui_home_chart_actual_pts[0] = LV_CHART_POINT_NONE;
-            /* No reading at all -- the axis range above is untouched (stays
-             * whatever it last was), so a Y label here would describe a
-             * range that's no longer being drawn. Hide rather than show a
-             * stale number. */
-            ui_home_chart_hide_y_ticks();
-        }
-        lv_chart_refresh(s_ui_home_chart);
+    /* LCDIDLE (owner 2026-12-26: the graph always shows the whole firing): anything but RUNNING/PAUSED draws the whole-firing kiln log, see
+     * ui_page_home_live.c (DONE, FAULTED, IDLE, and the relay phase). The executor's 5 h 20 min history ring is no longer drawn. The hold of the
+     * run view's axis hold belongs to the log epoch, not to this view (ui_home_whole_axis_apply), so a new firing never inherits the last one's. */
+    const ui_home_graph_mode_t gmode = ui_home_graph_mode_now(st->state);
+    if (gmode != UI_HOME_GRAPH_RUN) {
+        ui_home_chart_draw_live(gmode == UI_HOME_GRAPH_RELAY);
     } else {
-        /* This branch is entered whenever NOT (idle && history_count==0) --
-         * that includes RUNNING/PAUSED/DONE/FAULTED, but ALSO plain IDLE with
-         * leftover history from a run that already ended (nothing currently
-         * active). state_active distinguishes the two: only the former has a
-         * real schedule to show ahead of "now", so only it calls
-         * profile_feasibility_plan_curve() -- calling it while IDLE would read
-         * st->segments/run_start_c left over from whatever last ran and label
-         * them as a live plan, which is exactly the "confident wrong number"
-         * this task's owner warned against (2026-08-21: "the chart's time
-         * scale must say the truth in both idle and running states -- idle
-         * has no planned horizon, it's showing recent history"). */
+        /* RUN view: the executor is RUNNING or PAUSED (DONE and FAULTED draw the after view, ui_page_home_live.c).
+         * LCDIDLE: the kiln curve and the commanded setpoint come from the whole-firing log (kiln_temp_log.h, one sample every 30 s, halved
+         * when full), indexed by MONOTONIC time and drawn on a wall-clock axis from the run's start, so a run of any length keeps its
+         * beginning, a pause shows as the time it really took, and a clock step cannot move the curve. */
         bool state_active = (st->state != PROFILE_EXEC_IDLE);
-        /* 2026-09-01: profile_history_entry_t.actual_c widened from one
-         * float to one-per-zone (profile_executor.h, TODO.md section 0/6A.9
-         * -- the dashboard's web graph used to lose every non-representative
-         * zone's trace on reload, now every zone survives in the firmware
-         * ring buffer). This LCD summary chart only ever drew ONE trace
-         * (320x480, no room for a 3-line legend without overflow -- see this
-         * file's own "LCD pages must fit without scrolling" constraint), so
-         * it keeps doing exactly that: the lowest-indexed zone actually in
-         * this run's mask, same "representative zone" convention the web
-         * dashboard's history.csv used before this fix and ui_page_history.c
-         * already documents a few lines up ("first configured zone"). Falls
-         * back to zone 0 when the mask is empty (state IDLE-with-leftover-
-         * history, where zone_mask is meaningless per that same comment) so
-         * this never reads an out-of-range index. */
-        uint8_t hist_zone = 0;
-        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-            if (st->zone_mask & (1u << zi)) { hist_zone = zi; break; }
-        }
-        /* Reset the active-axis hold exactly once per RUN -- a brand new
-         * firing must not inherit the previous firing's widened range.
-         * 2026-09-01 defect fix (review of commit 98c3278, reset-one-side
-         * class): this used to reset only on the IDLE->active state edge,
-         * which is NOT the same as "a new run started". state_active also
-         * covers DONE and FAULTED (it's just `state != IDLE`), and
-         * profile_executor_start() only refuses RUNNING/PAUSED -- so a new
-         * firing started from DONE or FAULTED goes straight to RUNNING with
-         * no IDLE tick in between, and the old edge check never fired. A
-         * stop/restart that both happen inside this ~1 Hz refresh interval
-         * has the same symptom (both the tick before and the tick after see
-         * state_active == true, no edge to observe). Both are exactly the
-         * "mistaken for the same run just because this refresh happened to
-         * run between them" case the old comment here claimed could not
-         * happen -- it can, and did.
-         *
-         * ui_page_home_axis_ratchet_should_reset() (ui_page_home_graph.c) is
-         * keyed to run IDENTITY instead: st->total_elapsed_s is documented
-         * (profile_executor.h) to be set to 0 exactly once, at
-         * profile_executor_run(), and to never decrease again until the next
-         * run. A decrease observed between two active ticks -- regardless of
-         * whether an IDLE tick was ever sampled in between -- is therefore
-         * proof a new run began. See that function's header comment for the
-         * full reasoning on why this is the best signal available without
-         * modifying profile_executor.c (owned by another task). */
-        if (ui_page_home_axis_ratchet_should_reset(state_active, s_ui_home_axis_hold_prev_active,
-                                                    st->total_elapsed_s, s_ui_home_axis_hold_prev_elapsed_s)) {
-            s_ui_home_axis_hold_have = false;
-        }
-        s_ui_home_axis_hold_prev_active = state_active;
-        if (state_active) {
-            s_ui_home_axis_hold_prev_elapsed_s = st->total_elapsed_s;
-        }
-        size_t count = profile_executor_get_history_count();
+        /* 2026-12-25: the actual curve is the kiln average (mean of the zones in each history entry's own mask with a valid
+         * reading), not one representative zone; the plan curve follows the setpoint that was really commanded. */
+        /* The run's 0:00 is the log's: it is cleared when the firing starts. Wall clock (monotonic), so a pause shows as the time it took. */
+        profile_kiln_log_view_t lv;
+        const bool have_log = profile_executor_kiln_log_view(&lv);
+        const uint32_t run_end_s = have_log ? lv.end_off_s : st->total_elapsed_s;
+        const float wall_s = (float)run_end_s;
         float horizon_s;
-        if (state_active) {
+        size_t rest_n = 0;
+        {
             /* segments[]/run_start_c/total_elapsed_s are all meaningful once
              * state != IDLE (profile_executor.h's own field comments) --
              * profile_feasibility_plan_curve() is pure math over that copy,
@@ -708,22 +847,17 @@ lag_notice_done:;
                 s_plan_cache_valid = true;
             }
             plan_n = s_plan_cache_n;
-            /* L26/L28: the axis follows a run that outlasts its plan, and is
-             * clamped so a tiny ramp rate cannot overflow the tick math. */
-            horizon_s = ui_page_home_active_horizon_s((plan_n > 0) ? plan_pts[plan_n - 1].t : 1.0f,
-                                                      (float)st->total_elapsed_s);
-        } else {
-            /* IDLE with leftover history (count>0 is guaranteed here -- the
-             * outer gate that chose this else-branch already ruled out
-             * idle-with-zero-history). plan_n stays 0, so ui_home_plan_lookup() below
-             * returns NaN for every bucket and the planned series is simply
-             * never drawn -- there is nothing planned right now, and drawing
-             * one would be a lie. horizon_s instead spans the RECENT HISTORY
-             * actually retained (oldest retained sample to the newest), so
-             * the x-axis label below can honestly say "recent history", not
-             * a run duration that does not exist. */
-            plan_n = 0;
-            horizon_s = (count > 1) ? (float)(count - 1) * (float)HISTORY_SAMPLE_PERIOD_S : 1.0f;
+            /* 2026-12-25: the plan still to come, from the present setpoint (the full curve above is walked from the run
+             * start over the CURRENT segment table, so it drifts from what was really commanded after a ramp lock, a
+             * pause or a rewritten segment). The axis ends where that remaining plan ends. */
+            rest_n = (st->segment_count > 0)
+                         ? profile_plan_remaining_rate(st->segments, st->segment_count, st->segment_index,
+                                                       st->dwelling, st->target_c, (float)st->dwell_remaining_s,
+                                                       s_rest_pts, sizeof(s_rest_pts) / sizeof(s_rest_pts[0]), NULL, NULL, st->resume_climb_rate_c_per_hr)
+                         : 0;
+            float rest_end = (rest_n > 0) ? s_rest_pts[rest_n - 1].t : 0.0f;
+            /* L26/L28: the axis follows a run that outlasts its plan, and is clamped so a tiny ramp rate cannot overflow the tick math. */
+            horizon_s = ui_page_home_horizon_round_s(ui_page_home_active_horizon_s(wall_s + rest_end, wall_s)); /* moves once per 30 s at most (L8) */
         }
 
         unit_pref_t unit = unit_pref_get();
@@ -738,66 +872,45 @@ lag_notice_done:;
          * chart -- see that function's header comment in
          * ui_page_home_graph.h). */
         size_t actual_point_count = 0;
-        /* L24/L27: one executor-lock acquisition for every bucket, matched by
-         * each entry's own elapsed_s (not ring index * period). Idle-with-
-         * history buckets are measured from the oldest retained sample. */
+        /* One locked pass over the log: bucket i is t_i seconds after the run's start (wall clock); s_hist_c = kiln average,
+         * s_hist_d = the setpoint that was commanded (a gap where none was). The log covers the whole run from 0:00. */
         for (uint32_t i = 0; i < UI_PAGE_HOME_CHART_POINTS; i++) {
             s_hist_t[i] = (float)i * horizon_s / (float)(UI_PAGE_HOME_CHART_POINTS - 1);
         }
-        if (!state_active && count > 0) {
-            profile_history_entry_t oldest_e;
-            if (profile_executor_get_history(&oldest_e, 0, 1) == 1) {
-                for (uint32_t i = 0; i < UI_PAGE_HOME_CHART_POINTS; i++) {
-                    s_hist_t[i] += (float)oldest_e.elapsed_s;
-                }
-            }
+        (void)profile_executor_kiln_log_sample(s_hist_t, UI_PAGE_HOME_CHART_POINTS, s_hist_c, s_hist_d);
+        const bool have_plan = state_active && rest_n > 0;
+        const float now_s = wall_s; /* "now" on the wall-clock axis: the end of the run once it is DONE or FAULTED */
+        size_t now_idx = UI_PAGE_HOME_CHART_POINTS;
+        float live_avg_c = NAN;
+        if (state_active) {
+            now_idx = ui_page_home_now_bucket_index(horizon_s, now_s, UI_PAGE_HOME_CHART_POINTS);
+            live_avg_c = (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) ? ui_home_live_kiln_mean(st) : NAN;
         }
-        (void)profile_executor_history_sample_actual(
-            hist_zone, s_hist_t, UI_PAGE_HOME_CHART_POINTS,
-            ui_page_home_history_tolerance_s(horizon_s, UI_PAGE_HOME_CHART_POINTS, (float)HISTORY_SAMPLE_PERIOD_S),
-            s_hist_c);
         for (uint32_t i = 0; i < UI_PAGE_HOME_CHART_POINTS; i++) {
             float t_i = (UI_PAGE_HOME_CHART_POINTS > 1)
                             ? (float)i * horizon_s / (float)(UI_PAGE_HOME_CHART_POINTS - 1)
                             : 0.0f;
 
-            float planned_c = ui_home_plan_lookup(plan_pts, plan_n, t_i);
-            if (plan_n > 0 && t_i > plan_pts[plan_n - 1].t) {
-                planned_c = NAN; /* past the plan's end there is nothing planned (L26) */
+            float planned_c = NAN;
+            if (have_plan) {
+                /* Past the ring's reach (a run longer than the ring) the old full curve stands in. */
+                float fb = (plan_n > 0 && t_i <= plan_pts[plan_n - 1].t) ? ui_home_plan_lookup(plan_pts, plan_n, t_i) : NAN;
+                planned_c = ui_page_home_plan_joined(i, now_idx, t_i, now_s, s_hist_d[i], fb, st->target_c,
+                                                     s_rest_pts, rest_n);
             }
             float planned_disp = unit_pref_convert(planned_c, unit, UNIT_PREF_KIND_ABSOLUTE);
-            s_ui_home_chart_planned_pts[i] = isnan(planned_disp) ? LV_CHART_POINT_NONE : (int32_t)lroundf(planned_disp);
+            s_ui_home_chart_planned_pts[i] = (isnan(planned_disp) || ui_page_home_plan_dash_gap(i, now_idx))
+                                                 ? LV_CHART_POINT_NONE : (int32_t)lroundf(planned_disp);
             if (!isnan(planned_disp)) {
                 if (!have_range) { lo = hi = planned_disp; have_range = true; }
                 else { if (planned_disp < lo) lo = planned_disp; if (planned_disp > hi) hi = planned_disp; }
             }
 
-            /* Actual stops at "now" -- a bucket time in the future (past
-             * st->total_elapsed_s) has no recorded sample yet, and showing
-             * one would fabricate data that hasn't happened. This gate only
-             * makes sense while state_active (t_i is "seconds since run
-             * start" there); the idle-with-history branch's t_i is "seconds
-             * since the oldest RETAINED sample" instead (see horizon_s's
-             * comment above) -- every bucket in that window already
-             * happened, by construction, so there is nothing to gate. */
-            bool have_actual = false;
-            float actual_c = NAN;
-            if (!state_active || t_i <= (float)st->total_elapsed_s + (float)HISTORY_SAMPLE_PERIOD_S / 2.0f) {
-                if (count > 0) {
-                    /* s_hist_c[] came from one locked, elapsed_s-keyed pass above. */
-                    if (!isnan(s_hist_c[i])) {
-                        actual_c = s_hist_c[i];
-                        have_actual = true;
-                    }
-                } else if (i == 0) {
-                    /* No samples recorded yet this tick, but the run's real
-                     * starting temperature is known -- anchor bucket 0 to it
-                     * rather than leaving even the start blank. */
-                    actual_c = st->run_start_c;
-                    have_actual = true;
-                }
-            }
-            if (have_actual) {
+            /* The average curve: recorded kiln average per bucket, the live average in the bucket nearest now, nothing
+             * after it. A bucket with no valid zone is a gap. */
+            float recorded = (!isnan(s_hist_c[i]) || i != 0) ? s_hist_c[i] : st->run_start_c; /* the start anchor until the log has its first minute */
+            float actual_c = state_active ? ui_page_home_actual_bucket(i, now_idx, recorded, live_avg_c) : recorded;
+            if (!isnan(actual_c)) {
                 float disp = unit_pref_convert(actual_c, unit, UNIT_PREF_KIND_ABSOLUTE);
                 s_ui_home_chart_actual_pts[i] = isnan(disp) ? LV_CHART_POINT_NONE : (int32_t)lroundf(disp);
                 if (!isnan(disp)) {
@@ -809,56 +922,14 @@ lag_notice_done:;
                 s_ui_home_chart_actual_pts[i] = LV_CHART_POINT_NONE;
             }
         }
-        /* 2026-09-01 defect fix (review of commit a50aa64): this branch used
-         * to hard-pin the axis to 0..plan_peak, discarding the accumulated
-         * lo/hi range entirely -- see ui_page_home_active_y_axis_range()'s
-         * header comment in ui_page_home_graph.h for the full history (it
-         * superseded a 2026-08-23 "look like the web GUI" request, itself
-         * superseded now: newest instruction wins, per this repo's standing
-         * rule). lo/hi here are the same accumulated range the fallback
-         * branch below already used -- built from BOTH series across the
-         * loop above, so the planned curve's peak (anchoring the view to
-         * where the firing is going) and any actual overshoot above it (no
-         * longer clipped) are both already folded in before this call.
-         * have_range must still be true (the same guard the old code lacked
-         * -- an empty plan AND no actual sample yet has nothing to range
-         * over) or there's nothing to show a Y axis for at all. */
-        if (state_active && plan_n > 0 && have_range) {
-            int32_t axis_lo, axis_hi;
-            ui_page_home_active_y_axis_range(lo, hi, ui_home_freezing_point_disp(unit), s_ui_home_axis_hold_have,
-                                              s_ui_home_axis_hold_lo, s_ui_home_axis_hold_hi, &axis_lo, &axis_hi);
-            s_ui_home_axis_hold_have = true;
-            s_ui_home_axis_hold_lo = axis_lo;
-            s_ui_home_axis_hold_hi = axis_hi;
-            lv_chart_set_axis_range(s_ui_home_chart, LV_CHART_AXIS_PRIMARY_Y, axis_lo, axis_hi);
-            ui_home_chart_set_y_ticks(axis_lo, axis_hi, unit);
-        } else if (state_active && plan_n > 0) {
-            /* Live plan, but nothing plotted yet this tick (have_range
-             * false) -- nothing to honestly range an axis over. */
-            ui_home_chart_hide_y_ticks();
-        } else if (have_range) {
-            /* Padded 10%-of-span range with the same freezing-floor guard as
-             * the idle-dot branch above, now factored into
-             * ui_page_home_y_axis_range() (ui_page_home_graph.c) so the
-             * degenerate lo==hi guard is host-tested rather than only
-             * exercised live -- see that function's header comment. */
-            int32_t axis_lo, axis_hi;
-            ui_page_home_y_axis_range(lo, hi, ui_home_freezing_point_disp(unit), &axis_lo, &axis_hi);
-            lv_chart_set_axis_range(s_ui_home_chart, LV_CHART_AXIS_PRIMARY_Y, axis_lo, axis_hi);
-            /* Y ticks written from the SAME axis_lo/axis_hi just handed to
-             * lv_chart_set_axis_range(), not read back from the chart --
-             * that is what keeps them from ever drifting out of sync with a
-             * range that changes every tick (see this file's header comment
-             * on why lv_scale was rejected in favour of this). `unit` here is
-             * the same unit_pref_get() result planned_disp/actual disp were
-             * already converted through above, so the suffix can never
-             * disagree with the plotted numbers. */
-            ui_home_chart_set_y_ticks(axis_lo, axis_hi, unit);
+        /* lo/hi are the range of BOTH series across the loop above (the plan's peak anchors the view to where the firing is going, an actual
+         * overshoot is never clipped). With nothing plotted yet there is nothing to range an axis over. */
+        if (have_range) {
+            /* LCDIDLE: the same round-step axis and hold as the after view (ui_home_whole_axis_apply), so the scale does not jump when the
+             * run ends; the hold belongs to the log's epoch and is dropped when a new firing starts. */
+            ui_home_whole_axis_apply(lo, hi, unit, have_log, have_log ? lv.start_s : 0u);
         } else {
-            /* No actual and no planned point converted this tick -- nothing
-             * to show a range for; leave the previous axis range alone (same
-             * as before this change) but don't label it, same honesty rule
-             * as the idle branch's "no reading" case above. */
+            /* Nothing plotted yet this tick: nothing to honestly range an axis over. */
             ui_home_chart_hide_y_ticks();
         }
         /* X (time) ticks -- a real scale, not just a single span string
@@ -904,16 +975,17 @@ lag_notice_done:;
          *     profile_executor.h). Inventing a span here would be exactly the
          *     "confident wrong number" this task warns against, so it stays
          *     hidden -- see that branch's own comment. */
-        bool has_span = (state_active && plan_n > 0) || (!state_active && count > 1);
+        bool has_span = have_plan;
         ui_home_chart_set_x_ticks(horizon_s, has_span);
+        ui_home_chart_set_legend_name(false);
         /* Same "state_active && plan_n > 0" condition that gates the dashed
          * planned series and the current-position dot below -- the legend's
          * "Plan" row must never claim a series is drawn that isn't.
          * has_actual_multi (>=2 real actual points plotted this tick) is what
          * keeps the "Actual" row honest at the very start of a run -- see
          * ui_page_home_legend_visibility()'s header comment. */
-        ui_home_chart_set_legend(has_span, actual_point_count >= 2, state_active && plan_n > 0);
-        if (state_active && plan_n > 0) {
+        ui_home_chart_set_legend(has_span, actual_point_count >= 2, have_plan, false);
+        if (have_plan) {
             /* Current-position dot -- see its own static declaration comment.
              * Only meaningful here (a live plan with a real horizon to place
              * a position along); positioned on the ACTUAL series when a real
@@ -921,8 +993,6 @@ lag_notice_done:;
              * series (covers the first tick or two of a run before any
              * actual sample has been recorded yet) so the dot never just
              * vanishes at the very start of a firing. */
-            size_t now_idx =
-                ui_page_home_now_bucket_index(horizon_s, (float)st->total_elapsed_s, UI_PAGE_HOME_CHART_POINTS);
             lv_point_t dot_pos;
             bool have_dot_pos = false;
             if (s_ui_home_chart_actual_pts[now_idx] != LV_CHART_POINT_NONE) {
@@ -943,13 +1013,6 @@ lag_notice_done:;
             } else {
                 lv_obj_add_flag(s_ui_home_chart_now_dot, LV_OBJ_FLAG_HIDDEN);
             }
-        } else if (!state_active && count > 1) {
-            /* Idle with leftover history: the bottom tick labels were
-             * already written by the shared ui_home_chart_set_x_ticks() call above
-             * (0..horizon_s of retained history, same four-tick M:SS shape as
-             * the running case). No live plan in this branch, so there is
-             * nothing to mark a "current position along the curve" on. */
-            lv_obj_add_flag(s_ui_home_chart_now_dot, LV_OBJ_FLAG_HIDDEN);
         } else {
             /* !has_span: idle with no history (a single static dot, not a
              * series -- see the block comment above) or a running state
@@ -958,7 +1021,7 @@ lag_notice_done:;
              * false), so only the now-dot needs hiding here. */
             lv_obj_add_flag(s_ui_home_chart_now_dot, LV_OBJ_FLAG_HIDDEN);
         }
-        lv_chart_refresh(s_ui_home_chart);
+        ui_home_chart_refresh_if_changed();
     }
 
     /* 2026-08-22 owner request: "remove whatever it is between the graph and
@@ -967,27 +1030,18 @@ lag_notice_done:;
      * (elapsed/remaining time) that used to live in this space are both
      * GONE, not just hidden -- see this function's/ui_page_home_build()'s
      * removed state_card/progress_row for what used to be here.
-     *
-     * KNOWN TRADE-OFF, flagged rather than silently dropped: the safety-trip
-     * banner this replaces was the one place a live safety trip pre-empted
-     * this page's display (ROADMAP.md "safety processor faults should stop
-     * firing and the GUI should reflect that, on both the LCD and web page").
-     * profile_executor.c's watchdog still independently faults/latches any
-     * RUNNING run on a trip -- the firing itself still stops -- but the LCD
-     * home page no longer calls that out visually; ui_page_safety.c (Menu ->
-     * Safety Processor) is now the only LCD surface that shows it. Confirm
-     * this trade-off is intended before relying on the home page alone to
-     * notice a trip. */
+     * (The home page has its own trip strip, so a live safety trip is shown here too.) */
 
     /* Merged fire button -- label and color follow the same st->state this
      * function already polled above. Running/Paused reads "Stop" in the
      * danger accent; everything else (Idle/Done/Faulted) reads "Start" in
      * the start-ish accent. */
-    if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {
-        lv_label_set_text(s_ui_home_fire_btn_label, "Stop");
+    if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED ||
+        ui_page_home_stop_offered(false, autotune_engine_allzones_active_unlocked())) { /* relay phase of an all-zones run: executor IDLE, still heating */
+        ui_label_set_text_if_changed(s_ui_home_fire_btn_label, "Stop");
         lv_obj_set_style_bg_color(s_ui_home_fire_btn, UI_THEME_ACCENT_5, 0);
     } else {
-        lv_label_set_text(s_ui_home_fire_btn_label, "Start");
+        ui_label_set_text_if_changed(s_ui_home_fire_btn_label, "Start");
         lv_obj_set_style_bg_color(s_ui_home_fire_btn, UI_THEME_ACCENT_4, 0);
     }
 
@@ -999,11 +1053,14 @@ lag_notice_done:;
      * PAUSED -- there is nothing to pause or resume in any other state.
      * No confirmation dialog, matching the web button exactly (only
      * Start/Stop confirm on either surface). */
-    if (st->state == PROFILE_EXEC_RUNNING) {
-        lv_label_set_text(s_ui_home_pause_btn_label, "Pause");
+    /* L11: an autotune shows Stop only (Pause does nothing there, and Edit has no firing to open). */
+    const bool pe_ok = ui_page_home_pause_edit_offered(st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED,
+                                                       st->profile_id == PROFILE_EXEC_AT_PROFILE_ID, autotune_engine_is_active_unlocked());
+    if (pe_ok && st->state == PROFILE_EXEC_RUNNING) {
+        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, "Pause");
         lv_obj_remove_flag(s_ui_home_pause_btn, LV_OBJ_FLAG_HIDDEN);
-    } else if (st->state == PROFILE_EXEC_PAUSED) {
-        lv_label_set_text(s_ui_home_pause_btn_label, "Resume");
+    } else if (pe_ok && st->state == PROFILE_EXEC_PAUSED) {
+        ui_label_set_text_if_changed(s_ui_home_pause_btn_label, "Resume");
         lv_obj_remove_flag(s_ui_home_pause_btn, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_ui_home_pause_btn, LV_OBJ_FLAG_HIDDEN);
@@ -1011,20 +1068,21 @@ lag_notice_done:;
 
     /* Owner request 2026-09-28 -- Edit visible exactly when there is a
      * firing to edit, same RUNNING/PAUSED condition as Pause/Resume above. */
-    if (st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED) {
-        lv_label_set_text(s_ui_home_edit_btn_label, "Edit");
+    if (pe_ok) {
+        ui_label_set_text_if_changed(s_ui_home_edit_btn_label, "Edit");
         lv_obj_remove_flag(s_ui_home_edit_btn, LV_OBJ_FLAG_HIDDEN);
-    } else if (st->state != PROFILE_EXEC_FAULTED && ui_home_live_edit_decision_owed()) {
+    } else if (st->state != PROFILE_EXEC_FAULTED && st->state != PROFILE_EXEC_RUNNING && st->state != PROFILE_EXEC_PAUSED && ui_home_live_edit_decision_owed()) {
         /* A live-edited working copy is waiting for Discard / Save as /
          * Overwrite (same condition as GET /api/profile/live's
          * pending_decision). The Edit slot is reused, relabeled; its tap is
          * the same PIN-gated callback and routes to the decision page. */
-        lv_label_set_text(s_ui_home_edit_btn_label, "Keep?");
+        ui_label_set_text_if_changed(s_ui_home_edit_btn_label, "Keep?");
         lv_obj_remove_flag(s_ui_home_edit_btn, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_ui_home_edit_btn, LV_OBJ_FLAG_HIDDEN);
     }
     free(st);
+    free(ds);
 }
 
 /* True iff the persisted live-edit record says a decision is owed. The read
@@ -1079,16 +1137,16 @@ void ui_home_profile_label_refresh(const profile_exec_status_t *st)
         uint8_t id = 0;
         char name[PROFILE_NAME_MAX_LEN + 1];
         if (ui_home_resolve_profile_id(st, &id) && ui_home_profile_name_for_id(id, name, sizeof(name))) {
-            lv_label_set_text(s_ui_home_profile_label, name);
+            ui_label_set_text_if_changed(s_ui_home_profile_label, name);
         } else {
-            lv_label_set_text(s_ui_home_profile_label, "--");
+            ui_label_set_text_if_changed(s_ui_home_profile_label, "--");
         }
         return;
     }
 
     lv_obj_remove_flag(s_ui_home_profile_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_text_color(s_ui_home_profile_label, UI_THEME_COLOR_TEXT_SECONDARY, 0);
-    lv_label_set_text(s_ui_home_profile_label, st->profile_name[0] ? st->profile_name : "--");
+    ui_label_set_text_if_changed(s_ui_home_profile_label, st->profile_name[0] ? st->profile_name : "--");
 }
 
 /* UI_PLAN.md 6.5 -- fills the right-quarter rail. Called once per tick from
@@ -1112,9 +1170,7 @@ void ui_home_rail_refresh(const dashboard_status_t *ds, const profile_exec_statu
          * invalidates the pill. */
         lv_obj_t *cap_lbl = lv_obj_get_child(s_ui_home_rail_relay_pill[i], 0);
         const char *cap_txt = ui_page_home_rail_aux_caption(ds->aux_enabled_mask, i);
-        if (cap_lbl != NULL && strcmp(lv_label_get_text(cap_lbl), cap_txt) != 0) {
-            lv_label_set_text(cap_lbl, cap_txt);
-        }
+        ui_label_set_text_if_changed(cap_lbl, cap_txt);
     }
 
     for (uint32_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
@@ -1128,17 +1184,45 @@ void ui_home_rail_refresh(const dashboard_status_t *ds, const profile_exec_statu
         if (!zones_config_get_name((uint8_t)i, name_buf, sizeof(name_buf)) || name_buf[0] == '\0') {
             snprintf(name_buf, sizeof(name_buf), "Zone %u", (unsigned)(i + 1));
         }
-        if (ui_page_home_rail_text_changed(lv_label_get_text(s_ui_home_rail_zone_name[i]), name_buf)) {
-            lv_label_set_text(s_ui_home_rail_zone_name[i], name_buf);
-        }
+        ui_label_set_text_if_changed_dots(s_ui_home_rail_zone_name[i], name_buf);
 
-        bool valid = (i < ds->channel_count) && ds->channels[i].valid;
-        char temp_buf[16];
-        ui_page_home_rail_format_zone_temp(valid, valid && ds->channels[i].stale, ds->channels[i].temp_c, ds->temp_unit,
-                                           temp_buf, sizeof(temp_buf));
-        if (ui_page_home_rail_text_changed(lv_label_get_text(s_ui_home_rail_zone_temp[i]), temp_buf)) {
-            lv_label_set_text(s_ui_home_rail_zone_temp[i], temp_buf);
+        /* A6: the sensor shown is what the zone's thermo_mask names (a channel in any order, or
+         * the J7 safety thermocouple), not channel == zone index. An unreadable mask falls back to legacy; mask 0 shows --. */
+        bool valid = false;
+        bool stale = false;
+        float zone_temp_c = 0.0f;
+        {
+            uint8_t zmask = 0;
+            bool got_mask = zones_config_get_thermo_mask((uint8_t)i, &zmask);
+            bool have_mask = got_mask && zones_thermo_mask_zone_has_tc(zmask);
+            if (got_mask && !have_mask) {
+                /* TC-less ON/OFF zone: no sensor, shows "--" (valid stays false). The legacy
+                 * channel == zone index fallback is only for an unreadable mask. */
+            } else if (have_mask && zmask == 8u) {
+                valid = ds->safety_temp_valid;
+                zone_temp_c = ds->safety_temp_c;
+            } else {
+                uint8_t want = (uint8_t)i;
+                if (have_mask) {
+                    want = 0;
+                    while (!((zmask >> want) & 1u)) {
+                        want++;
+                    }
+                }
+                for (size_t k = 0; k < ds->channel_count; k++) {
+                    if (ds->channels[k].channel == want) {
+                        valid = ds->channels[k].valid;
+                        stale = ds->channels[k].stale;
+                        zone_temp_c = ds->channels[k].temp_c;
+                        break;
+                    }
+                }
+            }
         }
+        char temp_buf[16];
+        ui_page_home_rail_format_zone_temp(valid, valid && stale, zone_temp_c, ds->temp_unit,
+                                           temp_buf, sizeof(temp_buf));
+        ui_label_set_text_if_changed(s_ui_home_rail_zone_temp[i], temp_buf);
 
         int pct = st->zones[i].active ? ui_page_home_rail_duty_pct(st->zones[i].duty) : 0;
         lv_bar_set_value(s_ui_home_rail_zone_bar[i], pct, LV_ANIM_OFF);
@@ -1146,10 +1230,10 @@ void ui_home_rail_refresh(const dashboard_status_t *ds, const profile_exec_statu
 
     char watts_buf[16];
     ui_page_home_rail_format_kiln_watts(ds->power_valid, ds->power_w, watts_buf, sizeof(watts_buf));
-    if (watts_buf[0] == '\0') {
+    if (watts_buf[0] == '\0' || s_ui_home_cool_visible) { /* LCD-COOL: the watts line gives its height to the cooling banner (ui_page_home.c budget) */
         lv_obj_add_flag(s_ui_home_rail_watts_label, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_remove_flag(s_ui_home_rail_watts_label, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(s_ui_home_rail_watts_label, watts_buf);
+        ui_label_set_text_if_changed(s_ui_home_rail_watts_label, watts_buf);
     }
 }

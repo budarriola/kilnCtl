@@ -52,6 +52,9 @@
 static inline bool zone_settings_source_chain_has_cycle(const uint8_t settings_source[MAX31856_CHANNEL_COUNT],
                                                          uint8_t start, uint8_t thermo_count)
 {
+    if (start >= MAX31856_CHANNEL_COUNT) {
+        return true; /* fail closed: never index visited[] with an unbounded start */
+    }
     bool visited[MAX31856_CHANNEL_COUNT] = {0};
     visited[start] = true;
     uint8_t cur = start;
@@ -60,7 +63,7 @@ static inline bool zone_settings_source_chain_has_cycle(const uint8_t settings_s
         if (src == ZONE_SETTINGS_SOURCE_CUSTOM) {
             return false;
         }
-        if (src >= thermo_count) {
+        if (src >= thermo_count || src >= MAX31856_CHANNEL_COUNT) {
             return false; /* out-of-range, or an unused trailing slot -- not a real link to follow */
         }
         if (visited[src]) {
@@ -85,11 +88,21 @@ static inline bool zone_settings_source_chain_has_cycle(const uint8_t settings_s
 static inline bool zone_settings_source_chain_import_has_cycle(const uint8_t zones[MAX31856_CHANNEL_COUNT],
                                                                 const bool has_override[MAX31856_CHANNEL_COUNT],
                                                                 const uint8_t override_source[MAX31856_CHANNEL_COUNT],
-                                                                uint8_t thermo_count, uint8_t *out_cycle_zone)
+                                                                uint8_t thermo_count, uint8_t live_count,
+                                                                uint8_t *out_cycle_zone)
 {
     uint8_t probe[MAX31856_CHANNEL_COUNT];
     for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-        probe[i] = has_override[i] ? override_source[i] : zones[i];
+        if (has_override[i]) {
+            probe[i] = override_source[i];
+        } else if (i >= live_count) {
+            /* Slot not yet opened (factory board: zeroed, raw 0 = "copy zone 0"): Custom, so a backup that
+             * omits it does not fake a cycle. The import commit writes Custom into these slots to match
+             * (zones_config_set_topology_no_save()). */
+            probe[i] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        } else {
+            probe[i] = zones[i];
+        }
     }
     if (thermo_count > MAX31856_CHANNEL_COUNT) {
         thermo_count = MAX31856_CHANNEL_COUNT;

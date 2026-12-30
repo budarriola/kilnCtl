@@ -1,0 +1,9 @@
+018|0|nom                    cone 04  slidez0@700 a: NOFIN -12.96/-13.90/-13.59 trips 4 7.8h [TRIP h10 cone 04 t=28121 s (7.811 h) zon] b: NOFIN -12.57/-13.45/-13.18 trips 4 7.8h [TRIP h10 cone 04 t=27953 s (7.765 h) zon]
+018|0|nom                    cone 04  slidez1@700 a: NOFIN -10.25/-8.94/-10.07 trips 4 8.4h [TRIP h10 cone 04 t=30339 s (8.428 h) zon] b: NOFIN -9.51/-8.32/-9.38 trips 4 8.3h [TRIP h10 cone 04 t=29865 s (8.296 h) zon]
+018|0|nom                    cone 6   slidez0@700 a: NOFIN -36.76/-38.48/-37.75 trips 4 6.0h [TRIP h10 cone 6 t=21455 s (5.960 h) zone] b: NOFIN -36.12/-37.70/-37.10 trips 4 5.9h [TRIP h10 cone 6 t=21354 s (5.932 h) zone]
+018|0|nom                    cone 6   slidez1@700 a: NOFIN -31.29/-28.93/-31.00 trips 4 6.6h [TRIP h10 cone 6 t=23681 s (6.578 h) zone] b: NOFIN -29.71/-27.58/-29.52 trips 4 6.5h [TRIP h10 cone 6 t=23221 s (6.450 h) zone]
+022|0|nom                    cone 04  slidez0@700 a: NOFIN -13.07/-14.04/-13.70 trips 4 7.9h [TRIP h10 cone 04 t=28324 s (7.868 h) zon] b: NOFIN -12.59/-13.48/-13.18 trips 4 7.7h [TRIP h10 cone 04 t=27898 s (7.749 h) zon]
+022|0|nom                    cone 04  slidez1@700 a: NOFIN -13.89/-14.16/-14.01 trips 4 7.5h [TRIP h10 cone 04 t=26920 s (7.478 h) zon] b: NOFIN -10.98/-9.67/-10.82 trips 4 8.3h [TRIP h10 cone 04 t=29864 s (8.296 h) zon]
+022|0|nom                    cone 6   slidez0@700 a: NOFIN -36.94/-38.73/-37.94 trips 4 6.0h [TRIP h10 cone 6 t=21753 s (6.043 h) zone] b: NOFIN -35.89/-37.45/-36.84 trips 4 6.0h [TRIP h10 cone 6 t=21518 s (5.977 h) zone]
+022|0|nom                    cone 6   slidez1@700 a: NOFIN -37.15/-37.45/-37.18 trips 4 5.7h [TRIP h10 cone 6 t=20498 s (5.694 h) zone] b: NOFIN -31.51/-29.13/-31.17 trips 4 6.6h [TRIP h10 cone 6 t=23860 s (6.628 h) zone]
+arm rows over +0.35: 0

@@ -1,5 +1,5 @@
-# Builds and runs the host-side unit tests for pid.c / thermal_guard.c /
-# heater_output.c / thermo_combine.c / ota_auth.c / ota_interlock.c /
+﻿# Builds and runs the host-side unit tests for pid.c / thermal_guard.c /
+# heater_output.c / thermo_combine.c / ota_interlock.c /
 # pid_autotune.c / profile_feasibility.c (+ the sim_plant.c closed-loop
 # check) with MSVC, entirely off-target -- no ESP-IDF, no hardware.
 # TODO.md 5A.1, 6A.8, 10.8.
@@ -26,7 +26,12 @@
 # name, build command (test source names) or, for "main", source list matches
 # the regex (e.g. -Only test_update_stage). Selected ones are printed; a regex
 # matching none is an error. Absent = full run, behavior unchanged.
-param([string]$OutDir = "", [string]$Only = "", [int]$TestTimeoutSec = 300)
+# -Tier full (default) builds and runs every executable: what check_00 / run_all_checks / the coordinator's landing
+# run use. -Tier quick skips the executables named in $slowHostTests below (long sims) for fast iteration; its summary
+# line says "tier quick" and names every skipped executable, so a quick run is never mistaken for a full one.
+# KILNCTL_HOST_RUN_JOBS (default min(4, cores/2); 1 = old serial runs) bounds how many test executables run at once.
+# KILNCTL_HOST_TIMING_FILE, if set, receives a TSV of per-executable build and run seconds.
+param([string]$OutDir = "", [string]$Only = "", [int]$TestTimeoutSec = 300, [ValidateSet("quick", "full")][string]$Tier = "full")
 $ErrorActionPreference = "Stop"
 
 $vcvars = "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"
@@ -46,11 +51,35 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 . (Join-Path $PSScriptRoot "../../../../tools/host_test_exec.ps1")
 . (Join-Path $PSScriptRoot "../../../../tools/build_gate.ps1")
 . (Join-Path $PSScriptRoot "../../../../tools/host_test_verdict.ps1")
+. (Join-Path $PSScriptRoot "host_ninja_lib.ps1")
+# Ninja backend (compile each (source, flags) pair once, incremental): used when ninja.exe is found; KILNCTL_HOST_NINJA=0 forces the old per-exe cl path.
+$script:ninjaExe = $null
+$script:useNinja = $false
+$script:ninjaItems = New-Object System.Collections.ArrayList
+$script:ninjaAux = New-Object System.Collections.ArrayList
+$script:ninjaFinal = $false
+$script:gateHolders = @()
+$script:gateHolder = Join-Path $PSScriptRoot "host_gate_holder.ps1"
+$script:ninjaProc = $null
 $buildLockName = "kilnfw_host_tests_" + ([System.Text.RegularExpressions.Regex]::Replace($outDir, '[^A-Za-z0-9]+', '_'))
 # vcvarsall runs ONCE (outside any gate slot); the slot is then taken only around each cl invocation (Invoke-KilnGatedCmd).
 Import-KilnVcvarsEnv -Vcvars $vcvars
+$script:ninjaExe = Find-HostNinja
+if ($script:ninjaExe) {
+    $probeWhy = Test-HostNinjaShowIncludes -Dir (Join-Path $outDir "probe")
+    if ($probeWhy) { Write-Host "ninja backend disabled, using the legacy per-exe cl path: $probeWhy"; $script:ninjaExe = $null }
+}
+$script:useNinja = [bool]$script:ninjaExe
 # Build lock FIRST, with no gate slot held while waiting for it.
-$buildLock = Enter-BuildLock -Name $buildLockName
+# Error / Ctrl-C cleanup (called from the outer finally): never orphan running test processes or their scratch files.
+function Stop-HostRunPool {
+    if ($script:ninjaProc -and -not $script:ninjaProc.HasExited) { & taskkill.exe /T /F /PID $script:ninjaProc.Id *> $null }
+    foreach ($r in @($script:runPool)) {
+        if (-not $r.Done) { & taskkill.exe /T /F /PID $r.Proc.Id *> $null }
+        Remove-Item -LiteralPath $r.OutF, $r.ErrF, $r.InF -Force -ErrorAction SilentlyContinue
+    }
+    if ($script:hostScratchCwd -and (Test-Path -LiteralPath $script:hostScratchCwd)) { Remove-Item -LiteralPath $script:hostScratchCwd -Recurse -Force -ErrorAction SilentlyContinue }
+}$buildLock = Enter-BuildLock -Name $buildLockName
 try {
     $exe = Join-Path $outDir "kilnctl_host_tests.exe"
 
@@ -63,12 +92,10 @@ try {
         (Join-Path $testDir "test_on_off_trigger_decide.c"),
         (Join-Path $testDir "test_heater_output.c"),
         (Join-Path $testDir "test_closed_loop.c"),
-        (Join-Path $testDir "test_pid_autotune.c"),
         (Join-Path $testDir "test_pid_fuzzy.c"),
         (Join-Path $testDir "test_pid_fuzzy_confidence.c"),
         (Join-Path $testDir "test_sim_kiln.c"),
         (Join-Path $testDir "test_sim_plant_three_node.c"),
-        (Join-Path $testDir "test_ota_auth.c"),
         (Join-Path $testDir "test_login_backoff.c"),
         # --- GITHUB_RELEASE_UPDATE_PLAN.md update/* tests (WP3); later WPs append their update_* entries here ---
         (Join-Path $testDir "test_update_install_record.c"),
@@ -88,7 +115,7 @@ try {
         # docs/WEB_AUTH_PLAN.md section 7/8 (LCD half only) -- the LCD's
         # own two-PIN keypad and inactivity lock. #includes lcd_auth_state.c
         # directly (same convention as test_boot_guard.c above), which in
-        # turn reuses ota_auth.c's lockout primitive by embedding a fresh
+        # turn reuses login_backoff.c's lockout primitive by embedding a fresh
         # instance, not by calling into a second parallel lockout of its own.
         (Join-Path $testDir "test_lcd_auth_state.c"),
         (Join-Path $testDir "test_security_http_core.c"),
@@ -98,6 +125,8 @@ try {
         (Join-Path $testDir "test_heat_enable.c"),
         (Join-Path $testDir "test_safety_cfg_persist_verdict.c"),
         (Join-Path $testDir "test_thermo_combine.c"),
+        (Join-Path $testDir "test_tc_reading_hold.c"),
+        (Join-Path $testDir "test_tc_noise_detect.c"),
         (Join-Path $testDir "test_profile_feasibility.c"),
         (Join-Path $testDir "test_profile_plan_curve.c"),
         # test_wifi_prov.c moved OUT of "main" 2026-09-28 (owner request: AP
@@ -118,9 +147,12 @@ try {
         (Join-Path $testDir "test_readiness_commissioning.c"),
         (Join-Path $testDir "test_startup_faults.c"),
         (Join-Path $testDir "test_ct_leak_alarm.c"),
+        (Join-Path $testDir "test_ct_guided_cal.c"),
+        (Join-Path $testDir "test_ct_commission_engine.c"),
+        (Join-Path $testDir "test_ct_gcal_supervise.c"),
+        (Join-Path $testDir "test_ct_guided_cal_glue.c"),
+        (Join-Path $testDir "test_zone_ct_plan.c"),
         (Join-Path $testDir "test_kiln_cfg_store.c"),
-        (Join-Path $testDir "test_iter_tune_store.c"),
-        (Join-Path $testDir "test_firing_shadow.c"),
         (Join-Path $testDir "test_safety_cfg_store.c"),
         (Join-Path $testDir "test_boot_guard.c"),
         # docs/PICO_AUTO_UPDATE.md -- pure decision logic (header-only,
@@ -155,6 +187,7 @@ try {
         (Join-Path $testDir "test_setup_wizard_progress.c"),
         (Join-Path $testDir "test_display_power_wiring.c"),
         (Join-Path $testDir "test_diagnostics_safety_tc_state.c"),
+        (Join-Path $testDir "test_own_tc_start_gate.c"),
         (Join-Path $testDir "test_dashboard_protocol_version.c"),
         (Join-Path $testDir "test_estop_verification.c"),
         (Join-Path $testDir "test_dualwrite_window.c"),
@@ -169,9 +202,11 @@ try {
         (Join-Path $testDir "test_ui_page_network_secret.c"),
         # UI_PLAN.md 6.3 -- the LCD Temperature page's safety-relay label text.
         (Join-Path $testDir "test_ui_page_temperature_safety.c"),
+        (Join-Path $testDir "test_ui_e8_lcd_regressions.c"),
         (Join-Path $testDir "test_ui_page_profile_picker_format.c"),
         (Join-Path $testDir "test_max31856_codec.c"),
         (Join-Path $testDir "test_panel_codec.c"),
+        (Join-Path $testDir "test_ui_lcd_redraw.c"),
         (Join-Path $testDir "test_st7796_panel.c"),
         (Join-Path $testDir "test_panel_detect.c"),
         (Join-Path $testDir "test_owner_slot_pool.c"),
@@ -193,15 +228,32 @@ try {
         (Join-Path $testDir "test_cfg_fs.c"),
         (Join-Path $testDir "test_cfg_fs_format_gate.c"),
         (Join-Path $testDir "test_cfg_fs_status.c"),
+        (Join-Path $testDir "test_retired_tuner_stores.c"),
         (Join-Path $testDir "test_unit_pref.c"),
         (Join-Path $testDir "test_esp_spi_owner.c"),
         (Join-Path $testDir "test_touch_dev.c"),
-        (Join-Path $testDir "test_ramp_ident.c"),
-        (Join-Path $testDir "test_ramp_transient_ident.c"),
         (Join-Path $testDir "test_bx_worker_reentrancy.c"),
         (Join-Path $testDir "test_gpio_probe.c"),
-        (Join-Path $testDir "test_iter_tune.c"),
         (Join-Path $testDir "test_cone_table.c"),
+        (Join-Path $testDir "test_heatwork_estimator.c"),
+        (Join-Path $testDir "test_cooling_estimate.c"),
+        (Join-Path $testDir "test_cooling_cfg.c"),
+        (Join-Path $testDir "test_cooling_text.c"),
+        (Join-Path $testDir "test_run_kinds.c"),
+        (Join-Path $testDir "test_witness_cone.c"),
+        (Join-Path $testDir "test_weak_release.c"),
+        (Join-Path $testDir "test_plateau_shape.c"),
+        (Join-Path $testDir "test_stall_end.c"),
+        (Join-Path $testDir "test_autotune_allzones_ident.c"),
+        (Join-Path $testDir "test_witness_learn.c"),
+        (Join-Path $testDir "test_witness_offsets_store.c"),
+        (Join-Path $testDir "test_tc_suspect_store.c"),
+        (Join-Path $testDir "test_energy_rates.c"),
+        (Join-Path $testDir "test_witness_run_store.c"),
+        (Join-Path $testDir "test_witness_tc.c"),
+        (Join-Path $testDir "test_witness_hotstart.c"),
+        (Join-Path $testDir "test_witness_trim.c"),
+        (Join-Path $testDir "test_witness_record.c"),
         (Join-Path $testDir "test_ramp_lock_onesided.c"),
         (Join-Path $testDir "test_zone_sweep_relay_off_wiring.c"),
         (Join-Path $testDir "test_lowlink_wiring.c"),
@@ -213,7 +265,7 @@ try {
         # executable already builds against App/test/stubs/esp_http_server.h
         # for zones_http.c/backup_http.c/ota_http.c above), so it joins this
         # combined executable rather than needing its own, same convention
-        # as test_ota_auth.c/ota_auth.c just above it in this file's history.
+        # as the other pure modules in this file.
         (Join-Path $testDir "test_http_auth_enforce.c"),
         (Join-Path $testDir "test_http_session_iface.c"),
         (Join-Path $testDir "test_web_auth_safety_interaction.c"),
@@ -238,19 +290,30 @@ try {
         (Join-Path $testDir "test_sim_mistune.c"),
         (Join-Path $testDir "test_sim_factorial_design.c"),
         (Join-Path $testDir "sim_plant.c"),
+        (Join-Path $testDir "sim_kiln_presets.c"),
         (Join-Path $testDir "sim_high_temp.c"),
         (Join-Path $testDir "sim_mistune.c"),
         (Join-Path $testDir "sim_factorial_design.c"),
         (Join-Path $driversDir "control/pid.c"),
         (Join-Path $driversDir "control/cone_table.c"),
+        (Join-Path $driversDir "control/heatwork_estimator.c"),
+        (Join-Path $driversDir "control/cooling_estimate.c"),
+        (Join-Path $driversDir "control/cooling_text.c"),
+        (Join-Path $driversDir "persist/cooling_cfg.c"),
+        (Join-Path $driversDir "control/witness_cone.c"),
+        (Join-Path $driversDir "control/profile_executor_weak_release.c"),
+        (Join-Path $driversDir "control/autotune_allzones_ident.c"),
+        (Join-Path $driversDir "control/witness_learn.c"),
+        (Join-Path $driversDir "control/witness_tc.c"),
+        (Join-Path $driversDir "control/witness_hotstart.c"),
+        (Join-Path $driversDir "control/witness_trim.c"),
+        (Join-Path $driversDir "control/witness_record.c"),
         (Join-Path $driversDir "control/thermal_guard.c"),
         (Join-Path $driversDir "control/tc_lag_comp.c"),
         (Join-Path $driversDir "control/on_off_trigger_decide.c"),
         (Join-Path $driversDir "control/heater_output.c"),
-        (Join-Path $driversDir "control/pid_autotune.c"),
         (Join-Path $driversDir "control/pid_fuzzy.c"),
         (Join-Path $driversDir "control/pid_fuzzy_confidence.c"),
-        (Join-Path $driversDir "net/ota_auth.c"),
         (Join-Path $driversDir "http/ota_image_crc.c"),
         (Join-Path $driversDir "http/ota_esp_image_header.c"),
         (Join-Path $driversDir "net/auth_reset_gesture.c"),
@@ -282,6 +345,7 @@ try {
         (Join-Path $driversDir "control/heat_interlock.c"),
         (Join-Path $driversDir "control/heat_enable.c"),
         (Join-Path $driversDir "control/thermo_combine.c"),
+        (Join-Path $driversDir "control/tc_reading_hold.c"),
         (Join-Path $driversDir "control/profile_feasibility.c"),
         (Join-Path $driversDir "ui/ui_page_home_graph.c"),
         (Join-Path $driversDir "ui/ui_page_home_rail.c"),
@@ -313,6 +377,11 @@ try {
         (Join-Path $driversDir "common/stack_margin.c"),
         (Join-Path $driversDir "common/startup_faults.c"),
         (Join-Path $driversDir "safety/ct_leak_alarm.c"),
+        (Join-Path $driversDir "control/ct_guided_cal_engine.c"),
+        (Join-Path $driversDir "control/ct_commission_engine.c"),
+        (Join-Path $driversDir "control/ct_gcal_supervise.c"),
+        (Join-Path $driversDir "control/ct_guided_cal_glue.c"),
+        (Join-Path $driversDir "control/zone_ct_plan.c"),
         (Join-Path $driversDir "net/time_sync_tz.c"),
         (Join-Path $driversDir "persist/log_store.c"),
         (Join-Path $driversDir "persist/cfg_fs.c"),
@@ -354,6 +423,8 @@ try {
         # link needs; its psa/crypto.h host stub needs exactly one
         # g_stub_psa_import_key_result definition, added in test_backup_import.c.
         (Join-Path $driversDir "persist/web_auth_store.c"),
+        # persist records route their CRC-32 through the shared kiln_crc32_le()
+        (Join-Path $testDir "..\..\..\CommonFW\src\kiln_crc32.c"),
         # docs/TOTP_PASSWORD_RESET_PLAN.md WT-A: totp.c is pure (no ESP-IDF/
         # mbedtls/PSA dependency -- see its own header comment for why it
         # hand-rolls SHA-1/HMAC rather than going through the PSA stub that
@@ -402,11 +473,6 @@ try {
         # and that's a separate executable) -- link-only fakes, see the file.
         (Join-Path $testDir "stubs/http_auth_link_stub.c"),
         (Join-Path $driversDir "hw/touch_dev.c"),
-        (Join-Path $driversDir "control/ramp_ident.c"),
-        (Join-Path $driversDir "control/ramp_transient_ident.c"),
-        (Join-Path $driversDir "control/iter_tune.c"),
-        (Join-Path $driversDir "control/firing_score.c"),
-        (Join-Path $driversDir "control/firing_compare.c"),
         (Join-Path $driversDir "safety/safety_ceiling_policy.c"),
         # system_mode_gate wiring (docs/SYSTEM_MODE_GATE.md,
         # gate-slices-2/4/5, 2026-09-25): backup_import.c (#included via
@@ -526,6 +592,25 @@ try {
     # exactly the failure class this rewrite exists to make impossible. Found
     # 2026-08-31 during the opus review that deliberately broke the coupling-
     # index orientation check and watched it read as a pass.
+    # ---- tier selection: the ONE place the slow list lives -------------------------
+    # Executables skipped by -Tier quick (full runs everything). Each entry says why it is slow.
+    $slowHostTests = [ordered]@{
+        # Measured 2026-12-15 (serial, 24-core PC): these two are 535 of the 856 s of total run time. Neither has a
+        # cheaper mode that still asserts the same thing (sim_witness's KILN_SIM_FULL is already off by default and it
+        # still takes ~8 min; sim_autotune_ab's KILN_SIM_AB_SEEDS only thins the table it prints; its verdict exit needs KILN_SIM_AB_VERDICT_EXIT).
+        # "main" (188 s, ~22 combined test_*.c incl. sim_factorial_design) stays in quick: it is one executable of
+        # unrelated tests and cannot be split without touching tests.
+        "sim_witness"     = "W7 witness-cone grid + denser-look variants + LRISK, ~494 s run"
+        "sim_autotune_ab" = "autotune A/B sweep, 5 seeds x kiln classes, ~41 s run"
+        "sim_tube_study"  = "protection-tube measurement harness (docs/sim/TUBE_LAG_STUDY.md); default run is the whole study"
+    }
+    $script:tierSkipped = @()
+    $script:timing = New-Object System.Collections.ArrayList
+    $script:runJobs = if ($env:KILNCTL_HOST_RUN_JOBS -match '^\d+$' -and [int]$env:KILNCTL_HOST_RUN_JOBS -ge 1) { [int]$env:KILNCTL_HOST_RUN_JOBS } else { [Math]::Max(1, [Math]::Min(4, [int]([Environment]::ProcessorCount / 2))) }
+    # Slow (sim) runs count as heavy: at most half the run slots (min 1) at once. They take no build-gate slot
+    # (the gate is held only around compiles, tools/check_build_gate_usage.ps1), so this local cap is the bound.
+    $script:heavyRunCap = [Math]::Max(1, [int]($script:runJobs / 2))
+    $script:runPool = New-Object System.Collections.ArrayList
     $script:builtExes = @()
     $script:buildFailures = @()
     $script:failedExes = @()
@@ -562,22 +647,130 @@ try {
         }
     }
 
+    function Add-HostTiming {
+        param([string]$Name, [string]$Kind, [double]$Sec)
+        [void]$script:timing.Add([PSCustomObject]@{ Name = $Name; Kind = $Kind; Sec = [Math]::Round($Sec, 1) })
+    }
+
+    # The ONE place a nonzero run exit becomes a RUN FAILURE (serial and parallel paths both call it).
+    function Register-HostRunResult {
+        param([string]$Name, $ExitCode)
+        if ($ExitCode -ne 0) {
+            $script:failedExes += $Name
+        }
+    }
+
+    # Parallel runs (KILNCTL_HOST_RUN_JOBS > 1). Each executable runs with its OWN scratch CWD (cfg_fs_test_*/
+    # log_store_test_* dirs are CWD-relative, so a shared CWD would collide) and its output is captured to files,
+    # then printed as ONE group, in submission order, when it is at the head of the pool. Verdict bookkeeping
+    # ($script:failedExes, timeouts) is identical to the serial path.
+    function Update-HostRunPool {
+        foreach ($r in $script:runPool) {
+            if ($r.Done) { continue }
+            $exited = $r.Proc.HasExited
+            $timedOut = (-not $exited) -and ($r.Sw.Elapsed.TotalSeconds -ge $r.Timeout)
+            if (-not ($exited -or $timedOut)) { continue }
+            if ($timedOut) {
+                & taskkill.exe /T /F /PID $r.Proc.Id *> $null
+                $null = $r.Proc.WaitForExit(10000)
+            } else {
+                $r.Proc.WaitForExit()
+            }
+            $r.Sw.Stop()
+            $lines = @()
+            foreach ($f in @($r.OutF, $r.ErrF)) {
+                if (Test-Path -LiteralPath $f) { $lines += @(Get-Content -LiteralPath $f) }
+            }
+            if ($timedOut) {
+                $code = 124
+                $global:HostTestTimedOut = @($global:HostTestTimedOut) + $r.Name
+                $r.Text = @("FAIL $($r.Name): timed out after $($r.Timeout) s", "---- output tail ($($r.Name)) ----") + @($lines | Select-Object -Last 40)
+            } else {
+                $code = $r.Proc.ExitCode
+                $r.Text = $lines
+                if ($null -eq $code) {
+                    $code = 125
+                    $r.Text += "FAIL $($r.Name): process exit code unreadable (null); counted as a failure, not a pass"
+                }
+            }
+            Register-HostRunResult -Name $r.Name -ExitCode $code
+            Add-HostTiming -Name $r.Name -Kind "run" -Sec $r.Sw.Elapsed.TotalSeconds
+            Remove-Item -LiteralPath $r.OutF, $r.ErrF, $r.InF -Force -ErrorAction SilentlyContinue
+            $r.Done = $true
+        }
+        while ($script:runPool.Count -gt 0 -and $script:runPool[0].Done) {
+            $r = $script:runPool[0]
+            Write-Host ("---- run output: {0} ({1:N1}s) ----" -f $r.Name, $r.Sw.Elapsed.TotalSeconds)
+            foreach ($ln in $r.Text) { Write-Host $ln }
+            $script:runPool.RemoveAt(0)
+        }
+    }
+
+    function Wait-HostRunPoolDrained {
+        while ($script:runPool.Count -gt 0) {
+            Update-HostRunPool
+            if ($script:runPool.Count -gt 0) { Start-HostQueueItems; Start-Sleep -Milliseconds 200 }
+        }
+    }
+
+    function Start-HostRunAsync {
+        param([string]$Name, [string]$ExePath, [int]$Timeout)
+        $heavy = $slowHostTests.Contains($Name)
+        while ($true) {
+            Update-HostRunPool
+            $active = @($script:runPool | Where-Object { -not $_.Done }).Count
+            $heavyActive = @($script:runPool | Where-Object { -not $_.Done -and $_.Heavy }).Count
+            if ($active -lt $script:runJobs -and ((-not $heavy) -or $heavyActive -lt $script:heavyRunCap)) { break }
+            Start-HostQueueItems
+            Start-Sleep -Milliseconds 200
+        }
+        $safe = [regex]::Replace($Name, '[^A-Za-z0-9]+', '_')
+        $cwd = Join-Path $script:hostScratchCwd $safe
+        New-Item -ItemType Directory -Force -Path $cwd | Out-Null
+        $outF = Join-Path $outDir ("run_" + $safe + ".out.txt")
+        $errF = Join-Path $outDir ("run_" + $safe + ".err.txt")
+        $inF = Join-Path $outDir ("run_" + $safe + ".in.txt")
+        [System.IO.File]::WriteAllText($inF, "")
+        $p = Start-Process -FilePath $ExePath -PassThru -NoNewWindow -WorkingDirectory $cwd `
+            -RedirectStandardInput $inF -RedirectStandardOutput $outF -RedirectStandardError $errF
+        [void]$p.Handle   # keep the handle so ExitCode stays readable
+        [void]$script:runPool.Add([PSCustomObject]@{
+            Name = $Name; Proc = $p; OutF = $outF; ErrF = $errF; InF = $inF; Timeout = $Timeout
+            Heavy = $heavy; Done = $false; Text = @(); Sw = [System.Diagnostics.Stopwatch]::StartNew()
+        })
+    }
+
+    # Executables whose own run is longer than the default limit: about three times their run on a busy PC (2026-12-29:
+    # sim_realexec 1216 s, sim_witness 994 s, sim_at_e3q 776 s, sim_tube_study 537 s, main 331 s, sim_at_m1 222 s).
+    $script:hostRunMinTimeout = @{ sim_realexec = 3600; sim_witness = 3600; sim_at_e3q = 2400; sim_tube_study = 1800; main = 1200; sim_at_m1 = 900 }
+    function Get-HostRunTimeout {
+        param([string]$Name)
+        if ($script:hostRunMinTimeout.ContainsKey($Name)) { return [Math]::Max($TestTimeoutSec, $script:hostRunMinTimeout[$Name]) }
+        return $TestTimeoutSec
+    }
+
     function Invoke-HostTestRun {
         param([string]$Name, [string]$ExePath)
         $script:builtExes += $Name
+        if ($script:runJobs -gt 1) {
+            $asyncTimeout = Get-HostRunTimeout $Name
+            Start-HostRunAsync -Name $Name -ExePath $ExePath -Timeout $asyncTimeout
+            return
+        }
+        $swRun = [System.Diagnostics.Stopwatch]::StartNew()
         # Run with CWD = a scratch dir under $outDir: host tests build cfg_fs_test_*/
         # log_store_test_*/ scratch dirs relative to CWD, which used to litter the repo
         # root. $outDir is gitignored or a temp dir, so nothing reaches the tree.
         New-Item -ItemType Directory -Force -Path $script:hostScratchCwd | Out-Null
         Push-Location $script:hostScratchCwd
         try {
-            $exeExit = Invoke-HostTestProcess -Name $Name -ExePath $ExePath -TimeoutSec $TestTimeoutSec
+            $runTimeout = Get-HostRunTimeout $Name
+            $exeExit = Invoke-HostTestProcess -Name $Name -ExePath $ExePath -TimeoutSec $runTimeout
         } finally {
             Pop-Location
         }
-        if ($exeExit -ne 0) {
-            $script:failedExes += $Name
-        }
+        Add-HostTiming -Name $Name -Kind "run" -Sec $swRun.Elapsed.TotalSeconds
+        Register-HostRunResult -Name $Name -ExitCode $exeExit
     }
 
     function Invoke-HostTestExe {
@@ -586,6 +779,12 @@ try {
             [Parameter(Mandatory)][string]$ExePath,
             [Parameter(Mandatory)][string]$BuildCmd
         )
+        if ($Tier -eq 'quick' -and $slowHostTests.Contains($Name)) {
+            # Neither built nor run; named in the summary line and excluded from the expected count.
+            $script:tierSkipped += $Name
+            Write-Host "-Tier quick: skipping slow executable $Name"
+            return
+        }
         if ($Only) {
             $hay = $Name + ' ' + (Split-Path -Leaf $ExePath) + ' ' + $BuildCmd
             if ($Name -eq 'main') { $hay += ' ' + (($sources | ForEach-Object { Split-Path -Leaf $_ }) -join ' ') }
@@ -593,8 +792,14 @@ try {
             $script:onlySelected += $Name
             Write-Host "-Only selected: $Name"
         }
+        # Delete first (both paths): a failed or never-launched build must leave NO exe for Test-Path to count.
         if (Test-Path $ExePath) {
             Remove-Item -Force $ExePath
+        }
+        if ($script:useNinja) {
+            # Recorded now, built and run in Invoke-HostNinjaPhase (after every executable and aux harness is known).
+            [void]$script:ninjaItems.Add([PSCustomObject]@{ Name = $Name; Exe = $ExePath; Cmd = $BuildCmd; Aux = $false })
+            return
         }
         if ($script:hostJobs -le 1) {
             Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $BuildCmd
@@ -625,12 +830,140 @@ try {
 
     # Wait for every queued compile in original order, print its captured
     # output grouped, then run it (serially) if it built.
+    # Aux compile-only/informational harnesses: legacy = compile now, then run the -After block (BUILD OK / gate run);
+    # ninja = record, compile with everything else in Invoke-HostNinjaPhase, then run the same -After block.
+    function Invoke-HostAux {
+        param([string]$Exe, [string]$Command, [scriptblock]$After)
+        if ($script:useNinja) {
+            [void]$script:ninjaAux.Add([PSCustomObject]@{ Name = [IO.Path]::GetFileNameWithoutExtension($Exe); Exe = $Exe; Cmd = $Command; Aux = $true; After = $After })
+            return
+        }
+        Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $Command
+        & $After
+    }
+
+    # Ninja build + run. Long poles (slowest runs) are built FIRST and started, so their runs overlap the build of
+    # everything else. Heavy gate slots are held only while ninja (the compiler) runs: phase A inside
+    # host_gate_holder.ps1 processes (one per slot), never while tests run.
+    $script:ninjaLongPoles = @("sim_witness", "main", "update_http_refusals", "update_fetch", "sim_autotune_ab")
+    # Gate: ninja's -j equals the number of heavy slots held. One holder process per slot (host_gate_holder.ps1);
+    # the first waits for a slot, the others only take slots that are free right now. Released on every path.
+    function Start-HostGateHolder {
+        param([string]$Tag, [int]$Index, [int]$WaitSec)
+        $ready = Join-Path $outDir ("gate_${Tag}_$Index.ready"); $stop = Join-Path $outDir ("gate_${Tag}_$Index.stop")
+        Remove-Item -LiteralPath $ready, $stop -Force -ErrorAction SilentlyContinue
+        $p = Start-Process -FilePath $script:hostPsExe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$($script:gateHolder)`"", "-ReadyFile", "`"$ready`"", "-StopFile", "`"$stop`"", "-ParentPid", "$PID", "-WaitSec", "$WaitSec")
+        [void]$p.Handle
+        $h = [PSCustomObject]@{ Proc = $p; Ready = $ready; Stop = $stop }
+        $script:gateHolders += $h
+        return $h
+    }
+    function Wait-HostGateHolder {
+        param($H)
+        while (-not (Test-Path -LiteralPath $H.Ready) -and -not $H.Proc.HasExited) { Start-Sleep -Milliseconds 200; Update-HostRunPool }
+        return ((Test-Path -LiteralPath $H.Ready) -and ((Get-Content -LiteralPath $H.Ready -ErrorAction SilentlyContinue) -match 'ok'))
+    }
+    # Slot 0 FIRST and alone (it may wait for other sessions); only then the extra holders, which take only slots free
+    # right now. Starting them together let slot 0 queue behind its own siblings (deadlock: 4 wanted, 3 slots).
+    function Start-HostGateHolders {
+        param([int]$Want, [string]$Tag)
+        $Want = [Math]::Max(1, [Math]::Min($Want, [Math]::Max(1, (Get-KilnBuildGateEffectiveSlots -Lane heavy))))
+        $script:gateHolders = @()
+        $h0 = Start-HostGateHolder -Tag $Tag -Index 0 -WaitSec 0
+        if (-not (Wait-HostGateHolder -H $h0)) { return 0 }
+        $held = 1
+        $extra = @()
+        for ($i = 1; $i -lt $Want; $i++) { $extra += Start-HostGateHolder -Tag $Tag -Index $i -WaitSec 2 }
+        foreach ($h in $extra) { if (Wait-HostGateHolder -H $h) { $held++ } }
+        return $held
+    }
+    function Stop-HostGateHolders {
+        foreach ($h in @($script:gateHolders)) { Set-Content -LiteralPath $h.Stop -Value "stop" -ErrorAction SilentlyContinue }
+        foreach ($h in @($script:gateHolders)) {
+            if (-not $h.Proc.WaitForExit(15000)) { & taskkill.exe /T /F /PID $h.Proc.Id *> $null }
+        }
+        $script:gateHolders = @()
+    }
+
+    # One ninja phase. Returns @{ Lines; Exit; Broken; Failed }. Logs and exit status are per phase (stale ones deleted first).
+    function Invoke-HostNinjaRun {
+        param([string]$Target, [string]$Tag, [bool]$Pump)
+        $log = Join-Path $outDir "ninja_$Tag.out.txt"; $logE = Join-Path $outDir "ninja_$Tag.err.txt"
+        Remove-Item -LiteralPath $log, $logE -Force -ErrorAction SilentlyContinue
+        $held = Start-HostGateHolders -Want $script:hostJobs -Tag $Tag
+        $exit = $null
+        try {
+            if ($held -ge 1) {
+                $script:ninjaProc = Start-Process -FilePath $script:ninjaExe -PassThru -WindowStyle Hidden `
+                    -ArgumentList @("-C", "`"$outDir`"", "-j", "$held", "-k", "0", $Target) -RedirectStandardOutput $log -RedirectStandardError $logE
+                [void]$script:ninjaProc.Handle
+                while (-not $script:ninjaProc.HasExited) { Start-Sleep -Milliseconds 200; if ($Pump) { Update-HostRunPool } }
+                $script:ninjaProc.WaitForExit()
+                $exit = $script:ninjaProc.ExitCode
+                $script:ninjaProc = $null
+            }
+        } finally {
+            Stop-HostGateHolders
+        }
+        $lines = @()
+        foreach ($f in @($log, $logE)) { if (Test-Path -LiteralPath $f) { $lines += @(Get-Content -LiteralPath $f) } }
+        $failed = @(Get-HostNinjaFailedOutputs -Lines $lines)
+        $broken = ($held -lt 1) -or (Test-HostNinjaPhaseBroken -Lines $lines -ExitCode $exit -FailedOuts $failed)
+        Write-Host "---- ninja ($Tag): -j $held, exit $exit ----"
+        $lines | ForEach-Object { Write-Host $_ }
+        if ($broken) { Write-Host "NINJA PHASE '$Tag' UNTRUSTED (exit $exit, no normal ending or ninja error): every executable of this phase counts as a build failure" }
+        return @{ Lines = $lines; Exit = $exit; Broken = $broken; Failed = $failed }
+    }
+
+    # Ninja build + run. Long poles (slowest runs) are built FIRST and started, so their runs overlap the build of
+    # everything else.
+    function Invoke-HostNinjaPhase {
+        $all = @($script:ninjaItems) + @($script:ninjaAux)
+        $built = New-HostNinjaBuild -OutDir $outDir -Rsp $hostTestsRsp -Items $all -LongPoles $script:ninjaLongPoles
+        $byName = @{}
+        foreach ($b in $built) { if (-not $b.Aux) { $byName[$b.Name] = $b } }
+        $auxBuilt = @($built | Where-Object { $_.Aux })
+        $swA = [System.Diagnostics.Stopwatch]::StartNew()
+        $ra = Invoke-HostNinjaRun -Target "longpoles" -Tag "longpoles" -Pump $false
+        Add-HostTiming -Name "ninja_longpoles" -Kind "build" -Sec $swA.Elapsed.TotalSeconds
+        $failedOuts = @($ra.Failed)
+        $started = @{}
+        $startRun = {
+            param($nm, $phaseBroken)
+            $it = $byName[$nm]
+            if (-not $it -or $started.ContainsKey($nm)) { return }
+            $started[$nm] = $true
+            if ($phaseBroken -or (Test-HostNinjaItemFailed -Item $it -FailedOuts $failedOuts)) { Write-Host "BUILD FAILED: $nm"; $script:buildFailures += $nm; return }
+            Invoke-HostTestRun -Name $nm -ExePath $it.Exe
+        }
+        foreach ($nm in $script:ninjaLongPoles) { & $startRun $nm $ra.Broken }
+        # phase B: everything else, while the long-pole runs keep being serviced
+        $swB = [System.Diagnostics.Stopwatch]::StartNew()
+        $rb = Invoke-HostNinjaRun -Target "everything" -Tag "rest" -Pump $true
+        Add-HostTiming -Name "ninja_rest" -Kind "build" -Sec $swB.Elapsed.TotalSeconds
+        $failedOuts += @($rb.Failed)
+        # aux harnesses: same -After blocks as the legacy path (BUILD OK / gate+fsfc run with SKIP when captures absent)
+        foreach ($a in $auxBuilt) {
+            $src = $script:ninjaAux | Where-Object { $_.Exe -eq $a.Exe } | Select-Object -First 1
+            $global:LASTEXITCODE = if ($rb.Broken -or (Test-HostNinjaItemFailed -Item $a -FailedOuts $failedOuts)) { 1 } else { 0 }
+            if ($global:LASTEXITCODE -ne 0 -and (Test-Path -LiteralPath $a.Exe)) { Remove-Item -Force -LiteralPath $a.Exe }
+            & $src.After
+        }
+        foreach ($it in $script:ninjaItems) { & $startRun $it.Name $rb.Broken }
+    }
+
     function Complete-HostTestQueue {
+        if ($script:useNinja) {
+            if ($script:ninjaFinal) { Invoke-HostNinjaPhase }
+            Wait-HostRunPoolDrained
+            return
+        }
         foreach ($it in @($script:hostQueue)) {
-            while (-not $it.Proc) { Start-HostQueueItems; if (-not $it.Proc) { Start-Sleep -Milliseconds 200 } }
-            while (-not $it.Proc.HasExited) { Start-Sleep -Milliseconds 200; Start-HostQueueItems }
+            while (-not $it.Proc) { Start-HostQueueItems; if (-not $it.Proc) { Start-Sleep -Milliseconds 200; Update-HostRunPool } }
+            while (-not $it.Proc.HasExited) { Start-Sleep -Milliseconds 200; Start-HostQueueItems; Update-HostRunPool }
             $it.Proc.WaitForExit()
             $code = $it.Proc.ExitCode
+            Add-HostTiming -Name $it.Name -Kind "build" -Sec (($it.Proc.ExitTime - $it.Proc.StartTime).TotalSeconds)
             Write-Host "---- build output: $($it.Name) ----"
             foreach ($f in @($it.OutFile, $it.ErrFile)) {
                 if (Test-Path $f) { Get-Content -LiteralPath $f | ForEach-Object { Write-Host $_ } }
@@ -644,6 +977,7 @@ try {
             Invoke-HostTestRun -Name $it.Name -ExePath $it.Exe
         }
         $script:hostQueue.Clear()
+        Wait-HostRunPoolDrained
     }
 
     Invoke-HostTestExe -Name "main" -ExePath $exe -BuildCmd $cmd
@@ -686,6 +1020,7 @@ try {
             "/Fo:`"$exe2ObjDir\`" /Fe:`"$exe2`" `"$(Join-Path $testDir 'test_zones_http.c')`" " +
             "`"$(Join-Path $testDir 'test_zones_config_cfg_fs.c')`" " +
             "`"$(Join-Path $testDir 'test_relay_names_cfg_fs.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " + # WEBUNIT-2: zones_post_send_refusal() reads the chosen unit
             # review web7 LOW-4: zones_http_start() seeds the generation through hal_sysinfo_random_u32().
             "`"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
             "`"$(Join-Path $testDir 'test_cfgfs_pref_validate.c')`" " +
@@ -696,7 +1031,10 @@ try {
             # MAX31856 fault-bit filter inline -- link the real object in, same
             # convention as exe4/test_profile_executor_prestart.c's own link of
             # this file for the same helper.
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/thermal_guard.c')`" " +
+            # the sweep's K4 energize binding (zone_sweep_hw_energize_k4) runs the guided-cal glue's sequence.
+            "`"$(Join-Path $driversDir 'control/ct_guided_cal_glue.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_ct_plan.c')`" `"$(Join-Path $driversDir 'safety/ct_param_unstage.c')`" " +
             # 2026-09-24 review of 81d71452: zones_current_sweep_start()
             # (zones_current_sweep_task.c, #included via test_zones_http.c)
             # now calls stack_margin_register() for the zone_sweep task --
@@ -715,6 +1053,8 @@ try {
             "`"$(Join-Path $driversDir 'persist/zones_config_migrate.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/zones_config_cfg_fs.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfgfs_file_validate.c')`" " +
+            # the REAL energy_rates.dat validator (test_cfgfs_pref_validate.c checks one valid and one invalid file).
+            "`"$(Join-Path $driversDir 'persist/energy_rates.c')`" `"$(Join-Path $driversDir 'persist/energy_rates_cfg.c')`" " +
             "`"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/kiln_scope_cfg_files.c')`" `"$(Join-Path $driversDir 'persist/profiles_scope_cfg_files.c')`" " +
             # 2026-10-04: zones_config_store.c's zone_normals_get_dualwrite_status()
             # calls cfg_fs_status_item_diverged() for the /api/cfgfs zone_normals row.
@@ -725,6 +1065,12 @@ try {
             # test_zones_http.c's fingerprint/round-trip tests drive it
             # through its public header like any other linked module.
             "`"$(Join-Path $driversDir 'persist/ct_verify_store.c')`" " +
+            # WITNESS_CONE WP8: zones_config_store.c's nvs_save()/nvs_load() report the zones' meaning
+            # stamps to the learned-offset store, and cfgfs_file_validate.c names its validator.
+            "`"$(Join-Path $driversDir 'persist/witness_offsets_store.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/tc_suspect_store.c')`" " +
+            # COOLING: cfgfs_file_validate.c names cooling_cfg_file_validate().
+            "`"$(Join-Path $driversDir 'persist/cooling_cfg.c')`" " + "`"$(Join-Path $driversDir 'control/cooling_estimate.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
             "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`" " +
             # Owner request 2026-09-10: zones_http_post.c (#included above via
@@ -761,6 +1107,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $testDir 'stubs/http_auth_link_stub.c')`" " +
             # system_mode_gate wiring (docs/SYSTEM_MODE_GATE.md,
             # gate-slices-2/4/5, 2026-09-25): zones_http_post.c (#included
@@ -817,6 +1164,7 @@ try {
     $exe3 = Join-Path $outDir "kilnctl_host_tests_safety_cfg_http.exe"
     $cmd3 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$outDir\\`" /Fe:`"$exe3`" `"$(Join-Path $testDir 'test_safety_cfg_http.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'control/s8_rate_guard_estimate.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             # 2026-09-15 review (review_divergence_fixes_b2e7017f_2026-09-15.md):
@@ -837,6 +1185,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             # web_auth_store.c needs the host hal_kv backend (fake_kv.c) --
             # not otherwise linked into this executable (its own
             # safety_cfg_store fake is separate and does not touch hal_kv).
@@ -851,7 +1200,13 @@ try {
             "`"$(Join-Path $driversDir 'safety/safety_cfg_writer_guard.c')`" " +
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $testDir 'stubs/http_auth_link_stub.c')`" " +
-            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" `"$(Join-Path $driversDir 'http/system_mode_gate_http.c')`""
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" `"$(Join-Path $driversDir 'http/system_mode_gate_http.c')`" " +
+            # ct_cal_post_locked() now writes through the shared ct_gain_write_apply() (k_ct + zero_counts + the
+            # rescaled i_normal_a in one transaction); the pure rescale lives in ct_guided_cal_glue.c.
+            "`"$(Join-Path $driversDir 'safety/ct_gain_write.c')`" `"$(Join-Path $driversDir 'control/ct_guided_cal_glue.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/ct_param_unstage.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/ct_commission_commit.c')`" `"$(Join-Path $driversDir 'control/ct_commission_engine.c')`" " +
+            "`"$(Join-Path $driversDir 'control/ct_guided_cal_engine.c')`""
 
     Invoke-HostTestExe -Name "safety_cfg_http" -ExePath $exe3 -BuildCmd $cmd3
 
@@ -874,6 +1229,7 @@ try {
             $hopStubFull +
              "`"$(Join-Path $hwAbsDir 'host\fake_kv.c')`" " +
              "`"$(Join-Path $driversDir 'persist\web_auth_store.c')`" " +
+             "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
              "`"$(Join-Path $hwAbsDir 'common\hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp\common\hal_esp_common.c')`""
     # web_auth_store.c added for docs/WEB_AUTH_PLAN.md item 12b: linked in for
     # REAL (public header, no static internals this file needs) so this
@@ -905,21 +1261,23 @@ try {
     $cmd4 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$peObjDir\\`" /Fe:`"$exe4`" " +
             "`"$(Join-Path $testDir 'test_profile_executor_prestart.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
-            "`"$(Join-Path $driversDir 'control/heater_output.c')`" `"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heater_output.c')`" `"$(Join-Path $driversDir 'control/ridethru_window.c')`" `"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid_fuzzy_confidence.c')`" " +
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" `"$(Join-Path $driversDir 'common/startup_faults.c')`" `"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             "`"$(Join-Path $driversDir 'control/adaptive_tune.c')`" `"$(Join-Path $driversDir 'control/adaptive_tune_model.c')`" " +
-            "`"$(Join-Path $driversDir 'control/adaptive_tune_ki.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/on_off_trigger_decide.c')`" " +
+            "`"$(Join-Path $driversDir 'control/adaptive_tune_ki.c')`" " +
+            "`"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/witness_record.c')`" `"$(Join-Path $driversDir 'control/witness_trim.c')`" `"$(Join-Path $driversDir 'control/witness_tc.c')`" `"$(Join-Path $driversDir 'control/witness_learn.c')`" `"$(Join-Path $driversDir 'control/witness_hotstart.c')`" `"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/on_off_trigger_decide.c')`" " +
             # relay_off_tracker.c (profile_executor_relay_io.c/_run.c seed the on/off
             # min_off_s holds from it) is pure apart from hal_time_now_us(), which
             # fake_time.c supplies; the test advances that clock to age the tracker.
             "`"$(Join-Path $driversDir 'control/relay_off_tracker.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
             "`"$(Join-Path $driversDir 'persist/firing_stats_cfg_fs.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/witness_run_store.c')`" " +
             # FD-02: profile_executor.c now appends to the durable firing trace (RAM-only) and ends it.
             "`"$(Join-Path $driversDir 'persist/firing_trace.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kilnlink_crc.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" " +
@@ -939,14 +1297,6 @@ try {
             # fakes of this same module's surface (live_profile.c itself is
             # tested for real by test_live_profile.c, its own executable).
             "`"$(Join-Path $driversDir 'control/profile_executor_live_pickup.c')`" " +
-            # ITER_TUNE_REDESIGN.md step 8: profile_executor_firing_stats.c
-            # (#included above via profile_executor.c's multi-#include block)
-            # now calls firing_shadow_zone_tick()/firing_shadow_finish_firing() --
-            # link the real module (already host-tested by test_firing_shadow.c,
-            # its own executable) in for real, same reasoning as firing_score.c/
-            # firing_compare.c would need if this executable ever called them.
-            "`"$(Join-Path $driversDir 'control/firing_shadow.c')`" `"$(Join-Path $driversDir 'control/firing_score.c')`" " +
-            "`"$(Join-Path $driversDir 'control/firing_compare.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
             "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`" " +
             # Slice 2 (docs/SYSTEM_MODE_GATE.md section 3.6, 2026-09-27):
@@ -954,7 +1304,9 @@ try {
             # of readiness_gate_evaluate() -- link the real, pure module in
             # (already host-tested for real by test_system_mode_gate.c, its
             # own executable) rather than faking it.
-            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" " +
+            # E3i: the bootstrap PI and its shared wiring (profile_executor_at_boot_pi.c is #included by the test).
+            "`"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`""
     # 2026-09-08: flash_worker_wait.c linked in -- adaptive_tune.c (linked
     # for real here too) now calls flash_worker_wait_default() before its
     # kibase migrate-on-load write; same fix as exe17/exe19 above.
@@ -1009,6 +1361,41 @@ try {
     }
     Invoke-HostTestExe -Name "profile_executor_store_link" -ExePath $exeSl -BuildCmd $cmdSl
 
+    # ---- sim_realexec.c: the REAL profile executor fired on the sim plant (docs/sim/REALEXEC_HARNESS.md) -------------------
+    # Same shape as store_link above: #includes test_profile_executor_prestart.c (main renamed) so every one of its stubs is inherited,
+    # then drives profile_executor_run() / executor_task_entry() one iteration per simulated second against sim_kiln. Own executable
+    # (the prestart fakes multiply-define against every other host test). With no RX_* variable it runs the pinned self-check (exit 1 on a miss); RX_USAGE=1 prints the usage.
+    $exeRx = Join-Path $outDir "kilnctl_host_tests_sim_realexec.exe"
+    $rxObjDir = Join-Path $outDir "sim_realexec"
+    New-Item -ItemType Directory -Force -Path $rxObjDir | Out-Null
+    $cmdRx = $cmd4.Replace("`"$peObjDir\\`"", "`"$rxObjDir\\`"").Replace("`"$exe4`"", "`"$exeRx`"").Replace(
+                 "`"$(Join-Path $testDir 'test_profile_executor_prestart.c')`" ",
+                 "`"$(Join-Path $testDir 'sim_realexec.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" `"$(Join-Path $testDir '..\..\..\SaftyFW\src\safety_guards.c')`" `"$(Join-Path $driversDir 'safety/s2_cool_floor.c')`" ")
+    if (-not $cmdRx.Contains('/O2')) { $cmdRx = $cmdRx.Replace('/std:c11 ', '/std:c11 /O2 ') }
+    if ($cmdRx -eq $cmd4 -or -not $cmdRx.Contains('sim_realexec.c')) {
+        throw "sim_realexec: `$cmdRx derivation from `$cmd4 failed (Replace() no longer matches); refusing to build a renamed copy of the prestart test"
+    }
+    Invoke-HostTestExe -Name "sim_realexec" -ExePath $exeRx -BuildCmd $cmdRx
+
+    # ---- sim_adaptcmp.c: ADAPTCMP study driver (docs/sim/ADAPTCMP_STUDY.md): sim_realexec.c #included (RX_NO_MAIN) plus a multi-firing main that runs the REAL adaptive_tune_run_end() between firings. Same derivation as sim_realexec; with no ADC_* variable it only prints its usage.
+    $exeAc = Join-Path $outDir "kilnctl_host_tests_sim_adaptcmp.exe"
+    $acObjDir = Join-Path $outDir "sim_adaptcmp"
+    New-Item -ItemType Directory -Force -Path $acObjDir | Out-Null
+    $cmdAc = $cmdRx.Replace("`"$rxObjDir\`"", "`"$acObjDir\`"").Replace("`"$exeRx`"", "`"$exeAc`"").Replace("sim_realexec.c", "sim_adaptcmp.c")
+    if ($cmdAc -eq $cmdRx -or -not $cmdAc.Contains('sim_adaptcmp.c')) {
+        throw "sim_adaptcmp: `$cmdAc derivation from `$cmdRx failed (Replace() no longer matches); refusing to build a renamed copy of the realexec test"
+    }
+    Invoke-HostTestExe -Name "sim_adaptcmp" -ExePath $exeAc -BuildCmd $cmdAc
+    # ---- sim_agewatch.c: AGEWATCH study driver (docs/sim/AGEWATCH_STUDY.md): sim_realexec.c #included (RX_NO_MAIN) plus a multi-firing main that runs the REAL adaptive_tune_run_end() between firings. Same derivation as sim_realexec; with no ADC_* variable it only prints its usage.
+    $exeAw = Join-Path $outDir "kilnctl_host_tests_sim_agewatch.exe"
+    $awObjDir = Join-Path $outDir "sim_agewatch"
+    New-Item -ItemType Directory -Force -Path $awObjDir | Out-Null
+    $cmdAw = $cmdRx.Replace("`"$rxObjDir\`"", "`"$awObjDir\`"").Replace("`"$exeRx`"", "`"$exeAw`"").Replace("sim_realexec.c", "sim_agewatch.c")
+    if ($cmdAw -eq $cmdRx -or -not $cmdAw.Contains('sim_agewatch.c')) {
+        throw "sim_agewatch: `$cmdAw derivation from `$cmdRx failed (Replace() no longer matches); refusing to build a renamed copy of the realexec test"
+    }
+    Invoke-HostTestExe -Name "sim_agewatch" -ExePath $exeAw -BuildCmd $cmdAw
+
     # ---- test_autotune_engine_prestart.c: its own FIFTH, separate executable --
     # Same reasoning as test_profile_executor_prestart.c immediately above, for
     # autotune_engine.c's identical pre-start guard (begin_run_locked()'s
@@ -1019,10 +1406,12 @@ try {
     New-Item -ItemType Directory -Force -Path $aeObjDir | Out-Null
     $cmd5 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$aeObjDir\\`" /Fe:`"$exe5`" " +
-            "`"$(Join-Path $testDir 'test_autotune_engine_prestart.c')`" " +
+            "`"$(Join-Path $testDir 'test_autotune_engine_prestart.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" " +
+            "`"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             # Slice 2 (docs/SYSTEM_MODE_GATE.md section 3.6, 2026-09-27):
             # autotune_engine.c now calls system_mode_gate_check() ahead of
@@ -1079,6 +1468,7 @@ try {
     # (see this file's own comment above them).
     $cmd7 = "cl @`"$hostTestsRsp`" /std:c11 /experimental:c11atomics /DKILNCTL_PERSIST_SCRATCH_TEST_HOOK /DKILNCTL_PROFILES_LOADED_TEST_HOOK " +
             "/Fo:`"$phObjDir\\`" /Fe:`"$exe7`" `"$(Join-Path $testDir 'test_profiles_http.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             $hopStubFull +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/profiles_cfg_fs.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" " +
@@ -1130,6 +1520,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             # http_session_iface.c needs hal_time_now_ms() -- not otherwise
             # linked into this executable.
             "`"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
@@ -1184,6 +1575,80 @@ try {
 
     Invoke-HostTestExe -Name "live_profile" -ExePath $exeLp -BuildCmd $cmdLp
 
+    # ---- test_autotune_az_persist.c: the persisted all-zones DONE result's record and file store (real cfg_fs scratch dir) ----
+    $exeAzp = Join-Path $outDir "kilnctl_host_tests_autotune_az_persist.exe"
+    $azpObjDir = Join-Path $outDir "azpersist_obj"
+    New-Item -ItemType Directory -Force -Path $azpObjDir | Out-Null
+    $cmdAzp = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$azpObjDir\\`" /Fe:`"$exeAzp`" `"$(Join-Path $testDir 'test_autotune_az_persist.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/autotune_az_persist.c')`" " +
+            $hopStubFull +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" `"$(Join-Path $driversDir 'persist/flash_worker_wait.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+    Invoke-HostTestExe -Name "autotune_az_persist" -ExePath $exeAzp -BuildCmd $cmdAzp
+
+    # ---- test_element_watch.c (AGEFW-1): the element ageing core against cur.py / rules.py and the exact median; pure module ----
+    $exeEw = Join-Path $outDir "kilnctl_host_tests_element_watch.exe"
+    $ewObjDir = Join-Path $outDir "element_watch_obj"
+    New-Item -ItemType Directory -Force -Path $ewObjDir | Out-Null
+    $cmdEw = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$ewObjDir\\`" /Fe:`"$exeEw`" `"$(Join-Path $testDir 'test_element_watch.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch.c')`""
+    Invoke-HostTestExe -Name "element_watch" -ExePath $exeEw -BuildCmd $cmdEw
+
+    # ---- test_element_watch_text.c (AGEFW-2): the JSON fragment, the LCD line and the event decision; pure module ----
+    $exeEwt = Join-Path $outDir "kilnctl_host_tests_element_watch_text.exe"
+    $ewtObjDir = Join-Path $outDir "element_watch_text_obj"
+    New-Item -ItemType Directory -Force -Path $ewtObjDir | Out-Null
+    $cmdEwt = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$ewtObjDir\\`" /Fe:`"$exeEwt`" `"$(Join-Path $testDir 'test_element_watch_text.c')`" `"$(Join-Path $driversDir 'persist/element_watch_text.c')`""
+    Invoke-HostTestExe -Name "element_watch_text" -ExePath $exeEwt -BuildCmd $cmdEwt
+
+    # ---- test_element_watch_feed.c (AGEFW-1): the real feed, state and file store with fake sources, over a real cfg_fs scratch dir ----
+    $exeEwf = Join-Path $outDir "kilnctl_host_tests_element_watch_feed.exe"
+    $ewfObjDir = Join-Path $outDir "element_watch_feed_obj"
+    New-Item -ItemType Directory -Force -Path $ewfObjDir | Out-Null
+    $cmdEwf = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$ewfObjDir\\`" /Fe:`"$exeEwf`" `"$(Join-Path $testDir 'test_element_watch_feed.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch.c')`" `"$(Join-Path $driversDir 'persist/element_watch_state.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch_store.c')`" `"$(Join-Path $driversDir 'persist/element_watch_feed.c')`" " +
+            $hopStubFull +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" `"$(Join-Path $driversDir 'persist/flash_worker_wait.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+    Invoke-HostTestExe -Name "element_watch_feed" -ExePath $exeEwf -BuildCmd $cmdEwf
+
+    # ---- test_element_watch_gather.c (AGEFW-1R): the real gather (freshness, K4, relay state, sensing rows, zone configuration, hash input) with fake sources ----
+    $exeEwg = Join-Path $outDir "kilnctl_host_tests_element_watch_gather.exe"
+    $ewgObjDir = Join-Path $outDir "element_watch_gather_obj"
+    New-Item -ItemType Directory -Force -Path $ewgObjDir | Out-Null
+    $cmdEwg = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$ewgObjDir\\`" /Fe:`"$exeEwg`" `"$(Join-Path $testDir 'test_element_watch_gather.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch.c')`" `"$(Join-Path $driversDir 'persist/element_watch_state.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch_feed.c')`" `"$(Join-Path $driversDir 'persist/run_energy.c')`" `"$(Join-Path $driversDir 'persist/element_watch_text.c')`""
+    Invoke-HostTestExe -Name "element_watch_gather" -ExePath $exeEwg -BuildCmd $cmdEwg
+
+    # ---- test_run_energy.c (cost-e1): run energy accounting in 15 minute buckets; pure module, no fakes needed ----
+    $exeRe = Join-Path $outDir "kilnctl_host_tests_run_energy.exe"
+    $reObjDir = Join-Path $outDir "run_energy_obj"
+    New-Item -ItemType Directory -Force -Path $reObjDir | Out-Null
+    $cmdRe = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$reObjDir\\`" /Fe:`"$exeRe`" `"$(Join-Path $testDir 'test_run_energy.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/run_energy.c')`""
+    Invoke-HostTestExe -Name "run_energy" -ExePath $exeRe -BuildCmd $cmdRe
+
+    # ---- test_run_energy_http.c (cost-e2): GET /api/run_energy over the real run_energy.c; httpd transport and registrar are fakes ----
+    $exeReh = Join-Path $outDir "kilnctl_host_tests_run_energy_http.exe"
+    $rehObjDir = Join-Path $outDir "run_energy_http_obj"
+    New-Item -ItemType Directory -Force -Path $rehObjDir | Out-Null
+    $cmdReh = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$rehObjDir\`" /Fe:`"$exeReh`" `"$(Join-Path $testDir 'test_run_energy_http.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/run_energy.c')`""
+    Invoke-HostTestExe -Name "run_energy_http" -ExePath $exeReh -BuildCmd $cmdReh
+
     # ---- test_profiles_live_http.c: its own separate executable ---------------
     # docs/LIVE_PROFILE_EDIT.md pass 2 (section 10/11 HTTP surface). Same
     # "#includes the .c directly" reason as test_live_profile.c above -- it
@@ -1208,25 +1673,44 @@ try {
 
     Invoke-HostTestExe -Name "profiles_live_http" -ExePath $exePlh -BuildCmd $cmdPlh
 
-    # ---- test_ui_edit_firing_apply.c: its own separate executable ------------
-    # The LCD "Edit firing" page's LVGL-free half (ui_edit_firing_apply.c):
+    # ---- test_live_edit_apply.c: its own separate executable ------------
+    # The LCD "Edit firing" page's LVGL-free half (live_edit_apply.c):
     # step clamps, relay/IO read-only, and the Apply sequence (range ->
     # validate HARD -> window -> fork -> save) plus its stale-copy guards.
     # Same shape as test_profiles_live_http.c above: #includes the REAL
-    # live_profile.c and ui_edit_firing_apply.c, links fake_kv.c, fakes the
+    # live_profile.c and live_edit_apply.c, links fake_kv.c, fakes the
     # httpd-tier neighbours; same /experimental:c11atomics need.
-    $exeEfa = Join-Path $outDir "kilnctl_host_tests_ui_edit_firing_apply.exe"
-    $efaObjDir = Join-Path $outDir "ui_edit_firing_apply_obj"
+    $exeEfa = Join-Path $outDir "kilnctl_host_tests_live_edit_apply.exe"
+    $efaObjDir = Join-Path $outDir "live_edit_apply_obj"
     New-Item -ItemType Directory -Force -Path $efaObjDir | Out-Null
     $cmdEfa = "cl @`"$hostTestsRsp`" /std:c11 /experimental:c11atomics " +
-            "/Fo:`"$efaObjDir\\`" /Fe:`"$exeEfa`" `"$(Join-Path $testDir 'test_ui_edit_firing_apply.c')`" " +
+            "/Fo:`"$efaObjDir\\`" /Fe:`"$exeEfa`" `"$(Join-Path $testDir 'test_live_edit_apply.c')`" " +
             $hopStubFull +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" `"$(Join-Path $driversDir 'persist/flash_worker_wait.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
             "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
 
-    Invoke-HostTestExe -Name "ui_edit_firing_apply" -ExePath $exeEfa -BuildCmd $cmdEfa
+    Invoke-HostTestExe -Name "live_edit_apply" -ExePath $exeEfa -BuildCmd $cmdEfa
+
+    # ---- test_profiles_live_witness_http.c: WP9 witness route, own exe ----
+    # #includes the REAL route + live_profile.c + live_edit_apply.c; links the
+    # real witness cores / record and heat-work estimator; fakes executor
+    # wrappers, offsets store, event log, httpd capture.
+    $exeWit = Join-Path $outDir "kilnctl_host_tests_profiles_live_witness_http.exe"
+    $witObjDir = Join-Path $outDir "profiles_live_witness_http_obj"
+    New-Item -ItemType Directory -Force -Path $witObjDir | Out-Null
+    $cmdWit = "cl @`"$hostTestsRsp`" /std:c11 /experimental:c11atomics " +
+            "/Fo:`"$witObjDir\\`" /Fe:`"$exeWit`" `"$(Join-Path $testDir 'test_profiles_live_witness_http.c')`" " +
+            $hopStubFull +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
+            "`"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/witness_record.c')`" `"$(Join-Path $driversDir 'control/witness_trim.c')`" `"$(Join-Path $driversDir 'control/witness_tc.c')`" `"$(Join-Path $driversDir 'control/witness_learn.c')`" `"$(Join-Path $driversDir 'control/witness_hotstart.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" `"$(Join-Path $driversDir 'persist/flash_worker_wait.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+
+    Invoke-HostTestExe -Name "profiles_live_witness_http" -ExePath $exeWit -BuildCmd $cmdWit
 
     # ---- test_ota_http.c: its own EIGHTH, separate executable -----------------
     # ota_http.c/factory_reset.c shipped their security fixes (empty-AP-password
@@ -1240,18 +1724,17 @@ try {
     # its own executable -- other host tests already define their OWN fakes for
     # several of the same ESP-IDF/driver symbols this file needs, and both
     # `static const char *TAG` file-scope statics would collide if this were
-    # merged into any of them. ota_auth.c/ota_interlock.c/ota_record.c are linked
-    # in for REAL (already host-tested elsewhere) rather than faked, since
-    # decision 2 (per-context lockout separation) is genuinely exercised through
-    # ota_auth.c's real nonce/lockout state machine, not a stand-in for it.
+    # merged into any of them. ota_interlock.c/ota_record.c are linked
+    # in for REAL (already host-tested elsewhere) rather than faked.
     $exe8 = Join-Path $outDir "kilnctl_host_tests_ota_http.exe"
     $otaObjDir = Join-Path $outDir "ota"
     New-Item -ItemType Directory -Force -Path $otaObjDir | Out-Null
     $cmd8 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$otaObjDir\\`" /Fe:`"$exe8`" " +
             "`"$(Join-Path $testDir 'test_ota_http.c')`" " +
-            "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
-            "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
+            "`"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'update/update_semver.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'persist/legacy_default_nvs.c')`" " +
             # PICO_AUTO_UPDATE.md G1: ota_http_pico.c (#included into
             # test_ota_http.c above) now records what it staged, so a later
@@ -1279,6 +1762,7 @@ try {
             "`"$(Join-Path $testDir '..\..\..\CommonFW\src\saftyfw_image_identity.c')`" " +
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $driversDir 'http/http_session_iface.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
@@ -1336,8 +1820,9 @@ try {
     $cmd8b = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$otaObjDirB\\`" /Fe:`"$exe8b`" " +
             "`"$(Join-Path $testDir 'test_ota_http_refusals.c')`" " +
-            "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
-            "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
+            "`"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'update/update_semver.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'persist/legacy_default_nvs.c')`" " +
             # PICO_AUTO_UPDATE.md G1: ota_http_pico.c (#included into
             # test_ota_http.c above) now records what it staged, so a later
@@ -1365,6 +1850,7 @@ try {
             "`"$(Join-Path $testDir '..\..\..\CommonFW\src\saftyfw_image_identity.c')`" " +
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $driversDir 'http/http_session_iface.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
@@ -1409,7 +1895,7 @@ try {
     $cmd9 = "cl /I`"$dashStatusStubDir`" @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$dashStatusObjDir\\`" /Fe:`"$exe9`" " +
             "`"$(Join-Path $testDir 'test_dashboard_status_http.c')`" " +
-            "`"$(Join-Path $driversDir 'http/dashboard_json.c')`" " +
+            "`"$(Join-Path $driversDir 'http/dashboard_json.c')`" `"$(Join-Path $driversDir 'control/cooling_estimate.c')`" " +
             "`"$(Join-Path $driversDir 'safety/ct_leak_alarm.c')`" " +
             # touch_dev.c linked for REAL (not stubbed): /api/status's
             # touch_cal_supported value is produced by the production
@@ -1418,6 +1904,7 @@ try {
             # asserted against the real function rather than a copy of it.
             "`"$(Join-Path $driversDir 'hw/touch_dev.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $driversDir 'http/http_session_iface.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
@@ -1454,6 +1941,11 @@ try {
     $cmdOtaPicoRelay = "cl /I`"$otaPicoRelayStubDir`" @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$otaPicoRelayObjDir\\`" /Fe:`"$exeOtaPicoRelay`" " +
             "`"$(Join-Path $testDir 'test_ota_pico_relay.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\saftyfw_image_identity.c')`" " +
+            # The S7_PERSIST capability scan lives in pico_image_source.c (shared PSRAM scan buffers); the CRC helper
+            # it folds in comes with it. test_ota_pico_relay.c supplies the pico_image_manifest_load() stub.
+            "`"$(Join-Path $driversDir 'net/pico_image_source.c')`" " +
+            "`"$(Join-Path $driversDir 'http/ota_image_crc.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_time.c')`""
 
     Invoke-HostTestExe -Name "ota_pico_relay" -ExePath $exeOtaPicoRelay -BuildCmd $cmdOtaPicoRelay
@@ -1559,7 +2051,8 @@ try {
     $cmdKsx = "cl @`"$hostTestsRsp`" /std:c11 /DCONFIG_KILNCTL_SX1509_I2C_ADDR=0x3E " +
             "/Fo:`"$ksxObjDir\\`" /Fe:`"$exeKsx`" " +
             "`"$(Join-Path $testDir 'test_kiln_io_sx_fake.c')`" `"$(Join-Path $driversDir 'owners/kiln_io.c')`" " +
-            "`"$(Join-Path $driversDir 'hw/SX1509.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`""
+            "`"$(Join-Path $driversDir 'hw/SX1509.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
+            "`"$(Join-Path $driversDir 'control/relay_off_tracker.c')`""
     Invoke-HostTestExe -Name "kiln_io_sx_fake" -ExePath $exeKsx -BuildCmd $cmdKsx
 
     # ---- test_sx1509_reset_first.c: SX1509_start() pulses ~RESET before any I2C (boot audit MED-2)
@@ -1691,13 +2184,15 @@ try {
                  "kilnlink_set_log_level.c", "kilnlink_set_param.c", "kilnlink_frame.c", "kilnlink_crc.c",
                  "kilnlink_param.c", "kilnlink_param_value.c", "kilnlink_ct_auto_zero_begin.c",
                  "kilnlink_get_ct_auto_zero.c", "kilnlink_ct_auto_zero_status.c",
-                 "kilnlink_stack_margin.c", "kilnlink_get_stack_margin.c", "kilnlink_fw_version.c") | ForEach-Object { "`"$(Join-Path $commonSrc $_)`"" }
+                 "kilnlink_stack_margin.c", "kilnlink_get_stack_margin.c", "kilnlink_fw_version.c", "kilnlink_power.c") | ForEach-Object { "`"$(Join-Path $commonSrc $_)`"" }
     $cmd14 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$slObjDir\\`" /Fe:`"$exe14`" " +
             "`"$(Join-Path $testDir 'test_safety_link_compile.c')`" " +
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" `"$(Join-Path $driversDir 'safety/safety_trip_decision.c')`" " +
             "`"$(Join-Path $driversDir 'safety/safety_link_frame.c')`" " +
             "`"$(Join-Path $driversDir 'safety/heat_owner_active_decide.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/s2_cool_floor.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\SaftyFW\src\safety_guards.c')`" " +
             "`"$(Join-Path $testDir 'fake_danger_mode_for_safety_link.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_gpio.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
@@ -1742,9 +2237,19 @@ try {
     $djObjDir = Join-Path $outDir "dj"
     New-Item -ItemType Directory -Force -Path $djObjDir | Out-Null
     $cmd15 = "cl @`"$hostTestsRsp`" /std:c11 " +
-            "/Fo:`"$djObjDir\\`" /Fe:`"$exe15`" `"$(Join-Path $testDir 'test_dashboard_json.c')`""
+            "/Fo:`"$djObjDir\\`" /Fe:`"$exe15`" `"$(Join-Path $testDir 'test_dashboard_json.c')`"" + " `"$(Join-Path $driversDir 'control/cooling_estimate.c')`""
 
     Invoke-HostTestExe -Name "dashboard_json" -ExePath $exe15 -BuildCmd $cmd15
+
+    # ---- test_cooling_service.c (COOLING fix round, L8): control/cooling_service.c is #included by the test (its statics are reached), the modules it
+    # calls are faked in the test; cooling_estimate.c and thermo_combine.c are the real ones. Own main, own executable.
+    $exeCsv = Join-Path $outDir "kilnctl_host_tests_cooling_service.exe"
+    $csvObjDir = Join-Path $outDir "csv"
+    New-Item -ItemType Directory -Force -Path $csvObjDir | Out-Null
+    $cmdCsv = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$csvObjDir\\`" /Fe:`"$exeCsv`" `"$(Join-Path $testDir 'test_cooling_service.c')`" `"$(Join-Path $driversDir 'control/cooling_estimate.c')`" `"$(Join-Path $driversDir 'control/thermo_combine.c')`""
+
+    Invoke-HostTestExe -Name "cooling_service" -ExePath $exeCsv -BuildCmd $cmdCsv
 
     # ---- test_telemetry_format.c: its own SIXTEENTH, separate executable ------
     # telemetry_format.c (firing/autotune telemetry line formatters,
@@ -1795,7 +2300,7 @@ try {
     # zones_config_get/set_model/pid fakes.
     $cmd17 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$atObjDir\\`" /Fe:`"$exe17`" " +
-            "`"$(Join-Path $testDir 'test_adaptive_tune.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $testDir 'test_adaptive_tune.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" " +
@@ -1899,6 +2404,165 @@ try {
 
     Invoke-HostTestExe -Name "zone_coupling_solve" -ExePath $exe20 -BuildCmd $cmd20
 
+    # ---- test_sim_firing_eval.c: its own separate executable ---------------
+    # AUTOTUNE_ALL_ZONES.md S3 (sec 7.3): the closed-loop firing evaluator
+    # (sim_firing_eval.c). Own executable: it defines s_exec and the
+    # zones_config_*/zone_model_at/coupling_at fakes the real
+    # profile_executor_feedforward.c needs, which would multiply-define
+    # against the main executable. Links the production pid.c, heater_output.c,
+    # zone_coupling_solve.c, profile_executor_feedforward.c and firing_score.c.
+    # Default run takes seconds; KILN_SIM_FULL adds more big presets.
+    $exeSfe = Join-Path $outDir "kilnctl_host_tests_sim_firing_eval.exe"
+    $sfeObjDir = Join-Path $outDir "sfe"
+    New-Item -ItemType Directory -Force -Path $sfeObjDir | Out-Null
+    $cmdSfe = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$sfeObjDir\\`" /Fe:`"$exeSfe`" `"$(Join-Path $testDir 'test_sim_firing_eval.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $testDir 'firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`"" +
+            " `"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`""
+
+    Invoke-HostTestExe -Name "sim_firing_eval" -ExePath $exeSfe -BuildCmd $cmdSfe
+
+    # ---- test_autotune_boot_pi.c: its own small executable (E3e) ----------
+    # The production bootstrap PI (autotune_boot_pi.c): one unit test per rule. Pure module, no stubs.
+    $exeBpi = Join-Path $outDir "kilnctl_host_tests_autotune_boot_pi.exe"
+    $bpiObjDir = Join-Path $outDir "bpi"
+    New-Item -ItemType Directory -Force -Path $bpiObjDir | Out-Null
+    $cmdBpi = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$bpiObjDir\\`" /Fe:`"$exeBpi`" `"$(Join-Path $testDir 'test_autotune_boot_pi.c')`" " +
+            "`"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`""
+    Invoke-HostTestExe -Name "autotune_boot_pi" -ExePath $exeBpi -BuildCmd $cmdBpi
+
+    # ---- sim_autotune_ab.c: its own separate executable -------------------
+    # AUTOTUNE_ALL_ZONES.md S4 (sec 7.4): the A/B decision gate. #includes
+    # test_autotune_allzones_ident.c (the S2a harness: its statics run the
+    # identification) and drives the S3 evaluator (sim_firing_eval.c, which
+    # defines s_exec and the zones_config_* fakes: hence its own executable).
+    # Links the REAL thermal_guard.c (guards run per tick in every firing) and
+    # the production autotune_allzones_ident.c. Default run: see the plan
+    # section "S4 result" (default set, 5 seeds); KILN_SIM_AB_SET=check is the
+    # fast 4-scenario subset, KILN_SIM_AB_SEEDS=20 the heavy run.
+    $exeAb = Join-Path $outDir "kilnctl_host_tests_sim_autotune_ab.exe"
+    $abObjDir = Join-Path $outDir "ab"
+    New-Item -ItemType Directory -Force -Path $abObjDir | Out-Null
+    $cmdAb = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$abObjDir\\`" /Fe:`"$exeAb`" `"$(Join-Path $testDir 'sim_autotune_ab.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $testDir 'firing_score.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" " +
+            "`"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`"" +
+            " `"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`""
+
+    Invoke-HostTestExe -Name "sim_autotune_ab" -ExePath $exeAb -BuildCmd $cmdAb
+
+    # ---- test_sim_autotune_fake_exec.c: its own separate executable (E3j) -------
+    # AUTOTUNE_ALL_ZONES.md E3j: the fake executor (sim_autotune_fake_exec.c) implementing the E3g/E3h
+    # profile_executor_at_* API over the E3c stepwise session; self-test only. Same link set as sim_firing_eval.
+    $exeFx = Join-Path $outDir "kilnctl_host_tests_sim_at_fake_exec.exe"
+    $fxObjDir = Join-Path $outDir "fx"
+    New-Item -ItemType Directory -Force -Path $fxObjDir | Out-Null
+    $cmdFx = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$fxObjDir\\`" /Fe:`"$exeFx`" `"$(Join-Path $testDir 'test_sim_autotune_fake_exec.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $testDir 'firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`"" +
+            " `"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`""
+    Invoke-HostTestExe -Name "sim_at_fake_exec" -ExePath $exeFx -BuildCmd $cmdFx
+
+    # ---- sim_autotune_m1.c: its own separate executable (E3k) ----------------------
+    # AUTOTUNE_ALL_ZONES.md E3k: the REAL all-zones engine (autotune_engine*.c incl. _allzones.c / _allzones_fit.c, #included
+    # like the old sim_autotune_engine.c did) driving the FAKE executor (sim_autotune_fake_exec.c over the E3c stepwise session) on the S1 plants:
+    # bring-up, checkpoint, abort paths. The link set is the engine files plus sim_at_fake_exec.
+    $exeM1 = Join-Path $outDir "kilnctl_host_tests_sim_at_m1.exe"
+    $m1ObjDir = Join-Path $outDir "m1"
+    New-Item -ItemType Directory -Force -Path $m1ObjDir | Out-Null
+    $cmdM1 = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$m1ObjDir\\`" /Fe:`"$exeM1`" `"$(Join-Path $testDir 'sim_autotune_m1.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $testDir 'firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`" " +
+            "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
+    Invoke-HostTestExe -Name "sim_at_m1" -ExePath $exeM1 -BuildCmd $cmdM1
+
+    # ---- sim_autotune_e3q.c: its own separate executable (E3q) ----------------------
+    # AUTOTUNE_ALL_ZONES.md E3q: the end-to-end acceptance sweep. #includes sim_autotune_m1.c (main renamed) and adds the S4-preset x seeds
+    # gates, the guard Fisher rule against ORACLE, closed-loop firings of the engine gains, unit F and aux. Default subset runs inside the host
+    # budget; KILN_E3Q_SET=full / KILN_E3Q_SEEDS=20 are opt-in. Same link set as sim_at_m1.
+    $exeE3q = Join-Path $outDir "kilnctl_host_tests_sim_at_e3q.exe"
+    $e3qObjDir = Join-Path $outDir "e3q"
+    New-Item -ItemType Directory -Force -Path $e3qObjDir | Out-Null
+    $cmdE3q = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$e3qObjDir\\`" /Fe:`"$exeE3q`" `"$(Join-Path $testDir 'sim_autotune_e3q.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $testDir 'firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`" " +
+            "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
+    Invoke-HostTestExe -Name "sim_at_e3q" -ExePath $exeE3q -BuildCmd $cmdE3q
+    # ---- sim_tube_study.c: its own separate executable (docs/sim/TUBE_LAG_STUDY.md) -------------------------------
+    # Measurement harness, not a gate: the protection-tube study on the owner-kiln preset. #includes sim_autotune_m1.c (main renamed)
+    # like sim_at_e3q and links SaftyFW's safety_guards.c (the Pico guards) on top of the sim_at_m1 link set. The default run (this
+    # script) prints the tube tau table only, in seconds; KILN_TUBE_PART=all (or a comma list) runs the study (~tens of minutes).
+    $exeTube = Join-Path $outDir "kilnctl_host_tests_sim_tube_study.exe"
+    $tubeObjDir = Join-Path $outDir "tube"
+    New-Item -ItemType Directory -Force -Path $tubeObjDir | Out-Null
+    $cmdTube = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$tubeObjDir\\`" /Fe:`"$exeTube`" `"$(Join-Path $testDir 'sim_tube_study.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $testDir 'firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`" " +
+            "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" `"$(Join-Path $testDir '..\..\..\SaftyFW\src\safety_guards.c')`""
+    Invoke-HostTestExe -Name "sim_tube_study" -ExePath $exeTube -BuildCmd $cmdTube
+
+    # ---- sim_cooldown_g4.c: CL-03 / coolend measurement harness (guard 4 at the tail of a programmed cool-down, welded relay in the tail).
+    # Runs nothing unless KILN_CD_PART is set; links only the plant, the presets and the real thermal_guard.c.
+    $exeCd = Join-Path $outDir "kilnctl_host_tests_sim_cooldown_g4.exe"
+    $cdObjDir = Join-Path $outDir "cooldown_g4"
+    New-Item -ItemType Directory -Force -Path $cdObjDir | Out-Null
+    $cmdCd = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$cdObjDir\\`" /Fe:`"$exeCd`" `"$(Join-Path $testDir 'sim_cooldown_g4.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`""
+    Invoke-HostTestExe -Name "sim_cooldown_g4" -ExePath $exeCd -BuildCmd $cmdCd
+
+    # ---- sim_ownerkiln.c: the owner's real kiln as a sim plant ("ownerkiln"): replay of the 2026-12-24 logged run through the fitted plant, tolerance gate (docs/sim/OWNERKILN_MODEL.md).
+    # Round 4: the C ok4 plant replays docs/sim/data/ownerkiln/ownerkiln_replay.csv (found from __FILE__) and must match the committed Python replay (docs/sim/data/ownerkiln/fit/) within 1 C plus the fixed absolute limits of sim_ownerkiln_abs.inc.
+    $exeOk = Join-Path $outDir "kilnctl_host_tests_sim_ownerkiln.exe"
+    $okObjDir = Join-Path $outDir "ownerkiln"
+    New-Item -ItemType Directory -Force -Path $okObjDir | Out-Null
+    $cmdOk = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$okObjDir\\`" /Fe:`"$exeOk`" `"$(Join-Path $testDir 'sim_ownerkiln.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`""
+    Invoke-HostTestExe -Name "sim_ownerkiln" -ExePath $exeOk -BuildCmd $cmdOk
+
+    # ---- sim_ownerkiln2.c: the second generation of the owner's kiln plant ("ownerkiln2", variant 4), refitted to the complete 2026-12-25/26 run: replay gate (docs/sim/OWNERKILN2_MODEL.md).
+    $exeOk2 = Join-Path $outDir "kilnctl_host_tests_sim_ownerkiln2.exe"
+    $ok2ObjDir = Join-Path $outDir "ownerkiln2"
+    New-Item -ItemType Directory -Force -Path $ok2ObjDir | Out-Null
+    $cmdOk2 = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$ok2ObjDir\\`" /Fe:`"$exeOk2`" `"$(Join-Path $testDir 'sim_ownerkiln2.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`""
+    Invoke-HostTestExe -Name "sim_ownerkiln2" -ExePath $exeOk2 -BuildCmd $cmdOk2
+
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
     # FLASH_BUDGET.md sec 8 item 3's replacement for the broken JTAG-based
     # partition-table read: GET /api/partitions (partition_info_http.c). Own
@@ -1927,6 +2591,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             # web_auth_store.c needs the host hal_kv backend (fake_kv.c);
             # http_session_iface.c needs hal_time_now_ms() (fake_time.c) --
             # neither otherwise linked into this executable.
@@ -1993,6 +2658,35 @@ try {
     # to plain ESP_FAIL.
 
     Invoke-HostTestExe -Name "profiles_builtin" -ExePath $exe23 -BuildCmd $cmd23
+
+    # ---- test_backup_real_stores.c: the backup round trip against the REAL stores (BACKUP-GAPS) ------------------
+    # Zones, profiles, favourites, kiln configurations, aux outputs, relay cycles, cone offsets, preferences and rates are all
+    # linked for real on the real cfg_fs; only hardware, the HTTP transport and the flash worker are faked. Each "board" is its
+    # own process (the test starts itself again with arguments), so a reboot loses all RAM. Its own executable: it links the
+    # real stores that every other executable replaces with stubs.
+    $exeRs = Join-Path $outDir "kilnctl_host_tests_backup_real_stores.exe"
+    $rsObjDir = Join-Path $outDir "rs"
+    New-Item -ItemType Directory -Force -Path $rsObjDir | Out-Null
+    $rsDriverFiles = @(
+        "http/zones_http.c","http/zones_http_get.c","http/zones_http_post.c","http/zones_http_post_parse.c","http/zones_http_pid.c",
+        "persist/zones_config_store.c","persist/zones_config_json.c","persist/zones_config_convert.c","persist/zones_config_migrate.c","persist/zones_config_cfg_fs.c",
+        "persist/backup_json.c","http/backup_export.c","http/backup_import.c",
+        "http/profiles_http.c","http/profiles_catalog_http.c","http/profiles_edit_http.c","persist/profiles_favorites.c","persist/profiles_builtin.c","persist/profiles_cfg_fs.c","persist/live_profile.c",
+        "persist/kiln_cfg_store.c","persist/kiln_cfg_store_cfg_fs.c","persist/kiln_package.c","persist/kiln_board_identity.c","persist/kiln_cfg_swap.c","control/autotune_az_accept.c","../test/swap_wrap.c",
+        "persist/element_watch.c","persist/element_watch_state.c","persist/element_watch_store.c","persist/aux_outputs_cfg.c","persist/relay_cycles.c","persist/witness_offsets_store.c","persist/tc_suspect_store.c",
+        "persist/unit_pref.c","persist/ramp_assist_cfg.c","control/ramp_assist_cfg.c","persist/display_power_cfg.c","persist/display_power_policy.c","persist/cooling_cfg.c","persist/energy_rates.c","persist/energy_rates_cfg.c",
+        "net/time_sync.c","net/time_sync_tz.c","update/update_settings.c","update/update_url.c",
+        "persist/cfg_fs.c","persist/cfg_fs_status.c","persist/pref_cfg_fs.c","persist/cfg_save_barrier.c","persist/persist_scratch.c","persist/flash_worker_wait.c",
+        "control/pid_fuzzy.c","control/cooling_estimate.c","control/profile_feasibility.c","control/thermal_guard.c",
+        "safety/safety_ceiling_policy.c","safety/safety_ceiling_sync.c","safety/config_divergence.c","safety/system_mode_gate.c","safety/safety_cfg_writer_guard.c",
+        "http/system_mode_gate_http.c","common/stack_margin.c","http/ota_image_crc.c","update/update_semver.c","http/backup_http.c"
+    ) | Where-Object { Test-Path (Join-Path $driversDir $_) } | ForEach-Object { "`"$(Join-Path $driversDir $_)`"" }
+    $cmdRs = "cl @`"$hostTestsRsp`" /std:c11 /experimental:c11atomics /FI`"$(Join-Path $testDir 'backup_real_stores_prefix.h')`" " +
+            "/Fo:`"$rsObjDir\\`" /Fe:`"$exeRs`" `"$(Join-Path $testDir 'test_backup_real_stores.c')`" " + ($rsDriverFiles -join ' ') + " " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+    Invoke-HostTestExe -Name "backup_real_stores" -ExePath $exeRs -BuildCmd $cmdRs
 
     # ---- test_kiln_cfg_http.c: its own 24th, separate executable --------------
     # Closes a docs/SYSTEM_MODE_GATE.md section 3.6 slice-4 known test gap:
@@ -2203,7 +2897,7 @@ try {
             "/Fo:`"$max31856ObjDir\\`" /Fe:`"$exe25`" " +
             "`"$(Join-Path $testDir 'test_max31856_hal_spi.c')`" " +
             "`"$(Join-Path $driversDir 'hw/MAX31856.c')`" `"$(Join-Path $driversDir 'hw/max31856_codec.c')`" " +
-            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/tc_reading_hold.c')`" `"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/thermo_combine.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_spi.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`""
 
@@ -2302,6 +2996,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             # web_auth_store.c needs the host hal_kv backend (fake_kv.c);
             # http_session_iface.c needs hal_time_now_ms() (fake_time.c) --
             # neither otherwise linked into this executable.
@@ -2325,7 +3020,9 @@ try {
             "/Fo:`"$lwObjDir\\`" /Fe:`"$exe30`" " +
             "`"$(Join-Path $testDir 'test_link_watchdog.c')`" " +
             "`"$(Join-Path $driversDir 'bridge/link_watchdog_decide.c')`" " +
-            "`"$(Join-Path $driversDir 'owners/relay_authority.c')`""
+            "`"$(Join-Path $driversDir 'owners/relay_authority.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/safety_cfg_writer_guard.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
 
     Invoke-HostTestExe -Name "link_watchdog" -ExePath $exe30 -BuildCmd $cmd30
 
@@ -2404,6 +3101,7 @@ try {
             "`"$(Join-Path $driversDir 'persist/cfg_fs_format_gate.c')`" " +
             "`"$(Join-Path $driversDir 'persist/flash_worker_wait.c')`" " +
             "`"$(Join-Path $driversDir 'persist/boot_guard.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'common/startup_faults.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
             "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`" " +
@@ -2521,6 +3219,7 @@ try {
             # "already host-tested elsewhere, needs its real symbols to link"
             # reasoning used everywhere else these four files travel together.
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             # web_auth_store.c needs the host hal_kv backend (fake_kv.c);
             # http_session_iface.c needs hal_time_now_ms() (fake_time.c) --
             # neither otherwise linked into this executable.
@@ -2675,6 +3374,14 @@ try {
 
     Invoke-HostTestExe -Name "heat_owner_active_decide" -ExePath $exe42 -BuildCmd $cmd42
 
+    # ---- test_s2_cool_floor.c: S2-COOL setpoint floor (pure function, own executable) ----
+    $exeS2c = Join-Path $outDir "kilnctl_host_tests_s2_cool_floor.exe"
+    $s2cObjDir = Join-Path $outDir "s2cool"
+    New-Item -ItemType Directory -Force -Path $s2cObjDir | Out-Null
+    $cmdS2c = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$s2cObjDir\\`" /Fe:`"$exeS2c`" `"$(Join-Path $testDir 'test_s2_cool_floor.c')`""
+    Invoke-HostTestExe -Name "s2_cool_floor" -ExePath $exeS2c -BuildCmd $cmdS2c
+
     # ---- test_danger_mode.c: own executable (HOST_TEST_COVERAGE_GAPS campaign 6) ----
     # #includes danger_mode.c directly with a fake tick clock; the real
     # danger_mode.c cannot join exe14 (which links a fixed-false fake of it).
@@ -2712,6 +3419,7 @@ try {
     New-Item -ItemType Directory -Force -Path $waObjDir | Out-Null
     $cmd43 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$waObjDir\\`" /Fe:`"$exe43`" `"$(Join-Path $testDir 'test_web_auth_store.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
 
@@ -2733,6 +3441,7 @@ try {
     New-Item -ItemType Directory -Force -Path $lcbObjDir | Out-Null
     $cmd44 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$lcbObjDir\\`" /Fe:`"$exe44`" `"$(Join-Path $testDir 'test_lcd_credential_bridge.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
 
@@ -2762,10 +3471,11 @@ try {
     New-Item -ItemType Directory -Force -Path $walhObjDir | Out-Null
     $cmd45 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$walhObjDir\\`" /Fe:`"$exe45`" `"$(Join-Path $testDir 'test_web_auth_login_http.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_session_iface.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
-            "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
+            "`"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'net/login_backoff.c')`" " +
             "`"$(Join-Path $driversDir 'net/web_auth_login.c')`" " +
             "`"$(Join-Path $driversDir 'http/login_ip_scope.c')`" " +
@@ -2786,10 +3496,11 @@ try {
             "`"$(Join-Path $driversDir 'http/http_session_iface.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
-            "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
+            "`"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'net/login_backoff.c')`" `"$(Join-Path $driversDir 'net/web_auth_login.c')`" " +
             "`"$(Join-Path $driversDir 'http/login_ip_scope.c')`" `"$(Join-Path $driversDir 'net/totp.c')`" " +
             "`"$(Join-Path $driversDir 'persist/totp_config.c')`" `"$(Join-Path $driversDir 'http/totp_http_core.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
@@ -2810,10 +3521,11 @@ try {
             "`"$(Join-Path $driversDir 'net/auth_reset_gesture.c')`" `"$(Join-Path $driversDir 'net/auth_reset_gesture_wiring.c')`" " +
             "`"$(Join-Path $driversDir 'http/security_http_core.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
-            "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
+            "`"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'net/login_backoff.c')`" `"$(Join-Path $driversDir 'net/web_auth_login.c')`" " +
             "`"$(Join-Path $driversDir 'http/login_ip_scope.c')`" `"$(Join-Path $driversDir 'net/totp.c')`" " +
             "`"$(Join-Path $driversDir 'persist/totp_config.c')`" `"$(Join-Path $driversDir 'http/totp_http_core.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
@@ -2834,6 +3546,22 @@ try {
 
     Invoke-HostTestExe -Name "aux_outputs_http_handlers" -ExePath $exeAh -BuildCmd $cmdAh
 
+    # ---- test_energy_rates_http.c: GET/POST /api/rates (ROADMAP COST r1) ----
+    # Real energy_rates.c / energy_rates_cfg.c / energy_rates_http.c #include'd over a real cfg_fs scratch dir;
+    # the httpd transport, route registrar and restore fence are fakes. backup_json.c checks the JSON is valid.
+    $exeEr = Join-Path $outDir "kilnctl_host_tests_energy_rates_http.exe"
+    $erObjDir = Join-Path $outDir "er"
+    New-Item -ItemType Directory -Force -Path $erObjDir | Out-Null
+    $cmdEr = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$erObjDir\`" /Fe:`"$exeEr`" `"$(Join-Path $testDir 'test_energy_rates_http.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/backup_json.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
+            "`"$(Join-Path $driversDir 'http/ota_image_crc.c')`" `"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+
+    Invoke-HostTestExe -Name "energy_rates_http" -ExePath $exeEr -BuildCmd $cmdEr
+
     # ---- test_dashboard_exec_http_handlers.c: campaign 8 profile start/stop/pause ----
     $exeDe = Join-Path $outDir "kilnctl_host_tests_dashboard_exec_http_handlers.exe"
     $deObjDir = Join-Path $outDir "de"
@@ -2852,11 +3580,22 @@ try {
     New-Item -ItemType Directory -Force -Path $daObjDir | Out-Null
     $cmdDa = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$daObjDir\\`" /Fe:`"$exeDa`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_handlers.c')`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_link_stubs.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
+            "`"$(Join-Path $driversDir 'control/cone_table.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
 
     Invoke-HostTestExe -Name "dashboard_autotune_http_handlers" -ExePath $exeDa -BuildCmd $cmdDa
+
+    # ---- test_autotune_az_accept.c: E5 atomic all-zones Accept (plan 7.5 cases 18-19); own fake zones store ----
+    $exeAz = Join-Path $outDir "kilnctl_host_tests_autotune_az_accept.exe"
+    $azObjDir = Join-Path $outDir "azacc"
+    New-Item -ItemType Directory -Force -Path $azObjDir | Out-Null
+    $cmdAz = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$azObjDir\`" /Fe:`"$exeAz`" `"$(Join-Path $testDir 'test_autotune_az_accept.c')`""
+
+    Invoke-HostTestExe -Name "autotune_az_accept" -ExePath $exeAz -BuildCmd $cmdAz
 
     # ---- test_dashboard_autotune_http_get_handlers.c (c78b): GET /api/autotune{,/matrix,/trace.csv} ----
     $exeDg = Join-Path $outDir "kilnctl_host_tests_dashboard_autotune_http_get_handlers.exe"
@@ -2864,12 +3603,36 @@ try {
     New-Item -ItemType Directory -Force -Path $dgObjDir | Out-Null
     $cmdDg = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$dgObjDir\\`" /Fe:`"$exeDg`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_get_handlers.c')`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_get_link_stubs.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'http/dashboard_json.c')`" " +
+            "`"$(Join-Path $driversDir 'control/cone_table.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
 
     Invoke-HostTestExe -Name "dashboard_autotune_http_get_handlers" -ExePath $exeDg -BuildCmd $cmdDg
+
+    # ---- test_dashboard_elements_http.c (AGEFW-2): POST /api/elements/restart ("Measure again"), real handler, fake executor/engine/transport ----
+    $exeDel = Join-Path $outDir "kilnctl_host_tests_dashboard_elements_http.exe"
+    $delObjDir = Join-Path $outDir "del"
+    New-Item -ItemType Directory -Force -Path $delObjDir | Out-Null
+    $cmdDel = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$delObjDir\\`" /Fe:`"$exeDel`" `"$(Join-Path $testDir 'test_dashboard_elements_http.c')`""
+    Invoke-HostTestExe -Name "dashboard_elements_http" -ExePath $exeDel -BuildCmd $cmdDel
+
+    # ---- test_dashboard_public_http.c (WEBAT): GET /api/dashboard_public, the logged-out display subset ----
+    $exeDp = Join-Path $outDir "kilnctl_host_tests_dashboard_public_http.exe"
+    $dpObjDir = Join-Path $outDir "dpub"
+    New-Item -ItemType Directory -Force -Path $dpObjDir | Out-Null
+    $cmdDp = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$dpObjDir\`" /Fe:`"$exeDp`" `"$(Join-Path $testDir 'test_dashboard_public_http.c')`" " +
+            "`"$(Join-Path $driversDir 'http/dashboard_json.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/element_watch_text.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+
+    Invoke-HostTestExe -Name "dashboard_public_http" -ExePath $exeDp -BuildCmd $cmdDp
 
     # ---- test_zone_aux_convert_http.c (c78b): move_zone_to_aux adapter + real core ----
     $exeZc = Join-Path $outDir "kilnctl_host_tests_zone_aux_convert_http.exe"
@@ -2909,6 +3672,7 @@ try {
             "/Fo:`"$rcdObjDir\\`" /Fe:`"$exe46`" " +
             "`"$(Join-Path $testDir 'test_readiness_crash_disclosure.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $driversDir 'http/http_session_iface.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
@@ -2936,6 +3700,7 @@ try {
             "/Fo:`"$wpsdObjDir\\`" /Fe:`"$exe47`" " +
             "`"$(Join-Path $testDir 'test_wifi_prov_status_disclosure.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_http.c')`" `"$(Join-Path $driversDir 'http/http_auth_enforce.c')`" " +
             "`"$(Join-Path $driversDir 'http/http_auth_policy_iface.c')`" `"$(Join-Path $driversDir 'http/http_session_iface.c')`" " +
             "`"$(Join-Path $testDir 'stubs/wifi_prov_unprovisioned_stub.c')`" " +
@@ -3070,6 +3835,7 @@ try {
     $cmdWb = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$wbObjDir\\`" /Fe:`"$exeWb`" `"$(Join-Path $testDir 'test_security_backend_web_auth.c')`" " +
             "`"$(Join-Path $driversDir 'persist/web_auth_store.c')`" `"$(Join-Path $driversDir 'net/web_auth_session.c')`" " +
+            "`"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'http/security_backend_placeholder.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
@@ -3077,34 +3843,18 @@ try {
 
     Complete-HostTestQueue
 
-    # ---- sim_iter_tune.exe / sim_wide_temp_sweep.exe: data-generating
-    # harnesses (ITER_TUNE_REDESIGN.md sec 6/7), not TEST_CHECK
+    # ---- sim_wide_temp_sweep.exe: data-generating
+    # harness (the iter_tune trial-and-error tuner it was written for was removed 2026-12-28), not TEST_CHECK
     # pass/fail suites -- their stdout is the evidence for the audit docs
     # they feed, not a verdict. Until 2026-09-10 NEITHER had any build
     # recipe anywhere in the tree (confirmed by grep) -- both were edited by
     # the additive-coupling-model change (d63a5591) and compiled clean by
     # hand at review time, but that means every prior edit to either file
     # went in completely unverified by any automated path. Build them here,
-    # informationally, same as sim_credibility_gate below: never counted in
+    # informationally, same as sim_credibility_gate_closedloop below: never counted in
     # $totalExpected/buildFailures/failedExes (they take bench captures /
     # profile arguments this script does not have and are not meant to run
     # unattended), but a build failure here is now visible instead of silent.
-    $exeIterTune = Join-Path $outDir "kilnctl_sim_iter_tune.exe"
-    $cmdIterTune = "cl @`"$hostTestsRsp`" /std:c11 " +
-            "/Fo:`"$outDir\\`" /Fe:`"$exeIterTune`" `"$(Join-Path $testDir 'sim_iter_tune.c')`" " +
-            "`"$(Join-Path $testDir 'sim_plant.c')`" " +
-            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
-            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
-            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/firing_compare.c')`" " +
-            "`"$(Join-Path $driversDir 'control/iter_tune.c')`""
-    if (Test-Path $exeIterTune) { Remove-Item -Force $exeIterTune }
-    Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $cmdIterTune
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeIterTune)) {
-        Write-Host "BUILD FAILED: sim_iter_tune (informational only, does not fail this script)"
-    } else {
-        Write-Host "sim_iter_tune: BUILD OK (data-generating harness, not run automatically -- see file header for usage)"
-    }
-
     $exeWideSweep = Join-Path $outDir "kilnctl_sim_wide_temp_sweep.exe"
     $cmdWideSweep = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$outDir\\`" /Fe:`"$exeWideSweep`" `"$(Join-Path $testDir 'sim_wide_temp_sweep.c')`" " +
@@ -3112,66 +3862,12 @@ try {
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`""
     if (Test-Path $exeWideSweep) { Remove-Item -Force $exeWideSweep }
-    Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $cmdWideSweep
+    Invoke-HostAux -Exe $exeWideSweep -Command $cmdWideSweep -After {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeWideSweep)) {
         Write-Host "BUILD FAILED: sim_wide_temp_sweep (informational only, does not fail this script)"
     } else {
         Write-Host "sim_wide_temp_sweep: BUILD OK (data-generating harness, not run automatically -- see file header for usage)"
     }
-
-    # ---- sim_credibility_gate.exe: ITER_TUNE_REDESIGN.md sec 6.5's
-    # model credibility gate (docs/audits/sim_credibility_gate_real_cause_2026-09-10.md).
-    # Not run through Invoke-HostTestExe and NOT counted in $totalExpected /
-    # buildFailures / failedExes below -- two reasons, both deliberate:
-    #   1. Its two capture inputs (logs/coupling/noise_floor_p7*.jsonl) and
-    #      tools/PcTools/config_presets/noise_floor.json are gitignored/
-    #      local-only. A fresh clone must SKIP (exit 3), never fail or
-    #      silently pass -- the gate already refuses to run without them
-    #      and prints why; that SKIP must stay visibly distinct from the
-    #      main pass count, not vanish into it either direction.
-    #   2. Even WITH the captures present, this gate currently FAILS on
-    #      multiple bars, not one -- as of 2026-09-10, against the two
-    #      checked-in captures: dwell offset fails 5 of 6 zone/capture
-    #      cells (up to -4.82C against a +/-1.5C bar); z2 CALIBRATION ramp
-    #      MAE (3.367C) exceeds its own 3.0C bar; the dwell-entry overshoot
-    #      PEAK bar fails 2 of 12 evaluable cells (6 more are structurally
-    #      UNEVALUABLE -- segment 2 occurs in a single capture tick); and
-    #      the noise-floor spread check fails 4 of 6 cells. See the gate's
-    #      own "-- honest per-bar tally --" output for the current counts;
-    #      do not summarize this as "one known-open bar" anywhere -- that
-    #      framing was wrong and made new regressions indistinguishable
-    #      from the pre-existing failures. Folding a gate that fails this
-    #      broadly into the blocking build would either turn every
-    #      host-test run red for reasons already tracked here (masking a
-    #      genuine NEW regression in the noise) or force loosening bars to
-    #      make it pass -- both worse than surfacing it informationally.
-    # So: build it, run it if the captures exist, print its own PASS/FAIL/
-    # SKIP line and per-bar tally, but never let its exit code affect this
-    # script's own exit code. This is strictly better than the prior state
-    # (referenced by no build recipe at all, so nothing re-ran it) without
-    # pretending the gaps above are closed.
-    $exeGate = Join-Path $outDir "kilnctl_sim_credibility_gate.exe"
-    $cmdGate = "cl @`"$hostTestsRsp`" /std:c11 " +
-            "/Fo:`"$outDir\\`" /Fe:`"$exeGate`" `"$(Join-Path $testDir 'sim_credibility_gate.c')`" " +
-            "`"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`""
-    if (Test-Path $exeGate) { Remove-Item -Force $exeGate }
-    Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $cmdGate
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeGate)) {
-        Write-Host "BUILD FAILED: sim_credibility_gate (informational only, does not fail this script)"
-    } else {
-        $repoRoot = Join-Path $testDir "..\..\..\.."
-        $calPath = Join-Path $repoRoot "logs\coupling\noise_floor_p7_run1.jsonl"
-        $holdPath = Join-Path $repoRoot "logs\coupling\noise_floor_p7d_run1.jsonl"
-        $nfPath = Join-Path $repoRoot "tools\PcTools\config_presets\noise_floor.json"
-        $gateOutput = & $exeGate $calPath $holdPath $nfPath
-        $gateOutput | ForEach-Object { Write-Host $_ }
-        $script:simCredibilityGateTally = ($gateOutput | Select-String -Pattern "^\s*(ramp MAE|dwell offset|dwell-entry peak|noise-floor spread):") -join "`n"
-        switch ($LASTEXITCODE) {
-            0 { $script:simCredibilityGateLine = "sim_credibility_gate: PASS" }
-            3 { $script:simCredibilityGateLine = "sim_credibility_gate: SKIP (captures not present locally -- gitignored, expected on a fresh clone)" }
-            default { $script:simCredibilityGateLine = "sim_credibility_gate: FAIL (informational only, does not fail this script -- see the per-bar tally above/below and docs/audits/sim_credibility_gate_real_cause_2026-09-10.md)" }
-        }
-        Write-Host $script:simCredibilityGateLine
     }
 
     # ---- sim_credibility_gate_closedloop.exe: candidate 3 from
@@ -3205,7 +3901,7 @@ try {
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             "`"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`""
     if (Test-Path $exeClosedloop) { Remove-Item -Force $exeClosedloop }
-    Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $cmdClosedloop
+    Invoke-HostAux -Exe $exeClosedloop -Command $cmdClosedloop -After {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeClosedloop)) {
         # 2026-09-10: a build failure here used to be purely cosmetic --
         # printed and then discarded, same posture as sim_iter_tune/
@@ -3225,6 +3921,7 @@ try {
     } else {
         Write-Host "sim_credibility_gate_closedloop: BUILD OK (not run automatically -- diagnostic with unresolved gains provenance, see file header; run by hand with the two capture paths as argv)"
     }
+    }
 
     # ---- sim_fuzzy_closedloop.exe: the closed-loop fuzzy-path harness
     # docs/audits/fuzzy_controller_improvement_scoping_2026-09-11.md
@@ -3242,6 +3939,42 @@ try {
             "`"$(Join-Path $testDir 'sim_plant.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`""
     Invoke-HostTestExe -Name "sim_fuzzy_closedloop" -ExePath $exeFuzzyCl -BuildCmd $cmdFuzzyCl
+
+    # ---- sim_witness.exe: docs/WITNESS_CONE.md sec 9.3 (WP3): whole-firing witness-cone simulations on the S1 big-kiln plant.
+    # Runs automatically and gates the build: it exits non-zero on any failed criterion (a printed verdict alone is not a pass).
+    # The default run is complete (all grids, both observer nodes @C/@L, about 10 min); KILN_SIM_FULL=1 only lengthens the learning sweeps.
+    $exeSimWitness = Join-Path $outDir "kilnctl_sim_witness.exe"
+    $cmdSimWitness = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$outDir\\`" /Fe:`"$exeSimWitness`" `"$(Join-Path $testDir 'sim_witness.c')`" " +
+            "`"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" " +
+            "`"$(Join-Path $driversDir 'control/witness_learn.c')`" `"$(Join-Path $driversDir 'control/witness_hotstart.c')`" " +
+            "`"$(Join-Path $driversDir 'control/witness_trim.c')`" `"$(Join-Path $driversDir 'control/witness_tc.c')`""
+    Invoke-HostTestExe -Name "sim_witness" -ExePath $exeSimWitness -BuildCmd $cmdSimWitness
+
+    # ---- sim_tc_ridethrough.exe: MEASURE-ONLY study (TC fault ride-through, owner decision 70). NOT part of the suite: only built when
+    # KILN_TC_RIDETHROUGH_STUDY=1 (then run with -Only tc_ridethrough). It prints tables and always exits 0.
+    if ($env:KILN_TC_RIDETHROUGH_STUDY -eq "1") {
+        $exeTcr = Join-Path $outDir "kilnctl_sim_tc_ridethrough.exe"
+        $cmdTcr = "cl @`"$hostTestsRsp`" /std:c11 /O2 /DSIM_TC_RIDETHROUGH_STUDY " +
+                "/Fo:`"$outDir\\`" /Fe:`"$exeTcr`" `"$(Join-Path $testDir 'sim_tc_ridethrough.c')`" " +
+                "`"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+                "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" " +
+                "`"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" " +
+                "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" `"$(Join-Path $driversDir 'control/ridethru_window.c')`""
+        Invoke-HostTestExe -Name "tc_ridethrough" -ExePath $exeTcr -BuildCmd $cmdTcr
+    }
+
+    # ---- sim_tc_ridethrough_gate.exe: decision 71 gate (TC ride-through option B, matched-element cells within +-0.35 cone). In the suite.
+    $exeTcrGate = Join-Path $outDir "kilnctl_sim_tc_ridethrough_gate.exe"
+    $cmdTcrGate = "cl @`"$hostTestsRsp`" /std:c11 /O2 /DSIM_TC_RIDETHROUGH_GATE " +
+            "/Fo:`"$outDir\\`" /Fe:`"$exeTcrGate`" `"$(Join-Path $testDir 'sim_tc_ridethrough.c')`" " +
+            "`"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" `"$(Join-Path $driversDir 'control/ridethru_window.c')`""
+    Invoke-HostTestExe -Name "sim_tc_ridethrough_gate" -ExePath $exeTcrGate -BuildCmd $cmdTcrGate
 
     # ---- sim_scenarios.exe: docs/SCENARIO_SIMULATION.md WI-4/5/6/7
     # (runner, scenario table S0-S12, arm selection, all six arms; see
@@ -3263,7 +3996,7 @@ try {
             "`"$(Join-Path $testDir 'sim_scenario_table.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" " +
             "`"$(Join-Path $testDir 'sim_high_temp.c')`" `"$(Join-Path $testDir 'sim_mistune.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`" " +
-            "`"$(Join-Path $driversDir 'control/pid_autotune.c')`" `"$(Join-Path $driversDir 'control/firing_score.c')`""
+            "`"$(Join-Path $testDir 'firing_score.c')`""
     Invoke-HostTestExe -Name "sim_scenarios" -ExePath $exeScenarios -BuildCmd $cmdScenarios
 
     # ---- sim_scenarios_adaptive.exe: docs/SCENARIO_SIMULATION.md WI-8
@@ -3292,7 +4025,6 @@ try {
             "`"$(Join-Path $testDir 'sim_scenario_table.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" " +
             "`"$(Join-Path $testDir 'sim_high_temp.c')`" `"$(Join-Path $testDir 'sim_mistune.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`" " +
-            "`"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" " +
@@ -3300,32 +4032,6 @@ try {
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
             "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
     Invoke-HostTestExe -Name "sim_scenarios_adaptive" -ExePath $exeScenariosAdaptive -BuildCmd $cmdScenariosAdaptive
-
-    # ---- sim_strength_pct_adapt.exe: docs/SCENARIO_SIMULATION.md WI-10
-    # (docs/audits/strength_pct_adapter_design_2026-09-16.md is the design;
-    # this executable is its simulation arm). A cross-firing scalar
-    # hill-climb over strength_pct for S2/S5/S7/S12, adjudicated ONLY by the
-    # real, unmodified firing_compare() comparing consecutive already-
-    # finished firings' own firing_score_set_t -- never a within-run
-    # inference (see the design doc sec 3). Own executable, lighter link
-    # surface than sim_scenarios_adaptive.exe (no adaptive_tune.c, no
-    # zones_config fake, no FreeRTOS mutex): only pid/pid_fuzzy/pid_autotune/
-    # firing_score/firing_compare/sim_plant, same four-plus-two-file posture
-    # as sim_scenarios.exe plus the comparator. Gates the build on internal
-    # self-consistency only (a named scenario missing from the table, a NaN
-    # this design's own refusal handling does not explain, or the
-    # strength_pct=0 bit-exact contract breaking) -- a chain that never
-    # accepts a step, oscillates, or wanders is a printed, non-fatal finding,
-    # per WI-10's own acceptance line and the design doc sec 5.
-    $exeStrengthAdapt = Join-Path $outDir "kilnctl_sim_strength_pct_adapt.exe"
-    $cmdStrengthAdapt = "cl @`"$hostTestsRsp`" /std:c11 " +
-            "/Fo:`"$outDir\\`" /Fe:`"$exeStrengthAdapt`" `"$(Join-Path $testDir 'sim_strength_pct_adapt.c')`" " +
-            "`"$(Join-Path $testDir 'sim_scenario_table.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" " +
-            "`"$(Join-Path $testDir 'sim_high_temp.c')`" `"$(Join-Path $testDir 'sim_mistune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`" " +
-            "`"$(Join-Path $driversDir 'control/pid_autotune.c')`" `"$(Join-Path $driversDir 'control/firing_score.c')`" " +
-            "`"$(Join-Path $driversDir 'control/firing_compare.c')`""
-    Invoke-HostTestExe -Name "sim_strength_pct_adapt" -ExePath $exeStrengthAdapt -BuildCmd $cmdStrengthAdapt
 
     # ---- sim_fuzzy_overshoot.exe: docs/audits/fuzzy_overshoot_measurement_
     # 2026-09-13.md -- the owner correction that sim_fuzzy_closedloop.c's
@@ -3368,66 +4074,6 @@ try {
             "/Fo:`"$outDir\\`" /Fe:`"$exeFuzzyCell`" `"$(Join-Path $testDir 'fuzzy_nine_cell_probe.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid_fuzzy.c')`""
     Invoke-HostTestExe -Name "fuzzy_nine_cell_probe" -ExePath $exeFuzzyCell -BuildCmd $cmdFuzzyCell
-
-    # ---- test_iter_tune_http.c: its own 59th, separate executable ------------
-    # step 7 review, 2026-09-23 (docs/ITER_TUNE_REDESIGN.md step 7), finding
-    # 2 + advisory A1: proves iter_tune_restore_post_handler() (POST
-    # /api/iter_tune/restore_commissioned) (a) persists the RESTORED baseline
-    # (not the stale pre-restore one) on a successful restore, (b) leaves the
-    # persisted record completely untouched when zones_config_set_pid()
-    # refuses, and (c) refuses with 409 -- touching neither
-    # zones_config_set_pid() nor the persisted record -- while autotune owns
-    # the zone. Own executable, same "#includes the driver .c directly to
-    # reach a static handler" reason as test_partition_info_http.c: it
-    # supplies its own fake iter_tune_store_*()/zones_config_set_pid()/
-    # autotune_engine_is_active_on_zone() bodies (in-RAM, no NVS/cfg_fs --
-    # the store's own persistence behaviour is test_iter_tune_store.c's job),
-    # and links the REAL iter_tune.c so iter_tune_restore_commissioned()'s
-    # actual baseline-mutation behaviour is exercised, not a stand-in for it.
-    # kiln_http_register()/wifi_provision_http_get_server() are faked locally
-    # (same lightweight pattern test_profiles_live_http.c uses), so no auth
-    # stack needs to be linked in.
-    $exeIth = Join-Path $outDir "kilnctl_host_tests_iter_tune_http.exe"
-    $ithObjDir = Join-Path $outDir "ith"
-    New-Item -ItemType Directory -Force -Path $ithObjDir | Out-Null
-    $cmdIth = "cl @`"$hostTestsRsp`" /std:c11 " +
-            "/Fo:`"$ithObjDir\\`" /Fe:`"$exeIth`" `"$(Join-Path $testDir 'test_iter_tune_http.c')`" " +
-            "`"$(Join-Path $driversDir 'control/iter_tune.c')`" " +
-            # ITER_TUNE_REDESIGN.md step 8: iter_tune_http.c's status
-            # handler now calls firing_shadow_get_status() -- link the real
-            # module (already host-tested by test_firing_shadow.c, its own
-            # executable) plus its hal_kv dependency chain, same reasoning as
-            # test_profile_executor_prestart.c's own $cmd4 fix needed.
-            "`"$(Join-Path $driversDir 'control/firing_shadow.c')`" `"$(Join-Path $driversDir 'control/firing_score.c')`" " +
-            "`"$(Join-Path $driversDir 'control/firing_compare.c')`" " +
-            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
-            "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`" " +
-            # system_mode_gate wiring (docs/SYSTEM_MODE_GATE.md,
-            # gate-slice-3-followup, 2026-09-25): iter_tune_restore_post_
-            # handler() now calls system_mode_gate_check()/system_mode_gate_
-            # http_send_refusal() -- link both real, pure, leaf modules,
-            # same as $cmd50/$cmd4's own fix.
-            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" `"$(Join-Path $driversDir 'http/ota_image_crc.c')`" `"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" `"$(Join-Path $testDir 'test_stub_cfg_fs_status_deps.c')`" " +
-            "`"$(Join-Path $driversDir 'http/system_mode_gate_http.c')`""
-
-    $cmdIth += " `"$(Join-Path $testDir 'test_stub_cfg_fs_degraded.c')`"" # persfx MED-1: no real cfg_fs.c in this exe
-    Invoke-HostTestExe -Name "iter_tune_http" -ExePath $exeIth -BuildCmd $cmdIth
-
-    # ---- test_firing_compare_alloc.c: its own SEPARATE executable ---------
-    # ITER_TUNE_REDESIGN.md step 8 review: firing_compare() now heap-
-    # allocates raw[]/norm[]/in_band[] (reachable from the profile_executor
-    # task stack via firing_shadow_finish_firing()). This #includes
-    # firing_compare.c with malloc/free redirected to counting fakes to prove
-    # each allocation failure returns ALLOC_FAILED without leaking -- so
-    # it cannot share an executable that links the real firing_compare.c.
-    $exeFca = Join-Path $outDir "kilnctl_host_tests_firing_compare_alloc.exe"
-    $fcaObjDir = Join-Path $outDir "fca"
-    New-Item -ItemType Directory -Force -Path $fcaObjDir | Out-Null
-    $cmdFca = "cl @`"$hostTestsRsp`" /std:c11 " +
-            "/Fo:`"$fcaObjDir\\`" /Fe:`"$exeFca`" `"$(Join-Path $testDir 'test_firing_compare_alloc.c')`" " +
-            "`"$(Join-Path $driversDir 'control/firing_score.c')`""
-
-    Invoke-HostTestExe -Name "firing_compare_alloc" -ExePath $exeFca -BuildCmd $cmdFca
 
     # ---- test_recovery_switch.c: its own SEPARATE executable -----------------
     # recovery_switch_at_boot_threshold() restores the boot target to the
@@ -3511,36 +4157,6 @@ try {
 
     $cmdUr += " `"$(Join-Path $testDir 'test_stub_cfg_fs_degraded.c')`"" # persfx MED-1: no real cfg_fs.c in this exe
     Invoke-HostTestExe -Name "update_http_refusals" -ExePath $exeUr -BuildCmd $cmdUr
-
-    # ---- firing_score_from_capture.exe: ITER_TUNE_REDESIGN.md sec
-    # 3.1.1's "recommended next step" -- feeds a recorded capture's real
-    # per-tick data into the PRODUCTION firing_score.c/firing_compare.c
-    # (linked as-is, same convention as sim_iter_tune above) so Bar 2's
-    # real-hardware noise floor can be measured instead of guessed. Same
-    # informational posture as sim_credibility_gate directly above: never
-    # counted in $totalExpected/buildFailures/failedExes, and a missing
-    # capture SKIPs (exit 3) rather than failing or silently passing.
-    $exeFsfc = Join-Path $outDir "kilnctl_firing_score_from_capture.exe"
-    $cmdFsfc = "cl @`"$hostTestsRsp`" /std:c11 " +
-            "/Fo:`"$outDir\\`" /Fe:`"$exeFsfc`" `"$(Join-Path $testDir 'firing_score_from_capture.c')`" " +
-            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/firing_compare.c')`""
-    if (Test-Path $exeFsfc) { Remove-Item -Force $exeFsfc }
-    Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $cmdFsfc
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeFsfc)) {
-        Write-Host "BUILD FAILED: firing_score_from_capture (informational only, does not fail this script)"
-    } else {
-        $repoRoot = Join-Path $testDir "..\..\..\.."
-        $basePath = Join-Path $repoRoot "logs\coupling\noise_floor_p7_run1.jsonl"
-        $trialPath = Join-Path $repoRoot "logs\coupling\noise_floor_p7d_run3.jsonl"
-        $fsfcOutput = & $exeFsfc $basePath $trialPath
-        $fsfcOutput | ForEach-Object { Write-Host $_ }
-        switch ($LASTEXITCODE) {
-            0 { $script:firingScoreFromCaptureLine = "firing_score_from_capture: RAN (informational -- see verdict/medians above)" }
-            3 { $script:firingScoreFromCaptureLine = "firing_score_from_capture: SKIP (captures not present locally -- gitignored, expected on a fresh clone)" }
-            default { $script:firingScoreFromCaptureLine = "firing_score_from_capture: ERROR exit $LASTEXITCODE (informational only, does not fail this script)" }
-        }
-        Write-Host $script:firingScoreFromCaptureLine
-    }
 
     # ---- summary ----------------------------------------------------------
     #
@@ -3687,9 +4303,9 @@ try {
     # CONTROL_CMD_SET_ZONE_PID/SET_ZONE_MODEL system_mode_gate wiring, same
     # owner decision Q2 gap class as adaptive_tune_http_gate above, previously
     # untested at the UART bridge handler level.
-    # 64 -> 65: added test_ui_edit_firing_apply.c's own Invoke-HostTestExe
+    # 64 -> 65: added test_live_edit_apply.c's own Invoke-HostTestExe
     # call -- the LCD Edit-firing page's Apply sequence and step clamps
-    # (ui_edit_firing_apply.c), exercised against the real live_profile.c.
+    # (live_edit_apply.c), exercised against the real live_profile.c.
     # 65 -> 66: added test_wifi_prov.c's own Invoke-HostTestExe call (exe51,
     # "wifi_prov") -- moved OUT of "main" (2026-09-28 owner request, AP
     # fallback teardown deferred while a user is logged in) because its new
@@ -3709,6 +4325,7 @@ try {
     # 73 -> 74: added test_kiln_io_sx_fake.c (campaign 7).
     # 72 -> 73: added test_uart_bridge_ext_worker.c's own Invoke-HostTestExe
     # (flash-worker save-section reservation, recursive lock, posted slot).
+    $script:ninjaFinal = $true
     Complete-HostTestQueue
     # 74 -> 75: added test_uart_bridge_thermo_gate.c (review 12 Part B)
     # 75 -> 77: test_danger_mode.c (campaign 6) plus one exe an earlier landing did not count (origin/dev built 76 vs expected 75)
@@ -3739,7 +4356,38 @@ try {
     # 107 -> 108: telemetry_time_sync (FQ-05)
     # 108 -> 109: firing_trace (FD-02)
     # 109 -> 110: diag_bundle_http (FD-01 DB-09)
-    $totalExpected = 110
+    # 110 -> 111: sim_firing_eval (AUTOTUNE_ALL_ZONES S3)
+    # 111 -> 112: sim_autotune_ab (AUTOTUNE_ALL_ZONES S4)
+    # 112 -> 113: sim_witness (WITNESS_CONE WP3)
+    # 113 -> 114: sim_autotune_engine (AUTOTUNE_ALL_ZONES E2)
+    # 114 -> 115: autotune_boot_pi (AUTOTUNE_ALL_ZONES E3e)
+    # 115 -> 116: sim_at_fake_exec (AUTOTUNE_ALL_ZONES E3j)
+    # 116 -> 117: sim_at_m1 (AUTOTUNE_ALL_ZONES E3k)
+    # 117 -> 118: test_profiles_live_witness_http.c (WP9 witness route)
+    # 118 -> 119: sim_autotune_e3q.c (E3q acceptance sweep)
+    # 119 -> 120: autotune_az_accept (AUTOTUNE_ALL_ZONES E5)
+    # 120 -> 121: sim_tc_ridethrough_gate (decision 71 ride-through gate)
+    # 121 -> 122: autotune_az_persist (persisted all-zones DONE result)
+    # 122 -> 123: sim_tube_study (thermocouple tube lag study harness)
+    # 123 -> 124: sim_autotune_szct (single-zone relay CT evidence in the low half-cycles)
+    # 124 -> 125: sim_cooldown_g4 (CL-03 / coolend guard 4 cool-down tail measurement harness)
+    # 125 -> 126: sim_realexec (the real profile executor on the sim plant, pinned self-check)
+    # 126 -> 127: s2_cool_floor (S2-COOL setpoint floor)
+    # 127 -> 128: dashboard_public_http (WEBAT, GET /api/dashboard_public)
+    # 128 -> 129: energy_rates_http (COST r1 rate schedule routes)
+    # 129 -> 130: run_energy (cost-e1 run energy accounting)
+    # 130 -> 131: run_energy_http (cost-e2 GET /api/run_energy)
+    # 131 -> 132: sim_ownerkiln (the owner's real kiln as a sim plant, replay gate against the Python replay and the log)
+    # 132 -> 133: sim_ownerkiln2 (the second generation of that plant, refitted to the complete 2026-12-25/26 run)
+    # 133 -> 134: cooling_service (the cooling estimate behind the banner, scenario table and randomized test)
+    # 134 -> 135: backup_real_stores (the backup round trip against the real stores, BACKUP-GAPS)
+    # 135 -> 132: TUNERDEAD removed iter_tune_http, firing_compare_alloc and sim_strength_pct_adapt (the trial-and-error tuner)
+    # 132 -> 133: sim_oldtune_study (OLDTUNE phase 1 comparison, measurement only)
+    # 133 -> 130: OLDTUNE-C removed sim_autotune_engine, sim_autotune_szct and sim_oldtune_study (the one-zone runs they drove are gone)
+    # 130 -> 132: sim_agewatch and sim_adaptcmp (study drivers, print their usage only without AW_* / ADC_*)
+    # 132 -> 135: element_watch, element_watch_feed (AGEFW-1) and element_watch_gather (AGEFW-1R)
+    # 135 -> 137: element_watch_text and dashboard_elements_http (AGEFW-2)
+    $totalExpected = 137 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
@@ -3748,15 +4396,11 @@ try {
         $totalExpected = $script:onlySelected.Count
     }
     Write-Host ""
-    if ($script:simCredibilityGateLine) {
-        # Non-blocking, but its verdict must not scroll off above the
-        # summary unseen (2026-09-10: a non-blocking check whose result is
-        # printed once, above a page of other output, and read by nothing
-        # is close to the "reports green with zero coverage" shape this
-        # repo has been burned by before). Repeat it here.
-        Write-Host $script:simCredibilityGateLine
-        if ($script:simCredibilityGateTally) { Write-Host $script:simCredibilityGateTally }
-        Write-Host ""
+    $tierLabel = if ($Tier -eq 'quick') { "tier quick; $($script:tierSkipped.Count) slow skipped: $($script:tierSkipped -join ', ')" } else { "tier full" }
+    if ($Tier -eq 'quick') { Write-Host "TIER QUICK: $($script:tierSkipped.Count) slow executables were NOT built or run: $($script:tierSkipped -join ', '). This is not a full run." }
+    if ($env:KILNCTL_HOST_TIMING_FILE) {
+        $tl = @("name`tkind`tseconds") + @($script:timing | ForEach-Object { "$($_.Name)`t$($_.Kind)`t$($_.Sec)" })
+        [System.IO.File]::WriteAllLines($env:KILNCTL_HOST_TIMING_FILE, $tl)
     }
     Write-Host "Built: $($script:builtExes.Count)/$totalExpected executables"
     if ($script:buildFailures.Count -gt 0) {
@@ -3777,8 +4421,9 @@ try {
     if ($verdict.ExitCode -ne 0) { exit $verdict.ExitCode }
     if ($script:auxBuildFailures.Count -gt 0) { exit 1 }
 
-    Write-Host "all $totalExpected host test executables built and passed"
+    Write-Host "all $totalExpected host test executables built and passed ($tierLabel)"
     exit 0
 } finally {
+    Stop-HostRunPool
     Exit-BuildLock -Lock $buildLock
 }

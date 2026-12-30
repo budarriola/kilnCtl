@@ -31,11 +31,9 @@ docs/LIVE_PROFILE_EDIT.md section 10. Mirrored here, not re-derived:
   POST /api/profile/live  (form body -- same field set profiles_parse_profile_fields()
        accepts for POST /api/profile, MINUS `id`: the live route always
        targets the implicit working slot. Note this form NEVER sends
-       rule%u_* fields -- profiles_parse_profile_fields() treats their
-       absence as on_off_rule_count=0, so a live edit unconditionally
-       erases any ON_OFF zone rules on the working copy. This is
-       pre-existing firmware/page behaviour, not something this client
-       introduces or can route around.)
+       rule%u_* fields: the board then keeps the on/off rules of the working
+       copy, and answers 409 when the profile has rules and the edit adds,
+       removes or moves steps, because a rule names its step by number.)
        name, zone_mask, seg_count, then per segment 0..seg_count-1:
        seg%u_kind (optional, default 0 = zone ramp/dwell) and either
        seg%u_target/seg%u_ramp/seg%u_dwell or
@@ -224,7 +222,7 @@ def _gen_path(path: str, generation: Optional[int]) -> str:
 
 
 def edit_live(host: str, name: str, zone_mask: int, segments: list, timeout: float = PROFILE_LIVE_HTTP_TIMEOUT_S,
-              generation: Optional[int] = None) -> dict:
+              generation: Optional[int] = None, clear_trims: bool = False) -> dict:
     """POST /api/profile/live -- saves `segments` (a list of dicts, each
     shaped like one element of get_live_content()'s "segments" list) into the
     working slot. `kind` defaults to 0 (zone ramp/dwell) when omitted.
@@ -245,6 +243,12 @@ def edit_live(host: str, name: str, zone_mask: int, segments: list, timeout: flo
     returns target_c/ramp_c_per_hr/dwell_min/io_leave_on_at_end, while the
     firmware form-field convention (and this function's own historical
     kwarg style) is target/ramp/dwell/io_leave_on.
+
+    Profile v5 trims (docs/WITNESS_CONE.md sec 4.8): per-zone peak trims
+    are not segment keys and are never sent here; a POST without them keeps
+    the stored trims on the board (they clear on their own when the peak segment index changes or the
+    peak target_c moves by more than 0.5 C). ``clear_trims=True`` sends ``clear_trims=1``
+    and zeroes them. Trims read back in get_live_content()'s JSON unchanged.
 
     Raises ProfileLiveHttpError(status=400) on a bound/parse violation (the
     board's message names the offending segment/value/limit), or
@@ -293,6 +297,8 @@ def edit_live(host: str, name: str, zone_mask: int, segments: list, timeout: flo
             fields[f"seg{i}_io_blocking"] = str(seg["io_blocking"])
         if "io_leave_on" in seg or "io_leave_on_at_end" in seg:
             fields[f"seg{i}_io_leave_on"] = str(seg.get("io_leave_on", seg.get("io_leave_on_at_end")))
+    if clear_trims:
+        fields["clear_trims"] = "1"
     return _post_form(host, _gen_path("/api/profile/live", generation), fields, timeout)
 
 

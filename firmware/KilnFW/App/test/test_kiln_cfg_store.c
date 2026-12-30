@@ -34,6 +34,7 @@
 // of the OTHER ota_http.h functions (ota_http_start(), the update-mutex
 // functions), so only ota_http_check_interlocks() needs a body -- the rest
 // are declarations only, never referenced, and need none.
+#define KILNCTL_KCFG_TEST_ONLY_RECAPTURE 1 /* the whole-table recapture seam is compiled only for host tests */
 #include <stdbool.h>
 #include <string.h>
 #include <stdlib.h>
@@ -53,6 +54,7 @@
 #include "test_common.h"
 
 #include "esp_err.h"
+#include "tc_suspect_store.h"
 #include "fake_kv.h"
 
 #include "cfg_fs.h"
@@ -96,8 +98,22 @@ static void *kcs_test_scratch_alloc(size_t n)
     return persist_scratch_alloc(n);
 }
 #define persist_scratch_alloc kcs_test_scratch_alloc
+// FWSLOT test-only failure hook: lets a test make the package hash computation fail (the hash-compute branch of L2).
+#include "../drivers/persist/kiln_package.h"
+static bool s_kcs_hash_fail = false;
+static bool kcs_test_compute_hash(uint16_t pkg_schema, const uint8_t *esp_blob, uint16_t esp_blob_len,
+                                  const kiln_pkg_safety_t *pico, uint32_t *out_hash)
+{
+    if (s_kcs_hash_fail) {
+        return false;
+    }
+    return kiln_package_compute_hash(pkg_schema, esp_blob, esp_blob_len, pico, out_hash);
+}
+#define kiln_package_compute_hash kcs_test_compute_hash
 #define malloc kiln_cfg_store_test_malloc
 
+int zone_normals_invalidate_calls_for_test(void); /* test_backup_import.c */
+int element_watch_clear_calls_for_test(void);     /* test_backup_import.c */
 #include "../drivers/persist/kiln_cfg_store.c"
 #include "../drivers/ui/ui_page_home_rail.h"
 
@@ -128,6 +144,81 @@ void test_stub_kiln_cfg_export_content_toggle_byte0(void)
     s_stub_export_content[0] ^= 0xFF;
 }
 
+/* OT-01: a package with thermo_count 0 is refused/skipped. Cross-file tests that export a slot from whatever
+ * content an earlier test left behind call this so the exported package has a zone. */
+void test_stub_kiln_cfg_export_content_clear_zones(void)
+{
+    const size_t off = offsetof(zones_cfg_t, thermo_count);
+    if (s_stub_blob_size > off) {
+        s_stub_export_content[off] = 0;
+    }
+}
+
+void test_stub_kiln_cfg_export_content_ensure_zone(void)
+{
+    const size_t off = offsetof(zones_cfg_t, thermo_count);
+    if (s_stub_blob_size > off && s_stub_export_content[off] == 0) {
+        s_stub_export_content[off] = 1;
+    }
+}
+
+/* OT-01: cross-file hook for tests that need a package whose zone z carries a (legacy) thermo_mask. Grows the stub
+ * blob just far enough to hold that field and sets thermo_count >= z + 1. test_stub_kiln_cfg_export_content_reset()
+ * undoes it. */
+void test_stub_kiln_cfg_export_content_set_zone_mask(uint8_t z, uint8_t mask)
+{
+    const size_t off = offsetof(zones_cfg_t, zones) + (size_t)z * sizeof(zone_cfg_t) + offsetof(zone_cfg_t, thermo_mask);
+    if (s_stub_blob_size < off + 1u) {
+        s_stub_blob_size = off + 1u;
+    }
+    const size_t cnt = offsetof(zones_cfg_t, thermo_count);
+    if (s_stub_export_content[cnt] < (uint8_t)(z + 1u)) {
+        s_stub_export_content[cnt] = (uint8_t)(z + 1u);
+    }
+    s_stub_export_content[off] = mask;
+}
+
+/* BACKUP-GAPS F8: zone z's tuning_seq (the counter an autosave bumps), as a cross-file hook. */
+void test_stub_kiln_cfg_export_content_set_tuning_seq(uint8_t z, uint32_t seq)
+{
+    const size_t off = offsetof(zones_cfg_t, zones) + (size_t)z * sizeof(zone_cfg_t) + offsetof(zone_cfg_t, tuning_seq);
+    if (s_stub_blob_size < off + sizeof(seq)) {
+        s_stub_blob_size = off + sizeof(seq);
+    }
+    const size_t cnt = offsetof(zones_cfg_t, thermo_count);
+    if (s_stub_export_content[cnt] < (uint8_t)(z + 1u)) {
+        s_stub_export_content[cnt] = (uint8_t)(z + 1u);
+    }
+    memcpy(&s_stub_export_content[off], &seq, sizeof(seq));
+}
+
+/* C1 review fix: a v27-shaped live export (version byte 27, stale 0x7F in zone 0's model_source padding,
+ * full-size blob, one zone) for the cross-file backup identity test. */
+static uint8_t s_saved_export_content[ZONES_CONFIG_BLOB_MAX_SIZE];
+static size_t s_saved_blob_size;
+void test_stub_kiln_cfg_export_content_restore(void)
+{
+    memcpy(s_stub_export_content, s_saved_export_content, sizeof(s_stub_export_content));
+    s_stub_blob_size = s_saved_blob_size;
+}
+
+void test_stub_kiln_cfg_export_content_make_v27_padded(void)
+{
+    memcpy(s_saved_export_content, s_stub_export_content, sizeof(s_saved_export_content));
+    s_saved_blob_size = s_stub_blob_size;
+    memset(s_stub_export_content, 0, sizeof(s_stub_export_content));
+    s_stub_blob_size = sizeof(zones_cfg_t);
+    s_stub_export_content[offsetof(zones_cfg_t, version)] = 27;
+    s_stub_export_content[offsetof(zones_cfg_t, thermo_count)] = 1;
+    s_stub_export_content[offsetof(zones_cfg_t, zones) + offsetof(zone_cfg_t, model_source)] = 0x7F;
+}
+
+void test_stub_kiln_cfg_export_content_reset(void)
+{
+    memset(s_stub_export_content, 0, sizeof(s_stub_export_content));
+    s_stub_blob_size = 16;
+}
+
 static bool s_stub_import_result = true;
 static char s_stub_import_reason[96] = "";
 static int s_stub_import_call_count = 0;
@@ -153,8 +244,14 @@ size_t zones_config_blob_size(void)
     return s_stub_blob_size;
 }
 
+static void (*s_stub_export_hook)(void) = NULL; // KCFG-STALE: lets a test act while a save is in flight
 bool zones_config_export_blob(void *out, size_t out_cap)
 {
+    if (s_stub_export_hook) {
+        void (*h)(void) = s_stub_export_hook;
+        s_stub_export_hook = NULL;
+        h();
+    }
     if (!out || out_cap < s_stub_blob_size) {
         return false;
     }
@@ -165,6 +262,12 @@ bool zones_config_export_blob(void *out, size_t out_cap)
     return true;
 }
 
+bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap);
+/* H1: boot-time active-slot apply uses the load-tolerant import; the stub treats both identically. */
+bool zones_config_import_blob_tolerant(const void *blob, size_t len, char *reason_out, size_t reason_cap)
+{
+    return zones_config_import_blob(blob, len, reason_out, reason_cap);
+}
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap)
 {
     s_stub_import_call_count++;
@@ -217,13 +320,32 @@ size_t zones_config_canonical_max_size(void)
     return ZONES_CONFIG_BLOB_MAX_SIZE;
 }
 
+static uint8_t s_last_canon_version = 0;
+static float s_last_canon_z2_max_temp_c = -1.0f;
+static int s_canon_calls = 0;
+
 bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
 {
     if (!cfg || !out || !out_len) {
         return false;
     }
+    s_canon_calls++;
+    s_last_canon_version = ((const zones_cfg_t *)cfg)->version;
+    s_last_canon_z2_max_temp_c = ((const zones_cfg_t *)cfg)->zones[2].max_temp_c;
     size_t n = s_stub_blob_size <= out_cap ? s_stub_blob_size : out_cap;
     memcpy(out, cfg, n);
+    /* Mirrors the real canonical form (C1 review fix): a pre-v28 blob's model_source bytes are padding and
+     * canonicalise to 0 whatever they held. (The real function is exercised in test_zones_http.c.) */
+    if (n >= sizeof(zones_cfg_t) && ((const zones_cfg_t *)cfg)->version < 28) {
+        for (size_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            out[offsetof(zones_cfg_t, zones) + z * sizeof(zone_cfg_t) + offsetof(zone_cfg_t, model_source)] = 0;
+            if (((const zones_cfg_t *)cfg)->version < 27) {
+                /* ...and the tc_sheath_tau_s padding of a pre-v27 blob (version-keyed like the real one) */
+                memset(&out[offsetof(zones_cfg_t, zones) + z * sizeof(zone_cfg_t) +
+                            offsetof(zone_cfg_t, tc_sheath_tau_s)], 0, sizeof(((zone_cfg_t *)0)->tc_sheath_tau_s));
+            }
+        }
+    }
     *out_len = n;
     return true;
 }
@@ -236,6 +358,43 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
         return false;
     }
     *out_len -= 1;
+    return true;
+}
+
+// Pre-v30 canonical form stub (drops kiln_volume_dl in the real one): same trick, two bytes shorter.
+bool zones_config_export_canonical_pre_v30(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    if (!zones_config_export_canonical(cfg, out, out_cap, out_len) || *out_len < 2) {
+        return false;
+    }
+    *out_len -= 2;
+    return true;
+}
+
+// Pre-v29 canonical form stub (drops the loss model in the real one): same trick, three bytes shorter.
+bool zones_config_export_canonical_pre_v29(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    if (!zones_config_export_canonical(cfg, out, out_cap, out_len) || *out_len < 3) {
+        return false;
+    }
+    *out_len -= 3;
+    return true;
+}
+
+// Pre-v28 canonical form stub (drops model_source in the real one): same trick, two bytes shorter.
+bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    /* The real pre-v28 form is the v27 canonical form: raw tc_sheath_tau_s kept, no model_source. */
+    if (!cfg || !out || !out_len || s_stub_blob_size < 2 || s_stub_blob_size > out_cap) {
+        return false;
+    }
+    memcpy(out, cfg, s_stub_blob_size);
+    if (s_stub_blob_size >= sizeof(zones_cfg_t)) {
+        for (size_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            out[offsetof(zones_cfg_t, zones) + z * sizeof(zone_cfg_t) + offsetof(zone_cfg_t, model_source)] = 0;
+        }
+    }
+    *out_len = s_stub_blob_size - 2;
     return true;
 }
 
@@ -257,13 +416,96 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
 static bool s_stub_validate_result = true;
 static const char *s_stub_validate_err = "stub validation failure";
 
+/* What the last validated candidate looked like (HIGH-3: it must be the DECODED struct, not raw old bytes). */
+static uint8_t s_last_validate_version = 0;
+static float s_last_validate_z2_max_temp_c = -1.0f;
+static uint8_t s_last_validate_z2_mask = 0;
+
 bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason)
 {
-    (void)cand;
+    s_last_validate_version = cand->version;
+    s_last_validate_z2_max_temp_c = cand->zones[2].max_temp_c;
+    s_last_validate_z2_mask = cand->zones[2].thermo_mask;
     if (!s_stub_validate_result && err_reason) {
         *err_reason = s_stub_validate_err;
     }
     return s_stub_validate_result;
+}
+
+bool zones_config_json_validate_restore(const zones_cfg_t *cand, const char **err_reason)
+{
+    return zones_config_json_validate(cand, err_reason);
+}
+
+static int s_stub_decode_calls = 0;
+/* The real decoder (migration, length-vs-version check, CRC) is pinned in test_zones_blob_golden.c / test_zones_http.c,
+ * which link it; this executable's blobs are deliberately tiny (s_stub_blob_size bytes), so the stub keeps the old
+ * zero-extended copy. A blob longer than zones_cfg_t is refused like the real one. */
+zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len, zones_cfg_t *out, const char **err_reason)
+{
+    if (err_reason) {
+        *err_reason = "";
+    }
+    memset(out, 0, sizeof(*out));
+    s_stub_decode_calls++;
+    if (!blob || len < 1 || len > sizeof(*out)) {
+        if (err_reason) {
+            *err_reason = "stub: blob missing or oversized";
+        }
+        return ZONES_DECODE_CORRUPT;
+    }
+    if (len == sizeof(zones_cfg_v28_t) && ((const uint8_t *)blob)[0] == 28) {
+        /* Mini migration of a v28 blob (the real decoder's 28->29 step): header fields, then each zone at the NEW
+         * stride, loss model none, version restamped. A raw memcpy of these bytes lands every zone after the first
+         * at the wrong offset, which is exactly what the HIGH-3 tests catch. */
+        const zones_cfg_v28_t *v = (const zones_cfg_v28_t *)blob;
+        out->version = ZONES_CFG_VERSION;
+        out->thermo_count = v->thermo_count;
+        out->relay_count = v->relay_count;
+        out->max_simultaneous_relays = v->max_simultaneous_relays;
+        out->continue_on_zone_trip = v->continue_on_zone_trip;
+        out->safety_tc_type = v->safety_tc_type;
+        out->pc_link_abort_silence_ms = v->pc_link_abort_silence_ms;
+        out->timing_profile_count = v->timing_profile_count;
+        memcpy(out->timing_profiles, v->timing_profiles, sizeof(out->timing_profiles));
+        for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            memcpy(&out->zones[z], &v->zones[z], sizeof(v->zones[z]));
+        }
+        return ZONES_DECODE_OK;
+    }
+    memcpy(out, blob, len);
+    return ZONES_DECODE_OK;
+}
+
+/* Stub of the real older-firmware canonical forms: like the real one, the result depends only on what the OLD firmware
+ * hashed (the raw blob bytes), whatever the decoded candidate looks like. */
+bool zones_config_export_canonical_older_firmware(const void *decoded, const void *raw_blob, size_t raw_len,
+                                                  unsigned form, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    (void)decoded;
+    if (!raw_blob || raw_len < 1 || raw_len > sizeof(zones_cfg_t)) {
+        return false;
+    }
+    const uint8_t ver = ((const uint8_t *)raw_blob)[0];
+    if (ver >= ZONES_CFG_VERSION || form > 1 || (form == 1 && ver != 26)) {
+        return false;
+    }
+    zones_cfg_t *tmp = (zones_cfg_t *)calloc(1, sizeof(*tmp));
+    if (!tmp) {
+        return false;
+    }
+    memcpy(tmp, raw_blob, raw_len);
+    bool ok;
+    if (form == 1) {
+        ok = zones_config_export_canonical_pre_v28(tmp, out, out_cap, out_len);
+    } else {
+        ok = ver < 27   ? zones_config_export_canonical_pre_v27(tmp, out, out_cap, out_len)
+             : ver < 28 ? zones_config_export_canonical_pre_v28(tmp, out, out_cap, out_len)
+             : ver < 29 ? zones_config_export_canonical_pre_v29(tmp, out, out_cap, out_len)
+                        : zones_config_export_canonical_pre_v30(tmp, out, out_cap, out_len);
+    }
+    free(tmp);
+    return ok;
 }
 
 // ---------------------------------------------------------------------------
@@ -383,6 +625,12 @@ static void reset_state(void)
     // in the suite would leave every later test's writes refused.
     s_quarantined = false;
     s_quarantine_reason[0] = '\0';
+    s_rf_n = 0; // KCFG-STALE pending refresh table
+    s_rf_overflow = false;
+    s_rf_cap_override = 0;
+    s_dep_pre_valid = false;
+    s_restore_in_flight_fn = NULL;
+    s_stub_export_hook = NULL;
 
     s_stub_blob_size = 16;
     s_stub_export_ok = true;
@@ -393,6 +641,7 @@ static void reset_state(void)
     s_stub_import_result = true;
     s_stub_import_reason[0] = '\0';
     s_stub_import_call_count = 0;
+    witness_offsets_reset_for_test();
     memset(s_stub_import_last_bytes, 0, sizeof(s_stub_import_last_bytes));
     s_stub_import_last_len = 0;
 
@@ -422,6 +671,7 @@ static void test_save_clone_apply_roundtrip(void)
     int32_t id1 = -1;
     char reason[96];
     reason[0] = '\0';
+    const int ew0 = element_watch_clear_calls_for_test();
     bool ok = kiln_cfg_store_save_current("Cone 6 Glaze", -1, &id1, reason, sizeof(reason));
     TEST_CHECK(ok, "save-as-new succeeds");
     TEST_CHECK(id1 > 0, "a real, positive id was assigned");
@@ -439,6 +689,7 @@ static void test_save_clone_apply_roundtrip(void)
     ok = kiln_cfg_store_clone(id1, "Cone 6 Glaze copy", &id2, reason, sizeof(reason));
     TEST_CHECK(ok, "clone-from-existing succeeds");
     TEST_CHECK(id2 > 0 && id2 != id1, "the clone gets its own, different id");
+    TEST_CHECK(element_watch_clear_calls_for_test() == ew0, "AGEFW-1R3: the first named save and a clone keep the element measurement");
     TEST_CHECK(kiln_cfg_store_get_active_id() == id1,
                "cloning does NOT change which config is active -- it's a new saved slot only");
 
@@ -453,10 +704,28 @@ static void test_save_clone_apply_roundtrip(void)
     ok = kiln_cfg_store_apply(id2, false, false, reason, sizeof(reason));
     TEST_CHECK(ok, "apply of the clone succeeds (interlock OK, stub import accepts)");
     TEST_CHECK(s_stub_import_call_count == 1, "zones_config_import_blob() was called exactly once");
+    TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 1, "WP8b M1: a successful apply cleared the learned witness offsets once");
+    TEST_CHECK(zone_normals_invalidate_calls_for_test() == 1,
+               "BACKUP-GAPS F7: switching to a different configuration forgot the measured heater currents (once)");
+    TEST_CHECK(element_watch_clear_calls_for_test() == ew0 + 1, "AGEFW-1R3: switching to a different kiln posts the element-measurement clear once");
     TEST_CHECK(s_stub_import_last_len == s_stub_blob_size &&
                    memcmp(s_stub_import_last_bytes, s_stub_export_content, s_stub_blob_size) == 0,
                "the applied bytes match what was originally exported and cloned");
     TEST_CHECK(kiln_cfg_store_get_active_id() == id2, "a successful apply marks that config active");
+    // tc_suspect BLOCK survives an apply (real store linked): note a run-end BLOCK, apply the other config, still blocked
+    tc_suspect_note_run_end(0x1u, 0u);
+    TEST_CHECK(kiln_cfg_store_apply(id1, false, false, reason, sizeof(reason)), "apply the first config back");
+    TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 2, "switching back to a different config clears again");
+    TEST_CHECK(tc_suspect_get(0) == TC_SUSPECT_BLOCK, "WP8b: a tc_suspect BLOCK survives kiln_cfg_store_apply");
+    TEST_CHECK(kiln_cfg_store_apply(id1, false, false, reason, sizeof(reason)), "re-apply the already-active config");
+    TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 2, "WP8b LOW-6: re-applying the active config clears nothing");
+    TEST_CHECK(zone_normals_invalidate_calls_for_test() == 2, "BACKUP-GAPS F7: re-applying the active configuration keeps the measured currents");
+    TEST_CHECK(element_watch_clear_calls_for_test() == ew0 + 2, "AGEFW-1R3: switching back clears again, re-applying the active configuration keeps the record");
+    int32_t id3 = -1;
+    TEST_CHECK(kiln_cfg_store_save_current("Cone 6 Glaze again", -1, &id3, reason, sizeof(reason)) && kiln_cfg_store_get_active_id() == id3 && id3 != id1,
+               "save the running kiln under a new name: the new id is active");
+    TEST_CHECK(element_watch_clear_calls_for_test() == ew0 + 2, "AGEFW-1R3: save-as keeps the element measurement (no clear posted)");
+    tc_suspect_reset_for_test();
 }
 
 // docs/KILN_PROFILES_PLAN.md items 1/2/12 -- a save-current captures the
@@ -730,6 +999,7 @@ static void test_apply_refused_while_run_active(void)
                "`reason` was cleared right before this call and could only have been filled by it");
     TEST_CHECK(s_stub_import_call_count == import_calls_before,
                "zones_config_import_blob() was never reached -- nothing was validated or written");
+    TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 0, "WP8b M1: a refused apply clears no learned offset");
     TEST_CHECK(kiln_cfg_store_get_active_id() == active_before,
                "active id is unchanged -- the refused apply did not take effect");
 }
@@ -1508,6 +1778,92 @@ static void test_frozen_v1_v2_blobs_migrate_to_v3(void)
     TEST_CHECK(nvs_load_store(), "frozen v2 loads");
     check_frozen_migration(false);
 
+    fake_kv_reset_all();
+}
+
+// docs/CONFIG_MIGRATION_CHAIN.md sec 5: the one D1 step (kiln store v3 -> v4, ZONES_CFG_VERSION 28->29 widened the
+// zones blob 896 -> 1152) against a real byte image of the v3 layout, cfg_blobs/kiln_cfg_v3.bin (see its .md).
+// KILNCTL_REGEN_KILN_CFG_V3_FIXTURE=1 rewrites the fixture from the frozen v3 types (never from the current ones).
+static void kiln_v3_fill(kiln_cfg_store_blob_v3_t *b)
+{
+    memset(b, 0, sizeof(*b));
+    b->version = 3;
+    b->active_id = 2;
+    b->next_id = 6;
+    for (int e = 0; e < 3; e++) {
+        kiln_cfg_entry_v3_t *en = &b->entries[e * 4];
+        en->in_use = 1;
+        en->id = e + 1;
+        snprintf(en->name, sizeof(en->name), "V3 slot %d", e);
+        en->blob_len = (uint16_t)(e == 1 ? KILN_CFG_STORE_BLOB_MAX_SIZE_V3 : 300 + e);
+        for (size_t i = 0; i < en->blob_len; i++) {
+            en->blob[i] = (uint8_t)(0x30 + e * 7 + i * 13);
+        }
+        en->pico_populated = (uint8_t)(e != 0);
+        en->pkg_schema = (uint16_t)(e ? 1 : 0);
+        en->pkg_hash = e ? 0xC0FFEE00u + (uint32_t)e : 0u;
+    }
+}
+
+static void test_frozen_v3_blob_migrates_to_v4(void)
+{
+    TEST_SECTION("frozen byte-exact v3 blob (cfg_blobs/kiln_cfg_v3.bin) migrates to v4: blob arrays widened, nothing lost");
+    char *path = test_resolve_from_here(__FILE__, "cfg_blobs/kiln_cfg_v3.bin");
+    TEST_CHECK(path != NULL, "kiln v3 fixture: resolve path");
+    if (!path) {
+        return;
+    }
+    static kiln_cfg_store_blob_v3_t expect;
+    kiln_v3_fill(&expect);
+    if (getenv("KILNCTL_REGEN_KILN_CFG_V3_FIXTURE") != NULL) {
+        FILE *w = fopen(path, "wb");
+        if (w) {
+            fwrite(&expect, 1, sizeof(expect), w);
+            fclose(w);
+        }
+    }
+    static uint8_t raw[sizeof(kiln_cfg_store_blob_v3_t) + 16];
+    size_t len = 0;
+    FILE *f = fopen(path, "rb");
+    TEST_CHECK(f != NULL, "kiln v3 fixture: cfg_blobs/kiln_cfg_v3.bin opens");
+    if (f) {
+        len = fread(raw, 1, sizeof(raw), f);
+        fclose(f);
+    }
+    free(path);
+    TEST_CHECK(len == sizeof(kiln_cfg_store_blob_v3_t), "kiln v3 fixture: length is sizeof(kiln_cfg_store_blob_v3_t)");
+    TEST_CHECK(sizeof(kiln_cfg_store_blob_v3_t) != sizeof(kiln_cfg_store_blob_t), "v3 and v4 sizes differ (size-based detection)");
+    TEST_CHECK(len == sizeof(expect) && memcmp(raw, &expect, len) == 0 && raw[0] == 3,
+               "kiln v3 fixture: bytes equal the frozen v3 layout filled deterministically");
+    if (len != sizeof(kiln_cfg_store_blob_v3_t)) {
+        return;
+    }
+
+    stage_raw_store_blob(raw, len);
+    TEST_CHECK(nvs_load_store(), "kiln v3 fixture: loads (migrated through migrate_store_v3_to_v4)");
+    TEST_CHECK(s_store.version == KILN_CFG_STORE_VERSION && s_store.active_id == 2 && s_store.next_id == 6,
+               "kiln v3 fixture: version, active_id and next_id carried");
+    for (int e = 0; e < 3; e++) {
+        const kiln_cfg_entry_t *en = &s_store.entries[e * 4];
+        const kiln_cfg_entry_v3_t *ex = &expect.entries[e * 4];
+        TEST_CHECK(en->in_use == 1 && en->id == ex->id && strcmp(en->name, ex->name) == 0 && en->blob_len == ex->blob_len &&
+                       memcmp(en->blob, ex->blob, ex->blob_len) == 0 && en->pico_populated == ex->pico_populated &&
+                       en->pkg_schema == ex->pkg_schema && en->pkg_hash == ex->pkg_hash,
+                   "kiln v3 fixture: entry migrated field for field (blob bytes, Pico half, package identity)");
+        bool tail_zero = true;
+        for (size_t i = ex->blob_len; i < sizeof(en->blob); i++) {
+            tail_zero = tail_zero && en->blob[i] == 0;
+        }
+        TEST_CHECK(tail_zero, "kiln v3 fixture: the widened blob tail is zeroed");
+    }
+    TEST_CHECK(s_store.entries[1].in_use == 0, "kiln v3 fixture: untouched slots stay empty");
+
+    // A flipped version byte in a v3-SIZED blob is quarantined, not migrated.
+    raw[0] ^= 0x5A;
+    stage_raw_store_blob(raw, len);
+    char reason[160];
+    TEST_CHECK(!nvs_load_store() && kiln_cfg_store_is_quarantined(reason, sizeof(reason)),
+               "kiln v3 fixture: a v3-sized blob with a wrong version byte is quarantined");
     fake_kv_reset_all();
 }
 
@@ -2487,6 +2843,78 @@ static void test_cfg_fs_interrupted_write_leaves_old_or_new(void)
 // never being called again) is untouched.
 // ---------------------------------------------------------------------------
 
+/* OT-01 review: thermo_count 0 is refused only AFTER hash verification, so a corrupt zero-zone package reads as
+ * corrupt, not as a skippable one; an intact one is refused with NO_ZONES and still reports its identity. */
+static void test_validate_zero_zone_order_and_identity(void)
+{
+    TEST_SECTION("kiln_cfg_store_validate_package_json_ex -- OT-01: thermo_count 0 is refused after hash verification");
+    reset_state();
+    zones_cfg_t cand;
+    memset(&cand, 0, sizeof(cand));
+    memcpy(s_stub_export_content, &cand, sizeof(cand));
+    s_stub_blob_size = sizeof(cand);
+    int32_t id1 = -1;
+    char reason[160] = "";
+    TEST_CHECK(kiln_cfg_store_save_current("Zero Order", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    char *json = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t len = 0;
+    TEST_CHECK(json != NULL && kiln_cfg_store_export_package_json(id1, json, KILN_CFG_EXPORT_JSON_MAX_LEN, &len, reason,
+                                                                  sizeof(reason)),
+               "export succeeds");
+    char name_out[KILN_CFG_NAME_MAX_LEN + 1] = {0};
+    uint16_t schema = 0;
+    uint32_t hash = 0;
+    uint8_t legacy = 0xFF;
+    reason[0] = '\0';
+    TEST_CHECK(json != NULL && !kiln_cfg_store_validate_package_json_ex(json, name_out, sizeof(name_out), &schema, &hash,
+                                                                         &legacy, reason, sizeof(reason)),
+               "intact zero-zone package refused");
+    TEST_CHECK(strcmp(reason, KILN_CFG_REASON_NO_ZONES) == 0, "intact: reason is NO_ZONES");
+    TEST_CHECK(strcmp(name_out, "Zero Order") == 0 && hash != 0, "intact: identity outputs are filled");
+    char *hexval = json ? strstr(json, "\"esp_blob_hex\":\"") : NULL;
+    TEST_CHECK(hexval != NULL, "found esp_blob_hex to tamper");
+    if (hexval != NULL) {
+        char *digit = hexval + strlen("\"esp_blob_hex\":\"");
+        *digit = (*digit == '0') ? '1' : '0';
+        reason[0] = '\0';
+        TEST_CHECK(!kiln_cfg_store_validate_package_json_ex(json, name_out, sizeof(name_out), &schema, &hash, &legacy,
+                                                            reason, sizeof(reason)),
+                   "corrupt zero-zone package refused");
+        TEST_CHECK(strstr(reason, "hash") != NULL && strcmp(reason, KILN_CFG_REASON_NO_ZONES) != 0,
+                   "corrupt: reported as a hash failure, not as NO_ZONES");
+    }
+    free(json);
+}
+
+/* OT-01 L2: a direct package import (strict path) refuses thermo_count 0. */
+static void test_import_refuses_thermo_count_zero(void)
+{
+    TEST_SECTION("kiln_cfg_store_import_package_json -- OT-01 L2: thermo_count 0 refused (at least one zone is required)");
+    reset_state();
+    zones_cfg_t cand;
+    memset(&cand, 0, sizeof(cand)); /* thermo_count 0 */
+    memcpy(s_stub_export_content, &cand, sizeof(cand));
+    s_stub_blob_size = sizeof(cand);
+    int32_t id1 = -1;
+    char reason[160] = "";
+    TEST_CHECK(kiln_cfg_store_save_current("Zero Zone Src", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    char *json = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t len = 0;
+    TEST_CHECK(json != NULL && kiln_cfg_store_export_package_json(id1, json, KILN_CFG_EXPORT_JSON_MAX_LEN, &len, reason,
+                                                                  sizeof(reason)),
+               "export succeeds");
+    char *nm = json ? strstr(json, "\"name\":\"Zero Zone Src\"") : NULL;
+    TEST_CHECK(nm != NULL, "found the name field");
+    if (nm != NULL) {
+        nm[strlen("\"name\":\"Zero Zone Sr")] = 'd';
+        int32_t id2 = -1;
+        reason[0] = '\0';
+        TEST_CHECK(!kiln_cfg_store_import_package_json(json, &id2, reason, sizeof(reason)), "thermo_count 0 refused");
+        TEST_CHECK(strstr(reason, "at least one zone is required") != NULL, "refusal text");
+    }
+    free(json);
+}
+
 static void test_export_import_new_slot_round_trip(void)
 {
     TEST_SECTION("kiln_cfg_store_export_package_json/_import_package_json -- round trip into a NEW slot, "
@@ -2543,6 +2971,101 @@ static void test_export_import_new_slot_round_trip(void)
                "Pico half is byte-for-byte identical");
 
     free(json);
+}
+
+// C1 review fix: a v27 package (padding byte where model_source now lives, hash computed by the old
+// firmware WITHOUT that field) must import, hash identically to the stored/rehashed slot, and survive
+// re-export + re-import. Stray padding (0x7F) must neither refuse the import nor change the identity.
+static void pre_v28_package_round_trip_case(uint8_t version, uint16_t sheath_tau_padding)
+{
+    TEST_SECTION("kiln package: pre-v28 padding at model_source -- import, boot rehash, re-export, re-import "
+                 "all agree on one identity (no CREATE on a v27 backup restore)");
+    reset_state();
+    test_stub_zones_set_thermo_count(1);
+    s_stub_blob_size = sizeof(zones_cfg_t);
+    memset(s_stub_export_content, 0, sizeof(s_stub_export_content));
+    s_stub_export_content[offsetof(zones_cfg_t, version)] = version;
+    s_stub_export_content[offsetof(zones_cfg_t, thermo_count)] = 1;
+    const size_t ms_off = offsetof(zones_cfg_t, zones) + offsetof(zone_cfg_t, model_source);
+    s_stub_export_content[ms_off] = 0x7F; /* stray padding byte on a pre-v28 blob */
+    memcpy(&s_stub_export_content[offsetof(zones_cfg_t, zones) + offsetof(zone_cfg_t, tc_sheath_tau_s)],
+           &sheath_tau_padding, sizeof(sheath_tau_padding)); /* pre-C1 v27 firmware hashed these raw */
+
+    int32_t id1 = -1;
+    char reason[160] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("V27a", -1, &id1, reason, sizeof(reason)), "setup: save v27 slot");
+    uint16_t schema = 0;
+    uint32_t hash1 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(id1, NULL, &schema, &hash1), "identity of the saved slot");
+
+    char *json = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    TEST_CHECK(json != NULL, "scratch alloc");
+    size_t len = 0;
+    TEST_CHECK(kiln_cfg_store_export_package_json(id1, json, KILN_CFG_EXPORT_JSON_MAX_LEN, &len, reason,
+                                                  sizeof(reason)), "export");
+    /* Re-stamp pkg_hash the way the OLD firmware computed it (canonical form without model_source). */
+    uint8_t blob[ZONES_CONFIG_BLOB_MAX_SIZE];
+    uint16_t blen = 0;
+    kiln_pkg_safety_t pico;
+    TEST_CHECK(kiln_cfg_store_get_full_package(id1, blob, sizeof(blob), &blen, &pico, NULL, 0), "read slot");
+    zones_cfg_t *cfg = (zones_cfg_t *)calloc(1, sizeof(*cfg));
+    uint8_t *legacy = (uint8_t *)malloc(ZONES_CONFIG_BLOB_MAX_SIZE);
+    TEST_CHECK(cfg && legacy, "scratch alloc");
+    memcpy(cfg, blob, blen);
+    size_t llen = 0;
+    uint32_t legacy_hash = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v28(cfg, legacy, ZONES_CONFIG_BLOB_MAX_SIZE, &llen) &&
+                   kiln_package_compute_hash(schema, legacy, (uint16_t)llen, &pico, &legacy_hash),
+               "old-firmware (pre-v28) hash computed");
+    TEST_CHECK(legacy_hash != hash1, "the legacy-form hash differs from the current-form one (test is not vacuous)");
+    char *hp = strstr(json, "\"pkg_hash\":\"0x");
+    TEST_CHECK(hp != NULL, "found pkg_hash");
+    char *nm = strstr(json, "\"name\":\"V27a\"");
+    TEST_CHECK(nm != NULL, "found name");
+    if (hp && nm) {
+        char hex[9];
+        snprintf(hex, sizeof(hex), "%08x", (unsigned)legacy_hash);
+        memcpy(hp + strlen("\"pkg_hash\":\"0x"), hex, 8);
+        nm[strlen("\"name\":\"V27")] = 'b';
+    }
+    int32_t id2 = -1;
+    reason[0] = '\0';
+    bool ok = kiln_cfg_store_import_package_json(json, &id2, reason, sizeof(reason));
+    if (!ok) printf("    refusal: %s\n", reason);
+    TEST_CHECK(ok, "a v27 package (legacy hash, stray padding 0x7F) imports");
+    uint32_t hash2 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(id2, NULL, NULL, &hash2) && hash2 == hash1,
+               "imported slot identity == the original's (backup restore matches identity, no CREATE)");
+    rehash_all_slots_in_ram();
+    uint32_t hash3 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(id2, NULL, NULL, &hash3) && hash3 == hash1,
+               "boot rehash of the raw stored blob keeps the identity");
+    /* Re-export the imported slot and import again (renamed): must be accepted, no hash mismatch. */
+    len = 0;
+    TEST_CHECK(kiln_cfg_store_export_package_json(id2, json, KILN_CFG_EXPORT_JSON_MAX_LEN, &len, reason,
+                                                  sizeof(reason)), "re-export");
+    nm = strstr(json, "\"name\":\"V27b\"");
+    if (nm) nm[strlen("\"name\":\"V27")] = 'c';
+    int32_t id3 = -1;
+    reason[0] = '\0';
+    TEST_CHECK(kiln_cfg_store_import_package_json(json, &id3, reason, sizeof(reason)),
+               "re-importing a just-uploaded v27 package before any reboot is accepted");
+    free(json);
+    free(cfg);
+    free(legacy);
+    test_stub_kiln_cfg_export_content_reset();
+}
+
+static void test_v27_package_hash_is_padding_independent_and_round_trips(void)
+{
+    pre_v28_package_round_trip_case(27, 0);
+}
+
+// C1 review fix: a v26 slot's package as the PRE-C1 (v27) firmware exported it: hashed in the v27 form (raw
+// tc_sheath_tau_s padding included, no model_source). Neither pre_v27 nor the current form matches it.
+static void test_v26_package_hashed_by_pre_c1_firmware_imports(void)
+{
+    pre_v28_package_round_trip_case(26, 0x1234);
 }
 
 // ---------------------------------------------------------------------------
@@ -3147,6 +3670,7 @@ static void test_import_refuses_abs_max_temp_c_tighter_than_zone_max(void)
 
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     TEST_CHECK(sizeof(cand) <= sizeof(s_stub_export_content), "test assumption: zones_cfg_t fits the stub "
@@ -3182,7 +3706,7 @@ static void test_import_refuses_abs_max_temp_c_tighter_than_zone_max(void)
     char reason[200] = {0};
     bool ok = kiln_cfg_store_import_package_json(json, &new_id, reason, sizeof(reason));
     TEST_CHECK(!ok, "refuses a Pico ceiling tighter than the package's own zone max_temp_c");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the field");
+    TEST_CHECK(strstr(reason, "safety-processor") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the safety-processor ceiling in words");
     uint8_t after = kiln_cfg_store_list(rows, KILN_CFG_MAX_COUNT);
     TEST_CHECK(after == before, "no slot was allocated on refusal");
 
@@ -3196,6 +3720,7 @@ static bool bw06_build(char *json, size_t cap, const uint16_t *ids, uint8_t n, s
 {
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     s_stub_blob_size = sizeof(cand);
@@ -3229,6 +3754,7 @@ static bool bw06fx_build_v26(char *json, size_t cap, bool tamper_after_hash, siz
 {
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.version = 26;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
@@ -3352,6 +3878,7 @@ static void test_import_refuses_abs_max_temp_c_above_firmware_ceiling(void)
 
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     s_stub_blob_size = sizeof(cand);
@@ -3383,7 +3910,7 @@ static void test_import_refuses_abs_max_temp_c_above_firmware_ceiling(void)
     char reason[200] = {0};
     bool ok = kiln_cfg_store_import_package_json(json, &new_id, reason, sizeof(reason));
     TEST_CHECK(!ok, "refuses a Pico ceiling above this firmware's absolute sanity ceiling");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the field");
+    TEST_CHECK(strstr(reason, "safety-processor") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the safety-processor ceiling in words");
     uint8_t after = kiln_cfg_store_list(rows, KILN_CFG_MAX_COUNT);
     TEST_CHECK(after == before, "no slot was allocated on refusal");
 
@@ -3399,6 +3926,7 @@ static void test_import_refuses_missing_abs_max_temp_c_when_zone_configured(void
 
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     s_stub_blob_size = sizeof(cand);
@@ -3421,7 +3949,7 @@ static void test_import_refuses_missing_abs_max_temp_c_when_zone_configured(void
     char reason[200] = {0};
     bool ok = kiln_cfg_store_import_package_json(json, &new_id, reason, sizeof(reason));
     TEST_CHECK(!ok, "refuses rather than assuming a missing ceiling is safe");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the field");
+    TEST_CHECK(strstr(reason, "safety-processor") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the safety-processor ceiling in words");
 
     free(json);
 }
@@ -3430,6 +3958,7 @@ static char *build_ceiling_test_json(const char *name, float zone_max_c, bool ce
 {
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = zone_max_c;
     s_stub_blob_size = sizeof(cand);
@@ -3492,7 +4021,7 @@ static void test_restore_path_accepts_unset_ceiling_but_still_checks_a_set_one(v
     new_id = -1;
     TEST_CHECK(!kiln_cfg_store_import_package_json(unset, &new_id, reason, sizeof(reason)),
                "hand-upload path still refuses an unset ceiling");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the field");
+    TEST_CHECK(strstr(reason, "safety-processor") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the safety-processor ceiling in words");
     free(unset);
 
     char *tight = build_ceiling_test_json("Tight", 1200.0f, true, 900.0f);
@@ -3500,7 +4029,7 @@ static void test_restore_path_accepts_unset_ceiling_but_still_checks_a_set_one(v
     TEST_CHECK(!kiln_cfg_store_validate_package_json(tight, name_out, sizeof(name_out), &schema, &hash_out, reason,
                                                      sizeof(reason)),
                "restore dry-run still refuses a SET ceiling tighter than the zones");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the field");
+    TEST_CHECK(strstr(reason, "safety-processor") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the safety-processor ceiling in words");
     reason[0] = '\0';
     TEST_CHECK(!kiln_cfg_store_import_package_json_as(tight, "Tight", &new_id, reason, sizeof(reason)),
                "restore create still refuses a SET ceiling tighter than the zones");
@@ -3516,6 +4045,7 @@ static void test_import_accepts_abs_max_temp_c_at_or_above_zone_max(void)
 
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     s_stub_blob_size = sizeof(cand);
@@ -3948,6 +4478,7 @@ static void test_apply_refuses_live_ceiling_tighter_than_zone_max(void)
     test_stub_zones_set_thermo_count(1);
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     TEST_CHECK(sizeof(cand) <= sizeof(s_stub_export_content), "test assumption: zones_cfg_t fits the stub "
@@ -3976,7 +4507,113 @@ static void test_apply_refuses_live_ceiling_tighter_than_zone_max(void)
                                         reason, sizeof(reason));
     TEST_CHECK(!applied, "apply is refused -- the live ceiling is tighter than the kiln's own zone max, "
                          "and NO ack bypasses this (it is never a confirmable hardware-shape difference)");
-    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the ceiling field");
+    TEST_CHECK(strstr(reason, "safety-processor ceiling") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the ceiling in words");
+}
+
+// C3 round 2 HIGH-3: a saved slot holding a raw v28 blob (896 B, old zone stride) must be DECODED, never
+// memcpy'd into the v29 struct, at every store site that reads zone fields or hashes it.
+static void make_v28_slot(const char *name, int32_t *id)
+{
+    reset_state();
+    test_stub_zones_set_thermo_count(3);
+    memset(s_stub_export_content, 0, sizeof(s_stub_export_content));
+    zones_cfg_v28_t v28;
+    memset(&v28, 0, sizeof(v28));
+    v28.version = 28;
+    v28.thermo_count = 3;
+    v28.zones[2].thermo_mask = 0x04;
+    v28.zones[2].max_temp_c = 1300.0f;
+    memcpy(s_stub_export_content, &v28, sizeof(v28));
+    s_stub_blob_size = sizeof(v28);
+    char reason[160] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current(name, -1, id, reason, sizeof(reason)), "setup: save a v28-layout slot");
+}
+
+static void test_v28_slot_boot_rehash_decodes_before_hashing(void)
+{
+    TEST_SECTION("kiln_cfg_store: boot rehash of a raw v28 slot canonicalises the DECODED v29 struct");
+    int32_t id = -1;
+    make_v28_slot("V28rehash", &id);
+    s_last_canon_version = 0;
+    s_last_canon_z2_max_temp_c = -1.0f;
+    s_canon_calls = 0;
+    rehash_all_slots_in_ram();
+    TEST_CHECK(s_canon_calls > 0, "rehash called the canonical exporter");
+    TEST_CHECK(s_last_canon_version == ZONES_CFG_VERSION, "canonicalised struct is the decoded current version");
+    TEST_CHECK(s_last_canon_z2_max_temp_c == 1300.0f, "zone 2 fields sit at the current stride, not raw offsets");
+    test_stub_kiln_cfg_export_content_reset();
+}
+
+static void test_v28_slot_apply_ceiling_check_decodes(void)
+{
+    TEST_SECTION("kiln_cfg_store_apply: the live-ceiling re-check reads zone max from the DECODED v28 slot");
+    int32_t id = -1;
+    make_v28_slot("V28ceil", &id);
+    test_safety_cfg_store_stage_f32_for_kiln_cfg_store_test(0, 0x0104u, 900.0f);
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x0100u), "setup: live ceiling refetch");
+    char reason[200] = {0};
+    bool applied = kiln_cfg_store_apply(id, true, true, reason, sizeof(reason));
+    TEST_CHECK(!applied, "apply refused: zone 2 max 1300 > live 900 (only visible after decoding)");
+    TEST_CHECK(strstr(reason, "safety-processor ceiling") != NULL && strstr(reason, "abs_max_temp_c") == NULL, "reason names the ceiling in words");
+    test_stub_kiln_cfg_export_content_reset();
+}
+
+static void test_v28_package_import_validates_the_decoded_struct(void)
+{
+    TEST_SECTION("kiln package: a v28 package (hash by the pre-C3 firmware) is validated as the DECODED v29 struct");
+    int32_t id1 = -1;
+    make_v28_slot("V28pkga", &id1);
+    char reason[200] = {0};
+    uint16_t schema = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(id1, NULL, &schema, NULL), "identity of the saved slot");
+    char *json = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    TEST_CHECK(json != NULL, "scratch alloc");
+    size_t len = 0;
+    TEST_CHECK(kiln_cfg_store_export_package_json(id1, json, KILN_CFG_EXPORT_JSON_MAX_LEN, &len, reason,
+                                                  sizeof(reason)), "export");
+    uint8_t blob[ZONES_CONFIG_BLOB_MAX_SIZE];
+    uint16_t blen = 0;
+    kiln_pkg_safety_t pico;
+    TEST_CHECK(kiln_cfg_store_get_full_package(id1, blob, sizeof(blob), &blen, &pico, NULL, 0), "read slot");
+    TEST_CHECK(blen == sizeof(zones_cfg_v28_t), "slot kept the raw v28 length");
+    zones_cfg_t *raw = (zones_cfg_t *)calloc(1, sizeof(*raw));
+    uint8_t *legacy = (uint8_t *)malloc(ZONES_CONFIG_BLOB_MAX_SIZE);
+    TEST_CHECK(raw && legacy, "scratch alloc");
+    memcpy(raw, blob, blen);
+    size_t llen = 0;
+    uint32_t legacy_hash = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v29(raw, legacy, ZONES_CONFIG_BLOB_MAX_SIZE, &llen) &&
+                   kiln_package_compute_hash(schema, legacy, (uint16_t)llen, &pico, &legacy_hash),
+               "pre-C3 firmware hash computed from the raw bytes");
+    /* Build the package the way the old firmware wrote it: raw v28 bytes, legacy hash, a Pico ceiling above the zones. */
+    pico.count = 1;
+    pico.entries[0].param_id = 0x0104u;
+    pico.entries[0].type = KILNLINK_PARAM_TYPE_F32;
+    pico.entries[0].flags = KILN_PKG_PARAM_FLAG_SET;
+    union { uint32_t bits; float f; } conv;
+    conv.f = 1500.0f;
+    pico.entries[0].value_bits = conv.bits;
+    TEST_CHECK(kiln_package_compute_hash(schema, legacy, (uint16_t)llen, &pico, &legacy_hash), "hash with the ceiling");
+    len = 0;
+    TEST_CHECK(kiln_package_export_json("V28pkgb", schema, blob, blen, &pico, legacy_hash, 0x11223344u, json,
+                                        KILN_PKG_JSON_MAX_LEN, &len), "package JSON built");
+    s_last_validate_version = 0;
+    s_last_validate_z2_max_temp_c = -1.0f;
+    s_last_validate_z2_mask = 0;
+    int32_t id2 = -1;
+    reason[0] = '\0';
+    bool ok = kiln_cfg_store_import_package_json(json, &id2, reason, sizeof(reason));
+    if (!ok) printf("    refusal: %s\n", reason);
+    TEST_CHECK(ok, "the v28 package imports");
+    TEST_CHECK(s_last_validate_version == ZONES_CFG_VERSION, "validator saw the decoded current version");
+    TEST_CHECK(s_last_validate_z2_max_temp_c == 1300.0f && s_last_validate_z2_mask == 0x04,
+               "validator saw zone 2 at the current stride");
+    free(json);
+    free(raw);
+    free(legacy);
+    test_stub_kiln_cfg_export_content_reset();
 }
 
 static void test_apply_skips_live_ceiling_check_when_live_unset(void)
@@ -3989,6 +4626,7 @@ static void test_apply_skips_live_ceiling_check_when_live_unset(void)
     test_stub_zones_set_thermo_count(1);
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     memcpy(s_stub_export_content, &cand, sizeof(cand));
@@ -4177,7 +4815,7 @@ static void test_topology_override_scoped_to_owning_task(void)
 {
     kiln_cfg_store_restore_topology_override(true, 3, 6);
     TEST_CHECK(topology_override_applies_here(), "the installing task sees its own override");
-    TEST_CHECK(s_topology_override_thermo == 3 && s_topology_override_relay == 6, "override counts stored");
+    TEST_CHECK(s_topology_override_thermo == 3, "override thermo count stored (relay count is inert, not stored)");
 
     // Simulate another task: the owner is some other handle.
     void *real_owner = s_topology_override_owner;
@@ -4378,7 +5016,7 @@ static void test_autosave_from_live_suppressed_while_swap_pending(void)
 
 static void test_recapture_pico_half_confirmed_bypasses_divergence_gate(void)
 {
-    TEST_SECTION("kiln_cfg_store_recapture_pico_half_confirmed -- MEDIUM 3 fix (review_divergence_rework_"
+    TEST_SECTION("kiln_cfg_store_test_recapture_pico_half_confirmed -- MEDIUM 3 fix (review_divergence_rework_"
                  "c1d2c526_2026-09-15.md, HIGH3 race in safety_cfg_http.c's commissioning handler): a "
                  "caller that has just confirmed its OWN push to the Pico must be able to recapture the "
                  "active slot's Pico half immediately, even while the standing-diverged latch still reads "
@@ -4401,7 +5039,7 @@ static void test_recapture_pico_half_confirmed_bypasses_divergence_gate(void)
     s_stub_ceiling_diverged = false;
     s_stub_standing_diverged = true;
     reason[0] = '\0';
-    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)),
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)),
                "confirmed-push recapture succeeds despite the standing-diverged latch reading true");
     uint32_t hash_after = 0;
     kiln_cfg_store_get_package_identity(id1, NULL, NULL, &hash_after);
@@ -4417,7 +5055,7 @@ static void test_recapture_pico_half_confirmed_bypasses_divergence_gate(void)
 
 static void test_recapture_pico_half_confirmed_suppressed_while_swap_pending(void)
 {
-    TEST_SECTION("kiln_cfg_store_recapture_pico_half_confirmed -- still honors the swap-pending gate, "
+    TEST_SECTION("kiln_cfg_store_test_recapture_pico_half_confirmed -- still honors the swap-pending gate, "
                  "which is an unrelated reason to defer (a kiln_cfg_swap.c transaction mid-flight), not "
                  "the divergence latch this function is deliberately built to bypass");
     reset_state();
@@ -4434,7 +5072,7 @@ static void test_recapture_pico_half_confirmed_suppressed_while_swap_pending(voi
     kiln_cfg_store_set_swap_pending_source(stub_swap_is_pending);
     s_stub_swap_pending = true;
     reason[0] = '\0';
-    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)),
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)),
                "reports success (a suppressed recapture is not an error) while a swap is pending");
     uint32_t hash_after = 0;
     kiln_cfg_store_get_package_identity(id1, NULL, NULL, &hash_after);
@@ -4535,7 +5173,7 @@ static void test_capture_expected_pico_fields_excludes_abs_max_and_tc_type(void)
     memset(&fake_link, 0, sizeof(fake_link));
     TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00CC), "seeding refetch succeeds");
 
-    TEST_CHECK(kiln_cfg_store_recapture_pico_half_confirmed(reason, sizeof(reason)), "recapture succeeds");
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)), "recapture succeeds");
 
     safety_ceiling_expected_param_t out[SAFETY_CEILING_SYNC_MAX_STANDING_FIELDS];
     size_t n = kiln_cfg_store_capture_expected_pico_fields(out, sizeof(out) / sizeof(out[0]));
@@ -4543,6 +5181,661 @@ static void test_capture_expected_pico_fields_excludes_abs_max_and_tc_type(void)
     if (n == 1) {
         TEST_CHECK(out[0].param_id == 0x0203u, "the surviving field is the ordinary broadened one");
     }
+}
+
+static float kcfg_expected_value(uint16_t id, bool *found)
+{
+    safety_ceiling_expected_param_t out[SAFETY_CEILING_SYNC_MAX_STANDING_FIELDS];
+    size_t n = kiln_cfg_store_capture_expected_pico_fields(out, sizeof(out) / sizeof(out[0]));
+    for (size_t i = 0; i < n; i++) {
+        if (out[i].param_id == id) {
+            *found = true;
+            return out[i].value;
+        }
+    }
+    *found = false;
+    return 0.0f;
+}
+
+static void kcfg_stage(const uint16_t *ids, const uint16_t *vals, size_t n, uint16_t crc)
+{
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, vals, n);
+    TEST_CHECK(safety_cfg_store_refetch(&fake_link, crc), "refetch installs the staged page");
+}
+
+// Seeds slot + cache with U16 params only (the stage helper encodes every value as U16):
+// 0x0203=30 (committed later), 0x0205=10 and 0x0206=20 (bystanders).
+static int32_t kcfg_seed_slot(void)
+{
+    reset_state();
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    uint16_t ids[] = { 0x0203u, 0x0205u, 0x0206u };
+    uint16_t v[] = { 30u, 10u, 20u };
+    kcfg_stage(ids, v, 3, 0x00CC);
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)), "slot captures the seed");
+    return id1;
+}
+
+// The value the ACTIVE SLOT holds for `id`, read straight from the stored Pico half. Not through the divergence
+// evaluation (kcfg_expected_value), which since FWSLOT-L1 deliberately omits ids pending in the refresh table.
+static float kcfg_val(uint16_t id)
+{
+    int idx = find_index_by_id(kiln_cfg_store_get_active_id());
+    if (idx < 0) {
+        return -1.0f;
+    }
+    const kiln_pkg_safety_t *pico = &s_store.entries[idx].pico;
+    for (uint16_t i = 0; i < pico->count; i++) {
+        const kiln_pkg_pico_param_t *p = &pico->entries[i];
+        if (p->param_id == id && (p->flags & KILN_PKG_PARAM_FLAG_SET)) {
+            if (p->type == KILNLINK_PARAM_TYPE_F32) {
+                float v;
+                uint32_t b = p->value_bits;
+                memcpy(&v, &b, sizeof(v));
+                return v;
+            }
+            return (float)(uint16_t)(p->value_bits & 0xFFFFu);
+        }
+    }
+    return -1.0f;
+}
+
+static void test_refresh_derived_dependents(void)
+{
+    TEST_SECTION("KCFG-STALE: Pico-derived dependents (config_params.c finalize_*) are added to a recorded commit");
+    uint16_t d[KCFG_DEP_COUNT];
+    TEST_CHECK(refresh_dependents(0x031Au, d) == 1 && d[0] == 0x0301u, "i_normal_a -> i_present_a");
+    TEST_CHECK(refresh_dependents(0x031Cu, d) == 1 && d[0] == 0x0301u, "i_normal_a[2] -> i_present_a");
+    TEST_CHECK(refresh_dependents(0x0107u, d) == 0, "ct_channel_map derives nothing");
+    TEST_CHECK(refresh_dependents(0x0108u, d) == 0, "ct_channel_map[2] derives nothing");
+    TEST_CHECK(refresh_dependents(0x0321u, d) == 5 && d[0] == 0x031Fu && d[4] == 0x0301u,
+               "zone_ct_channel -> ct_topology, i_normal_a[0..2], i_present_a");
+    TEST_CHECK(refresh_dependents(0x031Fu, d) == 5, "ct_topology -> the same set");
+    TEST_CHECK(refresh_dependents(0x0203u, d) == 0, "an ordinary param has no dependents");
+}
+
+static void test_refresh_selective_merge_leaves_other_divergence(void)
+{
+    TEST_SECTION("KCFG-STALE: an operator-intent commit refreshes ONLY the committed id; bystander params that "
+                 "diverged on their own stay divergent");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u, 0x0205u, 0x0206u };
+    uint16_t v[] = { 45u, 99u, 88u }; // 0x0203 committed; 0x0205 and 0x0206 moved by themselves
+    kcfg_stage(ids, v, 3, 0x00CD);
+    s_stub_standing_diverged = true;
+    uint16_t committed = 0x0203u;
+    kiln_cfg_store_refresh_active_pico_half(&committed, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "refresh recorded");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f, "recording alone writes nothing");
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service succeeds");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f, "committed id merged");
+    TEST_CHECK(kcfg_val(0x0205u) == 10.0f, "unrelated diverged id NOT absorbed");
+    TEST_CHECK(kcfg_val(0x0206u) == 20.0f, "unrelated diverged id NOT absorbed (2)");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "refresh cleared once performed");
+    s_stub_standing_diverged = false;
+}
+
+static void test_refresh_dropped_when_committed_value_changes_again(void)
+{
+    TEST_SECTION("KCFG-STALE: a recorded id whose live value changed again before the job runs is not absorbed");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    uint16_t v50[] = { 50u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    kcfg_stage(ids, v50, 1, 0x00CE); // changed behind the ESP's back after the commit
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f, "neither 45 nor 50 absorbed");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "the stale refresh was dropped");
+}
+
+static void test_refresh_no_active_slot_is_noop(void)
+{
+    TEST_SECTION("KCFG-STALE: no active slot -- refresh is a no-op");
+    reset_state();
+    uint16_t id = 0x0203u;
+    kiln_cfg_store_refresh_active_pico_half(&id, 1);
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "nothing owed");
+}
+
+static void test_refresh_dropped_on_slot_switch(void)
+{
+    TEST_SECTION("KCFG-STALE: switching the active slot drops a refresh owed to the old one");
+    int32_t id1 = kcfg_seed_slot();
+    int32_t id2 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Other", -1, &id2, reason, sizeof(reason)), "second slot");
+    TEST_CHECK(kiln_cfg_store_set_active_id_raw(id1, reason, sizeof(reason)), "A active");
+    uint16_t id = 0x0203u;
+    kiln_cfg_store_refresh_active_pico_half(&id, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "owed to A");
+    TEST_CHECK(kiln_cfg_store_set_active_id_raw(id2, reason, sizeof(reason)), "B active");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "dropped on the switch");
+}
+
+static void kcfg_commit_b_hook(void)
+{
+    uint16_t ids[] = { 0x0203u, 0x0205u };
+    uint16_t v[] = { 45u, 77u };
+    SafetyLinkClass fl;
+    memset(&fl, 0, sizeof(fl));
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v, 2);
+    (void)safety_cfg_store_refetch(&fl, 0x00CF);
+    uint16_t b = 0x0205u;
+    kiln_cfg_store_refresh_active_pico_half(&b, 1);
+}
+
+static void test_refresh_commit_during_job_is_not_lost(void)
+{
+    TEST_SECTION("KCFG-STALE: a second commit recorded while the job is saving stays pending (compare-and-clear)");
+    kcfg_seed_slot();
+    uint16_t a[] = { 0x0203u, 0x0205u };
+    uint16_t va[] = { 45u, 10u };
+    kcfg_stage(a, va, 2, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(a, 1);
+    // while the save runs (zones export is called inside it), another commit lands for 0x0205
+    s_stub_export_hook = kcfg_commit_b_hook;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "job A completes");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f, "commit A landed");
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "commit B recorded during the job is still pending");
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "job B completes");
+    TEST_CHECK(kcfg_val(0x0205u) == 77.0f, "commit B landed");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "everything cleared");
+}
+
+static bool kcfg_rf_has(uint16_t id)
+{
+    for (uint8_t i = 0; i < s_rf_n; i++) {
+        if (s_rf_ids[i] == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void kcfg_restage_hook(void)
+{
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v[] = { 60u };
+    SafetyLinkClass fl;
+    memset(&fl, 0, sizeof(fl));
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, v, 1);
+    (void)safety_cfg_store_refetch(&fl, 0x00D0);
+}
+
+static void test_refresh_merges_the_verified_value_not_a_reread(void)
+{
+    TEST_SECTION("KCFG-STALE MED-3: the slot receives the value recorded and verified before the save, even if the "
+                 "live cache moves again while the save is in flight");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    s_stub_export_hook = kcfg_restage_hook; // live becomes 60 mid-save
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service completes");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f, "slot holds the verified 45, not the re-read 60");
+}
+
+static void test_refresh_overflow_latches_and_drops_the_batch(void)
+{
+    TEST_SECTION("KCFG-STALE MED-4: a (defensive) overflow latches for the rest of the batch and drops it; it never "
+                 "refills from zero");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u, 0x0205u, 0x0206u };
+    uint16_t v[] = { 45u, 99u, 88u };
+    kcfg_stage(ids, v, 3, 0x00CD);
+    kiln_cfg_store_test_set_refresh_cap(2);
+    for (int k = 0; k < 3; k++) {
+        kiln_cfg_store_refresh_active_pico_half(&ids[k], 1); // third id overflows
+    }
+    uint16_t again = 0x0203u;
+    kiln_cfg_store_refresh_active_pico_half(&again, 1);
+    TEST_CHECK(s_rf_overflow && s_rf_n == 2, "overflow latched; the table was not cleared and refilled");
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f && kcfg_val(0x0205u) == 10.0f, "nothing absorbed from a dropped batch");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed() && !s_rf_overflow, "the batch is gone and the latch reset");
+    kiln_cfg_store_test_set_refresh_cap(0);
+}
+
+static void test_refresh_table_holds_every_pico_param(void)
+{
+    TEST_SECTION("KCFG-STALE MED-4: overflow is unreachable -- the table holds every Pico param");
+    kcfg_seed_slot();
+    size_t count = safety_cfg_store_param_count();
+    size_t recorded = 0;
+    for (size_t i = 0; i < count; i++) {
+        safety_cfg_param_t row;
+        memset(&row, 0, sizeof(row));
+        if (safety_cfg_store_get_by_index(i, &row) && row.param_id != 0x0104u) {
+            uint16_t id = row.param_id;
+            kiln_cfg_store_refresh_active_pico_half(&id, 1);
+            kiln_cfg_store_refresh_active_pico_half(&id, 1); // duplicate must dedup
+            recorded++;
+        }
+    }
+    TEST_CHECK(!s_rf_overflow && s_rf_n == recorded && recorded == count - 1,
+               "every param id (but the skipped ceiling) is held exactly once, no overflow");
+}
+
+static void test_refresh_never_records_abs_max(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-2: abs_max_temp_c (0x0104) is never recorded for refresh");
+    kcfg_seed_slot();
+    uint16_t id = 0x0104u;
+    kiln_cfg_store_refresh_active_pico_half(&id, 1);
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "the safety ceiling is not refreshable from a record");
+}
+
+static void test_refresh_dependents_only_if_changed_by_the_commit(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-1: a dependent is recorded only if its value changed since the pre-commit snapshot");
+    kcfg_seed_slot();
+    uint16_t seed_ids[] = { 0x031Au, 0x0301u };
+    uint16_t seed_v[] = { 3u, 2u };
+    kcfg_stage(seed_ids, seed_v, 2, 0x00D1);
+    kiln_cfg_store_refresh_snapshot_dependents();
+    kiln_cfg_store_refresh_note_commit_send(); // no refetch since the snapshot: it is still the pre-commit state
+    // commit i_normal_a: the Pico also derives i_present_a -> both change
+    uint16_t cv[] = { 8u, 4u };
+    kcfg_stage(seed_ids, cv, 2, 0x00D2);
+    uint16_t committed = 0x031Au;
+    kiln_cfg_store_refresh_active_pico_half(&committed, 1);
+    TEST_CHECK(kcfg_rf_has(0x031Au) && kcfg_rf_has(0x0301u), "committed id and the dependent that changed are recorded");
+
+    s_rf_n = 0;
+    kiln_cfg_store_refresh_snapshot_dependents(); // snapshot now equals live
+    kiln_cfg_store_refresh_active_pico_half(&committed, 1);
+    TEST_CHECK(kcfg_rf_has(0x031Au) && !kcfg_rf_has(0x0301u), "an UNCHANGED dependent is not recorded");
+
+    s_rf_n = 0;
+    s_dep_pre_valid = false; // no snapshot taken
+    kiln_cfg_store_refresh_active_pico_half(&committed, 1);
+    TEST_CHECK(kcfg_rf_has(0x031Au) && !kcfg_rf_has(0x0301u), "without a snapshot no dependent is recorded");
+}
+
+static void test_refresh_snapshot_dropped_when_a_refetch_landed_before_the_send(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-3: a cache refetch that lands between the dependents snapshot and the commit send "
+                 "invalidates the snapshot, so no derived param is recorded (committed ids still are)");
+    kcfg_seed_slot();
+    uint16_t seed_ids[] = { 0x031Au, 0x0301u };
+    uint16_t seed_v[] = { 3u, 2u };
+    kcfg_stage(seed_ids, seed_v, 2, 0x00D1);
+    kiln_cfg_store_refresh_snapshot_dependents();
+    // a poll refetch lands BEFORE our commit is sent (cache moves on; the snapshot is no longer the pre-commit state)
+    uint16_t lag_v[] = { 3u, 6u };
+    kcfg_stage(seed_ids, lag_v, 2, 0x00D2);
+    kiln_cfg_store_refresh_note_commit_send();
+    TEST_CHECK(!s_dep_pre_valid, "the snapshot was invalidated by the intervening refetch");
+    // our commit then lands and its confirm refetch shows the new values
+    uint16_t cv[] = { 8u, 4u };
+    kcfg_stage(seed_ids, cv, 2, 0x00D3);
+    uint16_t committed = 0x031Au;
+    kiln_cfg_store_refresh_active_pico_half(&committed, 1);
+    TEST_CHECK(kcfg_rf_has(0x031Au) && !kcfg_rf_has(0x0301u),
+               "the committed id is recorded but the derived i_present_a is not (its pre-commit value is unproven)");
+}
+
+static bool s_kcfg_restore_flag;
+static bool kcfg_restore_in_flight(void)
+{
+    return s_kcfg_restore_flag;
+}
+
+static void test_refresh_service_holds_during_restore(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-4: the refresh service leaves a pending refresh alone while a restore is in flight");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    kiln_cfg_store_set_restore_in_flight_source(kcfg_restore_in_flight);
+    s_kcfg_restore_flag = true;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f && kiln_cfg_store_pico_half_refresh_owed(), "held: nothing written, still owed");
+    s_kcfg_restore_flag = false;
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f && !kiln_cfg_store_pico_half_refresh_owed(), "performed once the restore ends");
+    kiln_cfg_store_set_restore_in_flight_source(NULL);
+}
+
+static void test_refresh_service_drops_when_slot_vanished_or_changed(void)
+{
+    TEST_SECTION("KCFG-STALE: the SERVICE refuses a refresh whose slot is no longer active, and drops one whose slot "
+                 "has no readable name; a record for a new active slot starts a fresh batch");
+    int32_t id1 = kcfg_seed_slot();
+    int32_t id2 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Other", -1, &id2, reason, sizeof(reason)), "second slot");
+    TEST_CHECK(kiln_cfg_store_set_active_id_raw(id1, reason, sizeof(reason)), "A active");
+    uint16_t ids[] = { 0x0203u, 0x0205u };
+    uint16_t v[] = { 45u, 46u };
+    kcfg_stage(ids, v, 2, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(&ids[0], 1);
+    // the active id moves WITHOUT the switch hooks running: only the service-level check can catch it
+    s_store.active_id = id2;
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "dropped: recorded slot is no longer active");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f, "nothing merged into either slot");
+
+    // record-level re-target: pending for B, then the active slot becomes A and another id is recorded
+    s_store.active_id = id2;
+    kiln_cfg_store_refresh_active_pico_half(&ids[0], 1);
+    s_store.active_id = id1;
+    kiln_cfg_store_refresh_active_pico_half(&ids[1], 1);
+    TEST_CHECK(s_rf_n == 1 && s_rf_ids[0] == 0x0205u && s_rf_slot == id1,
+               "a record for a different active slot drops the old batch instead of mixing the two");
+
+    // name lookup failure: the refresh is dropped, not owed forever
+    s_rf_n = 0;
+    kiln_cfg_store_refresh_active_pico_half(&ids[0], 1);
+    s_store.active_id = 12345; // a slot id that does not exist
+    s_rf_slot = 12345;
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "an unreadable slot name drops the refresh (not owed forever)");
+    s_store.active_id = id1;
+}
+
+static void test_refresh_kept_when_save_as_new_fails(void)
+{
+    TEST_SECTION("KCFG-STALE LOW-6: a failed save-as-new keeps the refresh owed to the slot that stays active");
+    reset_state_cfg_fs();
+    TEST_CHECK(cfg_fs_init(KCFG_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    uint16_t id = 0x0203u;
+    kiln_cfg_store_refresh_active_pico_half(&id, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "owed to A");
+    kiln_cfg_store_cfg_fs_set_write_fn(ps02_failing_write);
+    int32_t id2 = -1;
+    TEST_CHECK(!kiln_cfg_store_save_current("Failing New", -1, &id2, reason, sizeof(reason)), "save-as-new fails");
+    kiln_cfg_store_cfg_fs_set_write_fn(NULL);
+    TEST_CHECK(kiln_cfg_store_get_active_id() == id1, "A is still active");
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "the refresh owed to A survives the failed save");
+}
+
+// ---- FWSLOT-L1..L4 ------------------------------------------------------------------------------------------------
+
+static bool kcfg_expected_has(uint16_t id)
+{
+    bool f = false;
+    (void)kcfg_expected_value(id, &f);
+    return f;
+}
+
+static void test_fwslot_l1_pending_ids_not_compared_until_dropped(void)
+{
+    TEST_SECTION("FWSLOT-L1: ids pending in the refresh table are left out of the divergence evaluation; they return when dropped");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD); // the Pico now holds the operator's value; the slot still holds 30
+    TEST_CHECK(kcfg_expected_has(0x0203u), "before the commit is recorded the id is compared (and would diverge)");
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "refresh owed");
+    {
+        bool f = false;
+        float exp = kcfg_expected_value(0x0203u, &f);
+        TEST_CHECK(f && exp == 45.0f, "owed: the pending id is expected at the RECORDED value (live 45 matches: no false warning)");
+    }
+    TEST_CHECK(kcfg_expected_has(0x0205u), "bystander ids are still compared");
+    uint16_t v50[] = { 50u };
+    kcfg_stage(ids, v50, 1, 0x00CE); // a non-intent change to the pending id inside the window
+    {
+        bool f = false;
+        float exp = kcfg_expected_value(0x0203u, &f);
+        TEST_CHECK(f && exp == 45.0f && exp != 50.0f,
+                   "a non-intent change to a pending id still diverges at once (expected stays the recorded 45, live is 50)");
+    }
+    // the service then drops the refresh (value changed since the commit)
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "service returns");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "refresh dropped");
+    {
+        bool f = false;
+        float exp = kcfg_expected_value(0x0203u, &f);
+        TEST_CHECK(f && exp == 30.0f, "dropped: the slot's own value is expected again, so the warning returns");
+    }
+}
+
+static void test_fwslot_l2_hash_failure_with_pending_merge_fails_the_save(void)
+{
+    TEST_SECTION("FWSLOT-L2: a hash/alloc failure while a merge is pending fails the save and keeps the refresh owed");
+    kcfg_seed_slot();
+    int32_t active = kiln_cfg_store_get_active_id();
+    uint32_t hash0 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(active, NULL, NULL, &hash0) && hash0 != 0, "baseline hash");
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    // The 2nd ZONES_CONFIG_BLOB_MAX_SIZE scratch of the save is populate's canonical buffer (the 1st is the export scratch).
+    s_ps_fail_size = ZONES_CONFIG_BLOB_MAX_SIZE;
+    s_ps_seen = 0;
+    s_ps_fail_nth = 2;
+    char reason[160] = {0};
+    TEST_CHECK(!kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "the refresh save FAILS");
+    s_ps_fail_nth = 0;
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "refresh stays owed");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f, "e->pico restored: the merged value was not kept");
+    uint32_t hash1 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(active, NULL, NULL, &hash1) && hash1 == hash0, "hash unchanged");
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "retry succeeds");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f && !kiln_cfg_store_pico_half_refresh_owed(), "merged once the failure clears");
+    uint32_t hash2 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(active, NULL, NULL, &hash2) && hash2 != hash0, "hash tracks the merge");
+}
+
+static void test_fwslot_l2b_hash_compute_failure_with_pending_merge_fails_the_save(void)
+{
+    TEST_SECTION("FWSLOT-L2b: the hash COMPUTE failing (not the alloc) while a merge is pending also fails the save");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    s_kcs_hash_fail = true;
+    char reason[160] = {0};
+    TEST_CHECK(!kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "the refresh save FAILS");
+    s_kcs_hash_fail = false;
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed() && kcfg_val(0x0203u) == 30.0f, "owed, merged value not kept");
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)) && kcfg_val(0x0203u) == 45.0f,
+               "retry succeeds");
+}
+
+static void test_fwslot_l3b_fail_count_resets_with_a_new_batch(void)
+{
+    TEST_SECTION("FWSLOT: the refresh failure count resets on a new batch and on a slot drop; due_now follows it");
+    reset_state_cfg_fs();
+    TEST_CHECK(cfg_fs_init(KCFG_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    uint16_t ids[] = { 0x0203u, 0x0205u, 0x0206u };
+    uint16_t v[] = { 30u, 10u, 20u };
+    kcfg_stage(ids, v, 3, 0x00CC);
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)), "seed capture");
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_due_now(), "owed and never failed: due on the next tick");
+    kiln_cfg_store_cfg_fs_set_write_fn(ps02_failing_write);
+    for (int i = 0; i < 3; i++) {
+        TEST_CHECK(!kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "failure");
+    }
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed() && !kiln_cfg_store_pico_half_refresh_due_now(),
+               "after a failure it is owed but no longer due on the next tick (5 s interval applies)");
+    pico_half_dirty_drop_if_owned_by(kiln_cfg_store_get_active_id());
+    TEST_CHECK(s_rf_fail_n == 0, "a slot drop resets the failure count");
+    s_rf_fail_n = 3;
+    s_rf_n = 0;
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    TEST_CHECK(s_rf_fail_n == 0, "recording a new batch resets the failure count");
+    for (int i = 0; i < 4; i++) {
+        TEST_CHECK(!kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "failure (fresh batch)");
+    }
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "still owed after 4 fresh failures: stale count did not carry over");
+    kiln_cfg_store_cfg_fs_set_write_fn(NULL);
+}
+
+static void test_fwslot_l3_unsaveable_refresh_is_dropped(void)
+{
+    TEST_SECTION("FWSLOT-L3: 5 consecutive refresh save failures, or a quarantined store, drop the refresh");
+    reset_state_cfg_fs();
+    TEST_CHECK(cfg_fs_init(KCFG_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    uint16_t ids[] = { 0x0203u, 0x0205u, 0x0206u };
+    uint16_t v[] = { 30u, 10u, 20u };
+    kcfg_stage(ids, v, 3, 0x00CC);
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)), "seed capture");
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    kiln_cfg_store_cfg_fs_set_write_fn(ps02_failing_write);
+    for (int i = 1; i <= 4; i++) {
+        TEST_CHECK(!kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "failure reported");
+        TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "still owed before the 5th failure");
+    }
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "5th failure gives up");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "refresh dropped: the normal recapture path is unblocked");
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    TEST_CHECK(kiln_cfg_store_pico_half_refresh_owed(), "re-recorded");
+    s_quarantined = true;
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "quarantined: handled");
+    s_quarantined = false;
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "quarantined store drops the refresh at once");
+    kiln_cfg_store_cfg_fs_set_write_fn(NULL);
+}
+
+extern unsigned g_main_exe_worker_dispatches;
+extern bool g_flash_hop_stub_on_worker;
+static bool s_l4_write_on_worker = false;
+static esp_err_t l4_failing_write_on_worker(const char *path, const void *data, size_t len)
+{
+    (void)path; (void)data; (void)len;
+    s_l4_write_on_worker = uart_bridge_ext_is_on_flash_worker();
+    return ESP_FAIL;
+}
+
+static void test_fwslot_l4_http_save_runs_on_the_flash_worker(void)
+{
+    TEST_SECTION("FWSLOT-L4 (SEQUENTIAL simulation, not a concurrent race): kiln_cfg_store_save_current() runs on the flash worker; "
+                 "a failed save rolls back and a later writer's result is not undone");
+    reset_state_cfg_fs();
+    TEST_CHECK(cfg_fs_init(KCFG_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    unsigned d0 = g_main_exe_worker_dispatches;
+    TEST_CHECK(kiln_cfg_store_save_current("Alpha", -1, &id1, reason, sizeof(reason)), "first save");
+    TEST_CHECK(g_main_exe_worker_dispatches > d0, "the save was dispatched onto the flash worker");
+    // Writer A fails while on the worker; its rollback must not survive writer B's later save.
+    s_l4_write_on_worker = false;
+    kiln_cfg_store_cfg_fs_set_write_fn(l4_failing_write_on_worker);
+    TEST_CHECK(!kiln_cfg_store_save_current("Writer A", id1, NULL, reason, sizeof(reason)), "A fails");
+    kiln_cfg_store_cfg_fs_set_write_fn(NULL);
+    TEST_CHECK(s_l4_write_on_worker, "A's cfg write executed on the flash worker, not on the caller's task");
+    char name[KILN_CFG_NAME_MAX_LEN + 1];
+    TEST_CHECK(kiln_cfg_store_get_name(id1, name, sizeof(name)) && strcmp(name, "Alpha") == 0, "A rolled back");
+    TEST_CHECK(kiln_cfg_store_save_current("Writer B", id1, NULL, reason, sizeof(reason)), "B succeeds");
+    TEST_CHECK(kiln_cfg_store_get_name(id1, name, sizeof(name)) && strcmp(name, "Writer B") == 0, "B's result survives");
+    // Already on the worker (an autosave job calling in): inline, no nested dispatch.
+    unsigned d1 = g_main_exe_worker_dispatches;
+    g_flash_hop_stub_on_worker = true;
+    TEST_CHECK(kiln_cfg_store_save_current("Writer C", id1, NULL, reason, sizeof(reason)), "C on the worker succeeds");
+    g_flash_hop_stub_on_worker = false;
+    TEST_CHECK(g_main_exe_worker_dispatches == d1, "no nested dispatch from the worker");
+}
+
+extern void test_main_exe_worker_set_submit_err(esp_err_t err);
+
+static void test_fwslot_l4_worker_unavailable_is_a_persist_failure(void)
+{
+    TEST_SECTION("FWSLOT-L4: a flash worker that cannot be reached is a STORAGE fault (answers 500), not a bad request");
+    reset_state_cfg_fs();
+    TEST_CHECK(cfg_fs_init(KCFG_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    char reason[160] = {0};
+    int32_t id = -1;
+    test_main_exe_worker_set_submit_err(ESP_ERR_INVALID_STATE);
+    bool ok = kiln_cfg_store_save_current("Nowhere", -1, &id, reason, sizeof(reason));
+    test_main_exe_worker_set_submit_err(ESP_OK);
+    TEST_CHECK(!ok, "the save fails");
+    TEST_CHECK(kiln_cfg_store_reason_is_persist_failure(reason), "the reason carries KILN_CFG_PERSIST_FAIL_TEXT (HTTP 500)");
+}
+
+static void test_fwslot_l4_all_mutations_run_on_the_worker(void)
+{
+    TEST_SECTION("FWSLOT-L4: clone, rename and delete are dispatched onto the flash worker (apply dispatches only its tail)");
+    int32_t id1 = kcfg_seed_slot();
+    char reason[160] = {0};
+    int32_t id2 = -1;
+    unsigned d = g_main_exe_worker_dispatches;
+    TEST_CHECK(kiln_cfg_store_clone(id1, "Copy", &id2, reason, sizeof(reason)), "clone succeeds");
+    TEST_CHECK(g_main_exe_worker_dispatches == d + 1, "clone ran on the worker");
+    d = g_main_exe_worker_dispatches;
+    TEST_CHECK(kiln_cfg_store_rename_ex(id2, "Copy Two", reason, sizeof(reason)), "rename succeeds");
+    TEST_CHECK(g_main_exe_worker_dispatches == d + 1, "rename ran on the worker");
+    d = g_main_exe_worker_dispatches;
+    TEST_CHECK(kiln_cfg_store_delete(id2, false, reason, sizeof(reason)), "delete succeeds");
+    TEST_CHECK(g_main_exe_worker_dispatches == d + 1, "delete ran on the worker");
+    test_main_exe_worker_set_submit_err(ESP_FAIL);
+    TEST_CHECK(!kiln_cfg_store_rename_ex(id1, "Nope", reason, sizeof(reason)) &&
+                   kiln_cfg_store_reason_is_persist_failure(reason),
+               "rename with an unreachable worker is a persist failure");
+    TEST_CHECK(!kiln_cfg_store_clone(id1, "Nope2", &id2, reason, sizeof(reason)) &&
+                   kiln_cfg_store_reason_is_persist_failure(reason),
+               "clone with an unreachable worker is a persist failure");
+    test_main_exe_worker_set_submit_err(ESP_OK);
+}
+
+static void test_fwslot_l4_rename_then_refresh_save_keeps_the_new_name_sequential(void)
+{
+    TEST_SECTION("FWSLOT-L4 (SEQUENTIAL simulation, not a concurrent race): a rename followed by a refresh save keeps the new "
+                 "name");
+    int32_t id1 = kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    kiln_cfg_store_refresh_active_pico_half(ids, 1);
+    char reason[160] = {0};
+    TEST_CHECK(kiln_cfg_store_rename_ex(id1, "Renamed Kiln", reason, sizeof(reason)), "rename while a refresh is owed");
+    TEST_CHECK(kiln_cfg_store_service_pico_half_refresh(reason, sizeof(reason)), "refresh service saves");
+    char name[KILN_CFG_NAME_MAX_LEN + 1];
+    TEST_CHECK(kiln_cfg_store_get_name(id1, name, sizeof(name)) && strcmp(name, "Renamed Kiln") == 0,
+               "the renamed slot keeps its new name through the refresh save");
+    TEST_CHECK(kcfg_val(0x0203u) == 45.0f, "and the refresh landed");
+}
+
+static void test_unsanctioned_divergence_still_blocks_autosave_recapture(void)
+{
+    TEST_SECTION("KCFG-STALE: a divergence NOT announced by an operator-intent commit still defers the autosave "
+                 "Pico-half recapture, leaves the slot untouched and owes no refresh");
+    kcfg_seed_slot();
+    uint16_t ids[] = { 0x0203u };
+    uint16_t v45[] = { 45u };
+    kcfg_stage(ids, v45, 1, 0x00CD);
+    s_stub_standing_diverged = true;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_autosave_from_live(reason, sizeof(reason)), "autosave reports no failure");
+    TEST_CHECK(kcfg_val(0x0203u) == 30.0f, "slot value NOT laundered to the Pico's 45");
+    TEST_CHECK(kiln_cfg_store_pico_half_recapture_pending(), "recapture stays deferred");
+    TEST_CHECK(!kiln_cfg_store_pico_half_refresh_owed(), "no sanctioned-commit refresh is owed");
+    s_stub_standing_diverged = false;
 }
 
 static void test_set_active_id_raw_drops_pending_flag_owned_by_old_slot(void)
@@ -4718,6 +6011,7 @@ void run_test_kiln_cfg_store(void)
     test_nvs_load_store_migrates_v2_blob_at_full_size();
     test_v2_blob_never_blindly_reinterpreted_as_v3();
     test_frozen_v1_v2_blobs_migrate_to_v3();
+    test_frozen_v3_blob_migrates_to_v4();
     test_frozen_blobs_with_corrupted_byte_rejected();
     test_nvs_load_store_second_call_does_not_see_first_calls_data();
     test_nvs_load_store_v1_migration_malloc_failure_leaves_defaults();
@@ -4741,8 +6035,12 @@ void run_test_kiln_cfg_store(void)
     test_persmed_older_file_migrates_and_clear_keeps_copy();
 
     test_export_import_new_slot_round_trip();
+    test_v27_package_hash_is_padding_independent_and_round_trips();
+    test_v26_package_hashed_by_pre_c1_firmware_imports();
     test_export_package_json_never_contains_or_disturbs_credential();
     test_import_refuses_malformed();
+    test_import_refuses_thermo_count_zero();
+    test_validate_zero_zone_order_and_identity();
     test_import_refuses_newer_pkg_schema_nothing_written();
     test_import_refuses_hash_mismatch_nothing_written();
     test_import_reports_failure_when_persist_fails();
@@ -4758,6 +6056,9 @@ void run_test_kiln_cfg_store(void)
     test_hardware_differs_message_fits_longest_label();
     test_apply_allows_hardware_mismatch_with_ack();
     test_apply_refuses_live_ceiling_tighter_than_zone_max();
+    test_v28_slot_boot_rehash_decodes_before_hashing();
+    test_v28_slot_apply_ceiling_check_decodes();
+    test_v28_package_import_validates_the_decoded_struct();
     test_apply_skips_live_ceiling_check_when_live_unset();
     test_autosave_from_live_noop_with_no_active_config();
     test_autosave_from_live_updates_active_slot_and_hash();
@@ -4769,6 +6070,31 @@ void run_test_kiln_cfg_store(void)
     test_autosave_from_live_suppressed_while_diverged();
     test_autosave_from_live_suppressed_while_swap_pending();
     test_recapture_pico_half_confirmed_bypasses_divergence_gate();
+    test_refresh_derived_dependents();
+    test_refresh_selective_merge_leaves_other_divergence();
+    test_refresh_dropped_when_committed_value_changes_again();
+    test_refresh_no_active_slot_is_noop();
+    test_refresh_dropped_on_slot_switch();
+    test_refresh_commit_during_job_is_not_lost();
+    test_refresh_merges_the_verified_value_not_a_reread();
+    test_refresh_overflow_latches_and_drops_the_batch();
+    test_refresh_table_holds_every_pico_param();
+    test_refresh_never_records_abs_max();
+    test_refresh_dependents_only_if_changed_by_the_commit();
+    test_refresh_snapshot_dropped_when_a_refetch_landed_before_the_send();
+    test_refresh_service_holds_during_restore();
+    test_refresh_service_drops_when_slot_vanished_or_changed();
+    test_refresh_kept_when_save_as_new_fails();
+    test_fwslot_l1_pending_ids_not_compared_until_dropped();
+    test_fwslot_l2_hash_failure_with_pending_merge_fails_the_save();
+    test_fwslot_l2b_hash_compute_failure_with_pending_merge_fails_the_save();
+    test_fwslot_l3_unsaveable_refresh_is_dropped();
+    test_fwslot_l3b_fail_count_resets_with_a_new_batch();
+    test_fwslot_l4_http_save_runs_on_the_flash_worker();
+    test_fwslot_l4_worker_unavailable_is_a_persist_failure();
+    test_fwslot_l4_all_mutations_run_on_the_worker();
+    test_fwslot_l4_rename_then_refresh_save_keeps_the_new_name_sequential();
+    test_unsanctioned_divergence_still_blocks_autosave_recapture();
     test_recapture_pico_half_confirmed_suppressed_while_swap_pending();
     test_apply_autosave_targets_incoming_slot_via_real_override();
     test_autosave_defers_when_cache_generation_moved_since_latch_evaluated();

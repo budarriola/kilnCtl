@@ -1,0 +1,59 @@
+case	bracket	level	setting	rule_fired	fire_C	lowered_by_C	base(state,T_test,end)	new(state,T_test,end)	new_ends_with	closest_slope_C_per_min(uc>=.95,lag>=5)	margin_to_-0.05	new_falls_below_threshold_samples
+asrun_def_t80	asrun	default 948.5	top -20%	no	-	-	DONE, 716 C, 13 h 37 min, 0x10346	DONE, 716 C, 13 h 37 min, 0x10346	dwell ended at the 4 h maximum without settling: flagge	n/a (never uc>=.95 with lag>=5)	-	0
+asrun_def_t90	asrun	default 948.5	top -10%	no	-	-	NOT DONE, nan C, 5 h 48 min, 0x00000	NOT DONE, nan C, 5 h 48 min, 0x00000		n/a (never uc>=.95 with lag>=5)	-	0
+asrun_t100	asrun	cone6 1222.2	stock	no	-	-	DONE, 887 C, 9 h 58 min, 0x04000	DONE, 887 C, 9 h 58 min, 0x04000	zone 3: element weak or dead, or too slow for the 16 h 	n/a (never uc>=.95 with lag>=5)	-	0
+asrun_t70	asrun	cone6 1222.2	top -30%	no	-	-	DONE, 726 C, 7 h 22 min, 0x04000	DONE, 726 C, 7 h 22 min, 0x04000	zone 3: element weak or dead, or too slow for the 16 h 	n/a (never uc>=.95 with lag>=5)	-	0
+asrun_t75	asrun	cone6 1222.2	top -25%	no	-	-	DONE, 756 C, 7 h 50 min, 0x04000	DONE, 756 C, 7 h 50 min, 0x04000	zone 3: element weak or dead, or too slow for the 16 h 	n/a (never uc>=.95 with lag>=5)	-	0
+asrun_t78	asrun	cone6 1222.2	top -22%	no	-	-	DONE, 766 C, 7 h 48 min, 0x04000	DONE, 766 C, 7 h 48 min, 0x04000	zone 3: element weak or dead, or too slow for the 16 h 	n/a (never uc>=.95 with lag>=5)	-	0
+asrun_t80	asrun	cone6 1222.2	top -20%	no	-	-	DONE, 773 C, 7 h 53 min, 0x04000	DONE, 773 C, 7 h 53 min, 0x04000	zone 3: element weak or dead, or too slow for the 16 h 	n/a (never uc>=.95 with lag>=5)	-	0
+asrun_t82	asrun	cone6 1222.2	top -18%	no	-	-	DONE, 818 C, 8 h 25 min, 0x04000	DONE, 818 C, 8 h 25 min, 0x04000	zone 2: element weak or dead, or too slow for the 16 h 	n/a (never uc>=.95 with lag>=5)	-	0
+asrun_t85	asrun	cone6 1222.2	top -15%	no	-	-	DONE, 800 C, 8 h 27 min, 0x04000	DONE, 800 C, 8 h 27 min, 0x04000	zone 3: element weak or dead, or too slow for the 16 h 	n/a (never uc>=.95 with lag>=5)	-	0
+asrun_t90	asrun	cone6 1222.2	top -10%	no	-	-	DONE, 817 C, 8 h 26 min, 0x04000	DONE, 817 C, 8 h 26 min, 0x04000	zone 3: element weak or dead, or too slow for the 16 h 	n/a (never uc>=.95 with lag>=5)	-	0
+asrun_t95	asrun	cone6 1222.2	top element -5%	no	-	-	DONE, 840 C, 9 h 06 min, 0x04000	DONE, 840 C, 9 h 06 min, 0x04000	zone 3: element weak or dead, or too slow for the 16 h 	n/a (never uc>=.95 with lag>=5)	-	0
+high_def_t80	high	default 948.5	top -20%	yes	766.0	182	DONE, 948 C, 11 h 43 min, 0x0008E	DONE, 766 C, 14 h 14 min, 0x10346	dwell ended at the 4 h maximum without settling: flagge	1.087	+1.137	0
+high_def_t90	high	default 948.5	top -10%	yes	804.8	144	DONE, 948 C, 10 h 37 min, 0x0008E	DONE, 805 C, 14 h 20 min, 0x10146	dwell ended at the 4 h maximum, stationary but u_inf no	1.253	+1.303	0
+high_pwr085	high	cone6 1222.2	all x0.85	no	-	-	DONE, nan C, 9 h 53 min, 0x00027	DONE, nan C, 9 h 53 min, 0x00027	checkpoint stop: no headroom measured (or the run estim	n/a (never uc>=.95 with lag>=5)	-	0
+high_pwr120_t80	high	cone6 1222.2	all x1.2, top -20% rel. mid	no	-	-	DONE, 926 C, 12 h 44 min, 0x10146	DONE, 926 C, 12 h 44 min, 0x10146	dwell measured at T_test (stationary, u_inf converged):	0.035	+0.085	0
+high_ramp150	high	cone6 1222.2	max ramp 150 C/h	yes	958.2	264	DONE, 990 C, 15 h 27 min, 0x4010146	NOT DONE, 958 C, 13 h 47 min, 0x4000046	ABORT element weak or dead (guard)	n/a (never uc>=.95 with lag>=5)	-	0
+high_ramp600	high	cone6 1222.2	max ramp 600	yes	983.3	239	DONE, 1007 C, 12 h 05 min, 0x000C6	DONE, 983 C, 12 h 22 min, 0x00846	the zones did not settle within 4 h of the hold at T_te	1.118	+1.168	0
+high_ramp900	high	cone6 1222.2	max ramp 900	yes	983.3	239	DONE, 1007 C, 12 h 05 min, 0x000C6	DONE, 983 C, 12 h 22 min, 0x00846	the zones did not settle within 4 h of the hold at T_te	1.118	+1.168	0
+high_t100	high	cone6 1222.2	stock	no	-	-	DONE, 931 C, 14 h 35 min, 0x10346	DONE, 931 C, 14 h 35 min, 0x10346	dwell ended at the 4 h maximum without settling: flagge	n/a (never uc>=.95 with lag>=5)	-	0
+high_t70	high	cone6 1222.2	top -30%	no	-	-	DONE, 890 C, 11 h 13 min, 0x04000	DONE, 890 C, 11 h 13 min, 0x04000	zone 3: element weak or dead, or at its reachable maxim	n/a (never uc>=.95 with lag>=5)	-	0
+high_t75	high	cone6 1222.2	top -25%	no	-	-	DONE, nan C, 9 h 45 min, 0x00015	DONE, nan C, 9 h 45 min, 0x00015	checkpoint stop: no headroom measured (or the run estim	n/a (never uc>=.95 with lag>=5)	-	0
+high_t78	high	cone6 1222.2	top -22%	no	-	-	DONE, nan C, 9 h 46 min, 0x00015	DONE, nan C, 9 h 46 min, 0x00015	checkpoint stop: no headroom measured (or the run estim	n/a (never uc>=.95 with lag>=5)	-	0
+high_t80	high	cone6 1222.2	top -20%	no	-	-	DONE, nan C, 9 h 43 min, 0x00027	DONE, nan C, 9 h 43 min, 0x00027	checkpoint stop: no headroom measured (or the run estim	n/a (never uc>=.95 with lag>=5)	-	0
+high_t82	high	cone6 1222.2	top -18%	no	-	-	DONE, nan C, 9 h 27 min, 0x00035	DONE, nan C, 9 h 27 min, 0x00035	checkpoint stop: no headroom measured (or the run estim	n/a (never uc>=.95 with lag>=5)	-	0
+high_t85	high	cone6 1222.2	top -15%	no	-	-	DONE, nan C, 9 h 13 min, 0x00015	DONE, nan C, 9 h 13 min, 0x00015	checkpoint stop: no headroom measured (or the run estim	n/a (never uc>=.95 with lag>=5)	-	0
+high_t85_ramp150	high	cone6 1222.2	top -15%, ramp 150	no	-	-	DONE, nan C, 10 h 00 min, 0x00027	DONE, nan C, 10 h 00 min, 0x00027	checkpoint stop: no headroom measured (or the run estim	n/a (never uc>=.95 with lag>=5)	-	0
+high_t85_ramp600	high	cone6 1222.2	top -15%, ramp 600	no	-	-	DONE, 918 C, 9 h 46 min, 0x000C6	DONE, 918 C, 9 h 46 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	-0.030	+0.020	0
+high_t85_ramp900	high	cone6 1222.2	top -15%, ramp 900	no	-	-	DONE, 918 C, 9 h 46 min, 0x000C6	DONE, 918 C, 9 h 46 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	-0.030	+0.020	0
+high_t90	high	cone6 1222.2	top -10%	no	-	-	DONE, 920 C, 10 h 20 min, 0x000C6	DONE, 920 C, 10 h 20 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	-0.038	+0.012	0
+high_t95	high	cone6 1222.2	top element -5%	no	-	-	DONE, 923 C, 15 h 38 min, 0x10146	DONE, 923 C, 15 h 38 min, 0x10146	dwell ended at the 4 h maximum, stationary but u_inf no	n/a (never uc>=.95 with lag>=5)	-	0
+low_t100	low	cone6 1222.2	stock	yes	1011.8	210	DONE, 1220 C, 14 h 30 min, 0x80400C	DONE, 1012 C, 16 h 00 min, 0x10344	whole-run limit of 16 h reached in the dwell: flagged d	1.153	+1.204	0
+low_t70	low	cone6 1222.2	top -30%	no	-	-	DONE, nan C, 9 h 21 min, 0x00015	DONE, nan C, 9 h 21 min, 0x00015	checkpoint stop: no headroom measured (or the run estim	n/a (never uc>=.95 with lag>=5)	-	0
+low_t75	low	cone6 1222.2	top -25%	no	-	-	DONE, nan C, 9 h 10 min, 0x00015	DONE, nan C, 9 h 10 min, 0x00015	checkpoint stop: no headroom measured (or the run estim	n/a (never uc>=.95 with lag>=5)	-	0
+low_t78	low	cone6 1222.2	top -22%	yes	955.3	267	NOT DONE, 1123 C, 14 h 14 min, 0x80000E	DONE, 955 C, 11 h 51 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	0.026	+0.076	0
+low_t80	low	cone6 1222.2	top -20%	yes	957.6	265	NOT DONE, 1139 C, 14 h 14 min, 0x80000E	DONE, 958 C, 12 h 15 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	0.034	+0.084	0
+low_t82	low	cone6 1222.2	top -18%	yes	960.1	262	NOT DONE, 1152 C, 14 h 14 min, 0x80000E	DONE, 960 C, 12 h 56 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	n/a (never uc>=.95 with lag>=5)	-	0
+low_t85	low	cone6 1222.2	top -15%	yes	963.0	259	NOT DONE, 1171 C, 14 h 14 min, 0x80000E	DONE, 963 C, 15 h 20 min, 0x10146	dwell measured at T_test (stationary, u_inf converged):	n/a (never uc>=.95 with lag>=5)	-	0
+low_t90	low	cone6 1222.2	top -10%	yes	967.6	255	NOT DONE, 1202 C, 14 h 08 min, 0x80000E	NOT DONE, 968 C, 15 h 59 min, 0x00046	ABORT element weak or dead (guard)	1.042	+1.092	0
+low_t95	low	cone6 1222.2	top element -5%	no	-	-	DONE, 933 C, 12 h 12 min, 0x10144	DONE, 933 C, 12 h 12 min, 0x10144	dwell measured at T_test (stationary, u_inf converged):	n/a (never uc>=.95 with lag>=5)	-	0
+nom_def_t80	nom	default 948.5	top -20%	yes	834.9	114	DONE, 948 C, 11 h 09 min, 0x0008E	NOT DONE, 835 C, 13 h 49 min, 0x00046	ABORT element weak or dead (guard)	1.123	+1.173	0
+nom_def_t90	nom	default 948.5	top -10%	no	-	-	DONE, 948 C, 13 h 08 min, 0x0080E	DONE, 948 C, 13 h 08 min, 0x0080E	the zones did not settle within 4 h of the hold at T_te	n/a (never uc>=.95 with lag>=5)	-	0
+nom_pwr085	nom	cone6 1222.2	all x0.85	no	-	-	DONE, nan C, 9 h 47 min, 0x00027	DONE, nan C, 9 h 47 min, 0x00027	checkpoint stop: no headroom measured (or the run estim	n/a (never uc>=.95 with lag>=5)	-	0
+nom_pwr120_t80	nom	cone6 1222.2	all x1.2, top -20% rel. mid	yes	976.8	245	NOT DONE, 1164 C, 12 h 10 min, 0x00046	DONE, 977 C, 15 h 14 min, 0x10146	dwell measured at T_test (stationary, u_inf converged):	1.194	+1.244	0
+nom_ramp150	nom	cone6 1222.2	max ramp 150 C/h	no	-	-	DONE, 936 C, 15 h 33 min, 0x40344	DONE, 936 C, 15 h 33 min, 0x40344	relay measured: four settled cycles (cap suppressed 0)	n/a (never uc>=.95 with lag>=5)	-	0
+nom_ramp600	nom	cone6 1222.2	max ramp 600	yes	1003.4	219	DONE, 1222 C, 12 h 35 min, 0x0008E	DONE, 1003 C, 12 h 19 min, 0x00846	the zones did not settle within 4 h of the hold at T_te	1.378	+1.428	0
+nom_ramp900	nom	cone6 1222.2	max ramp 900	yes	1003.4	219	DONE, 1222 C, 12 h 35 min, 0x0008E	DONE, 1003 C, 12 h 19 min, 0x00846	the zones did not settle within 4 h of the hold at T_te	1.378	+1.428	0
+nom_t100	nom	cone6 1222.2	stock	yes	976.1	246	DONE, 1210 C, 14 h 26 min, 0x80008C	DONE, 976 C, 13 h 38 min, 0x10144	dwell measured at T_test (stationary, u_inf converged):	1.033	+1.083	0
+nom_t70	nom	cone6 1222.2	top -30%	no	-	-	DONE, 908 C, 11 h 54 min, 0x000C6	DONE, 908 C, 11 h 54 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	-0.014	+0.036	0
+nom_t75	nom	cone6 1222.2	top -25%	no	-	-	NOT DONE, 916 C, 10 h 09 min, 0x00046	NOT DONE, 916 C, 10 h 09 min, 0x00046		n/a (never uc>=.95 with lag>=5)	-	0
+nom_t78	nom	cone6 1222.2	top -22%	no	-	-	DONE, 918 C, 10 h 34 min, 0x000C6	DONE, 918 C, 10 h 34 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	-0.045	+0.005	0
+nom_t80	nom	cone6 1222.2	top -20%	yes	946.6	276	NOT DONE, 995 C, 11 h 45 min, 0x00046	NOT DONE, 947 C, 10 h 46 min, 0x00046	ABORT element weak or dead (guard)	-0.081	-0.031	1
+nom_t82	nom	cone6 1222.2	top -18%	yes	949.6	273	NOT DONE, 1021 C, 12 h 12 min, 0x00046	DONE, 950 C, 11 h 08 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	-0.048	+0.002	0
+nom_t85	nom	cone6 1222.2	top -15%	yes	954.5	268	DONE, 1093 C, 13 h 42 min, 0x000C6	DONE, 954 C, 11 h 27 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	0.018	+0.068	0
+nom_t85_ramp150	nom	cone6 1222.2	top -15%, ramp 150	no	-	-	DONE, 921 C, 12 h 54 min, 0x40000C6	DONE, 921 C, 12 h 54 min, 0x40000C6	zone 3: element weak or dead, or at its reachable maxim	0.032	+0.082	0
+nom_t85_ramp600	nom	cone6 1222.2	top -15%, ramp 600	yes	959.4	263	DONE, 1018 C, 11 h 19 min, 0x000C6	DONE, 959 C, 11 h 01 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	0.025	+0.075	0
+nom_t85_ramp900	nom	cone6 1222.2	top -15%, ramp 900	yes	959.4	263	DONE, 1018 C, 11 h 19 min, 0x000C6	DONE, 959 C, 11 h 01 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	0.025	+0.075	0
+nom_t90	nom	cone6 1222.2	top -10%	yes	960.3	262	NOT DONE, 1133 C, 14 h 09 min, 0x80000E	DONE, 960 C, 12 h 51 min, 0x000C6	zone 3: element weak or dead, or at its reachable maxim	n/a (never uc>=.95 with lag>=5)	-	0
+nom_t95	nom	cone6 1222.2	top element -5%	no	-	-	DONE, 929 C, 14 h 48 min, 0x10346	DONE, 929 C, 14 h 48 min, 0x10346	dwell ended at the 4 h maximum without settling: flagge	n/a (never uc>=.95 with lag>=5)	-	0

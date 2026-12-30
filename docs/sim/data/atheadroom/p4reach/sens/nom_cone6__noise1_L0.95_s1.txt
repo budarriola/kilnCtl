@@ -1,0 +1,4 @@
+  detail zone HRC FIRE n=3323 zone 2 level 976.5 P 0.834 thr 0.80 multi
+  T_test 976.5 (T* 947.7, true hold max 0.889) dwell 7200 s K_i err 0.069 w_i err 0.078 k' 0.0000 0.0000 0.0000
+  owner: ticks=48892 (13.6 h) state=5 flags=0x10144 cp_tick=29641 peak=986 tau_climb=39836 s est_cp=27548 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/26229/29642/33229/41989/0/48892 reason="dwell measured at T_test (station
+autotune: state 5 (DONE) flags 0x10144, ended at 48892 s (13.58 h), T_test 976 C, dwell 7200 s, peak 986 C, reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"

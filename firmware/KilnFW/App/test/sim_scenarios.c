@@ -33,7 +33,7 @@
 //     always KI_ACTIVE -- see that flag's own comment for why).
 //
 // WHAT THIS LINKS, REAL PRODUCTION CODE, NO MIRROR: pid.c, pid_fuzzy.c,
-// pid_autotune.c, firing_score.c, sim_plant.c. The only "mirrored" logic
+// the removed pid_autotune.c, firing_score.c, sim_plant.c. The only "mirrored" logic
 // here is orchestration (which functions get called in which order), same
 // posture sim_fuzzy_closedloop.c's own header comment documents and
 // justifies -- read that file first if anything below looks unfamiliar,
@@ -54,8 +54,9 @@
 // (unsharded) pass -- see the `if (of > 1)` early return below.
 #include "../drivers/control/pid.h"
 #include "../drivers/control/pid_autotune.h"
+#include "sim_mistune.h"
 #include "../drivers/control/pid_fuzzy.h"
-#include "../drivers/control/firing_score.h"
+#include "firing_score.h"
 #include "sim_high_temp.h"
 #include "sim_plant.h"
 #include "sim_scenario_table.h"
@@ -203,10 +204,10 @@ static bool run_firing(const sim_scenario_t *sc, sim_arm_t arm, const float *sta
     model.tau_consistent_with_gain = true;
     model.extrapolation_converged = true;
 
-    autotune_gains_t gains = pid_autotune_tune_from_fopdt(&model, AUTOTUNE_RULE_SIMC, 0.0f);
+    autotune_gains_t gains = sim_simc_pid(&model, 0.0f);
     if (gains.refusal != AUTOTUNE_REFUSAL_OK) {
         snprintf(out->refusal_reason, sizeof(out->refusal_reason),
-                 "pid_autotune_tune_from_fopdt() refused: %s", gains.refusal_reason);
+                 "sim_simc_pid() refused: %s", gains.refusal_reason);
         return false;
     }
     float base_kp = gains.kp, base_ki = gains.ki, base_kd = gains.kd;
@@ -307,7 +308,7 @@ static bool run_firing(const sim_scenario_t *sc, sim_arm_t arm, const float *sta
             seg_model.settled = true;
             seg_model.tau_consistent_with_gain = true;
             seg_model.extrapolation_converged = true;
-            autotune_gains_t seg_gains = pid_autotune_tune_from_fopdt(&seg_model, AUTOTUNE_RULE_SIMC, 0.0f);
+            autotune_gains_t seg_gains = sim_simc_pid(&seg_model, 0.0f);
             if (seg_gains.refusal != AUTOTUNE_REFUSAL_OK) {
                 snprintf(out->refusal_reason, sizeof(out->refusal_reason),
                          "S11 per-segment retune refused at start_temp=%.1f: %s",

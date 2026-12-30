@@ -218,6 +218,40 @@ def test_every_file_is_posted_with_raw_flag():
         assert u.endswith("&raw=1"), u
 
 
+def test_old_archive_with_removed_feature_files_restores_cleanly():
+    """An archive taken before the trial-and-error tuner was removed still lists iter_tune.bin: restore
+    skips it (no POST, no error), counts only what it wrote, and the dry run reports the same."""
+    posted: list = []
+
+    def fake_urlopen(req, timeout=None):
+        posted.append(req.full_url)
+        return _FakeResponse(b"{\"ok\":true}")
+
+    files = {n: {"size_bytes": 1, "data_base64": base64.b64encode(b"x").decode()}
+             for n in ("unit_pref.dat", "iter_tune.bin", "iter_tune.bin.bad")}
+    with unittest.mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        ok, message, decoded = fbb.restore_cfgfs_files("10.0.0.5", files, 5.0)
+        ok_dry, message_dry, _ = fbb.restore_cfgfs_files("10.0.0.5", files, 5.0, dry_run=True)
+    assert ok and ok_dry, (message, message_dry)
+    assert len(posted) == 1 and "name=unit_pref.dat&" in posted[0], posted
+    assert "restored 1 cfg file(s)" in message and "2 file(s) from a removed feature skipped" in message
+    assert "validated 1 cfg file(s)" in message_dry
+    assert list(decoded) == ["unit_pref.dat"]
+
+
+def test_damaged_removed_feature_file_does_not_refuse_the_restore():
+    """The retired entry comes first and is truncated: the live settings behind it still land, and a POST
+    failure counts only files that were really written."""
+    files = {"iter_tune.bin": {"size_bytes": 99, "data_base64": "!!"},
+             "unit_pref.dat": {"size_bytes": 1, "data_base64": base64.b64encode(b"x").decode()}}
+    with unittest.mock.patch("urllib.request.urlopen", side_effect=lambda req, timeout=None: _FakeResponse(b"{}")):
+        ok, message, _ = fbb.restore_cfgfs_files("10.0.0.5", files, 5.0)
+    assert ok and "restored 1 cfg file(s)" in message, message
+    with unittest.mock.patch("urllib.request.urlopen", side_effect=OSError("gone")):
+        ok, message, _ = fbb.restore_cfgfs_files("10.0.0.5", files, 5.0)
+    assert not ok and "after 0 prior file(s)" in message, message
+
+
 def test_refused_file_does_not_abort_rest_of_restore():
     """A 400 on one file is recorded, the rest are still written, result is a failure naming it."""
     posted: list = []

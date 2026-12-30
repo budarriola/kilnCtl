@@ -97,7 +97,7 @@ Fix suggestion: whitelist the RHS token stream instead of a character class
 against named enum constants), reject any operator-assignment to `NAME` other
 than `=`/`|=`, and reject any `&NAME` in the body.
 
-Today's single resolved site (`autotune_engine_guard.c:184-188`) is correct, so
+Today's single resolved site (`autotune_engine_guard.c`) is correct, so
 this is a check-robustness gap, not a live defect.
 
 ### LOW-4: source-order test is fragile in both directions and does not pin the run-faulted term

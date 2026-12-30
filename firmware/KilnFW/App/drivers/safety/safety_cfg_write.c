@@ -39,6 +39,7 @@
 
 #include "estop_verification.h"
 #include "kilnlink/kilnlink_commit_config_rejected.h"
+#include "kilnlink/kilnlink_set_param.h" /* KILNLINK_SET_PARAM_DISCARD_STAGED_ID, M3 */
 #include "safety_ceiling_policy.h" /* safety_ceiling_refusal_class_t */
 #include "safety_ceiling_sync.h"   /* SAFETY_PARAM_ID_ABS_MAX_TEMP_C -- the
                                     * ceiling field apply_package_and_confirm()
@@ -46,6 +47,7 @@
                                     * header includes only safety_ceiling_
                                     * policy.h/safety_link.h, never this one. */
 #include "safety_cfg_persist_verdict.h"
+#include "kiln_cfg_store.h" /* kiln_cfg_store_refresh_active_pico_half() -- KCFG-STALE */
 #include "safety_cfg_store.h"
 #include "safety_link.h"
 
@@ -298,10 +300,26 @@ static bool confirm_commit_landed(SafetyLinkClass *link, const safety_cfg_post_p
                 snprintf(reason_out, reason_cap,
                          "commit rejected: %s (id %u) -- %s -- values were staged but NOT written", name,
                          (unsigned)pairs[i].param_id, commit_reject_reason_words(rr));
+            } else if (pairs[i].param_id == 0x031Fu) {
+                int ch[3] = { -1, -1, -1 };
+                for (size_t k = 0; k < count; k++) {
+                    safety_cfg_param_t r2;
+                    if (safety_cfg_store_get_by_index(k, &r2) && r2.param_id >= 0x0320u && r2.param_id <= 0x0322u &&
+                        r2.set) {
+                        ch[r2.param_id - 0x0320u] = (int)r2.value.u8_val;
+                    }
+                }
+                snprintf(reason_out, reason_cap,
+                         "the safety processor ACKed the commit, but ct_topology (id 799) does not read back "
+                         "as submitted -- ct_topology follows the committed zone_ct_channel map (ids 800-802), "
+                         "currently {%d,%d,%d} (identity {0,1,2} = per-zone, anything else = summed); "
+                         "write the map together with the topology -- treating the write as FAILED",
+                         ch[0], ch[1], ch[2]);
             } else {
                 snprintf(reason_out, reason_cap,
                          "the safety processor ACKed the commit, but %s (id %u) does not read back "
-                         "as the submitted value -- treating the write as FAILED, not successful (possible cause: staged edits "
+                         "as the submitted value -- the commit was acknowledged, so part of the values may be active on the "
+                         "safety processor: read the current values back before trusting this page (possible cause: staged edits "
                          "are discarded after 5 s without a context frame or an ESP reboot before the commit)",
                          name, (unsigned)pairs[i].param_id);
             }
@@ -352,7 +370,7 @@ static bool confirm_commit_landed(SafetyLinkClass *link, const safety_cfg_post_p
             snprintf(reason_out, reason_cap,
                      v == SAFETY_CFG_PERSIST_VERDICT_STILL_DIRTY
                          ? "the safety processor reads back the submitted values but still reports them "
-                           "UNSAVED (RAM differs from flash; a persistent write is refused while ARMED) "
+                           "UNSAVED (RAM differs from flash; a persistent write is refused while ARMED unless heat is confirmed off) "
                            "-- NOT persisted, will revert on a Pico reboot"
                          : "the safety processor reads back the submitted values but this board has no "
                            "DIAG to confirm they reached flash -- treating the write as UNCONFIRMED");
@@ -375,7 +393,7 @@ static const char *commit_reject_reason_words(uint8_t reason)
     switch (reason) {
     case KILNLINK_COMMIT_CONFIG_REJECT_RANGE: return "value out of range";
     case KILNLINK_COMMIT_CONFIG_REJECT_CONTRADICTION: return "contradicts another staged field";
-    case KILNLINK_COMMIT_CONFIG_REJECT_ARMED: return "relay is ARMED -- config writes are refused while ARMED";
+    case KILNLINK_COMMIT_CONFIG_REJECT_ARMED: return "relay is ARMED -- config writes are refused while ARMED and heat is not confirmed off";
     case KILNLINK_COMMIT_CONFIG_REJECT_STORAGE: return "the safety processor's flash write failed";
     /* 2026-09-15 (Opus adversarial re-review, F1): these two reject reasons
      * (link_task.c's tc_type heat-safety gate) existed on the wire since
@@ -473,6 +491,146 @@ static safety_ceiling_refusal_class_t reject_reason_to_refusal_class(uint8_t rea
  * before this ESP can prove which polarity it was against. */
 #define SAFETY_PARAM_ID_ESTOP_ACTIVE_LEVEL 0x0212u
 
+
+/* CT setup "staged values left on the Pico" latch. The link has no discard-staged command, and an unstage of a param
+ * the Pico never committed cannot restore "unset" (SET_PARAM of the 0xFF placeholder is refused). When CT setup
+ * cannot back out its staged values, every other COMMIT_CONFIG writer would commit them, so they are refused until
+ * the Pico's boot_id changes (the Pico also drops its staging on a new ESP session). CT setup itself may run again:
+ * it restages every id of its plan and a successful commit consumes whatever was staged, clearing the latch. */
+static const SafetyLinkClass *s_ct_latch_link;
+static uint8_t s_ct_latch_boot_id;
+static bool s_ct_latch_set;
+
+void safety_cfg_write_ct_staged_latch_set(SafetyLinkClass *link)
+{
+    if (!link) {
+        return;
+    }
+    s_ct_latch_link = link;
+    s_ct_latch_boot_id = link->pico_boot_id;
+    s_ct_latch_set = true;
+}
+
+void safety_cfg_write_ct_staged_latch_clear(void)
+{
+    s_ct_latch_set = false;
+    s_ct_latch_link = NULL;
+}
+
+/* KCFG-STALE: sample the DIAG apply counter BEFORE a COMMIT_CONFIG, then ask whether a DIAG applied after it
+ * reports the config persisted. A cached DIAG that predates the commit is never believed. Blocking: waits up to
+ * SAFETY_CFG_PERSIST_WAIT_MS for the next DIAG (sweep task context only, never the poll task). */
+uint32_t safety_cfg_write_diag_mark(SafetyLinkClass *link)
+{
+    bool ever = false;
+    uint8_t flags = 0u;
+    uint32_t count = 0u;
+    if (link) {
+        (void)safety_link_get_diag_flags(link, &ever, &flags, &count);
+    }
+    return count;
+}
+
+bool safety_cfg_write_diag_persisted_since(SafetyLinkClass *link, uint32_t mark)
+{
+    for (int waited = 0; link; waited += SAFETY_CFG_PERSIST_POLL_MS) {
+        bool ever = false;
+        uint8_t flags = 0u;
+        uint32_t count = 0u;
+        if (safety_link_get_diag_flags(link, &ever, &flags, &count) == ESP_OK && (int32_t)(count - mark) > 0) {
+            return safety_cfg_persist_verdict(ever, flags) == SAFETY_CFG_PERSIST_VERDICT_PERSISTED;
+        }
+        if (waited >= SAFETY_CFG_PERSIST_WAIT_MS) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(SAFETY_CFG_PERSIST_POLL_MS));
+    }
+    return false;
+}
+
+bool safety_cfg_write_ct_staged_latched(void)
+{
+    if (!s_ct_latch_set) {
+        return false;
+    }
+    if (s_ct_latch_link && s_ct_latch_link->pico_boot_id != s_ct_latch_boot_id) {
+        safety_cfg_write_ct_staged_latch_clear();
+        return false;
+    }
+    return true;
+}
+
+const char *safety_cfg_write_ct_staged_latch_text(void)
+{
+    return "CT values are still staged on the safety processor. Run CT setup again, or power-cycle the kiln to "
+           "discard them.";
+}
+
+/* apply_pairs_core option bits (one word, not two bools: its frame is on a tight stack ceiling). */
+#define APPLY_OPT_CT_SETUP 0x1u
+#define APPLY_OPT_REFRESH_SLOT 0x2u
+
+/* KCFG-STALE: kept out of apply_pairs_core's own frame (its stack ceilings in check_all_task_stack_budgets are tight). */
+#if defined(__GNUC__)
+#define KCFG_NOINLINE __attribute__((noinline))
+#else
+#define KCFG_NOINLINE
+#endif
+/* LOW-2: true only if EVERY committed id still reads back set to exactly the value SUBMITTED. The same
+ * comparator confirm_commit_landed() used (param_value_equal), re-run at record time, because the persisted-DIAG
+ * wait between the confirm and the record leaves a window (up to SAFETY_CFG_PERSIST_WAIT_MS) in which another
+ * writer could move the cache; the service's live == recorded compare would then accept a value that is not ours. */
+static KCFG_NOINLINE bool pairs_still_match_cache(const safety_cfg_post_pair_t *pairs, int n_pairs)
+{
+    for (int i = 0; i < n_pairs; i++) {
+        uint8_t type = 0;
+        const char *name = NULL;
+        kilnlink_param_value_t sent;
+        bool ok = safety_cfg_store_lookup(pairs[i].param_id, &type, &name) &&
+                  safety_cfg_write_parse_value_for_type(pairs[i].value_text, type, &sent);
+        if (ok) {
+            ok = false;
+            const size_t count = safety_cfg_store_param_count();
+            for (size_t j = 0; j < count; j++) {
+                safety_cfg_param_t row;
+                if (safety_cfg_store_get_by_index(j, &row) && row.param_id == pairs[i].param_id) {
+                    ok = row.set && param_value_equal(type, &row.value, &sent);
+                    break;
+                }
+            }
+        }
+        if (!ok) {
+            static uint32_t s_warned;
+            if ((s_warned++ & 0xFu) == 0u) { /* rate-limited: first, then every 16th */
+                ESP_LOGW("safety_cfg_write", "slot refresh skipped: param 0x%04X changed after the confirm",
+                         (unsigned)pairs[i].param_id);
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
+static KCFG_NOINLINE void record_slot_refresh(const safety_cfg_post_pair_t *pairs, int n_pairs)
+{
+    if (!pairs_still_match_cache(pairs, n_pairs)) {
+        return; /* record nothing for this commit */
+    }
+    for (int i = 0; i < n_pairs; i++) {
+        const uint16_t id = pairs[i].param_id;
+        kiln_cfg_store_refresh_active_pico_half(&id, 1);
+    }
+}
+
+/* Just before COMMIT_CONFIG is sent: lets the store prove its dependents snapshot is still the pre-commit state
+ * (see kiln_cfg_store_refresh_note_commit_send()). Out of apply_pairs_core's own frame like record_slot_refresh. */
+static KCFG_NOINLINE void note_commit_send(unsigned opts, bool volatile_install)
+{
+    if ((opts & APPLY_OPT_REFRESH_SLOT) != 0u && !volatile_install) {
+        kiln_cfg_store_refresh_note_commit_send();
+    }
+}
+
 /* `out_class` (may be NULL) receives the machine-readable refusal
  * classification whenever this returns false -- 2026-09-10 opus review
  * finding, same contract as confirm_commit_landed()'s own out_class.
@@ -502,15 +660,24 @@ static safety_ceiling_refusal_class_t reject_reason_to_refusal_class(uint8_t rea
  * swap.c's swap-transaction callers (routed through safety_cfg_http_set_
  * and_confirm_f32_volatile()/apply_package_and_confirm(..., true, ...))
  * pass true. */
-static bool apply_pairs_ex(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
-                            bool commit, bool volatile_install, char *reason_out, size_t reason_cap,
-                            safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch)
+static bool apply_pairs_core_inner(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
+                              bool commit, bool volatile_install, char *reason_out, size_t reason_cap,
+                              safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch, unsigned opts,
+                              bool *acked_out)
 {
     if (out_class) {
         *out_class = SAFETY_CEILING_REFUSAL_OTHER;
     }
+    if (acked_out) {
+        *acked_out = false;
+    }
     if (!link) {
         snprintf(reason_out, reason_cap, "safety link not available on this board");
+        return false;
+    }
+    if (commit && (opts & APPLY_OPT_CT_SETUP) == 0u && safety_cfg_write_ct_staged_latched()) {
+        /* Nothing is staged by this call: a commit now would also commit the CT values left staged. */
+        snprintf(reason_out, reason_cap, "%s", safety_cfg_write_ct_staged_latch_text());
         return false;
     }
     for (int i = 0; i < n_pairs; i++) {
@@ -543,6 +710,7 @@ static bool apply_pairs_ex(SafetyLinkClass *link, const safety_cfg_post_pair_t *
         uint8_t reject_reason = 0;
         bool rejected = false;
         uint32_t diag_applied_before_commit = 0u;
+        note_commit_send(opts, volatile_install);
         esp_err_t err = volatile_install
                             ? safety_link_send_apply_config_volatile(link, &reject_param_id, &reject_reason, &rejected)
                             : safety_link_send_commit_config(link, &reject_param_id, &reject_reason, &rejected);
@@ -560,6 +728,13 @@ static bool apply_pairs_ex(SafetyLinkClass *link, const safety_cfg_post_pair_t *
                                               "(%s) -- values were staged but NOT written",
                      esp_err_to_name(err));
             return false;
+        }
+        if (acked_out && !rejected) {
+            *acked_out = true; /* from here the Pico may have applied it: a later failure is "unconfirmed" */
+        }
+        if (!rejected) {
+            /* M2 (LINKSIL): the commit changed the Pico's settings checksum; ask for its FW_VERSION so this board learns it. */
+            safety_link_note_commit_acked(link);
         }
         if (rejected) {
             if (out_class) {
@@ -614,14 +789,90 @@ static bool apply_pairs_ex(SafetyLinkClass *link, const safety_cfg_post_pair_t *
          * a live read-back before this function is allowed to report success. */
         if (!confirm_commit_landed(link, pairs, n_pairs, reason_out, reason_cap, out_class, nonblocking_refetch,
                                    /*require_persisted=*/!volatile_install, diag_applied_before_commit)) {
+            safety_link_note_cfg_readback_owed(link); /* M2: an unconfirmed save is read back again until it is known */
             return false;
+        }
+        if ((opts & APPLY_OPT_REFRESH_SLOT) != 0u && !volatile_install) {
+            /* KCFG-STALE: an OPERATOR-INTENT persistent commit by the ESP was confirmed by read-back and
+             * persisted (confirm_commit_landed above, require_persisted). Owe the active kiln-config slot a
+             * SELECTIVE refresh of exactly these ids (plus Pico-derived dependents). Records only. The
+             * automatic ceiling reconcile, the swap and bench_preset pass refresh_slot=false. */
+            /* The recorded value of each id was already proven equal to the value SENT: confirm_commit_landed()
+             * above fails the write unless every pair reads back set to exactly the submitted value, so a cache
+             * that differs from what was sent never reaches this line. */
+            record_slot_refresh(pairs, n_pairs);
         }
     }
     if (out_class) {
         *out_class = SAFETY_CEILING_REFUSAL_NONE;
     }
+    if (commit) {
+        safety_cfg_write_ct_staged_latch_clear(); /* a landed commit consumed everything that was staged */
+    }
     reason_out[0] = '\0';
     return true;
+}
+
+/* M3 (LINKSIL): staged values on the Pico are dropped when a save begins and whenever the ESP gives up on one before the commit was ACKed, so a lost COMMIT or SET_PARAM frame cannot leave edits that a later,
+ * unrelated save commits. Best effort (the frame is a broadcast, twice): a lost discard is repaired by the next save's own discard. A save the Pico ACKed already cleared its staging. */
+static void discard_staged_on_pico(SafetyLinkClass *link)
+{
+    kilnlink_param_value_t zero;
+    memset(&zero, 0, sizeof(zero));
+    for (int i = 0; i < 2; i++) {
+        (void)safety_link_send_set_param(link, KILNLINK_SET_PARAM_DISCARD_STAGED_ID, KILNLINK_PARAM_TYPE_U8, zero);
+    }
+}
+
+static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
+                              bool commit, bool volatile_install, char *reason_out, size_t reason_cap,
+                              safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch, unsigned opts,
+                              bool *acked_out)
+{
+    /* M1 (LINKSIL review): a commit without values is an error, not a success, and it leaves what is staged alone: this
+     * call stages nothing, and the discard below would drop the earlier values and still read back right (zero pairs
+     * always match). Callers send their values in the same request as the commit. */
+    if (link && commit && n_pairs == 0 && (opts & APPLY_OPT_CT_SETUP) == 0u) {
+        snprintf(reason_out, reason_cap, "a commit needs its values in the same request; nothing was committed and anything staged earlier was kept");
+        if (out_class) {
+            *out_class = SAFETY_CEILING_REFUSAL_OTHER;
+        }
+        if (acked_out) {
+            *acked_out = false;
+        }
+        return false;
+    }
+    const bool owns_staging = link && commit && (opts & APPLY_OPT_CT_SETUP) == 0u && !safety_cfg_write_ct_staged_latched();
+    bool acked_local = false;
+    if (owns_staging) {
+        discard_staged_on_pico(link);
+    }
+    const bool ok = apply_pairs_core_inner(link, pairs, n_pairs, commit, volatile_install, reason_out, reason_cap, out_class,
+                                           nonblocking_refetch, opts, &acked_local);
+    if (acked_out) {
+        *acked_out = acked_local;
+    }
+    if (owns_staging && !ok && !acked_local) {
+        discard_staged_on_pico(link);
+    }
+    return ok;
+}
+
+static bool apply_pairs_ex(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
+                            bool commit, bool volatile_install, char *reason_out, size_t reason_cap,
+                            safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch)
+{
+    return apply_pairs_core(link, pairs, n_pairs, commit, volatile_install, reason_out, reason_cap, out_class,
+                            nonblocking_refetch, /*opts=*/0u, NULL);
+}
+
+bool safety_cfg_write_apply_pairs_ct_setup(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
+                                           char *reason_out, size_t reason_cap,
+                                           safety_ceiling_refusal_class_t *out_class, bool *acked_out)
+{
+    kiln_cfg_store_refresh_snapshot_dependents(); /* pre-commit dependents (kept out of apply_pairs_core's frame) */
+    return apply_pairs_core(link, pairs, n_pairs, /*commit=*/true, /*volatile_install=*/false, reason_out, reason_cap,
+                            out_class, /*nonblocking_refetch=*/false, /*opts=*/APPLY_OPT_CT_SETUP | APPLY_OPT_REFRESH_SLOT, acked_out);
 }
 
 /* Every httpd-worker call site in this file calls THIS wrapper, unchanged --
@@ -631,8 +882,11 @@ bool safety_cfg_write_apply_pairs(SafetyLinkClass *link, const safety_cfg_post_p
                          bool commit, char *reason_out, size_t reason_cap,
                          safety_ceiling_refusal_class_t *out_class)
 {
-    return apply_pairs_ex(link, pairs, n_pairs, commit, /*volatile_install=*/false, reason_out, reason_cap,
-                           out_class, /*nonblocking_refetch=*/false);
+    if (commit) {
+        kiln_cfg_store_refresh_snapshot_dependents(); /* pre-commit dependents (kept out of apply_pairs_core's frame) */
+    }
+    return apply_pairs_core(link, pairs, n_pairs, commit, /*volatile_install=*/false, reason_out, reason_cap,
+                            out_class, /*nonblocking_refetch=*/false, /*opts=*/APPLY_OPT_REFRESH_SLOT, NULL);
 }
 
 /* Public single-field stage+commit+confirm wrapper -- owner request
@@ -718,6 +972,62 @@ bool safety_cfg_write_set_and_confirm_f32_volatile(SafetyLinkClass *link, uint16
                            out_class, /*nonblocking_refetch=*/false);
 }
 
+/* 2026-11-29: ct_topology (0x031F) follows the Pico's committed zone_ct_channel map
+ * (0x0320-0x0322): every write the Pico re-derives ct_topology from that map, so a
+ * topology submitted alone is silently projected back (identity {0,1,2} -> 0, anything
+ * else -> 1) and the read-back fails. Pair the map with the topology: 0 -> {0,1,2},
+ * 1 -> {2,2,2}. A caller-supplied map wins; one that contradicts the topology is refused
+ * (-1 + msg). Returns the new pair count. */
+int safety_cfg_write_pair_ct_topology(safety_cfg_post_pair_t *pairs, int n, int cap, char *msg, size_t msg_cap)
+{
+    int topo_i = -1;
+    int map_given = 0;
+    for (int i = 0; i < n; i++) {
+        if (pairs[i].param_id == 0x031Fu) {
+            topo_i = i;
+        } else if (pairs[i].param_id >= 0x0320u && pairs[i].param_id <= 0x0322u) {
+            map_given++;
+        }
+    }
+    if (topo_i < 0) {
+        return n;
+    }
+    const char *tv = pairs[topo_i].value_text;
+    int topo = (strcmp(tv, "0") == 0) ? 0 : (strcmp(tv, "1") == 0) ? 1 : -1;
+    if (topo < 0) {
+        return n; /* out of range: the range check / Pico rejects it, not us */
+    }
+    if (map_given == 0) {
+        if (n + 3 > cap) {
+            snprintf(msg, msg_cap, "too many pairs to add the zone_ct_channel map that ct_topology requires");
+            return -1;
+        }
+        for (int z = 0; z < 3; z++) {
+            pairs[n].param_id = (uint16_t)(0x0320u + z);
+            snprintf(pairs[n].value_text, sizeof(pairs[n].value_text), "%d", topo == 0 ? z : 2);
+            n++;
+        }
+        return n;
+    }
+    /* Explicit map: it must agree with the topology (identity <=> per-zone). */
+    int ch[3] = { -1, -1, -1 };
+    for (int i = 0; i < n; i++) {
+        if (pairs[i].param_id >= 0x0320u && pairs[i].param_id <= 0x0322u) {
+            ch[pairs[i].param_id - 0x0320u] = atoi(pairs[i].value_text);
+        }
+    }
+    bool identity = (ch[0] == 0 && ch[1] == 1 && ch[2] == 2);
+    if (map_given < 3 || identity != (topo == 0)) {
+        snprintf(msg, msg_cap,
+                 "ct_topology (id 799) = %d contradicts the submitted zone_ct_channel (ids 800-802) = {%d,%d,%d}; "
+                 "ct_topology follows the map (identity {0,1,2} = per-zone, anything else = summed) -- submit all "
+                 "three channels consistent with the topology",
+                 topo, ch[0], ch[1], ch[2]);
+        return -1;
+    }
+    return n;
+}
+
 /* Public bulk stage+commit+confirm wrapper -- docs/KILN_PROFILES_PLAN.md
  * item 5 (kiln_cfg_swap.c), built for the two-processor apply transaction's
  * step 6 ("PUSH the Pico half ... all 68 params staged via the existing
@@ -739,8 +1049,8 @@ bool safety_cfg_write_set_and_confirm_f32_volatile(SafetyLinkClass *link, uint16
  * function's forced commit sends -- true for SAFETY_CMD_APPLY_CONFIG_
  * VOLATILE (0x2D, installs into the Pico's live RAM record, never reaches flash;
  * refused only while heat is possible and a trip-relevant field changes), false for the original COMMIT_CONFIG ->
- * config_store_write() flash path (still unconditionally refused while the
- * Pico is ARMED). kiln_cfg_swap.c passes true for the swap's own forward
+ * config_store_write_ex() flash path (refused while the Pico is ARMED unless
+ * heat is confirmed off). kiln_cfg_swap.c passes true for the swap's own forward
  * push and rollback-restore (the owner's "Pico never leaves ARMED" rule)
  * and false only for its own best-effort, allowed-to-fail flash-fallback
  * persist step run after a swap has already verified -- see docs/audits/
@@ -809,6 +1119,12 @@ bool safety_cfg_write_apply_package_and_confirm(SafetyLinkClass *link, const kil
     }
     if (n == 0) {
         return true; /* nothing set to push -- not an error, just a no-op bulk write */
+    }
+    /* Older packages/backups carry ct_topology without the zone_ct_channel map; the Pico re-derives the
+     * topology from the map, so pair them (a contradictory map refuses the whole push). */
+    n = safety_cfg_write_pair_ct_topology(s_bulk_pairs, n, SAFETY_CFG_POST_MAX_PAIRS, reason_out, reason_cap);
+    if (n < 0) {
+        return false;
     }
     return apply_pairs_ex(link, s_bulk_pairs, n, /*commit=*/true, volatile_install, reason_out, reason_cap,
                            out_class, /*nonblocking_refetch=*/false);

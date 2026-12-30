@@ -19,6 +19,18 @@ int g_test_count = 0;
 #include "test_common.h"
 
 #include "../drivers/safety/safety_trip_words.h"
+#include "../drivers/common/json_escape_ctl.h"
+
+/* AUDIT5 LOW-1: the cause text carries "<number>\x01C" (reading) / "<number>\x02C" (difference) markers and is rendered
+ * in the board's selected unit where it is shown. The older checks below read the Celsius rendering, so they go
+ * through this wrapper; the new unit checks call the real function and render both ways themselves. */
+static const char *cause_c(uint8_t reason, float tc, float thr, const float cur[3], uint8_t age, char *buf, size_t n)
+{
+    (void)safety_trip_words_cause_numbered(reason, tc, thr, cur, age, buf, n);
+    unit_text_render_inplace(buf, n, false);
+    return buf;
+}
+#define safety_trip_words_cause_numbered cause_c
 
 static void test_s1_overtemp_has_numbers(void)
 {
@@ -33,6 +45,25 @@ static void test_s1_overtemp_has_numbers(void)
     // "always true" check (e.g. strstr(s, "") which is never NULL) would be
     // caught by review, not silently pass.
     TEST_CHECK(strstr(s, "999.9") == NULL, "S1 cause does NOT invent an unrelated number");
+}
+
+static void test_s1_zone_decided_does_not_claim_chamber_reached(void)
+{
+    // Safety TC (12.8) below the 80.0 limit: a zone TC decided; must not say "Chamber reached".
+    char buf[200];
+    const float cur[3] = { NAN, NAN, NAN };
+    const char *s = safety_trip_words_cause_numbered(1, 12.8f, 80.0f, cur, 255u, buf, sizeof(buf));
+    TEST_CHECK(strstr(s, "Chamber reached") == NULL, "S1 zone-decided text does not claim chamber reached");
+    TEST_CHECK(strstr(s, "An over-temp check tripped at the 80.0C limit") != NULL,
+               "S1 zone-decided text names the limit");
+    TEST_CHECK(strstr(s, "safety TC read 12.8C") != NULL, "S1 zone-decided text labels the J7 value");
+    // Equal to the limit is not "above": same branch.
+    s = safety_trip_words_cause_numbered(1, 80.0f, 80.0f, cur, 255u, buf, sizeof(buf));
+    TEST_CHECK(strstr(s, "Chamber reached") == NULL, "S1 tc == limit takes the zone-decided branch");
+    // Above the limit keeps the original wording.
+    s = safety_trip_words_cause_numbered(1, 90.0f, 80.0f, cur, 255u, buf, sizeof(buf));
+    TEST_CHECK(strcmp(s, "Chamber reached 90.0C, above the 80.0C over-temp limit.") == 0,
+               "S1 tc above limit keeps the Chamber reached text");
 }
 
 static void test_s1_overtemp_falls_back_without_numbers(void)
@@ -214,12 +245,126 @@ static void test_warn_mask_unrecognised_bit_is_named_not_hidden(void)
                "an unassigned bit is reported as unrecognised, not silently dropped as \"none\"");
 }
 
+#undef safety_trip_words_cause_numbered
+static void test_cause_follows_the_chosen_unit(void)
+{
+    char buf[320];
+    const float cur[3] = { NAN, NAN, NAN };
+    /* S1: both numbers are readings: +32 */
+    (void)safety_trip_words_cause_numbered(1, 90.0f, 80.0f, cur, 255u, buf, sizeof(buf));
+    unit_text_render_inplace(buf, sizeof(buf), true);
+    TEST_CHECK(strcmp(buf, "Chamber reached 194.0F, above the 176.0F over-temp limit.") == 0, "F: S1 readings are converted with +32");
+    (void)safety_trip_words_cause_numbered(1, 90.0f, 80.0f, cur, 255u, buf, sizeof(buf));
+    unit_text_render_inplace(buf, sizeof(buf), false);
+    TEST_CHECK(strcmp(buf, "Chamber reached 90.0C, above the 80.0C over-temp limit.") == 0, "C: unchanged text");
+    /* S2: the threshold is an overshoot MARGIN (a difference): x1.8, never +32 */
+    (void)safety_trip_words_cause_numbered(2, 120.0f, 50.0f, cur, 255u, buf, sizeof(buf));
+    unit_text_render_inplace(buf, sizeof(buf), true);
+    TEST_CHECK(strstr(buf, "reached 248.0F") != NULL && strstr(buf, "more than 90.0F above setpoint") != NULL,
+               "F: S2 reading +32, margin x1.8 with no +32");
+    /* S11 reading, S12 limit */
+    (void)safety_trip_words_cause_numbered(12, 100.0f, 30.0f, cur, 255u, buf, sizeof(buf));
+    unit_text_render_inplace(buf, sizeof(buf), true);
+    TEST_CHECK(strstr(buf, "held at 212.0F") != NULL, "F: S11 frozen reading converted");
+    (void)safety_trip_words_cause_numbered(13, NAN, 70.0f, cur, 255u, buf, sizeof(buf));
+    unit_text_render_inplace(buf, sizeof(buf), true);
+    TEST_CHECK(strstr(buf, "its 158.0F limit") != NULL, "F: S12 limit converted");
+    TEST_CHECK(strchr(buf, '\x01') == NULL && strchr(buf, '\x02') == NULL, "no marker byte survives rendering");
+}
+
+static void test_unit_text_renderer_edges(void)
+{
+    char b[64];
+    snprintf(b, sizeof(b), "rose %.2f" UT_DELTA "/min, at %.0f" UT_ABS " zone 2", 0.50, -10.0);
+    unit_text_render_inplace(b, sizeof(b), true);
+    TEST_CHECK(strcmp(b, "rose 0.90F/min, at 14F zone 2") == 0, "difference x1.8, reading +32, negative and decimals kept, plain numbers untouched");
+    snprintf(b, sizeof(b), "rose %.2f" UT_DELTA "/min", 0.50);
+    unit_text_render_inplace(b, sizeof(b), false);
+    TEST_CHECK(strcmp(b, "rose 0.50C/min") == 0, "C: only the marker goes");
+    /* no room for the longer F text: stays Celsius, never overruns */
+    char tight[12];
+    snprintf(tight, sizeof(tight), "%.1f" UT_ABS, 99.5);
+    unit_text_render_inplace(tight, sizeof(tight), true);
+    TEST_CHECK(strlen(tight) < sizeof(tight) && strchr(tight, '\x01') == NULL, "tight buffer: terminated, no marker left");
+    char stray[16] = "12\x01 abc";
+    unit_text_render_inplace(stray, sizeof(stray), true);
+    TEST_CHECK(strcmp(stray, "12 abc") == 0, "a stray marker (cut text) is dropped, the number stays");
+    char plain[16] = "S5 TC 1.5 x";
+    unit_text_render_inplace(plain, sizeof(plain), true);
+    TEST_CHECK(strcmp(plain, "S5 TC 1.5 x") == 0, "text with no marker is untouched");
+    char out[64];
+    snprintf(b, sizeof(b), "%.1f" UT_ABS, 100.0);
+    unit_text_render(b, out, sizeof(out), true);
+    TEST_CHECK(strcmp(out, "212.0F") == 0, "unit_text_render (copying form) agrees");
+}
+
+/* AUDIT5 LOW-1 exit rule: a JSON route is a machine exit. A marked text that reaches the escaper comes out as the
+ * plain Celsius text of old, with no marker byte and no \u0001 escape. */
+static void test_json_escape_drops_unit_markers(void)
+{
+    TEST_SECTION("kiln_json_escape_ctl -- unit markers never reach JSON");
+    char out[128];
+    kiln_json_escape_ctl("reached 1300.0" UT_ABS ", +5.5" UT_DELTA " over \"x\"", out, sizeof(out));
+    TEST_CHECK(strcmp(out, "reached 1300.0C, +5.5C over \\\"x\\\"") == 0, "markers dropped, text and escapes unchanged");
+    kiln_json_escape_ctl("a\x01" "b", out, sizeof(out));
+    TEST_CHECK(strcmp(out, "a\\u0001b") == 0, "a control byte that is not a unit marker is still escaped");
+}
+
+/* WEBUNIT: unit_text_trim_cut (a hard cut of a marked text into a smaller field never leaves half a number). */
+static void test_webunit_trim_cut(void)
+{
+    const char *full = "heating but rose only 0.50\x02" "C in 5.0min (need >=1.25\x02" "C)";
+    for (size_t cap = 1; cap <= strlen(full) + 1; cap++) {
+        char b[96];
+        memset(b, 0, sizeof(b));
+        strncpy(b, full, cap - 1);
+        unit_text_trim_cut(b, full);
+        size_t n = strlen(b);
+        TEST_CHECK(strncmp(b, full, n) == 0, "webunit trim: still a prefix");
+        if (n > 0 && n < strlen(full)) {
+            const char *e = full + n;
+            while ((*e >= '0' && *e <= '9') || *e == '.') e++;
+            const int marked_next = (*e == '\x01' || *e == '\x02');
+            TEST_CHECK(b[n - 1] != '\x02' && !(b[n - 1] >= '0' && b[n - 1] <= '9' && marked_next),
+                       "webunit trim: never ends inside a marked number");
+        }
+    }
+    char whole[96];
+    strncpy(whole, full, sizeof(whole) - 1);
+    whole[sizeof(whole) - 1] = '\0';
+    unit_text_trim_cut(whole, full);
+    TEST_CHECK(strcmp(whole, full) == 0, "webunit trim: an uncut text is untouched");
+    /* the longest text through the web exit in both units: whole numbers or none, in a buffer one byte at a time */
+    const char *longest = "1234.5\x01" "C differs from zone 3's 1234.5\x01" "C by 1234.5\x02" "C (>1234.5\x02" "C) for 3600s";
+    char c_full[200], f_full[200];
+    kiln_json_escape_ctl_mode(longest, c_full, sizeof(c_full), 0);
+    kiln_json_escape_ctl_mode(longest, f_full, sizeof(f_full), 1);
+    TEST_CHECK(strcmp(c_full, "1234.5C differs from zone 3's 1234.5C by 1234.5C (>1234.5C) for 3600s") == 0, "webunit: C rendering is the plain text");
+    TEST_CHECK(strcmp(f_full, "2254.1F differs from zone 3's 2254.1F by 2222.1F (>2222.1F) for 3600s") == 0, "webunit: F rendering converts abs and delta");
+    for (int u = 0; u < 2; u++) {
+        const char *f = u ? f_full : c_full;
+        for (size_t cap = 1; cap < strlen(f) + 2; cap++) {
+            char o[200];
+            kiln_json_escape_ctl_mode(longest, o, cap, u);
+            size_t n = strlen(o);
+            TEST_CHECK(n < cap && strncmp(o, f, n) == 0, "webunit: short buffer is a clean prefix");
+            if (n > 0 && n < strlen(f) && o[n - 1] >= '0' && o[n - 1] <= '9' && n < 60)
+                TEST_CHECK(!((f[n] >= '0' && f[n] <= '9') || f[n] == '.' || f[n] == 'C' || f[n] == 'F'), "webunit: no number cut in the middle");
+        }
+    }
+}
+
 int main(void)
 {
+    test_cause_follows_the_chosen_unit();
+    test_unit_text_renderer_edges();
+    test_json_escape_drops_unit_markers();
+    test_webunit_trim_cut();
     TEST_SECTION("safety_trip_words_cause_numbered");
 
     test_s1_overtemp_has_numbers();
     test_s1_overtemp_falls_back_without_numbers();
+    test_s1_zone_decided_does_not_claim_chamber_reached();
     test_s3_load_stuck_on_reports_current();
     test_s3_load_stuck_on_falls_back_on_nan_current();
     test_s9_contactor_welded_reports_current();

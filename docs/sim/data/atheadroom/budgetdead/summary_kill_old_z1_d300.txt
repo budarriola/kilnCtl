@@ -1,0 +1,5 @@
+BDKILL zone 1 injected at t=50700 s (budget lowering seen at 50400 s), level 1210.4
+autotune: state 6 (NOT DONE) flags 0x80000C, ended at 51230 s (14.23 h), T_test 1210 C, dwell 0 s, peak 1228 C, reason "zone 3 or a neighbour: element weak or dead, or TC out of place"
+  guard trips during the autotune (count mode; ESP+Pico): 0
+    BD t=51180 ph 3 t_test 1210.4 t_fire 1210.4 budget 1 fire_pend 0 inph 436 cw_n 60 | z0 tm 1213.5 uc 0.773 ud 0.762 slope -1.005 fall 0 pin 0 | z1 tm 1214.8 uc 0.721 ud 0.693 slope -2.415 fall 0 pin 0 | z2 tm 1203.8 uc 0.938 ud 0.921 slope -0.960 fall 0 pin 0 |
+    BD t=51210 ph 3 t_test 1210.4 t_fire 1210.4 budget 1 fire_pend 0 inph 439 cw_n 60 | z0 tm 1213.0 uc 0.782 ud 0.771 slope -1.016 fall 0 pin 0 | z1 tm 1213.7 uc 0.739 ud 0.710 slope -2.428 fall 0 pin 0 | z2 tm 1203.3 uc 0.945 ud 0.930 slope -0.973 fall 0 pin 0 |

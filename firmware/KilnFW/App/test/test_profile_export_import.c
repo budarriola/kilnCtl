@@ -460,6 +460,28 @@ static void test_store_unreadable_save_refusal_is_409_with_remedy(void)
     snprintf(s_save_fail_msg, sizeof(s_save_fail_msg), "stub refusal");
 }
 
+static void test_import_body_cap_fits_a_maximal_export(void)
+{
+    TEST_SECTION("import_post_handler -- a file larger than the old 4096 cap (hand-edited, pretty-printed; a maximal export is about 3.3 kB) is "
+                 "accepted; one over the cap is a 413 JSON refusal in plain words (F4, test audit 2026-12-27)");
+    reset_state();
+    static char big[9000]; /* fixed, not the cap macro: a smaller cap must fail the assertion, not overrun */
+    const char *base = MAKE_BODY("30");
+    size_t bl = strlen(base);
+    memset(big, ' ', sizeof(big));
+    memcpy(big, base, bl); /* valid JSON followed by blanks: only the length is under test */
+    big[4500] = '\0';
+    TEST_CHECK(run_import(big) == ESP_OK && s_save_called && strstr(s_response, "\"ok\":true") != NULL,
+               "a 4500-byte import (past the old 4096 cap) is accepted and saved");
+    reset_state();
+    memset(big, ' ', sizeof(big));
+    memcpy(big, base, bl);
+    big[PROFILE_IMPORT_BODY_MAX + 1] = '\0';
+    TEST_CHECK(run_import(big) == ESP_OK && !s_save_called && s_response_status == 413 &&
+                   strstr(s_response, "\"error\":\"profile_too_large\"") != NULL && strstr(s_response, "too large") != NULL,
+               "a body one byte over the cap is a 413 JSON refusal naming the cause, nothing saved");
+}
+
 static void test_import_fenced_during_restore(void)
 {
     TEST_SECTION("import_post_handler -- refused (409 sender) while a backup restore is in flight (LOW-3)");
@@ -470,11 +492,78 @@ static void test_import_fenced_during_restore(void)
     s_test_restore_in_flight = false;
 }
 
+// Profile v5 trims (WP5c): a v5 export body carries the trims into the candidate; an old body (MAKE_BODY, no trim
+// keys) gives zero trims and trim_seg none; every malformed or invalid trim is a 400 and nothing is saved. The emit
+// macro and the parser are the same ones the export handler and the backup use, so format -> parse is the round trip.
+#define TRIM_BODY(trim_keys)                                                                                      \
+    "{\"kind\":\"kilnctl_profile\",\"version\":2,\"name\":\"Cone6\",\"zone_mask\":7," trim_keys                       \
+    ",\"segments\":[{\"seg_kind\":0,\"target_c\":1200,\"ramp_c_per_hr\":100,\"dwell_min\":30}]}"
+
+static void expect_trim_refused(const char *body, const char *why)
+{
+    reset_state();
+    TEST_CHECK(run_import(body) == ESP_OK, "handler replies");
+    TEST_CHECK(!s_save_called && s_response_status == 400, why);
+}
+
+static void test_v5_trims_import_and_old_body_defaults(void)
+{
+    reset_state();
+    char body[512];
+    profile_t src;
+    memset(&src, 0, sizeof(src));
+    src.zone_trim_c[1] = 6.5f;
+    src.zone_trim_c[2] = -3.0f;
+    src.trim_seg = 0;
+    snprintf(body, sizeof(body), TRIM_BODY("%s"), "");
+    {
+        char keys[128];
+        snprintf(keys, sizeof(keys), PROFILE_TRIMS_JSON_FMT, PROFILE_TRIMS_JSON_ARGS(&src));
+        snprintf(body, sizeof(body), TRIM_BODY("%s"), keys);
+    }
+    TEST_CHECK(run_import(body) == ESP_OK && s_save_called, "v5 export imports");
+    TEST_CHECK(s_last_saved.zone_trim_c[0] == 0.0f && s_last_saved.zone_trim_c[1] == 6.5f &&
+                   s_last_saved.zone_trim_c[2] == -3.0f && s_last_saved.trim_seg == 0,
+               "trims and trim_seg reach the candidate");
+
+    reset_state();
+    memset(&s_last_saved, 0x5A, sizeof(s_last_saved));
+    TEST_CHECK(run_import(MAKE_BODY("30")) == ESP_OK && s_save_called, "v4 export imports");
+    TEST_CHECK(s_last_saved.zone_trim_c[0] == 0.0f && s_last_saved.zone_trim_c[1] == 0.0f &&
+                   s_last_saved.zone_trim_c[2] == 0.0f && s_last_saved.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "v4 export: zero trims, trim_seg none");
+
+    /* shorter array pads with 0; longer array is fine only when the extra entries are 0 */
+    reset_state();
+    TEST_CHECK(run_import(TRIM_BODY("\"zone_trim_c\":[5],\"trim_seg\":0")) == ESP_OK && s_save_called &&
+                   s_last_saved.zone_trim_c[0] == 5.0f && s_last_saved.zone_trim_c[1] == 0.0f &&
+                   s_last_saved.zone_trim_c[2] == 0.0f,
+               "short array pads the missing zones with 0");
+    reset_state();
+    TEST_CHECK(run_import(TRIM_BODY("\"zone_trim_c\":[0,5,0,0,0],\"trim_seg\":0")) == ESP_OK && s_save_called &&
+                   s_last_saved.zone_trim_c[1] == 5.0f,
+               "long array with zero extras imports");
+
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,5,0,3],\"trim_seg\":0"), "non-zero entry past the zones refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,0,26],\"trim_seg\":0"), "trim past 25 C refused with 400, nothing saved");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,6.3,0],\"trim_seg\":0"), "6.3 C (not a 0.5 C step) refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,5,0],\"trim_seg\":3"), "trim_seg off the peak segment refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,5,0]"), "non-zero trim with absent trim_seg (0xFF) refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,\"6\",0],\"trim_seg\":0"), "string trim value refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,NaN,0],\"trim_seg\":0"), "NaN token refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,1e999,0],\"trim_seg\":0"), "overflowing number refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,0x5,0],\"trim_seg\":0"), "hex trim token refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":5,\"trim_seg\":0"), "non-array zone_trim_c refused");
+    expect_trim_refused(TRIM_BODY("\"trim_seg\":256"), "trim_seg 256 refused (not a uint8)");
+    expect_trim_refused(TRIM_BODY("\"trim_seg\":0.5"), "non-integer trim_seg refused");
+}
+
 int main(void)
 {
     TEST_SECTION("profile_export_import");
     test_store_unreadable_save_refusal_is_409_with_remedy();
     test_import_fenced_during_restore();
+    test_import_body_cap_fits_a_maximal_export();
     test_aux_target_byte_round_trips_through_import();
 
     test_valid_dwell_min_is_accepted();
@@ -486,6 +575,7 @@ int main(void)
     test_new_export_with_rules_key_round_trips_every_field();
     test_out_of_range_temp_c_is_not_stored_unbounded();
     test_busy_save_refusal_is_409();
+    test_v5_trims_import_and_old_body_defaults();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures > 0 ? 1 : 0;

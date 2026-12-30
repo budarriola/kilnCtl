@@ -207,6 +207,11 @@ def _capture_cfgfs_files(host: str, timeout: float, cfgfs_status) -> tuple[dict,
     return files, errors
 
 
+# cfg files the firmware no longer has (the trial-and-error tuner, removed 2026-12-28). An old archive still carries
+# them; restore neither checks nor writes them (a damaged one must not refuse the live settings) and says so.
+RETIRED_CFGFS_FILES = frozenset({"iter_tune.bin", "iter_tune.bin.bad"})
+
+
 def restore_cfgfs_files(host: str, cfgfs_files: dict, timeout: float = 10.0, dry_run: bool = False):
     """Restores every captured cfg-filesystem file back onto a board via
     POST /api/cfgfs/file?name=<name>.
@@ -219,7 +224,11 @@ def restore_cfgfs_files(host: str, cfgfs_files: dict, timeout: float = 10.0, dry
     others. Returns (ok: bool, message: str, decoded: dict[name -> bytes]).
     """
     decoded: dict = {}
+    retired = 0
     for name, meta in cfgfs_files.items():
+        if name in RETIRED_CFGFS_FILES:
+            retired += 1
+            continue
         if not isinstance(meta, dict) or "data_base64" not in meta or "size_bytes" not in meta:
             return False, f"cfg file '{name}': archive entry missing data_base64/size_bytes -- refusing whole restore", {}
         try:
@@ -233,8 +242,9 @@ def restore_cfgfs_files(host: str, cfgfs_files: dict, timeout: float = 10.0, dry
             ), {}
         decoded[name] = raw
 
+    skipped_note = f" ({retired} file(s) from a removed feature skipped)" if retired else ""
     if dry_run:
-        return True, f"validated {len(decoded)} cfg file(s), dry run -- nothing written", decoded
+        return True, f"validated {len(decoded)} cfg file(s), dry run -- nothing written{skipped_note}", decoded
 
     refused: list = []
     for name, raw in decoded.items():
@@ -255,8 +265,8 @@ def restore_cfgfs_files(host: str, cfgfs_files: dict, timeout: float = 10.0, dry
             return False, f"cfg file '{name}': POST failed after {list(decoded).index(name)} prior file(s) already written: {e}", decoded
     if refused:
         return False, (f"{len(decoded) - len(refused)} of {len(decoded)} cfg file(s) restored; "
-                       f"firmware refused: {', '.join(refused)}"), decoded
-    return True, f"restored {len(decoded)} cfg file(s)", decoded
+                       f"firmware refused: {', '.join(refused)}{skipped_note}"), decoded
+    return True, f"restored {len(decoded)} cfg file(s){skipped_note}", decoded
 
 
 # ---------------------------------------------------------------------------

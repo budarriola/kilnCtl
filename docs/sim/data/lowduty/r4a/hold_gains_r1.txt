@@ -1,0 +1,52 @@
+HG plant="big_uncoupled" gains=ORACLE level=90 entry_overshoot_c=+4.38 peak_c=95.6 peak_hold_c=95.6 crosses_100=no mean_err_c=+0.38 settled_p2p_c=6.77 mean_duty=0.064 delivered=0.041 timed_out=0
+  u_cp = 0.372 0.374 0.373 at 28072 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 8400 s K_i err 0.012 w_i err 0.001 k' 0.0998 0.1010 0.1008
+  big_uncoupled: ticks=52082 (14.5 h) state=5 flags=0x108 cp_tick=28071 peak=1111 tau_climb=20401 s est_cp=20087 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25439/28072/36305/43979/0/52082 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_uncoupled" gains=QUICK level=90 entry_overshoot_c=+2.46 peak_c=93.0 peak_hold_c=93.0 crosses_100=no mean_err_c=-0.92 settled_p2p_c=6.13 mean_duty=0.061 delivered=0.039 timed_out=0
+HG plant="big_uncoupled" gains=ORACLE level=120 entry_overshoot_c=+5.39 peak_c=125.4 peak_hold_c=125.4 crosses_100=YES mean_err_c=+0.63 settled_p2p_c=7.40 mean_duty=0.073 delivered=0.048 timed_out=0
+  u_cp = 0.372 0.374 0.373 at 28072 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 8400 s K_i err 0.012 w_i err 0.001 k' 0.0998 0.1010 0.1008
+  big_uncoupled: ticks=52082 (14.5 h) state=5 flags=0x108 cp_tick=28071 peak=1111 tau_climb=20401 s est_cp=20087 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25439/28072/36305/43979/0/52082 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_uncoupled" gains=QUICK level=120 entry_overshoot_c=+2.70 peak_c=123.9 peak_hold_c=123.9 crosses_100=YES mean_err_c=-0.77 settled_p2p_c=7.09 mean_duty=0.067 delivered=0.048 timed_out=0
+HG plant="big_uneven_power70" gains=ORACLE level=90 entry_overshoot_c=+5.39 peak_c=95.5 peak_hold_c=95.5 crosses_100=no mean_err_c=+0.42 settled_p2p_c=6.96 mean_duty=0.067 delivered=0.045 timed_out=0
+  u_cp = 0.548 0.380 0.381 at 28632 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.017 w_i err 0.001 k' 0.0851 0.1132 0.1146
+  big_uneven_power70: ticks=54172 (15.0 h) state=5 flags=0x508 cp_tick=28631 peak=1108 tau_climb=17656 s est_cp=31519 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25699/28632/48644/49069/0/54172 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_uneven_power70" gains=QUICK level=90 entry_overshoot_c=+3.82 peak_c=94.2 peak_hold_c=94.2 crosses_100=no mean_err_c=-0.62 settled_p2p_c=6.23 mean_duty=0.064 delivered=0.044 timed_out=0
+HG plant="big_uneven_power70" gains=ORACLE level=120 entry_overshoot_c=+4.84 peak_c=125.1 peak_hold_c=125.1 crosses_100=YES mean_err_c=+0.58 settled_p2p_c=6.91 mean_duty=0.073 delivered=0.057 timed_out=0
+  u_cp = 0.548 0.380 0.381 at 28632 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.819) dwell 5400 s K_i err 0.017 w_i err 0.001 k' 0.0851 0.1132 0.1146
+  big_uneven_power70: ticks=54172 (15.0 h) state=5 flags=0x508 cp_tick=28631 peak=1108 tau_climb=17656 s est_cp=31519 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25699/28632/48644/49069/0/54172 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_uneven_power70" gains=QUICK level=120 entry_overshoot_c=+3.98 peak_c=124.6 peak_hold_c=124.6 crosses_100=YES mean_err_c=-0.85 settled_p2p_c=7.21 mean_duty=0.073 delivered=0.055 timed_out=0
+HG plant="big_dead_time_x2" gains=ORACLE level=90 entry_overshoot_c=+6.11 peak_c=96.1 peak_hold_c=96.1 crosses_100=no mean_err_c=+0.76 settled_p2p_c=7.34 mean_duty=0.059 delivered=0.039 timed_out=0
+  u_cp = 0.373 0.382 0.375 at 28312 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 8400 s K_i err 0.012 w_i err 0.001 k' 0.0966 0.0912 0.0971
+  big_dead_time_x2: ticks=52072 (14.5 h) state=5 flags=0x508 cp_tick=28311 peak=1111 tau_climb=20247 s est_cp=20214 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25499/28312/36856/43969/0/52072 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_dead_time_x2" gains=QUICK level=90 entry_overshoot_c=+4.00 peak_c=94.6 peak_hold_c=94.6 crosses_100=no mean_err_c=-0.90 settled_p2p_c=6.68 mean_duty=0.061 delivered=0.041 timed_out=0
+HG plant="big_dead_time_x2" gains=ORACLE level=120 entry_overshoot_c=+7.39 peak_c=127.4 peak_hold_c=127.4 crosses_100=YES mean_err_c=+1.01 settled_p2p_c=7.93 mean_duty=0.071 delivered=0.051 timed_out=0
+  u_cp = 0.373 0.382 0.375 at 28312 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 8400 s K_i err 0.012 w_i err 0.001 k' 0.0966 0.0912 0.0971
+  big_dead_time_x2: ticks=52072 (14.5 h) state=5 flags=0x508 cp_tick=28311 peak=1111 tau_climb=20247 s est_cp=20214 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25499/28312/36856/43969/0/52072 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="big_dead_time_x2" gains=QUICK level=120 entry_overshoot_c=+3.24 peak_c=124.5 peak_hold_c=124.5 crosses_100=YES mean_err_c=-0.94 settled_p2p_c=7.05 mean_duty=0.068 delivered=0.050 timed_out=0
+HG plant="size_6h_3z" gains=ORACLE level=90 entry_overshoot_c=-0.02 peak_c=93.4 peak_hold_c=93.4 crosses_100=no mean_err_c=-1.14 settled_p2p_c=7.14 mean_duty=0.099 delivered=0.084 timed_out=0
+HG plant="size_6h_3z" gains=ORACLE level=120 entry_overshoot_c=-0.36 peak_c=123.8 peak_hold_c=123.8 crosses_100=YES mean_err_c=-1.19 settled_p2p_c=7.68 mean_duty=0.113 delivered=0.097 timed_out=0
+HG plant="size_3h_3z_pwr0p7" gains=ORACLE level=90 entry_overshoot_c=+2.35 peak_c=93.4 peak_hold_c=93.4 crosses_100=no mean_err_c=-0.20 settled_p2p_c=5.20 mean_duty=0.070 delivered=0.062 timed_out=0
+HG plant="size_3h_3z_pwr0p7" gains=ORACLE level=120 entry_overshoot_c=+0.80 peak_c=123.1 peak_hold_c=123.1 crosses_100=YES mean_err_c=-0.37 settled_p2p_c=5.29 mean_duty=0.091 delivered=0.071 timed_out=0
+HG plant="size_20min_1z" gains=ORACLE level=90 entry_overshoot_c=+8.18 peak_c=102.8 peak_hold_c=102.8 crosses_100=YES mean_err_c=+1.99 settled_p2p_c=21.05 mean_duty=0.035 delivered=0.028 timed_out=0
+  u_cp = 0.364 nan nan at 26890 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 6000 s K_i err 0.031 w_i err 0.000 k' 0.8729 nan nan
+  size_20min_1z: ticks=41790 (11.6 h) state=5 flags=0x108 cp_tick=26889 peak=1110 tau_climb=2938 s est_cp=20771 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25639/26890/33370/36089/0/41790 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="size_20min_1z" gains=QUICK level=90 entry_overshoot_c=+7.66 peak_c=99.6 peak_hold_c=99.6 crosses_100=no mean_err_c=-0.06 settled_p2p_c=17.54 mean_duty=0.050 delivered=0.023 timed_out=0
+HG plant="size_20min_1z" gains=ORACLE level=120 entry_overshoot_c=+11.99 peak_c=132.0 peak_hold_c=132.0 crosses_100=YES mean_err_c=+1.04 settled_p2p_c=21.59 mean_duty=0.052 delivered=0.041 timed_out=0
+  u_cp = 0.364 nan nan at 26890 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.573) dwell 6000 s K_i err 0.031 w_i err 0.000 k' 0.8729 nan nan
+  size_20min_1z: ticks=41790 (11.6 h) state=5 flags=0x108 cp_tick=26889 peak=1110 tau_climb=2938 s est_cp=20771 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25639/26890/33370/36089/0/41790 reason="dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+HG plant="size_20min_1z" gains=QUICK level=120 entry_overshoot_c=+7.64 peak_c=128.8 peak_hold_c=128.4 crosses_100=YES mean_err_c=+0.09 settled_p2p_c=18.45 mean_duty=0.057 delivered=0.034 timed_out=0
+HG plant="owner tube 3z" gains=ORACLE level=90 entry_overshoot_c=+3.05 peak_c=93.0 peak_hold_c=93.0 crosses_100=no mean_err_c=+0.52 settled_p2p_c=2.28 mean_duty=0.041 delivered=0.026 timed_out=0
+HG plant="owner tube 3z" gains=ORACLE level=120 entry_overshoot_c=+2.29 peak_c=122.3 peak_hold_c=122.3 crosses_100=YES mean_err_c=+0.27 settled_p2p_c=2.96 mean_duty=0.048 delivered=0.029 timed_out=0
+HG plant="owner bare 3z" gains=ORACLE level=90 entry_overshoot_c=+13.34 peak_c=103.9 peak_hold_c=103.9 crosses_100=YES mean_err_c=+1.60 settled_p2p_c=14.74 mean_duty=0.037 delivered=0.035 timed_out=0
+HG plant="owner bare 3z" gains=ORACLE level=120 entry_overshoot_c=+18.91 peak_c=138.9 peak_hold_c=138.9 crosses_100=YES mean_err_c=+1.99 settled_p2p_c=15.46 mean_duty=0.047 delivered=0.045 timed_out=0
+HG plant="owner tube 1z" gains=ORACLE level=90 entry_overshoot_c=+2.08 peak_c=92.1 peak_hold_c=92.1 crosses_100=no mean_err_c=+0.30 settled_p2p_c=2.20 mean_duty=0.028 delivered=0.021 timed_out=0
+HG plant="owner tube 1z" gains=ORACLE level=120 entry_overshoot_c=+1.26 peak_c=121.3 peak_hold_c=121.3 crosses_100=YES mean_err_c=-0.01 settled_p2p_c=2.35 mean_duty=0.057 delivered=0.041 timed_out=0
+HG plant="large 1z (size 2)" gains=ORACLE level=90 entry_overshoot_c=-0.26 peak_c=94.1 peak_hold_c=93.4 crosses_100=no mean_err_c=-1.07 settled_p2p_c=7.00 mean_duty=0.095 delivered=0.080 timed_out=0
+HG plant="large 1z (size 2)" gains=ORACLE level=120 entry_overshoot_c=+0.09 peak_c=124.1 peak_hold_c=124.1 crosses_100=YES mean_err_c=-1.27 settled_p2p_c=9.04 mean_duty=0.117 delivered=0.091 timed_out=0

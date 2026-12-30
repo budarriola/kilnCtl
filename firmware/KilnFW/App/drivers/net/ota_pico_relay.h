@@ -129,7 +129,13 @@ typedef enum {
 
 typedef struct {
     ota_pico_relay_phase_t phase;
-    uint8_t percent; // 0-100; meaningful from SENDING onward, otherwise the last value reached
+    uint32_t run_seq; // incremented by every ota_pico_relay_start() that launches a run; ties an outcome to ITS run
+    uint8_t percent; // 0-100; ERASING reports 0..10 from the Pico's sector progress, SENDING 10..60
+    bool deferred;   // the run ended without a real attempt: the Pico (or the kiln state) asked to retry later
+                     // (running slot unconfirmed, relay closed, trip pending, firing started). The caller
+                     // must not spend attempt budget on it and retries when idle.
+    bool begin_accepted; // the Pico answered UPDATE_BEGIN with ERASING or RECEIVING: a real attempt has started.
+                         // The caller records the attempt (budget) only once this is true (OTA-B review MED-3).
     char    last_error[OTA_PICO_RELAY_ERROR_MAX]; // "" while IDLE, "ok" on success, a specific
                                                     // reason otherwise -- never a generic string,
                                                     // same convention as ota_interlock.h/ota_record.h
@@ -171,6 +177,15 @@ const char *ota_pico_relay_phase_str(ota_pico_relay_phase_t phase);
 bool ota_pico_relay_start(SafetyLinkClass *link, uint32_t image_length, uint32_t image_crc32,
                            const char *version16_or_null, const uint8_t image_sha256_or_null[32]);
 
+// OTA review LOW-D: an optional one-shot callback run synchronously ON THE RELAY TASK the moment the Pico answers
+// UPDATE_BEGIN with ERASING or RECEIVING (a real attempt has started), before the first UPDATE_DATA. The auto-update
+// boot path records the attempt budget unit there, so it is persisted before any wedge can follow (not via a 1 s
+// poll). Returns false => the relay aborts the run (ABORT sent, FAILED) and does not stream. Install it before
+// ota_pico_relay_start() while holding the update claim; it is cleared when that run ends, and a run started
+// without one (the web upload) is unaffected. Pass NULL to clear.
+typedef bool (*ota_pico_relay_begin_hook_t)(void);
+void ota_pico_relay_set_begin_hook(ota_pico_relay_begin_hook_t hook);
+
 // Reads back the current/last relay status. Always writes *out (a zeroed,
 // PHASE_IDLE, empty-last_error struct before the first ever call). Safe
 // from any task: single-writer (the relay task, and only while it is the
@@ -181,6 +196,13 @@ bool ota_pico_relay_start(SafetyLinkClass *link, uint32_t image_length, uint32_t
 // atomic -- see ota_pico_relay.c for the small critical-section guard this
 // uses instead.
 void ota_pico_relay_get_status(ota_pico_relay_status_t *out);
+
+// True when the Pico's UPDATE_BEGIN would not refuse for a latched trip: no trip, or an S7-only latch whatever the
+// live E-stop level (owner 2026-11-29: the S7 latch never blocks an update and is never erased by it; the Pico
+// persists it across its reboot; S7|S6a is tolerated defensively, never sent by the Pico). Any other latched bit refuses TRIP_PENDING,
+// and the auto-update path must stand down BEFORE it records an attempt (a refusal for a trip that is not the
+// update's own must not spend pico_update_attempts budget). Pure.
+bool ota_pico_relay_trip_mask_allows_begin(uint16_t trip_mask);
 
 #ifdef __cplusplus
 }

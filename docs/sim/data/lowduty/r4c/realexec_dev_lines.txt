@@ -1,0 +1,40 @@
+selfcheck c6h10: end 32884 s hold end 9.134 h finished 1 faulted 0 cone +0.01 -0.00 -0.00 trips 0
+  ok   hours (end of hold)                                      got 9.134 want 9.134 +- 0.050
+  ok   cone error (bot/mid/top)                                 got 0.010 want 0.010 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.000 want 0.000 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.002 want 0.000 +- 0.050
+selfcheck brtf6nom: end 21812 s hold end 6.059 h finished 1 faulted 0 cone -1.21 -0.45 -0.46 trips 0
+  ok   hours (end of hold)                                      got 6.059 want 6.059 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -1.211 want -1.210 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.450 want -0.450 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.459 want -0.460 +- 0.050
+selfcheck brtf6slow: end 36153 s hold end 10.043 h finished 1 faulted 0 cone -0.40 -0.47 -0.37 trips 0
+  ok   hours (end of hold)                                      got 10.043 want 10.043 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.405 want -0.400 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.473 want -0.470 +- 0.050
+  ok   cone error (bot/mid/top)                                 got -0.370 want -0.370 +- 0.050
+selfcheck dead600: end 14434 s hold end 4.009 h finished 0 faulted 1 cone -9.00 -9.00 -9.00 trips 4
+selfcheck brtf6slow: end 34525 s hold end 9.590 h finished 1 faulted 0 cone -0.94 -1.00 -1.06 trips 0
+selfcheck g4follow: end 33861 s finished 0 faulted 1 calls 1 hand-offs 0
+selfcheck g4follow weak element: end 30637 s finished 1 faulted 0 calls 1 hand-offs 1 zone 2
+selfcheck g4follow veto: end 26021 s finished 0 faulted 1 calls 1 hand-offs 0
+selfcheck g4follow small element veto: end 42832 s finished 0 faulted 1 calls 1 hand-offs 0
+selfcheck onezone1a (separate J7): end 46215 s finished 1 faulted 0 wzr reason 5
+selfcheck onezone1a (J7 borrowed): end 46215 s finished 0 faulted 1 wzr reason 0
+selfcheck onezone1a (J7 placement outside the chamber): end 46215 s finished 0 faulted 1 wzr reason 0
+selfcheck onezone1a dead element (v2 22000 with a current sensor, dead at 1050 C): end 27254 s finished 0 faulted 1 wzr reason 0
+selfcheck onezone1a dead element (v2 22000 without a current sensor, dead at 1050 C): end 27254 s finished 0 faulted 1 wzr reason 0
+selfcheck onezone1a dead element (v0 33000 with a current sensor, dead at 900 C): end 22154 s finished 0 faulted 1 wzr reason 0
+selfcheck onezone1a dead element (v0 33000 without a current sensor, dead at 1100 C): end 29354 s finished 0 faulted 1 wzr reason 0
+selfcheck onezone1a late/offset (dead 30 s before the trip, with a current sensor): end 46215 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 46215 g4 -1
+selfcheck onezone1a late/offset (dead 30 s before the trip, NO current sensor (documented residual: finishes short)): end 46215 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1
+selfcheck onezone1a late/offset (K4 open 30 s before the trip, with a current sensor): end 46215 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 46215 g4 -1
+selfcheck onezone1a late/offset (weak row, calibration offset -8 C): end 44664 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1
+selfcheck onezone1a late/offset (dead element row (v2 22000 dead at 1050 C), calibration offset +20 C: guard 4 faults it at 27657 s, it never reaches this rule): end 27657 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 -1 g4 27657
+selfcheck onezone1a late/offset (weak row, calibration offset +20 C (baseline of the next row: finishes short at 45618 s)): end 45618 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1
+selfcheck onezone1a late/offset (dead 30 s before the +20 C weak row's guard 1 trip (45618 s): guard 1 (not guard 4) faults it): end 45618 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 45618 g4 -1
+selfcheck onezone1a late/offset (dead 10 s before the trip, 14 A element, current envelope: the age limit refuses (guard 1 fault)): end 46215 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 46215 g4 -1
+selfcheck onezone1a late/offset (dead 9 s before the trip, 14 A element, current envelope: the latest death that still finishes short (residual)): end 46215 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1
+selfcheck onezone1a late/offset (dead 11 s before the trip, 48 A element, current envelope: the age limit refuses (guard 1 fault)): end 46215 s finished 0 faulted 1 wzr reason 0 first run-fault trip g1 46215 g4 -1
+selfcheck onezone1a late/offset (dead 10 s before the trip, 48 A element, current envelope: the latest death that still finishes short (residual)): end 46215 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1
+selfcheck onezone1a late/offset (K4 open 5 s before the trip, 14 A, current envelope (residual: finishes short)): end 46215 s finished 1 faulted 0 wzr reason 5 first run-fault trip g1 -1 g4 -1

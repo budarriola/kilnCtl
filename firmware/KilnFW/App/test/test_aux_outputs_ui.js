@@ -47,8 +47,10 @@ const ZSRC = ['var AUX_COUNT', 'var AUX_HYST_MIN', 'var AUX_SECS_MIN', 'function
   'function readAuxRow']
   .map((p) => extract(Z, p)).join('\n');
 const zsb = { RELAY_NAMES: ['Relay 1', 'Relay 2', 'Relay 3', 'Relay 4'], window: { kcEscapeHtml: (x) => String(x) } };
+zsb.window.kcUnit = require('./_kcunit_real.js').makeKcUnit('c');
+zsb.kcUnit = zsb.window.kcUnit;
 vm.createContext(zsb);
-vm.runInContext(ZSRC, zsb);
+vm.runInContext(require('./_kcunit_real.js').kgUnitsSrc(Z.join('\n')) + '\n' + ZSRC, zsb);
 
 const good = { relay: 2, enabled: 1, tc_zone: 1, hyst_c: 2, min_on_s: 30, min_off_s: 30 };
 assert(zsb.auxValidate(good, 3) === '', 'a valid aux row passes client validation');
@@ -85,7 +87,7 @@ function mkDash(opts) {
   const sb = {
     window: { kcEscapeHtml: (s) => String(s) },
     isFiringActive: (s) => s === 'running' || s === 'paused',
-    isAutotuneActive: (s) => s === 'settling' || s === 'stepping' || s === 'relay_approach' || s === 'relay_cycling',
+    rcAtActive: (a) => !!a && !!a.state && a.state !== 'idle' && a.state !== 'done' && a.state !== 'aborted',
     lastExecStData: opts.exec || null,
     lastAutotuneStatus: opts.autotune || null,
     lastChannelsData: { relays: opts.relays || [{ relay: 1, on: false }, { relay: 2, on: true }] },
@@ -122,6 +124,8 @@ d = mkDash({ exec: { state: 'paused' } });
 assert(/disabled/.test(d.card.innerHTML), 'NEGATIVE: a paused firing also disables the toggles');
 d = mkDash({ autotune: { state: 'relay_cycling' } });
 assert(/disabled/.test(d.card.innerHTML), 'NEGATIVE: mid-autotune disables the toggles');
+d = mkDash({ exec: { state: 'idle' }, autotune: { state: 'allzones', method: 'allzones' } });
+assert(/disabled/.test(d.card.innerHTML), 'M1: the relay phase of an all-zones autotune (state allzones, executor idle) disables the toggles too');
 d = mkDash({ exec: { state: 'done' }, autotune: { state: 'idle' } });
 assert(!/disabled/.test(d.card.innerHTML), 'finished/idle states do not disable the toggles');
 d = mkDash({ relays: [] });
@@ -159,11 +163,19 @@ assert(/<option value="2" selected>/.test(orphanRow) && !/<option value="-1" sel
 const okRow = zsb.auxRowHtml(1, { enabled: true, conflicted: false, tc_zone: 1, hyst_c: 2, min_on_s: 30, min_off_s: 30 },
   false, ['A', 'B'], '');
 assert(!/no such thermocouple/.test(okRow), 'an in-range tc_zone adds no orphan option');
+assert(/<option value="1" selected>2: B<\/option>/.test(okRow) && /<option value="0">1: A<\/option>/.test(okRow),
+  'aux tc options read "N: name" with 1-based N');
+assert(/<option value="2" selected>3: \(no such thermocouple zone\)/.test(orphanRow),
+  'the orphan option shows the 1-based zone number');
 
 // (7) re-render with preserve keeps unsaved row edits.
+function attrEl(v) {
+  const a = {};
+  return { value: v, getAttribute: (k) => (k in a ? a[k] : null), setAttribute: (k, x) => { a[k] = String(x); }, removeAttribute: (k) => { delete a[k]; } };
+}
 function fakeRow(relay) {
   const f = {
-    '.aux-enabled': { checked: false }, '.aux-tc': { value: '-1' }, '.aux-hyst': { value: '2' },
+    '.aux-enabled': { checked: false }, '.aux-tc': { value: '-1' }, '.aux-hyst': attrEl('2'),
     '.aux-minon': { value: '30' }, '.aux-minoff': { value: '30' }, '.aux-cycles': { textContent: '' },
   };
   return { dataset: { relay: String(relay) }, className: '', set innerHTML(v) {}, querySelector: (q) => f[q] };
@@ -175,7 +187,7 @@ const auxEl = {
 };
 const rsb = {
   AUX_COUNT: 4, auxState: { loaded: true, quarantined: false, relays: [], enabledMask: 0 },
-  window: { kcEscapeHtml: (x) => String(x) }, current: { zones: [], relay_names: [] },
+  window: { kcEscapeHtml: (x) => String(x), kcUnit: zsb.window.kcUnit }, current: { zones: [], relay_names: [] },
   clientOwnedRelayMask: () => 0, applyAuxZoneGreying: () => {}, auxRowHtml: () => '', auxZoneNames: () => [],
   auxCyclesText: zsb.auxCyclesText, readAuxRow: zsb.readAuxRow, parseInt, parseFloat, isNaN, String, Array,
   document: {
@@ -190,12 +202,12 @@ rsb.document.createElement = () => fakeRow(0);
 rsb.renderAuxOutputs();
 const r2 = auxEl.rows[1];
 r2.querySelector('.aux-enabled').checked = true;
-r2.querySelector('.aux-hyst').value = '7.5';
+r2.querySelector('.aux-hyst').value = '7.5'; // typed, untouched data-raw absent -> readInput converts from tunit
 r2.querySelector('.aux-tc').value = '1';
 rsb.renderAuxOutputs(true);
 const r2b = auxEl.rows[1];
 assert(auxEl.rows.length === 4 && r2b.querySelector('.aux-enabled').checked === true &&
-  r2b.querySelector('.aux-hyst').value === 7.5 && r2b.querySelector('.aux-tc').value === '1',
+  r2b.querySelector('.aux-hyst').value === '7.5' && r2b.querySelector('.aux-tc').value === '1',
   'a preserving re-render keeps the unsaved enabled/hysteresis/zone edits of row 2');
 rsb.renderAuxOutputs();
 assert(auxEl.rows[1].querySelector('.aux-enabled').checked === false,

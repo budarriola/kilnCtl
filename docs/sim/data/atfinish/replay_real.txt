@@ -1,0 +1,39 @@
+zone 0
+ min 100  cmd mean 0.731 trend -22.5%/2h | on(60s boxcar) mean 0.807 trend  -9.4%/2h
+ min 120  cmd mean 0.723 trend  +6.0%/2h | on(60s boxcar) mean 0.801 trend -27.3%/2h
+ min 130  cmd mean 0.724 trend +19.7%/2h | on(60s boxcar) mean 0.785 trend -25.0%/2h
+ min 140  cmd mean 0.730 trend +21.7%/2h | on(60s boxcar) mean 0.769 trend  +4.9%/2h
+ min 150  cmd mean 0.742 trend  +5.9%/2h | on(60s boxcar) mean 0.776 trend +16.7%/2h
+ min 160  cmd mean 0.746 trend  +2.3%/2h | on(60s boxcar) mean 0.782 trend +10.3%/2h
+ min 170  cmd mean 0.747 trend  +0.8%/2h | on(60s boxcar) mean 0.793 trend  +3.1%/2h
+ min 180  cmd mean 0.749 trend  +1.4%/2h | on(60s boxcar) mean 0.780 trend  -2.6%/2h
+ min 190  cmd mean 0.749 trend  +1.4%/2h | on(60s boxcar) mean 0.788 trend  -6.7%/2h
+ min 200  cmd mean 0.749 trend  +0.5%/2h | on(60s boxcar) mean 0.793 trend  -0.0%/2h
+ min 210  cmd mean 0.749 trend  -1.4%/2h | on(60s boxcar) mean 0.793 trend +11.9%/2h
+ min 230  cmd mean 0.728 trend -29.6%/2h | on(60s boxcar) mean 0.817 trend +36.0%/2h
+zone 1
+ min 100  cmd mean 0.331 trend -26.9%/2h | on(60s boxcar) mean 0.359 trend -20.8%/2h
+ min 120  cmd mean 0.323 trend  -8.9%/2h | on(60s boxcar) mean 0.356 trend +10.6%/2h
+ min 130  cmd mean 0.320 trend  +0.1%/2h | on(60s boxcar) mean 0.356 trend +23.6%/2h
+ min 140  cmd mean 0.319 trend  +6.6%/2h | on(60s boxcar) mean 0.357 trend -19.3%/2h
+ min 150  cmd mean 0.321 trend  -0.1%/2h | on(60s boxcar) mean 0.350 trend -32.9%/2h
+ min 160  cmd mean 0.321 trend  -2.0%/2h | on(60s boxcar) mean 0.344 trend -29.8%/2h
+ min 170  cmd mean 0.321 trend  -1.1%/2h | on(60s boxcar) mean 0.335 trend -19.3%/2h
+ min 180  cmd mean 0.321 trend  -0.4%/2h | on(60s boxcar) mean 0.338 trend  +4.6%/2h
+ min 190  cmd mean 0.320 trend  -1.3%/2h | on(60s boxcar) mean 0.330 trend +11.2%/2h
+ min 200  cmd mean 0.319 trend  -3.1%/2h | on(60s boxcar) mean 0.328 trend  -5.4%/2h
+ min 210  cmd mean 0.318 trend  -7.0%/2h | on(60s boxcar) mean 0.328 trend -21.9%/2h
+ min 230  cmd mean 0.310 trend -20.5%/2h | on(60s boxcar) mean 0.319 trend -43.5%/2h
+zone 2
+ min 100  cmd mean 0.845 trend  -4.2%/2h | on(60s boxcar) mean 0.833 trend  -6.1%/2h
+ min 120  cmd mean 0.841 trend  -3.7%/2h | on(60s boxcar) mean 0.831 trend  +3.5%/2h
+ min 130  cmd mean 0.839 trend  -2.6%/2h | on(60s boxcar) mean 0.832 trend  -2.6%/2h
+ min 140  cmd mean 0.838 trend  -0.8%/2h | on(60s boxcar) mean 0.835 trend  +2.5%/2h
+ min 150  cmd mean 0.837 trend  +0.2%/2h | on(60s boxcar) mean 0.835 trend  +1.8%/2h
+ min 160  cmd mean 0.837 trend  -0.0%/2h | on(60s boxcar) mean 0.834 trend  -3.2%/2h
+ min 170  cmd mean 0.838 trend  +0.7%/2h | on(60s boxcar) mean 0.829 trend  -3.4%/2h
+ min 180  cmd mean 0.839 trend  +1.7%/2h | on(60s boxcar) mean 0.838 trend  +7.3%/2h
+ min 190  cmd mean 0.840 trend  +2.1%/2h | on(60s boxcar) mean 0.840 trend  +2.6%/2h
+ min 200  cmd mean 0.840 trend  +1.8%/2h | on(60s boxcar) mean 0.834 trend  +0.7%/2h
+ min 210  cmd mean 0.841 trend  +0.8%/2h | on(60s boxcar) mean 0.832 trend  -1.5%/2h
+ min 230  cmd mean 0.840 trend  -2.6%/2h | on(60s boxcar) mean 0.827 trend -21.4%/2h

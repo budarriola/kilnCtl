@@ -22,11 +22,11 @@ function slice(src, startMarker, endMarker) {
 
 (async () => {
   // L-1: kcExecPost reports failures
-  const execSrc = slice(APP, 'function kcExecPost(', 'var stopBarEl = null;');
+  const execSrc = slice(APP, 'var KC_EXEC_POST_MS', 'var stopBarEl = null;');
   function run(fetchImpl) {
     const alerts = [];
     const btn = { disabled: true };
-    const ctx = { fetch: fetchImpl, window: { kcAlert: (m) => alerts.push(m), kcIsAuthCancelled: (e) => !!(e && e.name === 'AuthCancelled') } };
+    const ctx = { fetch: fetchImpl, setTimeout, clearTimeout, AbortController, window: { kcAlert: (m) => alerts.push(m), kcIsAuthCancelled: (e) => !!(e && e.name === 'AuthCancelled') } };
     vm.createContext(ctx);
     vm.runInContext(execSrc + '\nthis.kcExecPost = kcExecPost;', ctx);
     return ctx.kcExecPost('/api/profile_exec/stop', btn, 'Stop').then(() => ({ alerts, btn }));
@@ -36,7 +36,7 @@ function slice(src, startMarker, endMarker) {
   r = await run(() => Promise.resolve({ ok: false, status: 400 }));
   assert(r.alerts.length === 1 && /Stop was NOT sent \(HTTP 400\)/.test(r.alerts[0]) && r.btn.disabled === false, 'L-1: HTTP refusal shown');
   r = await run(() => Promise.reject(new Error('net')));
-  assert(r.alerts.length === 1 && /network error/.test(r.alerts[0]), 'L-1: network error shown');
+  assert(r.alerts.length === 1 && /^No answer from the board\. Check the run state\.$/.test(r.alerts[0]), 'L-1: network error shown');
   r = await run(() => { const e = new Error('c'); e.name = 'AuthCancelled'; return Promise.reject(e); });
   assert(r.alerts.length === 0 && r.btn.disabled === false, 'L-1: declined sign-in quiet');
   has(APP, /kcExecPost\('\/api\/profile_exec\/stop', btn, 'Stop'\)/, 'L-1: STOP FIRING uses kcExecPost');

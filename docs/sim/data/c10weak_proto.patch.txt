@@ -1,0 +1,69 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index c97077ca6..403c2fc6c 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -52,7 +52,7 @@ float zone_base_setpoint_c(const zone_runtime_t *z, uint8_t zi)
+  * trim. trim_applied_c is 0.0f for every zone without a trim, so this is exactly zone_base_setpoint_c() then. */
+ float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi)
+ {
+-    return zone_base_setpoint_c(z, zi) + z->trim_applied_c + z->lead_backoff_c; /* lead_backoff_c: weaktop lead back-off, <= 0, 0 unless a lagging zone holds the schedule */
++    return zone_base_setpoint_c(z, zi) + z->trim_applied_c + z->lead_backoff_c + (zi < 3u ? c10w_extra_c[zi] : 0.0f); /* lead_backoff_c: weaktop lead back-off, <= 0, 0 unless a lagging zone holds the schedule */
+ }
+ 
+ /* Decision 69 (TC-fault option 1, executor parts): zone zi is latched odd (flagged BEHIND / UPRIGHT_LB by witness_tc at a look of
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+index d0c3d188e..5e028a873 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+@@ -1363,6 +1363,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
+              /* after a rule end the executor holds the lowered target (min(programmed, it)), not the tail target; the same function the end uses */
+           } }
+         wzr_forecast(&s_wzr_fc, &din.e, &din.e_valid, &din.s, &din.s_valid);
++        if (din.e_valid) din.e -= c10w_ebias; /* C10W prototype: forecast bias */
+     }
+     ex->wzr.near_eval = din.e_valid && (fabs(din.e - WZR_BACKSTOP_EXCESS_CONE) <= WZR_NEAR_CONE || din.e > WZR_BACKSTOP_EXCESS_CONE ||
+                                         (din.s_valid && fabs(din.e - din.s) <= WZR_NEAR_CONE));
+@@ -1446,9 +1447,16 @@ void weak_release_lead_tick(s_exec_state_t *ex, const bool *sensor_ok, float dt_
+         z->lead_backoff_c = b;
+     }
+     ex->wzr_backoff_mask = engaged;
++    for (uint8_t zi = 0; zi < 3u; zi++) { c10w_extra_c[zi] = 0.0f; if (c10w_hold_left_s > 0.0f && (c10w_hold_mask & (1u << zi)) && c10w_hold_sp > ex->target_c) c10w_extra_c[zi] = c10w_hold_sp - ex->target_c; } /* C10W prototype */
++    if (c10w_hold_left_s > 0.0f) c10w_hold_left_s -= dt_s;
+     if (ex->wzr_finish_req && have_low) { /* no usable zone this tick: the end waits for one (the target is never set from a stale value) */
+         ex->wzr_backoff_mask = 0;
+-        { const float nt = wzr_end_target_c(ex, elig, ex->wzr_cand_seen, elig_low); if (nt < ex->target_c) ex->target_c = nt; }
++        { const float nt = wzr_end_target_c(ex, elig, ex->wzr_cand_seen, elig_low); const float old_t = ex->target_c; if (nt < ex->target_c) ex->target_c = nt;
++          if (c10w_tophold_s > 0.0f && wzr_cool_follows_peak(ex)) { /* C10W prototype: only a plan whose cool follows the peak at once (no tail hold, no drop to a hold), held at no more than the programmed peak */
++              float hs[WZR_HOLD_SEGS], hm[WZR_HOLD_SEGS], cf = 1.0e9f; int pk = 0, last = 0;
++              const int nh = weak_release_tail_holds(ex, hs, hm, WZR_HOLD_SEGS, &cf);
++              if (nh == 0 && cf >= 1.0e8f && wzr_tail_span(ex, &pk, &last)) { c10w_hold_left_s = c10w_tophold_s; c10w_hold_sp = fminf(old_t, ex->profile.segments[pk].target_c); c10w_hold_mask = ex->wzr_cand_seen; }
++          } }
+         /* a zone with an approach-rate cap follows a drop of the shared target only at the cap rate: its base setpoint (effective_target_c) must not sit above
+          * the new target when the offsets go to 0, or a backed-off lead re-heats toward the old peak */
+         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h b/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h
+index 4c1a6d424..6f06e0914 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_weak_release.h
+@@ -30,16 +30,19 @@
+ extern "C" {
+ #endif
+ 
++#define C10W_PROTO 1
++extern float c10w_bo_c; extern double c10w_cap; extern double c10w_ebias; extern float c10w_tophold_s; extern float c10w_extra_c[3]; extern float c10w_hold_left_s; extern float c10w_hold_sp; extern uint8_t c10w_hold_mask;
+ #define WZR_MAX_ZONES 3
+ #define WZR_MAX_SEGS 13                 // PROFILE_MAX_SEGMENTS + the trailing free-cool segment
+ #define WZR_EVAL_PERIOD_S 60.0f
+ #define WZR_ASSUMED_LAG_C 6.0f          // cone lag assumed when no cone information exists (owner 2026-12-14)
+ // Lead excess (cones) at which the heating ends whatever the laggard's shortfall (coordinator ruling 2026-12-20; the owner's band is 0.35).
+-#define WZR_BACKSTOP_EXCESS_CONE 0.30
++#define WZR_BACKSTOP_EXCESS_CONE_PROD 0.30
++#define WZR_BACKSTOP_EXCESS_CONE c10w_cap /* C10W prototype */
+ // Lead back-off (coordinator ruling 2026-12-20, the only place this number lives): while a lagging zone holds the schedule, a zone
+ // reading more than this above the lowest valid controlling reading is controlled to that lowest reading + this (never above its own
+ // setpoint). C.
+-#define WZR_LEAD_BACKOFF_C 10.0f
++#define WZR_LEAD_BACKOFF_C c10w_bo_c /* C10W prototype (production 10.0f) */
+ // The back-off acts only while the schedule's commanded temperature is within this of the plan's highest setpoint (coordinator ruling 2026-12-21: lower down it saves
+ // no heat work and starves the laggard of coupled heat). An active offset releases at WZR_LEAD_RELEASE_C_PER_S when the schedule leaves the span. C.
+ #define WZR_BACKOFF_NEAR_PEAK_C 100.0f

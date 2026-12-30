@@ -1,0 +1,21 @@
+  detail zone HRC B4 el 22610 est 19389 sum 41999 cap 57600
+  detail zone HRC B4 el 23210 est 18811 sum 42021 cap 57600
+  detail zone HRC B4 el 23810 est 18245 sum 42055 cap 57600
+  detail zone HRC B4 el 24410 est 19595 sum 44005 cap 57600
+  detail zone HRC B4 el 25010 est 19456 sum 44466 cap 57600
+  detail zone HRC B4 el 25610 est 18754 sum 44364 cap 57600
+  detail zone HRC B4 el 26210 est 18110 sum 44320 cap 57600
+  detail zone HRC B4 el 26810 est 17491 sum 44301 cap 57600
+  detail zone HRC B4 el 27410 est 16895 sum 44305 cap 57600
+  detail zone HRC B4 el 28010 est 16315 sum 44325 cap 57600
+  detail zone HRC B4 el 28610 est 15756 sum 44366 cap 57600
+  detail zone HRC B4 el 29210 est 15199 sum 44409 cap 57600
+  detail zone HRC B4 el 29810 est 14655 sum 44465 cap 57600
+  detail zone HRC B4 el 30410 est 14115 sum 44525 cap 57600
+  detail zone HRC FIRE n=3043 zone 0 level 920.3 P 0.863 thr 0.85 multi
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 1440 t_test 920.3 why dwell ended at the 4 h maximum, stationary but u_inf not converged: midpoint of window mean and fit as hold duty, flagged unconverged
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 0 u_inf 0.7962 wmean 0.7904
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.2089 wmean 0.2163
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.9010 wmean 0.8994
+autotune: state 5 (DONE) flags 0x10146, ended at 56902 s (15.81 h), T_test 920 C, dwell 14400 s, peak 927 C, reason "dwell ended at the 4 h maximum, stationary but u_inf not converged: midpoint of window mean and"
+  phases: RAMP@1s HOLD@17821s CLIMB@21414s SETTLE@30431s DWELL@42801s; checkpoint tick 21411, relay ticks 0; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 3600 s remaining

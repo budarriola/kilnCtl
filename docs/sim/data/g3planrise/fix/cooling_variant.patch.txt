@@ -1,0 +1,50 @@
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index a67668953..e486459ec 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -3,6 +3,7 @@
+ #include "ident_floor.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits carry (A0b); leaf header, no autotune dependency */
+ 
+ #include <math.h>
++#include <float.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -203,21 +204,24 @@ static bool guard3_plan_allowed(const thermal_guard_input_t *in)
+ static void guard3_plan_start(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+ {
+     state->g3_allow_c = 0.0f;
+-    state->g3_sp_prev_c = in->setpoint_c;
++    state->g3_sp_max_c = in->setpoint_c;
+ }
+ 
+ static void guard3_plan_tick(thermal_guard_state_t *state, const thermal_guard_input_t *in)
+ {
+     if (!guard3_plan_allowed(in)) {
+         state->g3_allow_c = 0.0f;
+-        state->g3_sp_prev_c = in->setpoint_c;
++        state->g3_sp_max_c = in->setpoint_c;
+         return;
+     }
+-    float d = isfinite(state->g3_sp_prev_c) ? in->setpoint_c - state->g3_sp_prev_c : 0.0f;
++    /* Only a NEW maximum of the setpoint inside this window counts: the lead back-off lowers the commanded setpoint at once and lets it back up at 3 C/min,
++     * and an up-down-up setpoint must not be paid for twice (the allowance would ratchet far above the plan's real rise). */
++    if (isfinite(state->g3_sp_max_c) && in->setpoint_c < state->g3_sp_max_c - 5.0f) state->g3_sp_max_c = FLT_MAX; /* VARIANT: planned cooling, no allowance for the rest of the window */
++    float d = isfinite(state->g3_sp_max_c) ? in->setpoint_c - state->g3_sp_max_c : 0.0f;
+     const float cap = GUARD3_PLAN_RATE_CAP_C_PER_HR / 3600.0f * in->dt_s;
+     if (d > cap) d = cap;
+     if (d > 0.0f) state->g3_allow_c += d;
+-    state->g3_sp_prev_c = in->setpoint_c;
++    if (!isfinite(state->g3_sp_max_c) || in->setpoint_c > state->g3_sp_max_c) state->g3_sp_max_c = in->setpoint_c;
+ }
+ 
+ /* G3NOISE: every place that drops the guard 3 rate state drops the span history with it (no stale window may survive). */
+@@ -336,7 +340,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
+     state->ct_stretch_active = false;
+     state->runaway_baseline_c = 0.0f;
+     state->g3_allow_c = 0.0f;
+-    state->g3_sp_prev_c = 0.0f;
++    state->g3_sp_max_c = 0.0f;
+     state->runaway_baseline_lead_c = 0.0f;
+     state->runaway_rate_baseline_valid = false;
+     state->runaway_rate_baseline_c = 0.0f;

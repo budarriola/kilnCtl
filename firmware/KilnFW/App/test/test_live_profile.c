@@ -489,6 +489,106 @@ static void test_window_refuses_running_segment_deletion(void)
     TEST_CHECK(refused, "the running segment itself cannot be deleted");
 }
 
+static void test_window_trims_follow_the_peak(void)
+{
+    TEST_SECTION("live_edit_check_window -- WP5a: zone trims change only while the peak segment is running or still to come");
+    profile_t running = make_test_profile(); /* peak = segment 2 (900 C) */
+    running.trim_seg = PROFILE_TRIM_SEG_NONE;
+    profile_t candidate = running;
+    candidate.zone_trim_c[0] = 5.0f;
+    candidate.trim_seg = 2;
+    char err[128];
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 0, err, sizeof(err)), "trims may be set before the peak runs");
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 1, err, sizeof(err)), "trims may be set on the segment before the peak");
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "trims may be set while the peak itself runs");
+
+    /* peak in the middle: 100 / 900 / 300, running segment 2 is AFTER the peak */
+    running = make_test_profile();
+    running.segments[1].target_c = 900.0f;
+    running.segments[2].target_c = 300.0f;
+    running.trim_seg = PROFILE_TRIM_SEG_NONE;
+    candidate = running;
+    candidate.zone_trim_c[0] = 5.0f;
+    candidate.trim_seg = 1;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)) && strstr(err, "zone trims") != NULL,
+              "a trim change after the peak finished is refused");
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 1, err, sizeof(err)), "...but allowed while the peak runs");
+
+    /* unchanged trims after the peak are fine, with and without trims */
+    candidate = running;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "no trim change after the peak: allowed");
+    running.zone_trim_c[0] = 5.0f;
+    running.trim_seg = 1;
+    candidate = running;
+    candidate.segments[2].dwell_min = 7;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "trims carried unchanged past the peak: allowed");
+    candidate.trim_seg = PROFILE_TRIM_SEG_NONE;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "trim_seg cleared to NONE after the peak: allowed (M2a)");
+    candidate = running;
+    candidate.zone_trim_c[0] = 0.0f;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "clearing trims after the peak finished: allowed (M2a)");
+    candidate = running;
+    candidate.zone_trim_c[0] = 6.0f;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "changing (not clearing) trims after the peak: refused");
+}
+
+static void test_window_clearing_trims_is_always_allowed(void)
+{
+    TEST_SECTION("live_edit_check_window -- WP5a review M2a/L4: clearing trims is accepted after the peak; value semantics");
+    profile_t running = make_test_profile();
+    running.segments[1].target_c = 900.0f;
+    running.segments[2].target_c = 300.0f; /* peak = segment 1, running segment 2 is after it */
+    running.zone_trim_c[0] = 5.0f;
+    running.trim_seg = 1;
+    char err[128];
+
+    profile_t candidate = running;
+    candidate.zone_trim_c[0] = 0.0f;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "all-zero trims accepted after the peak");
+    candidate = running;
+    candidate.trim_seg = PROFILE_TRIM_SEG_NONE;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "trim_seg NONE accepted after the peak");
+    candidate = running;
+    candidate.zone_trim_c[0] = 7.0f;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "a different trim is still refused");
+    candidate = running;
+    candidate.zone_trim_c[1] = 2.0f;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "a new trim on another zone is refused");
+
+    /* An edit adding a hotter later segment after a trimmed peak can clear the trims. */
+    candidate = running;
+    candidate.segment_count = 4;
+    candidate.segments[3].target_c = 1000.0f; /* hotter than the old peak: the peak moves, trims no longer valid */
+    candidate.segments[3].ramp_c_per_hr = 60.0f;
+    candidate.zone_trim_c[0] = 0.0f;
+    candidate.trim_seg = PROFILE_TRIM_SEG_NONE;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)),
+              "a hotter later segment plus cleared trims is accepted by the window");
+
+    /* MED-1: a hotter later segment moves the peak; trim_seg moved to it with the SAME trim values is refused. */
+    candidate = running;
+    candidate.segment_count = 4;
+    candidate.segments[3].target_c = 1000.0f;
+    candidate.segments[3].ramp_c_per_hr = 60.0f;
+    candidate.trim_seg = 3;
+    err[0] = 0;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "moving trim_seg to a later peak is refused");
+    TEST_CHECK(strstr(err, "zone trims") != NULL, "the refusal names the zone trims");
+
+    /* L4: -0.0 equals 0.0 (value compare, never memcmp). */
+    running.zone_trim_c[0] = 0.0f;
+    running.trim_seg = PROFILE_TRIM_SEG_NONE;
+    candidate = running;
+    candidate.zone_trim_c[0] = -0.0f;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "L4: -0.0 vs 0.0 is no change");
+    running.zone_trim_c[1] = -0.0f;
+    running.zone_trim_c[2] = 4.0f;
+    running.trim_seg = 1;
+    candidate = running;
+    candidate.zone_trim_c[1] = 0.0f; /* -0.0 -> 0.0 while other trims stay */
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "L4: -0.0 -> 0.0 is no change, trims kept");
+}
+
 static void test_window_refuses_zone_mask_change(void)
 {
     TEST_SECTION("live_edit_check_window -- zone_mask can never change while running");
@@ -1066,6 +1166,35 @@ static void test_dwell_target_changed_clears_dwell(void)
     TEST_CHECK(!profile_live_pickup_dwell_target_changed(false, 600.0f, 1000.0f), "ramping + new target -> nothing to clear");
 }
 
+// STALLEND (review L1): a live edit that changes the plan restarts the stall window; an identical re-save does not.
+static void test_plan_changed_restarts_stall_window(void)
+{
+    TEST_SECTION("profile_live_pickup_plan_changed -- STALLEND: only an edit of the plan counts");
+    static profile_t a, b;
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    a.segment_count = 2;
+    a.segments[0].target_c = 1100.0f;
+    a.segments[1].target_c = 1212.0f;
+    b = a;
+    TEST_CHECK(!profile_live_pickup_plan_changed(&a, &b), "an identical re-save is not a change");
+    b.segments[1].target_c = 1280.0f;
+    TEST_CHECK(profile_live_pickup_plan_changed(&a, &b), "a hotter peak (a different firing cone) is a change");
+    b = a;
+    b.segments[0].ramp_c_per_hr += 10.0f;
+    TEST_CHECK(profile_live_pickup_plan_changed(&a, &b), "a changed ramp rate is a change");
+    b = a;
+    b.segment_count = 1;
+    TEST_CHECK(profile_live_pickup_plan_changed(&a, &b), "a shortened plan is a change");
+    b = a;
+    b.zone_trim_c[1] = 5.0f;
+    TEST_CHECK(profile_live_pickup_plan_changed(&a, &b), "a per-zone peak trim is a change");
+    b = a;
+    b.name[0] = 'x';
+    TEST_CHECK(!profile_live_pickup_plan_changed(&a, &b), "a renamed profile with the same segments is not a change of the plan");
+    TEST_CHECK(profile_live_pickup_plan_changed(NULL, &b) && profile_live_pickup_plan_changed(&a, NULL), "a missing profile counts as a change (restart, never keep stale evidence)");
+}
+
 int main(void)
 {
     // fake_kv.c (the host hal_kv backend) requires every partition to be
@@ -1102,8 +1231,11 @@ int main(void)
     test_window_allows_future_segment_deletion();
     test_window_refuses_running_segment_deletion();
     test_window_refuses_zone_mask_change();
+    test_window_trims_follow_the_peak();
+    test_window_clearing_trims_is_always_allowed();
     test_pickup_ok_when_window_and_validate_both_pass();
     test_dwell_target_changed_clears_dwell();
+    test_plan_changed_restarts_stall_window();
     test_pickup_refuses_on_window_violation_before_validating();
     test_pickup_refuses_on_hard_validate_failure();
     lpt_mount_fresh_cfg();

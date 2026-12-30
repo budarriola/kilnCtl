@@ -1,4 +1,6 @@
 #include "kiln_cfg_swap_worker.h"
+#include "zones_config_accessors.h" /* CFGOWN: zones_config_batch_begin()/_end() */
+#include "autotune_engine.h" /* autotune_engine_az_dismiss() */
 
 #include <stdio.h>
 #include <string.h>
@@ -80,10 +82,20 @@ static void run_swap_job(const swap_job_t *job)
     reason[0] = '\0';
     bool diverged = false;
     ESP_LOGI(TAG, "kiln config swap starting: target_id=%ld", (long)job->target_id);
-    bool ok = kiln_cfg_swap_apply(job->target_id, job->ack_no_safety_processor, reason, sizeof(reason), &diverged);
+    /* CFGOWN: the swap is the only writer of the zones config until it ends (a PID POST between its steps would be
+     * undone by the rollback, or caught only by the read-back). Ended right after the apply on every outcome. */
+    const bool batch = zones_config_batch_begin();
+    bool ok = false;
+    if (!batch) {
+        snprintf(reason, sizeof(reason), "another change of the settings is running; try again in a moment");
+    } else {
+        ok = kiln_cfg_swap_apply(job->target_id, job->ack_no_safety_processor, reason, sizeof(reason), &diverged);
+        zones_config_batch_end();
+    }
     if (ok) {
         ESP_LOGI(TAG, "kiln config swap succeeded: target_id=%ld", (long)job->target_id);
-        publish(KILN_CFG_SWAP_JOB_DONE_OK, job->target_id, false, NULL);
+        (void)autotune_engine_az_dismiss(); /* the all-zones autotune result belongs to the kiln that was active before the swap */
+        publish(KILN_CFG_SWAP_JOB_DONE_OK, job->target_id, false, reason[0] ? reason : NULL);
     } else {
         /* ESP_LOGE, not ESP_LOGW, for the diverged case specifically:
          * that is the outcome where the swap partly landed and the
@@ -145,7 +157,11 @@ static void boot_recover_guarded(void)
         ESP_LOGW(TAG, "boot recovery running UNCLAIMED after %d tries: another safety-config writer is active (owner %d)",
                  BOOT_CLAIM_ATTEMPTS, (int)safety_cfg_writer_owner());
     }
+    const bool batch = zones_config_batch_begin(); /* CFGOWN: best effort at boot; recovery must run either way */
     kiln_cfg_swap_boot_recover();
+    if (batch) {
+        zones_config_batch_end();
+    }
     if (boot_claimed) {
         (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_SWAP);
     }

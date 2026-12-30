@@ -1,0 +1,31 @@
+key,plant,cone,ct,pwr,weak,fault,at,zone,start,seed,j7,br,state,detail,tripzone,end_h,cone_bmt,peakS
+ok3_04_0_0.9__slide0.05_700_0_____,ok3,04,0,0.9,,slide0.05,700,0,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.1_700_0_____,ok3,04,0,0.9,,slide0.1,700,0,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.2_700_0_____,ok3,04,0,0.9,,slide0.2,700,0,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__nstuck_700_0_____,ok3,04,0,0.9,,nstuck,700,0,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.3_850_0_____,ok3,04,0,0.9,,slide0.3,850,0,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.05_700_1_____,ok3,04,0,0.9,,slide0.05,700,1,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.1_700_1_____,ok3,04,0,0.9,,slide0.1,700,1,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.2_700_1_____,ok3,04,0,0.9,,slide0.2,700,1,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__nstuck_700_1_____,ok3,04,0,0.9,,nstuck,700,1,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.3_850_1_____,ok3,04,0,0.9,,slide0.3,850,1,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.05_700_2_____,ok3,04,0,0.9,,slide0.05,700,2,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.1_700_2_____,ok3,04,0,0.9,,slide0.1,700,2,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.2_700_2_____,ok3,04,0,0.9,,slide0.2,700,2,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__nstuck_700_2_____,ok3,04,0,0.9,,nstuck,700,2,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.3_850_2_____,ok3,04,0,0.9,,slide0.3,850,2,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_6_0_0.9__slide0.05_700_0_____,ok3,6,0,0.9,,slide0.05,700,0,,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,11.129,-10.43/-9.94/-10.65,1050/1056/1046
+ok3_6_0_0.9__slide0.1_700_0_____,ok3,6,0,0.9,,slide0.1,700,0,,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,9.629,-15.92/-15.64/-15.94,989/992/988
+ok3_6_0_0.9__slide0.2_700_0_____,ok3,6,0,0.9,,slide0.2,700,0,,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,7.629,-25.13/-25.13/-25.30,901/900/896
+ok3_6_0_0.9__nstuck_700_0_____,ok3,6,0,0.9,,nstuck,700,0,,,,,FAULT,guard 1 (G1 heating failed),0,5.129,-46.84/-46.87/-46.73,732/728/727
+ok3_6_0_0.9__slide0.3_850_0_____,ok3,6,0,0.9,,slide0.3,850,0,,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,7.879,-21.01/-20.72/-21.02,943/944/940
+ok3_6_0_0.9__slide0.05_700_1_____,ok3,6,0,0.9,,slide0.05,700,1,,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,13.520,-4.26/-3.49/-4.53,1113/1125/1111
+ok3_6_0_0.9__slide0.1_700_1_____,ok3,6,0,0.9,,slide0.1,700,1,,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,12.438,-4.86/-4.09/-5.14,1110/1122/1108
+ok3_6_0_0.9__slide0.2_700_1_____,ok3,6,0,0.9,,slide0.2,700,1,,,,,FAULT,guard 1 (G1 heating failed),1,9.028,-12.24/-11.07/-12.23,1032/1048/1033
+ok3_6_0_0.9__nstuck_700_1_____,ok3,6,0,0.9,,nstuck,700,1,,,,,FAULT,guard 1 (G1 heating failed),1,5.189,-46.70/-44.28/-45.93,731/754/736
+ok3_6_0_0.9__slide0.3_850_1_____,ok3,6,0,0.9,,slide0.3,850,1,,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,8.910,-12.91/-11.78/-12.95,1027/1043/1028
+ok3_6_0_0.9__slide0.05_700_2_____,ok3,6,0,0.9,,slide0.05,700,2,,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,10.510,-11.73/-11.29/-11.91,1035/1040/1032
+ok3_6_0_0.9__slide0.1_700_2_____,ok3,6,0,0.9,,slide0.1,700,2,,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,9.010,-16.84/-16.46/-16.78,982/987/983
+ok3_6_0_0.9__slide0.2_700_2_____,ok3,6,0,0.9,,slide0.2,700,2,,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,7.760,-23.94/-23.43/-23.16,908/914/918
+ok3_6_0_0.9__nstuck_700_2_____,ok3,6,0,0.9,,nstuck,700,2,,,,,FAULT,guard 1 (G1 heating failed),2,5.010,-48.69/-47.91/-46.65,718/723/735
+ok3_6_0_0.9__slide0.3_850_2_____,ok3,6,0,0.9,,slide0.3,850,2,,,,,SHORT,"plateau end, guard 4 or 1 (finished short, no trip)",0,7.760,-21.40/-20.91/-21.03,937/943/943

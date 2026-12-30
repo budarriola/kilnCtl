@@ -1,0 +1,71 @@
+{
+ "format": 1,
+ "name": "holding",
+ "title": "Holding at temperature",
+ "setup_complete": true,
+ "zones": 3,
+ "zone_names": [
+  "Top",
+  "Middle",
+  "Bottom"
+ ],
+ "thermocouple_lost": [
+  false,
+  false,
+  false
+ ],
+ "safety_link": "ok",
+ "trip": null,
+ "run": {
+  "state": "holding",
+  "profile": "Cone 6 glaze",
+  "segment": 4,
+  "segments": 4,
+  "segment_kind": "hold",
+  "setpoint_c": 1222.0,
+  "final_c": 1222,
+  "elapsed_s": 31000,
+  "remaining_s": 1400,
+  "held_back_zone": null,
+  "finished_short_reason": null,
+  "cost": 15.5,
+  "peak_c": null,
+  "dwell_remaining_s": 1400
+ },
+ "temps": [
+  {
+   "start_c": 1221.5,
+   "rate_c_per_min": 0,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 1.2,
+   "duty": 0.38,
+   "current_a": 15.2
+  },
+  {
+   "start_c": 1219.5,
+   "rate_c_per_min": 0,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 1.2,
+   "duty": 0.42,
+   "current_a": 15.2
+  },
+  {
+   "start_c": 1217.5,
+   "rate_c_per_min": 0,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 1.2,
+   "duty": 0.46,
+   "current_a": 15.2
+  }
+ ],
+ "cooling": null,
+ "autotune": null,
+ "update": {
+  "available": false,
+  "version": "1.2.3"
+ },
+ "web": {}
+}

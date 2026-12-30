@@ -1,0 +1,112 @@
+## Q1 stored dead time of the dwell-only rows (s). ff_l is the stored model dead time (L + one heater window); L the raw tangent; lmeas the bring-up first response; true = plant dead time at the test level + tube lag there
+grid | plant, capacity, Top, stated C | class | zone ff_l (base) | zone ff_l (a) | zone ff_l (b) | zone lmeas | true hot L + tube lag
+main | slow 33000 0.7 910 | saveable | 676/649/641 | 214/207/205 | 335/249/258 | 275/189/198 | 73/68/69
+main | nominal 33000 0.7 1000 | saveable | 676/633/637 | 214/203/204 | 322/232/245 | 262/172/185 | 65/61/62
+main | fast 33000 0.7 1000 | saveable | 679/620/639 | 215/200/205 | 322/229/232 | 262/169/172 | 65/62/63
+main | nominal 33000 stock 1100 | saveable | 676/633/633 | 214/203/203 | 322/232/226 | 262/172/166 | 56/53/54
+main | fast 33000 1.0 1100 | saveable | 680/621/635 | 215/200/204 | 322/229/212 | 262/169/152 | 57/54/55
+main | slow 33000 stock 1200 | blocked | 676/649/637 | 214/207/204 | 335/249/232 | 275/189/172 | 50/47/48
+main | slow 33000 1.0 1200 | blocked | 676/649/633 | 214/207/203 | 335/243/220 | 275/183/160 | 49/46/46
+main | fast 33000 stock 1220 | blocked | 680/620/636 | 215/200/204 | 322/229/218 | 262/169/158 | 48/46/47
+main | nominal 22000 1.0 1250 | saveable | 671/630/630 | 213/203/202 | 295/215/195 | 235/155/135 | 46/43/44
+main | nominal 22000 0.7 1250 | saveable | 671/629/635 | 213/202/204 | 295/215/218 | 235/155/158 | 46/43/44
+real | nominal 44000 stock 910 | saveable | 684/643/642 | 216/206/205 | 361/249/245 | 301/189/185 | 75/72/73
+
+relay-checked rows (accepted, relay measured) on the same plants: ff_l per zone
+main | nominal 22000 stock 910 | ff_l 93/82/83 | rflags A8000/A8000/A8000 | true+tube 73/68/69
+main | nominal 22000 1.0 910 | ff_l 94/83/83 | rflags A8000/A8000/A8000 | true+tube 73/68/69
+main | nominal 22000 0.7 910 | ff_l 96/82/84 | rflags A8000/A8000/A8000 | true+tube 73/68/69
+main | nominal 33000 stock 910 | ff_l 97/88/90 | rflags 28001/A8001/A8001 | true+tube 74/70/71
+main | nominal 33000 1.0 910 | ff_l 96/88/90 | rflags 28001/A8001/A8001 | true+tube 74/70/71
+main | nominal 33000 0.7 910 | ff_l 97/88/90 | rflags A8000/A8000/A8000 | true+tube 74/70/71
+main | fast 22000 stock 910 | ff_l 96/85/86 | rflags A8000/A8000/A8000 | true+tube 74/69/70
+main | fast 22000 1.0 910 | ff_l 96/85/87 | rflags 88000/88000/88000 | true+tube 74/69/70
+main | fast 22000 0.7 910 | ff_l 96/85/88 | rflags A8000/A8000/A8000 | true+tube 74/69/70
+main | fast 33000 stock 910 | ff_l 99/91/93 | rflags 88000/88000/88000 | true+tube 75/71/72
+main | fast 33000 1.0 910 | ff_l 100/91/93 | rflags 08001/88001/88001 | true+tube 75/71/72
+main | fast 33000 0.7 910 | ff_l 98/90/91 | rflags A8000/A8000/A8000 | true+tube 75/71/72
+main | slow 22000 stock 910 | ff_l 90/79/79 | rflags A8000/A8000/A8000 | true+tube 71/66/67
+main | slow 22000 1.0 910 | ff_l 90/78/78 | rflags A8000/A8000/A8000 | true+tube 71/66/67
+main | slow 22000 0.7 910 | ff_l 88/77/76 | rflags A8000/A8000/A8000 | true+tube 71/66/67
+main | slow 33000 stock 910 | ff_l 91/78/79 | rflags 28001/A8001/A8001 | true+tube 73/68/69
+main | slow 33000 1.0 910 | ff_l 95/84/86 | rflags A8000/A8000/A8000 | true+tube 73/68/69
+main | slow 33000 0.7 1000 | ff_l 85/68/69 | rflags A8000/A8000/A8000 | true+tube 63/59/60
+real | slow 44000 stock 910 | ff_l 95/81/82 | rflags A8000/A8000/A8000 | true+tube 74/70/71
+
+## Q2/Q3 firing errors (cones, bottom / middle / top) of the saveable rows, per candidate. Worst = largest absolute cone error over the six firings (cone 04, 6, 10 with hold 0 and 10 min)
+
+main: slow 33000 0.7 stated 910
+  base  Kp 0.0149/0.0133/0.0194 Ti 10818/5143/5918 ffl 676/649/641 | c6h10 +2.94 / +2.89 / +0.90 | c10h10 -0.46 / -0.46 / -1.69 | worst 2.94 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  a     Kp 0.0149/0.0133/0.0194 Ti 10818/5143/5918 ffl 214/207/205 | c6h10 +2.95 / +2.89 / +0.90 | c10h10 -0.46 / -0.46 / -1.69 | worst 2.95 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  b     Kp 0.0149/0.0133/0.0194 Ti 10818/5143/5918 ffl 335/249/258 | c6h10 +2.95 / +2.89 / +0.90 | c10h10 -0.46 / -0.47 / -1.69 | worst 2.95 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c1    Kp 0.0156/0.0145/0.0208 Ti 10818/5143/5918 ffl 676/649/641 | c6h10 +2.94 / +2.89 / +0.90 | c10h10 -0.46 / -0.46 / -1.69 | worst 2.94 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c2    Kp 0.0149/0.0133/0.0194 Ti 7212/3429/3945 ffl 676/649/641 | c6h10 +2.90 / +2.88 / +0.90 | c10h10 -0.47 / -0.47 / -1.69 | worst 2.90 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+
+main: nominal 33000 0.7 stated 1000
+  base  Kp 0.0117/0.0108/0.0157 Ti 15090/7084/8449 ffl 676/633/637 | c6h10 +0.22 / +0.11 / -0.63 | c10h10 +1.10 / +0.85 / -0.61 | worst 1.29 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  a     Kp 0.0117/0.0108/0.0157 Ti 15090/7084/8449 ffl 214/203/204 | c6h10 +0.39 / +0.13 / -0.64 | c10h10 +1.16 / +0.89 / -0.62 | worst 1.33 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  b     Kp 0.0117/0.0108/0.0157 Ti 15090/7084/8449 ffl 322/232/245 | c6h10 +0.37 / +0.14 / -0.63 | c10h10 +1.16 / +0.88 / -0.62 | worst 1.33 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c1    Kp 0.0121/0.0115/0.0165 Ti 15090/7084/8449 ffl 676/633/637 | c6h10 +0.20 / +0.11 / -0.63 | c10h10 +1.09 / +0.84 / -0.62 | worst 1.29 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c2    Kp 0.0117/0.0108/0.0157 Ti 10060/4723/5633 ffl 676/633/637 | c6h10 +0.22 / +0.14 / -0.63 | c10h10 +1.05 / +0.85 / -0.61 | worst 1.26 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+
+main: fast 33000 0.7 stated 1000
+  base  Kp 0.0095/0.0090/0.0130 Ti 17329/9439/11279 ffl 679/620/639 | c6h10 +0.15 / +0.03 / +0.09 | c10h10 +0.30 / +0.01 / -0.02 | worst 1.03 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  a     Kp 0.0095/0.0090/0.0130 Ti 17329/9439/11279 ffl 215/200/205 | c6h10 +0.06 / -0.04 / -0.00 | c10h10 +0.39 / -0.01 / -0.06 | worst 1.09 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  b     Kp 0.0095/0.0090/0.0130 Ti 17329/9439/11279 ffl 322/229/232 | c6h10 +0.02 / -0.05 / -0.00 | c10h10 +0.34 / -0.01 / -0.06 | worst 0.96 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c1    Kp 0.0098/0.0094/0.0135 Ti 17329/9439/11279 ffl 679/620/639 | c6h10 +0.19 / +0.07 / +0.13 | c10h10 +0.29 / +0.01 / -0.01 | worst 1.04 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c2    Kp 0.0095/0.0090/0.0130 Ti 11553/6293/7519 ffl 679/620/639 | c6h10 +0.19 / +0.07 / +0.09 | c10h10 +0.31 / +0.08 / +0.03 | worst 1.00 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+
+main: nominal 33000 stock stated 1100
+  base  Kp 0.0120/0.0113/0.0134 Ti 11039/6386/7369 ffl 676/633/633 | c6h10 -0.04 / +0.10 / +0.01 | c10h10 -0.08 / +0.20 / +0.17 | worst 1.12 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  a     Kp 0.0120/0.0113/0.0134 Ti 11039/6386/7369 ffl 214/203/203 | c6h10 -0.10 / +0.09 / +0.05 | c10h10 -0.08 / +0.11 / +0.08 | worst 1.17 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  b     Kp 0.0120/0.0113/0.0134 Ti 11039/6386/7369 ffl 322/232/226 | c6h10 -0.12 / +0.08 / +0.04 | c10h10 -0.11 / +0.08 / +0.05 | worst 1.17 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c1    Kp 0.0126/0.0120/0.0141 Ti 11039/6386/7369 ffl 676/633/633 | c6h10 -0.05 / +0.08 / +0.01 | c10h10 -0.16 / +0.03 / -0.00 | worst 1.16 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c2    Kp 0.0120/0.0113/0.0134 Ti 7360/4257/4913 ffl 676/633/633 | c6h10 -0.01 / +0.16 / +0.04 | c10h10 -0.13 / +0.08 / +0.04 | worst 1.14 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+
+main: fast 33000 1.0 stated 1100
+  base  Kp 0.0100/0.0094/0.0095 Ti 15565/8313/9640 ffl 680/621/635 | c6h10 -0.01 / +0.05 / -0.04 | c10h10 +0.02 / +0.14 / +0.13 | worst 1.03 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  a     Kp 0.0100/0.0094/0.0095 Ti 15565/8313/9640 ffl 215/200/204 | c6h10 -0.03 / +0.05 / +0.04 | c10h10 +0.08 / +0.09 / +0.11 | worst 1.22 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  b     Kp 0.0100/0.0094/0.0095 Ti 15565/8313/9640 ffl 322/229/212 | c6h10 -0.05 / +0.05 / +0.04 | c10h10 +0.04 / +0.08 / +0.10 | worst 1.22 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c1    Kp 0.0103/0.0099/0.0099 Ti 15565/8313/9640 ffl 680/621/635 | c6h10 -0.01 / +0.04 / -0.02 | c10h10 +0.05 / +0.17 / +0.15 | worst 1.03 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c2    Kp 0.0100/0.0094/0.0095 Ti 10377/5542/6427 ffl 680/621/635 | c6h10 +0.05 / +0.11 / -0.00 | c10h10 -0.03 / +0.06 / +0.04 | worst 1.05 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+
+main: nominal 22000 1.0 stated 1250
+  base  Kp 0.0125/0.0112/0.0115 Ti 7090/3913/4425 ffl 671/630/630 | c6h10 -0.01 / -0.03 / -0.04 | c10h10 -0.07 / -0.03 / -0.04 | worst 0.83 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  a     Kp 0.0125/0.0112/0.0115 Ti 7090/3913/4425 ffl 213/203/202 | c6h10 -0.00 / -0.04 / -0.04 | c10h10 -0.04 / -0.03 / -0.03 | worst 0.58 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  b     Kp 0.0125/0.0112/0.0115 Ti 7090/3913/4425 ffl 295/215/195 | c6h10 -0.00 / -0.03 / -0.03 | c10h10 -0.04 / -0.02 / -0.02 | worst 0.60 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c1    Kp 0.0133/0.0124/0.0125 Ti 7090/3913/4425 ffl 671/630/630 | c6h10 -0.01 / -0.03 / -0.04 | c10h10 -0.08 / -0.04 / -0.05 | worst 0.82 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c2    Kp 0.0125/0.0112/0.0115 Ti 4727/2608/2950 ffl 671/630/630 | c6h10 +0.01 / -0.02 / -0.02 | c10h10 -0.05 / -0.02 / -0.03 | worst 0.83 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+
+main: nominal 22000 0.7 stated 1250
+  base  Kp 0.0128/0.0113/0.0165 Ti 8099/3982/4586 ffl 671/629/635 | c6h10 +0.09 / +0.16 / +0.04 | c10h10 +0.10 / +0.16 / -0.39 | worst 0.86 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  a     Kp 0.0128/0.0113/0.0165 Ti 8099/3982/4586 ffl 213/202/204 | c6h10 -0.03 / -0.02 / -0.03 | c10h10 +0.06 / +0.06 / -0.46 | worst 0.82 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  b     Kp 0.0128/0.0113/0.0165 Ti 8099/3982/4586 ffl 295/215/218 | c6h10 -0.03 / -0.02 / -0.03 | c10h10 +0.14 / +0.16 / -0.41 | worst 0.82 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c1    Kp 0.0136/0.0124/0.0179 Ti 8099/3982/4586 ffl 671/629/635 | c6h10 +0.05 / +0.12 / +0.01 | c10h10 +0.10 / +0.18 / -0.39 | worst 0.85 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c2    Kp 0.0128/0.0113/0.0165 Ti 5400/2655/3057 ffl 671/629/635 | c6h10 +0.06 / +0.10 / -0.01 | c10h10 +0.16 / +0.21 / -0.37 | worst 0.86 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+
+real: nominal 44000 stock stated 910
+  base  Kp 0.0114/0.0107/0.0126 Ti 17373/9826/10983 ffl 684/643/642 | c6h10 -0.21 / +0.44 / +0.39 | c10h10 -0.74 / +0.13 / +0.16 | worst 1.00 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  a     Kp 0.0114/0.0107/0.0126 Ti 17373/9826/10983 ffl 216/206/205 | c6h10 -0.53 / +0.04 / +0.10 | c10h10 -0.76 / +0.26 / +0.21 | worst 1.05 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  b     Kp 0.0114/0.0107/0.0126 Ti 17373/9826/10983 ffl 361/249/245 | c6h10 -0.53 / +0.03 / +0.09 | c10h10 -0.76 / +0.27 / +0.22 | worst 1.05 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c1    Kp 0.0118/0.0112/0.0131 Ti 17373/9826/10983 ffl 684/643/642 | c6h10 -0.15 / +0.55 / +0.48 | c10h10 -0.76 / +0.16 / +0.16 | worst 1.02 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+  c2    Kp 0.0114/0.0107/0.0126 Ti 11582/6551/7322 ffl 684/643/642 | c6h10 -0.21 / +0.47 / +0.36 | c10h10 -0.75 / +0.25 / +0.18 | worst 1.05 | firing trips c6 0 c10 0 | autotune trips 0 | cls saveable
+
+## Identity: rows of every other class against base (the full CSV row, all columns)
+a main: 113 rows with no dwell-only or fit-failed zone and not saveable, 113 bit-identical (all columns)
+a real: 55 rows with no dwell-only or fit-failed zone and not saveable, 55 bit-identical (all columns)
+b main: 113 rows with no dwell-only or fit-failed zone and not saveable, 113 bit-identical (all columns)
+b real: 55 rows with no dwell-only or fit-failed zone and not saveable, 55 bit-identical (all columns)
+c1 main: 113 rows with no dwell-only or fit-failed zone and not saveable, 113 bit-identical (all columns)
+c1 real: 55 rows with no dwell-only or fit-failed zone and not saveable, 55 bit-identical (all columns)
+c2 main: 113 rows with no dwell-only or fit-failed zone and not saveable, 113 bit-identical (all columns)
+c2 real: 55 rows with no dwell-only or fit-failed zone and not saveable, 55 bit-identical (all columns)
+
+## Other rows that carry a dwell-only or fit-failed (kind 2 or 3) result and are not saveable (today accepted fit-failed rows, or blocked): worst cone error base vs candidate
+main slow 22000 stock 1200 [accepted]: base worst 1.90 a worst 1.90 b worst 1.89 c1 worst 1.90 c2 worst 1.89
+main slow 33000 stock 1200 [blocked]: base worst 2.72 a worst 2.71 b worst 2.72 c1 worst 2.72 c2 worst 2.71
+main slow 33000 1.0 1200 [blocked]: base worst 1.09 a worst 1.06 b worst 1.08 c1 worst 1.08 c2 worst 1.09
+main fast 33000 stock 1220 [blocked]: base worst 1.04 a worst 1.22 b worst 1.22 c1 worst 1.04 c2 worst 1.05
+main fast 22000 1.0 1250 [blocked]: base worst 0.88 a worst 0.63 b worst 0.62 c1 worst 0.87 c2 worst 0.89
+main slow 22000 stock 1250 [accepted]: base worst 1.90 a worst 1.90 b worst 1.90 c1 worst 1.89 c2 worst 1.89
+
+## Saveable rows whose firing got worse than base by more than 0.35 cone in any zone or firing, or gained a trip

@@ -1,0 +1,46 @@
+tag,preset,seed,state,flags,run_s,hold_s,hold_conv,u_cp,u_ramp_pred,T_test,dwell_s,K_i,w_i,kinds,m1_over,m1_under,reach,settle_s,trips,or_over,or_under,reason,exit,n_fail_lines
+bias0.10,big_coupling_strong,1,5,0x40508,55242,2640,1,0.4774/0.4745/0.4767,0.3479/0.3377/0.3539,1105.0,7800,0.012,0.001,1/1/1,2.47,0.21,1,3565,0,2.29,0.16,relay measured: four settled cycles (cap suppressed 0),EXIT 1,7
+bias0.10,big_coupling_strong,2,5,0x40508,54122,3240,1,0.4565/0.4553/0.4561,0.3378/0.3339/0.3418,1105.0,7800,0.002,0.001,1/1/1,2.81,0.00,1,3551,0,2.46,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,7
+bias0.10,big_coupling_strong,3,5,0x40508,50452,2760,1,0.4840/0.4810/0.4832,0.3782/0.3676/0.3868,1105.0,5400,0.033,0.000,1/1/1,2.34,0.00,1,3143,0,1.75,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,7
+bias0.10,big_coupling_strong,4,5,0x40508,51922,2820,1,0.4795/0.4783/0.4794,0.3725/0.3581/0.3713,1105.0,5400,0.032,0.000,1/1/1,3.06,0.00,1,3655,0,2.06,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,7
+bias0.10,big_coupling_strong,5,5,0x40508,52462,3000,1,0.4590/0.4615/0.4612,0.3480/0.3335/0.3460,1105.0,5400,0.037,0.000,1/1/1,2.25,0.00,1,3685,0,2.16,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,7
+bias0.10,big_uncoupled,1,5,0x40508,54942,2640,1,0.4720/0.4737/0.4728,0.3436/0.3425/0.3441,1105.0,7800,0.011,0.001,1/1/1,2.54,0.23,1,3556,0,2.20,0.16,relay measured: four settled cycles (cap suppressed 0),EXIT 1,6
+bias0.10,big_uncoupled,2,5,0x40508,53992,3360,1,0.4543/0.4548/0.4546,0.3370/0.3309/0.3332,1105.0,6600,0.007,0.001,1/1/1,3.23,0.04,1,3584,0,2.54,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,6
+bias0.10,big_uncoupled,3,5,0x40508,50922,2580,1,0.4702/0.4710/0.4710,0.3808/0.3826/0.3824,1105.0,6000,0.032,0.000,1/1/1,2.43,0.00,1,3213,0,1.74,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,6
+bias0.10,big_uncoupled,4,5,0x40508,51932,2700,1,0.4808/0.4806/0.4799,0.3672/0.3631/0.3660,1105.0,5400,0.032,0.000,1/1/1,2.98,0.00,1,3591,0,2.11,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,6
+bias0.10,big_uncoupled,5,5,0x40508,52542,3060,1,0.4592/0.4571/0.4608,0.3322/0.3316/0.3393,1105.0,5400,0.038,0.001,1/1/1,2.06,0.00,1,3500,0,2.01,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,6
+bias0.10,big_underpowered_top,1,5,0xC10508,55802,2760,1,0.4792/0.4816/0.6654,0.3541/0.3413/0.5106,1079.1,5400,0.015,0.001,3/3/3,,,,,,,,"dwell measured at T_test (stationary, u_inf converged): K_i ",EXIT 1,19
+bias0.10,big_underpowered_top,2,5,0x410508,55162,3480,1,0.4584/0.4562/0.6252,0.3319/0.3238/0.4801,1105.0,5400,0.038,0.001,3/3/3,,,,,,,,"dwell measured at T_test (stationary, u_inf converged): K_i ",EXIT 1,19
+bias0.10,big_underpowered_top,3,5,0x80540,57600,2580,1,0.4828/0.4806/0.6621,0.3796/0.3779/0.5544,1100.8,5400,0.031,0.001,3/3/3,,,,,,,,whole-run limit of 16 h reached in the relay: Quick result,EXIT 1,19
+bias0.10,big_underpowered_top,4,5,0x40540,56052,2640,1,0.4839/0.4830/0.6651,0.3688/0.3535/0.5290,1090.2,5400,0.010,0.001,1/1/1,2.74,0.08,1,2358,0,2.03,0.04,relay measured: four settled cycles (cap suppressed 0),EXIT 1,19
+bias0.10,big_underpowered_top,5,5,0xC10508,56402,3120,1,0.4614/0.4631/0.6320,0.3411/0.3299/0.4988,1089.6,6000,0.025,0.000,3/3/3,,,,,,,,"dwell measured at T_test (stationary, u_inf converged): K_i ",EXIT 1,19
+bias0.10,hold_0p86,1,5,0xC1010C,55802,2580,1,0.6614/0.6635/0.6615,0.5455/0.5428/0.5424,1086.5,5400,0.016,0.001,3/3/3,,,,,,,,"dwell measured at T_test (stationary, u_inf converged): K_i ",EXIT 1,5
+bias0.10,hold_0p86,2,5,0xC1010C,55802,3120,1,0.6247/0.6259/0.6253,0.5297/0.5312/0.5319,1101.2,5400,0.038,0.001,3/3/3,,,,,,,,"dwell measured at T_test (stationary, u_inf converged): K_i ",EXIT 1,5
+bias0.10,hold_0p86,3,5,0xC1010C,55802,2700,1,0.6382/0.6392/0.6453,0.5889/0.5901/0.5914,1057.4,5400,0.026,0.001,3/3/3,,,,,,,,"dwell measured at T_test (stationary, u_inf converged): K_i ",EXIT 1,5
+bias0.10,hold_0p86,4,5,0xC1010C,55842,2640,1,0.6672/0.6703/0.6670,0.5675/0.5658/0.5670,1041.4,5400,0.018,0.001,3/3/3,,,,,,,,"dwell measured at T_test (stationary, u_inf converged): K_i ",EXIT 1,5
+bias0.10,hold_0p86,5,5,0xC1010C,55822,3000,1,0.6501/0.6487/0.6496,0.5472/0.5457/0.5428,1091.7,5400,0.026,0.000,3/3/3,,,,,,,,"dwell measured at T_test (stationary, u_inf converged): K_i ",EXIT 1,5
+bias0.10,hold_1p10,1,5,0x00025,44543,2460,1,0.8345/0.8326/0.8346,0.7613/0.7601/0.7585,nan,0,nan,nan,0/0/0,,,,,,,,checkpoint stop: no headroom measured (or the run estimate i,EXIT 1,5
+bias0.10,hold_1p10,2,5,0x00025,42433,2880,1,0.7961/0.7964/0.7950,0.7027/0.7032/0.7032,nan,0,nan,nan,0/0/0,,,,,,,,checkpoint stop: no headroom measured (or the run estimate i,EXIT 1,5
+bias0.10,hold_1p10,3,5,0x00025,44693,2760,1,0.8427/0.8405/0.8376,0.7159/0.7146/0.7146,nan,0,nan,nan,0/0/0,,,,,,,,checkpoint stop: no headroom measured (or the run estimate i,EXIT 1,5
+bias0.10,hold_1p10,4,5,0x00025,44793,2520,1,0.8482/0.8496/0.8496,0.7308/0.7288/0.7323,nan,0,nan,nan,0/0/0,,,,,,,,checkpoint stop: no headroom measured (or the run estimate i,EXIT 1,5
+bias0.10,hold_1p10,5,5,0x00025,43063,2640,1,0.7916/0.7904/0.7917,0.6964/0.6965/0.6939,nan,0,nan,nan,0/0/0,,,,,,,,checkpoint stop: no headroom measured (or the run estimate i,EXIT 1,5
+bias0.10,size_3h_3z,1,5,0x40508,54862,2880,1,0.4778/0.4773/0.4771,0.3397/0.3445/0.3495,1105.0,7200,0.012,0.000,1/1/1,2.50,0.23,1,3513,0,2.20,0.18,relay measured: four settled cycles (cap suppressed 0),EXIT 1,8
+bias0.10,size_3h_3z,2,5,0x40508,53972,3300,1,0.4559/0.4556/0.4538,0.3375/0.3295/0.3347,1105.0,7200,0.003,0.001,1/1/1,3.10,0.04,1,3530,0,2.29,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,8
+bias0.10,size_3h_3z,3,5,0x40508,50832,2820,1,0.4820/0.4817/0.4814,0.3811/0.3803/0.3817,1105.0,6000,0.031,0.000,1/1/1,2.34,0.00,1,3129,0,1.83,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,8
+bias0.10,size_3h_3z,4,5,0x40508,51792,2760,1,0.4812/0.4814/0.4825,0.3652/0.3640/0.3660,1105.0,5400,0.032,0.000,1/1/1,2.98,0.00,1,3602,0,2.09,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,8
+bias0.10,size_3h_3z,5,5,0x40508,52342,2700,1,0.4602/0.4583/0.4607,0.3289/0.3326/0.3416,1105.0,5400,0.037,0.001,1/1/1,2.23,0.00,1,3681,0,1.99,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,8
+bias0.10,size_6h_3z,1,5,0x0400E,52200,3600,0,0.4221/0.4142/0.4288,0.3859/0.3911/0.3915,1105.0,0,nan,nan,4/4/4,,,,,,,,the 90 min dwell no longer fits the 16 h limit: the run ends,EXIT 1,6
+bias0.10,size_6h_3z,2,5,0x4010E,56822,3600,0,0.4115/0.4150/0.4148,0.3655/0.3705/0.3595,1105.0,6000,0.082,0.002,1/1/1,3.27,0.00,1,5403,0,2.65,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,6
+bias0.10,size_6h_3z,3,5,0x0400C,52200,3480,1,0.4254/0.4187/0.4271,0.4125/0.4099/0.4122,1105.0,0,nan,nan,4/4/4,,,,,,,,the 90 min dwell no longer fits the 16 h limit: the run ends,EXIT 1,6
+bias0.10,size_6h_3z,4,5,0x404010E,52082,3600,0,0.4522/0.4466/0.4512,0.3802/0.3881/0.3890,981.0,5400,0.027,0.000,1/1/1,3.71,0.00,1,5471,0,3.17,0.00,relay measured: four settled cycles (cap suppressed 0),EXIT 1,6
+bias0.10,size_6h_3z,5,5,0xC10508,55802,3360,1,0.4279/0.4189/0.4293,0.3742/0.3763/0.3747,1034.9,5400,0.040,0.001,3/3/3,,,,,,,,"dwell measured at T_test (stationary, u_inf converged): K_i ",EXIT 1,6
+bias0.10,small_tau30_b50,1,6,0x00000,732,0,-1,,,nan,0,nan,nan,4/4/0,,,,,,,,zone 1: guard 3: heat commanded off 120s but temperature ros,EXIT 1,3
+bias0.10,small_tau30_b50,2,6,0x00000,732,0,-1,,,nan,0,nan,nan,4/4/0,,,,,,,,zone 1: guard 3: heat commanded off 120s but temperature ros,EXIT 1,3
+bias0.10,small_tau30_b50,3,6,0x00000,731,0,-1,,,nan,0,nan,nan,4/4/0,,,,,,,,zone 1: guard 3: heat commanded off 120s but temperature ros,EXIT 1,3
+bias0.10,small_tau30_b50,4,6,0x00000,731,0,-1,,,nan,0,nan,nan,4/4/0,,,,,,,,zone 1: guard 3: heat commanded off 120s but temperature ros,EXIT 1,3
+bias0.10,small_tau30_b50,5,6,0x00000,732,0,-1,,,nan,0,nan,nan,4/4/0,,,,,,,,zone 1: guard 3: heat commanded off 120s but temperature ros,EXIT 1,3
+bias0.10,small_tau60_pwr1p5,1,5,0x4050C,45482,1440,1,0.3461/0.3421/0.3451,0.1765/0.1864/0.1764,1105.0,6600,0.030,0.001,1/1/1,,,,,,,,relay measured: four settled cycles (cap suppressed 0),EXIT 1,33
+bias0.10,small_tau60_pwr1p5,2,5,0x4050C,44642,1380,1,0.3398/0.3401/0.3406,0.1691/0.1243/0.1758,1105.0,6000,0.021,0.000,1/1/1,,,,,,,,relay measured: four settled cycles (cap suppressed 0),EXIT 1,33
+bias0.10,small_tau60_pwr1p5,3,5,0x4050C,53952,1380,1,0.3526/0.3515/0.3523,0.2238/0.2463/0.2466,1105.0,14400,0.039,0.001,1/1/1,,,,,,,,relay measured: four settled cycles (cap suppressed 0),EXIT 1,33
+bias0.10,small_tau60_pwr1p5,4,5,0x4050C,54252,1440,1,0.3499/0.3501/0.3499,0.1736/0.1885/0.1777,1105.0,14400,0.040,0.001,1/1/1,,,,,,,,relay measured: four settled cycles (cap suppressed 0),EXIT 1,33
+bias0.10,small_tau60_pwr1p5,5,5,0x4050C,48782,1320,1,0.3423/0.3440/0.3437,0.2521/0.2662/0.2517,1105.0,10200,0.025,0.000,1/1/1,,,,,,,,relay measured: four settled cycles (cap suppressed 0),EXIT 1,33

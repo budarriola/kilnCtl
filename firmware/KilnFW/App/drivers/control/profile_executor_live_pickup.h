@@ -159,6 +159,10 @@ float profile_live_pickup_rederive_remaining_s(uint32_t old_dwell_min, float old
  * of stepping the setpoint. Pure; no I/O. */
 bool profile_live_pickup_dwell_target_changed(bool dwelling, float old_target_c, float new_target_c);
 
+/* STALLEND: true when a live edit changes the plan (the segment count, any byte of a segment, or the per-zone peak trims), so the firing cone and the stored heat work of the old plan no longer
+ * apply and the executor restarts the stall window. An identical re-save is not a change. Pure; no I/O. */
+bool profile_live_pickup_plan_changed(const profile_t *old_profile, const profile_t *new_profile);
+
 #ifdef __cplusplus
 }
 #endif

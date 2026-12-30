@@ -210,6 +210,10 @@ char g_stub_local_ip[48] = "";
 // ---------------------------------------------------------------------------
 void esp_restart(void) {}
 
+// relay_cycles.c is not linked here; the reboot tasks that call this never run in this file (see above).
+// Their flush-before-reboot ordering is pinned by test_lowlink_wiring.c's source-text checks.
+void relay_cycles_flush_logged(const char *why) { (void)why; }
+
 // ---------------------------------------------------------------------------
 // hal_wdt.h -- HAL Phase 3 item 7 migrated factory_reset.c's reboot_task()
 // and ota_http_recovery.c's ota_recovery_exit_reboot_task() off esp_restart()
@@ -236,6 +240,9 @@ void hal_wdt_reboot(void) { g_hal_wdt_reboot_calls++; }
 // handler and its interlock check) and do run execute_scope_job(), including
 // the "profiles"/"all" scopes that hit this stub.
 // ---------------------------------------------------------------------------
+static uint32_t g_stub_profile_epoch = 0;
+void live_profile_note_change(void) { g_stub_profile_epoch++; }
+uint32_t live_profile_change_epoch(void) { return g_stub_profile_epoch; }
 esp_err_t profiles_builtin_restore_all(void) { return ESP_OK; }
 static int g_stub_profiles_discard_calls = 0;
 esp_err_t profiles_builtin_discard_file(void)
@@ -496,6 +503,16 @@ bool relay_authority_heat_sweep_active(void) { return g_stub_heat_sweep_active; 
 // backup_restore_state.h -- factory_reset.c refuses while a backup restore is in flight.
 static bool g_stub_restore_in_flight = false;
 bool backup_import_restore_in_flight(void) { return g_stub_restore_in_flight; }
+/* CFGOWN: the writer claim and the zones batch owner, faked (the real ones have their own tests). */
+static int g_stub_writer_owner = 0;
+static int g_stub_writer_after = 0; /* n: the n-th question is answered with SWAP */
+safety_cfg_writer_t safety_cfg_writer_owner(void)
+{
+    if (g_stub_writer_after > 0 && --g_stub_writer_after == 0) g_stub_writer_owner = SAFETY_CFG_WRITER_SWAP;
+    return (safety_cfg_writer_t)g_stub_writer_owner;
+}
+bool zones_config_batch_begin(void) { return true; }
+void zones_config_batch_end(void) {}
 // profiles_http.h -- factory_reset.c refuses while a zone-to-aux conversion is running (LOW-1).
 static bool g_stub_convert_busy = false;
 bool profiles_http_convert_busy(void) { return g_stub_convert_busy; }
@@ -549,6 +566,26 @@ esp_err_t safety_link_get_peer_version_status(SafetyLinkClass *link, bool *out_k
     if (out_min_compatible) *out_min_compatible = 0;
     return ESP_FAIL;
 }
+static bool s_j7_stub_link_up = false;
+static bool s_j7_stub_peer_known = true;
+static uint8_t s_j7_stub_flags = 0;
+static float s_j7_stub_temp = 0.0f;
+static uint16_t s_j7_stub_age = 0;
+esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bool *out_peer_known,
+                                    uint16_t *out_peer_protocol, bool *out_peer_compatible, uint8_t *out_flags,
+                                    float *out_tc_temp_c,
+                                    uint16_t *out_age_ms)
+{
+    (void)link;
+    *out_link_up = s_j7_stub_link_up;
+    *out_peer_known = s_j7_stub_peer_known;
+    *out_peer_protocol = 18; /* bench Pico: below protocol 19, must still count */
+    *out_peer_compatible = false; /* v18 peer: the raw config-write J7 rule ignores compatibility */
+    *out_flags = s_j7_stub_flags;
+    *out_tc_temp_c = s_j7_stub_temp;
+    *out_age_ms = s_j7_stub_age;
+    return ESP_OK;
+}
 esp_err_t safety_link_send_announce_reboot(SafetyLinkClass *link) { (void)link; return ESP_OK; }
 
 // Guard audit 2026-10-14 A1: controllable DIAG trip-reason read for sw_reset_http.c's S9 gate.
@@ -599,12 +636,15 @@ esp_err_t safety_link_send_rollback_ex(SafetyLinkClass *link, safety_link_rollba
 
 // run_state.h
 bool run_state_boot_record_interrupted(void) { return false; }
+bool run_state_boot_interrupted_latched(void) { return false; }
+void run_state_boot_interrupted_consume(void) {}
 
 // zones_http.h -- thermo_count=0 keeps ota_http_check_interlocks()'s per-zone
 // loop a no-op for every test in this file (none of them cares about zone
 // temperature/relay state -- only the ORDER interlocks run in relative to
 // auth, decision 3's actual subject).
-uint8_t zones_config_get_thermo_count(void) { return 0; }
+static uint8_t s_fake_thermo_count = 0; /* settable: the update-gate test turns one zone on */
+uint8_t zones_config_get_thermo_count(void) { return s_fake_thermo_count; }
 
 // B2 (opus review, 2026-08-27): ota_http_check_interlocks() now refuses
 // early while a zone current sweep is active -- see
@@ -614,9 +654,41 @@ uint8_t zones_config_get_thermo_count(void) { return 0; }
 // below can exercise the new refusal itself.
 static bool s_test_sweep_active = false;
 bool zones_current_sweep_is_active(void) { return s_test_sweep_active; }
+static bool s_test_gcal_active = false;
+bool ct_guided_cal_http_is_active(void) { return s_test_gcal_active; }
 bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 { (void)zone_index; if (out_mask) *out_mask = 0; return false; }
 float zones_config_apply_cal(uint8_t zone_index, float raw_c) { (void)zone_index; return raw_c; }
+static uint8_t s_fake_zone_thermo_mask = 1u;
+bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask) { (void)zone_index; if (out_mask) *out_mask = s_fake_zone_thermo_mask; return true; }
+/* HIGH-2: the interlock reads a zone through thermo_zone_raw_with_j7(); the stub records the mask it was asked for and
+ * answers from a settable validity (default invalid, as before). */
+static uint8_t s_zone_raw_mask_seen = 0;
+static bool s_zone_raw_valid = false;
+static float s_zone_raw_c = 25.0f;
+/* HOTSAVE: when s_raw_by_mask_mode is set, mask 8 (the Pico's J7) and every other mask answer separately. */
+static bool s_raw_by_mask_mode = false;
+static bool s_raw_j7_valid = false;
+static float s_raw_j7_c = 0.0f;
+static bool s_raw_ch_override = false; /* L4: channels answer separately by mask 1/2/4 */
+static bool s_raw_ch_valid[3];
+static float s_raw_ch_c[3];
+float thermo_zone_raw_with_j7(const MAX31856Reading *r, size_t n, uint8_t m, bool *v)
+{
+    (void)r; (void)n;
+    s_zone_raw_mask_seen = m;
+    if (s_raw_ch_override && (m == 1u || m == 2u || m == 4u)) {
+        const int ci = (m == 1u) ? 0 : (m == 2u) ? 1 : 2;
+        if (v) *v = s_raw_ch_valid[ci];
+        return s_raw_ch_valid[ci] ? s_raw_ch_c[ci] : NAN;
+    }
+    if (s_raw_by_mask_mode && m == 8u) {
+        if (v) *v = s_raw_j7_valid;
+        return s_raw_j7_valid ? s_raw_j7_c : NAN;
+    }
+    if (v) *v = s_zone_raw_valid;
+    return s_zone_raw_valid ? s_zone_raw_c : NAN;
+}
 
 // thermo_owner.h / kiln_io_owner.h -- never reached (thermo_count == 0 above
 // skips the loop that would call these), must resolve.
@@ -1009,6 +1081,207 @@ static void test_check_interlocks_refuses_during_zone_sweep(void)
     s_test_sweep_active = false;
 }
 
+static void test_check_interlocks_refuses_during_guided_ct_cal(void)
+{
+    TEST_SECTION("ota_http_check_interlocks() refuses while a guided CT calibration is active");
+    g_probe_interlock_called = false;
+    s_test_gcal_active = true;
+
+    char reason[OTA_INTERLOCK_REASON_MAX];
+    reason[0] = '\0';
+    ota_interlock_result_t r = ota_http_check_interlocks(false, reason, sizeof(reason));
+
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "a live guided CT calibration must refuse the update");
+    TEST_CHECK(strstr(reason, "CT calibration") != NULL, "the refusal reason must name the calibration");
+    TEST_CHECK(!g_probe_interlock_called, "short-circuits before the profile/autotune snapshot");
+
+    s_test_gcal_active = false;
+    reason[0] = '\0';
+    g_probe_interlock_called = false;
+    (void)ota_http_check_interlocks(false, reason, sizeof(reason));
+    TEST_CHECK(strstr(reason, "CT calibration") == NULL, "idle calibration does not refuse");
+}
+
+// Owner decision 2026-11-27: the firmware-update gate skips the zone
+// temperature check (an open thermocouple must not block an update) but
+// refuses on ANY energized or unreadable relay. Exercises the real snapshot
+// glue in ota_http.c, not just the pure ota_interlock_check().
+// Owner decision 2026-12-26 ("don't lock any settings while idle"): the settings gates (zone-config write, backup
+// restore, factory reset, kiln config apply) have NO temperature rule. A hot working zone, a hot J7, a faulted zone and
+// a stale J7 all pass while idle; an energized or unreadable relay, a running profile and a down link still refuse.
+// Owner 2026-12-26 (HOTSAVE): the live-reading source for the max-temperature value check. Hottest VALID RAW reading
+// among the active zones' own sensors and the Pico's J7; a faulted/missing one is not counted; none valid -> false.
+static void test_live_hottest_for_ceiling(void)
+{
+    TEST_SECTION("ota_http_live_hottest_for_ceiling -- hottest valid raw reading of ALL working channels plus J7 (L4), sentence names the lowest saving value (L1)");
+    s_raw_by_mask_mode = true;
+    s_fake_thermo_count = 1;
+    s_fake_zone_thermo_mask = 1u;
+    s_zone_raw_valid = true; /* channel 0 */
+    s_zone_raw_c = 700.0f;
+    s_raw_j7_valid = true;
+    s_raw_j7_c = 900.0f;
+    float hot = 0.0f;
+    char text[160];
+    TEST_CHECK(ota_http_live_hottest_for_ceiling(&hot, text, sizeof(text)) && hot == 900.0f,
+               "the J7 (the Pico's own thermocouple) counts and the hottest wins");
+    char want[64];
+    snprintf(want, sizeof(want), "to %.0f %s or more",
+             (double)ceilf(unit_pref_convert(910.0f, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE)), unit_pref_suffix(unit_pref_get()));
+    TEST_CHECK(strstr(text, "The kiln is at ") != NULL && strstr(text, want) != NULL && strstr(text, "after the kiln cools") != NULL,
+               "the sentence names the lowest saving value: the reading plus 10 C, rounded up in the selected unit");
+    s_raw_j7_valid = false;
+    TEST_CHECK(ota_http_live_hottest_for_ceiling(&hot, text, sizeof(text)) && hot == 700.0f,
+               "a faulted/stale J7 is not counted: the zone reading answers");
+    s_zone_raw_valid = false;
+    text[0] = '\0';
+    TEST_CHECK(!ota_http_live_hottest_for_ceiling(&hot, text, sizeof(text)) && text[0] == '\0',
+               "no valid reading at all: false and no sentence (never refuses)");
+    /* L4: the current wiring is irrelevant -- a factory-reset board (zone count 0) with a hot channel 2 is judged on it */
+    s_fake_thermo_count = 0;
+    s_fake_zone_thermo_mask = 0u;
+    s_raw_ch_override = true;
+    s_raw_ch_valid[2] = true;
+    s_raw_ch_c[2] = 850.0f;
+    TEST_CHECK(ota_http_live_hottest_for_ceiling(&hot, text, sizeof(text)) && hot == 850.0f,
+               "L4: an unassigned channel's reading counts (zone count 0 after a factory reset)");
+    s_raw_ch_valid[2] = false; /* faulted / open / over-range / stale */
+    TEST_CHECK(!ota_http_live_hottest_for_ceiling(&hot, text, sizeof(text)), "L4: a faulted channel is not counted");
+    s_raw_ch_override = false;
+    s_raw_by_mask_mode = false;
+    s_fake_thermo_count = 0;
+    s_zone_raw_valid = false;
+}
+
+static void test_config_write_interlocks(void)
+{
+    TEST_SECTION("settings gates: hot or faulted kiln is never refused for temperature; relay/run/link still refuse "
+                 "(owner 2026-12-26)");
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    SafetyLinkClass *saved_safety = ota_http_safety;
+    static SafetyLinkClass fake_link;
+    s_test_sweep_active = false;
+    s_update_claim = OTA_UPDATE_NONE;
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    s_fake_thermo_count = 1;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK;
+    s_fake_io_relay_shadow = 0;
+    ota_http_safety = &fake_link;
+    s_j7_stub_link_up = true;
+    s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID;
+    s_j7_stub_temp = 1200.0f; /* hot safety thermocouple */
+    s_j7_stub_age = 100;
+    s_zone_raw_valid = true;
+    s_zone_raw_c = 1300.0f; /* hot zone */
+
+    char reason[OTA_INTERLOCK_REASON_MAX];
+    reason[0] = '\0';
+    ota_interlock_result_t r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "hot zone (1300 C) and hot J7 (1200 C), idle, relays off -> the settings gate allows it");
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "the update gate allows the same hot kiln");
+
+    s_zone_raw_valid = false;
+    s_j7_stub_age = 3001;
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "faulted zone and stale J7 (no reading at all) -> allowed, no 'no reading' refusal");
+    s_j7_stub_age = 100;
+
+    s_fake_io_relay_shadow = 0x08;
+    reason[0] = '\0';
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "relay") != NULL, "an energized relay refuses");
+    s_fake_io_relay_shadow = 0;
+
+    s_fake_io_read_result = ESP_FAIL;
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "an unreadable relay state refuses");
+    s_fake_io_read_result = ESP_OK;
+
+    g_stub_profile_state = PROFILE_EXEC_RUNNING;
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "a running profile refuses");
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+
+    s_test_sweep_active = true;
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "a running current sweep refuses");
+    s_test_sweep_active = false;
+
+    /* L6: software reset and factory reset: an UNREADABLE relay state does not refuse on a board with no zones, but a
+     * relay that reads ON still does, and a configured zone still refuses on unreadable. */
+    s_fake_thermo_count = 0;
+    s_fake_io_read_result = ESP_FAIL;
+    r = ota_http_check_reset_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "L6: reset gate, no zones, relay state unreadable: allowed");
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "L6: the ordinary gate still refuses an unreadable relay state with no zones");
+    s_fake_io_read_result = ESP_OK;
+    s_fake_io_relay_shadow = 0x01;
+    r = ota_http_check_reset_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "L6: reset gate, no zones, a relay that is ON: refused");
+    s_fake_io_relay_shadow = 0;
+    s_fake_thermo_count = 1;
+    s_fake_io_read_result = ESP_FAIL;
+    r = ota_http_check_reset_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "L6: reset gate, a configured zone, relay state unreadable: refused");
+    s_fake_io_read_result = ESP_OK;
+
+    s_zone_raw_valid = false;
+    s_fake_thermo_count = 0;
+    s_fake_io_read_result = ESP_FAIL;
+    s_j7_stub_link_up = false;
+    ota_http_safety = saved_safety;
+    s_io = saved_io;
+}
+
+static void test_update_interlocks_ignore_temperature_refuse_relays(void)
+{
+    TEST_SECTION("ota_http_check_update_interlocks() ignores an unreadable zone temperature, "
+                 "refuses an energized or unreadable relay (owner 2026-11-27)");
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_test_sweep_active = false;
+    s_update_claim = OTA_UPDATE_NONE;
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    s_fake_thermo_count = 1; /* zone 0 active, no thermo bus: temperature not available */
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK;
+    s_fake_io_relay_shadow = 0;
+
+    char reason[OTA_INTERLOCK_REASON_MAX];
+    reason[0] = '\0';
+    ota_interlock_result_t r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "the general gate no longer judges a zone with no temperature (2026-12-26)");
+
+    reason[0] = '\0';
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "update gate: idle, relays off, TC unreadable -> allowed");
+
+    s_fake_io_relay_shadow = 0x08; /* K4: owned by no zone */
+    reason[0] = '\0';
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "relay") != NULL,
+              "update gate: a relay no zone owns is energized -> refused");
+    s_fake_io_relay_shadow = 0;
+
+    s_fake_io_read_result = ESP_FAIL;
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "update gate: relay state unreadable -> refused");
+
+    s_fake_io_read_result = ESP_OK;
+    g_stub_profile_state = PROFILE_EXEC_RUNNING;
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "update gate: a running profile -> refused");
+
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    s_fake_thermo_count = 0;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
+}
+
 static void test_check_interlocks_ok_when_no_sweep(void)
 {
     TEST_SECTION("ota_http_check_interlocks() is unaffected when no sweep is running (B2 control case)");
@@ -1055,6 +1328,11 @@ static void test_pico_rollback_post_returns_pending_without_blocking(void)
 {
     TEST_SECTION("ota_pico_rollback_post_handler -- opus-review finding 3: returns 202 'pending' "
                  "immediately, WITHOUT calling safety_link_send_rollback_ex() synchronously");
+    /* owner 2026-11-27 update gate: relays must read back off */
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK; /* relay_shadow == 0: relays off */
     s_test_sweep_active = false;
     s_update_claim = OTA_UPDATE_NONE; // ensure no earlier test left the mutex claimed
     memset(&s_rollback_test_safety, 0, sizeof(s_rollback_test_safety));
@@ -1093,11 +1371,18 @@ static void test_pico_rollback_post_returns_pending_without_blocking(void)
     // otherwise every test after this one in the same process sees an
     // update "already in progress" that never clears.
     s_update_claim = OTA_UPDATE_NONE;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
 }
 
 static void test_pico_rollback_worker_is_created_once_and_rearmed(void)
 {
     TEST_SECTION("OR-08: the Pico rollback worker is one static task created once; later POSTs only re-arm it");
+    /* owner 2026-11-27 update gate: relays must read back off */
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK; /* relay_shadow == 0: relays off */
     s_test_sweep_active = false;
     memset(&s_rollback_test_safety, 0, sizeof(s_rollback_test_safety));
     ota_http_safety = &s_rollback_test_safety;
@@ -1138,12 +1423,19 @@ static void test_pico_rollback_worker_is_created_once_and_rearmed(void)
 
     s_update_claim = OTA_UPDATE_NONE;
     ota_http_safety = NULL;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
 }
 
 static void test_pico_rollback_worker_body_runs_and_releases_claim(void)
 {
     TEST_SECTION("OW-02: POST notifies the static worker; one run of the worker body stores the outcome, "
                  "then releases the update claim");
+    /* owner 2026-11-27 update gate: relays must read back off */
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK; /* relay_shadow == 0: relays off */
     s_test_sweep_active = false;
     memset(&s_rollback_test_safety, 0, sizeof(s_rollback_test_safety));
     ota_http_safety = &s_rollback_test_safety;
@@ -1185,12 +1477,19 @@ static void test_pico_rollback_worker_body_runs_and_releases_claim(void)
 
     s_update_claim = OTA_UPDATE_NONE;
     ota_http_safety = NULL;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
 }
 
 static void test_reboot_handlers_reply_only_after_task_created(void)
 {
     TEST_SECTION("rollback / recovery_exit -- reply ok:true 'rebooting' only after the reboot task exists and "
                  "the boot-guard clear verified; otherwise 500 (campaign 9b LOW)");
+    /* owner 2026-11-27 update gate: relays must read back off */
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK; /* relay_shadow == 0: relays off */
     httpd_req_t req;
     memset(&req, 0, sizeof(req));
 
@@ -1252,6 +1551,8 @@ static void test_reboot_handlers_reply_only_after_task_created(void)
     TEST_CHECK(strstr(s_last_sendstr_body, "\"status\":\"rebooting\"") != NULL, "recovery_exit success replies rebooting");
     TEST_CHECK(s_last_resp_status[0] == '\0', "recovery_exit success keeps status 200");
     s_stub_recovery_mode = false;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
 }
 
 /* ET-02: source scan. The esp_timer task is registered with stack_margin once at boot (main_network_http.c),
@@ -1285,6 +1586,11 @@ static void test_rollback_timer_create_failure_and_rearm_et03(void)
 {
     TEST_SECTION("ota_esp_rollback_post_handler -- ET-03: esp_timer_create failure answers 500 and releases "
                  "the claim; a retry after a failed callback re-arms the same timer");
+    /* owner 2026-11-27 update gate: relays must read back off */
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK; /* relay_shadow == 0: relays off */
     httpd_req_t req;
     memset(&req, 0, sizeof(req));
     s_test_sweep_active = false;
@@ -1330,6 +1636,8 @@ static void test_rollback_timer_create_failure_and_rearm_et03(void)
     s_update_claim = OTA_UPDATE_NONE;
     s_fake_rollback_possible = false;
     ota_http_safety = NULL;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
 }
 
 static void test_pico_rollback_status_reports_idle_before_any_request(void)
@@ -1449,6 +1757,23 @@ static bool sw_reset_authenticate(void)
 // this pass's original edit exactly) and this test rerun again to confirm
 // GREEN -- see this pass's report for the same red/green pair quoted
 // verbatim. The driver file itself carries no trace of the temporary edit.
+// Owner 2026-12-26: every caller of the interlock now requires every relay readable and off (no temperature rule), so a
+// handler test that wants the gate to PASS must give it a readable kiln_io with all relays off.
+static int s_gate_dummy_io;
+static kiln_io_t *s_gate_saved_io;
+static void test_gate_relays_off(void)
+{
+    s_gate_saved_io = s_io;
+    s_io = (kiln_io_t *)&s_gate_dummy_io;
+    s_fake_io_read_result = ESP_OK;
+    s_fake_io_relay_shadow = 0;
+}
+static void test_gate_relays_restore(void)
+{
+    s_io = s_gate_saved_io;
+    s_fake_io_read_result = ESP_FAIL;
+}
+
 static void test_sw_reset_refuses_during_firing(void)
 {
     TEST_SECTION("sw_reset_post_handler -- refuses while a firing (PROFILE_EXEC_RUNNING) is in progress");
@@ -1487,6 +1812,7 @@ static void test_sw_reset_refuses_while_pico_s9_latched(void)
     TEST_CHECK(!sw_reset_s9_refusal_needed(true, 0u), "no trip is NOT refused");
 
     sw_reset_authenticate();
+    test_gate_relays_off();
     static int dummy_link;
     SafetyLinkClass *saved = s_safety;
     s_safety = (SafetyLinkClass *)&dummy_link;
@@ -1503,6 +1829,7 @@ static void test_sw_reset_refuses_while_pico_s9_latched(void)
     g_stub_diag_fresh = false;
     g_stub_diag_reason = 0;
     s_safety = saved;
+    test_gate_relays_restore();
 }
 
 static void test_a1_pico_reason_mapping(void)
@@ -1592,6 +1919,7 @@ static void test_sw_reset_body_does_not_claim_trip_clearing(void)
 {
     TEST_SECTION("sw_reset_post_handler -- the accepted body denies clearing a trip and names the real clear path");
     sw_reset_authenticate();
+    test_gate_relays_off();
     g_stub_profile_state = PROFILE_EXEC_IDLE;
     s_last_err_code = 0;
     s_last_sendstr_body[0] = '\0';
@@ -1614,6 +1942,7 @@ static void test_sw_reset_body_does_not_claim_trip_clearing(void)
     TEST_CHECK(strstr(s_last_sendstr_body, "REQUIRED FOLLOW-UP") != NULL,
                "clearing the trip must be presented as a required follow-up before heating, not "
                "as optional background information");
+    test_gate_relays_restore();
 }
 
 // 2026-09-09 regression guard for the second confirmed defect in this route:
@@ -1633,6 +1962,7 @@ static void test_sw_reset_reports_task_creation_failure(void)
 {
     TEST_SECTION("sw_reset_post_handler -- a failed reboot-task creation is reported, and nothing is left half-reset");
     sw_reset_authenticate();
+    test_gate_relays_off();
     g_stub_profile_state = PROFILE_EXEC_IDLE;
     s_last_err_code = 0;
     s_last_sendstr_body[0] = '\0';
@@ -1649,6 +1979,7 @@ static void test_sw_reset_reports_task_creation_failure(void)
     TEST_CHECK(strstr(s_last_sendstr_body, "NEITHER processor was rebooted") != NULL,
                "the report must say neither processor rebooted -- the task is created before the "
                "safety processor is commanded precisely so that this is true");
+    test_gate_relays_restore();
 }
 
 // THE "does not touch configuration" property (task requirement 2): runs
@@ -1801,6 +2132,25 @@ static void test_factory_reset_execute_runs_writer_barrier_after_mark(void)
     g_stub_run_starts_at_reset_mark = false;
     TEST_CHECK(g_barrier_calls == 0, "a refused reset runs no barrier");
     g_stub_profile_state = PROFILE_EXEC_IDLE;
+    g_reset_in_flight_depth = 0;
+}
+
+static void test_factory_reset_profiles_scopes_move_live_profile_epoch(void)
+{
+    TEST_SECTION("factory_reset_execute() -- scopes that erase profiles_nvs bump live_profile_change_epoch (WP10 follow-up)");
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    g_reset_in_flight_depth = 0;
+    uint32_t e0 = live_profile_change_epoch();
+    (void)factory_reset_execute(FACTORY_RESET_SCOPE_WIFI);
+    TEST_CHECK(live_profile_change_epoch() == e0, "wifi scope leaves the profile epoch alone");
+    g_reset_in_flight_depth = 0;
+    e0 = live_profile_change_epoch();
+    (void)factory_reset_execute(FACTORY_RESET_SCOPE_PROFILES);
+    TEST_CHECK(live_profile_change_epoch() != e0, "profiles scope moves the epoch");
+    g_reset_in_flight_depth = 0;
+    e0 = live_profile_change_epoch();
+    (void)factory_reset_execute(FACTORY_RESET_SCOPE_ALL);
+    TEST_CHECK(live_profile_change_epoch() != e0, "all scope (factory reset) moves the epoch");
     g_reset_in_flight_depth = 0;
 }
 
@@ -2037,6 +2387,7 @@ static void test_factory_reset_http_reboot_task_failure_reboots_inline(void)
     TEST_SECTION("reset_post_handler -- reboot task failure after the erase answers 500 "
                  "\"storage erased, reboot failed -- power-cycle now\" and reboots inline");
     fake_kv_reset_all();
+    test_gate_relays_off();
     TEST_CHECK(hal_kv_init_partition("profiles_nvs") == HAL_OK, "setup: init profiles_nvs");
     TEST_CHECK(hal_kv_init_partition(NULL) == HAL_OK, "setup: init the default nvs partition");
     g_profiles_scope_cfg_delete_result = ESP_OK;
@@ -2071,6 +2422,7 @@ static void test_factory_reset_http_reboot_task_failure_reboots_inline(void)
     TEST_CHECK(g_hal_wdt_reboot_calls == 1, "the handler reboots inline once the reply is sent");
     TEST_CHECK(g_reset_in_flight_depth == 1, "the mark stays set until the reboot");
     g_reset_in_flight_depth = 0;
+    test_gate_relays_restore();
 }
 
 static void test_credential_survives_factory_reset_wifi_scope(void)
@@ -3314,6 +3666,64 @@ static void test_check_interlocks_refuses_while_fetch_busy(void)
     ota_http_set_fetch_busy_probe(NULL);
 }
 
+// The Pico boot auto-update re-checks the update gate AFTER taking the PICO claim (UP-01). The plain
+// update gate counts that claim as "another update in progress", so the re-check refused every attempt
+// (kiln 2026-11-29: "an update attempt stood down before it could start"). The claim-held variant must
+// not count the caller's own claim, and must still refuse every other claim state and a busy fetch.
+static void test_update_interlocks_claim_held_ignores_own_claim(void)
+{
+    TEST_SECTION("ota_http_check_update_interlocks_claim_held() -- the caller's own claim is not "
+                 "'another update in progress'; any other claim state or a busy fetch still refuses");
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_test_sweep_active = false;
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    s_fake_thermo_count = 1;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK;
+    s_fake_io_relay_shadow = 0;
+    ota_http_set_fetch_busy_probe(NULL);
+
+    char reason[OTA_INTERLOCK_REASON_MAX];
+    ota_interlock_result_t r;
+
+    s_update_claim = OTA_UPDATE_PICO;
+    reason[0] = '\0';
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "control: the plain update gate refuses while the PICO claim is held");
+    reason[0] = '\0';
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "claim held as PICO, checked as PICO -> allowed");
+
+    s_fake_io_relay_shadow = 0x08;
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "claim held as PICO but a relay is energized -> still refused");
+    s_fake_io_relay_shadow = 0;
+
+    s_update_claim = OTA_UPDATE_ESP;
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "claim held by ESP, checked as PICO -> refused");
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_ESP, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "claim held as ESP, checked as ESP -> allowed");
+
+    s_update_claim = OTA_UPDATE_NONE;
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "no claim held at all -> refused (caller claimed to hold one)");
+
+    s_update_claim = OTA_UPDATE_PICO;
+    ota_http_set_fetch_busy_probe(fake_fetch_busy_probe);
+    s_fake_fetch_busy = true;
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "claim held as PICO but an update fetch is busy -> refused");
+    s_fake_fetch_busy = false;
+    ota_http_set_fetch_busy_probe(NULL);
+
+    s_update_claim = OTA_UPDATE_NONE;
+    s_fake_thermo_count = 0;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
+}
+
 static void test_ota_pico_do_stage_refuses_oversize_with_http_400(void)
 {
     TEST_SECTION("ota_pico_do_stage -- an oversize Content-Length is refused with HTTP 400, not 500 (N5)");
@@ -3362,6 +3772,34 @@ static void test_rollback_reboot_failure_releases_claim_op02(void)
     TEST_CHECK(!ota_http_update_in_progress(NULL), "claim released after the reboot call failed");
 }
 
+static void test_update_start_refused_during_config_change(void)
+{
+    TEST_SECTION("CFGOWN: an update does not start during a restore, a kiln swap, a reset or any safety-config writer");
+    ota_http_update_end();
+    g_stub_restore_in_flight = true;
+    TEST_CHECK(!ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP), "restore in flight: ESP update refused");
+    TEST_CHECK(!ota_http_update_try_begin(OTA_HTTP_CONTEXT_PICO), "restore in flight: Pico update refused");
+    g_stub_restore_in_flight = false;
+    for (int w = SAFETY_CFG_WRITER_ASYNC_JOB; w <= SAFETY_CFG_WRITER_CT_GCAL; w++) { /* includes SWAP */
+        g_stub_writer_owner = w;
+        TEST_CHECK(!ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP), "a safety-config writer holds the claim: update refused");
+    }
+    g_stub_writer_owner = 0;
+    g_reset_in_flight_depth = 1;
+    TEST_CHECK(!ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP), "factory reset in flight: update refused");
+    g_reset_in_flight_depth = 0;
+    TEST_CHECK(!ota_http_update_in_progress(NULL), "a refused start leaves no update claim behind");
+    g_stub_writer_after = 2;
+    TEST_CHECK(!ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP) && !ota_http_update_in_progress(NULL), "a kiln change that starts between the test and the claim: refused, claim given back");
+    TEST_CHECK(strstr(ota_http_update_refusal_text(), "settings are being changed") != NULL, "the refusal names the settings change");
+    TEST_CHECK(strcmp(ota_http_update_refusal_name(), "settings_change_in_progress") == 0, "and its JSON name says so");
+    g_stub_writer_owner = 0;
+    TEST_CHECK(ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP), "everything idle: the update starts");
+    TEST_CHECK(strcmp(ota_http_update_refusal_text(), "an update is already in progress") == 0, "and with an update it names the update");
+    TEST_CHECK(strcmp(ota_http_update_refusal_name(), "update_in_progress") == 0, "and with an update the JSON name stays update_in_progress");
+    ota_http_update_end();
+}
+
 void run_test_ota_http(void)
 {
     test_upload_deadline_helpers();
@@ -3379,6 +3817,7 @@ void run_test_ota_http(void)
     test_factory_reset_execute_refused_by_mode_gate_during_firing();
     test_factory_reset_execute_refused_when_run_starts_during_dispatch();
     test_factory_reset_execute_runs_writer_barrier_after_mark();
+    test_factory_reset_profiles_scopes_move_live_profile_epoch();
     test_factory_reset_http_refused_when_run_starts_during_dispatch();
     test_factory_reset_refused_when_another_reset_in_flight();
     test_factory_reset_mark_cleared_on_dispatch_failure_kept_after_erase();
@@ -3389,7 +3828,11 @@ void run_test_ota_http(void)
     test_factory_reset_http_reboot_task_failure_reboots_inline();
 
     test_check_interlocks_refuses_during_zone_sweep();
+    test_check_interlocks_refuses_during_guided_ct_cal();
     test_check_interlocks_ok_when_no_sweep();
+    test_update_interlocks_ignore_temperature_refuse_relays();
+    test_config_write_interlocks();
+    test_live_hottest_for_ceiling();
 
     test_boot_guard_reset_authenticated_reports_success();
     test_boot_guard_reset_omits_persisted_count_when_unavailable();
@@ -3420,6 +3863,7 @@ void run_test_ota_http(void)
     test_pico_rollback_worker_body_runs_and_releases_claim();
     test_reboot_handlers_reply_only_after_task_created();
     test_rollback_reboot_failure_releases_claim_op02();
+    test_update_start_refused_during_config_change();
     test_rollback_timer_create_failure_and_rearm_et03();
     test_esp_timer_stack_margin_registered_at_boot_et02();
     test_pico_rollback_status_reports_idle_before_any_request();
@@ -3470,6 +3914,7 @@ void run_test_ota_http(void)
     test_ota_pico_do_stage_refuses_oversize_with_http_400();
     test_heat_blocked_while_fetch_or_check_busy();
     test_check_interlocks_refuses_while_fetch_busy();
+    test_update_interlocks_claim_held_ignores_own_claim();
 }
 
 int main(void)

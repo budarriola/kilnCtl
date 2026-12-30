@@ -25,7 +25,7 @@ UART command handlers that run entirely on the worker:
 
 - `control_handle_message`, dispatched at `uart_bridge_ext_control.c:220`.
 - `profiles_handle_message`, dispatched at `uart_bridge_ext_control.c:651`.
-- `autotune_handle_message`, dispatched at `uart_bridge_ext_autotune.c:222`.
+- `autotune_handle_message`, dispatched at `uart_bridge_ext_autotune.c`.
 
 Any lock those handlers take is therefore a lock "acquired on the worker".
 
@@ -100,7 +100,7 @@ drives one real RUNNING tick and fails if the persist is called with a lock held
 | `profile_executor_pause` (`uart_bridge_ext_control.c:573`) | `profile_executor_status.c:278` |
 | `profile_executor_resume` | `profile_executor_status.c:330` |
 | `profile_executor_run` (UART run command) | `drivers/control/profile_executor_run.c:433` |
-| `autotune_handle_message` START -> `autotune_engine_run_relay` -> `autotune_begin_run_locked` -> `profile_executor_zone_is_active` (`autotune_engine.c:1175`) | `profile_executor_status.c:608` |
+| `autotune_handle_message` START -> `autotune_engine_run_relay` -> `autotune_begin_run_locked` -> `profile_executor_zone_is_active` (`autotune_engine.c`) | `profile_executor_status.c:608` |
 | `profile_executor_get_active_id` (UART status) | `profile_executor_status.c:644` |
 | `fault_halt_run_halt_job` (dispatched at `profile_executor_status.c:259`) -> `profile_executor_halt` | `profile_executor_status.c:41` |
 
@@ -139,9 +139,9 @@ a lock is held.
 **Holder path (autotune task):**
 
 - `task_entry` takes `s_at.lock` at `drivers/control/autotune_engine.c:854` and
-  gives it at `autotune_engine.c:860`.
-- Between the two it calls `autotune_engine_tick_locked_impl` (`autotune_engine.c:858`).
-- That calls `autotune_finalize_fit()` at `autotune_engine.c:698` and `autotune_engine.c:726`.
+  gives it at `autotune_engine.c`.
+- Between the two it calls `autotune_engine_tick_locked_impl` (`autotune_engine.c`).
+- That calls `autotune_finalize_fit()` at `autotune_engine.c` and `autotune_engine.c`.
 - `autotune_finalize_fit` dispatches `uart_bridge_ext_run_on_flash_worker(coupling_persist_job)`
   at `drivers/control/autotune_engine_step_identify.c:525`. There is no give in
   `autotune_engine_step_identify.c`, so the lock is held across the dispatch.
@@ -150,12 +150,12 @@ a lock is held.
 
 | Worker path (`autotune_handle_message`) | Takes `s_at.lock` at |
 |---|---|
-| `AUTOTUNE_CMD_GET_STATUS` -> `autotune_build_status` (`uart_bridge_ext_autotune.c:126`, `:32`) -> `autotune_engine_get_status` | `autotune_engine.c:1668` |
+| `AUTOTUNE_CMD_GET_STATUS` -> `autotune_build_status` (`uart_bridge_ext_autotune.c:126`, `:32`) -> `autotune_engine_get_status` | `autotune_engine.c` |
 | ABORT (`uart_bridge_ext_autotune.c:157`) | `drivers/control/autotune_engine_guard.c:274` |
-| ACCEPT (`uart_bridge_ext_autotune.c:182`) | `autotune_engine_guard.c:324` |
-| START -> `autotune_begin_run_locked` | `autotune_engine.c:1184` |
-| `autotune_engine_is_active_on_zone` | `autotune_engine.c:1798` |
-| `autotune_engine_release_zone_for_external_write` | `autotune_engine.c:1836` |
+| ACCEPT (`uart_bridge_ext_autotune.c:182`) | `autotune_engine_guard.c` |
+| START -> `autotune_begin_run_locked` | `autotune_engine.c` |
+| `autotune_engine_is_active_on_zone` | `autotune_engine.c` |
+| `autotune_engine_release_zone_for_external_write` | `autotune_engine.c` |
 
 **Trigger.** A PC polling autotune status (the normal autotune workflow) while
 a step-test fit finishes. The odds are high, because the PC polls throughout a
@@ -171,7 +171,7 @@ covers only re-entrancy, not this inversion.
 
 **Suggested fix (text only).** Capture the coupling-cell arguments under
 `s_at.lock`, return them to `task_entry`, and dispatch after the give at
-`autotune_engine.c:860`.
+`autotune_engine.c`.
 
 ### F3 MEDIUM: `adaptive_tune_lock` held across zones saves -- FIXED (see "Fix" below)
 
@@ -193,7 +193,7 @@ covers only re-entrancy, not this inversion.
 
 **Worker taker.** The UART `AUTOTUNE_CMD_ACCEPT` handler calls
 `autotune_engine_accept`, which calls `adaptive_tune_clear_ki_baseline`
-(`autotune_engine_guard.c:506`). That takes `adaptive_tune_lock` at `adaptive_tune.c:1015`.
+(`autotune_engine_guard.c`). That takes `adaptive_tune_lock` at `adaptive_tune.c:1015`.
 
 **Why the gate does not prevent it.** The system mode gate refuses zones and
 config writes only while `profile_running` or `autotune_running`
@@ -353,7 +353,7 @@ deadlock.
 | Candidate | Why it is not a finding |
 |---|---|
 | `adaptive_tune_revert` | Lock given at `adaptive_tune.c:1197`, before the writes at `:1205`/`:1206` |
-| `autotune_engine_accept` | `s_at.lock` given at `autotune_engine_guard.c:435`, before `set_pid` at `:466`; the re-take at `:521` only flips state |
+| `autotune_engine_accept` | `s_at.lock` given at `autotune_engine_guard.c`, before `set_pid` at `:466`; the re-take at `:521` only flips state |
 | executor `run_end` at `profile_executor.c:795` | Runs after the give at `:786` (F3 is about `adaptive_tune_lock`, not `s_exec.lock`) |
 | `relay_cycles` `restore_all` / persist `s_rc.lock` | `s_rc.lock` given at `relay_cycles.c:1041` and `:1151`, before the dispatch |
 | `zones_http_post.c:85-93` | `zones_cfg_lock` (portMUX) exits at `:88`, before `nvs_save` at `:93` |

@@ -92,7 +92,7 @@ class FixtureDriftTest(unittest.TestCase):
         self.assertGreater(len(per_zone), 60)
         cap = _fixture()
         for z in cap["zones"]:
-            self.assertEqual(sorted(per_zone - {"zones"} - set(z)), [], f"zone {z.get('index')}")
+            self.assertEqual(sorted(per_zone - {"zones", "tc_suspect"} - set(z)), [], f"zone {z.get('index')}")
 
     def test_every_fixture_zone_key_is_classified(self):
         for z in _fixture()["zones"]:

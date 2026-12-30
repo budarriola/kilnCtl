@@ -317,6 +317,25 @@ float zone_coupling_solve_hold(bool z_qualifies, float z_ff_k_dc, uint8_t zi, bo
                                coupling_solve_reason_t *out_reason, bool *out_membership_changed,
                                zone_coupling_hold_cache_t *cache_row, uint16_t *prev_membership_sig)
 {
+    /* One shared setpoint: every zone's entry is the same scalar (the solve below then equals the old one). */
+    float sp[MAX31856_CHANNEL_COUNT];
+    for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
+        sp[j] = setpoint_c;
+    }
+    return zone_coupling_solve_hold_sp(z_qualifies, z_ff_k_dc, zi, use_measured_diag_k_dc, zones, zone_count, sp,
+                                       ambient_c, out_used_matrix, out_infeasible, out_reason,
+                                       out_membership_changed, cache_row, prev_membership_sig);
+}
+
+float zone_coupling_solve_hold_sp(bool z_qualifies, float z_ff_k_dc, uint8_t zi, bool use_measured_diag_k_dc,
+                                  const zone_coupling_neighbor_t *zones, uint8_t zone_count,
+                                  const float *setpoint_c_by_zone, float ambient_c, bool *out_used_matrix,
+                                  bool *out_infeasible, coupling_solve_reason_t *out_reason,
+                                  bool *out_membership_changed, zone_coupling_hold_cache_t *cache_row,
+                                  uint16_t *prev_membership_sig)
+{
+    /* zi out of range falls through to the out-of-range fallback below; read some entry so the diagonal is defined. */
+    const float setpoint_c = setpoint_c_by_zone[(zi < zone_count) ? zi : 0];
     /* PID_EXPANSION_PLAN.md sec 3.2 ("the uncoupled 1x1 fallback... switches
      * too or keeps ff_k_dc deliberately" -- the question this closes): route
      * the fallback's own diagonal through the SAME coupling_diagonal_k_dc()
@@ -430,21 +449,15 @@ float zone_coupling_solve_hold(bool z_qualifies, float z_ff_k_dc, uint8_t zi, bo
         }
     }
 
-    /* LOAD-BEARING INVARIANT (Opus review): b_const is a single scalar,
-     * because every row of dT uses the SAME setpoint_c -- correct today only
-     * because profile_executor.c's s_exec.target_c is one shared value
-     * across every zone (no per-zone setpoint trim exists yet). This
-     * function's signature takes one scalar setpoint_c, not a per-member
-     * array, so a per-zone setpoint literally CANNOT be expressed through
-     * this interface as it stands -- the blind spot is in the call contract,
-     * not just in what today's tests happen to cover. The day per-zone trim
-     * lands, this line (and the signature above it) is exactly where it must
-     * change to dT[row] = per_zone_setpoint[members[row]] - ambient_c;
-     * nobody should be able to add that feature by quietly reusing zi's own
-     * setpoint_c for every row. */
-    float b_const = setpoint_c - ambient_c;
+    /* LOAD-BEARING (Opus review, closed by WP6a): row r's right-hand side is ITS OWN zone's setpoint less ambient,
+     * dT[r] = setpoint_c_by_zone[members[r]] - ambient_c. A trimmed zone is solved at its trimmed setpoint; zi's
+     * setpoint is never reused for every row. */
+    float b[MAX31856_CHANNEL_COUNT];
+    for (uint8_t row = 0; row < n; row++) {
+        b[row] = setpoint_c_by_zone[members[row]] - ambient_c;
+    }
     zone_coupling_hold_cache_t *cache = cache_row;
-    bool cache_hit = cache->have && cache->n == n && cache->b == b_const &&
+    bool cache_hit = cache->have && cache->n == n && memcmp(cache->b, b, sizeof(float) * n) == 0 &&
                       memcmp(cache->members, members, n) == 0 &&
                       memcmp(cache->G, G, sizeof(G)) == 0;
     if (cache_hit) {
@@ -455,7 +468,7 @@ float zone_coupling_solve_hold(bool z_qualifies, float z_ff_k_dc, uint8_t zi, bo
     }
 
     float u[MAX31856_CHANNEL_COUNT];
-    coupling_solve_reason_t reason = zone_coupling_gauss_solve_partial_pivot(n, G, b_const, u);
+    coupling_solve_reason_t reason = zone_coupling_gauss_solve_partial_pivot_vec(n, G, b, u);
     bool infeasible = false;
     if (reason == COUPLING_SOLVE_OK) {
         for (uint8_t i = 0; i < n; i++) {
@@ -474,7 +487,7 @@ float zone_coupling_solve_hold(bool z_qualifies, float z_ff_k_dc, uint8_t zi, bo
     cache->n = n;
     memcpy(cache->members, members, n);
     memcpy(cache->G, G, sizeof(G));
-    cache->b = b_const;
+    memcpy(cache->b, b, sizeof(float) * n);
     cache->reason = reason;
     cache->infeasible = (reason == COUPLING_SOLVE_OK) && infeasible;
     if (reason == COUPLING_SOLVE_OK) {

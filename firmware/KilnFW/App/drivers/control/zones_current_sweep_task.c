@@ -14,10 +14,15 @@
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- 2026-09-28 A4 review
                                     * follow-up B; see zones_current_sweep_start()'s commit-point
                                     * check below */
+#include "kiln_cfg_store.h" /* kiln_cfg_store_refresh_active_pico_half() -- KCFG-STALE */
+#include "safety_cfg_write.h" /* safety_cfg_write_diag_mark()/_persisted_since() -- KCFG-STALE */
 #include "kiln_io.h"
 #include "profile_executor.h"
 #include "safety_trip_words.h"
 #include "relay_authority.h"
+#include "ct_topology.h"
+#include "ct_param_unstage.h"
+#include "zone_ct_plan.h"
 #include "safety_cfg_store.h"
 #include "safety_cfg_writer_guard.h" /* single-flight vs http_async_job/kiln_cfg_swap/ceiling reconcile */
 #include "uart_task_ids.h" /* SAFETY_FLAG_* for zones_get_safety_wiring() */
@@ -26,6 +31,14 @@
 #include "readiness_http.h" /* readiness_ct_attribution_fact_t -- pure inline header */
 #include "stack_margin.h"
 #include "dram_watch.h"
+#include "danger_mode.h"
+#include "ota_state.h" /* ota_http_heat_blocked_by_update() */
+#include "tc_reading_hold.h" /* tcdrop M3: reset the hold bank at a sweep start */
+
+/* Bounded settle after the sweep forces relays off, before the CT-map commit: the Pico refuses a
+ * durable write while ARMED until its 2 s enable-recent window has passed. Once, this task only. */
+#define ZONE_SWEEP_COMMIT_SETTLE_MS 5000u
+#define ZONE_SWEEP_COMMIT_SETTLE_SLICE_MS 200u
 
 /* opus review finding (LOW): zone_sweep_task_record_ct_channels()'s summed-
  * topology unmeasured path packs zone index zi into a uint8_t bitmask
@@ -83,16 +96,7 @@ static float s_ct_idle_a[ZONE_CT_CHANNEL_COUNT] = {0.0f, 0.0f, 0.0f};
  * (CONFIG_REFERENCE.md). */
 static uint8_t zone_cfg_committed_ct_topology(void)
 {
-    size_t count = safety_cfg_store_param_count();
-    for (size_t i = 0; i < count; i++) {
-        safety_cfg_param_t row;
-        memset(&row, 0, sizeof(row));
-        if (!safety_cfg_store_get_by_index(i, &row) || row.param_id != 0x031Fu) {
-            continue;
-        }
-        return row.set ? row.value.u8_val : 0u;
-    }
-    return 0u;
+    return ct_topology_committed_summed(NULL, NULL) ? 1u : 0u;
 }
 
 /* Same lookup as zone_cfg_committed_ct_topology() above, but reporting
@@ -103,6 +107,11 @@ static uint8_t zone_cfg_committed_ct_topology(void)
  * question instead and got it wrong. */
 static bool zone_cfg_ct_topology_row_set(void)
 {
+    bool map_valid = false;
+    (void)ct_topology_committed_summed(NULL, &map_valid);
+    if (map_valid) {
+        return true; /* a committed zone_ct_channel map decides the topology */
+    }
     size_t count = safety_cfg_store_param_count();
     for (size_t i = 0; i < count; i++) {
         safety_cfg_param_t row;
@@ -283,8 +292,15 @@ static void zone_sweep_task_record_normal(void *ctx, uint8_t zi, float avg_a)
  * zone_sweep_task() before the loop starts. */
 static struct {
     uint8_t zone_for_ch[ZONE_CT_CHANNEL_COUNT];
+    /* B2: the RELAY index (0..3) each derived channel measures -- the value written to
+     * ct_channel_map[ch]. zone_for_ch[] stays the zone that owns that relay. */
+    uint8_t relay_for_ch[ZONE_CT_CHANNEL_COUNT];
     uint8_t derived_mask;      /* channels resolved unambiguously this run */
     uint8_t conflict_mask;     /* channels TWO zones both claimed -- see below */
+    /* M-B: channels on which a SECOND relay of the SAME zone also dominated (two relays of one zone on one CT
+     * clamp). That is zone-level ownership, not a conflict: the zone owns the channel, the map holds the first
+     * relay, and zone_ct_channel must be pushed so the Pico pairs the zone (not a relay) with the clamp. */
+    uint8_t zone_multi_ch_mask;
     uint8_t unresolved_zone_mask;
     /* M12b: the measured half of the k_ct calibration -- the sum, over every
      * zone this run resolved, of that zone's dominant CT channel reading.
@@ -316,6 +332,57 @@ static struct {
     float   zone_per_ch_a[CT_VERIFY_MAX_ZONES][ZONE_CT_CHANNEL_COUNT];
     uint8_t verify_zone_mask;
 } s_ct_derive;
+
+/* B2: attribute the CT channel that rose while relay `relay_idx` (owned by zone `zi`) was energized
+ * alone. Refuses an ambiguous reading and a channel two relays both claim. */
+static void zone_sweep_derive_relay_ct(uint8_t zi, uint8_t relay_idx, const float *per_ch_avg_a)
+{
+    if (relay_idx >= KILN_IO_RELAY_COUNT || per_ch_avg_a == NULL) {
+        if (zi < 8) {
+            s_ct_derive.unresolved_zone_mask |= (uint8_t)(1u << zi);
+        }
+        return;
+    }
+    uint8_t ch = 0;
+    if (!zone_sweep_derive_ct_channel(per_ch_avg_a, &ch)) {
+        if (zi < 8) {
+            s_ct_derive.unresolved_zone_mask |= (uint8_t)(1u << zi);
+        }
+        return;
+    }
+    /* Two zones dominating the SAME channel is not a mapping -- it is the
+     * one-to-one inversion COMMISSIONING_UX.md sec 1.2 requires failing, and
+     * it fails in a direction no per-zone check can see (each zone looked
+     * perfectly unambiguous on its own). Drop the channel entirely rather
+     * than letting whichever zone swept last win. */
+    if ((s_ct_derive.derived_mask & (1u << ch)) != 0 && s_ct_derive.relay_for_ch[ch] != relay_idx) {
+        if (s_ct_derive.zone_for_ch[ch] == zi) {
+            /* M-B: every relay of this zone on one clamp. The probes energize each relay alone, so each reading
+             * is added once: the sum is the zone's current. */
+            s_ct_derive.zone_multi_ch_mask |= (uint8_t)(1u << ch);
+            s_ct_derive.measured_total_a += per_ch_avg_a[ch];
+            return;
+        }
+        s_ct_derive.derived_mask &= (uint8_t)~(1u << ch);
+        s_ct_derive.conflict_mask |= (uint8_t)(1u << ch);
+        return;
+    }
+    if ((s_ct_derive.conflict_mask & (1u << ch)) != 0) {
+        return; /* already disqualified by an earlier zone -- a third claimant changes nothing */
+    }
+    s_ct_derive.zone_for_ch[ch] = zi;
+    s_ct_derive.relay_for_ch[ch] = relay_idx;
+    s_ct_derive.derived_mask |= (uint8_t)(1u << ch);
+    /* M12b: this zone's contribution to the whole-kiln total. Added only on
+     * the unambiguous path -- a zone whose channel could not be resolved is
+     * a hole in the total, and zone_sweep_push_k_ct_v_per_a() refuses to
+     * calibrate from an incomplete one rather than under-counting the kiln
+     * and scaling k_ct down to match. */
+    s_ct_derive.measured_total_a += per_ch_avg_a[ch];
+    if (zi < 8) {
+        s_ct_derive.measured_zone_mask |= (uint8_t)(1u << zi);
+    }
+}
 
 /* Forward declaration + identical redefinition (legal in C when the token
  * sequence matches exactly -- see the canonical definitions/doc comments
@@ -437,53 +504,38 @@ static void zone_sweep_task_record_ct_channels(void *ctx, uint8_t zi, uint8_t re
         }
         return;
     }
-    uint8_t ch = 0;
-    /* ct_channel_map[] is indexed into the Pico's relay_now_mask directly
-     * (safety_core.c: `ctx.relay_now_mask & (1u << ct_channel_map[ch])`), so
-     * the value written has to be a RELAY bit position, and the whole
-     * mapping is only meaningful while zone id and relay id are the same
-     * number -- which is what config_store.h's "zone/relay id" comment
-     * assumes and what a stock three-zone board actually is. Refuse to
-     * derive for any zone where that identity does not hold (more than one
-     * relay, or a relay outside bits 0-2): the sweep genuinely cannot say
-     * which single relay a channel's current belongs to, and writing the
-     * zone index anyway would point S14 at some other zone's relay. */
-    if (relay_mask != (uint8_t)(1u << zi) || zi >= 3u) {
-        if (zi < 8) {
-            s_ct_derive.unresolved_zone_mask |= (uint8_t)(1u << zi);
-        }
-        return;
+    /* B2: ct_channel_map[ch] is a RELAY index (the Pico does `relay_now_mask & (1u << map[ch])`), no
+     * longer assumed equal to the zone index. A zone on exactly one relay derives from this whole-zone
+     * step; a zone on several relays derives per relay in zone_sweep_task_record_relay_ct() (each of
+     * its relays is energized alone after this step). */
+    if (relay_mask == 0u || (relay_mask & (uint8_t)(relay_mask - 1u)) != 0u) {
+        return; /* several relays: the per-relay steps decide */
     }
-    if (!zone_sweep_derive_ct_channel(per_ch_avg_a, &ch)) {
-        if (zi < 8) {
-            s_ct_derive.unresolved_zone_mask |= (uint8_t)(1u << zi);
-        }
-        return;
+    uint8_t relay_idx = 0;
+    while (((relay_mask >> relay_idx) & 1u) == 0u) {
+        relay_idx++;
     }
-    /* Two zones dominating the SAME channel is not a mapping -- it is the
-     * one-to-one inversion COMMISSIONING_UX.md sec 1.2 requires failing, and
-     * it fails in a direction no per-zone check can see (each zone looked
-     * perfectly unambiguous on its own). Drop the channel entirely rather
-     * than letting whichever zone swept last win. */
-    if ((s_ct_derive.derived_mask & (1u << ch)) != 0 && s_ct_derive.zone_for_ch[ch] != zi) {
-        s_ct_derive.derived_mask &= (uint8_t)~(1u << ch);
-        s_ct_derive.conflict_mask |= (uint8_t)(1u << ch);
-        return;
+    zone_sweep_derive_relay_ct(zi, relay_idx, per_ch_avg_a);
+}
+
+/* B2: one relay energized alone (a zone with several relays). */
+/* L6: a zone on a shared or summed CT has no per-relay channel, so its probe steps would only be discarded. */
+static bool zone_sweep_task_probe_wanted(void *ctx, uint8_t zi)
+{
+    (void)ctx;
+    uint8_t shared_ch = 0u;
+    return !zone_sweep_shared_ch_for_zone(zi, &shared_ch);
+}
+
+static void zone_sweep_task_record_relay_ct(void *ctx, uint8_t zi, uint8_t relay_idx,
+                                            const float *per_ch_avg_a)
+{
+    (void)ctx;
+    uint8_t shared_ch = 0u;
+    if (zone_sweep_shared_ch_for_zone(zi, &shared_ch)) {
+        return; /* a shared CT has no per-relay channel to derive */
     }
-    if ((s_ct_derive.conflict_mask & (1u << ch)) != 0) {
-        return; /* already disqualified by an earlier zone -- a third claimant changes nothing */
-    }
-    s_ct_derive.zone_for_ch[ch] = zi;
-    s_ct_derive.derived_mask |= (uint8_t)(1u << ch);
-    /* M12b: this zone's contribution to the whole-kiln total. Added only on
-     * the unambiguous path -- a zone whose channel could not be resolved is
-     * a hole in the total, and zone_sweep_push_k_ct_v_per_a() refuses to
-     * calibrate from an incomplete one rather than under-counting the kiln
-     * and scaling k_ct down to match. */
-    s_ct_derive.measured_total_a += per_ch_avg_a[ch];
-    if (zi < 8) {
-        s_ct_derive.measured_zone_mask |= (uint8_t)(1u << zi);
-    }
+    zone_sweep_derive_relay_ct(zi, relay_idx, per_ch_avg_a);
 }
 
 /* The wire id of ct_channel_map[ch] -- one place, so the staging, the
@@ -523,6 +575,26 @@ static bool zone_ct_map_committed_value(uint8_t ch, uint8_t *out)
     return false;
 }
 
+/* B2: relay id 3 (the 4th relay) is only accepted by a Pico that has the relay-id 0..3 CT ownership
+ * change; an older Pico refuses the value. Say so in the sweep result instead of a bare rejection. Not
+ * gated on the protocol version: the refusal itself is the signal. */
+static void zone_sweep_note_relay3_refusal(char *note, size_t cap)
+{
+    bool uses_relay3 = false;
+    for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
+        if ((s_ct_derive.derived_mask & (1u << c)) != 0 && s_ct_derive.relay_for_ch[c] >= 3u) {
+            uses_relay3 = true;
+        }
+    }
+    if (!uses_relay3 || note == NULL) {
+        return;
+    }
+    size_t len = strlen(note);
+    if (len < cap) {
+        snprintf(note + len, cap - len, " (relay id 3: update the safety processor)");
+    }
+}
+
 /* H3 fix (opus review, 2026-08-28): a SET_PARAM that fails PART WAY through
  * the three-channel push used to just `break`, which leaves the Pico's
  * link_task.c staging area holding whatever channels DID stage. Those edits
@@ -550,27 +622,61 @@ static bool zone_ct_map_committed_value(uint8_t ch, uint8_t *out)
  * Best-effort by construction: this runs because the link already failed
  * once. A repair send that fails too is reported in `note` rather than
  * retried -- the caller has already decided this sweep derived nothing. */
+static uint8_t s_zone_ct_plan[ZONE_CT_CHANNEL_COUNT];
+static bool s_zone_ct_plan_needed;
+static uint8_t s_zone_ct_staged_mask;
+
+/* M2: back out the zone_ct_channel values a failed push staged, the same way the map channels are backed out: re-stage
+ * the committed value, or (never committed) the zone's own index, the identity answer the legacy arm already assumes. */
+static void zone_sweep_unstage_zone_ct_channels(char *note, size_t note_cap)
+{
+    if (!s_hw_safety) {
+        return;
+    }
+    ct_param_unstage_item_t items[ZONE_CT_CHANNEL_COUNT];
+    size_t n = 0;
+    for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
+        if ((s_zone_ct_staged_mask & (1u << z)) == 0) {
+            continue;
+        }
+        memset(&items[n], 0, sizeof(items[n]));
+        items[n].param_id = ZONE_CT_CHANNEL_PARAM_ID(z);
+        items[n].type = KILNLINK_PARAM_TYPE_U8;
+        items[n].fallback.u8_val = z; /* never committed: the zone's own index */
+        items[n].u8_limit = ZONE_CT_CHANNEL_COUNT;
+        n++;
+    }
+    if (ct_param_unstage(s_hw_safety, items, n) != 0) {
+        snprintf(note, note_cap,
+                 "zone CT channel staging failed, NOT backed out -- re-run the sweep "
+                 "before saving again");
+        return;
+    }
+    s_zone_ct_staged_mask = 0;
+}
+
 static void zone_sweep_unstage_ct_channels(uint8_t staged_mask, char *note, size_t note_cap)
 {
+    zone_sweep_unstage_zone_ct_channels(note, note_cap);
     if (staged_mask == 0 || !s_hw_safety) {
         return;
     }
+    ct_param_unstage_item_t items[ZONE_CT_CHANNEL_COUNT];
+    size_t n = 0;
     for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
         if ((staged_mask & (1u << c)) == 0) {
             continue;
         }
-        uint8_t restore = ZONE_CT_MAP_IMPLAUSIBLE;
-        (void)zone_ct_map_committed_value(c, &restore);
-        kilnlink_param_value_t v;
-        memset(&v, 0, sizeof(v));
-        v.u8_val = restore;
-        if (safety_link_send_set_param(s_hw_safety, ZONE_CT_MAP_PARAM_ID(c),
-                                       KILNLINK_PARAM_TYPE_U8, v) != ESP_OK) {
-            snprintf(note, note_cap,
-                     "CT map staging failed and could NOT be backed out -- re-run the sweep "
-                     "before saving again");
-            return;
-        }
+        memset(&items[n], 0, sizeof(items[n]));
+        items[n].param_id = ZONE_CT_MAP_PARAM_ID(c);
+        items[n].type = KILNLINK_PARAM_TYPE_U8;
+        items[n].fallback.u8_val = ZONE_CT_MAP_IMPLAUSIBLE;
+        n++;
+    }
+    if (ct_param_unstage(s_hw_safety, items, n) != 0) {
+        snprintf(note, note_cap,
+                 "CT map staging failed, NOT backed out -- re-run the sweep "
+                 "before saving again");
     }
 }
 
@@ -587,6 +693,83 @@ static void zone_sweep_unstage_ct_channels(uint8_t staged_mask, char *note, size
  * set to something different) is reported as unconfirmed, and the caller
  * then reports the map as NOT derived, so the field falls back to manual
  * entry exactly as it does when no sweep has run. */
+/* KCFG-STALE: after a sweep landed-confirm, owe the active kiln-config slot a SELECTIVE refresh of the ids in
+ * `mask` (first_id + bit), but only when the cached DIAG says the commit PERSISTED (a RAM-only apply must not
+ * refresh). Records only; safety_poll_task's service performs it. */
+static uint32_t s_sweep_diag_mark;
+/* Immediately BEFORE COMMIT_CONFIG: the Pico-derived dependents' pre-commit values (and the cache-generation
+ * check that proves they are pre-commit). */
+static void zone_sweep_pre_commit(void)
+{
+    kiln_cfg_store_refresh_snapshot_dependents();
+    kiln_cfg_store_refresh_note_commit_send();
+}
+/* Immediately AFTER the COMMIT_CONFIG send returned (the send drains DIAGs, so sampling before it would let a
+ * DIAG that arrived during the send count as post-commit); mirrors safety_cfg_write.c's diag_applied_before_commit. */
+static void zone_sweep_post_commit(void)
+{
+    s_sweep_diag_mark = safety_cfg_write_diag_mark(s_hw_safety);
+}
+
+/* LOW-2: just before recording, re-compare each committed id's CACHE value with the value this sweep SENT.
+ * The landed-confirm proved it once, but the persisted-DIAG wait (and the time to the record site) leaves a
+ * window in which another writer (a PC-bridge SET_CONFIG, a SET_CT_CAL, a Pico-side change) can move the cache; a
+ * value that is no longer ours must not be recorded (the service would otherwise accept it, live == recorded).
+ * `vals` is k_new / planned_a for 0x0308 / 0x031A; the CT-map ids compare against relay_for_ch and
+ * s_zone_ct_plan. Reads the already-fetched cache only (no refetch). */
+static bool zone_sweep_cache_matches(uint16_t first_id, uint8_t mask, const float *vals)
+{
+    for (uint8_t c = 0; c < 8u; c++) {
+        if ((mask & (1u << c)) == 0) {
+            continue;
+        }
+        bool ok = false;
+        if (first_id == 0x0106u) {
+            uint8_t v = 0;
+            ok = zone_ct_map_committed_value(c, &v) && v == s_ct_derive.relay_for_ch[c];
+        } else if (first_id == 0x0320u) {
+            size_t count = safety_cfg_store_param_count();
+            for (size_t i = 0; i < count; i++) {
+                safety_cfg_param_t row;
+                memset(&row, 0, sizeof(row));
+                if (safety_cfg_store_get_by_index(i, &row) && row.param_id == ZONE_CT_CHANNEL_PARAM_ID(c)) {
+                    ok = row.set && row.value.u8_val == s_zone_ct_plan[c];
+                    break;
+                }
+            }
+        } else {
+            float v = 0.0f;
+            ok = vals != NULL && zone_cfg_committed_f32((uint16_t)(first_id + c), &v) && v == vals[c];
+        }
+        if (!ok) {
+            static uint32_t s_warned;
+            if ((s_warned++ & 0xFu) == 0u) { /* rate-limited: first, then every 16th */
+                ESP_LOGW("zone_sweep", "slot refresh skipped: param 0x%04X no longer holds the value this sweep sent",
+                         (unsigned)(first_id + c));
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Only a DIAG applied AFTER this sweep's COMMIT_CONFIG may vouch for persistence (a stale one could not). Blocking
+ * wait: the cache compare above must run AFTER it, since this is where another writer's change can slip in. */
+static bool zone_sweep_persisted_ok(void)
+{
+    return safety_cfg_write_diag_persisted_since(s_hw_safety, s_sweep_diag_mark);
+}
+
+static void zone_sweep_refresh_slot(uint16_t first_id, uint8_t mask)
+{
+    for (uint8_t c = 0; c < 8u; c++) {
+        if ((mask & (1u << c)) != 0) {
+            const uint16_t id = (uint16_t)(first_id + c);
+            kiln_cfg_store_refresh_active_pico_half(&id, 1);
+        }
+    }
+}
+
 static bool zone_sweep_confirm_ct_map_landed(uint8_t mask, char *reason, size_t reason_cap)
 {
     uint16_t best_known_crc = 0;
@@ -604,14 +787,63 @@ static bool zone_sweep_confirm_ct_map_landed(uint8_t mask, char *reason, size_t 
             continue;
         }
         uint8_t committed = 0;
-        if (!zone_ct_map_committed_value(c, &committed) || committed != s_ct_derive.zone_for_ch[c]) {
+        if (!zone_ct_map_committed_value(c, &committed) || committed != s_ct_derive.relay_for_ch[c]) {
             snprintf(reason, reason_cap,
-                     "ct_channel_map[%u] does not read back as zone %u -- treated as "
+                     "ct_channel_map[%u] does not read back as relay %u -- treated as "
                      "NOT written",
-                     (unsigned)c, (unsigned)s_ct_derive.zone_for_ch[c]);
+                     (unsigned)c, (unsigned)s_ct_derive.relay_for_ch[c]);
             return false;
         }
     }
+    if (s_zone_ct_plan_needed) {
+        for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
+            bool landed = false;
+            size_t count = safety_cfg_store_param_count();
+            for (size_t i = 0; i < count; i++) {
+                safety_cfg_param_t row;
+                memset(&row, 0, sizeof(row));
+                if (safety_cfg_store_get_by_index(i, &row) && row.param_id == ZONE_CT_CHANNEL_PARAM_ID(z)) {
+                    landed = row.set && row.value.u8_val == s_zone_ct_plan[z];
+                }
+            }
+            if (!landed) {
+                snprintf(reason, reason_cap, "zone_ct_channel[%u] does not read back as CT %u -- treated as NOT written",
+                         (unsigned)z, (unsigned)s_zone_ct_plan[z]);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* M2/M3 (any-relay-any-zone). The Pico's legacy per_zone S14 arm pairs channel ch with zone ch's normal, which is only
+ * right when channel c measures relay c AND zone c owns it. Any other derived map needs zone_ct_channel committed too, so
+ * the Pico's mapped arm (per zone, not per channel) runs. That arm models ONE CT per zone: a zone whose relays land on two
+ * channels cannot be covered, and a present zone with no derived channel has nothing to commit. Either way the map is NOT
+ * committed and the sweep result says why. On success s_zone_ct_plan[] holds the channel per zone (absent zones keep their
+ * own index, never commanded) and s_zone_ct_plan_needed says whether it has to be pushed. */
+static bool zone_sweep_plan_zone_ct_channel(char *note, size_t note_cap)
+{
+    zone_ct_plan_in_t in;
+    memset(&in, 0, sizeof(in));
+    in.derived_mask = s_ct_derive.derived_mask;
+    for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
+        in.relay_for_ch[c] = s_ct_derive.relay_for_ch[c];
+        in.zone_for_ch[c] = s_ct_derive.zone_for_ch[c];
+    }
+    in.zone_multi_ch_mask = s_ct_derive.zone_multi_ch_mask;
+    in.thermo_count = s_zones.cfg.thermo_count;
+    in.always_write = false;
+    zone_ct_plan_out_t out;
+    memset(&out, 0, sizeof(out));
+    if (!zone_ct_plan(&in, &out, note, note_cap)) {
+        s_zone_ct_plan_needed = false;
+        return false;
+    }
+    for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
+        s_zone_ct_plan[z] = out.zone_ch[z];
+    }
+    s_zone_ct_plan_needed = out.needed;
     return true;
 }
 
@@ -661,14 +893,18 @@ static void zone_sweep_push_ct_channel_map(void)
         /* Nothing staged, so nothing to back out -- but there is also no
          * link for the k_ct push to use, and its own !s_hw_safety arm says
          * so. Not flagged as a push FAILURE: the staged buffer is untouched. */
+    } else if (!zone_sweep_plan_zone_ct_channel(note, sizeof(note))) {
+        /* M2/M3: not a push failure -- nothing was staged. The note says which zone cannot be covered. */
+        s_ct_derive.derived_mask = 0;
     } else {
+        s_zone_ct_staged_mask = 0;
         for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
             if ((s_ct_derive.derived_mask & (1u << c)) == 0) {
                 continue;
             }
             kilnlink_param_value_t v;
             memset(&v, 0, sizeof(v));
-            v.u8_val = s_ct_derive.zone_for_ch[c];
+            v.u8_val = s_ct_derive.relay_for_ch[c];
             esp_err_t err = safety_link_send_set_param(s_hw_safety, ZONE_CT_MAP_PARAM_ID(c),
                                                        KILNLINK_PARAM_TYPE_U8, v);
             if (err != ESP_OK) {
@@ -676,6 +912,7 @@ static void zone_sweep_push_ct_channel_map(void)
                  * note below uses one -- see its comment. */
                 snprintf(note, sizeof(note), "staging ct_channel_map[%u] failed: %.24s", c,
                          esp_err_to_name(err));
+                zone_sweep_note_relay3_refusal(note, sizeof(note));
                 /* H3: whatever already staged must not be left sitting in the
                  * Pico's staged record for an unrelated commit to pick up. */
                 zone_sweep_unstage_ct_channels(staged_mask, note, sizeof(note));
@@ -685,14 +922,29 @@ static void zone_sweep_push_ct_channel_map(void)
             }
             staged_mask |= (uint8_t)(1u << c);
         }
+        for (uint8_t z = 0; s_ct_derive.derived_mask != 0 && s_zone_ct_plan_needed && z < ZONE_CT_CHANNEL_COUNT; z++) {
+            kilnlink_param_value_t v;
+            memset(&v, 0, sizeof(v));
+            v.u8_val = s_zone_ct_plan[z];
+            s_zone_ct_staged_mask |= (uint8_t)(1u << z); /* mark first: a failed send may still have staged it */
+            esp_err_t err = safety_link_send_set_param(s_hw_safety, ZONE_CT_CHANNEL_PARAM_ID(z), KILNLINK_PARAM_TYPE_U8, v);
+            if (err != ESP_OK) {
+                snprintf(note, sizeof(note), "staging zone_ct_channel[%u] failed: %.24s", z, esp_err_to_name(err));
+                zone_sweep_unstage_ct_channels(staged_mask, note, sizeof(note));
+                s_ct_derive.derived_mask = 0;
+                s_ct_derive.map_push_failed = true;
+            }
+        }
     }
 
     if (s_ct_derive.derived_mask != 0) {
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
+        zone_sweep_pre_commit();
         esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
+        zone_sweep_post_commit();
         if (err != ESP_OK) {
             snprintf(note, sizeof(note), "CT map staged but the commit was not "
                                           "acknowledged (%.24s)", esp_err_to_name(err));
@@ -711,9 +963,10 @@ static void zone_sweep_push_ct_channel_map(void)
              * silently did not change. A rejected commit leaves the staged
              * buffer exactly as staged (rejection means nothing was
              * applied), so it still needs backing out. */
-            snprintf(note, sizeof(note), "the safety processor rejected the CT map commit "
-                                          "(id 0x%04X, reason %u)", (unsigned)reject_param_id,
+            /* Short on purpose: ct_map_reason is 96 bytes and the relay-3 hint appended below needs 42 of them. */
+            snprintf(note, sizeof(note), "CT map commit rejected (id 0x%04X, reason %u)", (unsigned)reject_param_id,
                      (unsigned)reject_reason);
+            zone_sweep_note_relay3_refusal(note, sizeof(note));
             zone_sweep_unstage_ct_channels(staged_mask, note, sizeof(note));
             s_ct_derive.derived_mask = 0;
             s_ct_derive.map_push_failed = true;
@@ -729,9 +982,16 @@ static void zone_sweep_push_ct_channel_map(void)
             s_ct_derive.derived_mask = 0;
             s_ct_derive.map_push_failed = true;
         } else {
+            if (zone_sweep_persisted_ok() && zone_sweep_cache_matches(0x0106u, s_ct_derive.derived_mask, NULL) &&
+                (!s_zone_ct_plan_needed || zone_sweep_cache_matches(0x0320u, 0x07u, NULL))) {
+                zone_sweep_refresh_slot(0x0106u, s_ct_derive.derived_mask);
+                if (s_zone_ct_plan_needed) {
+                    zone_sweep_refresh_slot(0x0320u, 0x07u);
+                }
+            }
             for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
                 if ((s_ct_derive.derived_mask & (1u << c)) != 0) {
-                    if (!zone_ct_map_set(c, s_ct_derive.zone_for_ch[c])) {
+                    if (!zone_ct_map_set(c, s_ct_derive.relay_for_ch[c])) {
                         zone_sweep_note_esp_persist_fail("zone_ct_map_set");
                     }
                 }
@@ -879,8 +1139,10 @@ static bool zone_sweep_unstage_k_ct(uint8_t staged_mask, const float *prior, boo
     uint16_t reject_param_id = 0;
     uint8_t reject_reason = 0;
     bool rejected = false;
+    zone_sweep_pre_commit();
     esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                     &rejected);
+    zone_sweep_post_commit();
     if (err != ESP_OK || rejected) {
         snprintf(note, note_cap,
                  "CT scale backout commit failed -- UNKNOWN state, re-run the sweep");
@@ -1224,8 +1486,10 @@ static void zone_sweep_push_k_ct_v_per_a(void)
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
+        zone_sweep_pre_commit();
         esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
+        zone_sweep_post_commit();
         if (err != ESP_OK) {
             snprintf(note, sizeof(note), "CT scale staged but the commit was not "
                                           "acknowledged (%.24s)", esp_err_to_name(err));
@@ -1246,6 +1510,9 @@ static void zone_sweep_push_k_ct_v_per_a(void)
             (void)zone_sweep_unstage_k_ct(staged_mask, prior_k, true, note, sizeof(note));
             plan_mask = 0;
         } else {
+            if (zone_sweep_persisted_ok() && zone_sweep_cache_matches(0x0308u, plan_mask, k_new)) {
+                zone_sweep_refresh_slot(0x0308u, plan_mask);
+            }
             /* 2026-09-10 opus review (superseding the same day's earlier
              * "invalidate on a confirmed k_ct change" fix): invalidating the
              * ESP's own normal_current_a[] here fixed this function's own
@@ -1397,8 +1664,10 @@ static bool zone_sweep_unstage_i_normal(uint8_t staged_mask, const float *prior,
     uint16_t reject_param_id = 0;
     uint8_t reject_reason = 0;
     bool rejected = false;
+    zone_sweep_pre_commit();
     esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                     &rejected);
+    zone_sweep_post_commit();
     if (err != ESP_OK || rejected) {
         snprintf(note, note_cap,
                  "i_normal_a backout commit failed -- UNKNOWN state, re-run the sweep");
@@ -1458,9 +1727,10 @@ static bool zone_sweep_confirm_i_normal_landed(uint8_t mask, const float *planne
  * NOTE (constraint check, owner-directed): this stages SET_PARAM + one
  * COMMIT_CONFIG, the exact path safety_cfg_http.c's hand-typed-value POST
  * already uses -- no new wire message and no KILNLINK_PROTOCOL_VERSION or
- * ZONES_CFG_VERSION bump. It is subject to the SAME "Pico refuses config
- * writes while relay_owner is ARMED, only in the post-reset grace window"
- * rule as every other push in this file (zone_sweep_push_ct_channel_map(),
+ * ZONES_CFG_VERSION bump. It is subject to the SAME rule as every other push
+ * in this file: the Pico refuses a durable write while ARMED unless heat is
+ * confirmed off (zone_sweep_task() settles ZONE_SWEEP_COMMIT_SETTLE_MS after
+ * the relays go off for exactly that reason) (zone_sweep_push_ct_channel_map(),
  * zone_sweep_push_k_ct_v_per_a()) -- a rejected/unacknowledged commit here
  * reads exactly like those do (rejected/timeout note, unstaged, mask stays
  * 0), it is not a new failure mode this function introduces. */
@@ -1504,8 +1774,10 @@ static void zone_sweep_push_i_normal_a(void)
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
+        zone_sweep_pre_commit();
         esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
+        zone_sweep_post_commit();
         if (err != ESP_OK) {
             snprintf(note, sizeof(note), "i_normal_a staged but the commit was not "
                                           "acknowledged (%.24s)", esp_err_to_name(err));
@@ -1523,6 +1795,9 @@ static void zone_sweep_push_i_normal_a(void)
             (void)zone_sweep_unstage_i_normal(staged_mask, prior_a, true, note, sizeof(note));
             plan_mask = 0;
         } else {
+            if (zone_sweep_persisted_ok() && zone_sweep_cache_matches(0x031Au, plan_mask, planned_a)) {
+                zone_sweep_refresh_slot(0x031Au, plan_mask);
+            }
             note[0] = '\0';
         }
     }
@@ -1682,8 +1957,10 @@ static void zone_sweep_push_kct_and_inormal(void)
         uint16_t reject_param_id = 0;
         uint8_t reject_reason = 0;
         bool rejected = false;
+        zone_sweep_pre_commit();
         esp_err_t err = safety_link_send_commit_config(s_hw_safety, &reject_param_id, &reject_reason,
                                                         &rejected);
+        zone_sweep_post_commit();
         if (err != ESP_OK) {
             snprintf(kct_note, sizeof(kct_note),
                      "CT scale + i_normal_a staged but the commit was not acknowledged (%.24s)",
@@ -1724,6 +2001,11 @@ static void zone_sweep_push_kct_and_inormal(void)
         kct_plan_mask = 0;
         inorm_plan_mask = 0;
     } else {
+        if (zone_sweep_persisted_ok() && zone_sweep_cache_matches(0x0308u, kct_plan_mask, k_new) &&
+            zone_sweep_cache_matches(0x031Au, inorm_plan_mask, planned_a)) {
+            zone_sweep_refresh_slot(0x0308u, kct_plan_mask);
+            zone_sweep_refresh_slot(0x031Au, inorm_plan_mask);
+        }
         for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
             if (kct_plan_mask & (1u << c)) {
                 if (!zone_k_ct_set(c, k_new[c])) {
@@ -1821,7 +2103,7 @@ static void zone_sweep_check_nameplate_all(void)
         if (r != ZONE_NAMEPLATE_CHECK_OK) {
             checked++;
             if (note[0] == '\0') {
-                snprintf(note, sizeof(note), "zone %u: %.70s", (unsigned)zi, zone_nameplate_check_str(r));
+                snprintf(note, sizeof(note), "zone %u: %.70s", (unsigned)zi + 1u, zone_nameplate_check_str(r));
             }
         }
     }
@@ -1853,7 +2135,7 @@ static void zone_sweep_task(void *arg)
 {
     (void)arg;
     static const zone_sweep_zone_deps_t hw_deps = {
-        .energize = zone_sweep_hw_energize,
+        .energize = zone_sweep_hw_energize_k4,
         .force_off = zone_sweep_hw_force_off,
         .read_temp = zone_sweep_hw_read_temp,
         .sample_current = zone_sweep_hw_sample_current,
@@ -1863,12 +2145,15 @@ static void zone_sweep_task(void *arg)
         .abort_requested = zone_sweep_hw_abort_requested,
         .delay_poll = zone_sweep_hw_delay_poll,
         .ctx = NULL,
+        .relays_dropped = zone_sweep_hw_relays_dropped,
     };
     static const zone_sweep_all_hooks_t hw_hooks = {
         .relay_mask_for_zone = zone_sweep_task_relay_mask_for_zone,
         .set_zone_index = zone_sweep_task_set_zone_index,
         .record_normal = zone_sweep_task_record_normal,
         .record_ct_channels = zone_sweep_task_record_ct_channels,
+        .record_relay_ct = zone_sweep_task_record_relay_ct,
+        .probe_wanted = zone_sweep_task_probe_wanted,
         .zone_done = zone_sweep_task_zone_done,
         .ctx = NULL,
     };
@@ -1931,9 +2216,27 @@ static void zone_sweep_task(void *arg)
     strncpy((char *)s_sweep.reason, result.reason, sizeof(s_sweep.reason) - 1);
     s_sweep.reason[sizeof(s_sweep.reason) - 1] = '\0';
 
-    zone_sweep_force_relays_off(); /* final choke point -- covers normal completion too */
+    zone_sweep_hw_force_off(NULL); /* final choke point (relays off, then the K4 claim) -- covers normal completion too */
     if (s_sweep.state != ZONE_SWEEP_ABORTED && s_sweep.state != ZONE_SWEEP_FAILED) {
         s_sweep.reason[0] = '\0';
+        /* The Pico accepts a durable commit while ARMED only when heat is confirmed off: K4 not
+         * energized, no REQUEST_ENABLE in the last 2 s, a fresh ESP context with no heat flag
+         * (link_task_heat_is_safe_for_tc_type_change()). The relays only went off a moment
+         * ago, so settle first (bounded, once, this task only -- nothing else waits on it).
+         * This is not a heat claim: the sweep's relay_authority claim does not feed the
+         * Pico's HEAT_OWNER_ACTIVE flag, and it stays held through the pushes so a profile
+         * or autotune cannot start between them. */
+        /* Sliced so an operator abort during the settle is honoured within ~200 ms. */
+        for (uint32_t waited_ms = 0u; waited_ms < ZONE_SWEEP_COMMIT_SETTLE_MS && !s_sweep.abort_requested;
+             waited_ms += ZONE_SWEEP_COMMIT_SETTLE_SLICE_MS) {
+            vTaskDelay(pdMS_TO_TICKS(ZONE_SWEEP_COMMIT_SETTLE_SLICE_MS));
+        }
+        if (s_sweep.abort_requested) {
+            /* Aborted while settling: derive and push nothing (same as an abort mid-run). */
+            strncpy((char *)s_sweep.reason, "aborted", sizeof(s_sweep.reason) - 1);
+            s_sweep.reason[sizeof(s_sweep.reason) - 1] = '\0';
+            s_sweep.state = ZONE_SWEEP_ABORTED;
+        } else {
         /* M12: only a run that finished every zone gets to write the CT map.
          * An aborted or failed sweep has measured some zones and not others,
          * and a partial pass cannot see the two-zones-one-channel conflict
@@ -1978,6 +2281,7 @@ static void zone_sweep_task(void *arg)
          * finish. The push runs entirely with the relays off either way; it
          * is only the moment the page is TOLD the run is over that moves. */
         s_sweep.state = ZONE_SWEEP_DONE;
+        }
     }
     /* Null the stack-margin handle slot BEFORE giving up the heat claim and
      * dropping s_sweep.active: either of those lets a new POST
@@ -2299,10 +2603,19 @@ zone_sweep_refusal_t zones_current_sweep_start(void)
     if (backup_import_restore_in_flight()) {
         return ZONE_SWEEP_REFUSE_RESTORE_IN_FLIGHT;
     }
+    /* M-C: a loaded relay overlap or OT-01 thermocouple conflict (tolerated by the loader) must not be swept; same
+     * rule as a firing start. */
+    {
+        char overlap[96];
+        if (s_zones_config_valid && zones_config_get_live_conflict(overlap, sizeof(overlap))) {
+            zone_sweep_refusal_set_conflict_detail(overlap); /* the real conflict, not always "same relay" */
+            return ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP;
+        }
+    }
 
     /* Only state (RUNNING/PAUSED) is needed here -- profile_executor_get_
      * active_id() is the narrow sibling of profile_executor_get_status()
-     * profile_executor.h recommends for exactly this, avoiding a 1512-byte
+     * profile_executor.h recommends for exactly this, avoiding a 1752-byte
      * profile_exec_status_t stack local. This runs on the httpd task
      * (zones_http.c's sweep_start_post_handler()), same 8192-byte stack as
      * every other handler in this file's audit trail. */
@@ -2461,6 +2774,15 @@ zone_sweep_refusal_t zones_current_sweep_start(void)
         return ZONE_SWEEP_REFUSE_FACTORY_RESET;
     }
 
+    /* Danger mode and an update, the second looks a firing and an autotune also take after their claim.
+     * danger_mode_request_start() opens its window and THEN reads the claim published above, so one side refuses. */
+    const bool danger_open = danger_mode_blocks_start();
+    if (danger_open || ota_http_heat_blocked_by_update(NULL, 0)) {
+        s_sweep.active = false;
+        relay_authority_heat_sweep_claim_end();
+        return danger_open ? ZONE_SWEEP_REFUSE_DANGER_MODE : ZONE_SWEEP_REFUSE_UPDATE;
+    }
+
     /* Single-flight against every other Pico safety-config writer
      * (docs/HTTP_POST_OWNER_MIGRATION.md A2 gap): an http_async_job
      * (ct_auto_zero/bench_preset/backup_import), a kiln config swap, or the
@@ -2497,7 +2819,12 @@ zone_sweep_refusal_t zones_current_sweep_start(void)
     s_sweep.i_normal_pushed_mask = 0;
     s_sweep.i_normal_reason[0] = '\0';
     s_sweep.summed_unmeasured_mask = 0;
+    /* Written only when a sweep succeeds: without this a failed or aborted sweep
+     * would still report the previous sweep's nameplate advisory. */
+    s_sweep.nameplate_mismatch_mask = 0;
+    s_sweep.nameplate_reason[0] = '\0';
 
+    tc_hold_bank_reset(); /* tcdrop M3: the sweep starts on live readings, never on a held value from before */
     dram_watch_log_task("zone_sweep", "before-create");
     BaseType_t created = dram_watch_task_after(
         "zone_sweep", xTaskCreate(zone_sweep_task, "zone_sweep", 5120, NULL, tskIDLE_PRIORITY + 2, &s_sweep.task));
@@ -2614,8 +2941,8 @@ uint8_t zones_ct_mapping_warn_mask(void)
     uint8_t warn = 0;
     for (uint8_t zi = 0; zi < s_zones.cfg.thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
         uint8_t relay_mask = s_zones.cfg.zones[zi].relay_mask;
-        if (relay_mask == 0 || (relay_now & relay_mask) == 0) {
-            continue; /* zone not commanded on right now -- nothing to compare */
+        if (relay_mask == 0 || (relay_now & relay_mask) != relay_mask) {
+            continue; /* not every relay of the zone commanded on (a partial zone reads low) -- nothing to compare */
         }
         float normal_a = 0.0f;
         bool measured = false;
@@ -2689,6 +3016,28 @@ bool zones_get_safety_pico_tc_type(uint8_t *out_tc_type)
                 return false;
             }
             *out_tc_type = row.value.u8_val;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* WP8b H1: the Pico's own thermocouple offset (tc_offset_c, param 0x010A) from the same safety_cfg_store mirror; the J7
+ * reading applies it, so a learned witness offset for a J7 zone is a statement about it. False until fetched. */
+bool zones_get_safety_pico_tc_offset_c(float *out_c)
+{
+    if (!out_c) {
+        return false;
+    }
+    *out_c = 0.0f;
+    size_t count = safety_cfg_store_param_count();
+    for (size_t idx = 0; idx < count; idx++) {
+        safety_cfg_param_t row;
+        if (safety_cfg_store_get_by_index(idx, &row) && row.param_id == 0x010Au) {
+            if (!row.set || row.type != KILNLINK_PARAM_TYPE_F32) {
+                return false;
+            }
+            *out_c = row.value.f32_val;
             return true;
         }
     }

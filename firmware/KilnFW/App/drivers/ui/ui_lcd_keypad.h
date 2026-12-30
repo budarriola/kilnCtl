@@ -46,6 +46,9 @@ void ui_lcd_keypad_show(const char *prompt, ui_lcd_keypad_done_cb_t on_done, voi
 // tick already returned to.
 bool ui_lcd_keypad_is_open(void);
 
+/* LVGL task only (called from the lock timer): consumes the PIN verify worker's finished result, if any. */
+void ui_lcd_keypad_poll_pin_result(void);
+
 // Force-closes the overlay with granted=false, as if Cancel had been
 // pressed. Used when the lock timeout expires while the keypad is open, and
 // safe to call when it is already closed (a no-op).

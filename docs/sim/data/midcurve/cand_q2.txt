@@ -1,0 +1,116 @@
+true middle duty at [586, 715, 950, 1000, 1186] ['0.060', '0.107', '0.216', '0.244', '0.370']
+run                        level  | cand | relative error of the middle duty at [586, 715, 950, 1000, 1186] (negative = candidate too low = feed-forward too weak)
+base_cold_018_0_nom        715    | today_K_const            |    +51%     +5%    -30%    -35%    -49%
+base_cold_018_0_nom        715    | C1_total_shape           |    +51%     +5%    -30%    -35%    -49%
+base_cold_018_0_nom        715    | C2_total_minus_ends      |    +51%     +5%    -30%    -35%    -49%
+base_cold_018_0_nom        715    | C3_ends_mean_shape       |    +43%     +5%    -21%    -24%    -32%
+base_cold_018_0_nom        715    | C4_radiative             |     +5%     +5%    +23%    +27%    +45%
+base_cold_018_0_nom        715    | C5_true_cp_2pt(oracle)   |     +5%     +5%    +23%    +27%    +45%
+base_cold_018_1_nom        715    | today_K_const            |    +60%    +11%    -26%    -31%    -46%
+base_cold_018_1_nom        715    | C1_total_shape           |    +60%    +11%    -26%    -31%    -46%
+base_cold_018_1_nom        715    | C2_total_minus_ends      |    +60%    +11%    -26%    -31%    -46%
+base_cold_018_1_nom        715    | C3_ends_mean_shape       |    +50%    +11%    -15%    -18%    -26%
+base_cold_018_1_nom        715    | C4_radiative             |    +12%    +11%    +30%    +35%    +53%
+base_cold_018_1_nom        715    | C5_true_cp_2pt(oracle)   |    +12%    +11%    +30%    +35%    +53%
+base_cold_018_2_nom        715    | today_K_const            |    +38%     -5%    -36%    -41%    -54%
+base_cold_018_2_nom        715    | C1_total_shape           |    +38%     -5%    -36%    -41%    -54%
+base_cold_018_2_nom        715    | C2_total_minus_ends      |    +38%     -5%    -36%    -41%    -54%
+base_cold_018_2_nom        715    | C3_ends_mean_shape       |    +30%     -5%    -27%    -30%    -37%
+base_cold_018_2_nom        715    | C4_radiative             |     -4%     -5%    +12%    +16%    +32%
+base_cold_018_2_nom        715    | C5_true_cp_2pt(oracle)   |     -4%     -5%    +12%    +16%    +32%
+base_cold_022_0_nom        586    | today_K_const            |    +12%    -22%    -48%    -52%    -62%
+base_cold_022_0_nom        586    | C1_total_shape           |    +12%    -22%    -48%    -52%    -62%
+base_cold_022_0_nom        586    | C2_total_minus_ends      |    +12%    -22%    -48%    -52%    -62%
+base_cold_022_0_nom        586    | C3_ends_mean_shape       |    +12%    -16%    -32%    -34%    -39%
+base_cold_022_0_nom        586    | C4_radiative             |    +12%    +11%    +31%    +36%    +54%
+base_cold_022_0_nom        586    | C5_true_cp_2pt(oracle)   |    +12%    +11%    +31%    +36%    +54%
+base_cold_022_1_nom        586    | today_K_const            |    +17%    -19%    -46%    -50%    -60%
+base_cold_022_1_nom        586    | C1_total_shape           |    +17%    -18%    -44%    -48%    -58%
+base_cold_022_1_nom        586    | C2_total_minus_ends      |    +17%    -19%    -46%    -50%    -60%
+base_cold_022_1_nom        586    | C3_ends_mean_shape       |    +17%    -11%    -28%    -30%    -35%
+base_cold_022_1_nom        586    | C4_radiative             |    +17%    +16%    +37%    +42%    +61%
+base_cold_022_1_nom        586    | C5_true_cp_2pt(oracle)   |    +17%    +16%    +37%    +42%    +61%
+base_cold_022_2_nom        586    | today_K_const            |    +29%    -10%    -40%    -44%    -56%
+base_cold_022_2_nom        586    | C1_total_shape           |    +29%    -10%    -40%    -44%    -55%
+base_cold_022_2_nom        586    | C2_total_minus_ends      |    +29%    -10%    -40%    -44%    -56%
+base_cold_022_2_nom        586    | C3_ends_mean_shape       |    +29%     -4%    -25%    -27%    -33%
+base_cold_022_2_nom        586    | C4_radiative             |    +29%    +28%    +51%    +56%    +78%
+base_cold_022_2_nom        586    | C5_true_cp_2pt(oracle)   |    +29%    +28%    +51%    +56%    +78%
+base_cold_5_0_nom          961    | today_K_const            |   +150%    +73%    +15%     +7%    -16%
+base_cold_5_0_nom          961    | C1_total_shape           |   +118%    +57%    +15%     +9%     -6%
+base_cold_5_0_nom          961    | C2_total_minus_ends      |   +150%    +73%    +15%     +7%    -16%
+base_cold_5_0_nom          961    | C3_ends_mean_shape       |    +62%    +29%    +14%    +13%    +12%
+base_cold_5_0_nom          961    | C4_radiative             |     -3%     -4%    +13%    +17%    +33%
+base_cold_5_0_nom          961    | C5_true_cp_2pt(oracle)   |     -3%     -4%    +13%    +17%    +33%
+base_cold_5_1_nom          956    | today_K_const            |   +167%    +85%    +23%    +15%    -10%
+base_cold_5_1_nom          956    | C1_total_shape           |   +141%    +72%    +23%    +16%     -2%
+base_cold_5_1_nom          956    | C2_total_minus_ends      |   +167%    +85%    +23%    +15%    -10%
+base_cold_5_1_nom          956    | C3_ends_mean_shape       |    +75%    +39%    +22%    +21%    +20%
+base_cold_5_1_nom          956    | C4_radiative             |     +4%     +3%    +21%    +26%    +43%
+base_cold_5_1_nom          956    | C5_true_cp_2pt(oracle)   |     +4%     +3%    +21%    +26%    +43%
+base_cold_5_2_nom          964    | today_K_const            |   +154%    +76%    +17%     +9%    -14%
+base_cold_5_2_nom          964    | C1_total_shape           |   +127%    +62%    +17%    +11%     -6%
+base_cold_5_2_nom          964    | C2_total_minus_ends      |   +154%    +76%    +17%     +9%    -14%
+base_cold_5_2_nom          964    | C3_ends_mean_shape       |    +74%    +35%    +15%    +14%    +11%
+base_cold_5_2_nom          964    | C4_radiative             |     -2%     -3%    +14%    +18%    +34%
+base_cold_5_2_nom          964    | C5_true_cp_2pt(oracle)   |     -2%     -3%    +14%    +18%    +34%
+base_cold_default_0_nom    948    | today_K_const            |   +152%    +74%    +16%     +8%    -15%
+base_cold_default_0_nom    948    | C1_total_shape           |   +123%    +60%    +16%    +11%     -5%
+base_cold_default_0_nom    948    | C2_total_minus_ends      |   +152%    +74%    +16%     +8%    -15%
+base_cold_default_0_nom    948    | C3_ends_mean_shape       |   +108%    +53%    +16%    +12%     +0%
+base_cold_default_0_nom    948    | C4_radiative             |     +0%     -1%    +17%    +21%    +38%
+base_cold_default_0_nom    948    | C5_true_cp_2pt(oracle)   |     +1%     -0%    +17%    +21%    +37%
+base_cold_default_1_nom    948    | today_K_const            |   +109%    +45%     -4%    -10%    -30%
+base_cold_default_1_nom    948    | C1_total_shape           |    +90%    +35%     -4%     -9%    -23%
+base_cold_default_1_nom    948    | C2_total_minus_ends      |   +109%    +45%     -4%    -10%    -30%
+base_cold_default_1_nom    948    | C3_ends_mean_shape       |    +69%    +25%     -3%     -7%    -16%
+base_cold_default_1_nom    948    | C4_radiative             |    -17%    -18%     -3%     +0%    +14%
+base_cold_default_1_nom    948    | C5_true_cp_2pt(oracle)   |    +19%     +0%     -3%     -3%     +2%
+base_cold_default_2_nom    948    | today_K_const            |   +150%    +73%    +16%     +8%    -15%
+base_cold_default_2_nom    948    | C1_total_shape           |   +122%    +59%    +16%    +10%     -6%
+base_cold_default_2_nom    948    | C2_total_minus_ends      |   +150%    +73%    +16%     +8%    -15%
+base_cold_default_2_nom    948    | C3_ends_mean_shape       |   +107%    +52%    +16%    +11%     -0%
+base_cold_default_2_nom    948    | C4_radiative             |     -0%     -1%    +16%    +20%    +37%
+base_cold_default_2_nom    948    | C5_true_cp_2pt(oracle)   |     +2%     -0%    +16%    +20%    +36%
+t1000_cold_default_0_nom   883    | today_K_const            |   +134%    +62%     +8%     +1%    -21%
+t1000_cold_default_0_nom   883    | C1_total_shape           |   +112%    +53%    +11%     +6%     -9%
+t1000_cold_default_0_nom   883    | C2_total_minus_ends      |   +134%    +62%     +8%     +1%    -21%
+t1000_cold_default_0_nom   883    | C3_ends_mean_shape       |    +89%    +42%    +14%    +11%     +4%
+t1000_cold_default_0_nom   883    | C4_radiative             |     +8%     +7%    +26%    +30%    +48%
+t1000_cold_default_0_nom   883    | C5_true_cp_2pt(oracle)   |     +8%     +7%    +26%    +30%    +48%
+t1000_cold_default_1_nom   904    | today_K_const            |   +133%    +61%     +7%     -0%    -22%
+t1000_cold_default_1_nom   904    | C1_total_shape           |   +109%    +50%    +10%     +4%    -10%
+t1000_cold_default_1_nom   904    | C2_total_minus_ends      |   +133%    +61%     +7%     -0%    -22%
+t1000_cold_default_1_nom   904    | C3_ends_mean_shape       |    +84%    +39%    +12%     +9%     +1%
+t1000_cold_default_1_nom   904    | C4_radiative             |     +2%     +1%    +19%    +23%    +40%
+t1000_cold_default_1_nom   904    | C5_true_cp_2pt(oracle)   |     +2%     +1%    +19%    +23%    +40%
+t1000_cold_default_2_nom   1000   | today_K_const            |   +169%    +86%    +24%    +16%     -9%
+t1000_cold_default_2_nom   1000   | C1_total_shape           |   +127%    +64%    +21%    +16%     +1%
+t1000_cold_default_2_nom   1000   | C2_total_minus_ends      |   +169%    +86%    +24%    +16%     -9%
+t1000_cold_default_2_nom   1000   | C3_ends_mean_shape       |   +113%    +57%    +20%    +16%     +4%
+t1000_cold_default_2_nom   1000   | C4_radiative             |     -4%     -5%    +11%    +16%    +32%
+t1000_cold_default_2_nom   1000   | C5_true_cp_2pt(oracle)   |     +2%     -2%    +12%    +16%    +30%
+
+mean over the 15 runs (relative error of the middle duty, [586, 715, 950, 1000, 1186]):
+today_K_const                +102%    +40%     -7%    -13%    -32%
+C1_total_shape                +85%    +32%     -7%    -12%    -26%
+C2_total_minus_ends          +102%    +40%     -7%    -13%    -32%
+C3_ends_mean_shape            +64%    +23%     -1%     -4%    -11%
+C4_radiative                   +4%     +3%    +21%    +25%    +43%
+C5_true_cp_2pt(oracle)         +7%     +5%    +21%    +25%    +42%
+
+low test level (586 / 715 C): 6 runs
+today_K_const                 +35%     -7%    -38%    -42%    -55%
+C1_total_shape                +35%     -7%    -37%    -42%    -54%
+C2_total_minus_ends           +35%     -7%    -38%    -42%    -55%
+C3_ends_mean_shape            +30%     -3%    -25%    -27%    -34%
+C4_radiative                  +12%    +11%    +30%    +35%    +54%
+C5_true_cp_2pt(oracle)        +12%    +11%    +30%    +35%    +54%
+
+hot test level (883 to 1000 C): 9 runs
+today_K_const                +146%    +71%    +14%     +6%    -17%
+C1_total_shape               +119%    +57%    +14%     +8%     -7%
+C2_total_minus_ends          +146%    +71%    +14%     +6%    -17%
+C3_ends_mean_shape            +87%    +41%    +14%    +11%     +4%
+C4_radiative                   -1%     -2%    +15%    +19%    +36%
+C5_true_cp_2pt(oracle)         +4%     +0%    +15%    +19%    +34%

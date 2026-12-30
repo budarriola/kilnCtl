@@ -1,0 +1,15 @@
+ATC6 CHECKPOINT converged 1 u_plan 0.750 0.281 0.791 u_cp 0.750 0.281 0.791 run_est 51324 s cap 57600 plan.stop 0 worst_zone 2 t_cp 918.8 t_test_before 1222.2
+ATC6 CHECKPOINT_DECIDED cp_stop 0 flags 0x4 t_test 1222.2 t_plan 0.0
+  u_cp = 0.750 0.281 0.791 at 28962 s
+  owner: ticks=47160 (13.1 h) state=7 flags=0x00C cp_tick=28961 peak=1226 tau_climb=41462 s est_cp=26509 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/25669/28962/45811/0/0/47160 reason=""
+autotune: state 7 (NOT DONE) flags 0x0000C, ended at 47160 s (13.10 h), T_test 1222 C, dwell 0 s, peak 1226 C, reason ""
+  phases: RAMP@1s HOLD@25671s CLIMB@28964s SETTLE@45813s; checkpoint tick 28961, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 11796 s remaining
+  result zone 0 (bottom): kind 0 flags 0x00000 K 0 C tau 0 s L 0 s (ff_l 0, l_meas 0) Kp 0.0000 Ti 0 s alpha 0 beta 0
+  result zone 1 (middle): kind 0 flags 0x00000 K 0 C tau 0 s L 0 s (ff_l 0, l_meas 0) Kp 0.0000 Ti 0 s alpha 0 beta 0
+  result zone 2 (top): kind 0 flags 0x00000 K 0 C tau 0 s L 0 s (ff_l 0, l_meas 0) Kp 0.0000 Ti 0 s alpha 0 beta 0
+  detail zone 0: kprime 0 ku 0 tu 0 tan_l 0 l_use 0 shadow kp 0 ti 0 kp*span 0.0
+  detail zone 1: kprime 0 ku 0 tu 0 tan_l 0 l_use 0 shadow kp 0 ti 0 kp*span 0.0
+  detail zone 2: kprime 0 ku 0 tu 0 tan_l 0 l_use 0 shadow kp 0 ti 0 kp*span 0.0
+  guard trips during the autotune (count mode; ESP+Pico): 1
+    false trip t=47160 s (13.10 h) ESP zone 0: G1 heating failed -- heating but rose only 0.91C in 5.0min (need >=2.50C) | rd 1217.6 sp 1222.2 duty 0.88; window 300 s avg duty 0.89 min duty 0.88 rise 0.91; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1215 1223 1208 C]
+RXGAINS none (a result was withheld or has no gains) kinds 0/0/0

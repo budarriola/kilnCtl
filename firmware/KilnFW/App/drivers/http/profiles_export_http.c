@@ -20,6 +20,7 @@
 #include "profiles_http.h"
 #include "profiles_http_internal.h" // PROFILE_TARGET_C_MIN/MAX, PROFILE_ON_OFF_RULE_JSON_MAX,
                                      // profiles_http_json_escape() -- Opus review of 5dd23944, finding 3
+#include "profile_trims_json.h"
 #include "backup_json.h" // shared hand-rolled JSON reader (see that header's own
                           // comment on why this codebase has no cJSON dependency)
 #include "wifi_provision_http.h"
@@ -27,11 +28,11 @@
 static const char *TAG = "profiles_export_http";
 
 /* Request body cap for the JSON import -- generous vs. profile_post_handler's
- * PROFILE_BODY_MAX (2048, form-encoded and compact): JSON with field names
+ * PROFILE_BODY_MAX (6144, form-encoded and compact): JSON with field names
  * spelled out on every one of up to 12 segments is verbose. Sized the same
  * way profiles_catalog_http.c sizes its export buffer (192B/segment,
  * rounded up) plus headroom for the top-level name/zone_mask keys. */
-#define PROFILE_IMPORT_BODY_MAX 4096
+#define PROFILE_IMPORT_BODY_MAX 8192
 
 /* ---- GET /api/profile/export?id=N ---------------------------------------- */
 
@@ -70,7 +71,7 @@ static esp_err_t export_get_handler(httpd_req_t *req)
      * handler returns a clean 500 ("profile too large to export"); it never
      * silently truncates the response. */
     const size_t cap =
-        256 + (size_t)PROFILE_MAX_SEGMENTS * 192 + (size_t)PROFILE_MAX_ON_OFF_RULES * PROFILE_ON_OFF_RULE_JSON_MAX;
+        384 + (size_t)PROFILE_MAX_SEGMENTS * 192 + (size_t)PROFILE_MAX_ON_OFF_RULES * PROFILE_ON_OFF_RULE_JSON_MAX;
     char *json = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!json) {
         ESP_LOGE(TAG, "GET /api/profile/export: malloc(%u) failed", (unsigned)cap);
@@ -104,8 +105,9 @@ static esp_err_t export_get_handler(httpd_req_t *req)
      * importer (see import_post_handler() below) does not look for one --
      * see this pass's compatibility note there for exactly what each
      * direction does. */
-    APPEND("{\"kind\":\"kilnctl_profile\",\"version\":2,\"name\":\"%s\",\"zone_mask\":%u,\"segments\":[",
-           name_escaped, p.zone_mask);
+    APPEND("{\"kind\":\"kilnctl_profile\",\"version\":2,\"name\":\"%s\",\"zone_mask\":%u,"
+           PROFILE_TRIMS_JSON_FMT ",\"segments\":[",
+           name_escaped, p.zone_mask, PROFILE_TRIMS_JSON_ARGS(&p));
     for (uint8_t i = 0; i < p.segment_count; i++) {
         const profile_segment_t *s = &p.segments[i];
         APPEND("%s{\"seg_kind\":%u,\"target_c\":%.2f,\"ramp_c_per_hr\":%.2f,\"dwell_min\":%lu,"
@@ -179,8 +181,15 @@ static esp_err_t import_post_handler(httpd_req_t *req)
         return system_mode_gate_http_send_refusal(
             req, "a backup restore or configuration change is in progress -- retry when it finishes");
     }
-    if (req->content_len <= 0 || req->content_len > PROFILE_IMPORT_BODY_MAX) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing or too large");
+    if (req->content_len > PROFILE_IMPORT_BODY_MAX) {
+        httpd_resp_set_status(req, "413 Payload Too Large");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(
+            req, "{\"ok\":false,\"error\":\"profile_too_large\",\"reason\":\"This file is too large for the board "
+                 "to accept as one profile.\"}");
+    }
+    if (req->content_len <= 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing");
         return ESP_OK;
     }
 
@@ -321,6 +330,13 @@ static esp_err_t import_post_handler(httpd_req_t *req)
         FAIL("no segments");
     }
     candidate.segment_count = seg_i;
+    {
+        /* v5 trims (WP5c), after the segments (the peak rule needs them); absent = zero trims, trim_seg none. */
+        char terr[64];
+        if (!profile_trims_json_parse(body, &candidate, terr, sizeof(terr))) {
+            FAIL(terr);
+        }
+    }
 
     /* "on_off_rules" (plan step 5, export/import compatibility):
      *

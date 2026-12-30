@@ -8,6 +8,7 @@
  * consumes directly via those macros. */
 
 #include "profile_executor_internal.h"
+#include "profile_executor_at_boot_pi.h" /* E3i: bootstrap PI hooks, gated on s_exec.at_bp[zi].enabled */
 
 #include <math.h>
 
@@ -17,13 +18,6 @@
 #include "pid_fuzzy_confidence.h" /* pid_fuzzy_confidence_cap_l()/_strength_pct(), oscillation backstop */
 #include "zones_config_accessors.h"
 #include "zones_config_json.h" /* zones_config_get_fuzzy_strength_pct(), MAX31856_CHANNEL_COUNT */
-
-/* PID_EXPANSION_PLAN.md sec 3.6d / PER_ZONE_TARGET_DESIGN_STUDY.md option
- * (b): declared locally, same convention profile_executor_feedforward.c
- * already uses for zones_config_get_ease_off_window_mult() -- this pass's
- * touched-files list does not include zones_http.h, and the real
- * declaration lives in zones_config_json.h (keep this in sync with it). */
-bool zones_config_get_approach_rate_cap_c_per_hr(uint8_t zone_index, float *out_cap_c_per_hr);
 
 /* Resolves what THIS zone's control loop should treat as its own commanded
  * setpoint this tick: the shared s_exec.target_c when uncapped (this zone's
@@ -40,11 +34,121 @@ bool zones_config_get_approach_rate_cap_c_per_hr(uint8_t zone_index, float *out_
  * only a test that deliberately configures a non-zero cap needs to also
  * seed effective_target_c, which is exactly the scenario a new cap-specific
  * test does deliberately. */
-float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi)
+float zone_base_setpoint_c(const zone_runtime_t *z, uint8_t zi)
 {
     float cap_c_per_hr = 0.0f;
     (void)zones_config_get_approach_rate_cap_c_per_hr(zi, &cap_c_per_hr);
     return (cap_c_per_hr > 0.0f) ? z->effective_target_c : s_exec.target_c;
+}
+
+/* WP6a resolver (docs/WITNESS_CONE.md sec 4.8): the zone's own setpoint = today's value + its applied peak
+ * trim. trim_applied_c is 0.0f for every zone without a trim, so this is exactly zone_base_setpoint_c() then. */
+float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi)
+{
+    return zone_base_setpoint_c(z, zi) + z->trim_applied_c + z->lead_backoff_c; /* lead_backoff_c: weaktop lead back-off, <= 0, 0 unless a lagging zone holds the schedule */
+}
+
+/* Decision 69 (TC-fault option 1, executor parts): zone zi is latched odd (flagged BEHIND / UPRIGHT_LB by witness_tc at a look of
+ * this firing, witness_record odd_mask). Only such a zone may grow its trim during the peak segment's ramp and it slews at
+ * WITNESS_TC_SLEW_MULT x the finish rate. Reads one byte of the record; no run, no latch (the record is zeroed at run start). */
+static bool zone_trim_odd(uint8_t zi)
+{
+    return zi < WITNESS_REC_ZONES && (s_exec.witness.odd_mask & (1u << zi)) != 0u;
+}
+
+/* Slew rate of the trim, degC/hr: the peak segment's ramp rate (60 when that is 0; twice that for an odd zone, decision 69),
+ * never faster than the zone's approach-rate cap when one is set -- so no zone setpoint steps. An odd zone's trim may also
+ * add to the peak ramp's climb (the only exception to "the trim never adds to a ramp's climb"). */
+static float zone_trim_slew_c_per_hr(float cap_c_per_hr, bool odd)
+{
+    float rate = 60.0f;
+    if (s_exec.profile.trim_seg < s_exec.profile.segment_count &&
+        s_exec.profile.segments[s_exec.profile.trim_seg].ramp_c_per_hr > 0.0f) {
+        rate = s_exec.profile.segments[s_exec.profile.trim_seg].ramp_c_per_hr;
+    }
+    if (odd) rate = witness_tc_odd_slew_c_hr(rate);
+    if (cap_c_per_hr > 0.0f && cap_c_per_hr < rate) {
+        rate = cap_c_per_hr;
+    }
+    return rate;
+}
+
+/* Kept out of line: a separate frame, so the executor task's own frame does not grow for it (MSVC host builds
+ * reject the GCC attribute, as autotune_engine.c's AUTOTUNE_ENGINE_NOINLINE documents). */
+#if defined(_MSC_VER)
+#define ZONE_TRIM_NOINLINE
+#else
+#define ZONE_TRIM_NOINLINE __attribute__((noinline))
+#endif
+ZONE_TRIM_NOINLINE void zone_trim_applied_tick(float dt_s)
+{
+    const bool in_trim_seg = (s_exec.profile.trim_seg == s_exec.segment_index);
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        const float base_c = zone_base_setpoint_c(z, zi);
+        const float base_delta_c = base_c - z->trim_prev_base_c;
+        z->trim_prev_base_c = base_c;
+        const bool odd = zone_trim_odd(zi);
+        /* LOW-1: ramp growth only towards a positive trim (a lowering never starts early) */
+        const bool ramp_grow = odd && zi < PROFILE_TRIM_ZONES && s_exec.profile.zone_trim_c[zi] > 0.0f;
+        if (z->trim_applied_c == 0.0f && !(in_trim_seg && (s_exec.dwelling || ramp_grow) && zi < PROFILE_TRIM_ZONES &&
+                                           s_exec.profile.zone_trim_c[zi] != 0.0f)) {
+            continue; /* nothing applied, nothing to apply: zero trims never touch anything */
+        }
+        if (!z->active || z->faulted) {
+            z->trim_applied_c = 0.0f; /* a zone that is not controlled has no trim to show */
+            continue;
+        }
+        float cap_c_per_hr = 0.0f;
+        (void)zones_config_get_approach_rate_cap_c_per_hr(zi, &cap_c_per_hr);
+        float goal = 0.0f;
+        if (in_trim_seg) {
+            goal = (zi < PROFILE_TRIM_ZONES) ? s_exec.profile.zone_trim_c[zi] : 0.0f;
+            if (!isfinite(goal)) goal = 0.0f;
+        }
+        /* The trim may GROW only while dwelling in trim_seg (an odd zone, decision 69: also while that segment ramps), and for an approach-capped zone only once the cap has
+         * caught up (effective_target_c == the shared target), so the slew never stacks on the cap's own move.
+         * Otherwise (ramping, a cleared dwell, cap still moving) it may only shrink towards 0 or the profile trim:
+         * a cleared trim never rides a re-ramp. Opposite signs go to 0 first, never straight through to growth. */
+        const bool may_grow = in_trim_seg && (s_exec.dwelling || ramp_grow) &&
+                              (cap_c_per_hr <= 0.0f || z->effective_target_c == s_exec.target_c);
+        if (!may_grow) {
+            if (goal * z->trim_applied_c < 0.0f) {
+                goal = 0.0f;
+            } else if (!(fabsf(goal) < fabsf(z->trim_applied_c))) {
+                continue; /* would not shrink: hold */
+            }
+        }
+        float step = zone_trim_slew_c_per_hr(cap_c_per_hr, odd) * (dt_s / 3600.0f);
+        float delta = goal - z->trim_applied_c;
+        if (delta > step) delta = step;
+        else if (delta < -step) delta = -step;
+        /* MED-1: a ramp-time growth never takes the own setpoint faster than the zone's approach-rate cap: the base (effective_target_c)
+         * already moved base_delta_c this tick, the trim may add only what is left of cap * dt. */
+        if (!s_exec.dwelling && cap_c_per_hr > 0.0f && delta > 0.0f) {
+            float room = cap_c_per_hr * (dt_s / 3600.0f) - base_delta_c;
+            if (room < 0.0f) room = 0.0f;
+            if (delta > room) delta = room;
+        }
+        /* Outside trim_seg, in a ramp with a controlled rate r: the own setpoint (base + trim) may move only in the
+         * schedule's direction and never faster than |r|, so the trim unwinds only as far as that allows (a negative
+         * trim in a cool holds the own setpoint flat; a positive trim in a controlled cool persists). Holds and
+         * uncapped segments (r == 0) unwind at the slew rate as above. */
+        if (!in_trim_seg && !s_exec.dwelling && s_exec.segment_index < s_exec.profile.segment_count &&
+            s_exec.profile.segments[s_exec.profile.segment_count > 0 ? s_exec.segment_index : 0].ramp_c_per_hr > 0.0f) {
+            const float r_dt = s_exec.profile.segments[s_exec.segment_index].ramp_c_per_hr * (dt_s / 3600.0f);
+            const float dir = (base_delta_c > 0.0f) ? 1.0f : ((base_delta_c < 0.0f) ? -1.0f : 0.0f);
+            /* own delta = base_delta + delta must lie in [0, r_dt] along dir */
+            float lo = (dir >= 0.0f) ? -base_delta_c : (-r_dt - base_delta_c);
+            float hi = (dir >= 0.0f) ? (r_dt - base_delta_c) : -base_delta_c;
+            if (dir == 0.0f) { lo = 0.0f; hi = 0.0f; }
+            const float want = delta;
+            if (delta < lo) delta = lo;
+            if (delta > hi) delta = hi;
+            if (want * delta < 0.0f) delta = 0.0f; /* never grow the trim to satisfy the limit */
+        }
+        z->trim_applied_c += delta;
+    }
 }
 
 float exec_threshold(uint8_t zone_index, int which)
@@ -74,6 +178,16 @@ float exec_threshold(uint8_t zone_index, int which)
  * per PID_CONTROL.md's "each zone with its own instance of the three pure
  * modules" -- fuzzy is a variant of the PID module, not a second copy of
  * this several-hundred-line body that could drift from the original. */
+/* G1QUICK-M4: the four guard 1 below-rail inputs of one zone for this tick. */
+void exec_g1_probe_inputs(const zone_runtime_t *z, uint8_t zi, bool heat_blocked, thermal_guard_input_t *in)
+{
+    const bool own = s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active;
+    in->model_hold_duty = z->ff_enabled ? z->duty_breakdown.ff_hold : 0.0f; /* 0 = no stored model = no probe */
+    in->g1_pid_duty = (z->guard_state.g1_probe && own) ? fmaxf(z->pid_duty, 0.001f) : 0.0f;
+    in->g1_probe_ok = own && !heat_blocked && !(z->relay_denied_reason == PROFILE_EXEC_RELAY_DENIED_LOAD_CAP || z->deferred_on_ms > 0.0f);
+    in->g1_held_by_peer = s_exec.ramp_lock_held && !(s_exec.ramp_lock_lagging_mask & (1u << zi));
+}
+
 float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
                                   bool sensor_ok_zi, float dt_s, uint32_t dt_ms,
                                   bool *out_want_relay_on)
@@ -109,6 +223,11 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
          * "only while an active ramp is actually advancing" -- explicit
          * rather than implicit in one arm's arithmetic. */
         float ff_rate = s_exec.target_rate_c_per_s;
+        /* C3: K/tau at this zone's commanded setpoint (loss-model zones only), BEFORE the taper and the feedforward
+         * read them, so one tick uses one K/tau throughout. (profile_executor.c also refreshes every active zone
+         * once ahead of the control pass, so the coupled solve sees neighbours at the same instant; this call is
+         * idempotent and keeps direct callers of this function consistent.) */
+        zone_refresh_ff_model_at(zi, zone_commanded_setpoint_c(z, zi));
         /* ROADMAP.md M15 B4: pretaper rate captured before the taper below
          * can touch it -- read-only, see zone_duty_breakdown_t's comment. */
         z->duty_breakdown.ff_rate_pretaper_c_per_s = ff_rate;
@@ -118,7 +237,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
              * rate-capped) commanded setpoint, not s_exec.target_c
              * unconditionally -- see zone_commanded_setpoint_c()'s own doc
              * comment. Uncapped, bit-identical to before. */
-            ff_rate = zone_taper_climb_rate(z, zi, zone_commanded_setpoint_c(z, zi), ff_rate, seg->target_c);
+            ff_rate = zone_taper_climb_rate(z, zi, zone_commanded_setpoint_c(z, zi), ff_rate, zone_taper_segment_target_c(z, seg));
         }
         z->duty_breakdown.ff_rate_posttaper_c_per_s = ff_rate;
         /* Gains actually in force this tick -- cfg is z->pid_cfg unchanged
@@ -162,8 +281,11 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
          * target smoothly rather than jumping to it. z->duty, not
          * z->last_pid_terms.ff, is deliberately used as u_desired: it is
          * the actual physical thing that must not step. */
-        if (z->ff_membership_changed) {
-            seed_bumpless_with_ff(z, zi, z->duty);
+        /* TCGAP: a zone entering or leaving a covered ride-through gap does not re-seed its neighbours (integral and duty kept). The swallowed edge is NOT replayed when the gap later passes RT_GAP_KEEP_MAX_S,
+         * latches or is forgotten: replaying it was built and measured (TCGAP_STUDY section 6): on 52 long-gap rows (3700, 7200, 100000 s) it moved nothing beyond 0.02 cone and 0.06 h, and on the repeated 30 and 60 s
+         * gaps of ownerkiln2 and ownerkiln3 at cone 04 it cost up to 0.47 cone (a re-seed after every kept return), so it was left out. */
+        if (z->ff_membership_changed && !ridethru_membership_shielded_for(zi, z->ff_membership_diff)) {
+            seed_bumpless_with_ff(z, zi, exec_reseed_duty(z));
             /* Same bump-transfer bookkeeping as the other reseed paths
              * (reload_zone_config()'s gain/model reloads, resume()) --
              * without this, pid_fuzzy_prepare_gains()'s next tick rescales
@@ -182,9 +304,17 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
             pid_reseed_derivative(&z->pid_state, z->actual_c);
             z->pid_sensor_outage = false;
         }
-        duty = pid_update_terms(&z->pid_state, cfg, zone_commanded_setpoint_c(z, zi), z->actual_c, dt_s,
-                                u_ff, ff_hold, &z->last_pid_terms);
+        duty = pid_update_terms_ex(&z->pid_state, cfg, zone_commanded_setpoint_c(z, zi), z->actual_c, dt_s,
+                                   u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held,
+                                   exec_hold_freeze_min_rate_c_per_min(z));
+        z->pid_duty = duty;
+        /* G1QUICK-M4: below-rail probe: the zone is commanded at its rail while the guard asks for it. The PID above keeps computing from its own state (its anti-windup sees its own output, so the
+         * release hands back its undisturbed duty); the bootstrap cap, load-cap boost, first-heat limit, minimum on-time and heat-block rules below still apply after the override. */
+        z->duty_probe_forced = z->guard_state.g1_probe && s_exec.state == PROFILE_EXEC_RUNNING && !z->rt_active;
+        if (z->duty_probe_forced) duty = 1.0f;
+        duty = at_bp_cap_duty(zi, duty); /* E3i: bootstrap cold cap, identity elsewhere */
     } else {
+        z->duty_probe_forced = false;
         z->pid_sensor_outage = true;
     }
     /* ROADMAP.md M15 B4: Stage B of the duty breakdown -- read-only. duty
@@ -241,11 +371,14 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
     if (sensor_ok_zi && z->deferred_on_ms > 0.0f && z->heater_cfg.window_ms > 0) {
         float window_ms_f = (float)z->heater_cfg.window_ms;
         credit_ms = z->deferred_on_ms;
-        float max_credit_ms = (1.0f - boosted_duty) * window_ms_f;
+        /* E3i: a bootstrap zone's cold cap is a ceiling below 1.0; credit above it would be debited but never delivered. */
+        float max_credit_ms = (at_bp_cap_duty(zi, 1.0f) - boosted_duty) * window_ms_f;
         if (credit_ms > max_credit_ms) credit_ms = max_credit_ms;
         if (credit_ms < 0.0f) credit_ms = 0.0f;
         boosted_duty += credit_ms / window_ms_f;
     }
+    boosted_duty = at_bp_cap_duty(zi, boosted_duty); /* E3i: the cold cap is hard for a bootstrap zone, the load-cap credit boost included */
+    boosted_duty = at_bp_window_cap(zi, boosted_duty, z->heater_cfg.window_ms, z->heater_cfg.min_on_ms); /* first-heat limit: the pulse itself, not only the window count */
     /* ROADMAP.md M15 B4: Stage C/final -- read-only. boosted_duty is fully
      * settled at this point (nothing below changes it before it's handed to
      * heater_output_duty()). */
@@ -343,6 +476,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
 static bool resolve_fuzzy_bands(const zone_runtime_t *z, uint8_t zi,
                                 float *out_error_band_c, float *out_rate_band_c_per_s)
 {
+    if (s_exec.at_run) return false; /* E3g: an autotune run never schedules gains (exactly the cfg gains) */
     float model_k_dc = 0.0f, model_tau_s = 0.0f, model_dead_time_s = 0.0f;
     (void)zone_model_at(zi, z->actual_c, &model_k_dc, &model_tau_s, &model_dead_time_s);
 

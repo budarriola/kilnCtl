@@ -1,0 +1,843 @@
+  FAIL sim_autotune_m1.c:551: no-fit fallback: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: no-fit fallback: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:568: no-fit fallback: the dwell was measured and soaked cleanly (DONE, DWELL_DONE, no NOT_SOAKED) and the climb ended on its own cause
+  FAIL sim_autotune_m1.c:570: no-fit fallback: the dwell lasted at least the 90 min minimum
+  FAIL sim_autotune_m1.c:572: no-fit fallback: K_i within 5 % and w_i within 3 % of the plant's truth at T_test (K nan w nan)
+  FAIL sim_autotune_m1.c:874: the (i) fallback ended the climb
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:890: weak top x0.78: ended DONE (a flagged result), not ABORTED, before the 16 h cap, relays off, board free
+  FAIL sim_autotune_m1.c:893: weak top x0.78: flagged (the climb detector fired or the reachable-max stop), T_test finite and under the nominal
+  FAIL sim_autotune_m1.c:895: weak top x0.78: the top zone ran at u >= 0.95 for over 15 min and was not aborted (underpowered, still rising)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:890: weak top x0.74: ended DONE (a flagged result), not ABORTED, before the 16 h cap, relays off, board free
+  FAIL sim_autotune_m1.c:893: weak top x0.74: flagged (the climb detector fired or the reachable-max stop), T_test finite and under the nominal
+  FAIL sim_autotune_m1.c:895: weak top x0.74: the top zone ran at u >= 0.95 for over 15 min and was not aborted (underpowered, still rising)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:890: weak top x0.70: ended DONE (a flagged result), not ABORTED, before the 16 h cap, relays off, board free
+  FAIL sim_autotune_m1.c:893: weak top x0.70: flagged (the climb detector fired or the reachable-max stop), T_test finite and under the nominal
+  FAIL sim_autotune_m1.c:895: weak top x0.70: the top zone ran at u >= 0.95 for over 15 min and was not aborted (underpowered, still rising)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:890: weak top x0.62: ended DONE (a flagged result), not ABORTED, before the 16 h cap, relays off, board free
+  FAIL sim_autotune_m1.c:893: weak top x0.62: flagged (the climb detector fired or the reachable-max stop), T_test finite and under the nominal
+  FAIL sim_autotune_m1.c:895: weak top x0.62: the top zone ran at u >= 0.95 for over 15 min and was not aborted (underpowered, still rising)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:890: weak top x0.58: ended DONE (a flagged result), not ABORTED, before the 16 h cap, relays off, board free
+  FAIL sim_autotune_m1.c:893: weak top x0.58: flagged (the climb detector fired or the reachable-max stop), T_test finite and under the nominal
+  FAIL sim_autotune_m1.c:895: weak top x0.58: the top zone ran at u >= 0.95 for over 15 min and was not aborted (underpowered, still rising)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:890: weak top x0.55: ended DONE (a flagged result), not ABORTED, before the 16 h cap, relays off, board free
+  FAIL sim_autotune_m1.c:893: weak top x0.55: flagged (the climb detector fired or the reachable-max stop), T_test finite and under the nominal
+  FAIL sim_autotune_m1.c:895: weak top x0.55: the top zone ran at u >= 0.95 for over 15 min and was not aborted (underpowered, still rising)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1113: dead zone 1 (x0.00): ABORTED early with the weak-or-dead message naming zone 1
+  FAIL sim_autotune_m1.c:1115: dead zone 1 (x0.00): relays off, board lock cleared, workspace freed, no model offered
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1113: dead zone 1 (x0.05): ABORTED early with the weak-or-dead message naming zone 1
+  FAIL sim_autotune_m1.c:1115: dead zone 1 (x0.05): relays off, board lock cleared, workspace freed, no model offered
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1121: big_coupling_strong with a x0.62 top: ended DONE flagged, never aborted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1127: a 50 % weak top element: DONE, flagged reachable-max stop, no dwell result, inside the cap
+  FAIL sim_autotune_m1.c:1129: the reachable max is reported (under T_cp), relays off, board lock cleared
+  FAIL sim_autotune_m1.c:1136: a reachable-max stop in ramp 1 leaves no SETTLE phase in the trace
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1143: an element that dies at 600 C in ramp 1 aborts, naming zone 1
+  FAIL sim_autotune_m1.c:1144: ...with relays off and the board lock cleared
+  FAIL sim_autotune_m1.c:1147: the death is detected within 30 min of the element dying (the abort is not left to the 16 h cap)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1157: a 20 % element in slot 1: an abort naming zone 1 or 2, or a flagged DONE, never zone 0
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1165: a weak element in slot 1 ends flagged, never at the 16 h cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1180: big_coupling_strong: ended DONE, no abort, inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1180: big_coupling_vstrong: ended DONE, no abort, inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1180: big_dead_time_x2: ended DONE, no abort, inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1180: big_uneven_power70: ended DONE, no abort, inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1180: big_load_3x: ended DONE, no abort, inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1180: big_top_loss_x1p5: ended DONE, no abort, inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1225: SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)
+  FAIL sim_autotune_m1.c:1232: SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1233: SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle
+  FAIL sim_autotune_m1.c:1234: no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 45
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 75
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 90
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 120
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 150
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 165
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 180
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 200
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 220
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 240
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 300
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 450
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 0 W 600
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 45
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1276: cap 2 on big_uncoupled up to 240 s: the capped relay runs and is FULL
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 75
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1276: cap 2 on big_uncoupled up to 240 s: the capped relay runs and is FULL
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 90
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1276: cap 2 on big_uncoupled up to 240 s: the capped relay runs and is FULL
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 120
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1276: cap 2 on big_uncoupled up to 240 s: the capped relay runs and is FULL
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 150
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1276: cap 2 on big_uncoupled up to 240 s: the capped relay runs and is FULL
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 165
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1276: cap 2 on big_uncoupled up to 240 s: the capped relay runs and is FULL
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 180
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1276: cap 2 on big_uncoupled up to 240 s: the capped relay runs and is FULL
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 200
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1276: cap 2 on big_uncoupled up to 240 s: the capped relay runs and is FULL
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 220
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1276: cap 2 on big_uncoupled up to 240 s: the capped relay runs and is FULL
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 240
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1276: cap 2 on big_uncoupled up to 240 s: the capped relay runs and is FULL
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 300
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1275: cap 2 on big_uncoupled at 300 s: the capped relay runs, measures a period of 737.5 s (2.46 heater windows of 300 s, 163 s under the 3-window = 900 s limit; dev measured at least 900 s on the same row) and ends QUICK with RELAY_WINDOW inside the hour (ATCANDLE1 ruling 2026-12-24: warm-up hold ends on settle (H1a); before: FULL. The dwell end moved with the earlier hold end, the same chaotic seam as the e3q table; no other window changes)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 450
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1278: cap 2 on big_uncoupled at 450 / 600 s: skipped up front by the 400 s capped window limit (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_uncoupled cap 1 W 600
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1278: cap 2 on big_uncoupled at 450 / 600 s: skipped up front by the 400 s capped window limit (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 45
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 75
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 90
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 120
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 150
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 165
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 180
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 200
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 220
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 240
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 300
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 450
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 0 W 600
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 45
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 75
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 90
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 120
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 150
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 165
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 180
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 200
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 220
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 240
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 300
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 450
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: big_dead_time_x2 cap 1 W 600
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1273: cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 45
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 75
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 90
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 120
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 150
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 165
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 180
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 200
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 220
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 240
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 300
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 450
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 0 W 600
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 45
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 75
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 90
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 120
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 150
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 165
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 180
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 200
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1283: sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 220
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1285: sweep up to 220 s: the relay is not skipped
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 240
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 300
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 450
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1268: size_20min_1z cap 1 W 600
+  FAIL sim_autotune_m1.c:1270: sweep: not FULL means QUICK or SKIPPED
+  FAIL sim_autotune_m1.c:1286: sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1323: AT-FIT: the run ends DONE inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1323: AT-FIT: the run ends DONE inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1323: AT-FIT: the run ends DONE inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1323: AT-FIT: the run ends DONE inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1323: AT-FIT: the run ends DONE inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1323: AT-FIT: the run ends DONE inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1321: AT-FIT: the 150 s window on the 360 s loop runs past the old 2 h store (it ended at 7199 s there before the store scaled with Tu)
+  FAIL sim_autotune_m1.c:1323: AT-FIT: the run ends DONE inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1323: AT-FIT: the run ends DONE inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1323: AT-FIT: the run ends DONE inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1323: AT-FIT: the run ends DONE inside the cap
+  FAIL sim_autotune_m1.c:1328: AT-FIT: the two default-window slow loops stay FULL (the 150 / 200 s windows are the report-only rows: the 16 h cap binds, not the store)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: e3o relay: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: e3o relay: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: e3o relay: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1344: case 3: the run handed over and drove the relay phase
+  FAIL sim_autotune_m1.c:1348: case 3: DONE with the dwell result and RELAY_DONE (four settled cycles), no other relay flag
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1356: big_dead_time_x2: the relay phase ran and was not aborted by a guard (state 0, reason "")
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1356: big_coupling_strong: the relay phase ran and was not aborted by a guard (state 0, reason "")
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: e3o relay cap 2: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: e3o relay cap 2: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: e3o relay cap 2: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1366: case 15: the relay phase ran, and never more than two relays were on at once under a cap of 2
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: e3o relay cap 2 long warm-up: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: e3o relay cap 2 long warm-up: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: e3o relay cap 2 long warm-up: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1389: cap 2, 300 s windows, long warm-up: the capped relay finishes DONE with RELAY_DONE and a FULL result on every zone (the path the settle-ended warm-up no longer covers)
+  FAIL sim_autotune_m1.c:1392: cap 2, 300 s windows, long warm-up: the FULL result is near the oracle (Kp 0.55 to 0.85, Ti 0.80 to 1.20 of it; measured 0.69 and 0.97)
+  FAIL sim_autotune_m1.c:1392: cap 2, 300 s windows, long warm-up: the FULL result is near the oracle (Kp 0.55 to 0.85, Ti 0.80 to 1.20 of it; measured 0.69 and 0.97)
+  FAIL sim_autotune_m1.c:1392: cap 2, 300 s windows, long warm-up: the FULL result is near the oracle (Kp 0.55 to 0.85, Ti 0.80 to 1.20 of it; measured 0.69 and 0.97)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uncoupled 45 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uncoupled 45 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uncoupled 45 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1405: big_uncoupled 45 s windows
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uncoupled 75 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uncoupled 75 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uncoupled 75 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1405: big_uncoupled 75 s windows
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uncoupled 90 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uncoupled 90 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uncoupled 90 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1405: big_uncoupled 90 s windows
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uncoupled 120 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uncoupled 120 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uncoupled 120 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1405: big_uncoupled 120 s windows
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uncoupled 150 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uncoupled 150 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uncoupled 150 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1405: big_uncoupled 150 s windows
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uneven_power70 120 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uneven_power70 120 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uneven_power70 120 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_coupling_strong 120 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_coupling_strong 120 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_coupling_strong 120 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_dead_time_x2 120 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_dead_time_x2 120 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_dead_time_x2 120 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uncoupled 300 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uncoupled 300 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uncoupled 300 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1443: big_uncoupled 300 s windows
+  FAIL sim_autotune_m1.c:1445: the prediction skips the relay up front: RELAY_WINDOW and RELAY_SKIPPED, no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uncoupled 300 s windows, prediction off (backstop): the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uncoupled 300 s windows, prediction off (backstop): relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uncoupled 300 s windows, prediction off (backstop): every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1443: big_uncoupled 300 s windows, prediction off (backstop)
+  FAIL sim_autotune_m1.c:1444: the backstop ends the relay within an hour (RELAY_WINDOW, no RELAY_DONE)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uncoupled 450 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uncoupled 450 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uncoupled 450 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1443: big_uncoupled 450 s windows
+  FAIL sim_autotune_m1.c:1445: the prediction skips the relay up front: RELAY_WINDOW and RELAY_SKIPPED, no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uncoupled 450 s windows, prediction off (backstop): the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uncoupled 450 s windows, prediction off (backstop): relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uncoupled 450 s windows, prediction off (backstop): every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1443: big_uncoupled 450 s windows, prediction off (backstop)
+  FAIL sim_autotune_m1.c:1444: the backstop ends the relay within an hour (RELAY_WINDOW, no RELAY_DONE)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uncoupled 600 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uncoupled 600 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uncoupled 600 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1443: big_uncoupled 600 s windows
+  FAIL sim_autotune_m1.c:1445: the prediction skips the relay up front: RELAY_WINDOW and RELAY_SKIPPED, no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: big_uncoupled 600 s windows, prediction off (backstop): the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: big_uncoupled 600 s windows, prediction off (backstop): relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: big_uncoupled 600 s windows, prediction off (backstop): every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1443: big_uncoupled 600 s windows, prediction off (backstop)
+  FAIL sim_autotune_m1.c:1444: the backstop ends the relay within an hour (RELAY_WINDOW, no RELAY_DONE)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: size_20min_1z 300 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: size_20min_1z 300 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: size_20min_1z 300 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1443: size_20min_1z 300 s windows
+  FAIL sim_autotune_m1.c:1445: the prediction skips the relay up front: RELAY_WINDOW and RELAY_SKIPPED, no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: size_20min_1z 450 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: size_20min_1z 450 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: size_20min_1z 450 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1443: size_20min_1z 450 s windows
+  FAIL sim_autotune_m1.c:1445: the prediction skips the relay up front: RELAY_WINDOW and RELAY_SKIPPED, no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: size_20min_1z 600 s windows: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: size_20min_1z 600 s windows: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: size_20min_1z 600 s windows: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1443: size_20min_1z 600 s windows
+  FAIL sim_autotune_m1.c:1445: the prediction skips the relay up front: RELAY_WINDOW and RELAY_SKIPPED, no relay time
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: size_20min_1z 600 s windows, prediction off (backstop): the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: size_20min_1z 600 s windows, prediction off (backstop): relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: size_20min_1z 600 s windows, prediction off (backstop): every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1443: size_20min_1z 600 s windows, prediction off (backstop)
+  FAIL sim_autotune_m1.c:1444: the backstop ends the relay within an hour (RELAY_WINDOW, no RELAY_DONE)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: e3o relay dead element: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: e3o relay dead element: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: e3o relay dead element: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1457: case 6: a dead element in the relay phase ends ABORTED naming the zone, relays off, inside the cap
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: e3p operator stop in the relay: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: e3p operator stop in the relay: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: e3p operator stop in the relay: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1472: e3p: an operator Stop in the relay phase after the dwell ends ABORTED with the flagged QUICK result per zone, no relay data used
+  FAIL sim_autotune_m1.c:591: operator stop (big_uncoupled) zone 0: Kp 0.00 x oracle (<= 1.5) and Ti 0.00 x oracle (>= 0.5): the hard static sanity cap
+  FAIL sim_autotune_m1.c:598: operator stop (big_uncoupled) zone 0: Kp 0.00 x oracle (>= 0.5): not uselessly sluggish
+  FAIL sim_autotune_m1.c:591: operator stop (big_uncoupled) zone 1: Kp 0.00 x oracle (<= 1.5) and Ti 0.00 x oracle (>= 0.5): the hard static sanity cap
+  FAIL sim_autotune_m1.c:598: operator stop (big_uncoupled) zone 1: Kp 0.00 x oracle (>= 0.5): not uselessly sluggish
+  FAIL sim_autotune_m1.c:591: operator stop (big_uncoupled) zone 2: Kp 0.00 x oracle (<= 1.5) and Ti 0.00 x oracle (>= 0.5): the hard static sanity cap
+  FAIL sim_autotune_m1.c:598: operator stop (big_uncoupled) zone 2: Kp 0.00 x oracle (>= 0.5): not uselessly sluggish
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:551: e3p fault abort in the relay: the run ended inside the 16 h whole-run cap
+  FAIL sim_autotune_m1.c:553: e3p fault abort in the relay: relays off, board lock cleared, workspace freed
+  FAIL sim_autotune_m1.c:557: e3p fault abort in the relay: every tuned zone was started as a bootstrap zone
+  FAIL sim_autotune_m1.c:1479: e3p: a fault abort in the relay phase is REFUSED (no gains, no Quick result)
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1506: atswrev2: the same plant without the fault is DONE with its relay measured (state 0, flags 0x0, reason "")
+  FAIL sim_autotune_m1.c:414: the all-zones start is accepted
+  FAIL sim_autotune_m1.c:1513: atswrev2: drift 0.3 C/min from 300 s in the relay: the run is ended by the relay guard, not DONE (state 0, flags 0x0, reason "")
+  FAIL sim_autotune_e3q.c:1090: big_coupling_vstrong gated_short: 1.0000 within its gate 0.0000 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1379: big_coupling_vstrong: at least 5 gated closed-loop firings (got 4)
+  FAIL sim_autotune_e3q.c:1090: big_coupling_vstrong unsoaked_runs: 1.0000 within its gate 0.0000 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1379: size_20min_1z: at least 5 gated closed-loop firings (got 4)
+  FAIL sim_autotune_e3q.c:1381: size_20min_1z: exactly 0 fired runs Accept would refuse (got 1)
+  FAIL sim_autotune_e3q.c:1090: size_20min_1z over_excess: 0.6949 within its gate 0.6729 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1086: known shift size_20min_1z e3y_over_worst 3.2550 stays inside its bound 3.1297
+  FAIL sim_autotune_e3q.c:1086: known shift size_20min_1z e3y_settle_excess 6118.0000 stays inside its bound 3877.2000
+  FAIL sim_autotune_e3q.c:1090: size_20min_1z e3y_p2p_excess: 2.2201 within its gate 1.5000 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1381: size_3h_3z_b20: exactly 1 fired runs Accept would refuse (got 0)
+  FAIL sim_autotune_e3q.c:1090: size_3h_3z_b20 K_i: 0.0572 within its gate 0.0500 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1381: size_6h_3z: exactly 0 fired runs Accept would refuse (got 1)
+  FAIL sim_autotune_e3q.c:1090: big_dead_time_x2@fitfail e3y_cone_over: 0.4170 within its gate 0.3500 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1356: big_coupling_vstrong@fitfail: at least 5 gated closed-loop firings (got 4)
+  FAIL sim_autotune_e3q.c:1356: size_20min_1z@fitfail: at least 5 gated closed-loop firings (got 4)
+  FAIL sim_autotune_e3q.c:1358: size_20min_1z@fitfail: exactly 0 fired runs Accept would refuse (got 1)
+  FAIL sim_autotune_e3q.c:1090: size_20min_1z@fitfail e3y_mean_hi: 0.9484 within its gate 0.5000 (not a listed shift)
+  FAIL sim_autotune_e3q.c:1358: size_3h_3z_b20@fitfail: exactly 1 fired runs Accept would refuse (got 0)
+  FAIL sim_autotune_e3q.c:1358: size_6h_3z@fitfail: exactly 0 fired runs Accept would refuse (got 1)
+  FAIL sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7 e3y_under_worst has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7 e3y_mean_lo has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_autotune_e3q.c:1634: k_shift small_tau30_pwr0p7 e3y_rms_excess has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_autotune_e3q.c:1634: k_shift small_tau60_pwr0p7@fitfail e3y_mean_lo_abs has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_autotune_e3q.c:1634: k_shift big_dead_time_x2 unsoaked_runs has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_autotune_e3q.c:1634: k_shift big_dead_time_x2 e3y_over_worst has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_autotune_e3q.c:1634: k_shift size_3h_3z_b20 cap_runs has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_autotune_e3q.c:1634: k_shift big_coupling_vstrong@fitfail e3y_cone_over has a hit (not resolved-but-listed: remove the entry)
+  FAIL sim_tube_study.c:4743: atswing2: dead element, reading noise 2.0 C, 910 C: ended with no stored result (state 5, flags 0x2004010E)
+  FAIL sim_tube_study.c:4745: atswing2: dead element, reading noise 2.0 C, 910 C: ended by the "drifted >25C from setpoint" check (reason "relay measured: four settled cycles (cap suppressed 0)")

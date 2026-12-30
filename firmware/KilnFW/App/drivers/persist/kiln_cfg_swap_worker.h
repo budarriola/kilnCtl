@@ -98,7 +98,8 @@ bool kiln_cfg_swap_worker_submit(int32_t target_id, bool ack_no_safety_processor
 
 /* Reads the current/last job's outcome. Any out-parameter may be NULL.
  * `reason_out` receives the empty string unless the state is
- * KILN_CFG_SWAP_JOB_DONE_FAILED. Safe to call before _start(). */
+ * KILN_CFG_SWAP_JOB_DONE_FAILED, or KILN_CFG_SWAP_JOB_DONE_OK with a note for the user
+ * (KILN_CFG_SWAP_NOTE_MEASURE_AGAIN). Safe to call before _start(). */
 void kiln_cfg_swap_worker_get_status(kiln_cfg_swap_job_state_t *out_state, int32_t *out_target_id,
                                      bool *out_diverged, char *reason_out, size_t reason_cap);
 

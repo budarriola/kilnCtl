@@ -1,0 +1,5 @@
+key,plant,cone,pwr,state,detail,trip_h,trip_zone,end_h,cones,peak,pause_at,pause_s
+ok3_0.9_c6_0_0,ok3,6,0.9,FINISHED,,,,24.894,-0.38/+0.23/-0.86,1138/1147/1131,0,0
+ok3_0.9_c6_1100_60,ok3,6,0.9,FAULT,guard 4 (G4 drift),12.191,2,12.191,-7.11/-6.44/-7.39,1091/1099/1085,1100,60
+ok3_0.9_c6_1115_60,ok3,6,0.9,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,25.607,-1.71/-1.10/-2.15,1135/1144/1128,1115,60
+ok3_0.9_c6_1135_60,ok3,6,0.9,FAULT,guard 1 (G1 heating failed),16.233,2,16.233,-3.55/-2.91/-3.94,1125/1134/1119,1135,60

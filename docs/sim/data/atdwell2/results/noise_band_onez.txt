@@ -1,0 +1,10 @@
+default  onez   n=6 accepted=6  hours 12.65 +/-0.56 [11.47..13.28]  dwell_min 91.67 +/-3.73 [90.00..100.00]
+           zone bot: K 1567.33 +/-20.33 [1538.00..1596.00]  Kp 0.01 +/-0.00 [0.01..0.01]  Ti 5319.17 +/-120.37 [5214.00..5558.00]  tau 17730.17 +/-400.73 [17379.00..18525.00]  L 666.83 +/-27.81 [608.00..695.00]
+           cone c04: max|err| over zones 0.01 +/-0.00 [0.00..0.01]  per-zone mean signed bot/mid/top +0.00/+0.00/+0.00  trips 0
+           cone c6: max|err| over zones 0.17 +/-0.15 [0.00..0.37]  per-zone mean signed bot/mid/top +0.17/+0.00/+0.00  trips 0
+           cone c10: max|err| over zones 0.52 +/-0.04 [0.46..0.57]  per-zone mean signed bot/mid/top +0.52/+0.00/+0.00  trips 0
+cone6    onez   n=6 accepted=6  hours 14.59 +/-0.16 [14.41..14.86]  dwell_min 90.00 +/-0.00 [90.00..90.00]
+           zone bot: K 1449.50 +/-18.26 [1424.00..1475.00]  Kp 0.02 +/-0.00 [0.02..0.02]  Ti 4992.33 +/-82.62 [4894.00..5114.00]  tau 16640.83 +/-275.02 [16314.00..17045.00]  L 666.83 +/-27.81 [608.00..695.00]
+           cone c04: max|err| over zones 0.01 +/-0.00 [0.01..0.01]  per-zone mean signed bot/mid/top -0.01/+0.00/+0.00  trips 0
+           cone c6: max|err| over zones 0.07 +/-0.06 [0.00..0.17]  per-zone mean signed bot/mid/top +0.07/+0.00/+0.00  trips 0
+           cone c10: max|err| over zones 0.60 +/-0.14 [0.43..0.82]  per-zone mean signed bot/mid/top +0.60/+0.00/+0.00  trips 0

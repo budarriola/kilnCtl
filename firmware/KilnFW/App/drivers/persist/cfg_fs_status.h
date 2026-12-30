@@ -84,8 +84,8 @@ typedef struct {
  * CFG_FS_STATUS_MAX_FILES, this list is built by firmware code, not by
  * whatever a user has dropped on the filesystem). */
 #define CFG_FS_STATUS_MAX_ITEMS 24
-/* 2026-10-07: iter_tune and the four moved stores (favorites, ct_verify, setup
- * wizard progress, live-edit record) took the live handler to 20 rows. */
+/* 2026-10-07: the four moved stores (favorites, ct_verify, setup
+ * wizard progress, live-edit record) took the live handler to 19 rows (after iter_tune was removed 2026-12-28). */
 
 /* Size in bytes of the heap json[] buffer GET /api/cfgfs renders into
  * (diagnostics_http.c's cfgfs_status_scratch_t). Shared so the worst-case

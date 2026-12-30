@@ -1,0 +1,8 @@
+set healthy: rows base 45 before 45 after 45
+  base                   DONE 7 FAULT 35 SHORT 3 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 0
+  before (mean 0.85)     DONE 11 FAULT 5 SHORT 29 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 0
+  after (highest 0.90)   DONE 13 FAULT 5 SHORT 27 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 0
+  rows that differ after vs before: 3
+    ok3_04_0_0.8: before SHORT 11.733 h -4.20/-3.83/-4.11 -> after DONE 18.169 h -0.77/-0.35/-0.81 (base FAULT 11.733 h -4.20/-3.83/-4.11)
+    s6h_04_0_0.5: before SHORT 18.450 h -23.75/-23.65/-23.73 -> after SHORT 20.107 h -20.50/-20.47/-20.48 (base FAULT 18.450 h -23.75/-23.65/-23.73)
+    s6h_6_0_0.9: before SHORT 23.247 h -2.52/-2.04/-2.51 -> after DONE 24.754 h -0.18/+0.21/-0.18 (base FAULT 18.952 h -15.01/-13.13/-14.97)

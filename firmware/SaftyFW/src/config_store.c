@@ -761,6 +761,16 @@ bool config_store_unpack(const uint8_t in[CONFIG_STORE_RECORD_LEN],
 static void config_store_clamp_stored_tc_offset(config_store_record_t *rec,
                                                  config_store_reject_info_t *out_reject)
 {
+    /* M-b: a stored i_present_a above the SET_PARAM ceiling clamps (the hard reject stays in
+     * config_params_set / COMMIT) so the record loads and calibration is not lost. */
+    if (rec->i_present_a == rec->i_present_a && rec->i_present_a > CONFIG_PARAMS_I_PRESENT_A_MAX &&
+        rec->i_present_a < 3.0e38f) {
+        if (out_reject != NULL) {
+            out_reject->i_present_clamped = true;
+            out_reject->i_present_stored_a = rec->i_present_a;
+        }
+        rec->i_present_a = CONFIG_PARAMS_I_PRESENT_A_MAX;
+    }
     const float v = rec->tc_offset_c;
     if (!(v == v) || v > 3.0e38f || v < -3.0e38f) {
         return; // NaN / inf: validation refuses
@@ -1190,6 +1200,8 @@ size_t config_store_find_latest_ex(const uint8_t sector[SAFTYFW_CONFIG_STORE_FLA
     memset(&best_rec, 0, sizeof(best_rec));
     bool have_best = false;
     bool best_clamped = false;
+    bool best_ip_clamped = false;
+    float best_ip_stored_a = 0.0f;
     float best_clamped_stored_c = 0.0f;
 
     // Tracks the highest-seq REJECTED (structurally valid, range-refused)
@@ -1232,6 +1244,8 @@ size_t config_store_find_latest_ex(const uint8_t sector[SAFTYFW_CONFIG_STORE_FLA
             have_best = true;
             best_clamped = reject_info.tc_offset_clamped;
             best_clamped_stored_c = reject_info.tc_offset_stored_c;
+            best_ip_clamped = reject_info.i_present_clamped;
+            best_ip_stored_a = reject_info.i_present_stored_a;
         }
     }
 
@@ -1250,6 +1264,10 @@ size_t config_store_find_latest_ex(const uint8_t sector[SAFTYFW_CONFIG_STORE_FLA
     }
 
     *out_rec = best_rec;
+    if (out_reject != NULL && best_ip_clamped) {
+        out_reject->i_present_clamped = true;
+        out_reject->i_present_stored_a = best_ip_stored_a;
+    }
     if (out_reject != NULL && best_clamped) {
         out_reject->tc_offset_clamped = true; // rejected stays false: the record loaded
         out_reject->tc_offset_stored_c = best_clamped_stored_c;
@@ -1280,6 +1298,8 @@ size_t config_store_find_latest_multi_ex(const uint8_t *sectors[SAFTYFW_CONFIG_S
     memset(&best_rec, 0, sizeof(best_rec));
     bool have_best = false;
     bool best_clamped = false;
+    bool best_ip_clamped = false;
+    float best_ip_stored_a = 0.0f;
     float best_clamped_stored_c = 0.0f;
 
     // Same "highest-seq rejection, only reported if no sector has a good
@@ -1317,6 +1337,8 @@ size_t config_store_find_latest_multi_ex(const uint8_t *sectors[SAFTYFW_CONFIG_S
             have_best = true;
             best_clamped = sector_reject.tc_offset_clamped;
             best_clamped_stored_c = sector_reject.tc_offset_stored_c;
+            best_ip_clamped = sector_reject.i_present_clamped;
+            best_ip_stored_a = sector_reject.i_present_stored_a;
         }
     }
 
@@ -1333,6 +1355,10 @@ size_t config_store_find_latest_multi_ex(const uint8_t *sectors[SAFTYFW_CONFIG_S
 
     *out_sector_index = best_sector;
     *out_rec = best_rec;
+    if (out_reject != NULL && best_ip_clamped) {
+        out_reject->i_present_clamped = true;
+        out_reject->i_present_stored_a = best_ip_stored_a;
+    }
     if (out_reject != NULL && best_clamped) {
         out_reject->tc_offset_clamped = true;
         out_reject->tc_offset_stored_c = best_clamped_stored_c;
@@ -1406,25 +1432,27 @@ config_store_write_decision_t config_store_decide_write(bool armed)
 config_store_write_decision_t config_store_decide_write_ex(bool armed, bool narrow_change_only,
                                                               bool heat_safe)
 {
-    // 2026-09-15 owner decision on the Opus review's F1 (widened 2026-09-18,
-    // see config_store_only_ct_cal_differs()'s header comment): while
-    // ARMED, a narrow change -- today either a tc_type-only change or a
-    // single channel's zero_counts/k_ct_v_per_a-only change -- is accepted
-    // when the Pico's own inputs say heat is not currently being delivered
-    // (heat_safe) -- the Pico stays ARMED throughout, never disarms or
-    // drops to GRACE. Every other change (a record differing in ANY other
-    // field, or a narrow-eligible field change bundled with other field
-    // changes) keeps the original unconditional ARMED refusal -- there is
-    // still no "this field is harmless" carve-out for anything else,
-    // matching this codebase's general preference for a simple, honest
-    // rule.
-    if (!armed) {
+    // Owner decision 2026-11-29: while ARMED, ANY durable write (narrow or
+    // full record, ceiling raises included) is accepted when heat_safe --
+    // the Pico's own K4-de-energized check plus the ESP's no-run/no-heat-owner
+    // context (link_task_heat_is_safe_for_tc_type_change()). The Pico stays
+    // ARMED throughout. When heat is not safe or unknown: a narrow change
+    // keeps the specific HEAT_ON refusal, anything else the generic ARMED
+    // one (HR-02 stays). An erase under ARMED is additionally re-checked in
+    // config_store_write_ex() right before the flash lockout.
+    if (!armed || heat_safe) {
         return CONFIG_STORE_WRITE_OK;
     }
     if (narrow_change_only) {
-        return heat_safe ? CONFIG_STORE_WRITE_OK : CONFIG_STORE_WRITE_REFUSED_ARMED_HEAT_ON;
+        return CONFIG_STORE_WRITE_REFUSED_ARMED_HEAT_ON;
     }
     return CONFIG_STORE_WRITE_REFUSED_ARMED;
+}
+
+bool config_store_armed_erase_refused(bool armed, bool needs_erase, bool heat_safe,
+                                       bool heat_possible_now)
+{
+    return armed && needs_erase && (!heat_safe || heat_possible_now);
 }
 
 bool config_store_only_tc_type_differs(const config_store_record_t *current,
@@ -1797,8 +1825,8 @@ const char *config_store_flash_rc_reason(int rc)
                    "not possible (other core not initialised for lockout, or called from "
                    "an unsafe context)";
         case CONFIG_STORE_FLASH_RC_INSUFFICIENT_RESOURCES:
-            return "flash write failed: flash_safe_execute()'s lockout handshake could "
-                   "not allocate the resources it needed";
+            return "flash write failed: another flash operation held the core lockout "
+                   "for the whole timeout (lockout busy, other core was not asked)";
         default:
             return "flash write failed: flash_safe_execute() returned an unrecognised "
                    "error code";

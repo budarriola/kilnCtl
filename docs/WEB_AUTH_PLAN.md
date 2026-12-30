@@ -140,7 +140,10 @@ needed to load it:
 `GET /`, `/app.js`, `/nav.js`, `/theme.css`, `/commissioning_shared.js`,
 `GET /api/status`, `GET /api/profile_exec`, `GET /api/readiness`,
 `GET /api/ota/esp/status`, `GET /api/history.csv`,
-`GET /api/profile_plan`.
+`GET /api/profile_plan`, (WEBAT, 2026-12-24) `GET /api/dashboard_public`, and `GET /api/rates` (the electricity rate schedule,
+ROADMAP row COST r1: cost is monitoring information shown to logged-out viewers
+and the schedule holds no secret; the write, `POST /api/rates`, is ADMIN below), and `GET /api/run_energy` (COST e2: the energy of the last run in 15 minute buckets; monitoring information, no secret, read only, no write route).
+`GET /api/dashboard_public` is the display-only subset the dashboard draws for a viewer with no session (owner: "all dashboard info that could be useful while monitoring the kiln should be shown even while logged out"): zone name, type and thermocouple / relay / current-sensor mapping, relay names, enabled aux relay numbers, the active kiln config name, and whether an autotune is running. No limits, gains, calibration, credentials, network, backup or update data. `/api/zones`, `/api/aux_outputs`, `/api/kiln_configs`, `/api/profiles` and `/api/autotune` stay gated, and every write and the Stop button stay behind login.
 (`GET /api/board_temps` and `GET /api/firing_history` were originally listed
 here but are now ADMIN tier -- see the ambiguous-routes table below.)
 (An earlier draft also listed `GET /api/unit_pref` here — no such route
@@ -173,7 +176,7 @@ to infer the set:
 
 *Config and zones:* `POST /api/zones`, `/api/zones/pid`,
 `/api/zones/current_sweep/start`, `/api/zones/current_sweep/abort`,
-`/api/settings/tz`, `/api/settings/display_power`, `/api/unit_pref`,
+`/api/settings/tz`, `/api/rates`, `/api/settings/display_power`, `/api/unit_pref`,
 `/api/watchdog_cfg`, `/api/ramp_assist`, `/api/sim`, `/api/setup/progress`;
 and the reads `GET /api/zones`, `/api/zones/ct_channel_map`,
 `/api/zones_diag`, `/api/zones/current_sweep/status`, `/api/control`,
@@ -525,8 +528,8 @@ in this file -- `route_tier_table.h`'s ADMIN tier is the only gate.
 (The recovery image's own HMAC was retired separately on 2026-10-02: it is now
 unauthenticated, protected only by an LCD-passphrase SoftAP; see
 `docs/RECOVERY_IMAGE_PLAN.md`.)
-`net/ota_auth.c`/`.h` in the main app is unused by any HTTP route now but was
-kept in place rather than deleted. The **separate, standalone recovery
+`net/ota_auth.c`/`.h` in the main app was unused by any HTTP route and was
+deleted 2026-12-28. The **separate, standalone recovery
 firmware image** (`firmware/KilnFW_recovery/`) was unaffected on 2026-09-29;
 on 2026-10-02 it dropped its own AP-password HMAC too (no password, no key;
 the LCD-passphrase SoftAP is the only access control). The rest of this item below is

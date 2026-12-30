@@ -1,0 +1,23 @@
+    HOLD true at 600 C: ok 0.592 0.110 0.503
+    HOLD true at 700 C: ok 0.651 0.139 0.602
+    HOLD true at 800 C: ok 0.713 0.169 0.723
+    HOLD true at 900 C: ok 0.780 0.201 0.870
+    HOLD true at 1000 C: NOCONV 0.830 0.261 1.016
+    HOLD true at 1100 C: NOCONV 0.830 0.382 1.091
+    HOLD true at 1200 C: NOCONV 0.875 0.457 1.249
+    HOLD true at 1300 C: NOCONV 0.920 0.542 1.422
+  detail zone HRC DWELL_FINISH soaked 1 dwell_n 1260 t_test 931.1 why dwell measured at T_test (stationary, u_inf converged): K_i and w_i
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.8067 wmean 0.7970
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.2016 wmean 0.2220
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.9340 wmean 0.9144
+autotune: state 5 (DONE) flags 0x10146, ended at 50742 s (14.10 h), T_test 931 C, dwell 12600 s, peak 939 C, reason "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+  phases: RAMP@1s HOLD@26261s CLIMB@29854s SETTLE@31051s DWELL@38441s; checkpoint tick 29851, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 3600 s remaining
+  result zone 0 (bottom): kind 2 flags 0x00002 K 1144 C tau 13367 s L 607 s (ff_l 212, l_meas 203) Kp 0.0193 Ti 4010 s alpha nan beta nan
+  result zone 1 (middle): kind 2 flags 0x00002 K 4575 C tau 66287 s L 615 s (ff_l 214, l_meas 156) Kp 0.0060 Ti 19886 s alpha nan beta nan
+  result zone 2 (top): kind 2 flags 0x00002 K 988 C tau 8307 s L 578 s (ff_l 204, l_meas 186) Kp 0.0197 Ti 2492 s alpha nan beta nan
+  hold duty zone 0: 1200 C model nan / true 0.914; 1285 C model nan / true 1.500;
+  hold duty zone 1: 1200 C model nan / true 0.906; 1285 C model nan / true 1.500;
+  hold duty zone 2: 1200 C model nan / true 0.948; 1285 C model nan / true 1.500;
+RXZ 0 kp 0.0192774497 ki 4.80729705e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1143.75085 tau 13366.7969 dead 211.771378 fzon 0 fit_t 931.117188 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 1 kp 0.00601761648 ki 3.0260523e-07 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 4575.34326 tau 66286.7656 dead 213.818451 fzon 0 fit_t 931.117188 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0
+RXZ 2 kp 0.0197029673 ki 7.9061183e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 987.79541 tau 8307.05469 dead 204.383743 fzon 0 fit_t 931.117188 fit_a 8.5 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0

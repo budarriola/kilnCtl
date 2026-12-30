@@ -1,4 +1,5 @@
 #include "uart_log_bridge.h"
+#include "../common/unit_text.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -213,6 +214,8 @@ static int uart_log_vprintf(const char *fmt, va_list args)
 
     const char *text = line;
     size_t text_len = (size_t)n < sizeof(line) - 1 ? (size_t)n : sizeof(line) - 1;
+    text_len = unit_text_strip_markers(line, text_len); /* the PC log is plain Celsius text */
+    line[text_len] = '\0';
     uint8_t level = uart_log_parse_level(&text, &text_len);
 
     if (s_bridge.queue && xTaskGetCurrentTaskHandle() != s_bridge.sender_task) {

@@ -1,0 +1,185 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index e093bcb3a..ea53ddf33 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -1265,7 +1265,7 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
+         if (!w->cp_done) {
+             az_ws_hold_add(w);
+             const uint32_t held_s = (uint32_t)w->hold_n * AAZ_GB_SAMPLE_S;
+-            if (held_s >= AZ_CP_HOLD_MIN_S && w->hold_n % AZ_CP_CHECK_SAMPLES == 0u && w->hc_pending == 0u) az_ws_hold_conv_begin(w); /* fitted one zone per tick */
++            if (held_s >= ((cph_mode() >= 2 && cph_mode() <= 6) ? 900u : AZ_CP_HOLD_MIN_S) && w->hold_n % AZ_CP_CHECK_SAMPLES == 0u && w->hc_pending == 0u) az_ws_hold_conv_begin(w); /* fitted one zone per tick */
+         }
+         return true;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index c54eb2b5b..6b2b38089 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -143,9 +143,11 @@ void az_ws_sample(az_ws_t *w, bool record_ramp)
+     }
+ }
+ 
++static float s_cph_hold_c[AAZ_MAX_ZONES][AZ_HOLD_N]; /* CPHOLD prototype: the commanded duty series of the hold (mode 7) */
+ void az_ws_hold_add(az_ws_t *w)
+ {
+     if (w->hold_n >= AZ_HOLD_N) return;
++    for (uint8_t k = 0; k < w->nz; k++) s_cph_hold_c[k][w->hold_n] = w->s_c[k];
+     for (uint8_t k = 0; k < w->nz; k++) w->hold_u[k][w->hold_n] = w->s_d[k];
+     w->hold_n++;
+ }
+@@ -182,6 +184,26 @@ void az_ws_hold_conv_begin(az_ws_t *w)
+     for (uint8_t k = 0; k < w->nz; k++) w->hc_u[k] = w->hc_tau[k] = NAN;
+ }
+ 
++
++#if defined(_MSC_VER)
++/* CPHOLD PROTOTYPE (host study only, never shipped): KILN_CPHOLD_MODE 0 today | 1 abs floor | 2 abs floor + 15 min minimum | 3 decision based | 4 = 3 with the abs floor,
++ * KILN_CPHOLD_BIAS additive error on the checkpoint hold duty, KILN_CPHOLD_ABS the floor (default 0.01), KILN_CPHOLD_DBG prints one line per checkpoint. */
++#include <stdlib.h>
++int cph_mode(void) { static int m = -1; if (m < 0) { const char *e = getenv("KILN_CPHOLD_MODE"); m = e ? atoi(e) : 0; } return m; }
++double cph_bias(void) { static double b = -1e9; if (b < -1e8) { const char *e = getenv("KILN_CPHOLD_BIAS"); b = e ? atof(e) : 0.0; } return b; }
++double cph_abs(void) { static double b = -1; if (b < 0) { const char *e = getenv("KILN_CPHOLD_ABS"); b = e ? atof(e) : 0.01; } return b; }
++int cph_dbg(void) { return getenv("KILN_CPHOLD_DBG") != NULL; }
++double cph_abs2(void) { static double b = -1; if (b < 0) { const char *e = getenv("KILN_CPHOLD_ABS2"); b = e ? atof(e) : 0.02; } return b; }
++double cph_r(void) { static double b = -1; if (b < 0) { const char *e = getenv("KILN_CPHOLD_R"); b = e ? atof(e) : 0.015; } return b; }
++#else
++int cph_mode(void) { return 0; }
++double cph_bias(void) { return 0.0; }
++double cph_abs(void) { return 0.01; }
++int cph_dbg(void) { return 0; }
++double cph_r(void) { return 0.015; }
++double cph_abs2(void) { return 0.02; }
++#endif
++
+ AZF_NOINLINE bool az_ws_hold_conv_step(az_ws_t *w, bool *conv_out)
+ {
+     AZ_OUTSIDE_LOCK("checkpoint convergence fit");
+@@ -196,16 +218,54 @@ AZF_NOINLINE bool az_ws_hold_conv_step(az_ws_t *w, bool *conv_out)
+     if (w->hold_n >= 8u) {
+         const int n = (int)w->hold_n;
+         for (int j = 0; j < n; j++) w->dscr[0][j] = (double)w->hold_u[k][j];
++        if (cph_mode() == 8 && n >= 60) { /* the hold fitted on the commanded duty when it and the delivered duty agree over the last 10 min (no 1/60 quantisation noise) */
++            double gap = 0.0;
++            for (int j = n - 60; j < n; j++) gap += (double)s_cph_hold_c[k][j] - (double)w->hold_u[k][j];
++            if (fabs(gap / 60.0) <= 0.02) for (int j = 0; j < n; j++) w->dscr[0][j] = (double)s_cph_hold_c[k][j];
++        }
+         aaz_exp_fit_t full;
+         memset(&full, 0, sizeof(full));
+         if (aaz_exp_fit(w->dscr[0], n, (double)AAZ_GB_SAMPLE_S, 0.0, &full)) {
+             w->hc_u[k] = (float)full.u_inf;
+             w->hc_tau[k] = (float)full.tau_s; /* an edge tau is a lower bound: exactly what the stationarity floor needs on a slow kiln */
+             w->hc_have |= (uint8_t)(1u << k);
+-            if (!aaz_exp_fit_converged_with(w->dscr[0], n, AZ_CP_LAG_SAMPLES, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &full) ||
+-                (double)n * (double)AAZ_GB_SAMPLE_S < 2.0 * full.tau_s) {
+-                w->hc_ok = false;
++            bool zc = aaz_exp_fit_converged_with(w->dscr[0], n, AZ_CP_LAG_SAMPLES, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &full) &&
++                      (double)n * (double)AAZ_GB_SAMPLE_S >= 2.0 * full.tau_s;
++            if (cph_mode() == 7) { /* the convergence test on the commanded duty (no 1/60 quantisation); u_cp itself stays the delivered fit */
++                double yc[AZ_HOLD_N];
++                for (int j = 0; j < n; j++) yc[j] = (double)s_cph_hold_c[k][j];
++                aaz_exp_fit_t fc;
++                if (aaz_exp_fit(yc, n, (double)AAZ_GB_SAMPLE_S, 0.0, &fc)) {
++                    const bool cc = aaz_exp_fit_converged_with(yc, n, AZ_CP_LAG_SAMPLES, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &fc) && (double)n * (double)AAZ_GB_SAMPLE_S >= 2.0 * fc.tau_s;
++                    const bool agree = fabs(full.u_inf - fc.u_inf) <= fmax(0.02, 0.05 * fabs(fc.u_inf));
++                    if (cc && agree) zc = true;
++                }
++            }
++            if (cph_mode() == 5 && !zc && n >= 120) { /* model-free: the remaining change after the last 10 min, from two adjacent 10 min means and the fitted tau (>= 600 s) */
++                double m1 = 0.0, m2 = 0.0;
++                for (int j = 0; j < 60; j++) { m1 += w->dscr[0][n - 120 + j]; m2 += w->dscr[0][n - 60 + j]; }
++                const double tau = fmin(fmax(full.tau_s, 600.0), 2400.0);
++                zc = fabs(m1 - m2) / 60.0 * (tau / 600.0) <= cph_r() && !full.at_edge;
+             }
++            if (cph_mode() == 6 && !zc && n >= 68 && (double)n * (double)AAZ_GB_SAMPLE_S >= 1.5 * full.tau_s && !full.at_edge) { /* fit uncertainty: the u_inf shift when the last 5 and 10 min are left out */
++                aaz_exp_fit_t a5, a10;
++                zc = aaz_exp_fit(w->dscr[0], n - 30, (double)AAZ_GB_SAMPLE_S, 0.0, &a5) && !a5.at_edge && aaz_exp_fit(w->dscr[0], n - 60, (double)AAZ_GB_SAMPLE_S, 0.0, &a10) && !a10.at_edge &&
++                     fabs(a5.u_inf - full.u_inf) <= cph_abs2() && fabs(a10.u_inf - full.u_inf) <= 2.0 * cph_abs2() && fabs(full.u_inf - (double)AAZ_HEADROOM_DUTY) > 0.10;
++            }
++            if (cph_mode() != 0 && cph_mode() < 5 && !zc && n - AZ_CP_LAG_SAMPLES >= 8 && (double)n * (double)AAZ_GB_SAMPLE_S >= 2.0 * full.tau_s && !full.at_edge) {
++                aaz_exp_fit_t a;
++                if (aaz_exp_fit(w->dscr[0], n - AZ_CP_LAG_SAMPLES, (double)AAZ_GB_SAMPLE_S, 0.0, &a) && !a.at_edge) {
++                    const double dev = fabs(a.u_inf - full.u_inf);
++                    const double m = cph_mode();
++                    if (m == 1 || m == 2) zc = dev <= fmax(AZ_CP_TOL * fabs(full.u_inf), cph_abs());
++                    else if (m == 3 || m == 4) {
++                        const double err = 3.0 * fmax(dev, 0.005);
++                        zc = err <= 0.03 && fabs(full.u_inf - (double)AAZ_HEADROOM_DUTY) > err + 0.05;
++                        if (m == 4 && !zc) zc = dev <= fmax(AZ_CP_TOL * fabs(full.u_inf), cph_abs());
++                    }
++                }
++            }
++            if (!zc) w->hc_ok = false;
+         } else {
+             w->hc_ok = false;
+         }
+@@ -289,6 +349,7 @@ static void az_ws_checkpoint_fit(az_ws_t *w, bool converged)
+             if (w->hold_n >= 8u && aaz_exp_fit(w->dscr[0], (int)w->hold_n, (double)AAZ_GB_SAMPLE_S, 0.0, &hf)) w->u_cp[k] = hf.u_inf;
+             hf_tau = hf.tau_s; /* edge or not: a lower bound is a valid floor (NaN is skipped below) */
+         }
++        if (cph_bias() != 0.0 && isfinite(w->u_cp[k])) w->u_cp[k] = fmax(0.001, w->u_cp[k] + cph_bias());
+         if (isfinite(hf_tau) && (float)hf_tau > w->hold_tau_s) w->hold_tau_s = (float)hf_tau; /* the dwell stationarity window floor (checkpoint tau, an edge tau included) */
+         if (!isfinite(w->u_cp[k])) {
+             all_curve = false;
+@@ -319,6 +380,19 @@ static void az_ws_checkpoint_fit(az_ws_t *w, bool converged)
+         const double gap = (cm - dm) / (double)AZ_WIN_N;
+         if (gap > AZ_CP_CMD_GAP) w->u_plan[k] = w->u_cp[k] + gap;
+     }
++    if (cph_dbg()) {
++        printf("CPHOLD hold_s=%u converged=%d mode=%d", (unsigned)w->hold_n * (unsigned)AAZ_GB_SAMPLE_S, converged ? 1 : 0, cph_mode());
++        for (uint8_t k = 0; k < w->nz; k++) {
++            double up = NAN;
++            if (w->kcold_set[k] && w->ramp_n >= 20u) { /* D: the hold duty at T_cp predicted from the ramp store alone with the bootstrap k' */
++                for (uint16_t j = 0; j < w->ramp_n; j++) { w->dscr[0][j] = (double)w->ramp_t[k][j]; w->dscr[1][j] = (double)w->ramp_u[k][j]; }
++                aaz_loss_t m;
++                if (aaz_hold_curve_fit(w->dscr[0], w->dscr[1], (int)w->ramp_n, (double)(AZ_RAMP_MIN_SAMPLES * AAZ_GB_SAMPLE_S), AZ_CURVE_BIN, w->gb[k].kprime_cold, (double)w->t_amb_c, &m)) up = aaz_loss_u(&m, (double)w->t_cp_c);
++            }
++            printf(" z%u u_cp=%.4f u_ramp_pred=%.4f", (unsigned)k, w->u_cp[k], up);
++        }
++        printf("\n");
++    }
+ }
+ 
+ /* atplan: the first leg's model time (candle, ramp to T_cp, expected checkpoint hold): what the measured time to the checkpoint is scaled against. */
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+index edf400a14..8d4cfb4b2 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+@@ -1201,6 +1201,7 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
+ #define AZ_CURVE_BIN 5                     /* 10 min bins of the ramp store for aaz_hold_curve_fit_offset (needs >= 4 samples, >= 5 bins) */
+ #define AZ_HOLD_N 400                      /* checkpoint hold samples at 10 s: the 60 min cap is 360 */
+ #define AZ_WIN_N AAZ_GB_WIN_N              /* k' window: the last 10 min of ramp 1 */
++int cph_mode(void); /* CPHOLD prototype hooks */
+ #define AZ_CP_HOLD_MIN_S 1200u             /* Q6: 20 min before the first convergence check */
+ #define AZ_CP_HOLD_MAX_S 3600u             /* Q6: 60 min cap, then flagged unconverged (never a stop) */
+ #define AZ_CP_CHECK_SAMPLES 6u             /* convergence checked once a minute */
+diff --git a/firmware/KilnFW/App/test/sim_autotune_e3q.c b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+index 66f7bd6bc..d22576e0d 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_e3q.c
++++ b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+@@ -1532,7 +1532,7 @@ static void case_sweep(void)
+     char ungated[600] = "";
+     s_pool_over_x = 0.0, s_pool_under_x = 0.0, s_pool_nl_x = 0.0, s_pool_nl_n = 0, s_pool_over_n = 0;
+     for (size_t i = 0; list[i].name; i++) {
+-        if (only && !strstr(list[i].name, only)) continue;
++        if (only && !(getenv("KILN_E3Q_EXACT") ? !strcmp(list[i].name, only) : strstr(list[i].name, only) != NULL)) continue;
+         e3q_pre_t P;
+         e3q_run_preset(&list[i], nseeds, fire, table, &P);
+         e3q_preset_gates(&list[i], &P);
+@@ -1591,7 +1591,7 @@ static void case_sweep(void)
+         double sor_x = 0.0;
+         s_pool_over_x = 0.0, s_pool_under_x = 0.0, s_pool_nl_x = 0.0, s_pool_nl_n = 0, s_pool_over_n = 0;
+         for (size_t i = 0; list[i].name; i++) {
+-            if (only && !strstr(list[i].name, only)) continue;
++            if (only && !(getenv("KILN_E3Q_EXACT") ? !strcmp(list[i].name, only) : strstr(list[i].name, only) != NULL)) continue;
+             e3q_pre_t P;
+             e3q_run_preset(&list[i], nseeds, fire, table, &P);
+             e3q_preset_gates(&list[i], &P);
+@@ -2092,7 +2092,7 @@ static void case_forced_window(void)
+         float worst = -1000.0f, best = 1000.0f, sum = 0.0f;
+         const char *worst_name = "-";
+         for (size_t i = 0; list[i].name; i++) {
+-            if (only && !strstr(list[i].name, only)) continue;
++            if (only && !(getenv("KILN_E3Q_EXACT") ? !strcmp(list[i].name, only) : strstr(list[i].name, only) != NULL)) continue;
+             int pw = 0;
+             for (int sd = 1; sd <= nseeds; sd++) {
+                 m1_out_t o;

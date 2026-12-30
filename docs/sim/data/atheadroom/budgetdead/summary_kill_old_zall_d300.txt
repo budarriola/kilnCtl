@@ -1,0 +1,6 @@
+BDKILL zone 9 injected at t=50700 s (budget lowering seen at 50400 s), level 1210.4
+autotune: state 7 (NOT DONE) flags 0x80000C, ended at 50941 s (14.15 h), T_test 1210 C, dwell 0 s, peak 1228 C, reason ""
+  guard trips during the autotune (count mode; ESP+Pico): 1
+    false trip t=50941 s (14.15 h) ESP zone 2: G1 heating failed -- heating but rose only -21.95C in 5.0min (need >=0.75C) | rd 1186.9 sp 1210.4 duty 1.00; window 300 s avg duty 0.96 min duty 0.86 rise -20.63; slow_climb_ok 1 g1_defer 0 finish_short 0 [true sensor node 1195 1203 1185 C]
+    BD t=50910 ph 3 t_test 1210.4 t_fire 1210.4 budget 1 fire_pend 0 inph 409 cw_n 60 | z0 tm 1215.9 uc 0.776 ud 0.759 slope -1.714 fall 0 pin 0 | z1 tm 1222.9 uc 0.621 ud 0.618 slope -1.695 fall 0 pin 0 | z2 tm 1205.6 uc 0.915 ud 0.910 slope -1.770 fall 0 pin 0 |
+    BD t=50940 ph 3 t_test 1210.4 t_fire 1210.4 budget 1 fire_pend 0 inph 412 cw_n 60 | z0 tm 1214.9 uc 0.783 ud 0.762 slope -1.993 fall 0 pin 0 | z1 tm 1221.9 uc 0.627 ud 0.620 slope -1.959 fall 0 pin 0 | z2 tm 1204.5 uc 0.915 ud 0.910 slope -2.097 fall 0 pin 0 |

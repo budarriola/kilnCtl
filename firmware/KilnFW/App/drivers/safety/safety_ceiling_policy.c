@@ -196,3 +196,15 @@ void safety_ceiling_reconcile_record_result(safety_ceiling_reconcile_backoff_t *
     }
     state->backoff_until_us = now_us + backoff_us;
 }
+
+bool safety_ceiling_policy_lowered_below_live(float old_target_c, bool old_known, float new_target_c,
+                                               bool hot_valid, float hot_c)
+{
+    if (!(new_target_c > 0.0f) || !old_known || !(new_target_c < old_target_c)) {
+        return false; /* no ceiling opinion, unknown old ceiling, or unchanged/raised: always saves */
+    }
+    if (!hot_valid || !(hot_c == hot_c)) {
+        return false; /* a missing, faulted or stale reading never refuses */
+    }
+    return new_target_c < hot_c + SAFETY_CEILING_LIVE_MARGIN_C;
+}

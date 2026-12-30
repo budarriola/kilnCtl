@@ -203,8 +203,7 @@ static void test_preconditions_check(void)
 {
     TEST_SECTION("update_preconditions_check");
 
-    update_preconditions_t all_ok = { .relay_open = true, .no_trip_pending = true,
-                                       .temp_known_and_low = true };
+    update_preconditions_t all_ok = { .relay_open = true, .no_trip_pending = true };
     TEST_CHECK(update_preconditions_check(&all_ok) == 0, "all satisfied -> 0");
 
     update_preconditions_t relay_bad = all_ok;
@@ -212,12 +211,12 @@ static void test_preconditions_check(void)
     TEST_CHECK(update_preconditions_check(&relay_bad) == UPDATE_PRECOND_RELAY_CLOSED,
                "relay closed -> RELAY_CLOSED flag only");
 
-    update_preconditions_t all_bad = { .relay_open = false, .no_trip_pending = false,
-                                        .temp_known_and_low = false };
+    update_preconditions_t all_bad = { .relay_open = false, .no_trip_pending = false };
     uint8_t flags = update_preconditions_check(&all_bad);
     TEST_CHECK((flags & UPDATE_PRECOND_RELAY_CLOSED) != 0, "all-bad includes RELAY_CLOSED");
     TEST_CHECK((flags & UPDATE_PRECOND_TRIP_PENDING) != 0, "all-bad includes TRIP_PENDING");
-    TEST_CHECK((flags & UPDATE_PRECOND_TOO_HOT) != 0, "all-bad includes TOO_HOT");
+    TEST_CHECK(flags == (UPDATE_PRECOND_RELAY_CLOSED | UPDATE_PRECOND_TRIP_PENDING),
+               "no temperature precondition: all-bad is exactly RELAY_CLOSED|TRIP_PENDING (owner: update ignores temperature)");
 }
 
 static void test_handle_begin(void)
@@ -225,8 +224,7 @@ static void test_handle_begin(void)
     TEST_SECTION("update_receiver_handle_begin");
 
     update_image_header_t h = make_valid_header();
-    update_preconditions_t ok_precond = { .relay_open = true, .no_trip_pending = true,
-                                           .temp_known_and_low = true };
+    update_preconditions_t ok_precond = { .relay_open = true, .no_trip_pending = true };
 
     // Active slot A (0) -> target should be B (1), regardless of what the
     // header requested.
@@ -245,8 +243,7 @@ static void test_handle_begin(void)
     // failed precondition should report the precondition failure.
     update_image_header_t bad_h = h;
     bad_h.magic = 0; // also invalid
-    update_preconditions_t bad_precond = { .relay_open = false, .no_trip_pending = true,
-                                            .temp_known_and_low = true };
+    update_preconditions_t bad_precond = { .relay_open = false, .no_trip_pending = true };
     d = update_receiver_handle_begin(&bad_h, &bad_precond, /*active_slot=*/0, 832u * 1024u);
     TEST_CHECK(d.outcome == UPDATE_BEGIN_REFUSED_PRECONDITION,
                "precondition failure reported even when the header is also bad -- preconditions checked first");
@@ -303,6 +300,21 @@ static void test_confirm_missing(void)
                "exactly one unmet item reports exactly one flag");
 }
 
+static void test_confirm_thermo_ok(void)
+{
+    TEST_SECTION("update_confirm_thermo_ok (MED-1)");
+    // installed, answering (fresh, no spi failure) -> ok, even though the reading carries a fault code (J7 open).
+    TEST_CHECK(update_confirm_thermo_ok(true, true, 9000, false, true, 10000, 3000), "J7 open but MAX31856 answering confirms");
+    TEST_CHECK(!update_confirm_thermo_ok(true, false, 0, false, true, 10000, 3000), "no snapshot (dead thermo task) does not confirm");
+    TEST_CHECK(!update_confirm_thermo_ok(true, true, 0, false, true, 10000, 3000), "snapshot never stamped does not confirm");
+    TEST_CHECK(!update_confirm_thermo_ok(true, true, 5000, false, true, 10000, 3000), "stale snapshot (thermo task stopped) does not confirm");
+    TEST_CHECK(!update_confirm_thermo_ok(true, true, 9000, true, true, 10000, 3000), "SPI failure (chip silent) does not confirm");
+    TEST_CHECK(update_confirm_thermo_ok(false, false, 0, true, false, 10000, 3000), "TC declared not installed confirms with no snapshot");
+    TEST_CHECK(!update_confirm_thermo_ok(true, true, 9000, false, false, 10000, 3000),
+               "LOW-A: MAX31856 stopped converting (DRDY silence: spi_failed false, cj invalid) does not confirm");
+    TEST_CHECK(update_confirm_thermo_ok(true, true, 0xFFFFFF00u, false, true, 10u, 3000), "timestamp wrap handled");
+}
+
 void run_test_update(void)
 {
     test_image_header_roundtrip();
@@ -315,4 +327,5 @@ void run_test_update(void)
     test_handle_begin();
     test_retransmit_cap();
     test_confirm_missing();
+    test_confirm_thermo_ok();
 }

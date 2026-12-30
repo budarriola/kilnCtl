@@ -1,0 +1,158 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
+index b27695096..114a47167 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
+@@ -145,6 +145,9 @@ bool aaz_exp_fit_converged(const double *y, int n, int lag, double dt_s, double
+     return aaz_exp_fit_converged_with(y, n, lag, dt_s, tol, &b);
+ }
+ 
++#if defined(_MSC_VER)
++int aaz_atd_dwell_ctx;
++#endif
+ bool aaz_stationary(const double *y, int n, double dt_s, double tau_z_s, double tau_floor_s)
+ {
+     if (!y || !(tau_z_s > 0.0) || !(dt_s > 0.0)) return false;
+@@ -155,6 +158,9 @@ bool aaz_stationary(const double *y, int n, double dt_s, double tau_z_s, double
+     for (int k = n - 2 * w; k < n - w; k++) m1 += y[k];
+     for (int k = n - w; k < n; k++) m2 += y[k];
+     m1 /= w, m2 /= w;
++#if defined(_MSC_VER)
++    if (aaz_atd_dwell_ctx) { const char *e = getenv("KILN_ATD_TOL"); if (e) return fabs(m2 - m1) < 0.01 * atof(e) * fabs(m2); }
++#endif
+     return fabs(m2 - m1) < AAZ_STATIONARY_TOL * fabs(m2);
+ }
+ 
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index e093bcb3a..396878869 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -1222,6 +1222,20 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
+ }
+ 
+ /* The dwell ends: K_i, w_i, the T_test check and k' at dwell entry; the flags say how far the result can be trusted. */
++#if defined(_MSC_VER)
++/* ATDWELL PROTOTYPE (host study only, default off = today's behaviour). KILN_ATD_MIN minutes of minimum dwell, KILN_ATD_WIN rolling window minutes (0 = all samples),
++ * KILN_ATD_TOL percent for stationarity and convergence, KILN_ATD_PERZ=1 each zone is frozen at the first check where it alone passes. The 4 h total limit is unchanged. */
++extern int aaz_atd_dwell_ctx;
++static double atd_env(const char *n, double d) { const char *e = getenv(n); return e ? atof(e) : d; }
++static unsigned atd_min(void) { static long m = -1; if (m < 0) m = (long)(atd_env("KILN_ATD_MIN", (double)AZ_DWELL_MIN_SAMPLES / 6.0) * 6.0 + 0.5); return (unsigned)m; }
++static unsigned atd_win(void) { static long m = -1; if (m < 0) m = (long)(atd_env("KILN_ATD_WIN", 0.0) * 6.0 + 0.5); return (unsigned)m; }
++static int atd_perz(void) { static int m = -1; if (m < 0) m = (int)atd_env("KILN_ATD_PERZ", 0.0); return m; }
++static unsigned s_atd_dropped;
++static bool s_atd_frozen[AAZ_MAX_ZONES];
++static double s_atd_fu[AAZ_MAX_ZONES];
++#else
++#define atd_min() AZ_DWELL_MIN_SAMPLES
++#endif
+ static AZ_NOINLINE void az_dwell_finish(az_ws_t *w, bool soaked, const char *why)
+ {
+     if (!soaked) w->flags |= AUTOTUNE_AZ_FLAG_NOT_SOAKED;
+@@ -1235,7 +1249,10 @@ static AZ_NOINLINE void az_dwell_finish(az_ws_t *w, bool soaked, const char *why
+ static AZ_NOINLINE bool az_dwell_sample(az_ws_t *w)
+ {
+     az_ws_dwell_add(w);
+-    if (w->dwell_pending == 0u && w->dwell_n >= AZ_DWELL_MIN_SAMPLES && w->dwell_n % AZ_DWELL_CHECK_SAMPLES == 0u) {
++#if defined(_MSC_VER)
++    if (w->dwell_n == 1u) { s_atd_dropped = 0u; memset(s_atd_frozen, 0, sizeof(s_atd_frozen)); }
++#endif
++    if (w->dwell_pending == 0u && w->dwell_n >= atd_min() && w->dwell_n % AZ_DWELL_CHECK_SAMPLES == 0u) {
+         w->dwell_pending = (uint8_t)((1u << w->nz) - 1u); /* the stop rule's fits run one zone per tick */
+     }
+     return true;
+@@ -1340,13 +1357,32 @@ static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
+     az_ws_dwell_fit_one(w, k);
+     ESP_LOGI(AT_TAG, "all-zones dwell fit slot %u: %u samples in %u ms", (unsigned)k, (unsigned)w->dwell_n, (unsigned)at_ticks_to_ms(xTaskGetTickCount() - t0));
+     if (w->dwell_pending == 0u) {
++#if defined(_MSC_VER)
++        if (atd_perz() && !w->cap_fin) for (uint8_t kz = 0; kz < w->nz; kz++) {
++            if (!s_atd_frozen[kz] && w->dz_ok[kz] && w->dz_soaked[kz] && w->dz_conv[kz]) { s_atd_frozen[kz] = true; s_atd_fu[kz] = w->dz_uinf[kz]; }
++            else if (s_atd_frozen[kz]) { w->dz_ok[kz] = w->dz_soaked[kz] = w->dz_conv[kz] = true; w->dz_uinf[kz] = s_atd_fu[kz]; }
++        }
++#endif
+         const bool soaked = az_ws_dwell_soaked(w);          /* every zone converged: the dwell may stop early */
+         const bool accepted = az_ws_dwell_acceptable(w);    /* ATHEADROOM P2: stationary is enough for the run to count as soaked at the end */
+         if (w->cap_fin) {
+             az_dwell_finish(w, accepted, "whole-run limit of 16 h reached in the dwell: flagged dwell result");
+             return true;
+         }
+-        if (soaked || w->dwell_n >= AZ_DWELL_N) {
++#if defined(_MSC_VER)
++        if (!soaked && atd_win() && !w->cap_fin && w->dwell_n + s_atd_dropped < AZ_DWELL_N && w->dwell_n >= atd_win()) { /* rolling window: the oldest 10 min fall off */
++            for (uint8_t kz = 0; kz < w->nz; kz++) memmove(w->dwell_u[kz], w->dwell_u[kz] + AZ_DWELL_CHECK_SAMPLES, (w->dwell_n - AZ_DWELL_CHECK_SAMPLES) * sizeof(float));
++            w->dwell_n -= AZ_DWELL_CHECK_SAMPLES; s_atd_dropped += AZ_DWELL_CHECK_SAMPLES;
++            return false;
++        }
++#endif
++        if (soaked || w->dwell_n + (
++#if defined(_MSC_VER)
++            s_atd_dropped
++#else
++            0u
++#endif
++            ) >= AZ_DWELL_N) {
+             az_dwell_finish(w, accepted, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
+                                                 : accepted ? "dwell ended at the 4 h maximum, stationary but u_inf not converged: midpoint of window mean and fit as hold duty, flagged unconverged"
+                                                            : "dwell ended at the 4 h maximum without settling: flagged not soaked");
+@@ -1405,7 +1441,7 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
+         return;
+     }
+     if (at_ticks_to_s(xTaskGetTickCount() - w->start_tick) >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S) {
+-        if (w->ph == AZ_P_DWELL && w->dwell_n >= AZ_DWELL_MIN_SAMPLES) { /* the minimum dwell is in: end with what it measured (flagged), the fits one zone per tick */
++        if (w->ph == AZ_P_DWELL && w->dwell_n >= atd_min()) { /* the minimum dwell is in: end with what it measured (flagged), the fits one zone per tick */
+             if (!w->cap_fin) {
+                 w->cap_fin = true;
+                 w->dwell_pending = (uint8_t)((1u << w->nz) - 1u);
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index c54eb2b5b..efe7880a7 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -832,8 +832,18 @@ int az_dwell_conv_lag(double tau_s, int n)
+     return lag;
+ }
+ 
++#if defined(_MSC_VER)
++extern int aaz_atd_dwell_ctx;
++static double atd_ctol(void) { const char *e = getenv("KILN_ATD_TOL"); return e ? 0.01 * atof(e) : AZ_CP_TOL; }
++#define ATD_CTOL atd_ctol()
++#else
++#define ATD_CTOL AZ_CP_TOL
++#endif
+ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
+ {
++#if defined(_MSC_VER)
++    aaz_atd_dwell_ctx = 1;
++#endif
+     AZ_OUTSIDE_LOCK("dwell fit");
+     const int n = (int)w->dwell_n;
+     for (int j = 0; j < n; j++) w->dwd[j] = (double)w->dwell_u[k][j];
+@@ -843,7 +853,7 @@ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
+     w->dz_soaked[k] = ok && w->dz.soaked[0];
+     w->dz_uinf[k] = ok ? w->dz.u_inf[0] : NAN;
+     /* u_inf convergence reuses the balance's all-n fit (one more fit, not two), on the raw series; K_i is the raw fit. */
+-    w->dz_conv[k] = ok && aaz_exp_fit_converged_with(w->dwd, n, az_dwell_conv_lag(w->dz.fit[0].tau_s, n), (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &w->dz.fit[0]);
++    w->dz_conv[k] = ok && aaz_exp_fit_converged_with(w->dwd, n, az_dwell_conv_lag(w->dz.fit[0].tau_s, n), (double)AAZ_GB_SAMPLE_S, ATD_CTOL, &w->dz.fit[0]);
+     if (ok) { /* the stop rule's stationarity on the raw series (K_i is the raw fit too) */
+         /* the stationarity window is never shorter than 5 min: a one-zone kiln's 60 s on-tick boxcar is noise against 2 % over a 4-sample window,
+          * and a short-tau kiln would otherwise get fewer than the 6 samples the test needs. */
+@@ -862,6 +872,9 @@ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
+             else w->dz_soaked[k] = false; /* no usable window mean: fail closed, not stationary */
+         }
+     }
++#if defined(_MSC_VER)
++    aaz_atd_dwell_ctx = 0;
++#endif
+ }
+ 
+ bool az_ws_dwell_soaked(const az_ws_t *w)
+diff --git a/firmware/KilnFW/App/test/sim_tube_study.c b/firmware/KilnFW/App/test/sim_tube_study.c
+index 6a0fa8d4f..1a93f9c50 100644
+--- a/firmware/KilnFW/App/test/sim_tube_study.c
++++ b/firmware/KilnFW/App/test/sim_tube_study.c
+@@ -1112,6 +1112,7 @@ static bool zones_from_at(const at_out_t *a, sfe_zone_t z[SFE_MAX_ZONES], bool *
+             if ((r->flags & AUTOTUNE_AZ_RF_TWO_POINT) && isfinite(r->alpha) && isfinite(r->beta) &&
+                 zone_loss_params_valid(ZONE_LOSS_SOURCE_DWELL, r->alpha, r->beta, s_own.ambient_c, s_at.az_t_cp_c, a->o.t_test_c)) {
+                 f->loss_source = ZONE_LOSS_SOURCE_DWELL, f->loss_alpha = r->alpha, f->loss_beta = r->beta;
++                { const char *ks = getenv("KILN_ATD_KSCALE"); if (ks) { float e3[3] = {0, 0, 0}; sscanf(ks, "%f,%f,%f", &e3[0], &e3[1], &e3[2]); f->loss_alpha *= 1.0f + 0.01f * e3[i]; f->loss_beta *= 1.0f + 0.01f * e3[i]; } } /* ATDWELL prototype (default off): per-zone percent error of the stored hold duty */
+                 f->loss_t_amb_c = s_own.ambient_c, f->loss_t_lo_c = s_at.az_t_cp_c, f->loss_t_hi_c = a->o.t_test_c;
+                 *fz_on = true;
+             }

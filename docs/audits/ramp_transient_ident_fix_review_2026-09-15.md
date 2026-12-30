@@ -101,7 +101,7 @@ This is **not** an instance of `project_consumer_without_producer_class`. The
 producer exists: `profile_executor`'s `s_exec.ambient_c`
 (`profile_executor_internal.h:714-715`), a MAX31856 cold-junction reading
 captured at run start, alongside `s_exec.ambient_from_cj` which is false when
-`FALLBACK_AMBIENT_C` was substituted. `autotune_engine.c:660` does the
+`FALLBACK_AMBIENT_C` was substituted. `autotune_engine.c` does the
 analogous `AUTOTUNE_FALLBACK_AMBIENT_C` substitution. The module has zero
 callers today, so nothing is broken in the field; the question is what a
 harvester must do when it is wired up.

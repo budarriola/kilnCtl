@@ -1,0 +1,30 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## weaktop study (owner_real, wizard settings autotune gains, ramp assist + dwell lock on; wzr = the executor's WP-WZ weak-zone release)
+
+### 7. two variants on every phase 1 row (offset of the TRUE field S, bottom / mid / top, in cones against the PLANNED heat work; end of hold in h, * = the heating was ended by the rule)
+| case | plan vs chart (cone-10 units) | label / firing ln F per cone (x, info) | off: bot / mid / top (firing-cone local cones, true field; tail = both sides through the tail to peak-150 C, hold = both sides cut at the end of the hold) | h | A zero-excess: tail ; hold | h | B equal-miss + cap 0.30: tail ; hold | h | trips off / A / B (total, before the end of the hold) | lead back-off engagements | B in the label cone (old unit) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+  E3p truth: Ku 0.09436 (run 0.10941) Tu 143 s (run 115) L_own 40 35 36 s (run 34 23 23)
+  u_cp = 0.233 0.243 0.288 at 25922 s
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 5400 s K_i err 0.006 w_i err 0.003 k' 0.0736 0.1572 0.1109
+  owner: ticks=48212 (13.4 h) state=5 flags=0x4010A cp_tick=25921 peak=927 tau_climb=39204 s est_cp=19944 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22329/25922/32847/41069/46171/48212 reason="relay measured: four settled cycles (cap suppressed 0)"
+  [autotune variant 0 top ratio 0.00: state 5, 13.39 h, flags 0x4010A, Kp 0.0226 / 0.0227 / 0.0263, Ti 253 / 253 / 253 s]
+TRIP slow C10RPL k=0 ev0 t=110638 s (30.73 h; rule end -0.00 h, hold end 32.81 h) zone 2 esp G1 heating failed: heating but rose only 1.99C in 15.0min (need >=2.25C) | rd 1267.1 sp 1295.2 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 2.02; slow_climb_ok 1 g1_defer 0 finish_short 0
+TRIP slow C10RPL k=0 ev1 t=111539 s (30.98 h; rule end -0.00 h, hold end 32.81 h) zone 2 esp G1 heating failed: heating but rose only 1.83C in 15.0min (need >=2.25C) | rd 1269.0 sp 1297.2 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 1.84; slow_climb_ok 1 g1_defer 0 finish_short 0
+TRIP slow C10RPL k=2 ev0 t=125038 s (34.73 h; rule end -0.00 h, hold end 68.07 h) zone 2 esp G1 heating failed: heating but rose only 0.14C in 15.0min (need >=2.25C) | rd 1265.6 sp 1293.8 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 0.14; slow_climb_ok 1 g1_defer 0 finish_short 0
+TRIP slow C10RPL k=2 ev1 t=125939 s (34.98 h; rule end -0.00 h, hold end 68.07 h) zone 2 esp G1 heating failed: heating but rose only 0.11C in 15.0min (need >=2.25C) | rd 1265.8 sp 1293.9 duty 1.00; window 900 s avg duty 1.00 min duty 1.00 rise 0.11; slow_climb_ok 1 g1_defer 0 finish_short 0
+DBG slow C10RPL: finish at -0.000 h, end 68.067 h, reading-based (n=1) +8.06 / +8.07 / +7.21, node (n=2) +8.22 / +7.73 / +6.51, load (n=3) +7.43 / +6.95 / +5.73, true S +8.06 / +8.08 / +7.21
+| slow C10RPL | +2.25 | 0.40 | tail +1.15 / +1.15 / +0.08 ; hold +1.19 / +1.19 / +0.10 | 32.81 | tail -0.03 / -0.03 / -1.23 ; hold -0.01 / +0.01 / -1.19 | 30.22* | tail +2.23 / +2.24 / +1.77 ; hold +2.28 / +2.28 / +1.82 | 68.07 | 9 (9) / 0 (0) / 133 (133) | engagements A / B 0 / 12 | B label-cone local (old unit) +2.32 / +2.33 / +1.98 |
+COAST slow C10RPL A forecast +0.015 / +0.008 / +0.009 actual +0.042 / +0.015 / +0.013 local cone
+unit: plain cone 10 plan: the rule's cone = firing cone 33 to 34, ln F per cone 0.517
+unit: C10RPL plan: the rule's cone = firing cone 35 to 36, ln F per cone 1.293
+
+done (2 harness checks, 0 failed)

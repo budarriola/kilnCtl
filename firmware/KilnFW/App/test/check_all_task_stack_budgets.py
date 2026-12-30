@@ -229,6 +229,17 @@ def extract_local_macro(rel_path, define_pattern, usage_pattern):
     return int(m.group(1))
 
 
+def _ct_gcal_stack():
+    """ct_gcal's stack: the call site (ct_guided_cal_common.c) must use CTG_TASK_STACK, whose value is the
+    #define in ct_guided_cal_http_internal.h -- both read from source."""
+    if not re.search(r'xTaskCreate\(task_fn,\s*"ct_gcal",\s*CTG_TASK_STACK', _read("drivers/http/ct_guided_cal_common.c")):
+        raise ValueError("ct_guided_cal_common.c does not create ct_gcal with CTG_TASK_STACK")
+    m = re.search(r"#define CTG_TASK_STACK\s+(\d+)", _read("drivers/http/ct_guided_cal_http_internal.h"))
+    if not m:
+        raise ValueError("CTG_TASK_STACK #define not found in ct_guided_cal_http_internal.h")
+    return int(m.group(1))
+
+
 _SDKCONFIG_CACHE = {}
 
 # A real esp-idf sdkconfig carries on the order of 1500 CONFIG_ keys. Anything
@@ -727,7 +738,6 @@ TASKS = [
              ("control_handle_message", "uart_bridge_ext_control.c"),
              ("profiles_handle_message", "uart_bridge_ext_control.c"),
              ("autotune_handle_message", "uart_bridge_ext_autotune.c"),
-             ("coupling_persist_job", "autotune_engine_step_identify.c"),
              ("save_kibase_job", "adaptive_tune.c"),
              ("zones_autosave_job", "zones_config_store.c"),
              ("cfg_fs_auto_format_job_run", "cfg_fs_mount.c"),
@@ -741,6 +751,12 @@ TASKS = [
              ("cfgfs_file_write_job", "diagnostics_http.c"),
              ("execute_scope_job", "factory_reset.c"),
              ("safety_poll_pico_half_recapture_job", "safety_link_poll.c"),
+             # FWSLOT: every kiln config slot mutation (save/clone/rename/delete/apply tail) runs here, and the witness
+             # flush and firing trace flush are posted/dispatched jobs of their own.
+             ("kcfg_save_job", "kiln_cfg_store.c"),
+             ("zones_witness_post_flush_job", "zones_config_store.c"),
+             ("zones_witness_flush_job", "zones_config_store.c"),
+             ("firing_trace_flush_job", "firing_trace.c"),
          ]),
     dict(name="pico_auto_update", root="pico_auto_update_task",
          # Review finding (Pico-image-embed pass, 2026-09-20): this task's
@@ -855,6 +871,22 @@ TASKS = [
     dict(name="recovery_exit", root="ota_recovery_exit_reboot_task",
          stack=lambda: extract_int_literal("drivers/http/ota_http_recovery.c",
              r'xTaskCreate\(ota_recovery_exit_reboot_task,\s*"recovery_exit_reboot",\s*(\d+)')),
+    dict(name="ota_pico_relay", root="relay_task_fn",
+         # 2026-11-29: registered after the post-COMPLETE Pico reboot step put safety_link_send_reboot()'s
+         # drain/dispatch chain on this task. Raised 6144 -> 8192 (OTA_PICO_RELAY_TASK_STACK).
+         stack=lambda: extract_local_macro("drivers/net/ota_pico_relay.c",
+             r'#define OTA_PICO_RELAY_TASK_STACK\s+(\d+)',
+             r'xTaskCreate\(relay_task_fn,\s*"ota_pico_relay",\s*OTA_PICO_RELAY_TASK_STACK')),
+    dict(name="ct_gcal", root="cgc_task",
+         # Guided CT calibration + CT setup (ct_guided_cal_common.c creates the one task per run, either mode;
+         # the stack constant lives in ct_guided_cal_http_internal.h): the engine hooks are called through function
+         # pointers this walk cannot follow, so the ceiling carries margin.
+         stack=lambda: _ct_gcal_stack()),
+    dict(name="ct_gcal_commission", root="ctm_task",
+         # The commission-mode entry of the same ct_gcal task (ct_commission_http.c): reaches ctc_commit ->
+         # safety_cfg_write_apply_pairs -> refetch, which cgc_task never does. Alternative root, not additive,
+         # so it is its own row with the same stack as ct_gcal.
+         stack=lambda: _ct_gcal_stack()),
     dict(name="zone_sweep", root="zone_sweep_task",
          # Added 2026-09-24 (review finding at 4ddad119, CLAUDE.md "Register
          # every new task for stack-margin reporting"): this one-shot,
@@ -1023,7 +1055,7 @@ CEILING_BYTES = {
     # 992 B / 24.2% an earlier draft of this comment claimed. Not over
     # budget; reported here per the standing instruction not to bump a
     # stack size just because a checker was newly wired up.
-    "pico_auto_update": 3104,
+    "pico_auto_update": 3520,  # 2026-12-18 OTA review M3 retry loop + warning helpers: 3504 -> 3520 B (+16 B), honest free 4372 B (53.4%) of 8192 B, no bump needed. Prev: 2026-12-06 re-measured on dev 2f8961b7c (lower bound, INDETERMINATE): 3296 -> 3504 B (+208 B); new deepest path attempt_update_acquire -> check_interlocks_impl -> ota_interlock_check -> set_reason -> vsnprintf (newlib lock init on first use); honest free 4388 B (53.6%) of 8192 B, no bump needed. Already failing on 6ade6601a, not caused by CT setup work. Prev: 2026-11-29 re-measured on dev 6d9ca81c5: 3104 -> 3296 B (+192 B, boot-path push_action / relay_reboot_into_new_slot); honest free 4896 B (59.8%) of the 8192 B declared stack, no bump needed
     "update_fetch_wr": 3216,  # 2026-10-18 GP-01: measured against checkbuild_origin_kilnfw (wr_task + deepest io extra root); honest free 1904 B of 5120 B (declared raised 4096 -> 5120) before ~300 B unmodelled overhead and unresolved IDF dispatch
     "gpio_probe": 3376,
     "link_watchdog": 1200,  # 2026-10-10: re-measured 1200 B (was 1168 B); honest free 1572 B of 3072 B, stack unchanged
@@ -1045,7 +1077,7 @@ CEILING_BYTES = {
     # 2026-10-09: 6160 is the real measured walk total on dev tip (check_all_task_stack_budgets
     # --dump-ceilings), no headroom added: the profiles_handle_message dispatch root grew
     # 5408 -> 5424 B (readiness_gate_collect frame 256 -> 272 from dashboard_status_t growth).
-    "bx_flash_worker": 6464,  # 2026-10-15 re-measured; honest free 33.9%. Prev:  # 2026-10-12: re-measured 6352 B (was 6336 B) after 44289aa41 uart_proto_message_t.rx_ms; honest free 3588 B (35.0%), so only the regression ceiling moves
+    "bx_flash_worker": 6544,  # 2026-12-15 WP7a: profile_executor_run frame 928 -> 944 B (+16 B on profiles_handle_message -> profile_executor_run; no new stack local there, the witness block is out of line: the frame grew with s_exec_state_t/zone_runtime_t (duty-mean ring, witness record) shifting field offsets; measured against a clean build of cd20c4d34); honest free 3396 B (33.2%). Prev: 6528, # 2026-12-15 E3g: profile_executor_run frame 912 -> 928 B (+16 B on profiles_handle_message -> profile_executor_run -> readiness_gate_collect -> cfg_fs_read); honest free 3412 B (33.3%). Prev: 6512,  # 2026-12-15 WP5a profile v5: profile_t +16 B on profiles_handle_message (+32 B total, wp5a review M1). Prev: 6480,  # 2026-11-27 re-measured (identical at 3f16f7511, was failing by 16 B); honest free 33.8%. Prev: 2026-10-15 re-measured; honest free 33.9%. Prev:  # 2026-10-12: re-measured 6352 B (was 6336 B) after 44289aa41 uart_proto_message_t.rx_ms; honest free 3588 B (35.0%), so only the regression ceiling moves
     "info_uart_bridge": 3216,  # 2026-10-18: re-measured 3216 B (was 3200 B) after the UB-02 stack_margin spinlock and BX-03 retained-exit flag in build_stack_margin_reply; honest free 880 B (21.5%) of the 4096 B PSRAM stack, stack unchanged
     "io_uart_bridge": 3248,
     "safety_uart_bridge": 3328,
@@ -1079,7 +1111,7 @@ CEILING_BYTES = {
     # inline path: save_pending + save_pending_job frames), 5520 -> 5568 B measured.
     # The real save runs on bx_flash_worker, not this stack; 2324 B honest free of 8192 B.
     "kiln_cfg_swap": 5568,
-    "autotune_engine": 2944,
+    "autotune_engine": 3520,  # 2026-12-15 E3k re-measured 3520 B (was 2976 B): the all-zones tick (autotune_az_task_tick -> az_tick_body -> az_abort_zone -> az_finish) is a new root path in task_entry; its deepest walk goes through profile_executor_halt() (PAUSED funnel) -> exec_halt_impl -> adaptive_tune_run_end -> vsnprintf/esp_log, so the figure is the walk bound, not a typical run. The workspace itself (about 100 kB) is PSRAM heap, never on this stack. Declared stack raised 4608 -> 5632 B (PSRAM, 0 B DRAM), honest free 1812 B (32.2% of 5632 B). Previous: 2026-12-15 re-measured 2976 B (task_entry frame 416 -> 432 B: WP-WZ added thermal_guard_cfg_t.drift_below_hysteresis_c, which grows the guard_cfg_this_tick copy inlined into task_entry); honest free 1332 B (28.9% of 4608 B). Earlier: 2026-11-28 re-measured 2960 B (was 2944 B, failing by 16 B); declared stack raised 4096 -> 4608 B (PSRAM, 0 B DRAM), honest free 1348 B after UNMODELED_OVERHEAD_BYTES. Cause of +16 B: the task_entry frame grew 400 -> 416 B from the J7/A6 any-TC zone mask locals inlined from autotune_engine_tick_locked_impl (c2f9178bd, 600bc0e35)
     # profile_exec_wdt: this 2496 is a 2026-09-09 baseline capture used as a
     # regression tripwire -- NOT a measured worst case. The task's deep path
     # (heat_enable_reconcile -> send_enable -> safety_exchange -> the UART
@@ -1114,7 +1146,7 @@ CEILING_BYTES = {
     # recovery_boot: same shape as the removed ota_rollback_reboot task (announce-reboot send + hal_wdt_reboot); not measured -- never run on hardware.
     "recovery_boot": 2208,
     "ota_pico_rollback": 2912,
-    "ota_confirm": 3808,  # 2026-10-15 re-measured  # measured 2026-10-12 against a fresh target build (lower bound: indirect call)
+    "ota_confirm": 3888,  # 2026-12-06 re-measured on dev 2f8961b7c (lower bound, INDETERMINATE): 3872 -> 3888 B (+16 B); same set_reason -> vsnprintf path under check_interlocks_impl; honest free 1444 B (25.6%) of 5632 B, no bump needed. Already failing on 6ade6601a, not caused by CT setup work. Prev: 2026-11-28 re-measured 3872 B (was 3840 B, failing by 32 B); declared stack raised 5120 -> 5632 B (internal heap, +512 B), honest free 1460 B after UNMODELED_OVERHEAD_BYTES. Cause of +32 B: the check_interlocks_impl frame (ota_http.c) grew 320 -> 352 B from the pvc local and an 8th stack-passed argument to safety_link_get_j7_sample (a42b71c65, cf163ba78). Prev: 2026-11-27 re-measured (identical at 3f16f7511, was failing by 32 B); honest free 19.1%. Prev: 2026-10-15 re-measured  # measured 2026-10-12 against a fresh target build (lower bound: indirect call)
     # 2026-09-25 fix-then-push review: the previous 2736 ceiling here was
     # WRONG -- it was borrowed from ota_pico_rollback on the assumption the
     # two tasks were a comparable shape, but ota_pico_rollback's OWN resolved
@@ -1158,9 +1190,10 @@ CEILING_BYTES = {
     # about 2.25 KB under the 8192 B stack after the ESP_LOG overhead above
     # (4528 B ESP_LOG-inclusive ceiling + ~1.4 KB of ESP_LOG frames = ~5.9 KB used;
     # an earlier revision of this note said 3.3 KB, which forgot that overhead).
-    "http_async_job": 7760,  # 2026-10-16 tc sheath lag: backup_import_job path +16 B, honest free 21.3%; before: 2026-10-15 re-measured 7744
+    "http_async_job": 7776,  # 2026-11-27 re-measured (identical at 3f16f7511, was failing by 16 B); honest free 21.1%. Prev: 2026-10-16 tc sheath lag: backup_import_job path +16 B, honest free 21.3%; before: 2026-10-15 re-measured 7744
     # (prev note follows)  # 2026-10-12: re-measured 7728 B (was 7632 B): backup_import_job chain 5728 B after 44289aa41 uart_proto_message_t.rx_ms; honest free 2212 B (21.6%)
-    "recovery_exit": 1056,
+    # 2026-12-06: 1056 -> 1824 B (task stack 2048 -> 3072): relay_cycles_flush_logged before reboot walks persist_snapshot_now -> cfg_fs_save -> malloc/esp_log (same path recovery_boot already carries).
+    "recovery_exit": 1824,
     # 2026-10-09: 112 -> 192 B. Measured on a clean origin/main target build
     # (5ddf68d1): backlight_pwm_task 80 + hal_pwm_set_duty 32 + ledc_set_duty 48 +
     # _ledc_fade_hw_release 32 = 192 B of the 3072 B stack (84% free). The walk
@@ -1297,7 +1330,10 @@ CEILING_BYTES = {
     # task that reaches into safety_cfg_store's NVS-backed refetch path is
     # thin margin, same class flagged (not bumped) for lvgl above; worth a
     # real hardware high-water-mark measurement before ruling this settled.
+    "ota_pico_relay": 4000,  # 2026-12-19 3984 -> 4000 B (+16 B: begin-hook attempt record on the relay task, S7 deferral); honest free 4192 B (51.2%) of 8192 B. Was 3984: 2026-11-29 re-measured on dev 6d9ca81c5 (lower bound, INDETERMINATE): 3920 -> 3984 B (+64 B); honest free 4208 B (51.4%) of 8192 B
     "zone_sweep": 3904,
+    "ct_gcal_commission": 5920,  # 2026-12-28 LINKSIL: 5904 -> 5920 B (+16 B: apply_pairs_core 160 -> 176 B, commit read-back marks); honest free 1972 B (24.1%) of 8192 B. Prev: 2026-12-06 re-measured on dev 2f8961b7c: 5888 -> 5904 B (+16 B, final FX-B commit code); honest free about 1988 B (24.3%) of 8192 B. Prev: 2026-12-06 first measurement (lower bound, INDETERMINATE): ctm_task -> ctc_commit -> safety_cfg_write_apply_pairs -> refetch; honest free 2004 B (24.5%) of 8192 B after CTG_TASK_STACK 6144 -> 8192 (6144 left -44 B)
+    "ct_gcal": 2128,  # 2026-12-06 re-measured (lower bound, INDETERMINATE): 2016 -> 2128 B (CT setup engine hooks in the shared task); honest free 5764 B (70.4%) of 8192 B. Prev: 2026-11-29 re-measured (lower bound, INDETERMINATE): 1856 -> 2016 B (+160 B, K4 claimant / supervise / Pico old-cal read added to cgc_task); honest free 3828 B (62.3%) of 6144 B
     # Measured 2026-09-29 against a KilnCtrl.elf freshly built by build_kilnfw
     # in a clean worktree (C:\wt\stacktbl_4yfec2) minted at origin/main, right
     # after adding this task's TASKS row (5cd11231 registered

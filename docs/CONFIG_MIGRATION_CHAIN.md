@@ -29,10 +29,9 @@ byte a future release can bump):
 |---|---|---|
 | ESP zones config | `ZONES_CFG_VERSION` (`firmware/KilnFW/App/drivers/persist/zones_config_json.h`) | 26; monolithic converter v1..v25 |
 | ESP saved kiln-config slots | `KILN_CFG_STORE_VERSION` (`firmware/KilnFW/App/drivers/persist/kiln_cfg_store_internal.h`) | 3; a real two-step chain — see §1.1 |
-| ESP fire profiles | `PROFILE_VERSION` (`firmware/KilnFW/App/drivers/http/profiles_http.c`) | 4; monolithic per-version branches |
+| ESP fire profiles | `PROFILE_VERSION` (`firmware/KilnFW/App/drivers/http/profiles_http.c`) | 5 (WP5a, 2026-12-15: per-zone peak trims, docs/WITNESS_CONE.md sec 4.8; `convert_profile_v4`, frozen `profile_persisted_v4_t`); monolithic per-version branches |
 | RP2040 safety config | `CONFIG_STORE_FORMAT_VERSION` (`firmware/SaftyFW/src/config_store.h`) | 3 as of the CT-channel-mask pass — corrected from this table's earlier "2, one v1->v2 branch"; `config_store_unpack_ex()` now carries two inline branches (`CONFIG_STORE_FORMAT_VERSION_V1`, `_V2`), not one |
 | ESP aux outputs (spare-relay on/off) | `AUX_OUTPUTS_CFG_VERSION` (`firmware/KilnFW/App/drivers/persist/aux_outputs_cfg.h`) | 1; no converter (nothing older). A newer-than-known blob is quarantined (every aux reads disabled, `set()` refuses); a corrupt or short one falls back to all-disabled. `tools/check_config_migration_steps.ps1` covers it (`Test-AuxOutputsCfgVersion`, 2026-10-06): symbol present, blob sizeof pinned, and a bump past 1 needs `aux_outputs_migrate_v<CURRENT-1>`. `docs/SPARE_RELAY_ONOFF_PLAN.md` |
-| ESP iterative-tuning persistence | `ITER_TUNE_STORE_VERSION` (`firmware/KilnFW/App/drivers/persist/iter_tune_store.h`) | 2 as of the step 7 acceptance-gap-2 pass, 2026-09-23 (revised in the same day's code review, finding 1); v1->v2 is byte-compatible (v1's always-zero reserved byte becomes v2's `carry_count`), migrated forward by `iter_tune_store_start()` **IN RAM ONLY** -- the on-disk NVS/cfg_fs bytes are deliberately left tagged v1 until the next REAL write (`iter_tune_store_set_zone()`), which always persists the current, already-migrated in-RAM blob and is therefore the first moment the on-disk copy becomes v2. A version NEWER than this build's `ITER_TUNE_STORE_VERSION` is refused (never partially trusted) and reported via `iter_tune_store_schema_refused()`, surfaced on `GET /api/iter_tune/status` as `schema_refused_version`, rather than silently folded into the same bucket as a truncated/corrupt blob -- except a size-CHANGING future version, which is NOT currently distinguished from ordinary corruption (documented limitation, `note_schema_verdict()` in `iter_tune_store.c`, locked in by `test_larger_blob_size_change_not_reported_current_limitation()`). `tools/check_config_migration_steps.ps1` covers it (`Test-IterTuneStoreMigrationStep` plus the D1 baseline rule, 2026-10-09): a bump needs a new `ITER_TUNE_STORE_VERSION_V<old>` macro. Independent of ZONES_CFG_VERSION -- rollback behaviour: older firmware that predates this store simply never opens the "iter_tune" NVS namespace or reads iter_tune.bin, so both copies are silently ignored, not migrated or deleted. Firmware new enough to have this store but older than the v2 pass (i.e. v1 firmware) reading it back after a v2-firmware boot: **lossless as long as no real write happened on v2 firmware** (the on-disk bytes are still v1); a rollback AFTER the first real v2-firmware write to this store loses that write and everything since (v1's own validate() only accepts version==1, so it reads the v2-tagged blob as nothing persisted) -- the same, ordinary, accepted rollback exposure every other store in this tree that isn't governed by ZONES_CFG_VERSION already has. |
 
 Not governed, and why:
 
@@ -434,9 +433,61 @@ implementation:
 
 At `ZONES_CFG_VERSION` 27 the step's input is v26 and the tail still covers
 1..25, leaving **no gap**. At 28 the step's input is v27 and v26 belongs to
-nobody — the first version to fall into "too old to consume". Every version is
+nobody — the first version to fall into "too old to consume". At 29 (C3: per-zone
+loss model, appended at the zone tail) the step is `zones_cfg_step_v28_to_v29`,
+v27 and v26 are tail cases, the expiry floor (version - 8) moves to 21 and tail
+case 20 is deleted. The kiln-config slot store went 3 -> 4 with it
+(`ZONES_CONFIG_BLOB_MAX_SIZE` 896 -> 1152, headroom for E3/E5, sizes the persisted slot blob; frozen
+v3 fixture `cfg_blobs/kiln_cfg_v3.bin`, zones fixture `cfg_blobs/zones_v28.bin`).
+D2 consequence: deleting tail case 20 makes any saved kiln-config slot or backup that holds a v20 zones blob
+unusable (it is refused as too old, never partially trusted); a board that old must be re-configured by hand. Every version is
 claimed by exactly one owner or explicitly by none, enforced by §5's check
 rather than by reading.
+
+At 30 (wizsize: the kiln's inside volume, `kiln_volume_dl`, tenths of a liter, 0 = not entered) the step is
+`zones_cfg_step_v29_to_v30`. The new field sits in the two padding bytes at offset 6 of the header, so `sizeof(zones_cfg_t)` and
+every other offset are unchanged. The bytes of a v29 blob there are undefined, so the step copies every top-level field by name and
+sets the size to 0 explicitly; it never reads the padding. v28 becomes a tail case (loss model set to none, size 0), v27 and v26
+stay tail cases, the expiry floor (version - 8) moves to 22 and tail case 21 is deleted. The step's input type is the frozen
+`zones_cfg_v29_t`; the new fixture is `cfg_blobs/zones_v29.bin` (its padding is 0xFF on purpose). A kiln-config slot or backup
+that holds a v29 blob loads with the size unknown; applying a saved kiln that has no size therefore clears the live size to unknown
+(a slot is a whole configuration). The kiln package canonical form gains the field, so packages hashed by v29 firmware verify through
+`zones_config_export_canonical_pre_v30` (older forms drop it too). D2 consequence: a saved slot or backup holding a v21 zones blob is
+now refused as too old.
+
+### 4.1a The kiln-config swap record (`swap_pend`, `kiln_cfg` namespace of `kiln_nvs`)
+
+Not a governed store (no `*_VERSION` symbol the check tracks), but it embeds a `ZONES_CONFIG_BLOB_MAX_SIZE` array
+(`rollback_blob`), so every bump of that constant changes its size, and **every board that ever applied a kiln config
+holds a "nothing pending" record** (written by each completed swap). A size change is therefore a boot-fault hazard,
+not a theoretical one: the loader used to treat any size mismatch as unreadable and latch
+`KILN_CFG_SWAP_BOOT_FAULT_UNREADABLE` (web + LCD alarm until a config is applied again), which breaks "an update ends
+ready to use". Rules:
+
+- The record has a `rec_version` byte (in what was struct padding, so no offset moves). Version 1 is the original
+  record (no version field, `rollback_blob[896]`), frozen as `kiln_cfg_swap_pending_v1_t` in `kiln_cfg_swap.c` with a
+  static size assertion; it is recognised **by size**.
+- Load converts a v1 record **in place in the caller's buffer, with no allocation** (an out-of-memory must never become
+  a spurious UNREADABLE alarm): only `rollback_pico` moves (offset 916 -> 1172) and the widened blob tail is zeroed. The CRC
+  is checked against the frozen v1 layout; a bad v1 CRC stays bad after conversion and still latches UNREADABLE. A v1 "none" record is rewritten in the current layout at boot (best effort; a failed
+  rewrite converts again next boot). A v1 pending record is converted in memory and rewritten by the normal marker flow.
+- A record of the current size with an unknown `rec_version`, or any other size, is unreadable (alarm), as before.
+- **The next time `ZONES_CONFIG_BLOB_MAX_SIZE` grows** (or `kiln_pkg_safety_t` changes): freeze the then-current struct
+  as `_v2_t`, add a size case to `load_pending_ex()`, bump `KILN_CFG_SWAP_REC_VERSION`, extend
+  `test_kiln_cfg_swap.c`'s legacy-record tests with that layout. Tests today: v1 pending record with a real rollback
+  blob, v1 none record, v1 bad CRC, unknown version, garbage size, an independent v1 fixture built from explicit
+  byte offsets with a reference CRC (loads with allocation failing), and v1 PICO_DONE / ESP_DONE records taken through
+  boot recovery with a real v28 blob and a length-checking import.
+- `rollback_blob_len` is the REAL exported length (`zones_config_blob_size()`, 968 at v29), never the 1152 buffer
+  capacity: the rollback re-import goes through `zones_config_json_decode_blob()`, which requires length == the blob
+  version's own size. A converted v1 record keeps its 896-byte v28 rollback blob; it re-imports (migrates) like any older blob.
+- A swap target slot or a rollback blob may hold ANY readable older zones version (saved before an update). The swap
+  readback and the boot ESP_DONE recovery compare through `zones_config_blob_normalize_for_compare()`, which decodes
+  (migrates), normalises and restamps to the current size and returns the new length, so an older saved kiln applies
+  and a converted v1 ESP_DONE record is judged matching, not diverged.
+- Downgrade: older firmware (record size 1688 B) reading a newer, larger record sees a size mismatch and latches
+  UNREADABLE until a kiln config is applied again (the apply rewrites the record in the old layout). Old firmware
+  cannot be taught otherwise; this exposure is the same accepted rollback exposure every non-governed store has.
 
 ### 4.2 D2, settled: steps expire past a fixed age
 
@@ -537,11 +588,11 @@ fit:
   today; inventing one here would be a check enforcing a policy this store
   never adopted, not a check catching a real regression.
 - **ESP fire profiles** (`Test-ProfilesMigrationStep`): its converters
-  (`convert_profile_v1/v2/v3`) each convert DIRECTLY from a historical
+  (`convert_profile_v1/v2/v3/v4`) each convert DIRECTLY from a historical
   version to the current in-memory `profile_t`, not `N -> N+1` — a
   monolithic-tail shape like zones' pre-v26 converter, not a chain. This
   store DOES already carry the frozen-input `_Static_assert`/`crc32`-last-
-  field discipline per historical struct (`profile_persisted_v3_t`, sized
+  field discipline per historical struct (`profile_persisted_v3_t`/`_v4_t`, sized
   and offset-asserted). Enforced today: `convert_profile_v<PROFILE_VERSION-1>
   (...)` must exist, **and (2026-09-19)** its frozen input type
   `profile_persisted_v<PROFILE_VERSION-1>_t` must carry a `_Static_assert`

@@ -1,0 +1,20 @@
+link handle 1, thermo bus DRDY provider 1
+start accepted: state 1; zone 1 on J7: 1
+  zone 0 pid_cfg kp 0.01703 ki 0.0000184 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+  zone 1 pid_cfg kp 0.01700 ki 0.0000184 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+  zone 2 pid_cfg kp 0.01705 ki 0.0000184 kd 0.000 d_tau 30.0 b 1.00 range 25.0; ff model present 1
+
+ROW h10 cone 6 | variant 0 ctot 22000 | end of run 38492 s = 10.692 h (end of hold 10.692 h) | finished 1 faulted 0 | wall 7.26 s for 38492 ticks
+HWSTAT zone 0 ons 360 on_s 35224 mean_pulse_s 97.8 max_pulse_s 15958 cmd_duty_s 35143 delivered_s 35224 ripple_rms_S 0.383 max_S 3.29 ripple_rms_E 0.836 max_E 7.28 run_s 38491 hold_rms_S 0.860 hold_max_S 2.68 hold_rms_E 1.721 hold_n 3521
+HWSTAT zone 1 ons 364 on_s 35213 mean_pulse_s 96.7 max_pulse_s 15838 cmd_duty_s 35171 delivered_s 35213 ripple_rms_S 0.374 max_S 3.26 ripple_rms_E 0.816 max_E 7.23 run_s 38491 hold_rms_S 0.820 hold_max_S 2.58 hold_rms_E 1.677 hold_n 3521
+HWSTAT zone 2 ons 364 on_s 35218 mean_pulse_s 96.8 max_pulse_s 15838 cmd_duty_s 35142 delivered_s 35218 ripple_rms_S 0.379 max_S 3.31 ripple_rms_E 0.823 max_E 7.29 run_s 38491 hold_rms_S 0.833 hold_max_S 2.70 hold_rms_E 1.693 hold_n 3521
+G1PROBE h10 cone 6 starts 0
+RESULT h10 cone 6 hours 10.692 cone_bot_mid_top +0.53 +0.54 +0.54 peakS 1212 1213 1212 trips 0
+WZR reason 0 (1 equal miss, 2 lead cap, 3 hold-back cap) E nan S nan held 0 s n_rel 0 mask 0
+DIAG max lag behind target bot/mid/top 29 29 29 C; seconds lag>46C 0 0 0; ramp lock 2.55 h; stretch 2.52 h; arrival wait 2800 s; weak-zone release mask 0; heating-end request at -0.000 h; ride-through seen 000
+LEADSW flips bot/mid/top 0 0 0 fast(<60s) 0 0 0 held_s 0 0 0 lock_h 2.55
+G1DEFER used_s bot/mid/top 0 0 0 of 21600 dropped 0 0 0
+CONE_RUNEND bot/mid/top +0.53 +0.54 +0.54 (all heat work to the end of the run)
+CONE_TAIL bot/mid/top +0.53 +0.54 +0.54 (heat work to peak - 150 C against the plan through the programmed cool; free cool in the plan 1)
+WZR reason 0 E +nan S +nan held 0 s releases 0 mask 0 first release at -0.000 h, heating end (target lowered) at -0.000 h
+TCNOISE h10 cone 6: largest own-edge step / limit bot/mid/top 0.23 0.16 0.21 (1.00 is an event), latched 0 0 0

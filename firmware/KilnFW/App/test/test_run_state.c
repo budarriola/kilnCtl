@@ -327,9 +327,166 @@ static void test_psram_stack_run_state_note_hops_to_flash_worker(void)
     bx_stub_reset();
 }
 
+static void test_ea_med1_stretch_budget_round_trip_and_v1_compat(void)
+{
+    TEST_SECTION("EA MED-1: stretch_total_s / arrival_wait_s / target_shortfall_c persist in the run-state record "
+                 "(version 2) and survive a reload; a v1 record still loads with them reading 0");
+    reset_all();
+    TEST_CHECK(run_state_init() == ESP_OK, "fixture: run_state_init");
+    run_state_snapshot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.profile_id = 5;
+    snap.zone_mask = 0x03;
+    snap.segment_count = 3;
+    snap.stretch_total_s = 1234.5f;
+    snap.arrival_wait_s = 678.25f;
+    snap.target_shortfall_c = 17.5f;
+    snap.weak_mask = 0x06;
+    snap.weak_reason = 3;
+    run_state_note(RUN_STATE_PHASE_RUNNING, &snap);
+    TEST_CHECK(run_state_init() == ESP_OK, "reboot: run_state_init reloads the record");
+    run_state_record_t rb;
+    TEST_CHECK(run_state_get_boot_record(&rb), "the interrupted record is available");
+    TEST_CHECK(rb.version == 2 && rb.stretch_total_s == 1234.5f && rb.arrival_wait_s == 678.25f &&
+                   rb.target_shortfall_c == 17.5f,
+               "the spent stretch budget and shortfall come back from flash");
+    TEST_CHECK(rb.weak_mask == 0x06 && rb.weak_reason == 3, "WP-WZ: the released weak zones and the release reason persist and decode");
+
+    // v1 blob: the first RUN_STATE_RECORD_V1_SIZE bytes of a record with version 1.
+    reset_all();
+    run_state_record_t v2 = make_sample_record();
+    v2.version = 1;
+    hal_kv_handle_t h;
+    TEST_CHECK(hal_kv_open(&h, NVS_NAMESPACE, HAL_KV_MODE_READ_WRITE, KILN_NVS_PARTITION) == HAL_OK, "open for write");
+    TEST_CHECK(hal_kv_set_blob(&h, NVS_KEY_RUN, &v2, RUN_STATE_RECORD_V1_SIZE) == HAL_OK &&
+                   hal_kv_commit(&h) == HAL_OK,
+               "store a v1-sized blob");
+    hal_kv_close(&h);
+    TEST_CHECK(run_state_init() == ESP_OK, "init with a v1 blob");
+    memset(&rb, 0xAB, sizeof(rb));
+    TEST_CHECK(run_state_get_boot_record(&rb), "a v1 record is still reported");
+    TEST_CHECK(rb.profile_id == 3 && rb.segment_count == 4 && rb.stretch_total_s == 0.0f &&
+                   rb.arrival_wait_s == 0.0f && rb.target_shortfall_c == 0.0f && rb.version == 2,
+               "v1 fields kept, the v2 fields read 0");
+    TEST_CHECK(rb.weak_mask == 0 && rb.weak_reason == 0, "WP-WZ: an older blob reads the weak-zone bytes as 0 (no version bump)");
+}
+
+/* WEBUNIT: the stored last-run cause is 64 bytes, the guard text up to 96: the copy must not end inside a number (a
+ * "12" left of "1234.5" would read as a real, wrong temperature), and a whole text keeps its marker for the web exit. */
+static void test_fault_reason_copy_never_cuts_a_number(void)
+{
+    TEST_SECTION("WEBUNIT: the 64-byte stored fault reason never ends in half a temperature and survives a reboot with its marker");
+    reset_all();
+    TEST_CHECK(run_state_init() == ESP_OK, "fixture: first boot init");
+    run_state_snapshot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.profile_id = 5;
+    snap.zone_mask = 0x01;
+    size_t cap = sizeof(((run_state_record_t *)0)->fault_reason);
+    for (size_t lead = cap - 10; lead < cap; lead++) { /* the cut walks over every byte of the number, its marker and its C */
+        char full[128];
+        memset(full, 'a', lead);
+        full[lead - 1] = ' ';
+        snprintf(full + lead, sizeof(full) - lead, "-1234.5\x01" "C limit");
+        snap.fault_reason = full;
+        run_state_note(RUN_STATE_PHASE_FAULTED, &snap);
+        TEST_CHECK(run_state_init() == ESP_OK, "reboot");
+        run_state_record_t rb;
+        TEST_CHECK(run_state_get_boot_record(&rb), "the record is there");
+        const char *tail = rb.fault_reason + lead;
+        bool whole = strncmp(tail, "-1234.5\x01" "C", 9) == 0;
+        TEST_CHECK(strncmp(rb.fault_reason, full, lead) == 0 && (whole || tail[0] == '\0'), "either the whole number with marker and C, or nothing of it");
+        TEST_CHECK(whole == (lead + 9 <= cap - 1), "a number that fits is kept");
+    }
+    reset_all();
+}
+
+static void test_boot_interrupted_latch_survives_acknowledge(void)
+{
+    TEST_SECTION("WP7a: the boot-interrupted latch (hot start input) survives the banner acknowledge; only consume clears it");
+    reset_all();
+    TEST_CHECK(run_state_init() == ESP_OK, "fixture: first boot init");
+    TEST_CHECK(!run_state_boot_interrupted_latched(), "no stored record: no latch");
+    run_state_snapshot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.profile_id = 3;
+    snap.zone_mask = 0x01;
+    run_state_note(RUN_STATE_PHASE_RUNNING, &snap); /* a firing starts ... */
+    TEST_CHECK(run_state_init() == ESP_OK, "... and the board reboots mid-firing: next boot init");
+    TEST_CHECK(run_state_boot_record_interrupted() && run_state_boot_interrupted_latched(), "interrupted record: banner state and latch both set");
+    TEST_CHECK(run_state_acknowledge(), "operator acknowledges the banner");
+    TEST_CHECK(!run_state_boot_record_interrupted(), "the banner flag clears on acknowledge");
+    TEST_CHECK(run_state_boot_interrupted_latched(), "the latch survives the acknowledge (a restart below 400 C is still a hot start)");
+    TEST_CHECK(run_state_init() == ESP_OK, "another reboot before any new firing: init again");
+    TEST_CHECK(!run_state_boot_record_interrupted() && run_state_boot_interrupted_latched(),
+               "an already-acknowledged interrupted record still latches at load (the banner is quiet, the firing was still cut short)");
+    run_state_boot_interrupted_consume();
+    TEST_CHECK(!run_state_boot_interrupted_latched(), "consumed after a real firing's RUNNING commit");
+    reset_all();
+}
+
+static void test_fsnotice_finish_short_survives_reboot(void)
+{
+    TEST_SECTION("FSNOTICE-REBOOT: a DONE run that ended finished short (any reason) keeps the flag across a reboot, in the old reserved byte, same size, no version bump");
+    reset_all();
+    TEST_CHECK(run_state_init() == ESP_OK, "fixture: first boot init");
+    TEST_CHECK(!run_state_boot_finish_short(NULL, NULL), "no stored record: no finished-short line");
+    run_state_snapshot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.profile_id = 4;
+    snap.zone_mask = 0x03;
+    snap.weak_reason = 0; /* a plain target miss: no release reason at all */
+    snap.finish_short = true;
+    run_state_note(RUN_STATE_PHASE_DONE, &snap);
+    TEST_CHECK(run_state_init() == ESP_OK, "reboot");
+    uint8_t reason = 99, mask = 99;
+    TEST_CHECK(run_state_boot_finish_short(&reason, &mask) && reason == 0 && mask == 0, "target miss (reason 0) is kept: the flag, not the reason, says finished short");
+    TEST_CHECK(run_state_acknowledge(), "acknowledge the stored record");
+    TEST_CHECK(run_state_boot_finish_short(NULL, NULL), "acknowledging does not hide the line");
+
+    snap.weak_reason = 6; snap.weak_mask = 0x03;
+    run_state_note(RUN_STATE_PHASE_DONE, &snap);
+    TEST_CHECK(run_state_init() == ESP_OK, "reboot again");
+    TEST_CHECK(run_state_boot_finish_short(&reason, &mask) && reason == 6 && mask == 0x03, "a plateau end keeps its reason and zone mask too");
+    run_state_note(RUN_STATE_PHASE_RUNNING, &snap); /* a newer run writes the record in this boot */
+    TEST_CHECK(!run_state_boot_finish_short(NULL, NULL), "a run since boot: the old boot record is no longer the newest run");
+
+    reset_all();
+    TEST_CHECK(run_state_init() == ESP_OK, "fixture");
+    run_state_note(RUN_STATE_PHASE_DONE, &snap);
+    TEST_CHECK(run_state_init() == ESP_OK && run_state_boot_finish_short(NULL, NULL), "reboot: the line is there");
+    s_rs.live.phase = RUN_STATE_PHASE_RUNNING; /* a run began but its flash write failed: wrote_this_boot stays false */
+    TEST_CHECK(!s_rs.wrote_this_boot && !run_state_boot_finish_short(NULL, NULL), "a run began in this boot, its write failed: the old line is gone all the same");
+    snap.finish_short = false;
+    run_state_note(RUN_STATE_PHASE_DONE, &snap);
+    TEST_CHECK(run_state_init() == ESP_OK, "reboot after a normal finish");
+    TEST_CHECK(!run_state_boot_finish_short(NULL, NULL), "a normal finish shows nothing");
+    snap.finish_short = true;
+    run_state_note(RUN_STATE_PHASE_FAULTED, &snap);
+    TEST_CHECK(run_state_init() == ESP_OK, "reboot after a fault");
+    TEST_CHECK(!run_state_boot_finish_short(NULL, NULL), "a faulted run is never shown as finished short");
+
+    /* an older build's record (the byte is 0) and the layout is unchanged: an older build reads this record as before */
+    reset_all();
+    run_state_record_t old = make_sample_record();
+    old.phase = RUN_STATE_PHASE_DONE;
+    old.finish_short = 0;
+    hal_kv_handle_t h;
+    TEST_CHECK(hal_kv_open(&h, NVS_NAMESPACE, HAL_KV_MODE_READ_WRITE, KILN_NVS_PARTITION) == HAL_OK, "open for write");
+    TEST_CHECK(hal_kv_set_blob(&h, NVS_KEY_RUN, &old, sizeof(old)) == HAL_OK && hal_kv_commit(&h) == HAL_OK, "store an old-style DONE record");
+    hal_kv_close(&h);
+    TEST_CHECK(run_state_init() == ESP_OK && !run_state_boot_finish_short(NULL, NULL), "an old DONE record loads and shows nothing");
+    TEST_CHECK(sizeof(run_state_record_t) == 116 && offsetof(run_state_record_t, finish_short) == 11, "the flag is the old reserved byte: size and offset unchanged (an older build ignores it)");
+    reset_all();
+}
+
 void run_test_run_state(void)
 {
+    test_fsnotice_finish_short_survives_reboot();
+    test_fault_reason_copy_never_cuts_a_number();
+    test_boot_interrupted_latch_survives_acknowledge();
     test_psram_stack_run_state_note_hops_to_flash_worker();
+    test_ea_med1_stretch_budget_round_trip_and_v1_compat();
     test_persist_locked_refuses_when_calling_stack_is_external_ram();
     test_persist_locked_proceeds_normally_on_an_internal_ram_stack();
     test_migration_resurrects_without_legacy_erase_and_not_with();

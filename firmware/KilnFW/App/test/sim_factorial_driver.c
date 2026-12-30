@@ -15,7 +15,7 @@
 // this file reports numbers only, never verdicts.
 //
 // WHAT THIS LINKS, REAL PRODUCTION CODE, NO MIRROR: pid.c, pid_fuzzy.c,
-// pid_autotune.c, firing_score.c, sim_plant.c (real
+// the removed pid_autotune.c, firing_score.c, sim_plant.c (real
 // sim_plant_decompose_three_node()), and -- for the two adaptive arms --
 // adaptive_tune.c/adaptive_tune_model.c/adaptive_tune_ki.c and
 // pid_fuzzy_confidence.c, all unmodified, against a single-zone
@@ -51,8 +51,9 @@
 // and --of 4 produce byte-identical data rows.
 #include "../drivers/control/pid.h"
 #include "../drivers/control/pid_autotune.h"
+#include "sim_mistune.h"
 #include "../drivers/control/pid_fuzzy.h"
-#include "../drivers/control/firing_score.h"
+#include "firing_score.h"
 #include "sim_factorial_design.h"
 #include "sim_high_temp.h"
 #include "sim_plant.h"
@@ -110,6 +111,14 @@ bool zone_is_monitor_only(uint8_t zone_index)
     return false;
 }
 
+/* C1: provenance stub (default ISOLATED = pre-C1 behaviour); the *_and_pid_checked stub records what was written. */
+static uint8_t s_c1_model_source[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
+{
+    if (!out_source || zone_index >= 8) return false;
+    *out_source = s_c1_model_source[zone_index];
+    return true;
+}
 bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
     if (zone_index >= TEST_MAX_ZONES) return false;
@@ -329,7 +338,7 @@ static float q1(float c) { return roundf(c * 10.0f) / 10.0f; }
 #define KILN_T2_OFFSET_C 1225.0f // ambient+1225 = 1250
 
 // A6 tune mismatch triples (m_k, m_tau, m_L), SCENARIO_SIMULATION.md
-// sec 2.4 -- link the SIMC formula via pid_autotune_tune_from_fopdt(),
+// sec 2.4 -- link the SIMC formula via sim_simc_pid(),
 // never reimplement it; these are just the model-vs-plant multipliers.
 //
 // 2026-09-16 section-8 rebuild
@@ -537,10 +546,10 @@ static bool run_cell_firing(const sim_plant_cfg_t *plant_cfg_in, float model_k_d
     model.tau_consistent_with_gain = true;
     model.extrapolation_converged = true;
 
-    autotune_gains_t gains = pid_autotune_tune_from_fopdt(&model, AUTOTUNE_RULE_SIMC, 0.0f);
+    autotune_gains_t gains = sim_simc_pid(&model, 0.0f);
     if (gains.refusal != AUTOTUNE_REFUSAL_OK) {
         snprintf(out->refusal_reason, sizeof(out->refusal_reason),
-                 "pid_autotune_tune_from_fopdt() refused: %s", gains.refusal_reason);
+                 "sim_simc_pid() refused: %s", gains.refusal_reason);
         return false;
     }
     float base_kp = gains.kp, base_ki = gains.ki, base_kd = gains.kd;
@@ -1007,7 +1016,7 @@ static bool run_cell_chain(const sim_factorial_cell_t *cell, const sim_plant_cfg
         .k_gain_c_per_duty = model_k_dc, .tau_s = model_tau_s, .dead_time_s = model_dead_time_s,
         .valid = true, .settled = true, .tau_consistent_with_gain = true, .extrapolation_converged = true,
     };
-    autotune_gains_t g0 = pid_autotune_tune_from_fopdt(&m0, AUTOTUNE_RULE_SIMC, 0.0f);
+    autotune_gains_t g0 = sim_simc_pid(&m0, 0.0f);
     if (g0.refusal != AUTOTUNE_REFUSAL_OK) {
         for (int fi = 1; fi <= N_FIRINGS; fi++) {
             printf("CELL_REFUSED %s %s_F%d: initial SIMC tune refused: %s\n",
@@ -1426,8 +1435,9 @@ int main(int argc, char **argv)
 static bool s_stub_claim_busy = false; /* models the real setter's in-lock heat-claim re-check */
 zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, float k_dc, float tau_s,
                                                           float dead_time_s, float kp, float ki, float kd,
-                                                          const float *expect_prior_pid)
+                                                          const float *expect_prior_pid, uint8_t model_source)
 {
+    if (zone_index < 8) s_c1_model_source[zone_index] = model_source;
     if (s_stub_claim_busy) {
         return ZONES_SET_BUSY_RUNNING;
     }

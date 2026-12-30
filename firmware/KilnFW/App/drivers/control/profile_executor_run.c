@@ -7,6 +7,7 @@
  * to is executor_task_entry() in profile_executor.c itself. */
 
 #include "profile_executor_internal.h"
+#include "profile_executor_at_boot_pi.h" /* E3i */
 
 #include <math.h>
 #include <string.h>
@@ -16,6 +17,8 @@
 #include "esp_log.h"
 
 #include "autotune_engine.h"
+#include "unit_pref.h"
+#include "zone_output_setup.h" /* ONESETUP */
 #include "danger_mode.h"
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- 2026-09-28
                                     * A4 review follow-up A */
@@ -24,12 +27,19 @@
 #include "live_profile.h"
 #include "ota_state.h"
 #include "profiles_builtin.h" /* PROFILE_BUILTIN_ID_BASE -- HP-02 refusal exempts builtins */
+#include "profile_trims.h"
 #include "profile_rule_target.h" /* spare-relay WP-3: aux rule targets 8..11 */
+#include "profile_trim_zones.h"
 #include "profiles_store.h"
 #include "readiness_gate.h"
 #include "relay_authority.h"
 #include "relay_off_tracker.h"
+#include "run_state.h" /* run_state_boot_interrupted_latched()/consume() -- WP7a hot start */
 #include "safety_trip_words.h"
+#include "own_tc_start_gate.h"
+#include "cross_zone_start_refuse.h" /* ATWIN M4 */
+#include "zone_tc_start_gate.h" /* decision 70 */
+#include "tc_suspect_store.h" /* decision 70 */
 #include "sim_backend.h"
 #include "system_mode_gate.h"
 #include "thermo_channel_read.h"
@@ -134,11 +144,15 @@ static int8_t profile_executor_baseline_zone(uint8_t zone_mask)
  * FAULTED refusal right after xSemaphoreTake() already rejects this attempt
  * before any of this snapshot is used -- so no separate re-validation is
  * needed here; a discarded snapshot on a refused start is harmless. */
-static void profile_executor_capture_baseline(uint8_t zone_mask,
+static STACK32_NOINLINE void profile_executor_capture_baseline(uint8_t zone_mask, /* STACK32: its snapshot buffers stay out of the start frame */
                                                bool *out_baseline_valid, float *out_baseline_c,
                                                float *out_warm_start_coolest_c,
-                                               bool *out_ambient_valid, float *out_ambient_c)
+                                               bool *out_ambient_valid, float *out_ambient_c,
+                                               int8_t *out_bad_tc_zone,
+                                               float *out_zone_c) /* ATWIN M4: each driving zone's calibrated start reading (guard 8 start check) */
 {
+    *out_bad_tc_zone = -1;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) out_zone_c[zi] = NAN; /* NaN = no reading */
     *out_baseline_valid = false;
     *out_baseline_c = NAN;
     *out_warm_start_coolest_c = NAN;
@@ -146,16 +160,31 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
     *out_ambient_c = 0.0f;
 
     if (!(sim_backend_enabled() || (s_exec.thermo_bus && s_exec.thermo_bus->initialized))) {
+        /* decision 70: no bus, no reading: a zone with a thermocouple cannot be checked, so the start fails closed (the baseline stays unknown) */
+        uint8_t tm0[MAX31856_CHANNEL_COUNT];
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            tm0[zi] = 0;
+            (void)zones_config_get_thermo_mask(zi, &tm0[zi]);
+        }
+        *out_bad_tc_zone = (int8_t)zone_tc_start_first_unreadable_zone(zone_mask, tm0, MAX31856_CHANNEL_COUNT, MAX31856_CHANNEL_COUNT);
         return;
     }
 
     int8_t first_active = profile_executor_baseline_zone(zone_mask);
+
+    ThermoChannelSnapshot snap;
+    thermo_channels_read_start(s_exec.thermo_bus, &snap);
+    {   /* decision 70: a zone whose thermocouple is faulted (OPEN, out of range, MAX31856 fault, stale; the Pico J7 TC used as a zone too) refuses the START */
+        uint8_t tm[MAX31856_CHANNEL_COUNT];
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            tm[zi] = 0;
+            (void)zones_config_get_thermo_mask(zi, &tm[zi]);
+        }
+        *out_bad_tc_zone = (int8_t)zone_tc_start_first_bad_zone(zone_mask, tm, MAX31856_CHANNEL_COUNT, snap.ok, THERMO_SNAPSHOT_CHANNELS);
+    }
     if (first_active < 0) {
         return;
     }
-
-    ThermoChannelSnapshot snap;
-    thermo_channels_read(s_exec.thermo_bus, &snap);
     const float *base_ch_c = snap.raw_c;
     const bool *base_ch_ok = snap.ok;
 
@@ -163,7 +192,7 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
     zones_config_get_thermo_mask((uint8_t)first_active, &base_tmask);
     bool base_valid = false;
     float base_combined =
-        thermo_combine(base_ch_c, base_ch_ok, MAX31856_CHANNEL_COUNT, base_tmask, &base_valid);
+        thermo_combine(base_ch_c, base_ch_ok, THERMO_SNAPSHOT_CHANNELS, base_tmask, &base_valid);
     if (base_valid) {
         *out_baseline_valid = true;
         *out_baseline_c = zones_config_apply_cal((uint8_t)first_active, base_combined);
@@ -180,9 +209,10 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
         uint8_t w_tmask = 0;
         zones_config_get_thermo_mask(wzi, &w_tmask);
         bool w_valid = false;
-        float w_combined = thermo_combine(base_ch_c, base_ch_ok, MAX31856_CHANNEL_COUNT, w_tmask, &w_valid);
+        float w_combined = thermo_combine(base_ch_c, base_ch_ok, THERMO_SNAPSHOT_CHANNELS, w_tmask, &w_valid);
         if (!w_valid) continue;
         float w_c = zones_config_apply_cal(wzi, w_combined);
+        out_zone_c[wzi] = w_combined; /* raw, as guard 8 compares */
         if (isnan(*out_warm_start_coolest_c) || w_c < *out_warm_start_coolest_c) {
             *out_warm_start_coolest_c = w_c;
         }
@@ -222,8 +252,132 @@ static void run_refuse_unlock(s_exec_state_t *done_snap)
     xSemaphoreGive(s_exec.lock);
 }
 
+#if defined(_MSC_VER)
+#define EXEC_WITNESS_NOINLINE static
+#else
+#define EXEC_WITNESS_NOINLINE static __attribute__((noinline))
+#endif
+#if defined(_MSC_VER)
+static uint8_t exec_witness_boot_seed(void) { return 0x5A; }
+#else
+#include "hal_sysinfo.h"
+static uint8_t exec_witness_boot_seed(void) { return (uint8_t)hal_sysinfo_random_u32(); }
+#endif
+/* L12: the UTC clock the run records use. time(NULL) before SNTP reads as a small epoch offset (ESP-IDF boots the RTC near 0), not a plausible date: anything
+ * before 2020-01-01 UTC (1577836800) is "not set" and reads 0, never a misleading fake date. A test may swap the source. */
+static uint32_t (*s_utc_source)(void);
+uint32_t exec_utc_now_or_zero(void)
+{
+    if (s_utc_source != NULL) {
+        return s_utc_source();
+    }
+    const time_t now = time(NULL);
+    return (now >= (time_t)1577836800) ? (uint32_t)now : 0u;
+}
+void profile_executor_set_utc_source_for_test(uint32_t (*fn)(void))
+{
+    s_utc_source = fn;
+}
+
+/* WP7a (docs/WITNESS_CONE.md sec 3.6, 7): out-of-line so profile_executor_run()'s frame (bx_flash_worker budget) does not grow.
+ * Caller holds s_exec.lock and has passed EVERY refusal: it runs at the RUNNING commit, so a refused start neither wipes the previous
+ * record (L7) nor spends the boot-interrupted latch. A fresh witness record; no segment named, so credit is not suppressed until witness
+ * setup. hot_start: a warm start, a live-edit copy (a pending working copy of this profile), the previous boot's firing never cleanly
+ * ended (the run_state latch; it survives the banner acknowledge and is consumed after this commit, see run_state.h), then any zone's
+ * late first reading above 400 C (exec_witness_hot_start_tick). An autotune run is no firing and never hot. */
+EXEC_WITNESS_NOINLINE void exec_witness_run_start(bool at_run, bool live_edit_copy, const profile_t *origin)
+{
+    /* token run id: random per-boot seed (host: fixed), +1 per run, so tokens never repeat across runs or boots */
+    static uint8_t s_witness_run_id; /* .bss */
+    static bool s_witness_run_id_seeded;
+    if (!s_witness_run_id_seeded) {
+        s_witness_run_id = exec_witness_boot_seed();
+        s_witness_run_id_seeded = true;
+    }
+    s_witness_run_id++;
+    s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+    witness_rec_reset(&s_exec.witness, false, s_witness_run_id);
+    {   /* the ORIGIN peak hold and target (p was loaded from the stored slot, before the first-tick working-copy pickup) */
+        const int pk = profile_peak_segment_index(origin);
+        if (pk >= 0) {
+            witness_rec_set_origin_peak(&s_exec.witness, (int)origin->segments[pk].dwell_min, origin->segments[pk].target_c);
+            /* WP11: hold-0 is the whole equal-target plateau (1222 hold 10, then 1222 -> 1222 hold 0, is NOT hold-0) */
+            int64_t plateau = 0;
+            for (int i = 0; i < (int)origin->segment_count && i < PROFILE_MAX_SEGMENTS; i++)
+                if (origin->segments[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && origin->segments[i].target_c == origin->segments[pk].target_c)
+                    plateau += (int64_t)origin->segments[i].dwell_min;
+            witness_rec_set_origin_plateau_hold(&s_exec.witness, plateau > 65535 ? 65535 : (int)plateau);
+        }
+    }
+    if (!at_run) {
+        const bool prev_unfinished = run_state_boot_interrupted_latched();
+        (void)witness_rec_hot_start_update(&s_exec.witness, s_exec.warm_started, live_edit_copy, prev_unfinished, NULL);
+    }
+}
+
+/* Decision 70: the readiness item of the last refusal that is a 409 gate (NULL otherwise). Written by the start caller's own task right before
+ * it returns false and read straight after by the same caller (the httpd start handler); a stale read only picks the wording. */
+static const char *s_start_refusal_item;
+
+const char *profile_executor_start_refusal_item(void)
+{
+    return s_start_refusal_item;
+}
+
+/* The zones a start of profile zone_mask must check: in the profile AND enabled (index below thermo_count) AND carrying a thermocouple.
+ * A disabled or thermocouple-less zone can neither be repaired nor checked, so it can never block. */
+static uint8_t start_usable_zone_mask(uint8_t zone_mask)
+{
+    uint8_t m = 0;
+    const uint8_t tcount = zones_config_get_thermo_count();
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        uint8_t tm = 0;
+        if ((zone_mask & (1u << zi)) && zi < tcount && zones_config_get_thermo_mask(zi, &tm) && tm != 0u) m = (uint8_t)(m | (1u << zi));
+    }
+    return m;
+}
+
+void profile_executor_start_refusal_clear(void)
+{
+    s_start_refusal_item = NULL;
+}
+
+
+/* STACK32: the warm-start plan of profile_executor_run(), out of line so its plan struct is not part of the start frame.
+ * Called with s_exec.lock held, exactly where the inline block was; returns the segment to replay (0 = none). */
+static STACK32_NOINLINE uint8_t run_apply_warm_start(const profile_t *pp, bool at_run, float warm_start_coolest_c, float *baseline_target_c)
+{
+    uint8_t warm_replay_end = 0;
+    /* E3g: an autotune run always starts at segment 0 (no warm start, no replay of its RAM schedule). */
+    profile_warm_start_plan_t plan = {0};
+    if (!at_run) {
+        plan = profile_executor_plan_warm_start(pp, warm_start_coolest_c);
+    }
+    if (plan.warm_started) {
+        s_exec.segment_index = plan.entry_segment_index;
+        s_exec.dwelling = plan.entry_dwelling;
+        s_exec.segment_elapsed_s = plan.entry_segment_elapsed_s;
+        s_exec.segment_elapsed_rem_ms = 0;
+        *baseline_target_c = plan.entry_target_c;
+
+        s_exec.warm_started = true;
+        snprintf(s_exec.warm_start_reason, sizeof(s_exec.warm_start_reason),
+                 "starting at segment %u -- kiln already at %.1f %s",
+                 (unsigned)plan.entry_segment_index + 1,
+                 (double)unit_pref_convert(warm_start_coolest_c, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                 unit_pref_suffix(unit_pref_get()));
+        ESP_LOGI(PE_TAG, "warm start: %s (dwelling=%d, entry target %.1fC, %lus into the entry segment)",
+                 s_exec.warm_start_reason, (int)plan.entry_dwelling, (double)plan.entry_target_c,
+                 (unsigned long)plan.entry_segment_elapsed_s);
+
+        warm_replay_end = plan.entry_segment_index; /* replayed after the last refusal, below */
+    }
+    return warm_replay_end;
+}
+
 bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
 {
+    s_start_refusal_item = NULL;
     /* Zones config generation before ANY config read below; re-checked under zones_cfg_lock()
      * after the heat claim is published (see the "zones config changed" late check). */
     const uint32_t gen_at_entry = zones_config_generation();
@@ -305,10 +459,45 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         return false;
     }
 
+    /* E3g: profile_executor_run_autotune() (profile_executor_autotune.c) posts its RAM schedule and gains under the
+     * lock and calls this function with the reserved id, so the start body exists once and the httpd start handler's
+     * stack path gains no wrapper frame. Only the posting task may use the request (a foreign id-0xFF start never
+     * sees it); it is left in place here and cleared by the poster after this returns, on every path. */
+    const profile_t *ram_or_null = NULL;
+    const profile_exec_at_cfg_t *at_cfg = NULL;
+    if (profile_id == PROFILE_EXEC_AT_PROFILE_ID) {
+        xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+        if (s_exec.at_req_task == xTaskGetCurrentTaskHandle()) {
+            ram_or_null = s_exec.at_req_prof;
+            at_cfg = s_exec.at_req_cfg;
+        }
+        xSemaphoreGive(s_exec.lock);
+        if (ram_or_null == NULL || at_cfg == NULL) {
+            if (err_msg) snprintf(err_msg, err_cap, "no such profile");
+            return false;
+        }
+    }
+
+    /* AT-24: the Pico keeps its own-TC ride-through allowance across a benign reboot and cannot tell
+     * a resume from a new start; refuse a NEW start here while its own TC reports faulted. */
+    if (s_exec.safety != NULL) {
+        safety_link_status_t own_tc_st;
+        if (safety_link_get_status(s_exec.safety, &own_tc_st) == ESP_OK &&
+            own_tc_start_must_refuse(own_tc_st.link_up, own_tc_st.flags, own_tc_st.tc_fault)) {
+            if (err_msg) snprintf(err_msg, err_cap, "%s", OWN_TC_START_REFUSAL_MSG);
+            ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: safety thermocouple faulted", (unsigned)profile_id);
+            return false;
+        }
+    }
+
     /* L23 residual: capture the slot's save revision BEFORE the copy. */
-    const uint32_t slot_rev = profiles_http_slot_rev(profile_id);
+    const bool at_run = (ram_or_null != NULL);
+    const uint32_t slot_rev = at_run ? 0u : profiles_http_slot_rev(profile_id);
+    bool live_pending_origin = false;
     profile_t p;
-    if (!profiles_http_get(profile_id, &p)) {
+    if (at_run) {
+        p = *ram_or_null; /* E3g: RAM-only schedule, never in the store */
+    } else if (!profiles_http_get(profile_id, &p)) {
         if (err_msg) snprintf(err_msg, err_cap, "no such profile");
         return false;
     }
@@ -333,6 +522,65 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             }
         }
         return false;
+    }
+    /* A zone the kiln does not have (a profile restored from a backup, or the zone count lowered later). The save path
+     * refuses this too; a restore keeps such a profile, so the start must be the place that refuses it. */
+    if (!at_run && profile_id < PROFILE_BUILTIN_ID_BASE) {
+        const uint8_t tc_n = zones_config_get_thermo_count();
+        const uint8_t have_bits = tc_n >= 8 ? 0xFFu : (uint8_t)((1u << tc_n) - 1u);
+        if (tc_n != 0 && (p.zone_mask & (uint8_t)~have_bits) != 0) { /* 0 = zones not configured: refused with its own text above */
+            if (err_msg) {
+                snprintf(err_msg, err_cap,
+                         "this profile uses a zone this kiln does not have -- change the profile's zones or the zone count");
+            }
+            return false;
+        }
+    }
+    if (at_run && p.segment_count > PROFILE_MAX_SEGMENTS) {
+        if (err_msg) snprintf(err_msg, err_cap, "autotune run: too many segments");
+        return false;
+    }
+    /* Decision 70: a zone of THIS profile latched "thermocouple suspect" by the last firing's cones blocks the START until the user marks
+     * it checked or changes / disables its thermocouple (zones page). Only zones that are enabled and have a thermocouple count (a
+     * disabled zone cannot be fixed). RAM only, no lock; fails open when the store was never read. */
+    /* An autotune start is held to the same latch for the zones it tunes (p.zone_mask is the tuned set); mid-run behaviour is unchanged. */
+    const uint8_t usable_zones = start_usable_zone_mask(p.zone_mask);
+    if (tc_suspect_start_refusal(usable_zones, err_msg, err_cap)) {
+        s_start_refusal_item = "tc_suspect";
+        ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: suspect-thermocouple latch", (unsigned)profile_id);
+        return false;
+    }
+    /* Decision 71 (owner 2026-12-16): no firing without PID constants. The zones config carries no shipped gains (a fresh or erased zone is
+     * memset to zero), so "user-set or autotune-accepted" is exactly "any gain non-zero". Same zone filter as decision 70 (usable_zones);
+     * on/off and monitor-only zones have no loop to tune. */
+    if (!at_run) {
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+            if (!(usable_zones & (1u << zi)) || !profile_executor_zone_drives_run(zi)) continue;
+            zone_control_mode_t cm = ZONE_CONTROL_MODE_OFF;
+            zones_config_get_control_mode(zi, &cm);
+            if (cm != ZONE_CONTROL_MODE_PID && cm != ZONE_CONTROL_MODE_PID_FUZZY) continue; /* BANGBANG / OFF need no gains */
+            if (zones_config_pid_is_set(zi)) continue;
+            s_start_refusal_item = "pid_missing";
+            if (err_msg) {
+                snprintf(err_msg, err_cap,
+                         "zone %u has no PID constants -- set them or run autotune on the zones page (/settings/zones) before firing",
+                         (unsigned)zi + 1u);
+            }
+            ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: zone %u has no PID constants", (unsigned)profile_id, (unsigned)zi + 1u);
+            return false;
+        }
+    }
+    if (at_run) {
+        /* E3g: every zone that drives the run needs explicit gains and range; never fall back to the stored ones. */
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (!(p.zone_mask & (1u << zi)) || !profile_executor_zone_drives_run(zi)) continue;
+            const profile_exec_at_zone_cfg_t *c = (at_cfg != NULL) ? &at_cfg->zone[zi] : NULL;
+            if (c == NULL || !(isfinite(c->kp) && c->kp > 0.0f) || !(isfinite(c->ki) && c->ki >= 0.0f) ||
+                !(isfinite(c->kd) && c->kd >= 0.0f) || !(isfinite(c->pid_range_c) && c->pid_range_c > 0.0f)) {
+                if (err_msg) snprintf(err_msg, err_cap, "autotune run: zone %u has no valid gains/range", (unsigned)zi + 1u);
+                return false;
+            }
+        }
     }
     /* TODO.md 8.2 "Tie it to the guards, not only the UI": refuse explicitly
      * rather than let this fall through to apply_relay()'s relay_mask == 0
@@ -376,6 +624,17 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
         return false;
     }
+    /* A stored zone-zone relay overlap loads (it was legal before B1) but must never fire: two zones would drive one
+     * contactor. Cleared by fixing it on the zones page (POST refuses new overlaps). */
+    {
+        char conflict[96];
+        if (zones_config_get_live_conflict(conflict, sizeof(conflict))) {
+            if (err_msg) {
+                snprintf(err_msg, err_cap, "%s; fix on the zones page", conflict);
+            }
+            return false;
+        }
+    }
     // Direction B of the mutual OTA interlock (ota_interlock.h/.c is
     // direction A -- "no update while heating"; this is "no heating while
     // updating"): refuse to start a profile while an update is in progress
@@ -403,7 +662,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         return false;
     }
     /* Refuse at the door when heat authority is already blocked -- the same
-     * check, in the same words, autotune_engine.c's begin_run_locked() makes.
+     * check, in the same words, the all-zones start in autotune_engine.c makes.
      * Without it a start on a board whose safety link is down answered
      * {"ok":true}, entered RUNNING, and was killed ~1s later by the
      * watchdog's "safety processor link silent for >=30000ms, firing
@@ -422,7 +681,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             if (err_msg) {
                 snprintf(err_msg, err_cap, "zone %u has an autotune run active -- it cannot run at the "
                                            "same time as a profile (TODO.md 6A.5)",
-                         zi);
+                         (unsigned)zi + 1u);
             }
             return false;
         }
@@ -435,12 +694,35 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     float warm_start_coolest_captured = NAN;
     bool ambient_valid = false;
     float ambient_c_captured = 0.0f;
+    int8_t bad_tc_zone = -1;
+    s_exec_state_t *done_snap = NULL; /* MED-2: see run_refuse_unlock() */
+    { /* STACK32: the per-zone start readings live only to the guard 8 start check below, so the block scope lets their slot be shared */
+    float start_zone_c[MAX31856_CHANNEL_COUNT];
     profile_executor_capture_baseline(p.zone_mask, &baseline_valid, &baseline_c,
                                        &warm_start_coolest_captured,
-                                       &ambient_valid, &ambient_c_captured);
+                                       &ambient_valid, &ambient_c_captured, &bad_tc_zone, start_zone_c);
+    if (!at_run && bad_tc_zone >= 0) {
+        s_start_refusal_item = "tc_fault";
+        if (err_msg) {
+            snprintf(err_msg, err_cap,
+                     "zone %d thermocouple is faulted -- repair or disable it on the zones page (/settings/zones) before firing",
+                     (int)bad_tc_zone + 1);
+        }
+        ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: zone %d thermocouple faulted", (unsigned)profile_id, (int)bad_tc_zone + 1);
+        return false;
+    }
 
-    s_exec_state_t *done_snap = NULL; /* MED-2: see run_refuse_unlock() */
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+
+    /* E3g: board-wide refusal while an executor autotune run (or its hand-over gap, when the executor is IDLE but
+     * the engine still owns the board) is active. Before the state checks so the answer names the cause. */
+    /* E3k: keyed on the engine too (s_exec.lock -> s_at.lock is the allowed order): a lock left set after the engine's
+     * run ended must not wedge every profile start. */
+    if (!at_run && s_exec.at_board_lock && autotune_engine_allzones_active()) {
+        xSemaphoreGive(s_exec.lock);
+        if (err_msg) snprintf(err_msg, err_cap, "an autotune run owns the kiln -- Stop it before starting a profile");
+        return false;
+    }
 
     if (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED) {
         xSemaphoreGive(s_exec.lock);
@@ -452,6 +734,22 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         if (err_msg) snprintf(err_msg, err_cap, "a thermal guard is latched -- acknowledge it (Stop) first");
         return false;
     }
+    /* ATWIN M4: guard 8 on and the zones already further apart than the zones can even out within its period: refuse in plain words (it would trip one period, default 10 min, after the start).
+     * Autotune runs through here too. Not when guard 8 is off (limit 0). Behind "already running" and "guard latched", which the user must read first. */
+    if (cross_zone_start_refuse(start_zone_c, MAX31856_CHANNEL_COUNT, err_msg, err_msg ? err_cap : 0u)) {
+        xSemaphoreGive(s_exec.lock);
+        ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: zones further apart than the cross-zone limit", (unsigned)profile_id);
+        return false;
+    }
+    } /* end of the start_zone_c scope */
+
+    /* E3i: a bootstrap zone needs a max temperature the bootstrap PI accepts (it fails closed otherwise). Refused here,
+     * before any claim, with nothing changed. */
+    if (at_run && at_cfg != NULL &&
+        !at_bp_start_check(at_cfg, p.zone_mask, ambient_valid ? ambient_c_captured : FALLBACK_AMBIENT_C, err_msg, err_cap)) {
+        xSemaphoreGive(s_exec.lock);
+        return false;
+    }
 
     /* HTTP input parsing audit L23: `p` was copied before this lock, so a
      * profile delete (profiles_delete_slot(), profiles_http.c) may be erasing
@@ -461,7 +759,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * below, so one side always sees the other. Lock-free read only: never
      * take the profiles save lock or wait on the flash worker under
      * s_exec.lock (order: flash worker -> save lock -> s_exec.lock). */
-    if (!profiles_http_slot_runnable_rev(profile_id, slot_rev)) {
+    if (!at_run && !profiles_http_slot_runnable_rev(profile_id, slot_rev)) {
         xSemaphoreGive(s_exec.lock);
         if (err_msg) {
             snprintf(err_msg, err_cap, profiles_http_loaded()
@@ -474,9 +772,37 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     /* Re-run TODO.md section 5's feasibility check against every
      * participating zone's *current* ceiling -- 6A.5: a profile is only
      * feasible if every one of its zones can sustain the requested rate. */
+    /* The ceiling limits heating only (coolgate): a falling segment is skipped. Direction as the executor picks it at
+     * run time: segment 0 against the start-of-run reading (the segment's own target when none, i.e. rising), the
+     * rest against the previous ZONE_RAMP target. */
+    /* Segment 0 is judged from the COOLEST driven zone's reading (what warm start uses), so no zone is asked to heat
+     * faster than its ceiling; else the baseline zone's reading; else rising. */
+    float gate_prev_c = !isnan(warm_start_coolest_captured) ? warm_start_coolest_captured
+                        : (baseline_valid ? baseline_c : p.segments[0].target_c);
+    /* A driven heater zone with no ceiling (0 = never configured) refuses the start whatever the profile holds. */
+    for (uint8_t zi = 0; !at_run && zi < MAX31856_CHANNEL_COUNT; zi++) {
+        float c0 = 0.0f;
+        if (!(p.zone_mask & (1u << zi)) || !profile_executor_zone_drives_run(zi)) continue;
+        zones_config_get_max_ramp(zi, &c0);
+        if (c0 <= 0.0f) {
+            xSemaphoreGive(s_exec.lock);
+            if (err_msg) {
+                snprintf(err_msg, err_cap,
+                         "zone %u has no ramp ceiling configured (its Max ramp rate is 0) -- "
+                         "commission the zone in Settings > Zones before firing it",
+                         (unsigned)zi + 1u);
+            }
+            return false;
+        }
+    }
     for (uint8_t i = 0; i < p.segment_count; i++) {
         float rate = p.segments[i].ramp_c_per_hr;
-        if (rate <= 0.0f) continue;
+        bool gate_rises = true;
+        if (p.segments[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) {
+            gate_rises = profile_seg_rises(gate_prev_c, p.segments[i].target_c);
+            gate_prev_c = p.segments[i].target_c;
+        }
+        if (rate <= 0.0f || !gate_rises) continue;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!(p.zone_mask & (1u << zi))) continue;
             /* SPARE_RELAY_ONOFF_PLAN.md sec 10: a monitor-only zone is never
@@ -495,13 +821,15 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                      * never been configured at all. Say which it is. */
                     if (ceiling <= 0.0f) {
                         snprintf(err_msg, err_cap,
-                                 "zone %u has no ramp ceiling configured (max_ramp_c_per_hr is 0) -- "
+                                 "zone %u has no ramp ceiling configured (its Max ramp rate is 0) -- "
                                  "commission the zone in Settings > Zones before firing it",
-                                 zi);
+                                 (unsigned)zi + 1u);
                     } else {
+                        unit_pref_t up_ = unit_pref_get();
                         snprintf(err_msg, err_cap,
-                                 "segment %u: ramp rate %.1f C/hr exceeds zone %u's current %.1f C/hr ceiling",
-                                 i + 1, (double)rate, zi, (double)ceiling);
+                                 "segment %u: ramp rate %.1f %s/hr exceeds zone %u's current %.1f %s/hr ceiling",
+                                 i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), (unsigned)zi + 1u, (double)unit_pref_convert(ceiling, up_, UNIT_PREF_KIND_RATE),
+                                 unit_pref_suffix(up_));
                     }
                 }
                 return false;
@@ -543,14 +871,29 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             if (target > zone_max_c) {
                 xSemaphoreGive(s_exec.lock);
                 if (err_msg) {
+                    unit_pref_t up_ = unit_pref_get();
                     snprintf(err_msg, err_cap,
-                             "segment %u: target %.1fC exceeds zone %u's current %.1fC limit -- refused, "
+                             "segment %u: target %.1f%s exceeds zone %u's current %.1f%s limit -- refused, "
                              "not clamped",
-                             i + 1, (double)target, zi, (double)zone_max_c);
+                             i + 1, (double)unit_pref_convert(target, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), (unsigned)zi + 1u, (double)unit_pref_convert(zone_max_c, up_, UNIT_PREF_KIND_ABSOLUTE),
+                             unit_pref_suffix(up_));
                 }
                 return false;
             }
         }
+    }
+
+    /* WP5a, docs/WITNESS_CONE.md sec 11 Q1 (a): per-zone peak trims that no longer validate against the CURRENT
+     * zone config (a ceiling lowered, a zone made monitor-only, ...) are NOT applied for this firing -- the executor's
+     * copy runs with zero trims and the schedule is the plain, valid one. The saved profile is untouched, so nothing
+     * is ever blocked; the drop is recorded in s_exec (read it with
+     * profile_executor_get_trim_drop()). Zero trims skip all of this: bit-identical to a profile without the field. */
+    uint8_t trim_drop_mask, trim_drop_zone = 0;
+    profile_trim_verdict_t trim_drop_why = PROFILE_TRIM_OK;
+    trim_drop_mask = profile_trims_drop_invalid_now(&p, &trim_drop_why, &trim_drop_zone);
+    if (trim_drop_mask != 0) {
+        ESP_LOGW(PE_TAG, "profile %u: zone %u trim %s -- trims not applied for this firing", (unsigned)profile_id,
+                 (unsigned)trim_drop_zone + 1u, profile_trim_verdict_text(trim_drop_why));
     }
 
     /* TODO relay/IO segments' SECOND, independent zone-ownership re-check
@@ -575,7 +918,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                 snprintf(err_msg, err_cap,
                          "segment %u: relay %u is now assigned to zone %u -- this profile cannot run "
                          "until that segment's target is changed",
-                         i + 1, t, owning_zone);
+                         i + 1, t, (unsigned)owning_zone + 1u);
             }
             return false;
         }
@@ -605,6 +948,58 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * profile was saved, so the save-time check alone is not enough. A rule
      * in a segment past segment_count can never run and is ignored, matching
      * the resolver. Same refusal shape as the zone-ownership check above. */
+    /* A temperature rule on a zone without a thermocouple (thermo_mask == 0, on/off zones only) can never read a
+     * temperature and would force its output OFF all firing: refuse (docs/ON_OFF_ZONE.md). */
+    /* A rule aimed at a zone that is not an on/off device (a restored profile, or the zone changed back to a heater): refused. */
+    for (uint8_t ri = 0; ri < p.on_off_rule_count && ri < PROFILE_MAX_ON_OFF_RULES; ri++) {
+        const profile_on_off_rule_t *pr = &p.on_off_rules[ri];
+        if (!pr->enable || profile_rule_target_is_aux(pr->zone_index) || pr->segment_index >= p.segment_count ||
+            pr->zone_index >= MAX31856_CHANNEL_COUNT) {
+            continue;
+        }
+        if (!zone_is_on_off(pr->zone_index)) {
+            xSemaphoreGive(s_exec.lock);
+            if (err_msg) {
+                snprintf(err_msg, err_cap,
+                         "segment %u: an on/off rule is aimed at zone %u, which is not an on/off zone -- fix or remove the rule",
+                         (unsigned)pr->segment_index + 1u, (unsigned)pr->zone_index + 1u);
+            }
+            return false;
+        }
+    }
+    for (uint8_t ri = 0; ri < p.on_off_rule_count && ri < PROFILE_MAX_ON_OFF_RULES; ri++) {
+        const profile_on_off_rule_t *pr = &p.on_off_rules[ri];
+        if (!pr->enable || pr->temp_cmp == ON_OFF_TEMP_CMP_NONE || pr->segment_index >= p.segment_count) {
+            continue;
+        }
+        /* Only a rule that actually follows a zone temperature: source 1 = this zone's (or the aux's) own TC,
+         * 2 = the named reference zone; 0 (none) and 3 (executor setpoint) read no thermocouple. */
+        if (pr->temp_source != 1 && pr->temp_source != 2) {
+            continue;
+        }
+        uint8_t tz = pr->zone_index;
+        if (pr->temp_source == 2) {
+            tz = pr->temp_ref_zone;
+        } else if (profile_rule_target_is_aux(pr->zone_index)) {
+            aux_output_t axt;
+            tz = (aux_outputs_cfg_get(profile_rule_target_aux_relay(pr->zone_index), &axt) &&
+                  axt.tc_zone < MAX31856_CHANNEL_COUNT) ? axt.tc_zone : 0xFFu;
+        }
+        uint8_t tzmask = 0;
+        if (tz < MAX31856_CHANNEL_COUNT && zones_config_get_thermo_mask(tz, &tzmask) && tzmask == 0) {
+            xSemaphoreGive(s_exec.lock);
+            if (err_msg) {
+                snprintf(err_msg, err_cap,
+                         "segment %u: zone %u has no thermocouple; a temperature rule needs one -- this profile "
+                         "cannot run until that rule is fixed or removed",
+                         (unsigned)pr->segment_index + 1u, (unsigned)tz + 1u);
+            }
+            ESP_LOGW(PE_TAG, "refusing run: temperature rule in segment %u uses zone %u, which has no thermocouple",
+                     (unsigned)pr->segment_index + 1u, (unsigned)tz);
+            return false;
+        }
+    }
+
     for (uint8_t ri = 0; ri < p.on_off_rule_count && ri < PROFILE_MAX_ON_OFF_RULES; ri++) {
         const profile_on_off_rule_t *pr = &p.on_off_rules[ri];
         if (!pr->enable || !profile_rule_target_is_aux(pr->zone_index) || pr->segment_index >= p.segment_count) {
@@ -622,7 +1017,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         } else if (!ax.enabled) {
             why = "is not an enabled aux output";
         } else if (relay_io_target_is_zone_owned(relay, &owning_zone)) {
-            snprintf(why_buf, sizeof(why_buf), "is now assigned to zone %u", (unsigned)owning_zone);
+            snprintf(why_buf, sizeof(why_buf), "is now assigned to zone %u", (unsigned)owning_zone + 1u);
             why = why_buf;
         } else if (pr->temp_source == 1 && pr->temp_cmp != ON_OFF_TEMP_CMP_NONE) {
             /* A temperature axis reads the aux's own thermocouple zone out
@@ -632,7 +1027,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                 why = "has a temperature rule but no thermocouple zone set";
             } else if (!(p.zone_mask & (1u << ax.tc_zone))) {
                 snprintf(why_buf, sizeof(why_buf), "reads zone %u's thermocouple, which is not in this profile",
-                         (unsigned)ax.tc_zone);
+                         (unsigned)ax.tc_zone + 1u);
                 why = why_buf;
             }
         }
@@ -682,12 +1077,29 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             xSemaphoreGive(s_exec.lock);
             if (err_msg) {
                 snprintf(err_msg, err_cap,
-                         "zone %u has no absolute temperature ceiling configured (max_temp_c is 0) -- "
-                         "set Max Temp (C) for this zone in Settings > Zones before firing it",
-                         missing_zone);
+                         "zone %u has no absolute temperature ceiling configured (its Max Temp is 0) -- "
+                         "set Max Temp for this zone in Settings > Zones before firing it",
+                         (unsigned)missing_zone + 1u);
             }
             return false;
         }
+    }
+
+    /* A finished firing is recorded on the tick AFTER it ends (up to one tick period) and then saved outside
+     * the lock. Starting inside that window would wipe the per-run fields the record and adaptive tune still
+     * read (or skip the record entirely), so refuse until it is saved. Before done_snap: nothing to restore.
+     * (FAULTED is refused above until acknowledged; the acknowledging halt path finalizes it.) */
+    if (s_exec.run_end_busy || (s_exec.state == PROFILE_EXEC_DONE && !s_exec.fs_persisted)) {
+        xSemaphoreGive(s_exec.lock);
+        if (err_msg) snprintf(err_msg, err_cap, "the last firing is still being saved -- try again in a few seconds");
+        return false;
+    }
+    /* Decision 70, TOCTOU: a firing that ended between the unlocked latch check above and this lock noted its block mask just now (RAM
+     * pending, no stamp lookup, safe under the lock); refuse on it here too. */
+    if (tc_suspect_pending_block(usable_zones, err_msg, err_cap)) {
+        xSemaphoreGive(s_exec.lock);
+        s_start_refusal_item = "tc_suspect";
+        return false;
     }
 
     if (s_exec.state == PROFILE_EXEC_DONE) {
@@ -702,10 +1114,40 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     }
 
     s_exec.profile = p;
-    s_exec.profile_id = profile_id;
+    /* The drop record is committed with the profile, under s_exec.lock, and rewritten on EVERY start that gets this
+     * far (0/OK when nothing was dropped): a clean run after a dropped one must not report the old drop. */
+    s_exec.trim_drop_mask = trim_drop_mask;
+    s_exec.trim_drop_why = (uint8_t)trim_drop_why;
+    s_exec.trim_drop_zone = trim_drop_zone;
+    s_exec.profile_id = at_run ? (uint8_t)PROFILE_EXEC_AT_PROFILE_ID : profile_id;
+    s_exec.at_run = at_run; /* rewritten by every start: a normal start clears it */
+    s_exec.at_aux_enabled = at_run && at_cfg != NULL && at_cfg->aux_enabled;
+    memset(s_exec.at_zone, 0, sizeof(s_exec.at_zone));
+    memset(s_exec.at_on_ticks, 0, sizeof(s_exec.at_on_ticks)); /* E3h */
+    s_exec.at_held_mask = 0;
+    s_exec.at_ticks = 0;
+    s_exec.at_last_snap_tick = xTaskGetTickCount();
+    s_exec.at_hb_tick = 0; /* E3o (M1) */
+    s_exec.at_stop_off = false; /* M1: a stale Stop flag never reaches a new run's relays */
+    s_exec.at_relay_mask = 0u; /* E3o (M4) */
+    s_exec.at_end_hold_req = false;
+    s_exec.at_stretching = false;
     s_exec.segment_index = 0;
     s_exec.dwelling = false;
+    s_exec.hold_clock_started = false;
+    s_exec.resume_step = false; /* PAUSEFIX: a new run never inherits a resume that was not ticked */
+    s_exec.resume_climb = false;
+    exec_pausefix_reset(false);
+    s_exec.hh_arrived = false;
+    s_exec.hh_wall_s = 0.0f;
+    s_exec.hh_end_s = 0;
+    s_exec.hh_median_end = false;
     s_exec.dwell_arrived_hot = false;
+    s_exec.hot_win_s = 0.0f;
+    s_exec.hot_ref_c = NAN;
+    s_exec.hot_stop_c = 0.0f;
+    s_exec.hot_stop_zone = -1;
+    s_exec.hot_stop_seg = 0;
     s_exec.segment_elapsed_s = 0;
     s_exec.segment_elapsed_rem_ms = 0;
     s_exec.ramp_lock_held = false;
@@ -717,6 +1159,31 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.mode_state_fault_latched = false;
     memset(s_exec.stretch_by_segment_s, 0, sizeof(s_exec.stretch_by_segment_s));
     s_exec.stretch_total_s = 0.0f;
+    s_exec.arrival_wait_s = 0.0f;
+    s_exec.arrival_gate_seg = -1;
+    s_exec.arrival_gate_waited = false; /* INTBAND LOW-1: the last gate result of the previous firing must not carry into this one */
+    s_exec.finish_short_run = false;
+    s_exec.g1_alone_left_s = 0.0f; /* TCTWO-ALONE */
+    s_exec.g1_alone_lost = 0u;
+    s_exec.finish_short_quiet = false;
+    s_exec.finish_short_zones = 0u;
+    s_exec.arrival_budget_out = false;
+    memset(&s_exec.j7w, 0, sizeof(s_exec.j7w)); /* onezone1a: the J7 rise window starts empty in every run */
+    wzr_reset(&s_exec.wzr); /* WP-WZ: per-run release state; the cone-set cache is keyed on the schedule */
+    memset(&s_exec.wzr_cones, 0, sizeof(s_exec.wzr_cones));
+    memset(s_exec.wzr_arr_s, 0, sizeof(s_exec.wzr_arr_s));
+    s_exec.wzr_finish_req = false;
+    s_exec.wzr_lowered = false;
+    s_exec.wzr_cand = 0;
+    s_exec.wzr_cand_seen = 0;
+    s_exec.wzr_backoff_mask = 0;
+    s_exec.lb_resp_done = s_exec.lb_reheat = false; s_exec.lb_run_s = 0.0f; s_exec.lb_resp_s = 0.0f; s_exec.lb_need_s = 0.0f;
+    s_exec.lb_seg = 0; s_exec.lb_deferred_run = false; s_exec.pk_defer = false; s_exec.sagw_used_s = 0.0f; s_exec.sagw_last_s = -1.0f; s_exec.sagw_mask = 0u; s_exec.lb_why = 0u; s_exec.lb_verdict_mask = 0; s_exec.lb_defer_tick = false; s_exec.lb_reheat_pause = false; s_exec.paused_run = false; s_exec.pause_end_waited = false; s_exec.lb_gap = false; s_exec.lb_gap_s = s_exec.lb_over_s = s_exec.lb_reheat_s = 0.0f; s_exec.lb_gap_n = 0; /* LEADBACK round 3: per run (a power-cut resume is a new run) */
+    s_exec.wzr_low_c = 0.0f;
+    s_exec.wzr_nocand_s = 1.0e9f;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.zones[zi].weak_released = false; s_exec.zones[zi].lead_backoff_c = 0.0f; } /* the deferral state (wzr_defer_*) is zeroed by the zone memset below */
+    arrival_finish_short_clear_all(&s_exec);
+    s_exec.target_shortfall_c = 0.0f; /* EA C3: per-run, like the stretch budget it reports on */
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit -- a previous run's last
      * applied spend has no meaning against a freshly (re)started schedule,
      * same "starts owing nothing" reasoning as stretch_total_s just above.
@@ -724,6 +1191,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * memset(s_exec.zones, ...) a few lines down. */
     s_exec.dwell_credit_applied_s = 0.0f;
     s_exec.fault_reason[0] = '\0';
+    s_exec.fault_zone = -1;
     s_exec.pause_reason[0] = '\0';
     s_exec.fault_guard = THERMAL_GUARD_TRIP_NONE;
     s_exec.global_fault_source = 0;
@@ -753,6 +1221,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * (which segment was active, what its remaining_s countdown was) has no
      * meaning against a freshly (re)started schedule. */
     memset(s_exec.io_segs, 0, sizeof(s_exec.io_segs));
+    exec_publish_step_relay_mask();
     /* Warm-start state, same "starts owing nothing" reasoning -- overwritten
      * below if this run actually warm-starts. */
     s_exec.warm_started = false;
@@ -768,7 +1237,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.ambient_c = FALLBACK_AMBIENT_C;
     s_exec.ambient_from_cj = false;
 
-    memset(s_exec.zones, 0, sizeof(s_exec.zones)); /* also zeros every zone's fs_* accumulator */
+    memset(s_exec.zones, 0, sizeof(s_exec.zones)); /* also zeros every zone's fs_* accumulator and hw state */
+    s_exec.hw_live = false; /* set again at the commit point below */
 
     /* PID_EXPANSION_PLAN.md Phase 7a: fresh firing-stats accumulator for
      * this run. fs_target_min_c/max_c start NAN (not 0) so the first
@@ -778,14 +1248,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.fs_target_min_c = NAN;
     s_exec.fs_target_max_c = NAN;
     s_exec.fs_persisted = false;
-    {
-        time_t now = time(NULL);
-        /* time(NULL) before SNTP sync reads as a small epoch offset (ESP-IDF
-         * boots the RTC near 0), not a plausible 2020s+ date -- treat
-         * anything before 2020-01-01 UTC (1577836800) as "unsynced" and
-         * store 0 rather than a misleadingly precise-looking fake date. */
-        s_exec.run_started_unix_s = (now >= (time_t)1577836800) ? (uint32_t)now : 0u;
-    }
+    s_exec.run_started_unix_s = exec_utc_now_or_zero(); /* 0 = the clock is not set yet; the record is dated later (firing_stats_build_record) */
+    s_exec.run_start_tick_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 
     /* Sampled BEFORE the per-zone config read below, not after (TODO.md
      * 6A.7): zones_http.c's writers don't take s_exec.lock, so an edit
@@ -814,7 +1278,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * same cheap seed as before. */
     {
         uint32_t gen = live_profile_generation();
-        s_exec.live_edit_generation = live_profile_has_pending_for_origin(profile_id) ? (gen - 1u) : gen;
+        live_pending_origin = !at_run && live_profile_has_pending_for_origin(profile_id); /* WP7a: one cfg_fs read, reused by the hot start */
+        s_exec.live_edit_generation = live_pending_origin ? (gen - 1u) : gen;
     }
 
     /* TODO.md 6A.5 load-staggering: n_zones for the phase-offset formula
@@ -919,6 +1384,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         for (uint8_t b = 0; b < AUX_OUTPUTS_COUNT; b++) {
             if (aux_seen_mask & (1u << b)) n_aux++;
         }
+        /* RELAYSTEP L2: relay steps are not counted here. A step is never denied its relay and holds it for part of
+         * the firing only, so it cannot lock an on/off device out for the whole run; the tick loop counts it. */
         if (n_aux > 0 && (uint16_t)n_on_off_zones + n_aux >= cap_for_on_off_check) {
             run_refuse_unlock(done_snap);
             if (err_msg) {
@@ -973,7 +1440,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * still names it live. The message fits the HTTP start handler's 128 B
      * err_msg (dashboard_exec_http.c) so the remedy is not truncated away. */
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-        if (profile_id >= PROFILE_BUILTIN_ID_BASE) break;
+        if (profile_id >= PROFILE_BUILTIN_ID_BASE && !at_run) break; /* L2: 0xFF is not a builtin */
         if (!(p.zone_mask & (1u << zi)) || !zone_is_on_off(zi)) continue;
         bool any_rule = false;
         for (uint8_t ri = 0; ri < p.on_off_rule_count && ri < PROFILE_MAX_ON_OFF_RULES; ri++) {
@@ -989,7 +1456,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             snprintf(err_msg, err_cap,
                      "zone %u is typed on/off but no on/off rule in this profile targets it: "
                      "add one, drop it from the mask, or make it a heater",
-                     (unsigned)zi);
+                     (unsigned)zi + 1u);
         }
         ESP_LOGW(PE_TAG, "refusing run: on/off zone %u has no on/off rule in any of %u segment(s)",
                  zi, (unsigned)p.segment_count);
@@ -1036,8 +1503,20 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         z->pid_cfg = (pid_cfg_t){
             .kp = kp, .ki = ki, .kd = kd,
             .d_filter_tau_s = PID_D_FILTER_TAU_S, .b = PID_SETPOINT_WEIGHT_B,
-            .pid_range_c = PID_FUNCTIONAL_RANGE_C,
+            .pid_range_c = PID_FUNCTIONAL_RANGE_C, /* keep_integral: zone_refresh_pid_range() */
         };
+        if (at_run && at_cfg != NULL) {
+            /* E3g (Q7): bootstrap gains and the wide range, RAM only; reload_zone_config() never replaces them. */
+            const profile_exec_at_zone_cfg_t *ac = &at_cfg->zone[zi];
+            s_exec.at_zone[zi].kp = ac->kp;
+            s_exec.at_zone[zi].ki = ac->ki;
+            s_exec.at_zone[zi].kd = ac->kd;
+            s_exec.at_zone[zi].pid_range_c = ac->pid_range_c;
+            z->pid_cfg.kp = ac->kp;
+            z->pid_cfg.ki = ac->ki;
+            z->pid_cfg.kd = ac->kd;
+            z->pid_cfg.pid_range_c = ac->pid_range_c;
+        }
         pid_reset(&z->pid_state);
         z->fuzzy_prev_effective_ki = 0.0f;
         /* ADAPTIVE_FUZZY_EVALUATION.md sec 3, N3: a limit cycle from a
@@ -1051,13 +1530,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
          * firing did before this existed -- see zone_load_model(). */
         (void)zone_load_model(zi);
 
-        float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
-        zones_config_get_heater_cfg(zi, &window_ms, &min_on_ms, &min_off_ms);
-        z->heater_cfg = (heater_output_cfg_t){
-            .window_ms = (window_ms > 0.0f) ? (uint32_t)window_ms : HEATER_WINDOW_MS,
-            .min_on_ms = (min_on_ms > 0.0f) ? (uint32_t)min_on_ms : HEATER_MIN_ON_MS,
-            .min_off_ms = (min_off_ms > 0.0f) ? (uint32_t)min_off_ms : HEATER_MIN_OFF_MS,
-        };
+        z->heater_cfg = zone_heater_cfg_for_zone(zi); /* ONESETUP: the one derivation, shared with the autotune relay phase */
         heater_output_reset(&z->heater_state);
         if ((z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY) &&
             n_active_zones > 1) {
@@ -1066,68 +1539,9 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
         active_rank++;
 
-        float max_temp_c = 0.0f, min_temp_c = -20.0f, sanity_rate = 0.0f;
-        float cross_zone_delta_c = 0.0f;
-        zones_config_get_temp_limits(zi, &max_temp_c, &min_temp_c);
-        zones_config_get_sanity_rate(zi, &sanity_rate);
-        zones_config_get_cross_zone_delta(zi, &cross_zone_delta_c);
-        /* TODO.md 6A.3's remaining named thresholds: raw pass-through, 0 and
-         * all, straight from zones_config_get_guard_thresholds() -- unlike
-         * sanity_rate_c_per_min above (whose 0->default substitution happens
-         * HERE, at the caller), these substitute inside thermal_guard.c
-         * itself (effective_f()/effective_ticks()), so there is exactly one
-         * place that owns each fallback constant rather than two copies that
-         * can drift apart. */
-        float wd_window_s = 0.0f, wd_rate = 0.0f, off_settle_s = 0.0f, runaway_rate = 0.0f;
-        float runaway_margin = 0.0f, drift_period_s = 0.0f, debounce_ticks = 0.0f, frozen_window_s = 0.0f;
-        zones_config_get_guard_thresholds(zi, &wd_window_s, &wd_rate, &off_settle_s, &runaway_rate,
-                                          &runaway_margin, &drift_period_s, &debounce_ticks, &frozen_window_s);
-        /* The five v8 overrides, same raw pass-through: thermal_guard.c owns
-         * every 0->default substitution. */
-        float progress_duty_min = 0.0f, progress_window_s = 0.0f, drift_hysteresis_c = 0.0f;
-        float frozen_eps_c = 0.0f, cross_zone_period_s = 0.0f;
-        zones_config_get_guard_extra(zi, &progress_duty_min, &progress_window_s, &drift_hysteresis_c,
-                                     &frozen_eps_c, &cross_zone_period_s);
-        /* Guard 1's arrival band (ZONES_CFG_VERSION 21->22, docs/audits/
-         * consumer_without_producer_2026-09-06.md finding 1): unlike the
-         * five v8 overrides above, this one's own getter already does the
-         * 0->default substitution (same shape as error_band_c/rate_band_c_
-         * per_s, since there is no "no band" answer guard 1's arrival test
-         * can accept) -- so the value handed to thermal_guard_cfg_t here is
-         * already final, and thermal_guard.c's own effective_f(cfg->
-         * progress_band_c, PROGRESS_BAND_C) substitution is now a no-op in
-         * practice for this field (kept anyway, defence in depth, same as
-         * every other guard threshold). */
-        float progress_band_c = 0.0f;
-        zones_config_get_progress_band_c(zi, &progress_band_c);
-        z->guard_cfg = (thermal_guard_cfg_t){
-            .max_temp_c = max_temp_c, .min_temp_c = min_temp_c,
-            .sanity_rate_c_per_min = (sanity_rate > 0.0f) ? sanity_rate : PROFILE_EXECUTOR_DEFAULT_SANITY_RATE_C_PER_MIN,
-            .wrong_dir_window_s = wd_window_s,
-            .wrong_dir_rate_c_per_min = wd_rate,
-            .off_settle_s = off_settle_s,
-            .runaway_rate_c_per_min = runaway_rate,
-            .runaway_margin_c = runaway_margin,
-            .drift_period_s = drift_period_s,
-            .sensor_fault_debounce_ticks = debounce_ticks,
-            .frozen_window_s = frozen_window_s,
-            /* Guard 8: whatever the operator entered on the zones page, and
-             * 0 (the default) still means disabled. No substituted default
-             * here on purpose -- the number is supposed to come from a
-             * measured cross-gain matrix (TODO.md 6A.5's last bullet), so
-             * the firmware offers the field rather than inventing a value.
-             * The period is now an operator field too (v8): 0 still means
-             * thermal_guard.c's CROSS_ZONE_PERIOD_S_DEFAULT (600 s), so a
-             * board that never sets it behaves exactly as before. */
-            .cross_zone_max_delta_c = cross_zone_delta_c,
-            .cross_zone_period_s = cross_zone_period_s,
-            .progress_duty_min = progress_duty_min,
-            .progress_window_s = progress_window_s,
-            .drift_hysteresis_c = drift_hysteresis_c,
-            .frozen_eps_c = frozen_eps_c,
-            .progress_band_c = progress_band_c,
-        };
+        zone_guard_cfg_for_zone(zi, true, &z->guard_cfg); /* ONESETUP: the one guard configuration, shared with the autotune relay phase */
         thermal_guard_reset(&z->guard_state);
+        ridethru_zone_reset(z); /* decision 71 */
         /* docs/ON_OFF_ZONE.md sec 5: "Resume starts every on/off device
          * in its fail-safe state and quasi_dwell = false". This is the fresh-run
          * reset only: profile_executor_resume() (profile_executor_status.c)
@@ -1173,6 +1587,11 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         s_exec.ambient_c = ambient_c_captured;
         s_exec.ambient_from_cj = true;
     }
+    /* g3lag M1 / ctnormdrift: the CT plausibility latch and the drift notice are per run, and per ZONE of this run: a single-zone autotune session on another zone
+     * keeps its own state (atrelayct). */
+    profile_executor_at_g3_phase_begin(p.zone_mask, false);
+    profile_executor_ncn_run_start(); /* L3: every zone's no-current notice, not only this run's zones */
+    at_bp_run_init(at_run ? at_cfg : NULL, p.zone_mask); /* E3i: clears every zone's state; inits the bootstrap zones */
 
     /* Warm-start (PROFILES.md, owner request 2026-08-30): decide once, here,
      * before the ramp-lock/segment-stepping machinery ever runs its first
@@ -1183,32 +1602,14 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * overridden) when the plan actually warm-started -- the "not
      * warm-started" branch leaves every one of those exactly as the
      * pre-feature code already set them, byte-for-byte. */
-    uint8_t warm_replay_end = 0;
-    {
-        profile_warm_start_plan_t plan = profile_executor_plan_warm_start(&p, warm_start_coolest_c);
-        if (plan.warm_started) {
-            s_exec.segment_index = plan.entry_segment_index;
-            s_exec.dwelling = plan.entry_dwelling;
-            s_exec.segment_elapsed_s = plan.entry_segment_elapsed_s;
-            s_exec.segment_elapsed_rem_ms = 0;
-            baseline_target_c = plan.entry_target_c;
-
-            s_exec.warm_started = true;
-            snprintf(s_exec.warm_start_reason, sizeof(s_exec.warm_start_reason),
-                     "starting at segment %u -- kiln already at %.1f C",
-                     (unsigned)plan.entry_segment_index + 1, (double)warm_start_coolest_c);
-            ESP_LOGI(PE_TAG, "warm start: %s (dwelling=%d, entry target %.1fC, %lus into the entry segment)",
-                     s_exec.warm_start_reason, (int)plan.entry_dwelling, (double)plan.entry_target_c,
-                     (unsigned long)plan.entry_segment_elapsed_s);
-
-            warm_replay_end = plan.entry_segment_index; /* replayed after the last refusal, below */
-        }
-    }
+    const uint8_t warm_replay_end = run_apply_warm_start(&p, at_run, warm_start_coolest_c, &baseline_target_c);
 
     s_exec.target_c = baseline_target_c;
     s_exec.run_start_c = baseline_target_c;
     s_exec.total_elapsed_s = 0;
     s_exec.total_elapsed_rem_ms = 0;
+    runk_clear(&s_runk); /* COOLING M1: a new run's list; a run that starts mid-profile after a restart says so */
+    if (s_exec.warm_started) runk_mark_unknown(&s_runk);
 
     /* PID_EXPANSION_PLAN.md sec 3.6d: seed every zone's own capped setpoint
      * at the same value s_exec.target_c starts this run/warm-start from --
@@ -1278,6 +1679,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
 
     TickType_t now = xTaskGetTickCount();
     s_exec.prev_control_tick = now;
+    s_exec.hw_prev_tick = now;
+    s_exec.hw_live = true; /* heat-work estimate integrates from here through the cooling tail */
     s_exec.history_run_start_tick = now;
     s_exec.history_last_sample_tick = now;
     history_buf_ensure_alloc();
@@ -1294,7 +1697,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * in the other direction (their own profile_executor_zone_is_active()
      * peek, made before s_at.lock). relay_authority_zone_claim_begin() is the
      * atomic close: a single spinlock-protected test-and-set against
-     * autotune_begin_run_locked()'s matching call, keyed by this profile's
+     * the all-zones start's matching call, keyed by this profile's
      * zone_mask. Deliberately NOT the RELAY_HEAT_ZONE_CLAIM_* pair used a few
      * lines below -- see relay_authority_zone_claim_begin()'s own doc comment
      * (relay_authority.h) for why that pair is the wrong arbiter for this
@@ -1319,7 +1722,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                 }
                 snprintf(err_msg, err_cap, "zone %u has an autotune run active -- it cannot run at the "
                                            "same time as a profile (TODO.md 6A.5)",
-                         conflict_zone);
+                         (unsigned)conflict_zone + 1u);
             }
             return false;
         }
@@ -1537,7 +1940,10 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * as the executor's own per-aux state (OFF, never actuated) -- the two
      * halves of that pair must agree before the first decision. */
     {
-        uint8_t aux_take = (uint8_t)(aux_outputs_cfg_enabled_mask() | s_exec.aux_claim_mask);
+        /* E3g: an autotune run leaves aux outputs untouched unless the option is set. */
+        uint8_t aux_take = (at_run && !s_exec.at_aux_enabled)
+                               ? s_exec.aux_claim_mask
+                               : (uint8_t)(aux_outputs_cfg_enabled_mask() | s_exec.aux_claim_mask);
         s_exec.aux_claim_mask = aux_take;
         s_exec.claimed_relay_mask |= aux_take;
         s_exec.aux_off_pending = false;
@@ -1552,11 +1958,24 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                  * operator left it until the first rule decision. */
                 s_exec.aux_off_pending = true;
             } else {
-                relay_off_tracker_note_write(aux_take, 0);
+                /* off time: stamped by the recorder in kiln_io.c (RELAYREC) */
             }
         }
     }
     relay_authority_claim_mask(s_exec.claimed_relay_mask, RELAY_OWNER_PROFILE);
+
+    /* LCDIDLE: the whole-firing kiln log starts HERE, under the lock, in the same step that makes the run RUNNING: after the last refusal (a
+     * refused start never erases the last firing's curve) and in one step with the state (the LCD feeder can never see a new run with the old log
+     * or a half-started one). A normal firing and an all-zones autotune both come through here, once. The zones averaged are this run's. */
+    if (s_exec.klog.temp_dc == NULL) ktl_init_rows(&s_exec.klog, s_exec.klog_temp, s_exec.klog_set, s_exec.klog_row); /* a harness that built s_exec without profile_executor_start() */
+    ktl_start(&s_exec.klog, profile_executor_mono_s(), KTL_FIRING);
+    s_exec.klog_mask = KLOG_MASK_SET;
+    s_exec.klog_rows_mask = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (s_exec.zones[zi].active) { s_exec.klog_mask |= (uint8_t)(1u << zi); s_exec.klog_rows_mask |= (uint8_t)(1u << zi); }
+    }
+    s_exec.klog_live_c = NAN;
+    memset(&s_exec.klog_acc, 0, sizeof(s_exec.klog_acc));
 
     /* Ask the safety processor to permit heating -- i.e. close K4. THE fix
      * of 2026-08-29: this call did not exist, so every firing this firmware
@@ -1583,6 +2002,10 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * run, so asking for heat a few instructions later, lock-free, is the
      * same "definitely RUNNING, ask for K4" sequence from every caller's
      * point of view. */
+    if (at_run) {
+        s_exec.at_board_lock = true; /* held through the hand-over gap until halt() or the engine clears it */
+    }
+    exec_witness_run_start(at_run, live_pending_origin, &p); /* WP7a: out of line (bx_flash_worker stack path); after the last refusal */
     s_exec.state = PROFILE_EXEC_RUNNING;
     run_snapshot_buf_t start_snap;
     capture_run_snapshot(&start_snap);
@@ -1601,7 +2024,10 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     /* First write of this run's breadcrumb, and the one that overwrites any
      * previous run's record in flash. From here on the stored record says a
      * firing is in progress until something records an ending. */
-    run_state_note(RUN_STATE_PHASE_RUNNING, &start_snap.snap);
+    exec_run_state_note(RUN_STATE_PHASE_RUNNING, &start_snap.snap);
+    /* L8: the early consume is deliberate: the stored record now says RUNNING, so the interrupted-boot latch has done its job (only a real
+     * firing consumes it; autotune and refused starts do not). */
+    if (!at_run) run_state_boot_interrupted_consume();
 
     ESP_LOGI(PE_TAG, "profile '%s' (id %u, zone_mask 0x%02X) running", p.name, profile_id, p.zone_mask);
     return true;

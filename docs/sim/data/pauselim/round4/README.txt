@@ -1,0 +1,1 @@
+Round 4 gate rows (host simulation). gate.py runs one group of rows on a base build (origin/dev 2a0bb9dac) and the final build; paths in it are the scratch paths of the run. cmp.py prints base against final.

@@ -6,6 +6,7 @@
 #include "esp_log.h"
 #include "hal_kv.h"
 #include "nvs_key_check.h"
+#include "kiln/kiln_crc32.h"
 
 static const char *TAG = "pico_upd_attempts";
 
@@ -51,28 +52,10 @@ typedef struct {
 
 typedef char pua_record_size_check[(sizeof(pico_update_attempts_record_t) == 24) ? 1 : -1];
 
-/* Table-less CRC32 (IEEE 802.3/zlib polynomial) -- copied from
- * boot_guard.c's crc32_compute() rather than shared, so this module builds
- * standalone the same way boot_guard.c does for its own host tests. Verified
- * against the same "123456789" -> 0xCBF43926 vector in
- * test_pico_update_attempts.c. */
-static uint32_t crc32_compute(const void *data, size_t len)
-{
-    const uint8_t *p = (const uint8_t *)data;
-    uint32_t crc = 0xFFFFFFFFu;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= p[i];
-        for (int b = 0; b < 8; b++) {
-            uint32_t mask = -(crc & 1u);
-            crc = (crc >> 1) ^ (0xEDB88320u & mask);
-        }
-    }
-    return ~crc;
-}
 
 static uint32_t record_crc(const pico_update_attempts_record_t *rec)
 {
-    return crc32_compute(rec, offsetof(pico_update_attempts_record_t, crc32));
+    return kiln_crc32_le(0, (const uint8_t *)rec, offsetof(pico_update_attempts_record_t, crc32));
 }
 
 static bool record_is_valid(const pico_update_attempts_record_t *rec)
@@ -106,7 +89,7 @@ uint32_t pico_update_attempts_pair_hash(const char *expected, const uint8_t *obs
         memcpy(scratch + off, observed, observed_len);
     }
     off += observed_len;
-    return crc32_compute(scratch, off);
+    return kiln_crc32_le(0, (const uint8_t *)scratch, off);
 }
 
 static hal_status_t persist_record(uint32_t pair_hash, uint32_t count, bool failed, int last_slot)

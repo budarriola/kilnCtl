@@ -121,6 +121,41 @@ static void run_setter_hook(void (**hook)(void))
     if (h) h();
 }
 
+/* C1: provenance stub (default ISOLATED = pre-C1 behaviour); the *_and_pid_checked stub records what was written. */
+static uint8_t s_c1_model_source[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+/* C3: no loss model, no fit context in this harness (adaptive_tune_model.c only normalises when both exist). */
+static uint8_t s_c3_loss_source = 0;
+static float s_c3_loss_alpha = 0.0f, s_c3_loss_beta = 0.0f, s_c3_loss_amb = 0.0f, s_c3_loss_lo = 0.0f, s_c3_loss_hi = 0.0f;
+static float s_c3_fit_temp = -273.15f, s_c3_fit_amb = -273.15f;
+static float s_c3_max_temp = 1300.0f;
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
+{
+    (void)zone_index;
+    *out_source = s_c3_loss_source; *out_alpha = s_c3_loss_alpha; *out_beta = s_c3_loss_beta;
+    *out_t_amb_c = s_c3_loss_amb; *out_t_lo_c = s_c3_loss_lo; *out_t_hi_c = s_c3_loss_hi;
+    return true;
+}
+
+bool zones_config_get_model_fit_context(uint8_t zone_index, float *out_fit_temp_c, float *out_fit_ambient_c)
+{
+    (void)zone_index;
+    *out_fit_temp_c = s_c3_fit_temp; *out_fit_ambient_c = s_c3_fit_amb;
+    return true;
+}
+
+float zones_config_peek_slot_max_temp_c(uint8_t zone_index)
+{
+    (void)zone_index;
+    return s_c3_max_temp;
+}
+
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
+{
+    if (!out_source || zone_index >= 8) return false;
+    *out_source = s_c1_model_source[zone_index];
+    return true;
+}
 bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
     if (zone_index >= TEST_MAX_ZONES) return false;
@@ -307,10 +342,14 @@ bool zones_config_set_adaptive_tune_enabled(uint8_t zone_index, bool enabled)
 // "own it here" convention as everything else on this page. Defaults to
 // IDLE (no firing), matching a board that has never run a profile.
 static profile_exec_state_t s_fake_exec_state = PROFILE_EXEC_IDLE;
+static uint8_t s_fake_exec_finish_short; // W-E: the executor's packed finish_short byte (PE_FS_*)
+static float s_fake_exec_stretch_total_s; // ELEMENT_AGING C6: executor's ramp_stretch_total_s for the run just ended
 void profile_executor_get_status(profile_exec_status_t *out)
 {
     memset(out, 0, sizeof(*out));
     out->state = s_fake_exec_state;
+    out->ramp_stretch_total_s = s_fake_exec_stretch_total_s;
+    out->finish_short = s_fake_exec_finish_short;
 }
 /* adaptive_tune_revert() now calls this narrow accessor instead of the
  * full-struct getter (2026-09-22 exec-status stack-local audit) -- derives
@@ -414,16 +453,21 @@ static float q1(float c) { return roundf(c * 10.0f) / 10.0f; }
 
 static void reset_module_state(void)
 {
+    s_c3_loss_source = 0; s_c3_loss_alpha = s_c3_loss_beta = s_c3_loss_amb = s_c3_loss_lo = s_c3_loss_hi = 0.0f;
+    s_c3_fit_temp = s_c3_fit_amb = -273.15f; s_c3_max_temp = 1300.0f;
     memset(adaptive_tune_zones, 0, sizeof(adaptive_tune_zones));
     memset(s_fake_zone_cfg, 0, sizeof(s_fake_zone_cfg));
     memset(s_fake_adaptive_enabled, 0, sizeof(s_fake_adaptive_enabled));
     s_fake_exec_state = PROFILE_EXEC_IDLE;
+    s_fake_exec_stretch_total_s = 0.0f;
+    s_fake_exec_finish_short = 0u;
     memset(s_fake_coupling, 0, sizeof(s_fake_coupling));
     memset(s_fake_coupling_tau, 0, sizeof(s_fake_coupling_tau));
     memset(s_fake_coupling_dead, 0, sizeof(s_fake_coupling_dead));
     for (int i = 0; i < TEST_MAX_ZONES; i++) {
         s_fake_zone_cfg[i].tau_s = 200.0f;
         s_fake_zone_cfg[i].dead_time_s = 20.0f;
+        s_fake_zone_cfg[i].kp = 2.0f; // C2: adaptive rescales the live gains, so a fixture needs a positive Kp
     }
     memset(adaptive_tune_joint_ring, 0, sizeof(adaptive_tune_joint_ring));
     adaptive_tune_joint_ring_count = 0;
@@ -586,7 +630,11 @@ void run_test_adaptive_tune(void)
 
     TEST_SECTION("adaptive_tune: refinement improves the estimate");
     test_refinement_improves_gain_estimate_on_known_plant();
+    test_c3_dwell_rise_normalised_to_the_fit_temperature();
+    test_adaptive_apply_keeps_accepted_rule_ratios();
+    test_adaptive_apply_refuses_zero_kp();
     test_repeated_accepted_refinements_stay_within_baseline_envelope();
+    test_k_dc_above_old_2500_bound_refines_and_abs_max_refuses();
     test_adversarial_refinement_sequences_stay_within_baseline_envelope();
 
     TEST_SECTION("adaptive_tune: coupled identification -- pure fit");
@@ -668,6 +716,16 @@ void run_test_adaptive_tune(void)
     test_migrate_pulls_old_mask_into_zone_config();
     test_migrate_does_not_reconsult_old_mask_after_first_migration();
     test_migrate_handles_absent_old_key();
+
+    TEST_SECTION("adaptive_tune: ELEMENT_AGING C6 (k_dc ratio guards, stretch exclusion, one-shot enable)");
+    test_c6_ratio_freeze_skips_writes();
+    test_c6_ratio_above_freeze_still_applies();
+    test_c6_freeze_refuses_update_below_ratio();
+    test_c6_status_ratio_weak_and_frozen();
+    test_c6_stretch_predicate();
+    test_c6_stretched_run_not_training_data();
+    test_finish_short_quiet_run_is_still_not_training_data();
+    test_c6_migration_enables_zones_with_model_once();
 
     TEST_SECTION("adaptive_tune: U1 one-click revert");
     test_revert_restores_exact_prior_gains_and_ki_baseline();
@@ -919,8 +977,9 @@ int main(void)
 static bool s_stub_claim_busy = false; /* models the real setter's in-lock heat-claim re-check */
 zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, float k_dc, float tau_s,
                                                           float dead_time_s, float kp, float ki, float kd,
-                                                          const float *expect_prior_pid)
+                                                          const float *expect_prior_pid, uint8_t model_source)
 {
+    if (zone_index < 8) s_c1_model_source[zone_index] = model_source;
     if (s_stub_claim_busy) {
         return ZONES_SET_BUSY_RUNNING;
     }

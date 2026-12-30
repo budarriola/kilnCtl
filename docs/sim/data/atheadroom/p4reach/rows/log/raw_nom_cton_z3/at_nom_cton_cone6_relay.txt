@@ -1,0 +1,45 @@
+## owner_real rehearsal (wizard settings only: tube tau 60, no stored model)
+### variant ownerkiln: q_w 1750 W
+HRCR n=3075 T 935.3 Tst 1222.2 zone 2 P 0.7739 nn 1 slope 0.000000 se 0.000000 Preach 0.7739 thr 0.80 c80 0 rail 1
+HRCR n=3135 T 945.5 Tst 1222.2 zone 2 P 0.7881 nn 2 slope 0.000000 se 0.000000 Preach 0.7881 thr 0.80 c80 0 rail 1
+HRCR n=3195 T 955.7 Tst 1222.2 zone 2 P 0.8048 nn 3 slope 0.000000 se 0.000000 Preach 0.8048 thr 0.80 c80 20 rail 1
+HRCX n=3235 T 962.5 Tst 1222.2 zone 2 P 0.8148 nn 3 slope 0.000000 se 0.000000 Preach 0.8148
+HRCR n=3255 T 965.9 Tst 1222.2 zone 2 P 0.8200 nn 4 slope 0.001519 se 0.000033 Preach 1.2006 thr 0.80 c80 80 rail 1
+HRCR n=3315 T 976.3 Tst 1222.2 zone 2 P 0.8340 nn 5 slope 0.001484 se 0.000028 Preach 1.1920 thr 0.80 c80 140 rail 1
+HRCR n=3375 T 986.8 Tst 1222.2 zone 2 P 0.8472 nn 6 slope 0.001443 se 0.000030 Preach 1.1798 thr 0.80 c80 200 rail 1
+HRCR n=3435 T 997.2 Tst 1222.2 zone 2 P 0.8596 nn 7 slope 0.001401 se 0.000032 Preach 1.1678 thr 0.80 c80 260 rail 1
+HRCR n=3495 T 1008.0 Tst 1222.2 zone 2 P 0.8729 nn 8 slope 0.001369 se 0.000030 Preach 1.1599 thr 0.80 c80 320 rail 1
+HRCR n=3555 T 1018.7 Tst 1222.2 zone 2 P 0.8856 nn 9 slope 0.001342 se 0.000028 Preach 1.1531 thr 0.80 c80 380 rail 1
+HRCR n=3615 T 1029.6 Tst 1222.2 zone 2 P 0.8996 nn 10 slope 0.001324 se 0.000024 Preach 1.1500 thr 0.80 c80 440 rail 1
+HRCR n=3675 T 1040.5 Tst 1222.2 zone 2 P 0.9120 nn 10 slope 0.001285 se 0.000022 Preach 1.1415 thr 0.80 c80 500 rail 1
+HRCR n=3735 T 1051.4 Tst 1222.2 zone 2 P 0.9255 nn 10 slope 0.001245 se 0.000012 Preach 1.1360 thr 0.80 c80 560 rail 1
+HRCR n=3795 T 1062.0 Tst 1222.2 zone 2 P 0.9399 nn 10 slope 0.001232 se 0.000006 Preach 1.1363 thr 0.80 c80 620 rail 1
+HRCR n=3855 T 1072.7 Tst 1222.2 zone 2 P 0.9538 nn 10 slope 0.001234 se 0.000007 Preach 1.1373 thr 0.80 c80 680 rail 1
+HRCR n=3915 T 1082.9 Tst 1222.2 zone 2 P 0.9662 nn 10 slope 0.001239 se 0.000007 Preach 1.1378 thr 0.80 c80 740 rail 1
+HRCR n=3975 T 1093.0 Tst 1222.2 zone 2 P 0.9804 nn 10 slope 0.001254 se 0.000009 Preach 1.1413 thr 0.80 c80 800 rail 1
+HRCR n=4035 T 1102.8 Tst 1222.2 zone 2 P 0.9919 nn 10 slope 0.001262 se 0.000008 Preach 1.1416 thr 0.80 c80 860 rail 1
+HRCR n=4095 T 1112.4 Tst 1222.2 zone 2 P 1.0033 nn 10 slope 0.001266 se 0.000008 Preach 1.1415 thr 0.80 c80 920 rail 1
+HRCR n=4155 T 1121.9 Tst 1222.2 zone 2 P 1.0151 nn 10 slope 0.001266 se 0.000008 Preach 1.1414 thr 0.80 c80 980 rail 1
+HRCR n=4215 T 1131.0 Tst 1222.2 zone 2 P 1.0269 nn 10 slope 0.001269 se 0.000007 Preach 1.1420 thr 0.80 c80 1040 rail 1
+HRCR n=4275 T 1139.7 Tst 1222.2 zone 2 P 1.0370 nn 11 slope 0.001263 se 0.000007 Preach 1.1407 thr 0.80 c80 1100 rail 1
+HRCR n=4335 T 1148.4 Tst 1222.2 zone 2 P 1.0485 nn 11 slope 0.001259 se 0.000007 Preach 1.1409 thr 0.80 c80 1160 rail 1
+HRCR n=4395 T 1156.7 Tst 1222.2 zone 2 P 1.0592 nn 11 slope 0.001252 se 0.000005 Preach 1.1408 thr 0.80 c80 1220 rail 1
+HRCR n=4455 T 1165.1 Tst 1222.2 zone 2 P 1.0678 nn 11 slope 0.001241 se 0.000007 Preach 1.1382 thr 0.80 c80 1280 rail 1
+HRCR n=4515 T 1173.1 Tst 1222.2 zone 2 P 1.0791 nn 11 slope 0.001240 se 0.000007 Preach 1.1397 thr 0.80 c80 1340 rail 1
+HRCR n=4575 T 1180.8 Tst 1222.2 zone 2 P 1.0877 nn 12 slope 0.001238 se 0.000006 Preach 1.1387 thr 0.80 c80 1400 rail 1
+HRCR n=4635 T 1188.5 Tst 1222.2 zone 2 P 1.0984 nn 12 slope 0.001236 se 0.000006 Preach 1.1399 thr 0.80 c80 1460 rail 1
+autotune: state 6 (NOT DONE) flags 0x80000C, ended at 51450 s (14.29 h), T_test 1210 C, dwell 0 s, peak 1228 C, reason "zone 3 or a neighbour: element weak or dead, or TC out of place"
+  start estimate autotune_az_estimate_s(19, T_test, wizard max ramp) = 11.55 h; actual 14.29 h; est - actual -2.74 h
+  phases: RAMP@1s HOLD@26141s CLIMB@29554s SETTLE@46814s; checkpoint tick 29551, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 12230 s remaining
+  first responses own-relay->+1C bottom/mid/top 160 / 123 / 143 s (raw 203 / 156 / 186); k' x1e3 74.298 / 126.331 / 109.968; max duty-pinned stretch 20220 s
+  result zone 0 (bottom): kind 4 flags 0x02000 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x02000 K nan C tau nan s L nan s (ff_l nan, l_meas 156) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x02000 K nan C tau nan s L nan s (ff_l nan, l_meas 186) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  hold duty zone 0: 1200 C model nan / true 0.822; 1285 C model nan / true 0.908;
+  hold duty zone 1: 1200 C model nan / true 0.814; 1285 C model nan / true 0.902;
+  hold duty zone 2: 1200 C model nan / true 0.838; 1285 C model nan / true 0.930;
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

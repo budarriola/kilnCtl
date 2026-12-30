@@ -1,0 +1,11 @@
+exe,key,state,detail,end_h,cones
+base,nopause|ok2|1.0|c6|,FINISHED,,13.928,-0.06/+0.11/-0.07
+fin,nopause|ok2|1.0|c6|,FINISHED,,13.928,-0.06/+0.11/-0.07
+base,nopause|ok3|0.9|c6|,FINISHED,,24.894,-0.38/+0.23/-0.86
+fin,nopause|ok3|0.9|c6|,FINISHED,,24.894,-0.38/+0.23/-0.86
+base,nopause|ok3_1z|0.9|c6|,FINSHORT,,12.525,-3.79/+0.00/+0.00
+fin,nopause|ok3_1z|0.9|c6|,FINSHORT,,12.525,-3.79/+0.00/+0.00
+base,nopause|large|1.0|c6|,FINISHED,,23.263,+0.02/+0.04/+0.05
+fin,nopause|large|1.0|c6|,FINISHED,,23.263,+0.02/+0.04/+0.05
+base,nopause|small|1.0|c6|,UNFINISHED,,24.000,-20.09/-20.07/-20.07
+fin,nopause|small|1.0|c6|,UNFINISHED,,24.000,-20.09/-20.07/-20.07

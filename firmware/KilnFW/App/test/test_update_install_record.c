@@ -411,9 +411,6 @@ static void test_refusal_clear_failure(void)
                "REFUSAL CLEAR: a working clear keeps the specific reason");
 }
 
-static int g_erase_calls;
-static int g_erase_rc;
-static int stale_erase(void) { g_erase_calls++; return g_erase_rc; }
 
 static void refresh_crc(uint8_t b[UPD_INST_RES_SIZE])
 {
@@ -753,19 +750,6 @@ static void test_drop_stale_recorded(void)
                "OA-03: no request -> no result");
 }
 
-static void test_drop_stale(void)
-{
-    g_erase_calls = 0;
-    g_erase_rc = 0;
-    TEST_CHECK(update_install_drop_stale(true, stale_erase) == 0 && g_erase_calls == 1,
-               "DROP STALE: claimed -> request erased");
-    TEST_CHECK(update_install_drop_stale(false, stale_erase) == 1 && g_erase_calls == 1,
-               "DROP STALE: claim busy -> nothing erased");
-    g_erase_rc = -1;
-    TEST_CHECK(update_install_drop_stale(true, stale_erase) == -1, "DROP STALE: erase failure reported");
-    TEST_CHECK(update_install_drop_stale(true, NULL) == -1, "DROP STALE: no erase op fails closed");
-}
-
 static void test_pre_boot(void)
 {
     TEST_SECTION("update_install_record -- recovery pre/post-boot hooks");
@@ -854,6 +838,18 @@ static int a_write(void *c, const uint8_t *b, size_t n)
     return a->write_rc;
 }
 
+static bool g_recheck_ok = true;
+static int g_recheck_calls;
+static bool a_recheck(void *c, char *msg, size_t cap)
+{
+    (void)c;
+    g_recheck_calls++;
+    if (!g_recheck_ok) {
+        snprintf(msg, cap, "install policy re-check refused (refuse_downgrade): test");
+    }
+    return g_recheck_ok;
+}
+
 static bool g_unconfirmed;
 static bool a_unconfirmed(void *c) { (void)c; return g_unconfirmed; }
 
@@ -865,7 +861,7 @@ static void test_prepare_unconfirmed(void)
     memset(&a, 0, sizeof(a));
     a.safe = true;
     a.verified = true;
-    update_install_app_ops_t o = { &a, a_safe, a_stage, a_erase, a_write, a_unconfirmed };
+    update_install_app_ops_t o = { &a, a_safe, a_stage, a_erase, a_write, a_unconfirmed, a_recheck };
     g_unconfirmed = true;
     TEST_CHECK(!update_install_prepare(&o, msg, sizeof(msg), &st) && st == 409 && a.writes == 0 && a.n == 0,
                "OC-04: unconfirmed running image refuses 409, nothing erased or written");
@@ -879,7 +875,23 @@ static void test_prepare(void)
     app_t a;
     char msg[96];
     int st = 0;
-    update_install_app_ops_t o = { &a, a_safe, a_stage, a_erase, a_write };
+    update_install_app_ops_t o = { &a, a_safe, a_stage, a_erase, a_write, NULL, a_recheck };
+
+    // M6: the policy gate is re-run at install time; a refusal writes nothing and surfaces its message.
+    memset(&a, 0, sizeof(a));
+    a.safe = true;
+    a.verified = true;
+    g_recheck_ok = false;
+    g_recheck_calls = 0;
+    TEST_CHECK(!update_install_prepare(&o, msg, sizeof(msg), &st) && st == 409 && a.writes == 0 && a.n == 0 &&
+                   g_recheck_calls == 1 && strstr(msg, "re-check refused") != NULL,
+               "M6: install-time policy re-check refusal: 409, nothing erased or written, reason in msg");
+    g_recheck_ok = true;
+    {
+        update_install_app_ops_t norc = { &a, a_safe, a_stage, a_erase, a_write, NULL, NULL };
+        TEST_CHECK(!update_install_prepare(&norc, msg, sizeof(msg), &st) && st == 500 && a.writes == 0,
+                   "M6: ops without a policy_recheck are refused (500), never installed unchecked");
+    }
 
     memset(&a, 0, sizeof(a));
     a.safe = true;
@@ -1044,7 +1056,6 @@ void run_test_update_install_record(void)
     test_codec();
     test_boot_logic();
     test_pre_boot();
-    test_drop_stale();
     test_drop_stale_recorded();
     test_reason_lcd_fits();
     test_res_versions();

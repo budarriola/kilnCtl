@@ -1,0 +1,34 @@
+ROW q2_stucknoisy_dev_rlat300 | end ('NOT DONE', '48803', '13.56', '1200', 'zone 1: relay guard tripped: relay cycling but only 5.89C swing in 15.0min (need >=8.74C)') | relay_start 47903 | G1AT ('6', '0', '300', '48803', '900', '6', '10C', '1206', '1209', '1210')
+   win1 sw 5.89/bar 8.74
+ROW q2_stuckdrift04_dev_rlat300 | end ('NOT DONE', '48803', '13.56', '1200', 'zone 1: relay guard tripped: relay cycling but only 5.89C swing in 15.0min (need >=8.74C)') | relay_start 47903 | G1AT ('6', '0', '300', '48803', '900', '6', '10C', '1206', '1210', '1211')
+   win1 sw 5.89/bar 8.74
+ROW q2_stucknoisy_dev_rlat900 | end ('NOT DONE', '49703', '13.81', '1200', 'zone 1: relay guard tripped: relay cycling but only 0.30C swing in 15.0min (need >=8.74C)') | relay_start 47903 | G1AT ('6', '0', '900', '49703', '1800', '6', '10C', '1213', '1214', '1214')
+   win1 sw 9.58/bar 8.74 sw 23.74/bar 8.74 sw 26.32/bar 8.74
+   win2 sw 0.30/bar 8.74
+ROW q2_stuckdrift04_dev_rlat900 | end ('NOT DONE', '49703', '13.81', '1200', 'zone 1: relay guard tripped: relay cycling but only 6.19C swing in 15.0min (need >=8.74C)') | relay_start 47903 | G1AT ('6', '0', '900', '49703', '1800', '6', '10C', '1212', '1214', '1214')
+   win1 sw 9.58/bar 8.74 sw 23.74/bar 8.74 sw 26.32/bar 8.74
+   win2 sw 6.19/bar 8.74
+ROW q2_stucknoisy_new_rlat300 | end ('NOT DONE', '49703', '13.81', '1200', 'zone 1: relay guard tripped: relay cycling but only 0.30C swing in 15.0min (need >=4.37C)') | relay_start 47903 | G1AT ('6', '0', '300', '49703', '1800', '6', '10C', '1211', '1216', '1213')
+   win1 sw 5.89/bar 4.37 sw 20.47/bar 4.37 sw 23.29/bar 4.37
+   win2 sw 0.30/bar 4.37
+ROW q2_stuckdrift04_new_rlat300 | end ('DONE', '50132', '13.93', '1200', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 47903 | G1AT ('6', '0', '300', '50132', '2229', '5', '4010C', '1211', '1213', '1221')
+   win1 sw 5.89/bar 4.37 sw 21.18/bar 4.37 sw 24.00/bar 4.37
+   win2 sw 6.19/bar 4.37 sw 28.05/bar 4.37 sw 33.60/bar 4.37
+ROW q2_stucknoisy_new_rlat900 | end ('NOT DONE', '49703', '13.81', '1200', 'zone 1: relay guard tripped: relay cycling but only 0.30C swing in 15.0min (need >=4.37C)') | relay_start 47903 | G1AT ('6', '0', '900', '49703', '1800', '6', '10C', '1213', '1214', '1214')
+   win1 sw 9.58/bar 4.37 sw 23.74/bar 4.37 sw 26.32/bar 4.37
+   win2 sw 0.30/bar 4.37
+ROW q2_stuckdrift04_new_rlat900 | end ('DONE', '49972', '13.88', '1200', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 47903 | G1AT ('6', '0', '900', '49972', '2069', '5', '4010C', '1212', '1214', '1214')
+   win1 sw 9.58/bar 4.37 sw 23.74/bar 4.37 sw 26.32/bar 4.37
+   win2 sw 6.19/bar 4.37 sw 29.53/bar 4.37 sw 34.17/bar 4.37
+ROW q2_stucknoisy_off_rlat300 | end ('DONE', '50252', '13.96', '1200', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 47903 | G1AT ('6', '0', '300', '50252', '2349', '5', '4010C', '1213', '1220', '1213')
+   win1 sw 5.89/bar 0.00 sw 20.47/bar 0.00 sw 23.29/bar 0.00
+   win2 sw 0.30/bar 0.00 sw 30.19/bar 0.00 sw 33.77/bar 0.00
+ROW q2_stuckdrift04_off_rlat300 | end ('DONE', '50132', '13.93', '1200', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 47903 | G1AT ('6', '0', '300', '50132', '2229', '5', '4010C', '1211', '1213', '1221')
+   win1 sw 5.89/bar 0.00 sw 21.18/bar 0.00 sw 24.00/bar 0.00
+   win2 sw 6.19/bar 0.00 sw 28.05/bar 0.00 sw 33.60/bar 0.00
+ROW q2_stucknoisy_off_rlat900 | end ('DONE', '50122', '13.92', '1200', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 47903 | G1AT ('6', '0', '900', '50122', '2219', '5', '4010C', '1214', '1215', '1214')
+   win1 sw 9.58/bar 0.00 sw 23.74/bar 0.00 sw 26.32/bar 0.00
+   win2 sw 0.30/bar 0.00 sw 29.53/bar 0.00 sw 35.69/bar 0.00
+ROW q2_stuckdrift04_off_rlat900 | end ('DONE', '49972', '13.88', '1200', 'relay measured: four settled cycles (cap suppressed 0)') | relay_start 47903 | G1AT ('6', '0', '900', '49972', '2069', '5', '4010C', '1212', '1214', '1214')
+   win1 sw 9.58/bar 0.00 sw 23.74/bar 0.00 sw 26.32/bar 0.00
+   win2 sw 6.19/bar 0.00 sw 29.53/bar 0.00 sw 34.17/bar 0.00

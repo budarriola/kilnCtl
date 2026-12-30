@@ -1,0 +1,21 @@
+K of the disturbed run against K of the clean run of the same plant, level and seed (percent, mean over rows accepted in both; bottom/middle/top), and gains Kp
+C0            nom  default n=2 dK% +0.3 +1.6 -0.3  dKp% +0.0 -1.5 +0.3
+C0            nom  cone6   n=0 dK% na na na  dKp% na na na
+C0            low  default n=0 dK% na na na  dKp% na na na
+C0            low  cone6   n=1 dK% -0.1 +2.9 +0.8  dKp% +0.0 -1.5 -1.1
+A120_60       nom  default n=4 dK% +0.6 -0.7 +0.5  dKp% -0.3 +0.5 -0.4
+A120_60       nom  cone6   n=3 dK% +0.6 -1.1 +0.9  dKp% -0.4 +0.6 -0.7
+A120_60       low  default n=3 dK% +0.3 -2.1 +1.0  dKp% -0.4 +2.8 -0.9
+A120_60       low  cone6   n=4 dK% +0.4 -2.7 +1.0  dKp% -0.3 +2.8 -0.9
+A150_60       nom  default n=4 dK% +0.6 -0.9 +0.6  dKp% -0.3 +0.8 -0.4
+A150_60       nom  cone6   n=3 dK% +0.4 -1.4 +1.0  dKp% -0.2 +1.1 -0.7
+A150_60       low  default n=3 dK% +0.3 -2.1 +1.0  dKp% -0.4 +2.8 -0.9
+A150_60       low  cone6   n=4 dK% +0.3 -2.2 +1.2  dKp% -0.1 +2.4 -1.2
+B45           nom  default n=4 dK% +1.6 -7.9 +1.6  dKp% -1.1 +7.6 -1.0
+B45           nom  cone6   n=3 dK% +1.8 -8.6 +1.0  dKp% -1.3 +8.7 -0.7
+B45           low  default n=3 dK% -3.1 +17.3 +0.2  dKp% +2.1 -11.4 -0.4
+B45           low  cone6   n=4 dK% +2.0 -9.0 +1.0  dKp% -1.4 +9.4 -0.8
+C_120_60_B45  nom  default n=4 dK% +1.6 -7.9 +1.6  dKp% -1.1 +7.6 -1.0
+C_120_60_B45  nom  cone6   n=3 dK% +1.8 -8.6 +1.0  dKp% -1.3 +8.7 -0.7
+C_120_60_B45  low  default n=3 dK% -3.1 +17.3 +0.2  dKp% +2.1 -11.4 -0.4
+C_120_60_B45  low  cone6   n=4 dK% +2.0 -9.0 +1.0  dKp% -1.4 +9.4 -0.8

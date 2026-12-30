@@ -1,0 +1,62 @@
+// Unit tests for control/tc_noise_detect.c (TCNOISE, patch text: not compiled in the study). Register in build_host_tests.ps1 and the test list like test_tc_reading_hold.c.
+#include "test_common.h"
+#include "../drivers/control/tc_noise_detect.h"
+
+#include <math.h>
+
+/* One 10 s sample per call. */
+static bool feed(tc_noise_t *s, uint32_t *t, float r, bool on, float dmin) { *t += 10u; return tc_noise_sample(s, r, true, on, *t, dmin); }
+
+/* The real pattern of the owner's top thermocouple (docs/sim/TCNOISE_STUDY.md section 1): a 120 s heater window at duty 0.9: 11 samples on, one off sample 11 C low,
+ * then +2 / +2 / +1 / +0.3 above the trend for the next samples. Returns true when the zone latched. */
+static bool real_cycles(tc_noise_t *s, uint32_t *t, unsigned cycles, float step)
+{
+    float base = 950.0f;
+    bool l = false;
+    for (unsigned c = 0; c < cycles; c++) {
+        l = feed(s, t, base - step, false, TCN_D_MIN_C);   /* the relay opened in this sample: reading low */
+        l = feed(s, t, base + 0.18f * step, true, TCN_D_MIN_C);
+        l = feed(s, t, base + 0.18f * step, true, TCN_D_MIN_C);
+        l = feed(s, t, base + 0.09f * step, true, TCN_D_MIN_C);
+        for (int k = 0; k < 8; k++) l = feed(s, t, base, true, TCN_D_MIN_C);
+        base += 0.2f;
+    }
+    return l;
+}
+
+void run_test_tc_noise_detect(void)
+{
+    TEST_SECTION("tc_noise_detect -- the disturbed zone latches, healthy ones never");
+    { tc_noise_t s; uint32_t t = 0; tc_noise_reset(&s);
+      TEST_CHECK(!real_cycles(&s, &t, 1, 11.0f), "one cycle (two events) is not enough"); }
+    { tc_noise_t s; uint32_t t = 0; tc_noise_reset(&s);
+      TEST_CHECK(real_cycles(&s, &t, 3, 11.0f), "three cycles of the real pattern latch"); TEST_CHECK(s.latched, "latched flag set"); }
+    { tc_noise_t s; uint32_t t = 0; tc_noise_reset(&s);
+      TEST_CHECK(real_cycles(&s, &t, 3, 6.0f), "a 6 C step still latches (above TCN_D_MIN_C 5 C)"); }
+    { tc_noise_t s; uint32_t t = 0; tc_noise_reset(&s);
+      TEST_CHECK(!real_cycles(&s, &t, 40, 4.0f), "a 4 C step never latches (below the smallest qualifying move)"); }
+    { tc_noise_t s; uint32_t t = 0; tc_noise_reset(&s); bool l = false;
+      for (int i = 0; i < 400; i++) l = feed(&s, &t, 900.0f + 0.12f * (float)i + ((i % 7) == 0 ? 0.4f : 0.0f), (i % 12) != 0, TCN_D_MIN_C);
+      TEST_CHECK(!l, "healthy ramp of 0.7 C/min with the relay switching every 2 minutes and 0.4 C noise: no latch"); }
+    TEST_SECTION("tc_noise_detect -- what must not count");
+    { tc_noise_t s; uint32_t t = 0; tc_noise_reset(&s); bool l = false;
+      for (int i = 0; i < 50; i++) l = feed(&s, &t, 950.0f + ((i % 6) == 0 ? 15.0f : 0.0f), true, TCN_D_MIN_C);   /* jumps with the relay steady on */
+      TEST_CHECK(!l, "steps that do not follow an own relay edge never count"); }
+    { tc_noise_t s; uint32_t t = 0; tc_noise_reset(&s); bool l = false;
+      for (int i = 0; i < 3; i++) { for (int k = 0; k < 190; k++) feed(&s, &t, 950.0f, true, TCN_D_MIN_C); l = feed(&s, &t, 939.0f, false, TCN_D_MIN_C); feed(&s, &t, 950.0f, true, TCN_D_MIN_C); }
+      TEST_CHECK(!l, "events 30 min apart: the window forgets them"); }
+    { tc_noise_t s; uint32_t t = 0; tc_noise_reset(&s); bool l = false;
+      l = feed(&s, &t, 950.0f, true, TCN_D_MIN_C); l = feed(&s, &t, 950.0f, true, TCN_D_MIN_C); l = feed(&s, &t, 925.0f, false, TCN_D_MIN_C); l = feed(&s, &t, 950.0f, true, TCN_D_MIN_C);
+      TEST_CHECK(!l, "one lid-like step and recovery (two events) alone never latches"); }
+    TEST_SECTION("tc_noise_detect -- latch lifetime");
+    { tc_noise_t s; uint32_t t = 0; tc_noise_reset(&s); (void)real_cycles(&s, &t, 3, 11.0f);
+      TEST_CHECK(tc_noise_sample(&s, NAN, false, true, t + 10u, TCN_D_MIN_C), "an invalid sample resets the history but keeps the latch");
+      tc_noise_clear_latch(&s); TEST_CHECK(!s.latched, "the next start clears it"); }
+    TEST_CHECK_NEAR(tc_noise_dmin_c(0.108f), 5.0f, 1e-3, "6.5 C/min: floor 5 C");
+    TEST_CHECK_NEAR(tc_noise_dmin_c(0.5f), 20.0f, 1e-3, "a zone that really moves 30 C/min: 20 C");
+    TEST_SECTION("tc_noise_detect -- slew limiter");
+    TEST_CHECK_NEAR(tc_noise_slew(900.0f, 900.1f, 0.15f, 1.0f), 900.1f, 1e-4, "a 0.1 C/s ramp is followed exactly");
+    TEST_CHECK_NEAR(tc_noise_slew(900.0f, 911.0f, 0.15f, 1.0f), 900.15f, 1e-4, "an 11 C step moves 0.15 C in 1 s");
+    TEST_CHECK_NEAR(tc_noise_slew(900.0f, 889.0f, 0.15f, 1.0f), 899.85f, 1e-4, "and the same downward");
+    TEST_CHECK(tc_noise_slew(NAN, 900.0f, 0.15f, 1.0f) == 900.0f, "unseeded: takes the input");
+}

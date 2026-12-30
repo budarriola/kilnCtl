@@ -56,6 +56,7 @@
 #include "ota_http.h"
 #include "ota_http_util.h" /* ota_http_hex_encode */
 #include "safety_link.h"
+#include "ota_client_ip.h"
 
 // Shared log tag. Defined (non-static) in ota_http.c; every split file logs
 // under the same "ota_http" tag the single file used to, unchanged. NOT
@@ -77,22 +78,7 @@ extern const char *OTA_HTTP_TAG;
 // neighbor (the esp status handler it used to sit directly above).
 #define esp_phase_str ota_http_esp_phase_str
 
-// Client IP formatting (used for logging by every mutating handler in the
-// esp/pico/recovery files, and by ota_http.c/http_auth_http.c/
-// web_auth_session_status_http.c elsewhere).
-void ota_http_get_client_ip(httpd_req_t *req, char *out, size_t out_len);
-
-// Checked variant (2026-09-18, d2c51f55 follow-up): same lookup, but
-// returns true only when a real client address was genuinely determined,
-// false when the caller is looking at the shared "unknown" collision
-// sentinel in `out`. A caller that merely COMPARES `out` against an
-// existing session's stored address can keep using the plain form above;
-// a caller that STORES/binds a new session to `out` must check this
-// return value and refuse rather than mint a session bound to a sentinel
-// other undetermined clients also share -- see ota_http.c's definition
-// and web_auth_login_http.c's login_post_handler() for the one call site
-// that needs the distinction today.
-bool ota_http_get_client_ip_checked(httpd_req_t *req, char *out, size_t out_len);
+// ota_http_get_client_ip() and ota_http_get_client_ip_checked() are declared in ota_client_ip.h.
 
 // Formats a JSON response into `buf` (already built by the caller via
 // snprintf), clamped to `cap`, logging if the caller's own snprintf()

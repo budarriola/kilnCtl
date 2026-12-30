@@ -122,6 +122,7 @@ GROUP_OVERRIDES = {
     "set_openocd_path": "debug",
     "get_openocd_status": "debug",
     "debug_check_partition_table": "debug",
+    "pico_install_two_slot": "debug",
     "find_crash_elf": "debug",
     "find_crash_elf_for_coredump": "debug",
     "find_safty_crash_elf": "debug",
@@ -173,7 +174,7 @@ KEYWORDS = {
     "safety_get_commissioning": ("abs_max_temp_c", "max_rate_c_per_min", "overtemp", "ceiling",
                                 "armed", "dormant", "commissioning", "commissioned",
                                 "commissioning_get_handler", "config crc", "stale",
-                                "thresholds", "ct_installed", "i_normal_a", "tc_source",
+                                "thresholds", "ct_installed", "i_normal_a",
                                 "read", "inspect", "verify"),
     "safety_get_ct_cal_raw": ("ct calibration", "current transformer", "k_ct_v_per_a",
                              "zero_counts", "gain", "ct_installed", "ct_topology",
@@ -185,7 +186,7 @@ KEYWORDS = {
     "safety_set_rate_guard": ("s8", "rate of rise", "max_rate_c_per_min", "rate_window_s",
                              "commission", "dormant", "grace", "armed", "write", "confirm"),
     "safety_set_commissioning_fields": ("commissioning", "commission", "ct_installed",
-                                        "ct_topology", "abs_max_temp_c", "tc_source",
+                                        "ct_topology", "abs_max_temp_c",
                                         "generic", "arbitrary", "write", "flash", "grace",
                                         "armed", "confirm", "readback", "verify", "flash the safety processor"),
     "safety_get_rate_guard": ("s8", "rate of rise", "max_rate_c_per_min", "rate_window_s",
@@ -265,6 +266,7 @@ KEYWORDS = {
                      "format_confirm", "format_pending", "auto-format", "confirm",
                      "factory-reset", "destructive", "reformat"),
     "debug_program": ("flash", "swd", "jtag", "elf", "burn", "openocd"),
+    "pico_install_two_slot": ("pico", "rp2040", "bootloader", "two slot", "two-slot", "slot a", "install", "ota", "flash", "verified", "safety processor"),
     "debug_read_symbol": ("variable", "global", "inspect", "elf", "nm"),
     "debug_read_registers": ("pc", "sp", "primask", "core", "cpu"),
     "flash_firmware": ("esp32", "jtag", "openocd", "program"),
@@ -319,7 +321,6 @@ KEYWORDS = {
     "profile_live_fork": ("live edit", "working copy", "in-flight", "mid-firing"),
     "profile_live_edit": ("live edit", "working copy", "in-flight", "mid-firing", "edit segments"),
     "profile_live_decide": ("live edit", "discard", "save as", "overwrite", "working copy"),
-    "autotune_start": ("pid", "tuning", "relay", "ziegler"),
     "adaptive_tune_get_status": ("k_dc", "gain", "learned", "dwell", "coupled",
                                  "coupling", "ki", "integral", "refusal", "observations"),
     "adaptive_tune_set_enabled": ("opt", "opt-in", "toggle", "enable", "disable",
@@ -487,7 +488,7 @@ RECIPES = """\
   tail the firmware log:  kiln_call(name="get_device_log", args={"n":80})
   flash the ESP32-S3:     kiln_call(name="flash_firmware")           (JTAG/OpenOCD, never esptool)
   flash the recovery img: kiln_call(name="flash_recovery", args={"dry_run":true})   (JTAG, recovery partition only)
-  flash the RP2040:       kiln_call(name="debug_program", args={"peer":"pico","confirm":true})
+  flash the RP2040:       kiln_call(name="pico_install_two_slot", args={"confirm":true})   (bootloader + slot A, verified; dry run first)
   read a firmware global: kiln_call(name="debug_read_symbol", args={"peer":"pico","symbol":"s_tc_type_verified"})
   everything off, now:    kiln_call(name="io_all_relays_off")
   host tests before hw:   kiln_call(name="build_saftyfw_host_tests")

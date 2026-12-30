@@ -1,0 +1,26 @@
+# LOGTUNE Q1: the engine dwell rule (real C aaz_exp_fit / aaz_stationary / aaz_exp_fit_converged_with, floor 1000 s, checkpoint tau floor) on the logged relay states of 2026-12-26
+# delivered duty proxy = trailing mean of the logged relay on-state, smooth samples (6 = the engine boxcar, 30, 60); engine used 1 Hz on-ticks (not logged)
+## smooth 6 samples
+checkpoint hold fit (top, mid, bottom): u_cp ['0.540', '0.220', '0.622'] tau ['795', '453', '492']  hold_tau floor 795 s
+S1_full_dwell_0824_1226: | top fit u=0.916 tau=57600 edge=1 stat=0 conv=0 acc=0 | mid fit u=0.106 tau=57600 edge=1 stat=0 conv=0 acc=0 | bot fit u=0.832 tau=2322 edge=0 stat=1 conv=1 acc=1 
+S2_0824_1041_A120_60: | top fit u=0.798 tau=798 edge=0 stat=0 conv=0 acc=0 [last 60 min: u=0.770 stat=0 conv=1 acc=0] | mid fit u=0.206 tau=32880 edge=1 stat=0 conv=0 acc=0 [last 60 min: u=0.110 stat=0 conv=0 acc=0] | bot fit u=0.736 tau=32880 edge=1 stat=0 conv=0 acc=0 [last 60 min: u=0.823 stat=0 conv=0 acc=0] 
+S3_0824_1124_A120_60: | top fit u=0.683 tau=43200 edge=1 stat=0 conv=0 acc=0 [last 60 min: u=0.722 stat=0 conv=0 acc=0] | mid fit u=0.218 tau=43200 edge=1 stat=0 conv=0 acc=0 [last 60 min: u=0.356 stat=1 conv=0 acc=0] | bot fit u=0.828 tau=3229 edge=0 stat=0 conv=0 acc=0 [last 60 min: u=0.829 stat=0 conv=1 acc=0] 
+S4_clean_1000_1150: | top fit u=0.790 tau=370 edge=0 stat=0 conv=1 acc=0 | mid fit u=0.332 tau=456 edge=0 stat=0 conv=1 acc=0 | bot fit u=0.900 tau=26400 edge=1 stat=0 conv=0 acc=0 
+S5_1000_1124: | top fit u=0.787 tau=350 edge=0 stat=1 conv=1 acc=1 | mid fit u=0.335 tau=437 edge=0 stat=0 conv=1 acc=0 | bot fit u=0.879 tau=20160 edge=1 stat=0 conv=0 acc=0 
+S6_0952_1150: | top fit u=0.790 tau=854 edge=0 stat=0 conv=1 acc=0 | mid fit u=0.333 tau=836 edge=0 stat=0 conv=1 acc=0 | bot fit u=0.883 tau=28320 edge=1 stat=0 conv=0 acc=0 
+## smooth 30 samples
+checkpoint hold fit (top, mid, bottom): u_cp ['0.543', '0.219', '0.621'] tau ['734', '498', '520']  hold_tau floor 734 s
+S1_full_dwell_0824_1226: | top fit u=0.895 tau=57600 edge=1 stat=0 conv=0 acc=0 | mid fit u=0.108 tau=57600 edge=1 stat=0 conv=0 acc=0 | bot fit u=0.832 tau=2648 edge=0 stat=1 conv=1 acc=1 
+S2_0824_1041_A120_60: | top fit u=0.799 tau=798 edge=0 stat=0 conv=1 acc=0 [last 60 min: u=0.770 stat=0 conv=1 acc=0] | mid fit u=0.207 tau=32880 edge=1 stat=0 conv=0 acc=0 [last 60 min: u=0.133 stat=0 conv=0 acc=0] | bot fit u=0.739 tau=32880 edge=1 stat=0 conv=0 acc=0 [last 60 min: u=0.820 stat=1 conv=0 acc=1] 
+S3_0824_1124_A120_60: | top fit u=0.688 tau=43200 edge=1 stat=0 conv=0 acc=0 [last 60 min: u=0.625 stat=0 conv=0 acc=0] | mid fit u=0.266 tau=28836 edge=0 stat=0 conv=0 acc=0 [last 60 min: u=0.405 stat=0 conv=0 acc=0] | bot fit u=0.827 tau=4186 edge=0 stat=1 conv=0 acc=1 [last 60 min: u=0.883 stat=0 conv=0 acc=0] 
+S4_clean_1000_1150: | top fit u=0.789 tau=565 edge=0 stat=0 conv=1 acc=0 | mid fit u=0.334 tau=602 edge=0 stat=1 conv=1 acc=1 | bot fit u=0.904 tau=26400 edge=1 stat=0 conv=0 acc=0 
+S5_1000_1124: | top fit u=0.786 tau=534 edge=0 stat=1 conv=1 acc=1 | mid fit u=0.336 tau=581 edge=0 stat=0 conv=1 acc=0 | bot fit u=0.870 tau=20160 edge=1 stat=0 conv=0 acc=0 
+S6_0952_1150: | top fit u=0.789 tau=1139 edge=0 stat=0 conv=1 acc=0 | mid fit u=0.335 tau=872 edge=0 stat=1 conv=1 acc=1 | bot fit u=0.889 tau=28320 edge=1 stat=0 conv=0 acc=0 
+## smooth 60 samples
+checkpoint hold fit (top, mid, bottom): u_cp ['0.527', '0.217', '0.608'] tau ['903', '580', '708']  hold_tau floor 903 s
+S1_full_dwell_0824_1226: | top fit u=0.801 tau=817 edge=0 stat=0 conv=1 acc=0 | mid fit u=0.122 tau=57600 edge=1 stat=0 conv=0 acc=0 | bot fit u=0.832 tau=3985 edge=0 stat=1 conv=1 acc=1 
+S2_0824_1041_A120_60: | top fit u=0.799 tau=761 edge=0 stat=1 conv=1 acc=1 [last 60 min: u=0.771 stat=1 conv=1 acc=1] | mid fit u=0.230 tau=32880 edge=1 stat=0 conv=0 acc=0 [last 60 min: u=0.208 stat=0 conv=0 acc=0] | bot fit u=0.748 tau=32880 edge=1 stat=0 conv=0 acc=0 [last 60 min: u=0.745 stat=0 conv=0 acc=0] 
+S3_0824_1124_A120_60: | top fit u=0.710 tau=43200 edge=1 stat=0 conv=0 acc=0 [last 60 min: u=0.615 stat=0 conv=0 acc=0] | mid fit u=0.231 tau=43200 edge=1 stat=0 conv=0 acc=0 [last 60 min: u=0.508 stat=0 conv=0 acc=0] | bot fit u=0.804 tau=17587 edge=0 stat=1 conv=0 acc=1 [last 60 min: u=0.856 stat=0 conv=0 acc=0] 
+S4_clean_1000_1150: | top fit u=0.787 tau=674 edge=0 stat=0 conv=1 acc=0 | mid fit u=0.335 tau=707 edge=0 stat=0 conv=1 acc=0 | bot fit u=0.900 tau=26400 edge=1 stat=0 conv=0 acc=0 
+S5_1000_1124: | top fit u=0.786 tau=652 edge=0 stat=1 conv=1 acc=1 | mid fit u=0.337 tau=675 edge=0 stat=1 conv=1 acc=1 | bot fit u=0.827 tau=371 edge=0 stat=0 conv=1 acc=0 
+S6_0952_1150: | top fit u=0.788 tau=1209 edge=0 stat=1 conv=1 acc=1 | mid fit u=0.336 tau=1089 edge=0 stat=0 conv=1 acc=0 | bot fit u=0.887 tau=28320 edge=1 stat=0 conv=0 acc=0 

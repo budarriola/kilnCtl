@@ -1,0 +1,10 @@
+1296 runs
+cap 0 runs 432 reach relay 151 cap binding 0 {'DONE': 408, 'NOT DONE': 24}
+   all cycles 1722 min A/h 0.158 wire8_b0.06_bot_T1100_v2_c33000_n1.0_cap0 zone 0 cyc 3 d 0.1931 dmax 0.1931
+cap 2 runs 432 reach relay 30 cap binding 30 {'DONE': 426, 'NOT DONE': 6}
+   all cycles 243 min A/h 0.549 od30_bot_T1100_v0_c33000_n1.0_cap2 zone 0 cyc 5 d 0.1564 dmax 0.1564
+   binding cycles 243 min A/h 0.549 od30_bot_T1100_v0_c33000_n1.0_cap2 zone 0 cyc 5 d 0.1564 dmax 0.1564
+   binding by noise {'0.3': 14, '1.0': 16}
+   5 smallest binding [0.549419336281595, 0.5731307639541678, 0.5803968395111913, 0.5820183061058973, 0.5854546342893439]
+   d range binding 0.1429 0.1577
+cap 1 runs 432 reach relay 0 cap binding 0 {'DONE': 432}

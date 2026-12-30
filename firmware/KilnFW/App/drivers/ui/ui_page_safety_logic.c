@@ -1,7 +1,9 @@
 #include "ui_page_safety_logic.h"
 
 #include <stdio.h>
+#include <string.h>
 
+#include "../control/cooling_text.h"
 #include "../safety/safety_link.h" // SAFETY_LINK_DIAG_STATE_TRIPPED, SAFETY_LINK_STALE_MS
 
 ui_safety_view_t ui_safety_view_derive(bool diag_ever_received, uint8_t diag_state, uint32_t diag_age_ms)
@@ -37,14 +39,52 @@ ui_safety_clear_verdict_t ui_safety_clear_verdict(const ui_safety_view_t *view, 
     return UI_SAFETY_CLEAR_SEND;
 }
 
+void ui_format_span(uint64_t secs, char *buf, unsigned long buf_len)
+{
+    /* LCDFIX 7: one duration text on the LCD, cooling_text_duration(): "45 s", "3 min 5 s", "2 h 7 min", "2 h", above 24 h whole hours ("79 h"). */
+    if (buf_len == 0ul) {
+        return;
+    }
+    (void)cooling_text_duration(secs > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)secs, buf, (size_t)buf_len);
+}
+
 void ui_safety_format_age(uint32_t age_ms, char *buf, unsigned long buf_len)
 {
-    uint32_t s = age_ms / 1000u;
-    if (s < 60u) {
-        snprintf(buf, buf_len, "%lus ago", (unsigned long)s);
-    } else if (s < 3600u) {
-        snprintf(buf, buf_len, "%lum%02lus ago", (unsigned long)(s / 60u), (unsigned long)(s % 60u));
-    } else {
-        snprintf(buf, buf_len, "%luh%02lum ago", (unsigned long)(s / 3600u), (unsigned long)((s % 3600u) / 60u));
+    char span[32];
+    ui_format_span(age_ms / 1000u, span, sizeof(span));
+    snprintf(buf, buf_len, "%s ago", span);
+}
+
+size_t ui_safety_s6a_why(bool run_faulted, unsigned guard, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0u) {
+        return 0u;
     }
+    const char *words = "The main controller stopped the kiln.";
+    char one[48];
+    if (run_faulted && guard != 0u) {
+        /* cooling_text_fault_words() ends with a space ("Fault: not heating. "): the same words the Home page shows after the trip. */
+        snprintf(one, sizeof(one), "%s", cooling_text_fault_words(guard));
+        size_t n = strlen(one);
+        while (n > 0u && one[n - 1u] == ' ') {
+            one[--n] = '\0';
+        }
+        words = one;
+    }
+    const int n = snprintf(out, cap, "%s", words);
+    return n < 0 ? 0u : ((size_t)n < cap ? (size_t)n : cap - 1u);
+}
+
+size_t ui_safety_s6a_cause_line(bool run_faulted, unsigned guard, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0u) {
+        return 0u;
+    }
+    char why[48];
+    why[0] = '\0';
+    if (run_faulted && guard != 0u) {
+        (void)ui_safety_s6a_why(true, guard, why, sizeof(why));
+    }
+    const int n = snprintf(out, cap, "Detected: The main controller stopped the kiln.%s%s", why[0] ? " " : "", why);
+    return n < 0 ? 0u : ((size_t)n < cap ? (size_t)n : cap - 1u);
 }

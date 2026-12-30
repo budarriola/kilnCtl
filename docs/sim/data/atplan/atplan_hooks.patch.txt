@@ -1,0 +1,194 @@
+﻿diff --git a/firmware/KilnFW/App/drivers/control/autotune_boot_pi_wire.c b/firmware/KilnFW/App/drivers/control/autotune_boot_pi_wire.c
+index 5091dc326..4abda55b7 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_boot_pi_wire.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_boot_pi_wire.c
+@@ -1,6 +1,9 @@
+ // E3i: see autotune_boot_pi_wire.h.
+ #include "autotune_boot_pi_wire.h"
+ 
++#include <stdlib.h>
++float g_atok_ti_s = 0.0f; /* ATOK2 prototype (default off): set by the engine while it waits in SETTLE: KILN_ATOK_TI shortens Ti to at most this */
++
+ unsigned at_bp_wire_tick(boot_pi_t *bp, zone_runtime_t *z, uint8_t zi, float q, bool relay_on, float duty, bool bad,
+                          float dt_s, float ambient_c)
+ {
+@@ -18,6 +21,7 @@ unsigned at_bp_wire_tick(boot_pi_t *bp, zone_runtime_t *z, uint8_t zi, float q,
+          * rescales the integral just seeded by ki_old / ki_new. */
+         z->fuzzy_prev_effective_ki = z->pid_cfg.ki;
+     }
++    if (g_atok_ti_s > 0.0f && bp->k_est > 0.0f && z->pid_cfg.ki * g_atok_ti_s < z->pid_cfg.kp) z->pid_cfg.ki = z->pid_cfg.kp / g_atok_ti_s; /* faster integral while settling; no bump (ki scales the error only) */
+     return r;
+ }
+ 
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index 01eb5f89e..db08d861a 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ #include "autotune_engine_internal.h"
+ #include "persist_scratch.h"
+ #include "profile_feasibility.h"
+@@ -712,6 +713,19 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
+     }
+     az_sched_t s;
+     az_sched(&s, start_c, t_test_c, max_ramp);
++    { /* ATPLAN prototype (a), default off: KILN_ATPLAN_A = hours; when the honest start estimate at the stated level is over it, T_cp is taken from the highest level whose estimate is at most it */
++        const char *ea = getenv("KILN_ATPLAN_A");
++        if (ea != NULL) {
++            const float lim = (float)atof(ea) * 3600.0f, fh = az_first_heat_rate_cpm();
++            if (autotune_az_estimate_s(start_c, t_test_c, max_ramp, kiln_max_c, fh) > lim) {
++                float lo = start_c + 150.0f, hi = t_test_c;
++                for (int i = 0; i < 20; i++) { const float m = 0.5f * (lo + hi); if (autotune_az_estimate_s(start_c, m, max_ramp, kiln_max_c, fh) <= lim) lo = m; else hi = m; }
++                const float tcp = start_c + AUTOTUNE_AZ_CP_FRACTION * (lo - start_c);
++                if (tcp < s.t_cp) s.t_cp = tcp;
++                printf("ATPLAN-A: stated %.0f est over %.1f h, fit level %.0f, T_cp %.0f\n", (double)t_test_c, (double)(lim / 3600.0f), (double)lo, (double)s.t_cp);
++            }
++        }
++    }
+     az_ws_init(w, nz, zi, amb_c, start_c, s.t_cp, t_test_c, s.rate, s.candle_rate, max_ramp);
+     w->start_hot_c = s_az_start_hot_c >= start_c ? s_az_start_hot_c : start_c; /* E3v */
+     if (!az_ws_build(w, mask, err_msg, err_cap)) {
+@@ -977,6 +991,7 @@ bool autotune_engine_az_dismiss(void)
+ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
+ {
+     AZ_OUTSIDE_LOCK("run exit");
++    { extern float g_atok_ti_s; g_atok_ti_s = 0.0f; } /* ATOK2 prototype */
+     if (!w->finishing) { /* the first call fixes the outcome and its text; a retry keeps both */
+         w->finishing = true;
+         w->finish_ok = ok_result;
+@@ -1205,11 +1220,30 @@ static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
+ 
+ /* After the hold-now: wait for every zone to read within the band of T_test (the dwell counts from the start of that stretch). A zone
+  * pinned at full command that cannot get there ends the run at T_test (test_stop), flagged; four hours without settling is flagged too. */
++/* ATPLAN prototype (b), default off: KILN_ATPLAN_B = trend floor in percent per 2 h (e.g. 3). After a plan lowering the dwell is entered only when the delivered duty of every zone
++ * has a least-squares trend over the last 60 min (six 10 min means) under the floor. */
++static float s_atb_ring[3][360];
++static bool atplan_b_soaked(const az_ws_t *w)
++{
++    const float thr = (float)atof(getenv("KILN_ATPLAN_B"));
++    if (w->settle_n < 360u) return false;
++    for (uint8_t k = 0; k < w->nz && k < 3; k++) {
++        float m[6], mean = 0.0f, num = 0.0f;
++        for (int b = 0; b < 6; b++) { float s = 0.0f; for (int j = 0; j < 60; j++) s += s_atb_ring[k][(w->settle_n + 1u + (unsigned)(b * 60 + j)) % 360u]; m[b] = s / 60.0f; mean += m[b] / 6.0f; }
++        for (int b = 0; b < 6; b++) num += ((float)b - 2.5f) * (m[b] - mean);
++        const float slope = num / 17.5f; /* per 10 min */
++        if (!(mean > 0.0f) || fabsf(slope * 12.0f / mean) * 100.0f > thr) return false;
++    }
++    return true;
++}
++
+ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
+ {
+     w->settle_n++;
++    if ((w->flags & (AUTOTUNE_AZ_FLAG_HR_FIRED | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED)) && getenv("KILN_ATPLAN_B")) for (uint8_t k = 0; k < w->nz && k < 3; k++) s_atb_ring[k][w->settle_n % 360u] = w->s_d[k];
+     if (w->fire_pending) return true; /* a hold-now is still to be taken (refused, retried): never start the dwell at the old T_test meanwhile */
+-    if (az_ws_band_step(w, w->t_test_c)) {
++    if (az_ws_band_step(w, w->t_test_c) && !((w->flags & (AUTOTUNE_AZ_FLAG_HR_FIRED | AUTOTUNE_AZ_FLAG_T_TEST_PLANNED)) && getenv("KILN_ATPLAN_B") && !atplan_b_soaked(w))) {
++        if (!getenv("KILN_ATOK_TIKEEP")) { extern float g_atok_ti_s; g_atok_ti_s = 0.0f; } /* ATOK2 prototype */
+         w->ph = AZ_P_DWELL;
+         return true;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index 49f5f6b8f..f2e54aabc 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -383,6 +383,13 @@ static AZF_NOINLINE void az_ws_checkpoint_replan(az_ws_t *w, double run_est_s)
+     w->t_plan_c = t;
+     w->t_test_c = t;
+     w->flags |= AUTOTUNE_AZ_FLAG_T_TEST_PLANNED;
++    { /* ATPLAN prototype (c), default off: KILN_ATPLAN_C = C; a planned level less than that above T_cp is replaced by T_cp itself, the checkpoint hold goes on as the settle */
++        const char *ec = getenv("KILN_ATPLAN_C");
++        if (ec != NULL && t - w->t_cp_c < (float)atof(ec)) {
++            w->t_plan_c = w->t_cp_c; w->t_test_c = w->t_cp_c; w->fire_pending = true; w->t_fire_c = w->t_cp_c;
++            printf("ATPLAN-C: planned %.0f is %.0f above T_cp %.0f: the test is taken at T_cp\n", (double)t, (double)(t - w->t_cp_c), (double)w->t_cp_c);
++        }
++    }
+ }
+ 
+ static void az_ws_checkpoint_plan(az_ws_t *w, bool converged, double run_est_s)
+@@ -417,6 +424,28 @@ void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
+ {
+     az_ws_checkpoint_fit(w, converged);
+     az_ws_checkpoint_plan(w, converged, run_est_s);
++    { /* ATPLAN prototype (c2), default off: KILN_ATPLAN_R = C (and KILN_ATPLAN_U = duty, default 0.9). The checkpoint's own hold-duty curves (aaz_loss_u) predict the level where the hungriest zone's hold duty passes U; when that
++       * is less than R above T_cp the kiln cannot soak a climb to the stated level: the test is taken at T_cp itself (the hold goes on as the settle, hold-now at T_cp), flagged like a detector lowering. */
++        const char *er = getenv("KILN_ATPLAN_R");
++        if (er != NULL) fprintf(stderr, "ATPLAN-R entry: cp_stop %d fire_pending %d curves %d%d%d\n", (int)w->cp_stop, (int)w->fire_pending, (int)w->has_curve[0], (int)w->has_curve[1], (int)w->has_curve[2]);
++        if (er != NULL && !w->cp_stop && !w->fire_pending) {
++            const char *eu = getenv("KILN_ATPLAN_U");
++            const double umax = eu ? atof(eu) : 0.9;
++            /* no curve is needed: u(T) of a zone is taken as u_cp x ((T - T_amb) / (T_cp - T_amb))^p, p = KILN_ATPLAN_P (default 1.5; the owner plant's hold duty grows with an exponent of about 1.6) */
++            const char *ep = getenv("KILN_ATPLAN_P");
++            const double pw = ep ? atof(ep) : 1.5;
++            bool all = true;
++            double um = 0.0;
++            for (uint8_t k = 0; k < w->nz; k++) { all = all && isfinite(w->u_plan[k]) && w->u_plan[k] > 0.0; if (isfinite(w->u_plan[k]) && w->u_plan[k] > um) um = w->u_plan[k]; }
++            double reach = (double)w->t_test_c;
++            if (all) {
++                reach = (double)w->t_amb_c + ((double)w->t_cp_c - (double)w->t_amb_c) * pow(umax / um, 1.0 / pw);
++                if (reach > (double)w->t_test_c) reach = (double)w->t_test_c;
++                fprintf(stderr, "ATPLAN-R: T_cp %.0f stated %.0f predicted reach %.0f\n", (double)w->t_cp_c, (double)w->t_test_c, reach);
++                if (reach - (double)w->t_cp_c < atof(er)) { w->fire_pending = true; w->t_fire_c = w->t_cp_c; }
++            }
++        }
++    }
+ }
+ 
+ /* Q4 ramp-2 curve cap on the commanded rate (C/h) at mean reading tm: 0.8 k'_ramp (0.9 - u_hold(tm)), floor 20 % of the commanded rate; 0 = none (no ramp gain
+@@ -745,12 +774,25 @@ static float az_cw_mean_t(const az_ws_t *w, uint8_t k)
+     return m / (float)AZ_BAND_SAMPLES;
+ }
+ 
++#include <stdlib.h>
++float atok_band_c(const az_ws_t *w) /* ATOK2 prototype (default off): KILN_ATOK_BAND = half width of the settle band; KILN_ATOK_BAND_W / KILN_ATOK_BAND_T = a wider band that applies once the settle has lasted T seconds */
++{
++    static float v = -1.0f, wide = -1.0f, after = -1.0f;
++    if (v < 0.0f) {
++        const char *e = getenv("KILN_ATOK_BAND"); v = e ? (float)atof(e) : AZ_BAND_C;
++        e = getenv("KILN_ATOK_BAND_W"); wide = e ? (float)atof(e) : 0.0f;
++        e = getenv("KILN_ATOK_BAND_T"); after = e ? (float)atof(e) : 0.0f;
++    }
++    if (wide > v && (float)w->settle_n * (float)AAZ_GB_SAMPLE_S >= after) return wide;
++    return v;
++}
++
+ bool az_ws_band_step(az_ws_t *w, float t_c)
+ {
+     bool in = w->cw_n >= AZ_BAND_SAMPLES;
+     for (uint8_t k = 0; in && k < w->nz; k++) {
+         const float m = az_cw_mean_t(w, k);
+-        in = isfinite(m) && fabsf(m - t_c) <= AZ_BAND_C;
++        in = isfinite(m) && fabsf(m - t_c) <= atok_band_c(w);
+     }
+     w->band_run = in ? (uint16_t)(w->band_run + 1u) : 0u;
+     if (w->band_run < AZ_BAND_SAMPLES) return false;
+diff --git a/firmware/KilnFW/App/test/sim_autotune_e3q.c b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+index 1fe415b9b..29eac1df5 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_e3q.c
++++ b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+@@ -1218,6 +1218,7 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
+ 
+ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool table, e3q_pre_t *P)
+ {
++    if (getenv("KILN_ATPLAN_TTEST")) s_m1_t_test_c = (float)atof(getenv("KILN_ATPLAN_TTEST")); /* ATPLAN prototype: the stated level of every run of this preset */
+     memset(P, 0, sizeof(*P));
+     sim_kiln_cfg_t plant;
+     for (int sd = 1; sd <= nseeds; sd++) {
+diff --git a/firmware/KilnFW/App/test/sim_kiln_presets.c b/firmware/KilnFW/App/test/sim_kiln_presets.c
+index 5f4b89c90..7083c2c85 100644
+--- a/firmware/KilnFW/App/test/sim_kiln_presets.c
++++ b/firmware/KilnFW/App/test/sim_kiln_presets.c
+@@ -1,3 +1,4 @@
++#include <stdio.h>
+ #include "sim_kiln_presets.h"
+ 
+ #include <math.h>
+@@ -288,6 +289,7 @@ static bool ownerkiln_build(const sim_kiln_owner_params_t *p, sim_kiln_cfg_t *ou
+     if (getenv("KILN_OWNERKILN_HILOSS")) q.hiloss = atof(getenv("KILN_OWNERKILN_HILOSS"));
+     q.mass_j_per_k *= cs, q.c_face_j_per_k *= cs;
+     if (!sim_kiln_preset_ownerkiln_from(&q, out)) return false;
++    if (getenv("KILN_OK2_OFFADD")) { float a[3] = {0, 0, 0}; sscanf(getenv("KILN_OK2_OFFADD"), "%f,%f,%f", &a[0], &a[1], &a[2]); for (int i = 0; i < 3; i++) out->ok4.offset_c[i] += a[i]; } /* ATOK2 prototype: reading offset added (reading = bead - offset), sensitivity only */
+     for (int i = 0; i < 3; i++) out->zone[i].plant.heater_power_w = p->power_w[i];
+     if (p->zones == 1) { /* the TRUE one-zone plant (ONEZ-PLANT): one engine zone, one relay duty on all three element groups, one thermocouple (KILN_OWNERKILN_ONEZ_TC = bottom | mid | top, default mid) */
+         int node = 1;

@@ -37,7 +37,7 @@ from . import mcp_server_core as _core
 
 #: recovery_pico_proto.h RPP_SLOT_SIZE (832 KB): recovery_pico_reserve()
 #: answers 413 above this.
-MAX_PICO_IMAGE_BYTES = 0x000D0000
+MAX_PICO_IMAGE_BYTES = 0x000D0000  # kilnlink_update.h KILNLINK_UPDATE_SLOT_SIZE (compared by a test)
 
 #: recovery_push_esp_image() socket timeout: the whole image is streamed in one
 #: POST and the board flash-writes while it receives.

@@ -141,10 +141,9 @@ def profile_live_edit(name: str, zone_mask: int, segments: list, confirm: bool =
     back in without renaming keys. Any other key raises ValueError -- a
     typo or an unrecognized key is never silently dropped.
 
-    NOTE: this route never sends rule%u_* fields, so every live edit sets
-    on_off_rule_count=0 on the working copy and erases any existing ON_OFF
-    zone rules -- pre-existing firmware/page behaviour, not something this
-    tool can route around.
+    NOTE: this tool never sends rule%u_* fields; the board keeps the on/off
+    rules of the working copy, and refuses (409) an edit that adds, removes or
+    moves steps while the profile has rules.
 
     Refused (400) on a bound violation -- the board's message names the
     offending segment/value/limit -- or on "fork before editing"/"no active

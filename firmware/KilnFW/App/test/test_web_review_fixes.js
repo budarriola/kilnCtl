@@ -117,8 +117,8 @@ function makeCtx(responses) {
   assert(/unsaved edits/.test(dMsg.textContent) && /overwrite/.test(dMsg.textContent) && dKids.length === 1,
     'dirty form: warns, names the stale-overwrite risk, offers a Reload button');
   dClick(); assert(dReloads === 2, 'warning Reload button reloads on request');
-  assert(/reloadUnlessDirty\('The current sweep finished'\)/.test(ZONES) && /reloadUnlessDirty\('The tuned gains were accepted'\)/.test(ZONES),
-    'sweep completion and autotune Accept both go through reloadUnlessDirty');
+  assert(/reloadUnlessDirty\('The current sweep finished'\)/.test(ZONES) && !/atAcceptBtn/.test(ZONES),
+    'sweep completion goes through reloadUnlessDirty; no one-zone Accept remains');
   assert(/current = data;\s*zonesFormDirty = false;/.test(ZONES), 'a successful board render clears the dirty flag');
 
   // ---- F5: relay names/types (#relayNames) live outside #zones and must mark the form dirty ----
@@ -199,7 +199,7 @@ function makeCtx(responses) {
   assert(!/^Saved/.test(f.wizardLoginReadBackText(true, null)), 'unreadable read-back never says "Saved"');
   assert(/^Saved\. Read back: web login is now ON/.test(f.wizardLoginReadBackText(true, { web_enabled: true })), 'matching read-back still says Saved');
   // Every step Save handler locks (and releases) on its own button, inside its own click handler.
-  [1, 2, 4, 5, 6, 11].forEach(function (n) {
+  [1, 2, 4, 5, 6, 10].forEach(function (n) {
     const hAt = WIZ.indexOf("getElementById('step" + n + "Save').addEventListener('click'");
     const lock = new RegExp("var unlock" + n + " = lockSave\\('step" + n + "Save'\\);\\s*if \\(!unlock" + n + "\\) return;").exec(WIZ.slice(hAt > 0 ? hAt : 0));
     const nextH = WIZ.indexOf('.addEventListener(\'click\'', hAt + 80);

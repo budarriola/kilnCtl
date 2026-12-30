@@ -89,10 +89,10 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "ota_client_ip.h" /* ota_http_get_client_ip*() */
 
 static const char *TAG = "auth_totp_http";
 
-bool ota_http_get_client_ip_checked(httpd_req_t *req, char *out, size_t out_len);
 
 static uint32_t now_ms(void)
 {

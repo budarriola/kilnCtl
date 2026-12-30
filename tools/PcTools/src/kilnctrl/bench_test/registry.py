@@ -292,16 +292,12 @@ for cid, desc in _OT:
 get_case("OT-P02").depends_on = "OT-P01"
 get_case("OT-P03").depends_on = "OT-P01"
 get_case("OT-P04").depends_on = "OT-P01"
-#: AT-03 reads back the unsettled fit AT-02 (its short, self-aborted step
-#: run) leaves behind; AT-05 reads GET /api/autotune/matrix after AT-01's
-#: zone-0 fit populates it. Both are the one sanctioned dependency each
-#: (plan section 5.3 rule 1) rather than trying to literally share another
-#: case's live window (see cases_autotune.py's module docstring for why).
-_AT_DEPENDS_ON = {"AT-03": "AT-02", "AT-05": "AT-01"}
+#: AT-01..AT-05 are all SKIP now (the one-zone runs and the matrix route were removed), so no case depends on another here.
+_AT_DEPENDS_ON: dict = {}
 _AT_DURATION_S = {"AT-01": 1200, "AT-02": 60, "AT-03": 5, "AT-04": 1200, "AT-05": 2}
 for cid, desc in _AT:
     register(_c(
-        cid, "AT", desc, heat=cid in ("AT-01", "AT-02", "AT-04"), est_duration_s=_AT_DURATION_S[cid],
+        cid, "AT", desc, heat=False, est_duration_s=_AT_DURATION_S[cid],
         depends_on=_AT_DEPENDS_ON.get(cid),
     ))
 for cid, desc in _HP:
@@ -355,7 +351,6 @@ get_case("WEB-OTA-02").depends_on = "HP-01"
 get_case("WEB-DASH-06").depends_on = "HP-04"
 # WEB-ZONE observers follow the autotune / firing hosts they read.
 get_case("WEB-ZONE-06").depends_on = "AT-03"
-get_case("WEB-ZONE-08").depends_on = "AT-05"
 get_case("WEB-ZONE-11").depends_on = "HP-01"
 for _cid, _dep in (("WEB-SAF-03", "OT-B01"), ("WEB-RDY-04", "OT-B01"), ("WEB-WIZ-11", "OT-B01"),
                    ("WEB-SET-04", "OT-B01"), ("WEB-COMM-04", "HP-01"),

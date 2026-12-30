@@ -222,15 +222,14 @@ Since `9310367b` the status path's transient scratch (the handler buffer, the tw
   `boot_guard_counter`, `watchdog_panic_disable`, `ota_record`,
   `crash_report`, `touch_cal`, `run_state_breadcrumb`, `safety_mirror_esp`,
   `rp2040_config_store`, `logs`, `coredump`) plus, since 2026-10-07,
-  `firing_shadow`, `kiln_cfg_swap`, `aux_convert_journal`,
+  `kiln_cfg_swap`, `aux_convert_journal`,
   `pico_update_attempts`, `pico_image_manifest`, `estop_verification` and
   `dualwrite_window`. (`profiles_favorites`, `live_profile`,
   `ct_verify_store` and `setup_wizard_progress` were listed here until they
   moved to cfg files later the same day; see the last section.) The web-auth and TOTP
   credential stores are also NVS-only but are deliberately not named here
   (`check_kiln_auth_config_isolation.ps1` keeps credential names out of every
-  config-path file). `iter_tune_store` is deliberately absent pending an
-  owner ruling. `test_cfg_fs_status.c` pins the post-2026-10-07 names.
+  config-path file). `test_cfg_fs_status.c` pins the post-2026-10-07 names.
 
 ## If the filesystem fails to mount
 
@@ -560,8 +559,8 @@ Accepted trade-off (2026-10-09, `docs/audits/DEV_FIRMWARE_REVIEW_2_2026-10-09.md
 the relay_cycles migration copy to `kiln_nvs` is read back and verified, the old default-partition
 `relay_cyc` key is erased, so a rollback to pre-split firmware sees no legacy copy and its relay cycle
 counts restart from 0. The current firmware loses nothing.
-The iter_tune store was an exception here until 2026-10-07 and is now closed
-like the rest (last section).
+The iter_tune store was an exception here until 2026-10-07; the whole feature was removed 2026-12-28
+(last section).
 
 ### Write failure: fail loud, never fall back to NVS
 
@@ -738,8 +737,7 @@ quietly or reporting success.
   ended in a failed read-back. The profile retarget step's per-slot read-back
   (`profiles_http.c`, `retarget_verify_slot()`) re-reads the slot's cfg file
   through `profiles_cfg_fs_load_raw()` at the RAM rev for the same reason.
-- `iter_tune_store.c`: superseded 2026-10-07, see the last section. It used to
-  keep writing NVS and skip its cfg write silently when cfg was unmounted.
+- `iter_tune_store.c`: removed 2026-12-28 with the trial-and-error tuner, see the last section.
 
 Tests: `test_readiness_commissioning.c` pins the item status and detail text
 (recovery variant included), `test_cfg_fs.c` pins the recovery-skip flag and
@@ -765,26 +763,37 @@ file backup (`full_board_backup.py`, `GET`/`POST /api/cfgfs/file`).
 
 | Store | cfg file | Notes |
 |---|---|---|
-| `iter_tune_store` | `iter_tune.bin` | Closed. Its save runs from the autotune path with no request to answer, so a refused save is logged loudly and the in-RAM result still applies for the run. |
 | `profiles_favorites` | `prof_fav.bin` | Moved from `profiles_nvs`. The RAM masks apply live even when the save is refused, and revert at the next boot. |
 | `live_profile` | `prof_live_rec.bin`, `prof_live_work.bin` | Moved from `profiles_nvs`. The working profile is larger than the 128 B inline limit, so `pref_cfg_fs` gained heap-backed large items (up to 2048 B) with `pref_cfg_fs_load_var()` and `pref_cfg_fs_remove()`. Fork, edit and decide refuse when cfg is unmounted, with the message in the HTTP error. `live_profile_clear()` erases NVS first, then the files, so the fallback cannot resurrect a cleared edit. |
 | `ct_verify_store` | `ct_verify.bin` | Moved from `kiln_nvs`. The CT verdict save returns `ESP_ERR_INVALID_STATE` when cfg is unmounted. |
 | `setup_wizard_progress` | `setup_wiz.bin` | Moved from `kiln_nvs`. Section 5 of `docs/SETUP_WIZARD.md` explains why the record is no longer NVS-only. |
 
-Stay in NVS by owner decision: `firing_shadow`, `run_state`, `kiln_cfg_swap`
+Stay in NVS by owner decision: `run_state`, `kiln_cfg_swap`
 and the aux convert journal. They are crash and transaction state that must
 survive a cfg fault, not user data.
 
 Factory reset: the kiln scope deletes `ct_verify.bin`, `setup_wiz.bin` and
-`iter_tune.bin`; the profiles scope deletes `prof_fav.bin`,
+the retired `iter_tune.bin`; the profiles scope deletes `prof_fav.bin`,
 `prof_live_rec.bin` and `prof_live_work.bin`. The mirror check
 (`tools/check_kiln_scope_cfg_mirrors.ps1`) covers the kiln list.
 
 Rollback hazard: as for the earlier close, an older firmware reads NVS only,
 so after any post-close save it sees the pre-close values of these stores.
 
-Tests: `test_iter_tune_store.c`, `test_profiles_http.c` (favorites),
+Tests: `test_profiles_http.c` (favorites),
 `test_live_profile.c`, `test_zones_http.c` (CT verdict) and
 `test_setup_wizard_progress.c` each cover cfg-only storage, the refusal when
 unmounted, and the legacy NVS migration. `test_cfg_fs_status.c` pins the
 status row set. Bench-unverified.
+
+## Retired stores: the trial-and-error tuner (2026-12-28)
+
+The trial-and-error tuner (`iter_tune`) and its scorer (`firing_shadow`) were removed; neither ever changed a
+gain or a firing. A board updated from a build that had them still holds `iter_tune.bin` (and maybe
+`iter_tune.bin.bad`) on `cfg`, NVS keys `iter_tune/ittblob`, `iter_tune/ittrev` and `shadow_tune/sdwblob` in
+`kiln_nvs`. `retired_tuner_stores_erase()` (called once per boot from `main_network_http.c`) removes exactly
+those and nothing else; absent names are fine, and a miss (cfg unmounted, NVS busy) is retried next boot because
+nothing reads the data. `iter_tune.bin` and its `.bad` copy stay in the kiln-scope reset list, so a factory reset
+is complete even if the boot removal never ran. `GET /api/cfgfs` no longer reports an `iter_tune` row or a
+`firing_shadow` NVS-only entry. `cfgfs/file` no longer has a validator for `iter_tune.bin`; `full_board_backup.py`
+skips `iter_tune.bin*` entries of an old archive on restore and says so. Test: `test_retired_tuner_stores.c`.

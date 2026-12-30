@@ -54,6 +54,10 @@ async function scenario(o) {
   s = await scenario({ confirm: false, responses: [{ status: 200, text: 'delete "A"\n' }] });
   ok(s.status === 'Restore cancelled.' && s.calls.length === 1, 'declining the confirm cancels and sends no real POST');
 
+  s = await scenario({ responses: [{ status: 200, text: 'x' }, { status: 200, text: JSON.stringify({ ok: true, warnings: ['zone 1 must use exactly one thermocouple <b>x</b>', 'kiln slot A: zone 2 must use exactly one thermocouple'] }) }] });
+  ok(s.status === 'Restore complete.\nWarnings:\n- zone 1 must use exactly one thermocouple <b>x</b>\n- kiln slot A: zone 2 must use exactly one thermocouple',
+    'success with a warnings array: listed after "Restore complete." as plain text (got "' + s.status + '")');
+
   s = await scenario({ mirror: true, responses: [{ status: 200, text: 'delete "A"\nkeep active "B" (active slot is never deleted)\ndelete "C"\n' }, { status: 200, text: 'ok' }] });
   ok(s.status === 'Restore complete.', 'success: 200 -> "Restore complete."');
   ok(s.calls.length === 2 && s.calls[1].headers['X-Kiln-Config-Ack-Delete'] === '2'

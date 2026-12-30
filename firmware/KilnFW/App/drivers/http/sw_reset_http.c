@@ -1,4 +1,5 @@
 #include "sw_reset_http.h"
+#include "relay_cycles.h"
 #include "http_auth_http.h" // kiln_http_register() -- WEB_AUTH_PLAN.md section 5
 
 #include <stdbool.h>
@@ -210,6 +211,8 @@ static void sw_reset_reboot_task(void *arg)
                  kArmWaitMs);
     }
 
+    relay_cycles_flush_logged("sw_reset"); /* before the announce: its S6b window must not be spent on a flash write */
+
     if (s_safety) {
         esp_err_t announce_err = safety_link_send_announce_reboot(s_safety);
         if (announce_err != ESP_OK) {
@@ -280,6 +283,7 @@ sw_reset_pico_report_t sw_reset_classify_pico_outcome(esp_err_t err,
             return SW_RESET_PICO_REFUSED_S9;
         case KILNLINK_REBOOT_RESULT_REASON_NONE:
         case KILNLINK_REBOOT_RESULT_REASON_UNKNOWN:
+        case KILNLINK_REBOOT_RESULT_REASON_ESTOP_RELEASED: // generic OTHER here; the Pico update relay defers on it
         default:
             // Includes NONE (should not pair with a refusal at all) and any
             // reason byte this build's enum does not name -- an older or
@@ -399,7 +403,7 @@ static esp_err_t sw_reset_post_handler(httpd_req_t *req)
     // reset allows for a board with no safety processor -- a board being
     // commissioned still needs a way to clear a stuck state without JTAG.
     char interlock_reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req),
+    ota_interlock_result_t gate = ota_http_check_reset_interlocks(ota_http_req_ack_no_safety(req),
                                                              interlock_reason,
                                                              sizeof(interlock_reason));
     if (gate != OTA_INTERLOCK_OK) {
@@ -457,9 +461,9 @@ static esp_err_t sw_reset_post_handler(httpd_req_t *req)
     //
     // 2026-08-22-style PSRAM-stack note: sw_reset_reboot_task() only
     // vTaskDelay()s, sends one fire-and-forget UART frame and calls
-    // hal_wdt_reboot() -- no flash access on this task's own stack, so
-    // unlike factory_reset.c's erase path there is no flash-worker dispatch
-    // needed here.
+    // hal_wdt_reboot() -- no flash access on this task's own stack: the one
+    // relay_cycles_flush_logged() before the announce dispatches its write to
+    // the flash worker (persist_snapshot_now()), never writes from this PSRAM stack.
     sw_reset_reboot_ctx_t *ctx = (sw_reset_reboot_ctx_t *)heap_caps_malloc(
         sizeof(sw_reset_reboot_ctx_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!ctx) {

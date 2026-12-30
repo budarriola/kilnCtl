@@ -1,6 +1,7 @@
 // Host tests for ui_profile_builder_segment_logic.c (review A3: R4 captured pad unit, R5 captions).
 #include "test_common.h"
 #include "../drivers/ui/ui_profile_builder_segment_logic.h"
+#include "../drivers/ui/ui_unit_entry.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -73,7 +74,12 @@ void run_test_ui_profile_builder_segment_logic(void)
         TEST_CHECK(strncmp(f, "Ramp ", 5) == 0 && strstr(f, "/hr") != NULL, "ramp caption has Ramp and /hr");
         TEST_CHECK(strcmp(c, f) != 0, "ramp caption differs per unit");
 
-        TEST_CHECK(strcmp(ui_pbs_limit_caption(1, 12), "At least one segment is required") == 0, "1 segment");
+        TEST_CHECK(strstr(ui_pbs_limit_caption(1, 12), "Delete is off") != NULL &&
+                   strstr(ui_pbs_limit_caption(1, 12), "required") == NULL,
+                   "1 segment: the caption explains why Delete is off, it does not say a segment is missing");
+        TEST_CHECK(!ui_unit_entry_initial_in_range(0.0f, 20.0f, 1350.0f), "unset target (0) is outside its range: pad opens blank");
+        TEST_CHECK(ui_unit_entry_initial_in_range(900.0f, 20.0f, 1350.0f) && ui_unit_entry_initial_in_range(5.0f, 0.0f, 0.0f),
+                   "in-range and unbounded starts keep the number");
         TEST_CHECK(strcmp(ui_pbs_limit_caption(5, 12), "") == 0, "mid count blank");
         TEST_CHECK(strcmp(ui_pbs_limit_caption(12, 12), "Maximum 12 segments reached") == 0, "max reached");
     }

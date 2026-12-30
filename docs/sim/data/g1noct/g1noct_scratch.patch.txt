@@ -1,0 +1,77 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+index 9502b84a3..988d74f24 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+@@ -1359,7 +1359,7 @@ static AZ_NOINLINE void az_res_model(az_ws_t *w, uint8_t k, double l_s, bool sca
+     if (w->tan_held_zones & (1u << k)) r->flags |= AUTOTUNE_AZ_RF_TC_DROPOUT;
+     /* ATTIME: a FULL result on the cold tangent (TANGENT_L) carries the tube lag at ambient (609-637 s against 68-85 s on relay-matched zones): the feed-forward dead time, the guard 1
+      * climb floor and the guard 3 response time read ff_l_s, so they get 0.25 x the tangent, as the no-relay rule does for its L'. l_s keeps the raw tangent. */
+-    if (scale_tangent && (r->flags & AUTOTUNE_AZ_RF_TANGENT_L)) l_s *= AZ_RES_TANGENT_SCALE;
++    if (scale_tangent && (r->flags & AUTOTUNE_AZ_RF_TANGENT_L)) { const char *g1n_e = getenv("KILN_G1NOCT_TSCALE"); l_s *= g1n_e ? atof(g1n_e) : AZ_RES_TANGENT_SCALE; } /* G1NOCT scratch */
+     if (w->dw_two_pt & (1u << k)) r->flags |= AUTOTUNE_AZ_RF_TWO_POINT;
+     r->ff_k = r->k;
+     if (kp_ > 0.0) {
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+index ab30fdf4b..fcdaa3567 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+@@ -61,6 +61,8 @@
+ #include "profile_executor_internal.h"
+ 
+ #include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ #include "cone_table.h"
+@@ -549,6 +551,8 @@ bool arrival_g1_defer(bool arrival_waiting, uint8_t settle_nb)
+  * the counter resets only at dwell entry / resume / run start (arrival_gate_tick). */
+ bool arrival_g1_defer_tick(zone_runtime_t *z, bool arrival_waiting, float dt_s)
+ {
++    /* G1NOCT scratch: KILN_G1NOCT_DEFERCAP=<s> defers guard 1 for the whole arrival wait (not only while the stall window fills), capped at <s> per dwell */
++    { const char *g1n_e = getenv("KILN_G1NOCT_DEFERCAP"); if (g1n_e) { if (!arrival_waiting || z->g1_defer_s >= (float)atof(g1n_e)) return false; z->g1_defer_s += dt_s; return true; } }
+     if (!arrival_g1_defer(arrival_waiting, z->settle_nb)) return false;
+     if (z->g1_defer_s >= EXEC_ARRIVAL_SETTLE_WINDOW_S) return false;
+     z->g1_defer_s += dt_s;
+@@ -911,6 +915,7 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
+             if (weak_release_zone_released(ex, zi)) continue; /* evaluated every dwelling tick below */
+             if (z->finish_short_used) continue;
+             z->finish_short_used = true;
++            if (getenv("KILN_G1NOCT_GATE")) fprintf(stderr, "G1NOCT gate open zone %d all_ok %d wait_s %.0f stretch_s %.0f actual %.1f target %.1f stalled %d duty %.2f active %d\n", (int)zi, (int)all_ok, (double)ex->arrival_wait_s, (double)ex->stretch_total_s, (double)z->actual_c, (double)exec_zone_arrival_ref_c(z, seg_target_c), (int)z->settle_stalled, (double)z->duty, (int)z->active);
+             if (!all_ok || !z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi)) continue;
+             float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+             const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index f90f7fd81..20aa301a7 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -4,6 +4,7 @@
+ 
+ #include <math.h>
+ #include <stdarg.h>
++#include <stdlib.h> /* G1NOCT scratch */
+ #include <stdio.h>
+ #include <string.h>
+ 
+@@ -399,7 +400,8 @@ static float g12_duty_frac(const thermal_guard_input_t *in)
+  * THERMAL_GUARD_G12_AT_RAIL_FRAC. duty_s is the sum of (duty / rail) x dt kept by the window, elapsed_s the window's length; a window with no length is not judged. */
+ static bool g12_window_at_rail(float duty_s, float elapsed_s)
+ {
+-    return elapsed_s > 0.0f && duty_s >= THERMAL_GUARD_G12_AT_RAIL_FRAC * elapsed_s;
++    static float g1n_rail = -1.0f; if (g1n_rail < 0.0f) { const char *e = getenv("KILN_G1NOCT_RAIL"); g1n_rail = e ? (float)atof(e) : THERMAL_GUARD_G12_AT_RAIL_FRAC; }
++    return elapsed_s > 0.0f && duty_s >= g1n_rail * elapsed_s;
+ }
+ 
+ /* g1ct (docs/sim/G1SLOW_STUDY.md): guard 1 must not abort a healthy slow kiln. A window whose element carried current and that has a comparable peer zone is a weak kiln (the
+@@ -455,6 +457,11 @@ static G1CT_NOINLINE bool g1ct_between(const thermal_guard_input_t *in)
+ static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const thermal_guard_input_t *in)
+ {
+     /* L1: progress_window_ct_s counts wall seconds, progress_window_duty_s is rail-normalised: a zone whose duty rail is below 2 x THERMAL_GUARD_G1CT_ON_FRAC never reaches half and gets no relief (fails safe). */
++    /* G1NOCT scratch: KILN_G1NOCT_OPT=2 drops the CT requirement and instead requires the reading to be within KILN_G1NOCT_GAP C (default 10) of the setpoint */
++    static int g1n_opt = -1; static float g1n_gap = 10.0f;
++    if (g1n_opt < 0) { const char *e = getenv("KILN_G1NOCT_OPT"); g1n_opt = e ? atoi(e) : 0; e = getenv("KILN_G1NOCT_GAP"); if (e) g1n_gap = (float)atof(e); }
++    if (g1n_opt == 2) { if (!(in->setpoint_c - in->measurement_c <= g1n_gap) || !(state->progress_window_duty_s > 0.0f)) return false; }
++    else
+     if (!(state->progress_window_duty_s > 0.0f) || !(state->progress_window_ct_s >= THERMAL_GUARD_G1CT_ON_FRAC * state->progress_window_duty_s)) return false;
+     if (!in->peer_c || !in->peer_ok || !isfinite(in->measurement_c)) return false;
+     if (!(in->measurement_c >= THERMAL_GUARD_G1CT_MIN_C)) return false; /* G-T: a thermocouple pulled out at the start never gets relief */

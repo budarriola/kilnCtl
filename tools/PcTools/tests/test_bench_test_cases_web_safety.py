@@ -350,7 +350,7 @@ class ReadinessTest(unittest.TestCase):
 
 
 def progress(**over):
-    steps = {str(i): {"state": "pending", "note": "", "ts": 1} for i in range(12)}
+    steps = {str(i): {"state": "pending", "note": "", "ts": 1} for i in range(11)}
     steps.update(over)
     return {"version": 1, "steps": steps}
 
@@ -439,8 +439,8 @@ class WizardTest(unittest.TestCase):
 
         b = Board(gets={"/api/setup/progress": lambda: copy.deepcopy(store)}, posts={"/api/setup/progress": post})
         self.assertEqual(V(run("WEB-WIZ-10", b.ctx())), Verdict.PASS)
+        self.assertEqual(store["steps"]["9"]["state"], "pending")
         self.assertEqual(store["steps"]["10"]["state"], "pending")
-        self.assertEqual(store["steps"]["11"]["state"], "pending")
 
     def test_wiz10_restore_lie_fails(self):
         store = progress()

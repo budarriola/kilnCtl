@@ -1,0 +1,23 @@
+engine all3 07:08Z
+  120 min (09:03Z) today False; per-zone st/conv [(1, 1), (1, 1), (0, 0)]; mid whole-fit u 0.365; trends [None, None, np.float64(7.4)] second False u2 [0.7885 0.3648    nan]
+  130 min (09:13Z) today False; per-zone st/conv [(1, 1), (1, 1), (0, 0)]; mid whole-fit u 0.365; trends [None, None, np.float64(6.3)] second False u2 [0.7906 0.3651    nan]
+  140 min (09:23Z) today False; per-zone st/conv [(1, 1), (1, 1), (0, 0)]; mid whole-fit u 0.365; trends [None, None, np.float64(5.7)] second False u2 [0.7925 0.3645    nan]
+  150 min (09:33Z) today False; per-zone st/conv [(0, 1), (1, 1), (0, 0)]; mid whole-fit u 0.363; trends [np.float64(19.0), None, np.float64(1.9)] second False u2 [   nan 0.3632 0.846 ]
+  160 min (09:43Z) today False; per-zone st/conv [(0, 1), (0, 0), (0, 0)]; mid whole-fit u 0.267; trends [np.float64(8.5), np.float64(-19.2), np.float64(-2.1)] second False u2 [nan nan nan]
+  170 min (09:53Z) today False; per-zone st/conv [(1, 1), (0, 0), (1, 0)]; mid whole-fit u 0.236; trends [None, np.float64(-25.5), np.float64(-4.6)] second False u2 [0.7957    nan    nan]
+  180 min (10:03Z) today False; per-zone st/conv [(1, 1), (0, 0), (1, 1)]; mid whole-fit u 0.222; trends [None, np.float64(-21.4), None] second False u2 [0.7945    nan 0.8489]
+  190 min (10:13Z) today False; per-zone st/conv [(1, 1), (0, 0), (1, 1)]; mid whole-fit u 0.212; trends [None, np.float64(-12.7), None] second False u2 [0.7939    nan 0.845 ]
+  200 min (10:23Z) today False; per-zone st/conv [(1, 1), (0, 0), (1, 1)]; mid whole-fit u 0.200; trends [None, np.float64(-4.9), None] second False u2 [0.7934    nan 0.8426]
+  210 min (10:33Z) today False; per-zone st/conv [(1, 1), (0, 0), (1, 1)]; mid whole-fit u 0.195; trends [None, np.float64(3.4), None] second False u2 [0.7929    nan 0.8411]
+  220 min (10:43Z) today False; per-zone st/conv [(1, 1), (0, 0), (1, 1)]; mid whole-fit u 0.182; trends [None, np.float64(-0.6), None] second True u2 [0.7932 0.3391 0.84  ]
+raw top 07:33Z
+  120 min (09:28Z) today False; per-zone st/conv [(1, 1), (1, 1), (0, 0)]; mid whole-fit u 0.364; trends [None, None, np.float64(4.2)] second False u2 [0.792  0.3641    nan]
+  130 min (09:38Z) today False; per-zone st/conv [(0, 0), (0, 0), (1, 0)]; mid whole-fit u 0.326; trends [np.float64(28.9), np.float64(-13.8), np.float64(-0.1)] second False u2 [   nan    nan 0.8449]
+  140 min (09:48Z) today False; per-zone st/conv [(0, 0), (0, 0), (1, 1)]; mid whole-fit u 0.284; trends [np.float64(-1.0), np.float64(-23.1), None] second False u2 [   nan    nan 0.8493]
+  150 min (09:58Z) today False; per-zone st/conv [(1, 0), (0, 0), (1, 1)]; mid whole-fit u 0.257; trends [np.float64(-13.8), np.float64(-24.5), None] second False u2 [   nan    nan 0.8445]
+  160 min (10:08Z) today False; per-zone st/conv [(1, 1), (0, 0), (1, 1)]; mid whole-fit u 0.246; trends [None, np.float64(-17.2), None] second False u2 [0.7929    nan 0.8421]
+  170 min (10:18Z) today False; per-zone st/conv [(1, 1), (0, 0), (1, 1)]; mid whole-fit u 0.233; trends [None, np.float64(-7.9), None] second False u2 [0.7923    nan 0.8406]
+  180 min (10:28Z) today False; per-zone st/conv [(1, 1), (0, 0), (1, 1)]; mid whole-fit u 0.222; trends [None, np.float64(-1.1), None] second True u2 [0.7918 0.3384 0.8396]
+real 08:23Z
+  120 min (10:18Z) today False; per-zone st/conv [(1, 1), (0, 0), (1, 1)]; mid whole-fit u 0.195; trends [None, np.float64(-7.9), None] second False u2 [0.8006    nan 0.8396]
+  130 min (10:28Z) today False; per-zone st/conv [(1, 1), (0, 0), (1, 1)]; mid whole-fit u 0.190; trends [None, np.float64(-1.1), None] second True u2 [0.7988 0.3384 0.839 ]

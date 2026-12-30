@@ -44,6 +44,37 @@ void run_test_ui_page_home_rail(void)
         TEST_CHECK(UI_PAGE_HOME_RAIL_AUX_CAPTION_COUNT == 4u, "caption table covers 4 relays");
     }
 
+    TEST_SECTION("ui_page_home_rail: Stop offered through every autotune phase");
+    {
+        TEST_CHECK(ui_page_home_stop_offered(true, false) == true, "a firing: Stop");
+        TEST_CHECK(ui_page_home_stop_offered(false, true) == true, "all-zones autotune with the executor idle (relay phase): Stop, not Start");
+        TEST_CHECK(ui_page_home_stop_offered(true, true) == true, "all-zones autotune with the executor running (bring-up): Stop");
+        TEST_CHECK(ui_page_home_stop_offered(false, false) == false, "nothing active: Start");
+    }
+
+    TEST_SECTION("ui_page_home_rail: what a confirmed Stop acts on");
+    {
+        /* args: dialog_autotune, allzones_now, exec_active_now, exec_id_is_autotune, exec_faulted_now */
+        TEST_CHECK(ui_page_home_stop_action(true, true, false, false, false) == UI_HOME_STOP_HALT, "autotune dialog, relay phase (executor idle): the halt, which asks the engine to end");
+        TEST_CHECK(ui_page_home_stop_action(true, true, true, true, false) == UI_HOME_STOP_HALT, "autotune dialog, executor phase: the same halt");
+        TEST_CHECK(ui_page_home_stop_action(true, true, true, false, false) == UI_HOME_STOP_RUN_CHANGED,
+                   "MEDIUM-1: autotune dialog, a user firing is live while the engine flag still reads active: the live executor decides, not stopped as an autotune");
+        TEST_CHECK(ui_page_home_stop_action(true, false, true, true, false) == UI_HOME_STOP_HALT, "autotune dialog, engine flag already gone but the bring-up run is still active: sent");
+        TEST_CHECK(ui_page_home_stop_action(true, false, true, false, false) == UI_HOME_STOP_RUN_CHANGED, "autotune dialog, a user firing is running now: not stopped (different run)");
+        TEST_CHECK(ui_page_home_stop_action(true, false, false, false, false) == UI_HOME_STOP_RUN_ENDED, "autotune dialog, nothing active: ended, nothing touched (no fault acknowledged)");
+        TEST_CHECK(ui_page_home_stop_action(true, true, false, false, true) == UI_HOME_STOP_ENGINE_ONLY,
+                   "LOW-2: autotune dialog, executor FAULTED, engine not yet ended: the engine alone is stopped (heat may still be on), the trip reason is not cleared");
+        TEST_CHECK(ui_page_home_stop_action(true, false, false, false, true) == UI_HOME_STOP_RUN_ENDED,
+                   "LOW-2: autotune dialog, executor FAULTED, engine gone: nothing is touched (a halt would acknowledge the fault unnamed)");
+        TEST_CHECK(ui_page_home_stop_action(false, false, true, false, false) == UI_HOME_STOP_HALT, "firing dialog, firing: halt it");
+        TEST_CHECK(ui_page_home_stop_action(false, true, true, false, false) == UI_HOME_STOP_HALT,
+                   "MEDIUM-1: firing dialog, a user firing is live while the engine flag still reads active: stopped as a firing");
+        TEST_CHECK(ui_page_home_stop_action(false, true, false, false, false) == UI_HOME_STOP_RUN_CHANGED, "firing dialog, an autotune in its relay phase is active now: not stopped (different run)");
+        TEST_CHECK(ui_page_home_stop_action(false, false, true, true, false) == UI_HOME_STOP_RUN_CHANGED, "firing dialog, the autotune bring-up is running now: not stopped");
+        TEST_CHECK(ui_page_home_stop_action(false, false, false, false, false) == UI_HOME_STOP_RUN_ENDED, "firing dialog, nothing active: ended");
+        TEST_CHECK(ui_page_home_stop_action(false, false, false, false, true) == UI_HOME_STOP_RUN_ENDED, "firing dialog, executor FAULTED: ended, the fault is left for its own acknowledge");
+    }
+
     TEST_SECTION("ui_page_home_rail: duty_pct");
     {
         TEST_CHECK(ui_page_home_rail_duty_pct(0.0f) == 0, "0.0 -> 0");
@@ -118,5 +149,14 @@ void run_test_ui_page_home_rail(void)
 
         ui_page_home_rail_format_kiln_watts(true, 0.0f, buf, sizeof(buf));
         TEST_CHECK(strcmp(buf, "0 W") == 0, "power valid, genuinely zero: shows 0 W (not hidden)");
+    }
+
+    TEST_SECTION("ui_page_home_pause_edit_offered (L11): Pause and Edit are for a firing, never for an autotune");
+    {
+        TEST_CHECK(ui_page_home_pause_edit_offered(true, false, false), "a running or paused firing: Pause/Resume and Edit");
+        TEST_CHECK(!ui_page_home_pause_edit_offered(true, true, false), "the autotune pseudo-profile running in the executor: neither");
+        TEST_CHECK(!ui_page_home_pause_edit_offered(true, false, true), "the autotune engine active: neither");
+        TEST_CHECK(!ui_page_home_pause_edit_offered(false, false, false), "idle, done or faulted: neither");
+        TEST_CHECK(!ui_page_home_pause_edit_offered(false, true, true), "nothing running: neither");
     }
 }

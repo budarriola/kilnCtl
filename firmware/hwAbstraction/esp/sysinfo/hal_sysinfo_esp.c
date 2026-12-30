@@ -38,6 +38,7 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_random.h"
+#include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "driver/temperature_sensor.h"
 
@@ -66,6 +67,10 @@ _Static_assert((int)HAL_RESET_JTAG        == (int)ESP_RST_JTAG,        "hal_rese
 _Static_assert((int)HAL_RESET_EFUSE       == (int)ESP_RST_EFUSE,       "hal_reset_reason_t must mirror esp_reset_reason_t numerically");
 _Static_assert((int)HAL_RESET_PWR_GLITCH  == (int)ESP_RST_PWR_GLITCH,  "hal_reset_reason_t must mirror esp_reset_reason_t numerically");
 _Static_assert((int)HAL_RESET_CPU_LOCKUP  == (int)ESP_RST_CPU_LOCKUP, "hal_reset_reason_t must mirror esp_reset_reason_t numerically");
+
+uint32_t hal_sysinfo_cpu_mhz(void) {
+    return esp_rom_get_cpu_ticks_per_us();
+}
 
 hal_reset_reason_t hal_sysinfo_reset_reason(void) {
     /* esp_reset_reason_t's real values, mapped 1:1 -- this header hands

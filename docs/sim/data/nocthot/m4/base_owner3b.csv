@@ -1,0 +1,31 @@
+key,plant,cone,ct,pwr,weak,fault,at,zone,start,seed,j7,br,state,detail,tripzone,end_h,cone_bmt,peakS
+ok3_04_0_0.9__slide0.05_700_0_____,ok3,04,0,0.9,,slide0.05,700,0,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.1_700_0_____,ok3,04,0,0.9,,slide0.1,700,0,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.2_700_0_____,ok3,04,0,0.9,,slide0.2,700,0,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__nstuck_700_0_____,ok3,04,0,0.9,,nstuck,700,0,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.3_850_0_____,ok3,04,0,0.9,,slide0.3,850,0,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.05_700_1_____,ok3,04,0,0.9,,slide0.05,700,1,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.1_700_1_____,ok3,04,0,0.9,,slide0.1,700,1,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.2_700_1_____,ok3,04,0,0.9,,slide0.2,700,1,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__nstuck_700_1_____,ok3,04,0,0.9,,nstuck,700,1,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.3_850_1_____,ok3,04,0,0.9,,slide0.3,850,1,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.05_700_2_____,ok3,04,0,0.9,,slide0.05,700,2,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.1_700_2_____,ok3,04,0,0.9,,slide0.1,700,2,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.2_700_2_____,ok3,04,0,0.9,,slide0.2,700,2,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__nstuck_700_2_____,ok3,04,0,0.9,,nstuck,700,2,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_04_0_0.9__slide0.3_850_2_____,ok3,04,0,0.9,,slide0.3,850,2,,,,,FAULT,guard 3 (G3 runaway/weld),1,0.436,,
+ok3_6_0_0.9__slide0.05_700_0_____,ok3,6,0,0.9,,slide0.05,700,0,,,,,FAULT,guard 1 (G1 heating failed),0,10.629,-11.21/-10.70/-11.42,1044/1050/1040
+ok3_6_0_0.9__slide0.1_700_0_____,ok3,6,0,0.9,,slide0.1,700,0,,,,,FAULT,guard 1 (G1 heating failed),0,9.629,-15.92/-15.64/-15.94,989/992/988
+ok3_6_0_0.9__slide0.2_700_0_____,ok3,6,0,0.9,,slide0.2,700,0,,,,,FAULT,guard 1 (G1 heating failed),0,7.629,-25.13/-25.13/-25.30,901/900/896
+ok3_6_0_0.9__nstuck_700_0_____,ok3,6,0,0.9,,nstuck,700,0,,,,,FAULT,guard 1 (G1 heating failed),0,5.129,-46.84/-46.87/-46.73,732/728/727
+ok3_6_0_0.9__slide0.3_850_0_____,ok3,6,0,0.9,,slide0.3,850,0,,,,,FAULT,guard 1 (G1 heating failed),0,7.879,-21.01/-20.72/-21.02,943/944/940
+ok3_6_0_0.9__slide0.05_700_1_____,ok3,6,0,0.9,,slide0.05,700,1,,,,,FAULT,guard 1 (G1 heating failed),2,12.260,-5.30/-4.60/-5.67,1112/1123/1108
+ok3_6_0_0.9__slide0.1_700_1_____,ok3,6,0,0.9,,slide0.1,700,1,,,,,FAULT,guard 1 (G1 heating failed),1,11.345,-6.03/-5.31/-6.41,1108/1118/1103
+ok3_6_0_0.9__slide0.2_700_1_____,ok3,6,0,0.9,,slide0.2,700,1,,,,,FAULT,guard 1 (G1 heating failed),1,8.778,-12.74/-11.63/-12.76,1032/1047/1032
+ok3_6_0_0.9__nstuck_700_1_____,ok3,6,0,0.9,,nstuck,700,1,,,,,FAULT,guard 1 (G1 heating failed),1,5.189,-46.70/-44.28/-45.93,731/754/736
+ok3_6_0_0.9__slide0.3_850_1_____,ok3,6,0,0.9,,slide0.3,850,1,,,,,FAULT,guard 1 (G1 heating failed),1,8.660,-13.51/-12.45/-13.59,1026/1041/1027
+ok3_6_0_0.9__slide0.05_700_2_____,ok3,6,0,0.9,,slide0.05,700,2,,,,,FAULT,guard 1 (G1 heating failed),2,10.510,-11.73/-11.29/-11.91,1035/1040/1032
+ok3_6_0_0.9__slide0.1_700_2_____,ok3,6,0,0.9,,slide0.1,700,2,,,,,FAULT,guard 1 (G1 heating failed),2,9.010,-16.84/-16.46/-16.78,982/987/983
+ok3_6_0_0.9__slide0.2_700_2_____,ok3,6,0,0.9,,slide0.2,700,2,,,,,FAULT,guard 1 (G1 heating failed),2,7.760,-23.94/-23.43/-23.16,908/914/918
+ok3_6_0_0.9__nstuck_700_2_____,ok3,6,0,0.9,,nstuck,700,2,,,,,FAULT,guard 1 (G1 heating failed),2,5.010,-48.69/-47.91/-46.65,718/723/735
+ok3_6_0_0.9__slide0.3_850_2_____,ok3,6,0,0.9,,slide0.3,850,2,,,,,FAULT,guard 1 (G1 heating failed),2,7.760,-21.40/-20.91/-21.03,937/943/943

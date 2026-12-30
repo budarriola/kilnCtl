@@ -35,8 +35,9 @@ $allow = @{
     'backup_import.c'                     = 'explicit post-batch aux conflict check with whole-batch rollback (see $mustCall); the _no_save setters do not validate'
     'kiln_cfg_store.c'                    = 'kiln package apply; whole-blob commit via zones_config_import_blob (validated)'
     'kiln_cfg_swap.c'                     = 'kiln package swap; whole-blob commit via zones_config_import_blob (validated)'
-    'zones_config_convert.c'              = 'version-to-version struct copies, not a commit authority'
-    'zones_config_migrate.c'              = 'NVS migration copy, loaded blob re-validated on load'
+    'autotune_az_accept.c'                = 'restore_snapshot_no_save rewrites relay_mask, but only back to the pre-accept snapshot, which was valid at snapshot time (one httpd-serialized call, zone held through the external-write claim); the accept itself writes gains/PID, never a relay mask'
+    'ct_gcal_supervise.c'                 = 'view-struct field (ctg_view_t.relay_mask) of the CT calibration step, read-only against zones_config; never writes a zone relay_mask'
+    'ct_guided_cal_engine.c'              = 'engine-local relay_mask of the guided CT calibration step (energize hook argument); never writes a zone relay_mask'
     'profile_executor_config_reload.c'    = 'runtime cache of an already-validated mask, not persistent'
     'profile_executor_run.c'              = 'runtime cache of an already-validated mask, not persistent'
 }

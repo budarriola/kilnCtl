@@ -327,6 +327,14 @@ reflects one of the true member zones rather than an undefined byte — this is
 already a degraded (not exact) fallback for old firmware, which is expected
 and acceptable given old firmware has no way to represent the concept at all.
 
+## Wizard CT setup
+
+In the setup wizard the per-zone CT map is not chosen by hand: step 8's CT setup (`docs/SETUP_WIZARD.md` section 7a)
+attributes each relay to the CT with the highest rise and always writes `zone_ct_channel` for zones 0-2 (identity
+included; an absent zone points at a channel that carries a CT, so an unused channel has no members and is unfitted).
+The wizard's topology select only shows the value derived from `zone_ct_channel` (summed = `{2,2,2}`) and posts
+`ct_topology` only when changed. The manual selectors below remain on `/safety/commissioning`.
+
 ## Commissioning surface
 
 `firmware/SaftyFW/docs/CT_COMMISSIONING_PLAN.md` step 3 currently asks the

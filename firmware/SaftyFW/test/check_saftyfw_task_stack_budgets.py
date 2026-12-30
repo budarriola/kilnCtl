@@ -210,6 +210,17 @@ def declared_words(file_name, macro_name, create_pattern):
     return minimal_stack_words() * multiplier
 
 
+def declared_words_direct(file_name, macro_name, create_pattern):
+    """Like declared_words() for a task living in src/ (not src/tasks/) whose create call
+    passes configMINIMAL_STACK_SIZE directly (no per-task #define)."""
+    path = os.path.join(os.path.dirname(SRC_TASKS_DIR), file_name)
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    if not re.search(create_pattern, text, re.DOTALL):
+        raise ValueError(f"task create call site does not reference {macro_name!r} in {file_name}")
+    return minimal_stack_words()
+
+
 # ---------------------------------------------------------------------------
 # TASKS: one row per xTaskCreate() call site in firmware/SaftyFW/src/tasks/.
 # `root` is the task's own C entry function (xTaskCreate's first argument).
@@ -247,6 +258,10 @@ TASKS = [
     dict(name="update_task", root="update_task_fn",
          words=lambda: declared_words("update_task.c", "UPDATE_TASK_STACK_WORDS",
              r'xTaskCreate\(update_task_fn,\s*"update_task",\s*UPDATE_TASK_STACK_WORDS')),
+    # flash_lockout.c: two persistent static tasks (flash_lk0/flash_lk1), one create site in a loop.
+    dict(name="lockout_task", root="lockout_task", call_name="flash_lk0|flash_lk1",
+         words=lambda: declared_words_direct("flash_lockout.c", "configMINIMAL_STACK_SIZE",
+             r'xTaskCreateStaticAffinitySet\(lockout_task,[^;]*?configMINIMAL_STACK_SIZE')),
     dict(name="watchdog_task", root="watchdog_task_fn",
          words=lambda: declared_words("watchdog_task.c", "WATCHDOG_TASK_STACK_WORDS",
              r'xTaskCreate\(watchdog_task_fn,\s*"watchdog_task",\s*WATCHDOG_TASK_STACK_WORDS')),
@@ -276,7 +291,11 @@ FN_HDR_RE = re.compile(r"^([0-9a-f]{7,8}) <(.+)>:")
 MOVS_R2_RE = re.compile(r"\bmovs\tr2, #(\d+)\b")
 LSLS_R2_RE = re.compile(r"\blsls\tr2, r2, #(\d+)\b")
 LDR_R0_PC_RE = re.compile(r"\bldr\tr0, \[pc, #\d+\]\s*@ \(([0-9a-f]+)")
-BL_XTASKCREATE_RE = re.compile(r"\bbl\t[0-9a-f]+ <xTaskCreate>")
+# A loop-created task (flash_lockout.c) keeps the root pointer in a callee-saved register
+# and copies it with `movs r0, rN` before each create call: track those too.
+LDR_RN_PC_RE = re.compile(r"\bldr\t(r\d+), \[pc, #\d+\]\s*@ \(([0-9a-f]+)")
+MOV_R0_RN_RE = re.compile(r"\bmovs?\tr0, (r\d+)\s*$")
+BL_XTASKCREATE_RE = re.compile(r"\bbl\t[0-9a-f]+ <xTaskCreate\w*>")
 
 
 def elf_side_stack_words_by_root(objdump, elf):
@@ -293,11 +312,19 @@ def elf_side_stack_words_by_root(objdump, elf):
     result = {}
     cur_movs_r2 = None
     cur_ldr_r0_target = None
+    ldr_rn = {}
     for line in out.splitlines():
         if FN_HDR_RE.match(line):
             cur_movs_r2 = None
             cur_ldr_r0_target = None
+            ldr_rn = {}
             continue
+        m = LDR_RN_PC_RE.search(line)
+        if m:
+            ldr_rn[m.group(1)] = int(m.group(2), 16)
+        m = MOV_R0_RN_RE.search(line.split("@")[0].rstrip())
+        if m and m.group(1) in ldr_rn:
+            cur_ldr_r0_target = ldr_rn[m.group(1)]
         m = MOVS_R2_RE.search(line)
         if m:
             cur_movs_r2 = int(m.group(1))
@@ -349,6 +376,7 @@ CEILING_BYTES = {
     "current_task": 2752,   # measured 1376 B, unresolved regsp -- 2x margin
     "discrete_task": 1160,
     "link_task": 10304,     # measured 5152 B (2026-10-10 TEST_TRIP WP2: +416 B), unresolved regsp -- 2x margin
+    "lockout_task": 60,     # 2026-11-29 measured 60 B (28 + ISR 32) of 1024 B declared; static task, fixed by the handshake
     "log_task": 472,
     "relay_owner": 224,
     # KILN_PROFILES_PLAN.md item 16: safety_core_task's tick gained one bool
@@ -377,7 +405,7 @@ CEILING_BYTES = {
     # runs only in the boot/load path, never in the safety_core task); the
     # growth most likely came from the earlier F1-F7 batch d53125fe, which
     # changed safety_core/safety_guards without re-pinning.
-    "safety_core": 2248,    # 2026-10-16 tc sheath lag: measured 2240 -> 2248 B (guard_hot_c in S1/S2); before: 2026-10-16 PN-04: measured 2216 -> 2240 B (S12 unknown-CJ trip call); before: 2026-10-10 TEST_TRIP WP2: measured 2208 -> 2216 B (test_trip queue take)
+    "safety_core": 2416,    # 2026-12-20 j7ride (protocol 20 liveness proof: zone reduction gained proven[]/proven_count/proven_hot_max_c, guard input gained proof_capable/zone_proven_count): measured 2392 -> 2416 B (+24 B), 6144 B declared; before: 2026-12-19 guard-package review fixes (zone TCRANGE time window, S2 K4-not-falling evidence history, restored-S9 latch): measured 2368 -> 2392 B (+24 B), 6144 B declared; before: 2026-12-17 S7 latch persistence (39b4f87cc: boot_reason_clear_trip() call in the operator-clear branch): measured 2352 -> 2368 B (+16 B), 6144 B declared; before: 2026-11-29 AT every-TC over-temp series (ad3913ba5 +80 B, AT review fixes to 2352): measured 2248 -> 2352 B (per-zone S1/S2/S8 loops in safety_guards), 6144 B declared; before: 2026-10-16 tc sheath lag: measured 2240 -> 2248 B (guard_hot_c in S1/S2); before: 2026-10-16 PN-04: measured 2216 -> 2240 B (S12 unknown-CJ trip call); before: 2026-10-10 TEST_TRIP WP2: measured 2208 -> 2216 B (test_trip queue take)
     # Live tc_type reapply (thermo_task_request_tc_type_reapply(), 2026-09-15):
     # thermo_task_fn()'s loop gained two locals (verified_before_retry,
     # forced_reconfigure) around the reconfig-retry gate, moving the measured

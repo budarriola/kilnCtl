@@ -70,7 +70,7 @@ class DebugProgramEspRefusalTest(unittest.TestCase):
         with unittest.mock.patch.object(debug_probe, "program", program_mock), \
                 unittest.mock.patch.object(md.stale_check, "check_saftyfw_stale", return_value=stale_result), \
                 unittest.mock.patch.object(debug_probe, "_safty_fw_root", return_value="/fake/safty"):
-            result = md.debug_program(peer="pico", confirm=True)
+            result = md.debug_program(peer="pico", confirm=True, allow_flat=True)
         self.assertIn("programmed pico OK", result)
         program_mock.assert_called_once_with("pico", None)
 

@@ -21,6 +21,9 @@ static char s_warning_reason[PICO_AUTO_UPDATE_STATE_REASON_MAX];
 static volatile bool s_decision_is_match;
 static char s_last_decision[PICO_AUTO_UPDATE_STATE_REASON_MAX];
 
+/* OTA review M3: the short post-install hold (see the header). Its own flag so /api/readiness can word it. */
+static volatile bool s_hold;
+
 bool pico_auto_update_state_is_blocking(void)
 {
     return s_blocking;
@@ -33,6 +36,7 @@ const char *pico_auto_update_state_reason(void)
 
 void pico_auto_update_state_set_blocking(bool blocking, const char *reason)
 {
+    s_hold = false; /* any explicit verdict supersedes the post-install hold */
     if (blocking) {
         if (reason != NULL) {
             (void)strncpy(s_reason, reason, sizeof(s_reason) - 1u);
@@ -90,8 +94,24 @@ bool pico_auto_update_state_decision_is_match(void)
     return s_decision_is_match;
 }
 
+bool pico_auto_update_state_is_post_install_hold(void)
+{
+    return s_hold;
+}
+
+void pico_auto_update_state_set_post_install_hold(bool on, const char *reason)
+{
+    if (on) {
+        pico_auto_update_state_set_blocking(true, reason);
+        s_hold = true; /* after set_blocking(), which clears it */
+    } else if (s_hold) {
+        pico_auto_update_state_set_blocking(false, NULL);
+    }
+}
+
 void pico_auto_update_state_reset_for_test(void)
 {
+    s_hold = false;
     s_blocking = false;
     s_reason[0] = '\0';
     s_warning = false;

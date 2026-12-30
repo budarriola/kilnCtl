@@ -1,0 +1,100 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c b/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
+index f69bc0bb2..4e9826e38 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
+@@ -11,6 +11,7 @@
+ 
+ #include <math.h>
+ #include <string.h>
++#include <stdlib.h>
+ 
+ #include "esp_log.h"
+ 
+@@ -618,6 +619,35 @@ float zone_feedforward(const zone_runtime_t *z, uint8_t zi, float setpoint_c, fl
+         }
+     }
+ 
++    { /* LOWTEMP-FF SCRATCH (not shipped, default off). KILN_LT_CLIMB_X / KILN_LT_HOLD_X: constant multipliers below KILN_LT_MAXC (oracle sweeps).
++       * KILN_LT_A_SMIN (candidate A): climb x s(T), s = smin + (1-smin)*u, u = clamp((T-Tamb)/(Tfit-Tamb)), anchored at the stored fit temperature; KILN_LT_A_HOLD=1 also scales the hold part the same way upward is never applied (s<=1).
++       * KILN_LT_C_GAIN (candidate C): learn a climb scale from the ramp error so far in this firing: x -= gain*(reading - setpoint)*dt while ramping, clamped to [KILN_LT_C_MIN, 1], one scale per zone, kept until the process ends (sim: one firing per process). */
++        static int init = 0; static float cx = 1.0f, hx = 1.0f, maxc = 1.0e9f, smin = -1.0f, cgain = 0.0f, cmin = 0.3f, cband = 0.0f; static float lx[MAX31856_CHANNEL_COUNT] = {1, 1, 1}; static float bmargin = -1.0f, bmult = 1.0f; static int zmask = 7;
++        if (!init) { init = 1; const char *e;
++            if ((e = getenv("KILN_LT_CLIMB_X"))) cx = (float)atof(e); if ((e = getenv("KILN_LT_HOLD_X"))) hx = (float)atof(e); if ((e = getenv("KILN_LT_MAXC"))) maxc = (float)atof(e);
++            if ((e = getenv("KILN_LT_A_SMIN"))) smin = (float)atof(e); if ((e = getenv("KILN_LT_C_GAIN"))) cgain = (float)atof(e); if ((e = getenv("KILN_LT_C_MIN"))) cmin = (float)atof(e); if ((e = getenv("KILN_LT_C_BAND"))) cband = (float)atof(e);
++            if ((e = getenv("KILN_LT_ZMASK"))) zmask = atoi(e); if ((e = getenv("KILN_LT_B_MARGIN"))) bmargin = (float)atof(e); if ((e = getenv("KILN_LT_B_MULT"))) bmult = (float)atof(e); }
++        if (setpoint_c <= maxc && (zmask >> (zi & 7) & 1)) {
++            climb *= cx; hold_total *= hx;
++            if (smin >= 0.0f) {
++                float tfit = 0.0f, tamb = 0.0f, u = 1.0f;
++                if (zones_config_get_model_fit_context(zi, &tfit, &tamb) && tfit > tamb + 50.0f) { u = (setpoint_c - tamb) / (tfit - tamb); if (u < 0.0f) u = 0.0f; if (u > 1.0f) u = 1.0f; }
++                climb *= smin + (1.0f - smin) * u;
++            }
++            if (cgain > 0.0f && zi < MAX31856_CHANNEL_COUNT && rate_c_per_s > 0.0f && !s_exec.dwelling && s_exec.zones[zi].actual_valid) {
++                float lead = s_exec.zones[zi].actual_c - setpoint_c; /* positive = reading ahead of the setpoint */
++                float err = (lead > cband) ? (lead - cband) : (lead < 0.0f ? lead : 0.0f); /* ahead by more than the band: shrink; behind: grow back toward the stored scale */
++                lx[zi] -= cgain * err; if (lx[zi] < cmin) lx[zi] = cmin; if (lx[zi] > 1.0f) lx[zi] = 1.0f;
++            }
++            if (cgain > 0.0f && zi < MAX31856_CHANNEL_COUNT) climb *= lx[zi];
++            /* candidate B: cut the climb when the reading, carried on at its present rate through the zone's dead time (x KILN_LT_B_MULT, default 1), would pass the setpoint by more than KILN_LT_B_MARGIN C */
++            if (bmargin >= 0.0f && zi < MAX31856_CHANNEL_COUNT && rate_c_per_s > 0.0f && !s_exec.dwelling) {
++                float rd = -s_exec.zones[zi].pid_state.d_filtered; /* reading rate, C/s */
++                float pred = s_exec.zones[zi].actual_c + (rd > 0.0f ? rd : 0.0f) * s_exec.zones[zi].ff_dead_time_s * bmult;
++                if (pred > setpoint_c + bmargin) climb = 0.0f;
++            }
++        }
++    }
+     /* ROADMAP.md M15 B4: Stage A of the duty breakdown -- read-only, see
+      * zone_duty_breakdown_t's doc comment. hold_total/climb here are the
+      * exact unclamped values *out_hold/u_ff below are built from. */
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 982b83839..d5808df25 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -612,6 +612,10 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+     FILE *trace2 = getenv("RX_TRACE2") ? fopen(getenv("RX_TRACE2"), "wb") : NULL;
+     double t2_pd[NZ] = {0, 0, 0}, t2_on[NZ] = {0, 0, 0}, t2_ct[NZ] = {0, 0, 0}, t2_n = 0.0;
+     if (trace2) fprintf(trace2, "t,seg,dwell,state,sp,inj,r0,r1,r2,c0,c1,c2,pd0,pd1,pd2,on0,on1,on2,ct0,ct1,ct2,uh0,uh1,uh2,rt0,rt1,rt2,s0,s1,s2\n");
++    /* LOWTEMP-FF SCRATCH (not shipped): RX_TRACE3=<csv>, one row per 60 s per zone: window-mean P, I, FF hold, FF climb, coupling part, duty, relay-on fraction, reading, true section, setpoint, rate, and the plant's TRUE hold duty / incremental gain / slowest tau at the reading */
++    FILE *trace3 = getenv("RX_TRACE3") ? fopen(getenv("RX_TRACE3"), "wb") : NULL;
++    double t3_a[NZ][8], t3_n = 0.0; memset(t3_a, 0, sizeof(t3_a));
++    if (trace3) fprintf(trace3, "t,z,sp,rate,dwell,reading,section,p,i,ffh,ffc,coup,pdut,on,uhold_true,k_true,tau_true,ffh_model_k,ffh_model_tau\n");
+     const double rt_at_s = getenv("RX_RT_AT") ? atof(getenv("RX_RT_AT")) : -1.0;
+     const int rt_zone = getenv("RX_RT_ZONE") ? atoi(getenv("RX_RT_ZONE")) : fault_zone;
+     bool rt_forced = false;
+@@ -839,6 +843,27 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+             if (ok) s_exec.zones[rt_zone].rt_latched = true; /* stays in ride-through: the 30 s recovery debounce would otherwise hand the zone back to its stuck reading */
+             printf("RT_FORCED at %.0f s zone %d entered %d\n", t, rt_zone, (int)ok);
+         }
++        if (trace3) {
++            t3_n += 1.0;
++            for (int z = 0; z < nz; z++) { const zone_runtime_t *zr = &s_exec.zones[z]; t3_a[z][0] += zr->last_pid_terms.p; t3_a[z][1] += zr->last_pid_terms.i; t3_a[z][2] += zr->duty_breakdown.ff_hold; t3_a[z][3] += zr->duty_breakdown.ff_climb; t3_a[z][4] += zr->duty_breakdown.coupling_correction; t3_a[z][5] += zr->duty; t3_a[z][6] += duty[z]; }
++            if (((long)t % 60) == 0) {
++                double uh[3] = {0.5, 0.5, 0.5}; float tau_t = 0.0f, kt[3] = {0, 0, 0}; bool okh = true;
++                for (int it = 0; it < 80 && okh; it++) { /* damped Jacobi on the plant's steady state: duty that holds every zone at its current reading */
++                    float d[3] = {0}, r[3] = {0}; for (int i = 0; i < nz; i++) d[i] = (float)uh[i];
++                    if (!sim_kiln_steady_state(&s_pc, NULL, d, NULL, r)) { okh = false; break; }
++                    double worst = 0.0; for (int i = 0; i < nz; i++) worst = fmax(worst, fabs((double)meas[i] - (double)r[i]));
++                    if (worst < 0.05) break;
++                    for (int i = 0; i < nz; i++) { float d2[3] = {d[0], d[1], d[2]}, r2[3] = {0}; d2[i] += 0.01f; if (!sim_kiln_steady_state(&s_pc, NULL, d2, NULL, r2)) { okh = false; break; } double g = ((double)r2[i] - (double)r[i]) / 0.01; if (!(g > 1.0)) g = 1.0; kt[i] = (float)g; uh[i] += 0.9 * ((double)meas[i] - (double)r[i]) / g; if (uh[i] < 0.0005) uh[i] = 0.0005; if (uh[i] > 4.0) uh[i] = 4.0; }
++                }
++                if (okh) { float d[3] = {(float)uh[0], (float)uh[1], (float)uh[2]}; if (!sim_kiln_slowest_tau(&s_pc, NULL, d, &tau_t)) tau_t = -1.0f; }
++                for (int z = 0; z < nz; z++) {
++                    float k = 0.0f, tau = 0.0f, l = 0.0f; zone_model_at((uint8_t)z, zone_commanded_setpoint_c(&s_exec.zones[z], (uint8_t)z), &k, &tau, &l);
++                    fprintf(trace3, "%.0f,%d,%.2f,%.5f,%d,%.2f,%.2f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f,%.0f,%.1f,%.0f\n", t, z, (double)zone_commanded_setpoint_c(&s_exec.zones[z], (uint8_t)z), (double)s_exec.zones[z].duty_breakdown.ff_rate_pretaper_c_per_s, (int)s_exec.dwelling, (double)meas[z], (double)sim_kiln_true_section_c(&s_ps, z),
++                            t3_a[z][0] / t3_n, t3_a[z][1] / t3_n, t3_a[z][2] / t3_n, t3_a[z][3] / t3_n, t3_a[z][4] / t3_n, t3_a[z][5] / t3_n, t3_a[z][6] / t3_n, okh ? uh[z] : -1.0, okh ? (double)kt[z] : -1.0, (double)tau_t, (double)k, (double)tau);
++                }
++                memset(t3_a, 0, sizeof(t3_a)); t3_n = 0.0;
++            }
++        }
+         if (trace2) {
+             t2_n += 1.0;
+             for (int z = 0; z < nz; z++) { t2_pd[z] += s_exec.zones[z].duty; t2_on[z] += duty[z]; t2_ct[z] += g_stub_ct_a[z]; }
+@@ -1118,7 +1143,7 @@ static bool rx_sc_load_rtmodel(void)
+ typedef struct { const char *id; bool dead; float ramp_ceiling; double hours; double cone[3]; int guard; double trip_s; } rx_sc_row_t;
+ static int rx_selfcheck(void)
+ {
+-    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
++    if (getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_TRACE3") || getenv("RX_NOISE_C") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+     _putenv("RX_QUIET=1");
+     /* ramp_ceiling: the zone max ramp for the row (the BRTF6 plans carry 316 C/h, over the owner kiln's 300) */
+     static const rx_sc_row_t rows[] = {

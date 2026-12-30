@@ -59,10 +59,6 @@ from .protocol import (
     UART_TASK_ID_SAFETY,
     UART_TASK_ID_SYSTEM,
     UART_TASK_ID_WIFI,
-    AUTOTUNE_METHOD_RELAY,
-    AUTOTUNE_METHOD_STEP,
-    AUTOTUNE_RULE_TL,
-    AUTOTUNE_RULE_ZN,
     AvgMode,
     LogLevel,
     TcType,
@@ -126,50 +122,17 @@ class AutotuneMixin:
             anchor="w", padx=6, pady=(0, 6)
         )
 
-        start_frame = ttk.LabelFrame(top, text="Start")
-        start_frame.pack(fill="x", padx=8, pady=4)
-        row = ttk.Frame(start_frame)
-        row.pack(fill="x", padx=6, pady=6)
-        ttk.Label(row, text="Zone:").pack(side="left")
-        self.autotune_zone_var = tk.StringVar(value="0")
-        ttk.Entry(row, textvariable=self.autotune_zone_var, width=4).pack(side="left", padx=(2, 8))
-        ttk.Label(row, text="Method:").pack(side="left")
-        self.autotune_method_var = tk.StringVar(value="step")
-        ttk.Combobox(
-            row, textvariable=self.autotune_method_var, values=("step", "relay"),
-            state="readonly", width=8,
-        ).pack(side="left", padx=(2, 8))
-        row2 = ttk.Frame(start_frame)
-        row2.pack(fill="x", padx=6, pady=(0, 6))
-        ttk.Label(row2, text="Step duty / setpoint C:").pack(side="left")
-        self.autotune_value_var = tk.StringVar(value="0.5")
-        ttk.Entry(row2, textvariable=self.autotune_value_var, width=8).pack(side="left", padx=(2, 8))
-        row3 = ttk.Frame(start_frame)
-        row3.pack(fill="x", padx=6, pady=(0, 6))
-        ttk.Label(row3, text="Relay d (<=0=default):").pack(side="left")
-        self.autotune_relay_d_var = tk.StringVar(value="-1")
-        ttk.Entry(row3, textvariable=self.autotune_relay_d_var, width=6).pack(side="left", padx=(2, 8))
-        ttk.Label(row3, text="Relay h C (<=0=default):").pack(side="left")
-        self.autotune_relay_h_var = tk.StringVar(value="-1")
-        ttk.Entry(row3, textvariable=self.autotune_relay_h_var, width=6).pack(side="left", padx=(2, 8))
-        ttk.Label(row3, text="Rule:").pack(side="left")
-        self.autotune_rule_var = tk.StringVar(value="tl")
-        ttk.Combobox(
-            row3, textvariable=self.autotune_rule_var, values=("tl", "zn"), state="readonly", width=4,
-        ).pack(side="left", padx=(2, 8))
-        ttk.Button(start_frame, text="Start", command=self.autotune_start_async).pack(
-            anchor="w", padx=6, pady=(0, 6)
-        )
+        ttk.Label(
+            top, text="Start the all-zones autotune from the web page.",
+            foreground=_MUTED_COLOR, wraplength=440, justify="left",
+        ).pack(fill="x", padx=8, pady=4)
 
         action_frame = ttk.Frame(top)
         action_frame.pack(fill="x", padx=8, pady=(4, 8))
         ttk.Button(action_frame, text="Abort", command=self.autotune_abort_async).pack(side="left")
-        ttk.Button(action_frame, text="Accept", command=self.autotune_accept_async).pack(
-            side="left", padx=6
-        )
         ttk.Label(
             top,
-            text="Cross-zone coupling matrix and trace/history CSV are HTTP-only "
+            text="The result, its trace and Accept are on the web page "
             "(Open Web Dashboard) -- not mirrored over UART.",
             foreground=_MUTED_COLOR, wraplength=440, justify="left",
         ).pack(fill="x", padx=8, pady=(0, 8))
@@ -186,7 +149,7 @@ class AutotuneMixin:
         if not self._is_open("autotune"):
             return
         lines = [
-            f"State: {status.state_name}   Method: {'relay' if status.method else 'step'}   "
+            f"State: {status.state_name}   "
             f"Zone: {status.zone}   Elapsed: {status.elapsed_s}s   Samples: {status.sample_count}",
         ]
         if status.actual_valid:
@@ -204,32 +167,6 @@ class AutotuneMixin:
             lines.append(f"Relay: Ku={r.ku:.3f}  Tu={r.tu_s:.0f}s  amplitude={r.amplitude_c:.1f}C")
         self.autotune_status_var.set("\n".join(lines))
 
-    def autotune_start_async(self) -> None:
-        try:
-            zone = int(self.autotune_zone_var.get())
-            method = AUTOTUNE_METHOD_RELAY if self.autotune_method_var.get() == "relay" else AUTOTUNE_METHOD_STEP
-            value = float(self.autotune_value_var.get())
-            relay_d = float(self.autotune_relay_d_var.get())
-            relay_h = float(self.autotune_relay_h_var.get())
-            rule = AUTOTUNE_RULE_ZN if self.autotune_rule_var.get() == "zn" else AUTOTUNE_RULE_TL
-        except ValueError as exc:
-            self.autotune_status_var.set(f"Start: {exc}")
-            return
-
-        def apply(result) -> None:
-            if not self._is_open("autotune"):
-                return
-            ok, error = result
-            self.autotune_status_var.set(f"Start: ok" if ok else f"Start REJECTED: {error}")
-            self.autotune_refresh_async()
-
-        self.query_async(
-            "Start autotune",
-            lambda: self.autotune_client.start(zone, method, value, relay_d, relay_h, rule),
-            apply,
-            error_types=(AutotuneQueryError,),
-        )
-
     def autotune_abort_async(self) -> None:
         def apply(ok: bool) -> None:
             if self._is_open("autotune"):
@@ -238,13 +175,3 @@ class AutotuneMixin:
 
         self.query_async("Abort autotune", lambda: self.autotune_client.abort(), apply,
                           error_types=(AutotuneQueryError,))
-
-    def autotune_accept_async(self) -> None:
-        def apply(ok: bool) -> None:
-            if self._is_open("autotune"):
-                self.autotune_status_var.set(f"Accept: {'ok' if ok else 'REJECTED'}.")
-                self.autotune_refresh_async()
-
-        self.query_async("Accept autotune", lambda: self.autotune_client.accept(), apply,
-                          error_types=(AutotuneQueryError,))
-

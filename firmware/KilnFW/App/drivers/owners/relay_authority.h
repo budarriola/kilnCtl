@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "kilnlink/kilnlink_version.h" /* KILNLINK_PROTOCOL_VERSION (L6) */
 #include "safety_link.h"
 #include "safety_trip_words.h"
 
@@ -293,6 +294,13 @@ bool relay_authority_heat_sweep_active(void);
  * this function). Either out-pointer may be NULL. */
 void relay_authority_heat_run_active(bool *profile, bool *autotune);
 
+/* Same read for MANUAL writers (raw relay ON, zone/relay config POST): the commissioning engines (zones current
+ * sweep and guided CT cal share one claim) are folded into `autotune`, so a manual relay or zone write gets the
+ * same 409 it gets during an autotune. The engines' own start/supervise gates keep using
+ * relay_authority_heat_run_active() (unfolded), and their own relay writes use
+ * kiln_io_owner_command_set_relay_mask_commissioning(), which skips only this fold. */
+void relay_authority_heat_run_active_manual(bool *profile, bool *autotune);
+
 /* Factory reset in flight (HTTP audit: factory_reset.c checked the system mode gate only before its
  * body read and flash-worker dispatch, so a firing or autotune could start between that check and the
  * erase). Same paired shape as the zones POST late check (5c638423): factory_reset.c's execute_scope()
@@ -372,18 +380,53 @@ static inline bool relay_authority_pico_diag_fresh(const safety_link_status_t *s
     return st->diag_ever_received && st->diag_since_reboot && st->diag_frame_age_ms <= SAFETY_LINK_DIAG_FRESH_MS;
 }
 
+/* L6 (LINKSIL): a peer whose version is known and does not fit this controller is named as such. Before this a start on such a Pico read as "a reboot can cause it" (the S6a words). One shared frame, kept out of
+ * profile_executor_run()'s stack. Returns true and fills err when the mismatch is the reason. */
+#ifdef ESP_PLATFORM
+#define RELAY_AUTHORITY_NOINLINE __attribute__((noinline))
+#else
+#define RELAY_AUTHORITY_NOINLINE inline
+#endif
+static RELAY_AUTHORITY_NOINLINE bool relay_authority_version_mismatch_words(SafetyLinkClass *safety, char *err, size_t cap, const char *what)
+{
+    bool known = false, compat = true;
+    uint16_t peer_protocol = 0u, peer_min = 0u;
+    if (safety_link_get_peer_version_status(safety, &known, &compat, &peer_protocol, &peer_min) != ESP_OK || !known || compat) {
+        return false;
+    }
+    if (err && cap) {
+        snprintf(err, cap, "the safety processor software (version %u) does not match this controller (version %u) -- update the safety processor or the main controller -- %s",
+                 (unsigned)peer_protocol, (unsigned)KILNLINK_PROTOCOL_VERSION, what);
+    }
+    return true;
+}
+
+/* L8 (LINKSIL): the Pico reports its commissioning incomplete (DIAG CALIBRATION_MISSING): it will refuse to enable heat, so a start would wait for ever as "heat_grant_unconfirmed". Say it at the start. */
+static inline bool relay_authority_pico_not_commissioned(const safety_link_status_t *st)
+{
+    return st->diag_ever_received && (st->diag_flags & SAFETY_LINK_DIAG_FLAG_CALIBRATION_MISSING) != 0u;
+}
+
 static inline bool relay_authority_start_blocked(SafetyLinkClass *safety, char *err, size_t cap, const char *what)
 {
     uint32_t sources = 0;
     if (relay_authority_on_blocked(safety, &sources)) {
+        if ((sources & SAFETY_FAULT_SRC_SAFETY_LINK) != 0u && relay_authority_version_mismatch_words(safety, err, cap, what)) {
+            return true;
+        }
         if (err && cap) {
-            char words[160];
-            safety_fault_source_words(sources, words, sizeof(words));
-            char *comma = strchr(words, ',');
-            bool more = (comma != NULL);
-            if (comma) *comma = '\0';
-            snprintf(err, cap, "heat is blocked (%.32s%s, usually the safety link down) -- %s",
-                     words, more ? " (+more)" : "", what);
+            /* Names are written straight into err (no local buffer: this inlines into
+             * profile_executor_run, whose frame is at its stack budget). */
+            int n = snprintf(err, cap, "heat is blocked (");
+            if (n > 0 && (size_t)n < cap) {
+                safety_fault_source_words(sources, err + n, cap - (size_t)n);
+                char *comma = strchr(err + n, ',');
+                bool more = (comma != NULL);
+                if (comma) *comma = '\0';
+                size_t used = strlen(err);
+                snprintf(err + used, cap - used, "%s, usually the safety link down) -- %s",
+                         more ? " (+more)" : "", what);
+            }
         }
         return true;
     }
@@ -395,14 +438,25 @@ static inline bool relay_authority_start_blocked(SafetyLinkClass *safety, char *
         return true;
     }
     if (relay_authority_pico_tripped(&st)) {
+        if (relay_authority_version_mismatch_words(safety, err, cap, what)) {
+            return true;
+        }
         if (err && cap) {
-            snprintf(err, cap, "the safety processor is tripped (clear the trip first) -- %s", what);
+            /* histlead: plain wording, one helper for every start path (safety_trip_words.h). */
+            size_t used = safety_trip_refusal_words(st.diag_trip_mask, err, cap);
+            snprintf(err + used, cap - used, " -- %s", what);
         }
         return true;
     }
     if (!relay_authority_pico_diag_fresh(&st)) {
         if (err && cap) {
             snprintf(err, cap, "waiting for the safety processor's status report -- retry in a few seconds -- %s", what);
+        }
+        return true;
+    }
+    if (relay_authority_pico_not_commissioned(&st)) {
+        if (err && cap) {
+            snprintf(err, cap, "the safety processor is not fully commissioned (values missing) -- finish the commissioning on the Safety page -- %s", what);
         }
         return true;
     }

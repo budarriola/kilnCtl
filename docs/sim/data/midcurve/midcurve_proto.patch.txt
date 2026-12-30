@@ -1,0 +1,222 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
+index b27695096..6d43e4496 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.c
+@@ -325,6 +325,17 @@ bool aaz_loss_two_point(double t_amb_c, double t1_c, double u1, double t2_c, dou
+     return out->ok;
+ }
+ 
++bool aaz_loss_radiative_through(double t_amb_c, double t_c, double u_c, aaz_loss_t *out)
++{
++    if (!out) return false;
++    memset(out, 0, sizeof(*out));
++    if (!isfinite(t_amb_c) || !isfinite(t_c) || !isfinite(u_c) || !(u_c > 0.0) || !(t_c > t_amb_c)) return false;
++    const double span = kelvin4(t_c) - kelvin4(t_amb_c);
++    out->beta = u_c / span, out->t_amb_c = t_amb_c;
++    out->ok = isfinite(out->beta) && out->beta > 0.0;
++    return out->ok;
++}
++
+ double aaz_mismatch(double predicted, double measured) { return fabs(measured - predicted) / fabs(measured); }
+ bool aaz_mismatch_flag(double predicted, double measured) { return !(aaz_mismatch(predicted, measured) <= AAZ_MISMATCH_TOL); }
+ 
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.h b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.h
+index bf533b96a..ff7f9ccdb 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_allzones_ident.h
+@@ -138,6 +138,8 @@ bool aaz_hold_curve_fit_offset(const double *temp, const double *u, int n, int b
+ bool aaz_loss_anchor(aaz_loss_t *m, double t_c, double u_hold);
+ /* Exact two-term model through two soaked holds (the T_test check refit). ok = finite and alpha, beta >= 0. */
+ bool aaz_loss_two_point(double t_amb_c, double t1_c, double u1, double t2_c, double u2, aaz_loss_t *out);
++/* MIDCURVE: the one-term (purely radiative) curve through one measured point, alpha 0 and beta so that u(t_c) = u_c. False for a non-finite or non-positive input or t_c at or under ambient. */
++bool aaz_loss_radiative_through(double t_amb_c, double t_c, double u_c, aaz_loss_t *out);
+ /* |measured - predicted| / measured, and the plan's 15% flag. */
+ double aaz_mismatch(double predicted, double measured);
+ bool aaz_mismatch_flag(double predicted, double measured);
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_az_accept.c b/firmware/KilnFW/App/drivers/control/autotune_az_accept.c
+index 5a4266db2..65f6bccff 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_az_accept.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_az_accept.c
+@@ -61,7 +61,7 @@ static bool az_accept_write_zone(uint8_t z, const az_accept_plan_t *p, zones_set
+     if (!zones_config_set_autotune_baseline_k_dc_no_save(z, r->k)) return false;
+     /* The loss model only when the dwell refit it exactly (two points: the K above is the incremental K that model belongs to); a checkpoint-only
+      * curve is not stored (its range cannot hold the T_test fit temperature), and the store would refuse a model it does not accept anyway. */
+-    if ((r->flags & AUTOTUNE_AZ_RF_TWO_POINT) && isfinite(r->alpha) && isfinite(r->beta) && isfinite(p->t_cp_c) &&
++    if ((r->flags & (AUTOTUNE_AZ_RF_TWO_POINT | AUTOTUNE_AZ_RF_ONE_TERM)) && isfinite(r->alpha) && isfinite(r->beta) && isfinite(p->t_cp_c) &&
+         zone_loss_params_valid(ZONE_LOSS_SOURCE_DWELL, r->alpha, r->beta, p->t_amb_c, p->t_cp_c, p->t_test_c)) {
+         if (!zones_config_set_loss_model_no_save(z, ZONE_LOSS_SOURCE_DWELL, r->alpha, r->beta, p->t_amb_c, p->t_cp_c, p->t_test_c)) return false;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine.h b/firmware/KilnFW/App/drivers/control/autotune_engine.h
+index 3c37379c2..755bea6a4 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine.h
+@@ -769,6 +769,7 @@ bool autotune_az_t_test_bounds(float *default_c, float *limit_c);
+ #define AUTOTUNE_AZ_RF_REF_ABORTED  0x2000u /* a safety or fault abort: no result */
+ #define AUTOTUNE_AZ_RF_OP_STOP      0x4000u /* an operator Stop after a valid dwell: QUICK from the dwell result, the relay data discarded */
+ #define AUTOTUNE_AZ_RF_TWO_POINT    0x80000u /* the dwell's two-point loss refit succeeded for this zone: alpha and beta are the exact model of K (else a checkpoint curve or none) */
++#define AUTOTUNE_AZ_RF_ONE_TERM     0x8000000u /* MIDCURVE: no two-point loss refit for this zone in a multi-zone run measured under AZ_LOW_LEVEL_C: alpha 0 and beta are the one-term radiative curve through the dwell hold duty (an assumption, not a measurement; the run stays flagged LOW_LEVEL) */
+ #define AUTOTUNE_AZ_RF_RELAY_WINDOW 0x40000u /* SKIPPED because the predicted relay period is under 2.4 heater windows (the zone's windows are too long for a relay test) */
+ #define AUTOTUNE_AZ_RF_KP_CLAMPED   0x400000u /* FULL only: the Kp was cut to the kp x span over-fire bound (it was at most 1.5 times the bound; beyond that, or for a SIMC result, the result is refused). The clamp itself sets neither LOW_CONF nor CONSERVATIVE (the result is below the Tyreus-Luyben Kp because of the clamp, which this flag names); the pages show only the clamp note for such a zone */
+ #define AUTOTUNE_AZ_RF_L_BORROWED   0x800000u /* FULL: this zone has no relay L (cold-start tangent only) while another zone's relay L is under a third of it: L is the median of the other zones' relay L (rule C); not TANGENT_L */
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+index da528ebe0..c1f4795fa 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_relay.c
+@@ -1533,6 +1533,13 @@ static AZ_NOINLINE void az_res_model(az_ws_t *w, uint8_t k, double l_s, bool sca
+      * climb floor and the guard 3 response time read ff_l_s, so they get 0.25 x the tangent, as the no-relay rule does for its L'. l_s keeps the raw tangent. */
+     if (scale_tangent && (r->flags & AUTOTUNE_AZ_RF_TANGENT_L)) l_s *= AZ_RES_TANGENT_SCALE;
+     if (w->dw_two_pt & (1u << k)) r->flags |= AUTOTUNE_AZ_RF_TWO_POINT;
++    else if (w->nz >= 2u && (w->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) && w->t_test_c < AZ_LOW_LEVEL_C) { /* MIDCURVE: the zone's refit was refused under the low level: the one-term radiative curve through the dwell hold duty (the end zones' neighbours warm a middle zone far more when cold, its K falls with T: ATLOW_STUDY 14, MIDCURVE_STUDY) */
++        aaz_loss_t m1;
++        if (aaz_loss_radiative_through((double)w->t_amb_c, (double)w->t_test_c, w->dz_uinf[k], &m1)) {
++            r->alpha = 0.0f, r->beta = (float)m1.beta;
++            r->flags |= AUTOTUNE_AZ_RF_ONE_TERM;
++        }
++    }
+     r->ff_k = r->k;
+     if (kp_ > 0.0) {
+         r->kprime = (float)kp_;
+diff --git a/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c b/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c
+index 1cab79155..ebc87e40b 100644
+--- a/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c
++++ b/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c
+@@ -68,7 +68,7 @@ static const struct { uint32_t mask; const char *name; } k_az_res_flag_names[] =
+     {AUTOTUNE_AZ_RF_NO_KPRIME, "no_kprime"},     {AUTOTUNE_AZ_RF_NO_RELAY_FIT, "no_relay_fit"}, {AUTOTUNE_AZ_RF_BOUNDS, "gains_out_of_bounds"},
+     {AUTOTUNE_AZ_RF_NO_DWELL, "no_dwell"},       {AUTOTUNE_AZ_RF_REF_REACH, "refused_reach_stop"}, {AUTOTUNE_AZ_RF_REF_TEST, "refused_test_stop"},
+     {AUTOTUNE_AZ_RF_REF_DWELLNONE, "refused_dwell_none"}, {AUTOTUNE_AZ_RF_REF_HOLD, "refused_hold_refused"}, {AUTOTUNE_AZ_RF_REF_UNSOAKED, "refused_not_soaked"},
+-    {AUTOTUNE_AZ_RF_RELAY_LIMIT, "relay_limit"},    {AUTOTUNE_AZ_RF_OP_STOP, "operator_stop"},    {AUTOTUNE_AZ_RF_CONSERVATIVE, "conservative"},    {AUTOTUNE_AZ_RF_NO_L, "no_l"},    {AUTOTUNE_AZ_RF_REF_LOOP_WEAK, "refused_loop_weak"},    {AUTOTUNE_AZ_RF_LOW_CONF, "low_confidence"}, {AUTOTUNE_AZ_RF_RELAY_WINDOW, "relay_window"}, {AUTOTUNE_AZ_RF_TWO_POINT, "two_point"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},  {AUTOTUNE_AZ_RF_TC_DISTURBED, "tc_disturbed"}, {AUTOTUNE_AZ_RF_TC_DROPOUT, "tc_dropout"}, {AUTOTUNE_AZ_RF_L_BORROWED, "l_borrowed"}, {AUTOTUNE_AZ_RF_KP_CLAMPED, "kp_clamped"}, {AUTOTUNE_AZ_RF_RELAY_FALLBACK, "relay_fallback"}, {AUTOTUNE_AZ_RF_UNCONVERGED, "unconverged"},
++    {AUTOTUNE_AZ_RF_RELAY_LIMIT, "relay_limit"},    {AUTOTUNE_AZ_RF_OP_STOP, "operator_stop"},    {AUTOTUNE_AZ_RF_CONSERVATIVE, "conservative"},    {AUTOTUNE_AZ_RF_NO_L, "no_l"},    {AUTOTUNE_AZ_RF_REF_LOOP_WEAK, "refused_loop_weak"},    {AUTOTUNE_AZ_RF_LOW_CONF, "low_confidence"}, {AUTOTUNE_AZ_RF_RELAY_WINDOW, "relay_window"}, {AUTOTUNE_AZ_RF_TWO_POINT, "two_point"}, {AUTOTUNE_AZ_RF_ONE_TERM, "one_term"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},  {AUTOTUNE_AZ_RF_TC_DISTURBED, "tc_disturbed"}, {AUTOTUNE_AZ_RF_TC_DROPOUT, "tc_dropout"}, {AUTOTUNE_AZ_RF_L_BORROWED, "l_borrowed"}, {AUTOTUNE_AZ_RF_KP_CLAMPED, "kp_clamped"}, {AUTOTUNE_AZ_RF_RELAY_FALLBACK, "relay_fallback"}, {AUTOTUNE_AZ_RF_UNCONVERGED, "unconverged"},
+ };
+ static const char *const k_az_res_kind_names[] = {"none", "full", "skipped", "quick", "refused"};
+ static const char *const k_az_phase_names[] = {"none", "bringup", "checkpoint", "dwell", "relay"};
+diff --git a/firmware/KilnFW/App/test/sim_autotune_e3q.c b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+index 924207359..90d9d413d 100644
+--- a/firmware/KilnFW/App/test/sim_autotune_e3q.c
++++ b/firmware/KilnFW/App/test/sim_autotune_e3q.c
+@@ -531,7 +531,7 @@ static void e3q_fake_zone_from_result(const az_result_t *r, int i, float t_test_
+     z->model_k_dc = r->k, z->model_tau_s = r->tau_s, z->model_dead_time_s = stored_l;
+     z->model_fit_temp_c = t_test_c, z->model_fit_ambient_c = t_amb_c, z->max_temp_c = M1_MAX_TEMP_C;
+     if (getenv("KILN_E3Q_NOLOSS") != NULL) return; /* diagnostic only: M1 with the single-K feed-forward (the pre-E3y arm) */
+-    if ((r->flags & AUTOTUNE_AZ_RF_TWO_POINT) && isfinite(r->alpha) && isfinite(r->beta) && isfinite(t_cp_c) && isfinite(t_amb_c) &&
++    if ((r->flags & (AUTOTUNE_AZ_RF_TWO_POINT | AUTOTUNE_AZ_RF_ONE_TERM)) && isfinite(r->alpha) && isfinite(r->beta) && isfinite(t_cp_c) && isfinite(t_amb_c) &&
+         zone_loss_params_valid(ZONE_LOSS_SOURCE_DWELL, r->alpha, r->beta, t_amb_c, t_cp_c, t_test_c)) {
+         z->loss_source = ZONE_LOSS_SOURCE_DWELL, z->loss_alpha = r->alpha, z->loss_beta = r->beta;
+         z->loss_t_amb_c = t_amb_c, z->loss_t_lo_c = t_cp_c, z->loss_t_hi_c = t_test_c;
+@@ -1267,6 +1267,7 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
+         const bool okm = e3q_fire_ex(&plant, zm, (double)o.t_test_c, (unsigned)sd, E3Q_HOLD_S, false, fzm, &fm);
+         s_g1_who = "ORACLE ";
+         const bool oko = e3q_fire_ex(&plant, zo, (double)o.t_test_c, (unsigned)sd, E3Q_HOLD_S, false, orc.fz_on ? orc.fz : NULL, &fo);
++        if (getenv("KILN_MIDCURVE") != NULL) printf("MCZ %s%s seed %d T_test %.0f two_point %d %d %d K %.0f %.0f %.0f\n", ps->name, s_g1_tag, sd, (double)o.t_test_c, (o.res[0].flags & AUTOTUNE_AZ_RF_TWO_POINT) != 0u, (o.res[1].flags & AUTOTUNE_AZ_RF_TWO_POINT) != 0u, (o.res[2].flags & AUTOTUNE_AZ_RF_TWO_POINT) != 0u, (double)o.res[0].k, (double)o.res[1].k, (double)o.res[2].k); /* MIDCURVE study, test code only */
+         s_g1_who = "";
+         if (getenv("KILN_E3Q_G1LOG") != NULL) printf("  E3Q G1 seed line: %s%s seed %d done\n", ps->name, s_g1_tag, sd);
+         if (!okm || !oko) continue;
+diff --git a/firmware/KilnFW/App/test/sim_tube_study.c b/firmware/KilnFW/App/test/sim_tube_study.c
+index 56d2bee69..86342870c 100644
+--- a/firmware/KilnFW/App/test/sim_tube_study.c
++++ b/firmware/KilnFW/App/test/sim_tube_study.c
+@@ -46,6 +46,7 @@
+ #include "../../../SaftyFW/src/safety_guards.h"
+ 
+ #define NZ 3
++static void mc_dump(double t_s); /* MIDCURVE study, test code only */
+ static float s_kiln_max_c = 1300.0f; /* the owner kiln: zone max_temp_c and (assumed) Pico abs_max_temp_c; a study row may raise it above its plan peak (wt7_row) */
+ #define KILN_MAX_C s_kiln_max_c
+ #define TRIP_EV_MAX 512
+@@ -491,6 +492,7 @@ static void guard_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], co
+             printf("    TL t=%.0f ph %d sp %.1f | rd %.2f %.2f %.2f | raw %.2f %.2f %.2f | duty %.3f %.3f %.3f | S %.1f %.1f %.1f\n", t_s, s_phase_fn ? s_phase_fn() : -1, sp[1], rd[0], rd[1], rd[2], raw[0], raw[1], raw[2],
+                    duty[0], duty[1], duty[2], g->st ? g->st->zone[0].sensor_node_c : NAN, g->st ? g->st->zone[1].sensor_node_c : NAN, g->st ? g->st->zone[2].sensor_node_c : NAN);
+     }
++    { static int s_mc = -1; if (s_mc < 0) s_mc = getenv("KILN_MIDCURVE") != NULL; if (s_mc && ((long)t_s % 600) == 0) mc_dump((double)t_s); } /* MIDCURVE study (test code only) */
+     if (s_kp_fn && ((long)t_s % 300) == 0) s_kp_fn((double)t_s);
+     if (s_bd_fn && t_s >= s_bd_t0 && t_s <= s_bd_t1 && ((long)t_s % 30) == 0) s_bd_fn((double)t_s);
+     if (s_phase_fn && s_phase_fn() == 4 /* AZ_P_DWELL */) {
+@@ -939,6 +941,15 @@ static void tube_relay_tick(void)
+ static int tube_phase(void) { return (s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_ws) ? (int)s_at.az_ws->ph : -1; }
+ /* AT-HEADROOM P4-PRE (test code only, KILN_TUBE_KP=1): the engine's own per-zone storage gains, C/s per unit duty. kp_use = the checkpoint fit (last window of ramp 1 against the hold duty);
+  * kcold = the bootstrap warm-up value gb.kprime_cold; kgb = 1 / a3 of the grey-box fit the climb detector metric uses (a3 is duty per C/s); u_cp = checkpoint hold duty. */
++/* MIDCURVE study (test code only, KILN_MIDCURVE=1): every 10 min the checkpoint and dwell points of the two-point loss refit: u_cp at t_cp, the dwell fit u_inf and window mean, the zone flags and the refit curve */
++static void mc_dump(double t_s)
++{
++    if (!(s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_ws)) return;
++    const az_ws_t *w = s_at.az_ws;
++    printf("MC t=%.0f ph %d t_cp %.1f t_test %.1f t_amb %.1f cp_done %d", t_s, (int)w->ph, (double)w->t_cp_c, (double)w->t_test_c, (double)w->t_amb_c, (int)w->cp_done);
++    for (int k = 0; k < NZ; k++) printf(" | z%d rd %.1f u_cp %.4f uinf %.4f wmean %.4f ok %d conv %d two_pt %d alpha %.4g beta %.4g", k, (double)w->last_good_c[k], w->u_cp[k], w->dz_uinf[k], w->dz_wmean[k], (int)w->dz_ok[k], (int)w->dz_conv[k], (int)((w->dw_two_pt >> k) & 1u), w->loss[k].alpha, w->loss[k].beta);
++    printf("\n");
++}
+ static void tube_kp_dump(double t_s)
+ {
+     if (!(s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_ws)) return;
+@@ -1109,7 +1120,7 @@ static bool zones_from_at(const at_out_t *a, sfe_zone_t z[SFE_MAX_ZONES], bool *
+             z[i].ff_enabled = true, z[i].ff_k_dc = r->k, z[i].ff_tau_s = r->tau_s, z[i].ff_dead_time_s = l_store;
+             f->model_k_dc = r->k, f->model_tau_s = r->tau_s, f->model_dead_time_s = l_store;
+             f->model_fit_temp_c = a->o.t_test_c, f->model_fit_ambient_c = s_own.ambient_c, f->max_temp_c = KILN_MAX_C;
+-            if ((r->flags & AUTOTUNE_AZ_RF_TWO_POINT) && isfinite(r->alpha) && isfinite(r->beta) &&
++            if ((r->flags & (AUTOTUNE_AZ_RF_TWO_POINT | AUTOTUNE_AZ_RF_ONE_TERM)) && isfinite(r->alpha) && isfinite(r->beta) &&
+                 zone_loss_params_valid(ZONE_LOSS_SOURCE_DWELL, r->alpha, r->beta, s_own.ambient_c, s_at.az_t_cp_c, a->o.t_test_c)) {
+                 f->loss_source = ZONE_LOSS_SOURCE_DWELL, f->loss_alpha = r->alpha, f->loss_beta = r->beta;
+                 f->loss_t_amb_c = s_own.ambient_c, f->loss_t_lo_c = s_at.az_t_cp_c, f->loss_t_hi_c = a->o.t_test_c;
+diff --git a/firmware/KilnFW/App/test/test_autotune_allzones_ident.c b/firmware/KilnFW/App/test/test_autotune_allzones_ident.c
+index 05e79290a..c5d3c4eb4 100644
+--- a/firmware/KilnFW/App/test/test_autotune_allzones_ident.c
++++ b/firmware/KilnFW/App/test/test_autotune_allzones_ident.c
+@@ -1746,6 +1746,16 @@ static void test_units(void)
+         TEST_CHECK(!aaz_mismatch_flag(0.50, 0.55) && aaz_mismatch_flag(0.50, 0.60), "model mismatch flag at 15%");
+         TEST_CHECK(aaz_mismatch_flag(NAN, 0.55) && aaz_mismatch_flag(0.5, NAN) && aaz_mismatch_flag(0.5, 0.0), "model mismatch flag: NaN or zero measured fails closed (flagged)");
+         TEST_CHECK(!aaz_loss_two_point(20.0, 800.0, 0.3, 1100.0, 0.2, &m), "two-point refit refuses a negative loss coefficient");
++        {   /* MIDCURVE: the one-term radiative curve through one measured point */
++            aaz_loss_t r1;
++            TEST_CHECK(aaz_loss_radiative_through(23.2, 586.0, 0.0605, &r1) && r1.alpha == 0.0 && r1.beta > 0.0 && fabs(aaz_loss_u(&r1, 586.0) - 0.0605) < 1e-12 && r1.ok,
++                       "MIDCURVE: the radiative curve passes exactly through the measured hold duty");
++            TEST_CHECK(fabs(aaz_loss_u(&r1, 1186.0) / aaz_loss_u(&r1, 586.0) - ((pow(1459.15, 4) - pow(296.35, 4)) / (pow(859.15, 4) - pow(296.35, 4)))) < 1e-9,
++                       "MIDCURVE: the duty ratio between two temperatures is the fourth-power ratio");
++            TEST_CHECK(!aaz_loss_radiative_through(23.2, 586.0, 0.0, &r1) && !aaz_loss_radiative_through(23.2, 586.0, NAN, &r1) && !aaz_loss_radiative_through(23.2, 23.2, 0.1, &r1) &&
++                           !aaz_loss_radiative_through(23.2, 20.0, 0.1, &r1) && !aaz_loss_radiative_through(NAN, 586.0, 0.1, &r1) && !aaz_loss_radiative_through(23.2, 586.0, -0.1, &r1) && !aaz_loss_radiative_through(23.2, 586.0, 0.1, NULL),
++                       "MIDCURVE: a zero, negative or non-finite duty, a temperature at or under ambient and a NULL output are refused");
++        }
+     }
+     /* checkpoint plan (owner 2026-12-14, find it while climbing): stop only when the MEASURED checkpoint hold is already at or over 0.85,
+      * or the run estimate is over the cap; unconverged is flagged; NaN fails closed */
+diff --git a/firmware/KilnFW/App/test/test_autotune_az_accept.c b/firmware/KilnFW/App/test/test_autotune_az_accept.c
+index d0ea4eb78..914fac090 100644
+--- a/firmware/KilnFW/App/test/test_autotune_az_accept.c
++++ b/firmware/KilnFW/App/test/test_autotune_az_accept.c
+@@ -235,6 +235,12 @@ int main(void)
+     TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && s_flash[0].loss_source == ZONE_LOSS_SOURCE_NONE && s_flash[0].model_k == 100.0f,
+                "LOW8: without the dwell's two-point refit the loss model is not stored (and the old one is cleared)");
+ 
++    seed(); p = plan(0x01u); p.res[0].flags = (p.res[0].flags & ~AUTOTUNE_AZ_RF_TWO_POINT) | AUTOTUNE_AZ_RF_ONE_TERM; p.res[0].alpha = 0.0f; p.res[0].beta = 1.0e-13f; p.t_test_c = 586.0f; p.t_cp_c = 445.0f; p.t_amb_c = 23.2f;
++    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && s_flash[0].loss_source == ZONE_LOSS_SOURCE_DWELL && s_flash[0].loss_alpha == 0.0f && s_flash[0].loss_beta == 1.0e-13f && s_flash[0].model_k == 100.0f,
++               "MIDCURVE: a one-term (radiative) result stores its loss model like a two-point one");
++    seed(); p = plan(0x01u); p.res[0].flags &= ~AUTOTUNE_AZ_RF_TWO_POINT; p.res[0].alpha = 0.0f; p.res[0].beta = 1.0e-13f;
++    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && s_flash[0].loss_source == ZONE_LOSS_SOURCE_NONE, "MIDCURVE: alpha and beta without TWO_POINT or ONE_TERM are still not stored");
++
+     TEST_SECTION("E5 LOW9 (E3u ruling): the stored dead time is the FF dead time (measured L + one window), never the gain-design L'");
+     seed(); p = plan(0x03u); p.res[0].l_use_s = 200.0f; p.res[0].ff_l_s = 150.0f; p.res[1].l_use_s = NAN; p.res[1].ff_l_s = NAN;
+     TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && s_flash[0].model_l == 150.0f && s_flash[1].model_l == 90.0f,
+diff --git a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+index 6e756e009..7abc2d51d 100644
+--- a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
++++ b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+@@ -13731,12 +13731,22 @@ static void test_e3p_result(void)
+                        !autotune_az_flags_save_on_request(AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_LOW_LEVEL | AUTOTUNE_AZ_FLAG_REACH_STOP) && !autotune_az_flags_accept_ok(AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_LOW_LEVEL | AUTOTUNE_AZ_FLAG_RELAY_LIMIT) &&
+                        (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & AUTOTUNE_AZ_FLAG_LOW_LEVEL) == 0u,
+                    "ATLOWLVL: LOW_LEVEL alone or with a request flag is saveable on request; it never overrides another blocker, a missing dwell or an unsoaked one; it is not in the blocking list (the persisted fingerprint)");
++        {   /* MIDCURVE: the zone without a two-point curve gets the one-term radiative curve through its dwell hold duty, only in a multi-zone run under the low level */
++            const az_result_t *r1 = &d->rs[1];
++            TEST_CHECK((r1->flags & AUTOTUNE_AZ_RF_ONE_TERM) != 0u && !(r1->flags & AUTOTUNE_AZ_RF_TWO_POINT) && r1->alpha == 0.0f && r1->beta > 0.0f, "MIDCURVE: 586 C, the middle zone without a two-point curve: ONE_TERM, alpha 0, beta > 0");
++            aaz_loss_t chk = {0.0, (double)r1->beta, (double)d->t_amb_c, 0.0, true};
++            TEST_CHECK(fabs(aaz_loss_u(&chk, (double)d->t_test_c) - d->dz_uinf[1]) <= 1e-4 * d->dz_uinf[1], "MIDCURVE: the curve passes through the zone's dwell hold duty");
++            TEST_CHECK(!(d->rs[0].flags & AUTOTUNE_AZ_RF_ONE_TERM) && !(d->rs[2].flags & AUTOTUNE_AZ_RF_ONE_TERM), "MIDCURVE: the zones with a two-point curve are not marked ONE_TERM");
++            TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) != 0u, "MIDCURVE: the run stays flagged LOW_LEVEL (the curve is an assumption, the note stays)");
++        }
+         d->flags &= ~AUTOTUNE_AZ_FLAG_LOW_LEVEL; d->dw_two_pt = 0x07u;
+         az_result_build(d, true);
+         TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) == 0u, "ATLOWLVL: every zone with a two-point curve: not flagged");
++        TEST_CHECK(!(d->rs[0].flags & AUTOTUNE_AZ_RF_ONE_TERM) && !(d->rs[1].flags & AUTOTUNE_AZ_RF_ONE_TERM) && !(d->rs[2].flags & AUTOTUNE_AZ_RF_ONE_TERM), "MIDCURVE: every zone with a two-point curve: none ONE_TERM");
+         d->dw_two_pt = 0x05u; d->t_test_c = 900.0f;
+         az_result_build(d, true);
+         TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) == 0u, "ATLOWLVL: 900 C (at or over the low level): not flagged");
++        TEST_CHECK(!(d->rs[1].flags & AUTOTUNE_AZ_RF_ONE_TERM), "MIDCURVE: 900 C: no one-term curve (today's behaviour above the low level)");
+         d->t_test_c = 800.0f;
+         az_result_build(d, true);
+         TEST_CHECK((d->flags & AUTOTUNE_AZ_FLAG_LOW_LEVEL) == 0u, "ATLOWLVL: exactly 800 C is not under the low level: not flagged");

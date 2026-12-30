@@ -47,6 +47,7 @@
 // otherwise avoiding. See safety_core.h's doc comment on that function for
 // the exact bit semantics.
 #include "tick_timing.h" // A3: SNAPSHOT_*_MAX_AGE_MS, status_amps_for_wire()
+#include "kiln/read_order.h"
 #include "link_task.h"
 
 #include <math.h>
@@ -63,6 +64,7 @@
 #include "task_priorities.h"
 #include "watchdog_task.h"
 
+#include "link_rx_drain.h"
 #include "hal_uart_pico_internal.h"  // HAL Phase 1a: was uart_owner.h; moved+renamed to firmware/hwAbstraction/pico/uart/hal_uart_pico_internal.h
 #include "link_frame.h"
 
@@ -83,6 +85,7 @@
 #include "link_staging.h" // SET_PARAM staging as an edit list, see link_task_handle_set_param()/_commit_config()
 #include "link_task_tc_type_gate.h"
 #include "snapshots.h"
+#include "sensor_reverify.h"
 #include "thermo_task.h"
 #include "update_task.h" // Phase 10 -- UPDATE_BEGIN/_DATA/_END/_ABORT dispatch, see the switch below
 
@@ -301,6 +304,7 @@ static volatile bool s_degraded_no_context = false;
 // announced under (kilnlink_announce_t.boot_id). Updated only through the pure
 // link_peer_announce_*() helpers in link_staging.c (host-tested).
 static link_peer_announce_t s_peer_announce = {false, 0u, 0u};
+static uint8_t s_proof_gen; // j7ride: proof-session generation, link task only; stamped into every published context frame
 
 static uint16_t s_msg_index = 0;
 static uint8_t s_boot_id = 0;
@@ -624,8 +628,7 @@ static volatile uint32_t s_last_power_isr_bytes_from_isr_at_send = 0;
 // what it reads from); if the snapshot visibly changes each read but the
 // ESP still decodes stale content, the bug is downstream in uart_owner.c's
 // ring, exactly the coordinator's hypothesis. s_last_diag_send_seq is a
-// plain monotonic call counter (distinct from uart_owner's own
-// s_tx_priming_calls) so "is link_task_send_diag() even being called at the
+// plain monotonic call counter so "is link_task_send_diag() even being called at the
 // right rate" is answerable from this file alone. The head/tail pair are
 // uart_owner_get_tx_head()/_tail() read immediately after THIS send
 // returns, for direct correlation against uart_owner.c's own free-running
@@ -869,6 +872,10 @@ static void link_task_send_status(void)
     // Guard audit 2026-10-14 A3: STATUS has no age field, so a thermo snapshot whose
     // publish got stuck (producer alive, snapshot frozen) must not read as live on the
     // wire: apply the same max age safety_core.c uses (tick_timing.h).
+    // Stamp first, clock second: the current snapshot is read before the clock too.
+    current_snapshot_t cur;
+    current_task_get_snapshot(&cur);
+    KILN_READ_ORDER_FENCE();
     uint32_t status_now_ms = to_ms_since_boot(get_absolute_time());
     if (th_present && !snapshot_is_fresh(status_now_ms, th.timestamp_ms, SNAPSHOT_THERMO_MAX_AGE_MS)) {
         th_present = false;
@@ -885,8 +892,6 @@ static void link_task_send_status(void)
     float cj_c = cj_valid ? th.cj_c : NAN;
     uint8_t fault_bits = th_present ? th.fault_bits : 0;
 
-    current_snapshot_t cur;
-    current_task_get_snapshot(&cur);
     // A3: stale/never-published amps go out as NaN, not as the last (or zeroed) value.
     float status_amps[3];
     status_amps_for_wire(true, status_now_ms, cur.timestamp_ms, cur.amps, status_amps);
@@ -913,8 +918,9 @@ static void link_task_send_status(void)
     // ZONE_INDEX set); otherwise LINK_FRAME_STATUS_BORROWED_ZONE_UNKNOWN is
     // sent rather than the field's uninitialized-to-0 default, which would
     // otherwise look exactly like a real, commissioned "zone 0".
-    bool is_borrowed = (status_cfg.tc_source == CONFIG_STORE_TC_SOURCE_BORROWED_ZONE) ||
-                        (status_cfg.tc_source == CONFIG_STORE_TC_SOURCE_BOTH);
+    // AT (owner 2026-11-19): tc_source is deprecated and ignored; the own TC is never replaced by a zone,
+    // so the Pico never reports the borrowed mode. The stored value stays readable for backups.
+    bool is_borrowed = false;
     bool borrowed_zone_index_known =
         (status_cfg.fields_set & CONFIG_STORE_SET_BORROWED_ZONE_INDEX) != 0u;
     uint8_t borrowed_zone_index_wire = borrowed_zone_index_known
@@ -1433,6 +1439,13 @@ static void link_task_handle_push_context(const kilnlink_frame_t *frame)
     bool new_esp_session =
         link_staging_apply_context_session(&s_staging, &s_peer_announce, s_context_boot_id_known,
                                            s_last_context_boot_id, snap.boot_id, context_gap);
+    // WP-B4 (LOW-1): per-zone RELAY_ON is meaningful only from a peer known to be protocol >= 19.
+    // Computed AFTER the session apply, which clears a stale announce on a new ESP session.
+    snap.per_zone_relay_flag = (s_peer_announce.known &&
+                                s_peer_announce.version >= KILNLINK_PROTOCOL_VERSION_ZONE_SAFETY_TC);
+    // j7ride: the conversion counter (zone byte 13) is real only from a peer announcing protocol >= 20.
+    snap.conv_counter_valid = (s_peer_announce.known &&
+                               s_peer_announce.version >= KILNLINK_PROTOCOL_VERSION_CONV_COUNTER);
     // F2 (safety link review 2026-10-09): the K4 grant belongs to the ESP session that requested it.
     // A new session that does not claim heat ownership must not inherit it; drop it (de-energise only,
     // never a trip -- the new session's own REQUEST_ENABLE, or the ESP's K4 reconcile, re-asks).
@@ -1442,6 +1455,7 @@ static void link_task_handle_push_context(const kilnlink_frame_t *frame)
         log_task_log(LOG_LEVEL_INFO, "push_context", "new ESP session without heat owner: grant dropped");
     }
     if (new_esp_session) {
+        s_proof_gen++; /* j7ride: a new ESP session starts a new proof generation */
         if (staged_before > 0u) {
             char discard_msg[64];
             snprintf(discard_msg, sizeof(discard_msg),
@@ -1456,6 +1470,7 @@ static void link_task_handle_push_context(const kilnlink_frame_t *frame)
         s_context_sim_seen = true; // latched, never cleared -- see the declaration's comment
     }
 
+    snap.proof_gen = s_proof_gen; /* j7ride: the generation this frame was received in (after any bump above) */
     link_task_publish_context(&snap);
 
     s_context_frames_ok++;
@@ -1513,6 +1528,7 @@ static void link_task_handle_announce_version(const kilnlink_frame_t *frame)
     // "are we fully compatible" (see link_frame_pack_status()'s doc comment,
     // link_frame.h).
     link_peer_announce_record(&s_peer_announce, msg.boot_id, eval.peer_protocol_version);
+    s_proof_gen++; /* j7ride: the conversion-counter proof is re-earned per announce (stamped into each published frame) */
 
     // LINK_PROTOCOL.md section 4, "What each side does about a mismatch":
     // the Pico enters DEGRADED_NO_CONTEXT and does NOT latch a trip. This is
@@ -1943,7 +1959,7 @@ static uint8_t s_tc_type_reapply_pending_value = 0;
 // this function itself pulls in FreeRTOS/pico-sdk headers and cannot be
 // built for the host test executable). This function only reads live
 // state and hands it to the pure decider.
-static bool link_task_heat_is_safe_for_tc_type_change(void)
+static void link_task_gate_read_input(link_task_tc_type_gate_input_t *inp)
 {
     link_task_tc_type_gate_input_t in;
     memset(&in, 0, sizeof(in));
@@ -1983,9 +1999,29 @@ static bool link_task_heat_is_safe_for_tc_type_change(void)
     in.relay_on_continuous = s_relay_on_continuous;
     in.any_current_present = current_task_any_current_present();
 
+    *inp = in;
+}
+
+static bool link_task_heat_is_safe_for_tc_type_change(void)
+{
+    link_task_tc_type_gate_input_t in;
+    link_task_gate_read_input(&in);
     return link_task_tc_type_gate_decide(&in, CONTEXT_FLAG_HEAT_REQUESTED,
                                           CONTEXT_FLAG_PROFILE_RUNNING,
                                           CONTEXT_FLAG_HEAT_OWNER_ACTIVE);
+}
+
+// Gate for the live MAX31856 reapply itself (as opposed to the flash write above): the only
+// thing that matters is that K4 is de-energized and cannot close during the reconfigure. The
+// ESP's own firing claim (HEAT_REQUESTED/PROFILE_RUNNING) is deliberately NOT consulted: the
+// caller notes sensor_reverify FIRST, so safety_core_request_enable(true) is already refused
+// until the chip is verified, and waiting for the ESP to drop its claim would deadlock a
+// firing start (its enable is refused -> the claim never drops -> the reapply never runs).
+static bool link_task_k4_off_for_tc_type_reapply(void)
+{
+    link_task_tc_type_gate_input_t in;
+    link_task_gate_read_input(&in);
+    return link_task_tc_type_gate_reapply_ok(&in);
 }
 
 // Heat-possible predicate for config_store_write_volatile() (MED-1): the
@@ -1995,7 +2031,11 @@ static bool link_task_heat_is_safe_for_tc_type_change(void)
 // on-time or current seen).
 static bool link_task_heat_possible_probe(void)
 {
-    return !link_task_heat_is_safe_for_tc_type_change();
+    link_task_tc_type_gate_input_t in;
+    link_task_gate_read_input(&in);
+    return link_task_tc_type_gate_heat_possible(&in, CONTEXT_FLAG_HEAT_REQUESTED,
+                                                 CONTEXT_FLAG_PROFILE_RUNNING,
+                                                 CONTEXT_FLAG_HEAT_OWNER_ACTIVE);
 }
 
 // 2026-09-15 Opus re-review N2: called every poll from link_task_fn()'s main
@@ -2013,11 +2053,14 @@ static void link_task_retry_pending_tc_type_reapply(void)
     if (!s_tc_type_reapply_pending) {
         return;
     }
-    if (!link_task_heat_is_safe_for_tc_type_change()) {
-        return; // still diverged -- try again next poll
+    // Note first: enable is refused from here on, so K4 cannot close between the check and the
+    // reconfigure. Re-noting every poll is harmless (note_gen only needs to differ from verified).
+    sensor_reverify_note();
+    if (!link_task_k4_off_for_tc_type_reapply()) {
+        return; // K4 energized (or just enabled) -- still diverged, try again next poll
     }
     log_task_log(LOG_LEVEL_WARN, "tc_type_reapply",
-                 "retry: heat now safe, re-requesting previously-skipped tc_type reapply "
+                 "retry: K4 off, re-requesting previously-skipped tc_type reapply "
                  "(thermo_task's own verify/retry loop confirms the chip picked it up)");
     thermo_task_request_tc_type_reapply();
     (void)s_tc_type_reapply_pending_value; // carried only for future diagnostics/logging
@@ -2146,7 +2189,8 @@ static void link_task_handle_set_config(const kilnlink_frame_t *frame)
         // type_verified() and reopens the verification window while heat may
         // now be on, which this function exists specifically to prevent.
         if (tc_type_reapply_policy_should_reapply(committed.tc_type, rec.tc_type)) {
-            if (link_task_heat_is_safe_for_tc_type_change()) {
+            sensor_reverify_note(); // before the K4 check: enable is refused from here until verified
+            if (link_task_k4_off_for_tc_type_reapply()) {
                 thermo_task_request_tc_type_reapply();
             } else {
                 // 2026-09-15 Opus re-review N2: this is exactly the "flash
@@ -2161,7 +2205,7 @@ static void link_task_handle_set_config(const kilnlink_frame_t *frame)
                 // divergence forever.
                 log_task_log(LOG_LEVEL_ERROR, "set_config",
                              "DIVERGED: tc_type committed to flash but chip reapply skipped "
-                             "(heat enabled) -- will retry");
+                             "(K4 energized) -- will retry");
                 s_tc_type_reapply_pending = true;
                 s_tc_type_reapply_pending_value = rec.tc_type;
             }
@@ -2195,9 +2239,9 @@ static void link_task_handle_set_config(const kilnlink_frame_t *frame)
 // Two refusal paths, same split as link_task_handle_set_config():
 //   1. `channel` is out of range -- checked here, since kilnlink_set_ct_cal.c
 //      only serializes bytes and has no opinion on the channel count.
-//   2. The relay is currently ARMED -- config_store_write()'s own
-//      unconditional refusal, delegated to config_store_flash.c exactly as
-//      SET_CONFIG's does.
+//   2. The relay is currently ARMED and heat is not confirmed safe --
+//      config_store_write_ex()'s refusal, delegated to config_store_flash.c
+//      exactly as SET_CONFIG's does (same heat-safe evaluation).
 static void link_task_handle_set_ct_cal(const kilnlink_frame_t *frame)
 {
     kilnlink_set_ct_cal_t msg;
@@ -2242,7 +2286,7 @@ static void link_task_handle_set_ct_cal(const kilnlink_frame_t *frame)
                                  msg.offset, &rec);
 
     const char *reason = NULL;
-    bool written = config_store_write(&rec, &reason);
+    bool written = config_store_write_ex(&rec, link_task_heat_is_safe_for_tc_type_change(), &reason, NULL);
     if (written) {
         log_task_log(LOG_LEVEL_INFO, "set_ct_cal", "accepted");
         // Audit M2: this write wins over any earlier staged edit of a field
@@ -2785,6 +2829,12 @@ static void link_task_handle_set_param(const kilnlink_frame_t *frame)
         return;
     }
 
+    if (msg.param_id == KILNLINK_SET_PARAM_DISCARD_STAGED_ID) {
+        // M3 (LINKSIL): the ESP gave up on, or is about to restart, a save. Nothing staged reaches flash or RAM unless a COMMIT follows; drop it all.
+        link_staging_reset(&s_staging);
+        log_task_log(LOG_LEVEL_INFO, "set_param", "staged edits discarded");
+        return;
+    }
     config_store_get_full_record(&s_staging_scratch);
     if (!link_staging_stage(&s_staging, &msg, &s_staging_scratch)) {
         // Name the param so a refusal (unknown id, type mismatch, or a value
@@ -2941,7 +2991,8 @@ static void link_task_handle_commit_config(const kilnlink_frame_t *frame)
         // handle_set_config()'s own call above -- see that comment for why
         // the flash write's own duration makes this necessary, not redundant.
         if (tc_type_reapply_policy_should_reapply(prev_tc_type, to_write.tc_type)) {
-            if (link_task_heat_is_safe_for_tc_type_change()) {
+            sensor_reverify_note(); // before the K4 check: enable is refused from here until verified
+            if (link_task_k4_off_for_tc_type_reapply()) {
                 thermo_task_request_tc_type_reapply();
             } else {
                 // 2026-09-15 Opus re-review N2: see link_task_handle_set_
@@ -2949,7 +3000,7 @@ static void link_task_handle_commit_config(const kilnlink_frame_t *frame)
                 // condition, same retry-until-verified fix.
                 log_task_log(LOG_LEVEL_ERROR, "commit_config",
                              "DIVERGED: tc_type committed to flash but chip reapply skipped "
-                             "(heat enabled) -- will retry");
+                             "(K4 energized) -- will retry");
                 s_tc_type_reapply_pending = true;
                 s_tc_type_reapply_pending_value = to_write.tc_type;
             }
@@ -3092,6 +3143,7 @@ static void link_task_handle_apply_config_volatile(const kilnlink_frame_t *frame
     // curve, exactly what that flag exists to prevent. Same policy gate and
     // fail-safe reasoning as the other two config-write handlers above.
     if (tc_type_reapply_policy_should_reapply(prev_tc_type, to_write.tc_type)) {
+        sensor_reverify_note();
         thermo_task_request_tc_type_reapply();
     }
 }
@@ -3578,10 +3630,8 @@ static void link_task_fn(void *arg)
 
     for (;;) {
         uint8_t rx_buf[LINK_RX_POLL_BUF];
-        size_t n = uart_owner_rx_read(rx_buf, sizeof(rx_buf));
-        for (size_t i = 0; i < n; i++) {
-            link_task_rx_process_byte(rx_buf[i]);
-        }
+        // Drain the whole ring, not one 64 B buffer: see link_rx_drain.h.
+        (void)link_rx_drain(uart_owner_rx_read, link_task_rx_process_byte, rx_buf, sizeof(rx_buf));
 
         TickType_t now = xTaskGetTickCount();
         if ((now - last_status_tx) >= pdMS_TO_TICKS(LINK_STATUS_TX_PERIOD_MS)) {
@@ -3727,6 +3777,9 @@ bool link_task_get_context_snapshot(context_snapshot_t *out)
     out->relay_recent_mask = 0;
     out->recent_window_s = 0;
     out->zone_count = 0;
+    out->per_zone_relay_flag = false;
+    out->conv_counter_valid = false;
+    out->proof_gen = 0u;
 
     if (!s_context_lock || !s_context_published) {
         return false;
@@ -3780,7 +3833,10 @@ bool link_task_link_up(void)
     if (!s_valid_frame_seen) {
         return false;
     }
-    TickType_t age_ticks = xTaskGetTickCount() - s_last_valid_frame_tick;
+    // Stamp first, clock second (link task stamps it, safety core reads it): the other order wraps the age.
+    const TickType_t stamp = s_last_valid_frame_tick;
+    KILN_READ_ORDER_FENCE();
+    TickType_t age_ticks = xTaskGetTickCount() - stamp;
     uint32_t age_ms = (uint32_t)age_ticks * portTICK_PERIOD_MS;
     return age_ms < LINK_UP_RECENCY_MS;
 }
@@ -3790,7 +3846,9 @@ uint32_t link_task_get_relay_on_continuous_ms(void)
     if (!s_relay_on_continuous) {
         return 0u;
     }
-    TickType_t elapsed_ticks = xTaskGetTickCount() - s_relay_on_since_tick;
+    const TickType_t since = s_relay_on_since_tick; // stamp first, clock second
+    KILN_READ_ORDER_FENCE();
+    TickType_t elapsed_ticks = xTaskGetTickCount() - since;
     return (uint32_t)elapsed_ticks * portTICK_PERIOD_MS;
 }
 
@@ -3808,16 +3866,3 @@ bool link_task_get_firing_ceiling(float *out_firing_max_c)
     return true;
 }
 
-bool link_task_get_wall_clock_epoch_ms(uint64_t *out_epoch_ms)
-{
-    if (out_epoch_ms) {
-        *out_epoch_ms = 0;
-    }
-    if (!s_wall_clock_have) {
-        return false;
-    }
-    if (out_epoch_ms) {
-        *out_epoch_ms = s_wall_clock_epoch_ms;
-    }
-    return true;
-}

@@ -86,8 +86,8 @@ $violations = @()
 # Each entry is a module name paired with the glob that resolves its file
 # set. profile_executor uses a glob (see the 2026-09-01 split note above).
 # autotune_engine.c (also 1500+ lines) was split the same way on 2026-09-04
-# into autotune_engine.c plus autotune_engine_coupling.c/_guard.c/_relay.c/
-# _step_identify.c; heat_enable_release() moved to autotune_engine_guard.c
+# into autotune_engine.c plus autotune_engine_guard.c (and the later
+# all-zones files; the coupling, relay and step-identify files are gone); heat_enable_release() moved to autotune_engine_guard.c
 # while heat_enable_acquire() stayed in autotune_engine.c. Scanning only
 # autotune_engine.c after that split would still find the acquire call and
 # report green while missing that the release call left the file -- the same

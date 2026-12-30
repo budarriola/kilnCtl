@@ -128,9 +128,9 @@ firmware/KilnFW/sdkconfig.bak_*
 cfg_fs_test_*/
 cfg_fs_status_test_*/
 
-# Host-test scratch build dirs for the sim/iter-tune/scenario harnesses --
+# Host-test scratch build dirs for the sim/scenario harnesses --
 # named ad hoc by whichever check invoked them (e.g.
-# build_sim_iter_tune_bars_obj/, build_sim_scenarios_check_obj/), same class
+# build_sim_scenarios_check_obj/), same class
 # of byproduct as build_agent/ above.
 build_sim_*_obj/
 
@@ -146,3 +146,15 @@ build_sim_*_obj/
 
 # make_release.ps1 output (assets, notes, gate record); never committed.
 logs/release/
+
+# Scratch host-test build output (never committed).
+/wttcfix_out/
+hb/
+hb2/
+
+# Ninja host-test build output (build_host_tests_ninja.ps1)
+build_ninja/
+
+# j7ride: host test build output
+/_hostout/
+/_host.log

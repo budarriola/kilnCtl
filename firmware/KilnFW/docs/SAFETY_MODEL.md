@@ -208,21 +208,27 @@ into a clear message instead of an unexplained non-response. A future wire
 version could add one; today it does not exist.
 
 **`SX_WRITE_REG` / `SX_SET_DIR` bypassing the relay gate — closed
-(2026-08-11).** These raw-register debug subcommands write straight to the
+(2026-08-11), widened (2026-12-28).** These raw-register debug subcommands write straight to the
 SX1509 through `kiln_io->exp`, not through
 `kiln_io_set_relay`/`kiln_io_set_relay_mask`, so they never passed through
-the same gate. Fixed with a per-pin guard in `uart_bridge.c`
-(`sx_write_reg_touches_relay_on()`/`sx_set_dir_touches_relay()`), reading the
-relay-pin bitmap from a new `kiln_io_relay_pin_mask()` getter rather than
-duplicating the board's pin map — the other 12 expander pins stay fully
-reachable for debug. `SX_WRITE_REG` is refused exactly when it would set a
-relay pin's `RegData` bit high while `relay_authority_on_blocked()` says no
-(fault-gated, same rule as `SET_RELAY`/`SET_RELAY_MASK`). `SX_SET_DIR` is
-refused unconditionally whenever it would flip a relay pin to an input
-(independent of fault state — an input relay pin can't be commanded off
-either, so a fault-gated check alone would miss the "already-on relay gets
-stuck on" failure mode). See `TODO.md` section 6A.6 for the implementation
-note.
+the same gate. The 2026-08-11 guard only looked at the two `RegData` bytes and
+only refused a bit going high during a fault. That left holes (the SX1509 data
+sheet: `RegPolarity` inverts the pin "for both input and output configured IOs"):
+writing the polarity register of a relay pin closed the relay with no gate at all,
+a raw reset opened every relay behind the firmware's back, and a permitted raw data
+write left the known relay state, the off time and the wear count wrong. Now
+`kiln_io_owner.c` (`sx_write_reg_classify()`/`sx_write_reg_refused()`) works by allow-list:
+a raw write may not change the bits of a relay pin (`kiln_io_relay_pin_mask()`) in any
+per-pin register (data, direction, polarity, pull-up/down, open drain, slew, drive,
+input disable, interrupt mask and sense, LED enable and the per-pin LED registers,
+debounce enable, high-input), clearing a relay bit included. The reset, test, clock,
+misc, level-shifter and keypad registers and any unnamed register are refused outright.
+The dedicated commands (`SET_RELAY`, `ALL_RELAYS_OFF`, `SX_RESET`, `SX_SET_*`)
+do those jobs with the gate, the known state and the bookkeeping. The other 12 expander
+pins stay fully reachable. The refusal is unconditional (no fault needed) and the
+PC gets the reason `protected register: use the relay commands`. `SX_SET_DIR` and the other mask commands
+stay refused unconditionally on a relay pin as before. Host test:
+`test_kiln_io_owner.c` (fake register file).
 
 **RESOLVED, docs previously lagged the fix.** A prior revision of this
 section claimed `SAFETY_FAULT_SRC_APP` latches forever once guard 9 sets it
@@ -289,10 +295,10 @@ exercised on hardware.
 | SPI bus / all thermo channels fail at boot | Yes | Yes (`THERMO`) | No — only blocks new "on" | **argued only** — same as above, no test/bench record found for this specific boot-time path |
 | One thermo channel faults during operation, **a profile is actively running that zone** | **Yes** — `thermal_guard.c` guard 6, 3-read debounce | **Yes** (`THERMO`, live-broadened) | Yes — `profile_executor.c` retries the drop every tick | **hardware-verified**, 2026-08-11 — real board, no TC attached, trip fired after exactly 3 bad reads, relay stayed off throughout, `profile_executor_halt()` the only way to clear (this doc, above, and `docs/PROJECT_STATUS.md`); also **host-tested** against the real `thermal_guard_tick()` function, not a stub (`App/test/test_thermal_guard.c` "Guard 6" cases, e.g. `"3rd consecutive bad read trips guard 6"`) |
 | One thermo channel faults during operation, **no profile running that zone** (raw UART/MCP `THERMO_CMD_READ`, dashboard status view) | Reported on `READ`, not acted on | **No** | **No** | **not a guard — open gap.** No mechanism exists to cite; this is the general case `SAFETY_MODEL.md` itself still leaves open (see "What does NOT enforce it yet" above) |
-| Zone heating but not progressing (guard 1) — disconnected/fallen-out TC | **Yes**, while a profile runs that zone | Yes, per-zone (`relay_authority_zone_blocked()`) | Yes, that zone only | **host-tested** against the real `thermal_guard_tick()` (`App/test/test_thermal_guard.c`, e.g. `"guard 1 trips when commanded heat produces far less than sanity_rate_c_per_min"`, plus the `progress_rise_check_relaxed`/`progress_duty_min`/`progress_window_s`/`progress_band_c` override cases); **not hardware-verified** — no bench provocation of guard 1 on record (`docs/SAFETY_CASE.md` §4 lists it "argued + code-reviewed only, not yet live-tested", which understates the host-test coverage that exists — see disagreement note below) |
-| Zone temperature moving the wrong direction (guard 2) — miswired/swapped TC | **Yes**, while a profile runs that zone | Yes, per-zone | Yes, that zone only | **host-tested** (`App/test/test_thermal_guard.c`, `"guard 2 trips when heating commanded but temperature falls fast at/above setpoint"`, and the scope check proving guard 1's relaxation does not leak into guard 2); **not hardware-verified** |
-| Relay welded on / shorted SSR, heat reads off but rising (guard 3) | **Yes**, while a profile runs that zone | Yes (`THERMAL_SANITY`, global) | Yes, every zone | **host-tested**, including a named hardware-motivated regression case (`App/test/test_thermal_guard.c`, `"guard 3 tolerates a slow 0.2C/min drift at duty 0"`, comment: "found on hardware 2026-08-12 against the simulated…"); the trip case itself and the `runaway_margin_c` override are also host-tested; **not hardware-verified** against a genuine welded contact — the only hardware contact this guard has had is the false-positive it was tuned against, not a positive trip |
-| Zone drifted from setpoint and stayed drifted (guard 4) | **Yes**, while a profile runs that zone | Yes, per-zone | Yes, that zone only | **host-tested**, including the 2026-09-03 hot-start arming fix and the `no_setpoint` two-producer contract case (`App/test/test_thermal_guard.c`, `"guard 4 trips on a sustained excursion after having settled"`, `"guard 4 eventually trips a zone that starts hot and never settles, once armed by run duration"`); **not hardware-verified** |
+| Zone heating but not progressing (guard 1) — disconnected/fallen-out TC | **Yes**, while a profile runs that zone | Yes, per-zone (`relay_authority_zone_blocked()`) | Yes, that zone only | **host-tested** against the real `thermal_guard_tick()` (`App/test/test_thermal_guard.c`, e.g. `"guard 1 trips when commanded heat produces far less than sanity_rate_c_per_min"`, plus the `progress_duty_min`/`progress_window_s`/`progress_band_c` override cases); **not hardware-verified** — no bench provocation of guard 1 on record (`docs/SAFETY_CASE.md` §4 lists it "argued + code-reviewed only, not yet live-tested", which understates the host-test coverage that exists — see disagreement note below) |
+| Zone temperature moving the wrong direction (guard 2) — miswired/swapped TC | **Yes**, while a profile runs that zone | Yes, per-zone | Yes, that zone only | **host-tested** (`App/test/test_thermal_guard.c`, `"guard 2 trips when heating commanded but temperature falls at setpoint"`, and the scope check proving guard 1's relaxation does not leak into guard 2). **Rule (owner decision 2026-12-14, false-trip fix):** (a) no guard-2 trip while the zone's calibrated reading (`measurement_c + cal_offset_c`; setpoint is in the calibrated frame, the guard otherwise stays raw) is above setpoint (overshoot recovery); (b) a first failing 120 s window only arms a second check over the next 120 s on its own start reading, evaluated even if the error has left the 3 C band; it trips only if that window also falls faster than the threshold; the armed state clears whenever the duty>=0.5 window drops. Detection of a dead element at a settled hold through guard 2 is therefore 240 s instead of 120 s (first window end + 120 s). Guard 2 no longer covers above-setpoint forced duty: swaps are caught by guard 1 (reading below setpoint) and by guard 3 / guard 5 / Pico S1/S2 via the other zone; guard 1 and the other guards are unchanged. **Not hardware-verified** |
+| Relay welded on / shorted SSR, heat reads off but rising (guard 3) | **Yes**, while a profile runs that zone | Yes (`THERMAL_SANITY`, global) | Yes, every zone | **host-tested**, including a named hardware-motivated regression case (`App/test/test_thermal_guard.c`, `"guard 3 tolerates a slow 0.2C/min drift at duty 0"`, comment: "found on hardware 2026-08-12 against the simulated…"); the trip case itself and the `runaway_margin_c` override are also host-tested; **Autotune target-mode exception (E3b): during the target re-settle only (target mode, after the probe, heat off) the autotune's guard config floors `off_settle_s` at L + tau ln(max(1, A/(tau r))) from the probe fit (A = probe rise, r = the runaway rate), capped at 300 s, so the post-probe coast of a ~106-129 s lag plant is not read as a runaway. The 20 C margin check shares that settle gate and is delayed too; the margin is NOT loosened. A stuck-on heater trips at the cap (about 74 C of rise on the sim plant at 0.2x power, `sim_autotune_engine`). In that window the coverage is only: guard 5 while `max_temp_c` > 0, Pico S1 absolute max (autotune sends no setpoint context, so S2 does not tighten), S8 ships disabled, and the A0a overrun checks run in STEPPING only. Every other state keeps the zone's configured settle (default 120 s). **Not hardware-verified** against a genuine welded contact — the only hardware contact this guard has had is the false-positive it was tuned against, not a positive trip |
+| Zone drifted from setpoint and stayed drifted (guard 4) | **Yes**, while a profile runs that zone | Yes, per-zone | Yes, that zone only | **host-tested**, including the 2026-09-03 hot-start arming fix (`App/test/test_thermal_guard.c`, `"guard 4 trips on a sustained excursion after having settled"`, `"guard 4 eventually trips a zone that starts hot and never settles, once armed by run duration"`); **not hardware-verified** |
 | Zone reading exceeds configured `max_temp_c`/`min_temp_c` (guard 5) | **Yes**, while a profile runs that zone | Yes (`THERMAL_SANITY`, global) | Yes, every zone | **host-tested** (`App/test/test_thermal_guard.c`, `"guard 5 max_temp trips on the very first over-limit tick"`, `"guard 5 min_temp trips"`); **also inert/dormant per-zone whenever that zone's `max_temp_c`/`min_temp_c` is left at its 0 default** — same test file proves it explicitly (`"max_temp_c==0 disables guard 5's ceiling"`) — an uncommissioned zone has no ceiling in force, the KilnFW-side twin of `SaftyFW`'s S1; **not hardware-verified** |
 | Frozen/stuck sensor reading while duty > 0 (guard 7) | **Yes**, while a profile runs that zone | Yes, per-zone | Yes, that zone only | **host-tested**, including the `frozen_window_s` override (`App/test/test_thermal_guard.c`, `"guard 7 trips when the reading never changes while duty > 0"`, `"frozen_window_s override=20 trips guard 7 well before the 600s default would"`); **not hardware-verified** |
 | Cross-zone plausibility (guard 8) | Only when `cross_zone_max_delta_c` is set; default 0 = off (`thermal_guard_tick()`, `THERMAL_GUARD_TRIP_CROSS_ZONE`, 600 s `CROSS_ZONE_PERIOD_S_DEFAULT`) | **No** | **No** | **implemented, disabled by default** — host-tested (`App/test/test_thermal_guard.c`), not hardware-verified; no measured cross-gain matrix exists to pick a threshold |
@@ -300,7 +306,7 @@ exercised on hardware.
 | Safety processor link down | Yes (once Pico firmware exists) | Yes (`SAFETY_LINK`) | No — only blocks new "on" | **host-tested** for the staleness/liveness logic itself (`firmware/CommonFW/docs/LINK_PROTOCOL.md` §8, `test/test_safety_link.c:77-92`, pinned 2026-09-04); the link genuinely exists and has carried real traffic (`docs/SAFETY_LINK.md`, 2026-08-23) but **nobody has held the link down on the bench and watched the fault assert with a stopwatch** — `docs/SAFETY_CASE.md` §4/§2 and `ROADMAP.md` both say so explicitly; do not read "Yes (once Pico firmware exists)" as hardware-verified |
 | Safety processor reports E-stop/fault | Surfaced in `GET_STATUS`, not acted on | **No** | **No** | **not a guard — open gap**, one-directional link (see "Nothing on the main board reacts…" above); nothing to cite beyond that design gap |
 | Manual assert via `SET_FAULT_OUT` | Yes | Yes (`MANUAL`) | No — only blocks new "on" | **argued only** — mask-OR logic is simple and code-reviewed; no host test or bench record specifically provoking `SET_FAULT_OUT` was found |
-| Raw `SX_WRITE_REG`/`SX_SET_DIR` at a relay pin | N/A | Yes (per-pin guard, 2026-08-11) | N/A | **argued only** — `sx_write_reg_touches_relay_on()`/`sx_set_dir_touches_relay()` are code-reviewed (see "closed (2026-08-11)" above); no host test or bench record found exercising the refusal path itself |
+| Raw `SX_WRITE_REG`/`SX_SET_DIR` at a relay pin | N/A | Yes (refused unconditionally, allow-list of registers, 2026-12-28) | N/A | **host-tested** — `test_kiln_io_owner.c` (`sx_write_reg_refused()` on the real owner code with a fake register file) |
 | Malformed/truncated frame | Yes | Rejected outright | N/A | **argued + host-tested** — length/range checks are simple and code-reviewed (`docs/UART_PROTOCOL.md`); the framing layer itself (`kilnlink_frame_decode`, `kilnlink_unstuff`) is fuzz-covered by the pre-existing `firmware/CommonFW/test/test_fuzz.c`, and the payload layer one level up (the ~27 `kilnlink_*_decode` codecs) is fuzz-covered by `ccb23ac` (`firmware/CommonFW/test/test_fuzz_payloads.c`) — neither exercises this file's own per-subcommand range checks by name |
 
 **Disagreement found while adding this column (2026-09-04), reported rather
@@ -335,8 +341,9 @@ expectation of "flip the two rows... into Yes", only the thermo-channel row
 actually flips this pass — the "safety processor reports E-stop/fault" row
 is untouched, since it needs the RP2040 firmware (which still doesn't exist)
 and an isolated-link path this pass didn't add. `SX_WRITE_REG`/`SX_SET_DIR`
-also remain unaddressed (TODO.md 6A.6's own "should land before the first
-unattended firing" item, not done here). Everything else is implemented and
+were unaddressed at that time (TODO.md 6A.6) -- CLOSED since: a raw expander register write can no longer
+reach the relay pins or reset the chip (RELAYSTEP D2/D3, `kiln_io_owner.c`), and a profile relay step's
+relay is no longer reported to the safety processor as commanded (RELAYSTEP M3). Everything else is implemented and
 covered by the ESP-IDF build (`idf.py build`, clean under
 `-Wall -Wextra -Werror` as of this writing) but **untested on real hardware**
 unless stated otherwise above — see `docs/PROJECT_STATUS.md` for what "done"

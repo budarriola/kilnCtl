@@ -45,6 +45,8 @@
  * names to match the original file's own vocabulary. */
 
 #include "profiles_http.h"
+#include "profiles_validate.h"
+#include "../common/json_escape_ctl.h" /* kiln_json_unit_marker_at() */
 
 #include <stdio.h>
 
@@ -77,9 +79,8 @@
  *
  * NAMED profiles_http_json_escape(), NOT json_escape(): dashboard_json.h
  * (included by profiles_live_http.c, among others) already declares a
- * project-wide non-static `void json_escape(...)` with the OLDER, narrower
- * escaping (quote/backslash only -- the same gap this fix closes, but out of
- * scope to widen here per the review). Reusing the bare name `json_escape`
+ * project-wide non-static `void json_escape(...)` (now a wrapper over the
+ * control-character-safe kiln_json_escape_ctl()). Reusing the bare name `json_escape`
  * for this header's `static inline` triggered "static declaration follows
  * non-static declaration" the moment any TU pulled in both headers
  * (profiles_live_http.c does) -- a real conflict discovered while building
@@ -89,23 +90,7 @@
  * profiles_*_http.c files. */
 static inline void profiles_http_json_escape(const char *src, char *out, size_t out_cap)
 {
-    size_t o = 0;
-    for (const char *p = src; *p && o + 1 < out_cap; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c == '"' || c == '\\') {
-            if (o + 2 >= out_cap) break;
-            out[o++] = '\\';
-            out[o++] = (char)c;
-        } else if (c < 0x20) {
-            if (o + 6 >= out_cap) break;
-            int n = snprintf(&out[o], 7, "\\u%04x", c);
-            if (n != 6) break;
-            o += 6;
-        } else {
-            out[o++] = (char)c;
-        }
-    }
-    out[o] = '\0';
+    kiln_json_escape_ctl(src, out, out_cap); /* WEBUNIT: one shared escaper, renders unit markers in the user's unit */
 }
 
 /* Opus review nit N5: profiles_http_save() (profiles_http.c) and
@@ -156,9 +141,11 @@ extern const char *PROFILES_TAG;
 #define PROFILE_DWELL_MIN_MAX 1440u /* 24h */
 #define PROFILE_RAMP_WARN_FRACTION 0.8f
 
-/* application/x-www-form-urlencoded whole-profile submit body cap --
- * profiles_edit_http.c's profile_post_handler() is the only reader. */
-#define PROFILE_BODY_MAX 2048
+/* application/x-www-form-urlencoded whole-profile submit body cap (profile_post_handler, live edit). The body is
+ * read into PSRAM. The real page posts about 2.2-2.4 kB at both maxima (12 segments, 8 rules); a worst-case encoding
+ * (long decimals, a 15-character name all percent-encoded) measures 2.7 kB, so the old 2048 refused a profile the page
+ * lets a user build. 6144 leaves room for the I/O step fields. test_profiles_http pins the maxima. */
+#define PROFILE_BODY_MAX 6144
 
 /* Per-on/off-rule JSON object byte budget, shared by every writer that
  * builds one of these objects into a fixed-capacity buffer
@@ -333,11 +320,19 @@ typedef struct {
     uint8_t zone_count;                              /* zones scanned for relay ownership */
     uint8_t zone_type[MAX31856_CHANNEL_COUNT];       /* zone_type_t values */
     uint8_t zone_relay_mask[MAX31856_CHANNEL_COUNT]; /* bit N-1 = relay N */
+    uint8_t zone_thermo_mask[MAX31856_CHANNEL_COUNT]; /* 0 = zone has no thermocouple (on/off zones only) */
     aux_output_t aux[AUX_OUTPUTS_COUNT];             /* effective (read-side) aux view, index = relay-1 */
+    bool lenient; /* backup restore: skip the checks that depend on the CURRENT zone/aux/relay settings (zone type, aux
+                   * enabled, relay owned, thermocouple present); keep every range and structure check. Such a profile is
+                   * stored, and the start of a firing refuses it. */
 } profile_validate_state_t;
 
 bool validate_io_segment_in_state(const profile_segment_t *seg, uint8_t seg_num, const profile_validate_state_t *st,
                                   char *err_msg, size_t err_cap);
+/* Save a profile from a backup restore: same range/structure checks, none of the checks that depend on the current zone
+ * count, ramp ceilings, zone types, aux or relay settings (see profile_validate_state_t::lenient). Defined in profiles_http.c. */
+bool profiles_http_save_restore(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id, uint8_t *out_warning_count,
+                                char *err_msg, size_t err_cap);
 bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_validate_state_t *st, char *err_msg,
                                     size_t err_cap);
 
@@ -347,53 +342,12 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
  * drift on the first new field. Renamed from the original `static
  * parse_profile_fields` per the CLAUDE.md rule on widening a `static` (a
  * prefix rename even when the repo-wide grep for the bare name is clean). */
-bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg, size_t err_cap);
+/* WP5b: `carry` is the stored copy the candidate's trims are carried from (NULL = none); clear_trims=1 in the body or a
+ * moved peak clears them (*trims_cleared, nullable, is set only for the moved-peak case). */
+bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile_t *carry, bool *trims_cleared,
+                                   char *err_msg, size_t err_cap);
 
-/* Selects which rule profiles_validate_candidate() applies to a ZONE_RAMP
- * segment's target_c against its zone's CURRENTLY configured max_temp_c
- * (docs/LIVE_PROFILE_EDIT.md section 7). PROFILE_VALIDATE_ADVISORY is
- * today's save-time behavior (profile_exceeds_zone_ceiling(): a profile
- * exceeding the live ceiling still saves, with a warning -- profiles are
- * portable between kilns, and only *starting* one enforces the ceiling).
- * PROFILE_VALIDATE_HARD is the live-edit rule: a target above the zone's
- * max_temp_c, or a ramp above the zone's max_ramp_c_per_hr, or a zone with
- * max_temp_c == 0 (uncommissioned -- no ceiling to check against, and a
- * missing ceiling must never read as an infinite one), is refused outright.
- * The two modes share every other check (segment_count, target/ramp/dwell
- * bounds, IO-segment validation, on/off-rule validation) identically. */
-typedef enum {
-    PROFILE_VALIDATE_ADVISORY = 0, /* save-time: over-ceiling warns, does not refuse */
-    PROFILE_VALIDATE_HARD = 1,     /* live-edit accept/pickup: over-ceiling refuses */
-} profile_validate_mode_t;
-
-/* LOW (review, 2026-09-19): profile_executor.c cannot #include this header
- * (it pulls in esp_http_server.h, which is not host-test-safe, and
- * test_profile_executor_prestart.c #includes profile_executor.c directly as
- * a host-only translation unit) -- it declares its own host-safe
- * profile_validate_mode_local_t/extern instead, matching this real
- * enum/prototype by hand. That duplication cannot be reached by the
- * compiler across the two TUs, so pin the one thing that actually has to
- * stay in sync -- the numeric values -- with a static assert here, in the
- * TU that owns the real enum. If this ever fails, profile_executor.c's
- * PROFILE_VALIDATE_HARD_LOCAL must be updated to match. */
-_Static_assert(PROFILE_VALIDATE_ADVISORY == 0, "profile_executor.c's local profile_validate_mode_local_t duplicate is out of sync");
-_Static_assert(PROFILE_VALIDATE_HARD == 1, "profile_executor.c's local profile_validate_mode_local_t duplicate is out of sync");
-
-/* The one place a candidate profile_t is checked before it is written
- * anywhere. Called by profile_post_handler() (mode ADVISORY, unchanged
- * behavior), the live-edit POST handler (mode HARD, docs/LIVE_PROFILE_EDIT.md
- * section 7), and the executor's pickup re-check (mode HARD, against the
- * *live* zone config, under s_exec.lock) -- three call sites, one rule.
- * Reads zone config; touches no httpd state, so it host-tests directly
- * without a request context. `warnings_json` (may be NULL to skip) receives
- * a JSON array of advisory warning strings (ramp within 20% of a zone
- * ceiling, or -- ADVISORY mode only -- a target above the current zone
- * ceiling); `err_msg`/`err_cap` receive the refusal reason on a `false`
- * return. Returns false on the first hard violation encountered (segment
- * index named in `err_msg`); a HARD-mode over-ceiling target/ramp is such a
- * violation, an ADVISORY-mode one is not (it becomes a warning instead). */
-bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mode_t mode, char *warnings_json,
-                                  size_t warnings_json_cap, char *err_msg, size_t err_cap);
+/* profile_validate_mode_t and profiles_validate_candidate() are declared in profiles_validate.h. */
 
 /* ---- profiles_catalog_http.c ----------------------------------------------
  * Registered by profiles_http_start() in profiles_http.c. */
@@ -410,5 +364,9 @@ esp_err_t profile_delete_post_handler(httpd_req_t *req);
 esp_err_t builtin_hide_post_handler(httpd_req_t *req);
 esp_err_t builtin_restore_post_handler(httpd_req_t *req);
 esp_err_t profile_favorite_post_handler(httpd_req_t *req);
+
+/* Shared by the live-edit routes (profiles_live_http.c) and the witness route (profiles_live_witness_http.c): the answer of a 409 when the
+ * working copy moved since the page loaded it. */
+#define LIVE_GEN_STALE_MSG "working copy changed elsewhere -- reload and re-apply your edit"
 
 #endif /* PROFILES_HTTP_INTERNAL_H */

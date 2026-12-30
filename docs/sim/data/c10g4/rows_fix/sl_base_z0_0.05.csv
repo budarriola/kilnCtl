@@ -1,0 +1,9 @@
+key,plant,cone,pwr,ct,model,seed,br,fault,state,detail,zone,trip_h,end_h,cones,peak
+ok2_6_1.0_1_1_0_nom_slide600,ok2,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),0,11.243,11.243,-5.92/-5.76/-5.89,1106/1109/1107
+ok2_6_1.0_1_1_0_nom_slidehold,ok2,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,13.928,-0.06/+0.11/-0.07,1183/1186/1183
+ok2_6_1.0_0_1_0_nom_slide600,ok2,6,1.0,0,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),0,11.243,11.243,-5.92/-5.76/-5.89,1106/1109/1107
+ok2_6_1.0_0_1_0_nom_slidehold,ok2,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 1 (G1 heating failed),1,13.490,13.490,-0.50/-0.32/-0.50,1180/1182/1180
+ok3_6_1.0_1_1_0_nom_slide600,ok3,6,1.0,1,1,0,nom,slide:600,FAULT,guard 4 (G4 drift),0,11.182,11.182,-5.70/-5.50/-6.18,1106/1109/1099
+ok3_6_1.0_1_1_0_nom_slidehold,ok3,6,1.0,1,1,0,nom,slide:hold,FINISHED,,,,18.058,-0.26/+0.18/-0.84,1183/1190/1173
+ok3_6_1.0_0_1_0_nom_slide600,ok3,6,1.0,0,1,0,nom,slide:600,FAULT,guard 3 (G3 runaway/weld),2,0.382,0.382,-inf/-inf/-inf,108/120/113
+ok3_6_1.0_0_1_0_nom_slidehold,ok3,6,1.0,0,1,0,nom,slide:hold,FAULT,guard 3 (G3 runaway/weld),2,0.382,0.382,-inf/-inf/-inf,108/120/113

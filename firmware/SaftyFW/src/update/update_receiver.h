@@ -40,17 +40,8 @@ extern "C" {
 typedef struct {
     bool relay_open;         // !relay_energized (safety_core_get_output_status())
     bool no_trip_pending;    // safety_core_get_diag_status()'s trip_reason == SAFETY_TRIP_NONE
-    bool temp_known_and_low; // a valid safety-TC reading exists AND it is below the
-                              // configured update-ceiling. An UNKNOWN reading (no
-                              // valid thermocouple data at all) must NOT be treated
-                              // as "low enough" -- UPDATE_PROTOCOL.md section 1: "A
-                              // cooling kiln is still a hot kiln", and an unreadable
-                              // one is worse than a known-hot one, since there is no
-                              // basis to refuse OR to permit. The caller computes
-                              // this single bool from both facts combined, since this
-                              // module has no notion of NaN/thermocouple validity of
-                              // its own (image_header.h/received_ranges.h's whole
-                              // point is staying decoupled from that).
+    // No temperature precondition (owner decision 2026-11-27: a firmware update needs no profile and all relays
+    // off; temperatures are NOT checked). The former temp_known_and_low field and its TOO_HOT flag were removed.
 } update_preconditions_t;
 
 // One bit per unmet precondition -- UPDATE_PROTOCOL.md section 1: "The ESP
@@ -61,10 +52,10 @@ typedef struct {
 typedef enum {
     UPDATE_PRECOND_RELAY_CLOSED = 1u << 0,
     UPDATE_PRECOND_TRIP_PENDING = 1u << 1,
-    UPDATE_PRECOND_TOO_HOT      = 1u << 2,
+    // bit 2 was TOO_HOT (removed 2026-12-18, no temperature gate on updates); never emitted any more.
 } update_precondition_flag_t;
 
-// Returns the OR of every unmet precondition's flag, or 0 if all three are
+// Returns the OR of every unmet precondition's flag, or 0 if both are
 // satisfied.
 uint8_t update_preconditions_check(const update_preconditions_t *p);
 
@@ -74,7 +65,6 @@ typedef enum {
     UPDATE_BEGIN_ACCEPTED = 0,
     UPDATE_BEGIN_REFUSED_PRECONDITION,   // see precondition_flags for which
     UPDATE_BEGIN_REFUSED_HEADER_INVALID, // see header_check for which
-    UPDATE_BEGIN_REFUSED_VERSION_INCOMPATIBLE,
 } update_begin_outcome_t;
 
 typedef struct {

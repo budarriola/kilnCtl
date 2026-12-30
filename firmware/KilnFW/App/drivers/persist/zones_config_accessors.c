@@ -1,4 +1,5 @@
 #include "zones_http_internal.h"
+#include "witness_offsets_store.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -37,7 +38,7 @@ bool zones_config_set_max_ramp_no_save(uint8_t zone_index, float c_per_hr)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -53,7 +54,7 @@ bool zones_config_set_max_ramp_no_save(uint8_t zone_index, float c_per_hr)
 
 bool zones_config_set_max_ramp(uint8_t zone_index, float c_per_hr)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_max_ramp_no_save(zone_index, c_per_hr)) {
@@ -83,7 +84,7 @@ bool zones_config_set_coil_power_w_no_save(uint8_t zone_index, float power_w)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -95,13 +96,58 @@ bool zones_config_set_coil_power_w_no_save(uint8_t zone_index, float power_w)
 
 bool zones_config_set_coil_power_w(uint8_t zone_index, float power_w)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_coil_power_w_no_save(zone_index, power_w)) {
         return false;
     }
     return nvs_save() == ESP_OK;
+}
+
+/* WITNESS_CONE WP8: the LIVE meaning stamp of a zone's learned cone offset, read from the RAM config under the
+ * zones lock (witness_offsets_get() compares it with the stamp the offset was learned under).
+ * WP8b: a zone with no thermocouple (mask 0) has no meaning: *out_meaning = 0 (unknown). A J7 (safety-TC) zone reads the
+ * PICO's tc_type and tc_offset_c (the zone's own tc_type/cal_offset_c are dead for J7; the J7 reading uses the Pico's
+ * safety_tc_type and tc_offset_c 0x010A); 0 (unknown) until both were fetched from the Pico. */
+bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning)
+{
+    if (out_meaning == NULL || zone >= MAX31856_CHANNEL_COUNT || zones_config_is_undecided()) {
+        return false; /* an undecided boot holds defaults: no stamp, so nothing is stamped or cleared */
+    }
+    zones_cfg_lock();
+    const uint8_t mask = s_zones.cfg.zones[zone].thermo_mask;
+    uint8_t type = s_zones.cfg.zones[zone].tc_type;
+    float cal = s_zones.cfg.zones[zone].cal_offset_c;
+    const uint16_t tau = s_zones.cfg.zones[zone].tc_sheath_tau_s;
+    zones_cfg_unlock();
+    if (mask == 0u) {
+        *out_meaning = 0u;
+        return true;
+    }
+    if (zones_thermo_mask_is_safety_tc(mask)) {
+        if (!zones_get_safety_pico_tc_type(&type) || !zones_get_safety_pico_tc_offset_c(&cal)) {
+            *out_meaning = 0u;
+            return true;
+        }
+    }
+    *out_meaning = witness_offsets_meaning_hash(mask, type, cal, tau);
+    return true;
+}
+
+bool zones_config_witness_offsets_meaning(uint8_t zone, uint32_t *out_meaning)
+{
+    if (!zones_config_witness_meaning(zone, out_meaning)) {
+        return false;
+    }
+    /* same slot the stamp was built from (witness_meaning does not look at thermo_count either) */
+    zones_cfg_lock();
+    const uint16_t tau = s_zones.cfg.zones[zone].tc_sheath_tau_s;
+    zones_cfg_unlock();
+    if (*out_meaning != 0u && tau > 0u) {
+        *out_meaning = witness_offsets_series_salt(*out_meaning);
+    }
+    return true;
 }
 
 bool zones_config_get_cal_offset(uint8_t zone_index, float *out_cal_offset_c)
@@ -123,8 +169,12 @@ bool zones_config_set_cal_offset_no_save(uint8_t zone_index, float cal_offset_c)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
+        return false;
+    }
+    if (cal_offset_c != 0.0f && zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[zone_index].thermo_mask)) {
+        zones_cfg_unlock(); /* A3: a J7 zone has no ESP-side calibration offset */
         return false;
     }
     s_zones.cfg.zones[zone_index].cal_offset_c = cal_offset_c;
@@ -135,7 +185,7 @@ bool zones_config_set_cal_offset_no_save(uint8_t zone_index, float cal_offset_c)
 
 bool zones_config_set_cal_offset(uint8_t zone_index, float cal_offset_c)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_cal_offset_no_save(zone_index, cal_offset_c)) {
@@ -163,7 +213,7 @@ bool zones_config_set_tc_sheath_tau_no_save(uint8_t zone_index, float tau_s)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) {
+    if (zones_config_writes_refused()) {
         zones_cfg_unlock();
         return false;
     }
@@ -175,13 +225,67 @@ bool zones_config_set_tc_sheath_tau_no_save(uint8_t zone_index, float tau_s)
 
 bool zones_config_set_tc_sheath_tau(uint8_t zone_index, float tau_s)
 {
-    if (zones_config_is_undecided()) {
+    if (zones_config_writes_refused()) {
         return false;
     }
     if (!zones_config_set_tc_sheath_tau_no_save(zone_index, tau_s)) {
         return false;
     }
     return nvs_save() == ESP_OK;
+}
+
+/* zones_cfg_t::kiln_volume_dl (ZONES_CFG_VERSION 29->30): tenths of a liter, 0 = not entered. */
+uint16_t zones_config_get_kiln_volume_dl(void)
+{
+    return s_zones.cfg.kiln_volume_dl;
+}
+
+bool zones_config_set_kiln_volume_dl_no_save(uint16_t dl)
+{
+    if (dl != 0u && (dl < KILN_VOLUME_DL_MIN || dl > KILN_VOLUME_DL_MAX)) {
+        return false;
+    }
+    zones_cfg_lock();
+    if (zones_config_writes_refused()) {
+        zones_cfg_unlock();
+        return false;
+    }
+    s_zones.cfg.kiln_volume_dl = dl;
+    s_config_generation++;
+    zones_cfg_unlock();
+    return true;
+}
+
+bool zones_config_set_kiln_volume_dl(uint16_t dl)
+{
+    if (zones_config_writes_refused()) {
+        return false;
+    }
+    if (!zones_config_set_kiln_volume_dl_no_save(dl)) {
+        return false;
+    }
+    return nvs_save() == ESP_OK;
+}
+
+/* Backup restore: the three board-wide settings (BACKUP-GAPS F2). Same validation as zones_config_json_validate(). */
+bool zones_config_set_load_policy_no_save(uint8_t max_simultaneous_relays, bool continue_on_zone_trip,
+                                          float pc_link_abort_silence_ms)
+{
+    if (max_simultaneous_relays > KILN_IO_RELAY_COUNT || !isfinite(pc_link_abort_silence_ms) ||
+        pc_link_abort_silence_ms < 0.0f || pc_link_abort_silence_ms > ZONE_PC_LINK_SILENCE_MS_MAX) {
+        return false;
+    }
+    zones_cfg_lock();
+    if (zones_config_writes_refused()) {
+        zones_cfg_unlock();
+        return false;
+    }
+    s_zones.cfg.max_simultaneous_relays = max_simultaneous_relays;
+    s_zones.cfg.continue_on_zone_trip = continue_on_zone_trip ? 1u : 0u;
+    s_zones.cfg.pc_link_abort_silence_ms = pc_link_abort_silence_ms;
+    s_config_generation++;
+    zones_cfg_unlock();
+    return true;
 }
 
 /* PID_EXPANSION_PLAN.md 3.3 consolidation -- see zones_http.h's own doc
@@ -204,7 +308,7 @@ bool zones_config_set_adaptive_tune_enabled_no_save(uint8_t zone_index, bool ena
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -216,7 +320,7 @@ bool zones_config_set_adaptive_tune_enabled_no_save(uint8_t zone_index, bool ena
 
 bool zones_config_set_adaptive_tune_enabled(uint8_t zone_index, bool enabled)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_adaptive_tune_enabled_no_save(zone_index, enabled)) {
@@ -249,7 +353,9 @@ bool zones_config_changed_since(uint32_t gen_snapshot)
  * on either side of this pair. */
 void zones_config_get_full_copy(zones_cfg_t *out)
 {
+    zones_cfg_lock(); /* a consistent copy: no writer is mid-edit */
     *out = s_zones.cfg;
+    zones_cfg_unlock();
 }
 
 void zones_config_restore_snapshot_no_save(const zones_cfg_t *snapshot)
@@ -258,6 +364,14 @@ void zones_config_restore_snapshot_no_save(const zones_cfg_t *snapshot)
     s_zones.cfg = *snapshot;
     s_config_generation++;
     zones_cfg_unlock();
+}
+
+void zones_config_note_batch_committed(void)
+{
+    zones_cfg_lock();
+    s_zones_config_valid = true;
+    zones_cfg_unlock();
+    zones_config_load_fault_clear();
 }
 
 /* TODO.md 8.2 "Tie it to the guards, not only the UI" -- see
@@ -276,7 +390,9 @@ uint8_t zones_config_get_thermo_count(void)
 
 uint8_t zones_config_get_relay_count(void)
 {
-    return s_zones.cfg.relay_count;
+    /* Owner 2026-11-29: any relay may serve any zone, so the stored relay_count no longer bounds anything;
+     * the board always has the hardware count. The stored byte stays for blob compatibility. */
+    return KILN_IO_RELAY_COUNT;
 }
 
 bool zones_config_set_topology_no_save(uint8_t thermo_count, uint8_t relay_count)
@@ -286,13 +402,22 @@ bool zones_config_set_topology_no_save(uint8_t thermo_count, uint8_t relay_count
     }
     bool ok = false;
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
     if (s_zones.cfg.thermo_count == 0) {
         s_zones.cfg.thermo_count = thermo_count;
-        s_zones.cfg.relay_count = relay_count;
+        s_zones.cfg.relay_count = KILN_IO_RELAY_COUNT; /* same byte POST stores; the argument is only range-checked */
+        /* 0->N opens slots whose raw settings_source is the zeroed factory 0 ("copy zone 0"): NEVER leave
+         * that (a self-loop on zone 0, a fake 0->1->0 cycle). Every opened slot starts Custom, matching
+         * zones_config_settings_source_import_has_cycle()'s unopened-slot rule; the backup import then
+         * overwrites the slots it carries. Only the backup import calls this. */
+        for (uint8_t z = 0; z < thermo_count; z++) {
+            for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+                s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+            }
+        }
         s_config_generation++;
         ok = true;
     }
@@ -360,22 +485,16 @@ bool zones_config_get_safety_tc_type(uint8_t *out_tc_type)
  * exactly one accessor pattern rather than growing a second one for LCD
  * callers specifically.
  *
- * Deliberately does NOT call thermo_owner_command_config_channel() to push
- * the new type to hardware immediately -- checked zones_http.c's own POST
- * /api/zones handler (the web page's save path) before writing this, and it
- * doesn't either: the only place this module ever calls that function is
- * zones_http_start()'s boot-time apply, further down this file. So an LCD
- * write and a web-page save now have the SAME behaviour (persisted
- * immediately, taken into the running MAX31856 register only on the next
- * boot) rather than the LCD accidentally doing more than the web form it is
- * mirroring. If that boot-only gap is ever closed for the web path, this
- * setter should gain the same live-apply call at the same time -- not
- * silently drift ahead of it. */
+ * zones_config_set_tc_type() (currently no LCD caller) pushes the new type to hardware through
+ * zones_config_apply_channel_tc_types(), same as POST /api/zones and backup restore. */
 bool zones_config_get_tc_type(uint8_t zone_index, uint8_t *out_tc_type)
 {
     if (!out_tc_type || zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
+    /* The stored per-zone field, verbatim (A6: it is applied to the CHANNEL the zone's mask
+     * names, see zones_config_apply_channel_tc_types(); a J7 zone's field is simply unused by any channel,
+     * its sensor type is the Pico's safety_tc_type). */
     *out_tc_type = s_zones.cfg.zones[zone_index].tc_type;
     return true;
 }
@@ -392,7 +511,7 @@ bool zones_config_set_tc_type_no_save(uint8_t zone_index, uint8_t tc_type)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -404,12 +523,13 @@ bool zones_config_set_tc_type_no_save(uint8_t zone_index, uint8_t tc_type)
 
 bool zones_config_set_tc_type(uint8_t zone_index, uint8_t tc_type)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_tc_type_no_save(zone_index, tc_type)) {
         return false;
     }
+    zones_config_apply_channel_tc_types();
     return nvs_save() == ESP_OK;
 }
 
@@ -423,7 +543,7 @@ bool zones_config_set_tc_type(uint8_t zone_index, uint8_t tc_type)
  * module owns storage only). */
 bool zones_config_set_safety_tc_type(uint8_t tc_type)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (tc_type > ZONE_TC_TYPE_MAX_REAL) {
@@ -446,18 +566,18 @@ bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 }
 
 /* Same bound parse_zone_fields()'s z%u_relay_mask handling enforces --
- * relay_mask may only reference relays 1..relay_count. */
+ * relay_mask may only reference the hardware relays (bits 0..KILN_IO_RELAY_COUNT-1). */
 bool zones_config_set_relay_mask_no_save(uint8_t zone_index, uint8_t relay_mask)
 {
     if (zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
-    uint8_t valid_bits = s_zones.cfg.relay_count >= 8 ? 0xFF : (uint8_t)((1u << s_zones.cfg.relay_count) - 1u);
+    uint8_t valid_bits = (uint8_t)((1u << KILN_IO_RELAY_COUNT) - 1u);
     if ((relay_mask & ~valid_bits) != 0) {
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -467,15 +587,33 @@ bool zones_config_set_relay_mask_no_save(uint8_t zone_index, uint8_t relay_mask)
     return true;
 }
 
+/* No overlap check here: the old one read s_zones outside zones_cfg_lock and no production caller exists (zones POST
+ * and backup import check the final candidate themselves). */
 bool zones_config_set_relay_mask(uint8_t zone_index, uint8_t relay_mask)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_relay_mask_no_save(zone_index, relay_mask)) {
         return false;
     }
     return nvs_save() == ESP_OK;
+}
+
+bool zones_config_get_live_conflict(char *buf, size_t cap)
+{
+    if (buf == NULL || cap == 0) {
+        return false;
+    }
+    buf[0] = '\0';
+    zones_cfg_lock();
+    char msgbuf[96];
+    const char *msg = zones_config_json_load_conflict_message(&s_zones.cfg, msgbuf, sizeof(msgbuf));
+    if (msg != NULL) {
+        snprintf(buf, cap, "%s", msg);
+    }
+    zones_cfg_unlock();
+    return msg != NULL;
 }
 
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
@@ -488,23 +626,40 @@ bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 }
 
 /* Same bound parse_zone_fields()'s explicit z%u_thermo_mask handling
- * enforces -- thermo_mask may only reference channels 1..thermo_count.
+ * enforces (A6) -- any hardware channel or exactly J7, independent of the zone count.
  * Unlike the POST handler this setter has no "omitted means preserve the
  * legacy mapping" case -- see this function's header comment. */
-bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)
+static bool set_thermo_mask_no_save_impl(uint8_t zone_index, uint8_t thermo_mask, bool legacy_ok)
 {
     if (zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
-    uint8_t valid_bits =
-        s_zones.cfg.thermo_count >= 8 ? 0xFF : (uint8_t)((1u << s_zones.cfg.thermo_count) - 1u);
-    if ((thermo_mask & ~valid_bits) != 0) {
+    if (legacy_ok ? !zones_thermo_mask_valid(thermo_mask, s_zones.cfg.thermo_count)
+                  : !zones_thermo_mask_valid_single_for_type(
+                        s_zones.cfg.zones[zone_index].zone_type == (uint8_t)ZONE_TYPE_ON_OFF, thermo_mask)) {
+        return false;
+    }
+    /* INFO-9: no J7 zone against an unknown or pre-19 safety processor. Asked BEFORE zones_cfg_lock():
+     * the provider takes the safety link's mutex, which must never nest inside the cfg critical section. */
+    if (!zones_config_json_j7_peer_ok_for_mask(thermo_mask)) {
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
+    }
+    if (zones_thermo_mask_is_safety_tc(thermo_mask)) {
+        /* A1: at most one J7 zone. Another zone already holding J7 refuses (the caller moves it
+         * away first); the same zone re-asserting J7 is idempotent. */
+        for (uint8_t zi = 0; zi < s_zones.cfg.thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (zi != zone_index && zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[zi].thermo_mask)) {
+                zones_cfg_unlock();
+                return false;
+            }
+        }
+        /* A3: J7 has no per-zone calibration offset (Pico calibration owns it). */
+        s_zones.cfg.zones[zone_index].cal_offset_c = 0.0f;
     }
     s_zones.cfg.zones[zone_index].thermo_mask = thermo_mask;
     s_config_generation++;
@@ -512,14 +667,27 @@ bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mas
     return true;
 }
 
+bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)
+{
+    return set_thermo_mask_no_save_impl(zone_index, thermo_mask, false);
+}
+
+/* OT-01: backup restore only. Accepts the pre-OT-01 loose rule (mask 0 or several channels) so a restore brings
+ * back prior state; zones_config_get_live_conflict() then blocks firing until the operator fixes the zone. */
+bool zones_config_restore_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)
+{
+    return set_thermo_mask_no_save_impl(zone_index, thermo_mask, true);
+}
+
 bool zones_config_set_thermo_mask(uint8_t zone_index, uint8_t thermo_mask)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_thermo_mask_no_save(zone_index, thermo_mask)) {
         return false;
     }
+    zones_config_apply_channel_tc_types();
     return nvs_save() == ESP_OK;
 }
 
@@ -545,7 +713,7 @@ bool zones_config_set_ct_mask_no_save(uint8_t zone_index, uint8_t ct_mask)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -557,7 +725,7 @@ bool zones_config_set_ct_mask_no_save(uint8_t zone_index, uint8_t ct_mask)
 
 bool zones_config_set_ct_mask(uint8_t zone_index, uint8_t ct_mask)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_ct_mask_no_save(zone_index, ct_mask)) {
@@ -593,7 +761,7 @@ bool zones_config_set_name_no_save(uint8_t zone_index, const char *name)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -606,7 +774,7 @@ bool zones_config_set_name_no_save(uint8_t zone_index, const char *name)
 
 bool zones_config_set_name(uint8_t zone_index, const char *name)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_name_no_save(zone_index, name)) {
@@ -630,7 +798,7 @@ bool zones_config_get_relay_name(uint8_t relay_n, char *out, size_t out_cap)
 
 bool zones_config_set_relay_name(uint8_t relay_n, const char *name)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (relay_n < 1 || relay_n > KILN_IO_RELAY_COUNT) {
@@ -679,7 +847,7 @@ bool zones_config_get_relay_device_type(uint8_t relay_n, relay_device_type_t *ou
 
 bool zones_config_set_relay_device_type(uint8_t relay_n, relay_device_type_t type)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (relay_n < 1 || relay_n > KILN_IO_RELAY_COUNT) {
@@ -708,6 +876,13 @@ bool zones_config_get_pid(uint8_t zone_index, float *out_kp, float *out_ki, floa
     *out_ki = z->pid_ki;
     *out_kd = z->pid_kd;
     return true;
+}
+
+bool zones_config_pid_is_set(uint8_t zone_index)
+{
+    float kp = 0.0f, ki = 0.0f, kd = 0.0f;
+    if (!zones_config_get_pid(zone_index, &kp, &ki, &kd)) return false;
+    return isfinite(kp) && kp > 0.0f; /* ki == 0 (P only) is allowed; kd alone is not enough */
 }
 
 /* Owner decision 2026-09-25 (blanket refuse zone writes while running), enforced where the
@@ -752,7 +927,7 @@ zones_set_result_t zones_config_set_pid_no_save_checked(uint8_t zone_index, floa
     const bool gains_changed = zones_config_gain_changed(z->pid_kp, kp) || zones_config_gain_changed(z->pid_ki, ki) ||
                                zones_config_gain_changed(z->pid_kd, kd);
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return ZONES_SET_REJECTED;
     }
@@ -799,7 +974,7 @@ bool zones_config_set_pid_no_save(uint8_t zone_index, float kp, float ki, float 
 
 zones_set_result_t zones_config_set_pid_checked(uint8_t zone_index, float kp, float ki, float kd)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return ZONES_SET_REJECTED;
     }
     zones_set_result_t r = zones_config_set_pid_no_save_checked(zone_index, kp, ki, kd);
@@ -811,7 +986,7 @@ zones_set_result_t zones_config_set_pid_checked(uint8_t zone_index, float kp, fl
 
 bool zones_config_set_pid(uint8_t zone_index, float kp, float ki, float kd)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     return zones_config_set_pid_checked(zone_index, kp, ki, kd) == ZONES_SET_OK;
@@ -824,9 +999,9 @@ bool zones_config_set_pid(uint8_t zone_index, float kp, float ki, float kd)
  * rather than overwritten), and writes model and gains together. */
 zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, float k_dc, float tau_s,
                                                           float dead_time_s, float kp, float ki, float kd,
-                                                          const float *expect_prior_pid)
+                                                          const float *expect_prior_pid, uint8_t model_source)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return ZONES_SET_REJECTED;
     }
     if (zone_index >= s_zones.cfg.thermo_count) {
@@ -841,11 +1016,14 @@ zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, fl
         kp > ZONE_PID_GAIN_MAX || ki > ZONE_PID_GAIN_MAX || kd > ZONE_PID_GAIN_MAX) {
         return ZONES_SET_REJECTED;
     }
+    if (model_source > ZONE_MODEL_SOURCE_EFFECTIVE) {
+        return ZONES_SET_REJECTED;
+    }
     zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
-        return false;
+        return ZONES_SET_REJECTED; /* was `false`, i.e. ZONES_SET_OK: callers took an unwritten model as written */
     }
     if (zones_config_run_claimed_locked()) {
         zones_cfg_unlock();
@@ -861,6 +1039,7 @@ zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, fl
     z->model_k_dc = k_dc;
     z->model_tau_s = tau_s;
     z->model_dead_time_s = dead_time_s;
+    z->model_source = (k_dc > 0.0f) ? model_source : (uint8_t)ZONE_MODEL_SOURCE_NONE; /* no model, no provenance */
     z->pid_kp = kp;
     z->pid_ki = ki;
     z->pid_kd = kd;
@@ -895,7 +1074,7 @@ bool zones_config_set_fuzzy_strength_pct_no_save(uint8_t zone_index, float pct)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -907,7 +1086,7 @@ bool zones_config_set_fuzzy_strength_pct_no_save(uint8_t zone_index, float pct)
 
 bool zones_config_set_fuzzy_strength_pct(uint8_t zone_index, float pct)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_fuzzy_strength_pct_no_save(zone_index, pct)) {
@@ -945,7 +1124,7 @@ bool zones_config_set_coupling_diag_k_dc_no_save(uint8_t zone_index, float k_dc)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -961,7 +1140,7 @@ bool zones_config_set_coupling_diag_k_dc_no_save(uint8_t zone_index, float k_dc)
 
 bool zones_config_set_coupling_diag_k_dc(uint8_t zone_index, float k_dc)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_coupling_diag_k_dc_no_save(zone_index, k_dc)) {
@@ -1074,7 +1253,7 @@ bool zones_config_get_coupling_dead_time(uint8_t zone_index, float out_row[MAX31
  * ambiguous with a real (if coincidentally equal) cross-gain. */
 bool zones_config_set_coupling(uint8_t zone_index, const float row[MAX31856_CHANNEL_COUNT])
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!row || zone_index >= s_zones.cfg.thermo_count) {
@@ -1159,7 +1338,7 @@ bool zones_config_set_coupling_cell_no_save(uint8_t zone_index, uint8_t neighbor
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1177,7 +1356,7 @@ bool zones_config_set_coupling_cell_no_save(uint8_t zone_index, uint8_t neighbor
 bool zones_config_set_coupling_cell_if_idle(uint8_t zone_index, uint8_t neighbor_index, float coeff, float tau_s,
                                             float dead_time_s)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (relay_authority_reset_in_flight()) {
@@ -1206,7 +1385,7 @@ bool zones_config_set_coupling_cell_if_idle(uint8_t zone_index, uint8_t neighbor
 bool zones_config_set_coupling_cell(uint8_t zone_index, uint8_t neighbor_index, float coeff, float tau_s,
                                      float dead_time_s)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     /* HTTP audit L37 follow-up (MED-2): the autotune coupling persist job and adaptive_tune_model run
@@ -1245,7 +1424,7 @@ bool zones_config_get_settings_source(uint8_t zone_index, uint8_t group, uint8_t
  * need to check every zone. */
 bool zones_config_set_settings_source(uint8_t zone_index, uint8_t group, uint8_t settings_source)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (group >= SRC_GROUP_COUNT) {
@@ -1276,6 +1455,10 @@ bool zones_config_set_settings_source(uint8_t zone_index, uint8_t group, uint8_t
     }
     if (settings_source == zone_index) {
         return false;
+    }
+    /* A link into a closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) collapses to Custom. */
+    if (settings_source != ZONE_SETTINGS_SOURCE_CUSTOM && settings_source >= thermo_count) {
+        settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
     }
     zone_cfg_t probe[MAX31856_CHANNEL_COUNT];
     memcpy(probe, s_zones.cfg.zones, sizeof(probe));
@@ -1312,7 +1495,7 @@ bool zones_config_set_settings_source(uint8_t zone_index, uint8_t group, uint8_t
  * that check, it does not repeat it. */
 bool zones_config_set_settings_source_unchecked(uint8_t zone_index, uint8_t group, uint8_t settings_source)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (group >= SRC_GROUP_COUNT) {
@@ -1327,11 +1510,42 @@ bool zones_config_set_settings_source_unchecked(uint8_t zone_index, uint8_t grou
     if (settings_source == zone_index) {
         return false;
     }
+    /* A link into a closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) collapses to Custom. */
+    if (settings_source != ZONE_SETTINGS_SOURCE_CUSTOM && settings_source >= s_zones.cfg.thermo_count) {
+        settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
     zones_cfg_lock();
     s_zones.cfg.zones[zone_index].settings_source[group] = settings_source;
     s_config_generation++;
     zones_cfg_unlock();
     return nvs_save() == ESP_OK;
+}
+
+/* OT-01: rewrite every active zone's tc-group link that is, or names, a J7 zone to CUSTOM, in RAM only (no save).
+ * Returns true when any link changed (and bumps the config generation); false when nothing changed or the stored
+ * config is undecided. The caller owns saving when this returns true. */
+bool zones_config_normalize_tc_j7_no_save(void)
+{
+    zones_cfg_lock();
+    if (zones_config_writes_refused()) {
+        zones_cfg_unlock();
+        return false;
+    }
+    uint8_t n = s_zones.cfg.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : s_zones.cfg.thermo_count;
+    uint8_t before[MAX31856_CHANNEL_COUNT];
+    for (uint8_t i = 0; i < n; i++) {
+        before[i] = s_zones.cfg.zones[i].settings_source[SRC_GROUP_TC];
+    }
+    zones_config_json_normalize_tc_source_j7(s_zones.cfg.zones, n);
+    bool changed = false;
+    for (uint8_t i = 0; i < n; i++) {
+        changed = changed || before[i] != s_zones.cfg.zones[i].settings_source[SRC_GROUP_TC];
+    }
+    if (changed) {
+        s_config_generation++;
+    }
+    zones_cfg_unlock();
+    return changed;
 }
 
 /* Same checks as zones_config_set_settings_source_unchecked() above, minus
@@ -1352,8 +1566,12 @@ bool zones_config_set_settings_source_unchecked_no_save(uint8_t zone_index, uint
     if (settings_source == zone_index) {
         return false;
     }
+    /* A link into a closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) collapses to Custom. */
+    if (settings_source != ZONE_SETTINGS_SOURCE_CUSTOM && settings_source >= s_zones.cfg.thermo_count) {
+        settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1371,29 +1589,19 @@ bool zones_config_save_now(void)
 bool zones_config_settings_source_import_has_cycle(uint8_t group,
                                                     const bool has_override[MAX31856_CHANNEL_COUNT],
                                                     const uint8_t override_source[MAX31856_CHANNEL_COUNT],
-                                                    uint8_t *out_cycle_zone)
+                                                    uint8_t thermo_count, uint8_t *out_cycle_zone)
 {
     if (group >= SRC_GROUP_COUNT) {
         return true; /* refuse rather than silently walk an out-of-range group */
     }
-    zone_cfg_t probe[MAX31856_CHANNEL_COUNT];
-    memcpy(probe, s_zones.cfg.zones, sizeof(probe));
+    uint8_t chain[MAX31856_CHANNEL_COUNT];
     for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-        if (has_override[i]) {
-            probe[i].settings_source[group] = override_source[i];
-        }
+        chain[i] = s_zones.cfg.zones[i].settings_source[group];
     }
-    uint8_t thermo_count = s_zones.cfg.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT
-                                                                             : s_zones.cfg.thermo_count;
-    for (uint8_t i = 0; i < thermo_count; i++) {
-        if (zones_config_json_settings_source_chain_has_cycle(probe, group, i, thermo_count)) {
-            if (out_cycle_zone) {
-                *out_cycle_zone = i;
-            }
-            return true;
-        }
-    }
-    return false;
+    /* thermo_count is the EFFECTIVE count (backup topology when applied, else live); live is 0 on a
+     * factory board. The shared helper clamps it and maps unopened live slots to Custom. */
+    return zone_settings_source_chain_import_has_cycle(chain, has_override, override_source, thermo_count,
+                                                        s_zones.cfg.thermo_count, out_cycle_zone);
 }
 
 bool zones_config_get_sanity_rate(uint8_t zone_index, float *out_c_per_min)
@@ -1416,7 +1624,7 @@ bool zones_config_set_sanity_rate_no_save(uint8_t zone_index, float c_per_min)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1428,7 +1636,7 @@ bool zones_config_set_sanity_rate_no_save(uint8_t zone_index, float c_per_min)
 
 bool zones_config_set_sanity_rate(uint8_t zone_index, float c_per_min)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_sanity_rate_no_save(zone_index, c_per_min)) {
@@ -1456,7 +1664,7 @@ bool zones_config_set_control_mode_no_save(uint8_t zone_index, zone_control_mode
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1468,7 +1676,7 @@ bool zones_config_set_control_mode_no_save(uint8_t zone_index, zone_control_mode
 
 bool zones_config_set_control_mode(uint8_t zone_index, zone_control_mode_t mode)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_control_mode_no_save(zone_index, mode)) {
@@ -1497,7 +1705,7 @@ bool zones_config_set_zone_type_no_save(uint8_t zone_index, zone_type_t type)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1509,7 +1717,7 @@ bool zones_config_set_zone_type_no_save(uint8_t zone_index, zone_type_t type)
 
 bool zones_config_set_zone_type(uint8_t zone_index, zone_type_t type)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_zone_type_no_save(zone_index, type)) {
@@ -1570,6 +1778,21 @@ bool zone_needs_ceiling(uint8_t zone_index)
     return tmask != 0; /* on/off zone: only if it actually has a TC assigned */
 }
 
+/* True only for a readable ON/OFF zone whose readable thermo_mask is 0. Every other case (heater, unreadable
+ * type or mask, out-of-range index) is false so a caller that skips supervision on true fails closed. */
+bool zones_config_zone_is_tc_less_onoff(uint8_t zone_index)
+{
+    zone_type_t t;
+    if (!zones_config_get_zone_type(zone_index, &t) || t != ZONE_TYPE_ON_OFF) {
+        return false;
+    }
+    uint8_t tmask = 0xFF;
+    if (!zones_config_get_thermo_mask(zone_index, &tmask)) {
+        return false;
+    }
+    return !zones_thermo_mask_zone_has_tc(tmask);
+}
+
 bool zones_config_get_failsafe_state(uint8_t zone_index, bool *out_on)
 {
     if (!out_on) {
@@ -1592,7 +1815,7 @@ bool zones_config_set_failsafe_state_no_save(uint8_t zone_index, bool on_state)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1604,7 +1827,7 @@ bool zones_config_set_failsafe_state_no_save(uint8_t zone_index, bool on_state)
 
 bool zones_config_set_failsafe_state(uint8_t zone_index, bool on_state)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_failsafe_state_no_save(zone_index, on_state)) {
@@ -1638,7 +1861,7 @@ bool zones_config_set_hyst_c_no_save(uint8_t zone_index, float hyst_c)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1650,7 +1873,7 @@ bool zones_config_set_hyst_c_no_save(uint8_t zone_index, float hyst_c)
 
 bool zones_config_set_hyst_c(uint8_t zone_index, float hyst_c)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_hyst_c_no_save(zone_index, hyst_c)) {
@@ -1683,7 +1906,7 @@ bool zones_config_set_min_on_s_no_save(uint8_t zone_index, uint16_t min_on_s)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1695,7 +1918,7 @@ bool zones_config_set_min_on_s_no_save(uint8_t zone_index, uint16_t min_on_s)
 
 bool zones_config_set_min_on_s(uint8_t zone_index, uint16_t min_on_s)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_min_on_s_no_save(zone_index, min_on_s)) {
@@ -1726,7 +1949,7 @@ bool zones_config_set_min_off_s_no_save(uint8_t zone_index, uint16_t min_off_s)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1738,7 +1961,7 @@ bool zones_config_set_min_off_s_no_save(uint8_t zone_index, uint16_t min_off_s)
 
 bool zones_config_set_min_off_s(uint8_t zone_index, uint16_t min_off_s)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_min_off_s_no_save(zone_index, min_off_s)) {
@@ -1776,7 +1999,7 @@ bool zones_config_set_temp_limits_no_save(uint8_t zone_index, float max_temp_c, 
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1790,7 +2013,7 @@ bool zones_config_set_temp_limits_no_save(uint8_t zone_index, float max_temp_c, 
 
 bool zones_config_set_temp_limits(uint8_t zone_index, float max_temp_c, float min_temp_c)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_temp_limits_no_save(zone_index, max_temp_c, min_temp_c)) {
@@ -1806,9 +2029,13 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
         return false;
     }
     const zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
-    *out_window_ms = z->heater_window_ms;
-    *out_min_on_ms = z->heater_min_on_ms;
-    *out_min_off_ms = z->heater_min_off_ms;
+    float w = z->heater_window_ms;
+    float on = z->heater_min_on_ms;
+    float off = z->heater_min_off_ms;
+    zone_heater_cfg_clamp_for_use(&w, &on, &off); /* HWINDOW-G3 candidate B */
+    *out_window_ms = w;
+    *out_min_on_ms = on;
+    *out_min_off_ms = off;
     return true;
 }
 
@@ -1822,7 +2049,9 @@ bool zones_config_set_heater_cfg_no_save(uint8_t zone_index, float window_ms, fl
     if (zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
-    if (!isfinite(window_ms) || window_ms < 0.0f || window_ms > ZONE_HEATER_WINDOW_MS_MAX) {
+    if (!isfinite(window_ms) || window_ms < 0.0f || window_ms > ZONE_HEATER_WINDOW_MS_LOAD_MAX) {
+        /* Restore door: accepts up to the load limit (a backup from older firmware may hold a longer
+         * window); zones_config_set_heater_cfg() below refuses above the use limit. */
         return false;
     }
     if (!isfinite(min_on_ms) || min_on_ms < 0.0f || min_on_ms > ZONE_HEATER_MIN_ON_OFF_MS_MAX) {
@@ -1844,7 +2073,7 @@ bool zones_config_set_heater_cfg_no_save(uint8_t zone_index, float window_ms, fl
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1859,7 +2088,10 @@ bool zones_config_set_heater_cfg_no_save(uint8_t zone_index, float window_ms, fl
 
 bool zones_config_set_heater_cfg(uint8_t zone_index, float window_ms, float min_on_ms, float min_off_ms)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+        return false;
+    }
+    if (!(window_ms <= ZONE_HEATER_WINDOW_MS_USE_MAX)) { /* also refuses NaN */
         return false;
     }
     if (!zones_config_set_heater_cfg_no_save(zone_index, window_ms, min_on_ms, min_off_ms)) {
@@ -1984,7 +2216,7 @@ bool zones_config_set_timing_profile_index_no_save(uint8_t zone_index, uint8_t i
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -1996,7 +2228,7 @@ bool zones_config_set_timing_profile_index_no_save(uint8_t zone_index, uint8_t i
 
 bool zones_config_set_timing_profile_index(uint8_t zone_index, uint8_t index)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_timing_profile_index_no_save(zone_index, index)) {
@@ -2082,7 +2314,7 @@ bool zones_config_set_timing_profile_raw_no_save(uint8_t profile_index, const ch
     }
     zone_timing_profile_t *tp = &s_zones.cfg.timing_profiles[profile_index];
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2112,7 +2344,7 @@ bool zones_config_set_timing_profile_raw(uint8_t profile_index, const char *name
                                          float cooling_limited_margin_c, float cooling_limited_hold_s,
                                          float ramp_lock_band_c)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_timing_profile_raw_no_save(profile_index, name, progress_duty_min, progress_window_s, drift_hysteresis_c, frozen_eps_c, cross_zone_period_s, bangbang_hysteresis_c, cooling_limited_margin_c, cooling_limited_hold_s, ramp_lock_band_c)) {
@@ -2175,7 +2407,7 @@ bool zones_config_set_ease_off_window_mult_no_save(uint8_t zone_index, float mul
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2187,7 +2419,7 @@ bool zones_config_set_ease_off_window_mult_no_save(uint8_t zone_index, float mul
 
 bool zones_config_set_ease_off_window_mult(uint8_t zone_index, float mult)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_ease_off_window_mult_no_save(zone_index, mult)) {
@@ -2237,7 +2469,7 @@ bool zones_config_set_approach_rate_cap_c_per_hr_no_save(uint8_t zone_index, flo
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2249,7 +2481,7 @@ bool zones_config_set_approach_rate_cap_c_per_hr_no_save(uint8_t zone_index, flo
 
 bool zones_config_set_approach_rate_cap_c_per_hr(uint8_t zone_index, float cap_c_per_hr)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_approach_rate_cap_c_per_hr_no_save(zone_index, cap_c_per_hr)) {
@@ -2293,7 +2525,7 @@ bool zones_config_set_error_band_c_no_save(uint8_t zone_index, float band_c)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2305,7 +2537,7 @@ bool zones_config_set_error_band_c_no_save(uint8_t zone_index, float band_c)
 
 bool zones_config_set_error_band_c(uint8_t zone_index, float band_c)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_error_band_c_no_save(zone_index, band_c)) {
@@ -2339,7 +2571,7 @@ bool zones_config_set_rate_band_c_per_s_no_save(uint8_t zone_index, float band_c
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2351,7 +2583,7 @@ bool zones_config_set_rate_band_c_per_s_no_save(uint8_t zone_index, float band_c
 
 bool zones_config_set_rate_band_c_per_s(uint8_t zone_index, float band_c_per_s)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_rate_band_c_per_s_no_save(zone_index, band_c_per_s)) {
@@ -2402,7 +2634,7 @@ bool zones_config_set_relay_type_no_save(uint8_t zone_index, uint8_t relay_type)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2414,7 +2646,7 @@ bool zones_config_set_relay_type_no_save(uint8_t zone_index, uint8_t relay_type)
 
 bool zones_config_set_relay_type(uint8_t zone_index, uint8_t relay_type)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_relay_type_no_save(zone_index, relay_type)) {
@@ -2457,7 +2689,7 @@ bool zones_config_set_progress_band_c_no_save(uint8_t zone_index, float band_c)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2469,7 +2701,7 @@ bool zones_config_set_progress_band_c_no_save(uint8_t zone_index, float band_c)
 
 bool zones_config_set_progress_band_c(uint8_t zone_index, float band_c)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_progress_band_c_no_save(zone_index, band_c)) {
@@ -2520,7 +2752,7 @@ bool zones_config_set_guard_thresholds_no_save(uint8_t zone_index, float wrong_d
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2544,7 +2776,7 @@ bool zones_config_set_guard_thresholds(uint8_t zone_index, float wrong_dir_windo
                                        float drift_period_s, float sensor_fault_debounce_ticks,
                                        float frozen_window_s)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_guard_thresholds_no_save(zone_index, wrong_dir_window_s, wrong_dir_rate_c_per_min, off_settle_s, runaway_rate_c_per_min, runaway_margin_c, drift_period_s, sensor_fault_debounce_ticks, frozen_window_s)) {
@@ -2573,7 +2805,7 @@ bool zones_config_set_cross_zone_delta_no_save(uint8_t zone_index, float max_del
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2585,7 +2817,7 @@ bool zones_config_set_cross_zone_delta_no_save(uint8_t zone_index, float max_del
 
 bool zones_config_set_cross_zone_delta(uint8_t zone_index, float max_delta_c)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_cross_zone_delta_no_save(zone_index, max_delta_c)) {
@@ -2604,6 +2836,125 @@ bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_
     *out_tau_s = z->model_tau_s;
     *out_dead_time_s = z->model_dead_time_s;
     return true;
+}
+
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
+{
+    if (!out_source || zone_index >= s_zones.cfg.thermo_count) {
+        return false;
+    }
+    *out_source = s_zones.cfg.zones[zone_index].model_source;
+    return true;
+}
+
+/* Overrides the provenance zones_config_set_model_no_save_checked() just defaulted (backup import
+ * restores the exported value). Refused for an unknown code or for a source on a zone with no
+ * model. Same lock/undecided discipline as the other *_no_save setters. */
+bool zones_config_set_model_source_no_save(uint8_t zone_index, uint8_t source)
+{
+    if (zone_index >= s_zones.cfg.thermo_count || source > ZONE_MODEL_SOURCE_EFFECTIVE) {
+        return false;
+    }
+    zones_cfg_lock();
+    /* A model has a source and a non-model has none (review fix): NONE with k>0 and a source without a model
+     * are both refused. */
+    if (zones_config_writes_refused() ||
+        (source != ZONE_MODEL_SOURCE_NONE) != (s_zones.cfg.zones[zone_index].model_k_dc > 0.0f)) {
+        zones_cfg_unlock();
+        return false;
+    }
+    s_zones.cfg.zones[zone_index].model_source = source;
+    s_config_generation++;
+    zones_cfg_unlock();
+    return true;
+}
+
+/* The one "unchanged model" rule (review fix, C1): a posted/commanded k/tau/dead-time triple that equals the stored
+ * one is a re-send of the current model (a GET-merge-POST save, a UART re-send, a backup restore) and must keep
+ * both the stored values and the provenance. k compares exactly (GET prints it %.9g, lossless). tau and dead time
+ * also match when they equal the stored value rounded the way GET prints it on a 1-decimal client (%.1f): a
+ * step-fit tau is off that grid, and exact float equality would relabel an effective model ISOLATED.
+ * Known quirk, deliberately left: a genuine edit that lands exactly on the stored value's 1-decimal rounding
+ * (271.3456 -> 271.3) is treated as a re-send and keeps the old provenance; the effect is below 0.05 s of tau. */
+bool zones_config_model_triple_unchanged(float cur_k_dc, float cur_tau_s, float cur_dead_time_s, uint8_t cur_source,
+                                         float k_dc, float tau_s, float dead_time_s)
+{
+    if (cur_source == ZONE_MODEL_SOURCE_NONE || !(cur_k_dc > 0.0f) || k_dc != cur_k_dc) {
+        return false;
+    }
+    const float cur_t[2] = {cur_tau_s, cur_dead_time_s};
+    const float new_t[2] = {tau_s, dead_time_s};
+    for (int i = 0; i < 2; i++) {
+        char b[24];
+        snprintf(b, sizeof(b), "%.1f", (double)cur_t[i]);
+        if (new_t[i] != cur_t[i] && new_t[i] != (float)strtod(b, NULL)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
+{
+    if (!out_source || !out_alpha || !out_beta || !out_t_amb_c || !out_t_lo_c || !out_t_hi_c ||
+        zone_index >= s_zones.cfg.thermo_count) {
+        return false;
+    }
+    const zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
+    *out_source = z->loss_source;
+    *out_alpha = z->loss_alpha;
+    *out_beta = z->loss_beta;
+    *out_t_amb_c = z->loss_t_amb_c;
+    *out_t_lo_c = z->loss_t_lo_c;
+    *out_t_hi_c = z->loss_t_hi_c;
+    return true;
+}
+
+bool zones_config_set_loss_model_no_save(uint8_t zone_index, uint8_t source, float alpha, float beta, float t_amb_c,
+                                         float t_lo_c, float t_hi_c)
+{
+    if (zone_index >= s_zones.cfg.thermo_count || !zone_loss_params_valid(source, alpha, beta, t_amb_c, t_lo_c, t_hi_c)) {
+        return false;
+    }
+    zones_cfg_lock();
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+        zones_cfg_unlock();
+        return false;
+    }
+    if (zones_config_run_claimed_locked()) {
+        zones_cfg_unlock();
+        return false; /* refuse while a run holds the heat claim, like every model setter */
+    }
+    zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
+    /* The model is anchored at model_fit_temp_c: unknown or outside [ambient + 5, t_hi] is refused, not ignored
+     * (write the model and its fit context first, then the loss model). */
+    if (!zone_loss_fit_temp_ok(source, t_amb_c, t_hi_c, z->model_fit_temp_c) ||
+        (source != ZONE_LOSS_SOURCE_NONE && !(z->model_k_dc > 0.0f))) {
+        zones_cfg_unlock();
+        return false;
+    }
+    z->loss_alpha = alpha;
+    z->loss_beta = beta;
+    z->loss_t_amb_c = t_amb_c;
+    z->loss_t_lo_c = t_lo_c;
+    z->loss_t_hi_c = t_hi_c;
+    z->loss_source = source;
+    s_config_generation++;
+    zones_cfg_unlock();
+    return true;
+}
+
+bool zones_config_set_loss_model(uint8_t zone_index, uint8_t source, float alpha, float beta, float t_amb_c,
+                                 float t_lo_c, float t_hi_c)
+{
+    if (zones_config_writes_refused()) {
+        return false;
+    }
+    if (!zones_config_set_loss_model_no_save(zone_index, source, alpha, beta, t_amb_c, t_lo_c, t_hi_c)) {
+        return false;
+    }
+    return nvs_save() == ESP_OK;
 }
 
 zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s)
@@ -2629,8 +2980,27 @@ zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, fl
         return ZONES_SET_REJECTED;
     }
     zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
-    zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    /* The unchanged-triple rule formats floats (snprintf/strtod), far too slow for the critical section the
+     * config lock is on target: snapshot under the lock, decide outside it, re-lock and re-check that nothing
+     * moved (generation), retrying a few times. */
+    bool unchanged = false;
+    for (int attempt = 0;; attempt++) {
+        zones_cfg_lock();
+        const uint32_t gen_before = s_config_generation;
+        const float sk = z->model_k_dc, st = z->model_tau_s, sd = z->model_dead_time_s;
+        const uint8_t ss = z->model_source;
+        zones_cfg_unlock();
+        unchanged = zones_config_model_triple_unchanged(sk, st, sd, ss, k_dc, tau_s, dead_time_s);
+        zones_cfg_lock();
+        if (s_config_generation == gen_before) {
+            break; /* still holding the lock */
+        }
+        zones_cfg_unlock();
+        if (attempt >= 3) {
+            return ZONES_SET_BUSY_RUNNING; /* the config kept moving under us: nothing written, retry later */
+        }
+    }
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return ZONES_SET_REJECTED;
     }
@@ -2638,9 +3008,26 @@ zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, fl
         zones_cfg_unlock();
         return ZONES_SET_BUSY_RUNNING;
     }
-    z->model_k_dc = k_dc;
-    z->model_tau_s = tau_s;
-    z->model_dead_time_s = dead_time_s;
+    /* C1: a re-send of the stored model keeps it (values and provenance). Any other model written without
+     * provenance (UART/HTTP/import commit paths) keeps the pre-C1 meaning, an isolated fit whose coupling row
+     * consumers add; a cleared model has no source. The provenance-aware writers are
+     * zones_config_set_model_and_pid_checked() and zones_config_set_model_source_no_save(). */
+    if (!unchanged) {
+        z->model_k_dc = k_dc;
+        z->model_tau_s = tau_s;
+        z->model_dead_time_s = dead_time_s;
+        z->model_source = (k_dc > 0.0f) ? (uint8_t)ZONE_MODEL_SOURCE_ISOLATED : (uint8_t)ZONE_MODEL_SOURCE_NONE;
+        /* C3: a new single-K model supersedes the loss model fitted around the old one (its shape was
+         * anchored at the old model's fit temperature): reset both sides of the pair. The producers (E3/E5
+         * Accept) write the new loss model after this. zones_config_set_model_and_pid_checked() (adaptive_tune)
+         * deliberately keeps it: it only rescales K, the curve scales with it (zone_model_at). */
+        z->loss_alpha = 0.0f;
+        z->loss_beta = 0.0f;
+        z->loss_t_amb_c = 0.0f;
+        z->loss_t_lo_c = 0.0f;
+        z->loss_t_hi_c = 0.0f;
+        z->loss_source = ZONE_LOSS_SOURCE_NONE;
+    }
     /* Bumped before the NVS write for the same reason set_pid does it: the
      * model is live for the next control tick regardless of whether it
      * reaches flash, and a feedforward term computed from a stale K while a
@@ -2658,7 +3045,7 @@ bool zones_config_set_model_no_save(uint8_t zone_index, float k_dc, float tau_s,
 
 zones_set_result_t zones_config_set_model_checked(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return ZONES_SET_REJECTED;
     }
     zones_set_result_t r = zones_config_set_model_no_save_checked(zone_index, k_dc, tau_s, dead_time_s);
@@ -2670,7 +3057,7 @@ zones_set_result_t zones_config_set_model_checked(uint8_t zone_index, float k_dc
 
 bool zones_config_set_model(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     return zones_config_set_model_checked(zone_index, k_dc, tau_s, dead_time_s) == ZONES_SET_OK;
@@ -2704,7 +3091,7 @@ bool zones_config_set_model_fit_context_no_save(uint8_t zone_index, float fit_te
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2713,6 +3100,12 @@ bool zones_config_set_model_fit_context_no_save(uint8_t zone_index, float fit_te
         return false; /* dev review 9 fix-review F5: refuse while a run holds the heat claim */
     }
     zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
+    /* A stored loss model needs its anchor inside its range: moving the fit temperature out of it would make the
+     * config invalid on the next load (the validator refuses that pair). */
+    if (!zone_loss_fit_temp_ok(z->loss_source, z->loss_t_amb_c, z->loss_t_hi_c, fit_temp_c)) {
+        zones_cfg_unlock();
+        return false;
+    }
     z->model_fit_temp_c = fit_temp_c;
     z->model_fit_ambient_c = fit_ambient_c;
     s_config_generation++;
@@ -2722,7 +3115,7 @@ bool zones_config_set_model_fit_context_no_save(uint8_t zone_index, float fit_te
 
 bool zones_config_set_model_fit_context(uint8_t zone_index, float fit_temp_c, float fit_ambient_c)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_model_fit_context_no_save(zone_index, fit_temp_c, fit_ambient_c)) {
@@ -2747,14 +3140,14 @@ bool zones_config_set_autotune_baseline_k_dc_no_save(uint8_t zone_index, float k
     }
     /* 0 is always legal (the "no baseline recorded" sentinel); any other
      * value must be finite, non-negative, and inside ZONE_AUTOTUNE_K_DC_MAX
-     * -- see that constant's own comment for the physical justification.
+     * -- see that constant's own comment (a garbage filter, not a physical limit).
      * Same reject-nothing-half-applied discipline as every other setter in
      * this file, though there is only one field here to half-apply. */
     if (!isfinite(k_dc) || k_dc < 0.0f || k_dc > ZONE_AUTOTUNE_K_DC_MAX) {
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2770,7 +3163,7 @@ bool zones_config_set_autotune_baseline_k_dc_no_save(uint8_t zone_index, float k
 
 bool zones_config_set_autotune_baseline_k_dc(uint8_t zone_index, float k_dc)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_autotune_baseline_k_dc_no_save(zone_index, k_dc)) {
@@ -2779,13 +3172,15 @@ bool zones_config_set_autotune_baseline_k_dc(uint8_t zone_index, float k_dc)
     return nvs_save() == ESP_OK;
 }
 
-/* Passthrough seams -- see their own header comment (zones_config_accessors.h)
- * for why T_c is accepted but not yet used. (void)-cast rather than an
- * unnamed parameter so the seam's future consumer is easy to grep for. */
+/* zone_model_at(): see its header comment (zones_config_accessors.h). Reads zone config without the
+ * lock, like zones_config_get_model() itself (the control tick calls it every tick). */
 bool zone_model_at(uint8_t zone_index, float T_c, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
-    (void)T_c;
-    return zones_config_get_model(zone_index, out_k_dc, out_tau_s, out_dead_time_s);
+    if (!zones_config_get_model(zone_index, out_k_dc, out_tau_s, out_dead_time_s)) {
+        return false;
+    }
+    zone_cfg_model_at(&s_zones.cfg.zones[zone_index], T_c, out_k_dc, out_tau_s, out_dead_time_s);
+    return true;
 }
 
 bool coupling_at(uint8_t zone_index, float T_c, float out_row[MAX31856_CHANNEL_COUNT])
@@ -2828,7 +3223,7 @@ bool zones_config_set_tuning_quality_no_save(uint8_t zone_index, const zone_tuni
     }
     zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
     zones_cfg_lock();
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
     }
@@ -2871,7 +3266,7 @@ bool zones_config_reinstate_tuning_quality_no_save(uint8_t zone_index)
 
 bool zones_config_set_tuning_quality(uint8_t zone_index, const zone_tuning_quality_t *q)
 {
-    if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
+    if (zones_config_writes_refused()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
     if (!zones_config_set_tuning_quality_no_save(zone_index, q)) {
@@ -2884,6 +3279,9 @@ float zones_config_apply_cal(uint8_t zone_index, float raw_c)
 {
     if (isnan(raw_c) || zone_index >= s_zones.cfg.thermo_count) {
         return raw_c;
+    }
+    if (zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[zone_index].thermo_mask)) {
+        return raw_c; /* A3: J7 is calibrated on the Pico; no ESP-side offset */
     }
     return raw_c + s_zones.cfg.zones[zone_index].cal_offset_c;
 }
@@ -2910,7 +3308,48 @@ bool zones_config_export_blob(void *out, size_t out_cap)
     return true;
 }
 
+static bool zones_config_import_blob_impl(const void *blob, size_t len, char *reason_out, size_t reason_cap,
+                                          bool tolerate_load_conflicts);
+
+/* OT-01: import normalises the tc-group link of a J7 zone, so a slot blob saved with one reads back (export) as
+ * the normalised struct. A saved slot may also hold an OLDER zones version (a kiln saved before an update): import
+ * decodes (migrates) it, so the compare copy must too. Rewrites `blob` (capacity `cap`, >= sizeof(zones_cfg_t)) into
+ * the current-version, normalised, CRC-stamped form so a byte compare against the export matches, and returns its new
+ * length. A blob that does not decode (or a too-small cap) is left untouched and `len` is returned (the compare then
+ * fails closed). */
+size_t zones_config_blob_normalize_for_compare(void *blob, size_t len, size_t cap)
+{
+    if (blob == NULL || cap < sizeof(zones_cfg_t)) {
+        return len;
+    }
+    zones_cfg_t cand;
+    const char *reason = "";
+    if (zones_config_json_decode_blob(blob, len, &cand, &reason) != ZONES_DECODE_OK) {
+        return len;
+    }
+    /* One zones_cfg_t on this (8 KB worker) stack; same steps as zones_config_import_blob_impl()'s commit. A saved
+     * slot may hold an older version: import migrates it, so the compare copy is migrated the same way. */
+    uint8_t n = cand.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : cand.thermo_count;
+    zones_config_json_collapse_closed_links(cand.zones, n);
+    zones_config_json_normalize_tc_source_j7(cand.zones, n);
+    cand.version = ZONES_CFG_VERSION;
+    cand.crc32 = zones_config_json_compute_crc(&cand);
+    memcpy(blob, &cand, sizeof(cand));
+    return sizeof(cand);
+}
+
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap)
+{
+    return zones_config_import_blob_impl(blob, len, reason_out, reason_cap, false);
+}
+
+bool zones_config_import_blob_tolerant(const void *blob, size_t len, char *reason_out, size_t reason_cap)
+{
+    return zones_config_import_blob_impl(blob, len, reason_out, reason_cap, true);
+}
+
+static bool zones_config_import_blob_impl(const void *blob, size_t len, char *reason_out, size_t reason_cap,
+                                          bool tolerate_load_conflicts)
 {
     if (reason_out && reason_cap) {
         reason_out[0] = '\0';
@@ -2934,6 +3373,20 @@ bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, si
         return false;
     }
 
+    /* The decoder is load-tolerant of cross-zone conflicts (an overlap stored before B1 must still LOAD). An import
+     * is a write path with a client to answer: refuse here, before the commit point, so the live config stays. The
+     * boot-time active-slot apply and the swap rollback restore pass tolerate_load_conflicts. */
+    if (!tolerate_load_conflicts) {
+        char conflict_buf[96];
+        const char *conflict = zones_config_json_load_conflict_message(&cand, conflict_buf, sizeof(conflict_buf));
+        if (conflict != NULL) {
+            if (reason_out && reason_cap) {
+                snprintf(reason_out, reason_cap, "%s; fix it on the zones page and export again", conflict);
+            }
+            return false;
+        }
+    }
+
     /* Pass 1 for settings_source: zones_config_json_decode_blob()/zones_config_json_validate()
      * do not check for an inheritance cycle (they're shared with the LOAD
      * path, which must collapse rather than reject one -- see
@@ -2947,12 +3400,16 @@ bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, si
     {
     uint8_t import_thermo_count = cand.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT
                                                                              : cand.thermo_count;
+    zones_config_json_collapse_closed_links(cand.zones, import_thermo_count);
+    zones_config_json_normalize_tc_source_j7(cand.zones, import_thermo_count); /* OT-01 */
+    cand.version = ZONES_CFG_VERSION; /* restamp so RAM matches the compare helper even when nvs_save returns early */
+    cand.crc32 = zones_config_json_compute_crc(&cand);
     for (uint8_t group = 0; group < SRC_GROUP_COUNT; group++) {
         for (uint8_t i = 0; i < import_thermo_count; i++) {
             if (zones_config_json_settings_source_chain_has_cycle(cand.zones, group, i, import_thermo_count)) {
                 if (reason_out && reason_cap) {
                     snprintf(reason_out, reason_cap,
-                             "zone %u's settings_source (group %u) forms an inheritance cycle", (unsigned)i,
+                             "zone %u's settings_source (group %u) forms an inheritance cycle", (unsigned)i + 1u,
                              (unsigned)group);
                 }
                 return false;
@@ -2986,6 +3443,9 @@ bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, si
                       "will not survive a reboot",
                  esp_err_to_name(err));
     }
+    /* Outside zones_cfg_lock: a swapped slot may own different channels/types (strict and tolerant
+     * paths both end here). Boot order is safe: zones_http_start() already drove this at boot. */
+    zones_config_apply_channel_tc_types();
     return true;
 }
 
@@ -3138,6 +3598,7 @@ bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, si
     F(F32, error_band_c, 1)                                              \
     F(F32, rate_band_c_per_s, 1)                                         \
     F(U8, relay_type, 1)                                                 \
+    F(U8, model_source, 1)                                               \
     F(F32, progress_band_c, 1)                                           \
     F(U8, zone_type, 1)                                                  \
     F(U8, failsafe_state, 1)                                             \
@@ -3148,7 +3609,13 @@ bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, si
     F(F32, model_fit_temp_c, 1)                                          \
     F(F32, model_fit_ambient_c, 1)                                       \
     F(F32, coil_power_w, 1)                                              \
-    F(F32, autotune_baseline_k_dc, 1)
+    F(F32, autotune_baseline_k_dc, 1)                                    \
+    F(F32, loss_alpha, 1)                                                \
+    F(F32, loss_beta, 1)                                                 \
+    F(F32, loss_t_amb_c, 1)                                              \
+    F(F32, loss_t_lo_c, 1)                                               \
+    F(F32, loss_t_hi_c, 1)                                               \
+    F(U8, loss_source, 1)
 
 /* zones_cfg_t's own top-level fields, verbatim declaration order. `zones`
  * and `timing_profiles` are arrays of the two structs above and are encoded
@@ -3171,6 +3638,7 @@ bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, si
     F(U8, max_simultaneous_relays, 1)                                    \
     F(U8, continue_on_zone_trip, 1)                                      \
     F(U8, safety_tc_type, 1)                                             \
+    F(U16, kiln_volume_dl, 1)                                            \
     F(ZONEARR, zones, MAX31856_CHANNEL_COUNT)                            \
     F(U8, timing_profile_count, 1)                                       \
     F(TPARR, timing_profiles, MAX31856_CHANNEL_COUNT)                    \
@@ -3457,17 +3925,32 @@ bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap
     if (!cfg || !out || !out_len || out_cap < zones_config_canonical_max_size()) {
         return false;
     }
+    /* `cfg` must be a CURRENT-layout struct: a live config, or a blob run through zones_config_json_decode_blob() (which
+     * migrates an older version; its bytes where newer fields now live are real migrated values, never padding).
+     * Never a raw memcpy of an older blob over zones_cfg_t -- every field after the first changed offset would be
+     * wrong. Hash forms of older firmware are the _pre_vNN variants below, applied to the decoded struct. */
+    const zones_cfg_t *src = (const zones_cfg_t *)cfg;
     uint8_t *p = out;
-    encode_zones_cfg(&p, (const zones_cfg_t *)cfg);
+    encode_zones_cfg(&p, src);
     *out_len = (size_t)(p - out);
     return true;
 }
 
-bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+/* Inverts every bit of a float so each of its four encoded bytes differs from the original. */
+static void flip_f32_bits(float *f)
 {
-    /* The v26 canonical form is today's minus every zone's tc_sheath_tau_s (2 bytes each). Rather
-     * than a second field table, encode twice -- once as-is, once with every tau bit-flipped -- and
-     * drop the bytes that differ (exactly the tau bytes, since nothing else changed). */
+    uint32_t u;
+    memcpy(&u, f, sizeof(u));
+    u = ~u;
+    memcpy(f, &u, sizeof(u));
+}
+
+/* Encodes the canonical form with the listed per-zone fields removed: encode once as-is, once with
+ * those fields bit-flipped, and keep only the bytes that agree (exactly the flipped fields' bytes
+ * differ, since nothing else changed). */
+static bool export_canonical_without(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len, bool drop_tau,
+                                     bool drop_model_source, bool drop_loss)
+{
     if (!cfg || !out || !out_len || out_cap < zones_config_canonical_max_size()) {
         return false;
     }
@@ -3480,8 +3963,24 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
     }
     memcpy(flipped, cfg, sizeof(*flipped));
     for (size_t i = 0; i < sizeof(flipped->zones) / sizeof(flipped->zones[0]); i++) {
-        flipped->zones[i].tc_sheath_tau_s ^= 0xFFFFu;
+        if (drop_tau) {
+            flipped->zones[i].tc_sheath_tau_s ^= 0xFFFFu;
+        }
+        if (drop_model_source) {
+            flipped->zones[i].model_source ^= 0xFFu;
+        }
+        /* The loss model (v29) is dropped from EVERY pre-v29 form, including pre-v27 and pre-v28. */
+        if (drop_loss) {
+            flip_f32_bits(&flipped->zones[i].loss_alpha);
+            flip_f32_bits(&flipped->zones[i].loss_beta);
+            flip_f32_bits(&flipped->zones[i].loss_t_amb_c);
+            flip_f32_bits(&flipped->zones[i].loss_t_lo_c);
+            flip_f32_bits(&flipped->zones[i].loss_t_hi_c);
+            flipped->zones[i].loss_source ^= 0xFFu;
+        }
     }
+    /* kiln_volume_dl (v30) is dropped from EVERY pre-v30 form (all of them go through this function). */
+    flipped->kiln_volume_dl ^= 0xFFFFu;
     uint8_t *p = out;
     encode_zones_cfg(&p, (const zones_cfg_t *)cfg);
     size_t len = (size_t)(p - out);
@@ -3497,6 +3996,76 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
     free(other);
     *out_len = kept;
     return true;
+}
+
+bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    /* The v26 canonical form is today's minus every zone's tc_sheath_tau_s (2 bytes each) and
+     * model_source (v28, 1 byte each). */
+    return export_canonical_without(cfg, out, out_cap, out_len, true, true, true);
+}
+
+bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    /* The v27 canonical form is today's minus every zone's model_source and loss model. */
+    return export_canonical_without(cfg, out, out_cap, out_len, false, true, true);
+}
+
+bool zones_config_export_canonical_pre_v29(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    /* The v28 canonical form is today's minus every zone's loss model (v29). */
+    return export_canonical_without(cfg, out, out_cap, out_len, false, false, true);
+}
+
+bool zones_config_export_canonical_pre_v30(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    /* The v29 canonical form is today's minus kiln_volume_dl (v30). */
+    return export_canonical_without(cfg, out, out_cap, out_len, false, false, false);
+}
+
+/* The canonical forms OLDER firmware hashed a package's ESP half in, for a config whose raw blob was written at an
+ * older zones version. `decoded` is the blob run through zones_config_json_decode_blob() (current layout);
+ * `raw_blob`/`raw_len` are its stored bytes (byte 0 = the version that wrote them). form 0 is the form of the
+ * version that wrote it (v29: minus kiln_volume_dl; v28: minus the loss model; v27: also minus model_source; v26 and older: also minus
+ * tc_sheath_tau_s). form 1 exists only for a v26 blob: the pre-C1 v27 firmware hashed it with the RAW
+ * tc_sheath_tau_s padding bytes (no model_source), so that form is rebuilt from the decoded struct plus those raw
+ * bytes. False when the form does not exist (v30 and newer have none, form >= 2). */
+bool zones_config_export_canonical_older_firmware(const void *decoded, const void *raw_blob, size_t raw_len,
+                                                  unsigned form, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    if (!decoded || !raw_blob || raw_len < 1 || !out || !out_len) {
+        return false;
+    }
+    const uint8_t src_version = ((const uint8_t *)raw_blob)[0];
+    if (src_version >= ZONES_CFG_VERSION) {
+        return false;
+    }
+    if (form > 1 || (form == 1 && (src_version != 26 || raw_len != sizeof(zones_cfg_v26_t)))) {
+        return false;
+    }
+    /* The canonical form encodes the version byte, so the form older firmware hashed carries the version that WROTE
+     * the blob, not the decoded struct's current one. */
+    zones_cfg_t *tmp = persist_scratch_alloc(sizeof(*tmp));
+    if (!tmp) {
+        return false;
+    }
+    memcpy(tmp, decoded, sizeof(*tmp));
+    tmp->version = src_version;
+    if (form == 1) {
+        for (size_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            memcpy(&tmp->zones[zi].tc_sheath_tau_s,
+                   (const uint8_t *)raw_blob + offsetof(zones_cfg_v27_t, zones) + zi * sizeof(zone_cfg_v27_t) +
+                       offsetof(zone_cfg_v27_t, tc_sheath_tau_s),
+                   sizeof(tmp->zones[zi].tc_sheath_tau_s));
+        }
+    }
+    const bool ok = (form == 1 || src_version == 27)
+                        ? zones_config_export_canonical_pre_v28(tmp, out, out_cap, out_len)
+                        : (src_version < 27 ? zones_config_export_canonical_pre_v27(tmp, out, out_cap, out_len)
+                                            : (src_version == 28 ? zones_config_export_canonical_pre_v29(tmp, out, out_cap, out_len)
+                                                                 : zones_config_export_canonical_pre_v30(tmp, out, out_cap, out_len)));
+    free(tmp);
+    return ok;
 }
 
 bool zones_config_import_canonical(const uint8_t *buf, size_t len, void *out)

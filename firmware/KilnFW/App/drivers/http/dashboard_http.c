@@ -240,17 +240,32 @@ void dashboard_get_status(dashboard_status_t *out)
         bool valid = !r->spi_failed && !isnan(r->tc_temperature_c);
         /* NaN has no valid JSON literal -- report 0 alongside valid:false
          * rather than emit invalid JSON or a string that breaks a naive
-         * client-side parseFloat(). Calibration applied here (zone i <->
-         * channel i, per zones_http.h) -- see zones_config_apply_cal()'s
+         * client-side parseFloat(). Calibration applied here through the
+         * zone whose mask names this channel (below) -- see zones_config_apply_cal()'s
          * doc comment for the UART-bridge-side scope gap this leaves. */
-        /* AUDIT_THERMOCOUPLE LOW-2: calibrate only when zone == channel reads
+        /* AUDIT_THERMOCOUPLE LOW-2: calibrate only when the zone that reads
          * exactly this channel; with a non-identity thermo_mask the value is
          * shown raw rather than with another zone's offset. */
-        uint8_t zone_tmask = 0;
-        bool cal_ok = zones_config_get_thermo_mask(r->channel, &zone_tmask) &&
-                      thermo_channel_cal_applies(r->channel, zone_tmask);
+        /* A5/A6: the zone that reads this channel is found through the masks (any zone may read any
+         * channel), never assumed to be zone == channel. */
+        uint8_t cal_zone = 0;
+        bool cal_ok = false;
+        bool assigned = false;
+        for (uint8_t zi = 0; zi < 8u && !(cal_ok && assigned); zi++) {
+            uint8_t zone_tmask = 0;
+            if (!zones_config_get_thermo_mask(zi, &zone_tmask)) {
+                break;
+            }
+            if (r->channel < 8u && (zone_tmask & (uint8_t)(1u << r->channel)) != 0u) {
+                assigned = true;
+            }
+            if (!cal_ok && thermo_channel_cal_applies(r->channel, zone_tmask)) {
+                cal_zone = zi;
+                cal_ok = true;
+            }
+        }
         float temp = isnan(r->tc_temperature_c) ? 0.0f
-                     : (cal_ok ? zones_config_apply_cal(r->channel, r->tc_temperature_c) : r->tc_temperature_c);
+                     : (cal_ok ? zones_config_apply_cal(cal_zone, r->tc_temperature_c) : r->tc_temperature_c);
         float cj = isnan(r->cj_temperature_c) ? 0.0f : r->cj_temperature_c;
         out->channels[i].channel = r->channel;
         out->channels[i].temp_c = temp;
@@ -258,6 +273,7 @@ void dashboard_get_status(dashboard_status_t *out)
         out->channels[i].valid = valid;
         out->channels[i].fault_status = r->fault_status;
         out->channels[i].spi_failed = r->spi_failed;
+        out->channels[i].unassigned = !assigned;
         /* The driver's r->stale answers "was there a new conversion this
          * poll" -- honest at that layer, but useless as a UI signal, since
          * polling faster than the part converts sets it on a value that is a
@@ -354,6 +370,7 @@ void dashboard_get_status(dashboard_status_t *out)
             out->safety_relay_known = dashboard_safety_ready(true, safety_status_err, safety_link_up);
             out->safety_relay_energized = (sl.flags & SAFETY_FLAG_RELAY) != 0u;
             out->safety_heating_enabled = (sl.flags & SAFETY_FLAG_ENABLED) != 0u;
+            out->safety_tripped = relay_authority_pico_tripped(&sl);
             /* Not from the wire -- this is the ESP's OWN block bitmask, read
              * straight from the link object. See the field comment. */
             out->heat_block_sources = safety_link_get_fault_sources(s_dash.safety);
@@ -429,6 +446,8 @@ void dashboard_get_status(dashboard_status_t *out)
                                                     &out->link_version_compatible,
                                                     &out->peer_protocol_version,
                                                     &out->peer_min_compatible);
+        out->drdy_provider = s_dash.thermo_bus != NULL && s_dash.thermo_bus->drdy_provider != NULL;
+        out->j7_ride_ready = profile_executor_j7_ride_ready(s_dash.safety, s_dash.thermo_bus);
 
         /* TODO.md owner-report item 5: safety processor's own build identity
          * + config CRC, straight from safety_link.c's FW_VERSION parse.
@@ -718,6 +737,25 @@ void dashboard_http_get_safety_trip(bool *out_link_up, uint16_t *out_diag_trip_m
  * dashboard_http_get_safety_trip() above, additionally surfacing
  * diag_ever_received and diag_context_age_100ms so readiness_http.c can
  * tell "commands landing" from "merely answering status polls." */
+void dashboard_http_get_safety_link_heard(bool *out_link_up, bool *out_ever_heard)
+{
+    bool link_up = false;
+    bool ever = false;
+    if (s_dash.safety) {
+        safety_link_status_t sl;
+        if (safety_link_get_status(s_dash.safety, &sl) == ESP_OK) {
+            link_up = sl.link_up;
+            ever = sl.age_ms != SAFETY_LINK_AGE_NEVER;
+        }
+    }
+    if (out_link_up) {
+        *out_link_up = link_up;
+    }
+    if (out_ever_heard) {
+        *out_ever_heard = ever;
+    }
+}
+
 void dashboard_http_get_safety_context_health(bool *out_link_up, bool *out_diag_ever_received,
                                               uint8_t *out_diag_context_age_100ms)
 {
@@ -850,6 +888,9 @@ esp_err_t dashboard_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_b
     static const httpd_uri_t status_uri = {
         .uri = "/api/status", .method = HTTP_GET, .handler = dashboard_status_get_handler,
     };
+    static const httpd_uri_t dashboard_public_uri = {
+        .uri = "/api/dashboard_public", .method = HTTP_GET, .handler = dashboard_public_get_handler,
+    };
     static const httpd_uri_t exec_status_uri = {
         .uri = "/api/profile_exec", .method = HTTP_GET, .handler = profile_exec_status_get_handler,
     };
@@ -896,9 +937,6 @@ esp_err_t dashboard_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_b
     static const httpd_uri_t autotune_status_uri = {
         .uri = "/api/autotune", .method = HTTP_GET, .handler = autotune_status_get_handler,
     };
-    static const httpd_uri_t autotune_matrix_uri = {
-        .uri = "/api/autotune/matrix", .method = HTTP_GET, .handler = autotune_matrix_get_handler,
-    };
     static const httpd_uri_t autotune_start_uri = {
         .uri = "/api/autotune/start", .method = HTTP_POST, .handler = autotune_start_post_handler,
     };
@@ -911,12 +949,20 @@ esp_err_t dashboard_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_b
     static const httpd_uri_t autotune_trace_uri = {
         .uri = "/api/autotune/trace.csv", .method = HTTP_GET, .handler = autotune_trace_csv_get_handler,
     };
+    static const httpd_uri_t elements_restart_uri = {
+        .uri = "/api/elements/restart", .method = HTTP_POST, .handler = elements_restart_post_handler,
+    };
     static const httpd_uri_t unit_pref_uri = {
         .uri = "/api/unit_pref", .method = HTTP_POST, .handler = unit_pref_post_handler,
     };
     esp_err_t err = kiln_http_register(server, &status_uri);
     if (err != ESP_OK) {
         ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/status) failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = kiln_http_register(server, &dashboard_public_uri);
+    if (err != ESP_OK) {
+        ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/dashboard_public) failed: %s", esp_err_to_name(err));
         return err;
     }
     err = kiln_http_register(server, &exec_status_uri);
@@ -992,11 +1038,6 @@ esp_err_t dashboard_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_b
         ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/autotune) failed: %s", esp_err_to_name(err));
         return err;
     }
-    err = kiln_http_register(server, &autotune_matrix_uri);
-    if (err != ESP_OK) {
-        ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/autotune/matrix) failed: %s", esp_err_to_name(err));
-        return err;
-    }
     err = kiln_http_register(server, &autotune_start_uri);
     if (err != ESP_OK) {
         ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/autotune/start) failed: %s", esp_err_to_name(err));
@@ -1021,6 +1062,10 @@ esp_err_t dashboard_http_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_b
     if (err != ESP_OK) {
         ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/unit_pref) failed: %s", esp_err_to_name(err));
         return err;
+    }
+    err = kiln_http_register(server, &elements_restart_uri); /* AGEFW-2: "Measure again"; a missing route only loses that button */
+    if (err != ESP_OK) {
+        ESP_LOGE(DASH_TAG, "httpd_register_uri_handler(/api/elements/restart) failed: %s", esp_err_to_name(err));
     }
 
     /* Prime the flash facts here, on the app_main task, so no later caller

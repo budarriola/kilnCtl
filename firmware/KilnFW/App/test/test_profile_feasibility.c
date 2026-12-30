@@ -19,6 +19,8 @@
 #include <string.h>
 
 #include "test_common.h"
+#include "sim_loss_truth.h"
+#include "../drivers/persist/zones_config_json.h"
 
 #include "../drivers/control/profile_feasibility.h"
 #include "../drivers/persist/zones_config_accessors.h"
@@ -57,6 +59,9 @@ typedef struct {
     float ambient_step_ambient_c;
     float ambient_raw_rise_c;
     float ambient_rise_inf_c;
+    /* C3: a two-term loss model served through the real zone_cfg_model_at() */
+    bool loss_on;
+    zone_cfg_t loss_cfg;
 } stub_zone_t;
 
 static stub_zone_t s_zones[STUB_MAX_ZONES];
@@ -68,6 +73,11 @@ static uint8_t s_thermo_count;
  * reaches THIS one's thermo-count/max-ramp stubs. */
 void test_stub_zones_set_coupling(uint8_t zone_index, bool answers,
                                   const float row[MAX31856_CHANNEL_COUNT]);
+
+/* C1: zones_config_get_model_source()'s only definition in this binary lives in test_backup_import.c
+ * (same arrangement as the coupling getter above); this sets what it answers. Default is ISOLATED, the
+ * pre-C1 meaning, so every older test here keeps adding the coupling row. */
+void test_stub_zones_set_model_source(uint8_t zone_index, uint8_t source);
 
 static void stub_zone_coupling_clear(uint8_t zi)
 {
@@ -138,6 +148,7 @@ static void stub_zone_tuned(uint8_t zi)
     s_zones[zi].max_ramp_c_per_hr = 100000.0f;
     stub_zone_coupling_clear(zi);
     stub_zone_ambient(zi, true, true, 20.0f);
+    test_stub_zones_set_model_source(zi, ZONE_MODEL_SOURCE_ISOLATED);
 }
 
 /* The "never autotuned" state zones_http.c documents: zeros in all three
@@ -186,7 +197,18 @@ bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_
  * provide. */
 bool zone_model_at(uint8_t zone_index, float T_c, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
-    (void)T_c;
+    if (zone_index < STUB_MAX_ZONES && s_zones[zone_index].model_getter_answers && s_zones[zone_index].loss_on) {
+        zone_cfg_t z = s_zones[zone_index].loss_cfg; /* loss fields + fit context; the model triple is the stub's */
+        z.model_k_dc = s_zones[zone_index].k_dc;
+        z.model_tau_s = s_zones[zone_index].tau_s;
+        z.model_dead_time_s = s_zones[zone_index].dead_time_s;
+        float k, tau, dt;
+        zone_cfg_model_at(&z, T_c, &k, &tau, &dt);
+        if (out_k_dc) *out_k_dc = k;
+        if (out_tau_s) *out_tau_s = tau;
+        if (out_dead_time_s) *out_dead_time_s = dt;
+        return true;
+    }
     return zones_config_get_model(zone_index, out_k_dc, out_tau_s, out_dead_time_s);
 }
 
@@ -306,6 +328,28 @@ static profile_t profile_of(uint8_t zone_mask, const profile_segment_t *segs, ui
 // ---------------------------------------------------------------------------
 // 1. The honesty rule: no model means UNKNOWN -- never OK, never red.
 // ---------------------------------------------------------------------------
+
+static void test_coolgate_policy_ceiling_is_heating_only(void)
+{
+    TEST_SECTION("coolgate -- the max_ramp policy step in the verdict applies to rising segments only");
+    stub_reset();
+    s_zones[0].max_ramp_c_per_hr = 50.0f;
+    profile_segment_t heat = seg_of(300.0f, 100.0f);
+    TEST_CHECK(profile_feasibility_segment(0, 20.0f, &heat) == PROFILE_SEG_TOO_FAST, "a rising 100 C/h over a 50 C/h ceiling is TOO_FAST");
+    profile_segment_t cool = seg_of(500.0f, 100.0f);
+    TEST_CHECK(profile_feasibility_segment(0, 600.0f, &cool) != PROFILE_SEG_TOO_FAST, "a falling 100 C/h over the same ceiling is not flagged by the policy step");
+
+    /* a relay/IO segment between two ramps has no target: the next ramp starts from the last ZONE_RAMP target */
+    profile_t pr;
+    memset(&pr, 0, sizeof(pr));
+    pr.segment_count = 3;
+    pr.segments[0] = seg_of(600.0f, 50.0f);
+    pr.segments[1].seg_kind = PROFILE_SEG_KIND_RELAY_IO; /* target_c 0 */
+    pr.segments[2] = seg_of(500.0f, 100.0f);
+    profile_seg_verdict_t out[3] = {PROFILE_SEG_OK, PROFILE_SEG_OK, PROFILE_SEG_OK};
+    (void)profile_feasibility_profile(0, &pr, out, 3);
+    TEST_CHECK(out[2] != PROFILE_SEG_TOO_FAST, "coolgate: a ramp after a relay/IO segment is judged from the last ZONE_RAMP target (a cool), not from 0");
+}
 
 static void test_no_model_is_never_ok_and_never_red(void)
 {
@@ -887,6 +931,99 @@ static void test_coupling_raises_ceiling_in_mask(void)
                "a cooling segment's verdict is identical with and without coupling");
 }
 
+// C1 (docs/AUTOTUNE_ALL_ZONES.md sec 5): the coupling row is added to k_dc ONLY for an
+// ISOLATED single-zone fit. An EFFECTIVE model (adaptive_tune / all-zones autotune) already holds
+// the neighbours' contribution, so adding the row again double counts; unknown (NONE) is not
+// guessed at. MUST GO RED if effective_k_dc() ignores model_source (the plan's negtest target).
+static void test_model_source_gates_the_coupling_row(void)
+{
+    TEST_SECTION("effective_k_dc adds the coupling row only when model_source == ISOLATED "
+                 "(EFFECTIVE and NONE models are taken as stored)");
+    stub_reset();
+    s_thermo_count = 2;
+    for (uint8_t z = 0; z < 2; z++) {
+        s_zones[z].k_dc = 32.0f; // solo ceiling 52 C, threshold 47 C; with a 20 C row 72 C / 67 C
+    }
+    const float row0[MAX31856_CHANNEL_COUNT] = { 0.0f, 20.0f, 0.0f };
+    const float row1[MAX31856_CHANNEL_COUNT] = { 20.0f, 0.0f, 0.0f };
+    test_stub_zones_set_coupling(0, true, row0);
+    test_stub_zones_set_coupling(1, true, row1);
+    const profile_segment_t segs[] = { seg_of(60.0f, 5.0f) };
+    profile_t p = profile_of(0x03, segs, 1);
+
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_ISOLATED);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_ISOLATED);
+    TEST_CHECK(profile_feasibility_profile_mask(0x03, &p, NULL, 0) == PROFILE_SEG_OK,
+               "ISOLATED: 32 + 20 = 52 C gain, a 60 C target is reachable");
+
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_EFFECTIVE);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_EFFECTIVE);
+    TEST_CHECK(profile_feasibility_profile_mask(0x03, &p, NULL, 0) == PROFILE_SEG_UNREACHABLE,
+               "EFFECTIVE: the stored 32 C already includes the neighbours, the row is NOT added again");
+    TEST_CHECK(profile_feasibility_segment_in_mask(0, 0x03, 20.0f, &segs[0]) == PROFILE_SEG_UNREACHABLE,
+               "EFFECTIVE through the segment-level entry point too");
+
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_NONE);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_NONE);
+    TEST_CHECK(profile_feasibility_profile_mask(0x03, &p, NULL, 0) == PROFILE_SEG_UNREACHABLE,
+               "NONE (unknown provenance): no row added");
+
+    // Per zone: zone 0 isolated (gets 52 -> OK for itself), zone 1 effective (32 -> not reachable).
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_ISOLATED);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_EFFECTIVE);
+    TEST_CHECK(profile_feasibility_segment_in_mask(0, 0x03, 20.0f, &segs[0]) == PROFILE_SEG_OK,
+               "mixed: the ISOLATED zone still gets its row");
+    TEST_CHECK(profile_feasibility_segment_in_mask(1, 0x03, 20.0f, &segs[0]) == PROFILE_SEG_UNREACHABLE,
+               "mixed: the EFFECTIVE zone does not");
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_ISOLATED);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_ISOLATED);
+}
+
+// C1 review fix: an EFFECTIVE gain (fitted with every zone driven) must not over-promise a run that drives
+// only some zones: the rows of zones outside the mask are subtracted. With no coupling cells it stays as stored.
+static void test_effective_gain_loses_undriven_neighbours(void)
+{
+    TEST_SECTION("effective_k_dc for an EFFECTIVE model subtracts the coupling rows of zones outside the mask");
+    stub_reset();
+    s_thermo_count = 2;
+    for (uint8_t z = 0; z < 2; z++) {
+        s_zones[z].k_dc = 52.0f; // effective: 32 solo + 20 from the neighbour; ceiling 72 C, threshold 67 C
+    }
+    const float row0[MAX31856_CHANNEL_COUNT] = { 0.0f, 20.0f, 0.0f };
+    const float row1[MAX31856_CHANNEL_COUNT] = { 20.0f, 0.0f, 0.0f };
+    test_stub_zones_set_coupling(0, true, row0);
+    test_stub_zones_set_coupling(1, true, row1);
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_EFFECTIVE);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_EFFECTIVE);
+    const profile_segment_t segs[] = { seg_of(60.0f, 5.0f) };
+    profile_t p_all = profile_of(0x03, segs, 1);
+    profile_t p_one = profile_of(0x01, segs, 1);
+    TEST_CHECK(profile_feasibility_profile_mask(0x03, &p_all, NULL, 0) == PROFILE_SEG_OK,
+               "all-zones profile: the effective 52 C gain is all delivered, 60 C is reachable");
+    TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one, NULL, 0) == PROFILE_SEG_UNREACHABLE,
+               "one-zone profile: zone 1 stays off, k_eff = 52 - 20 = 32 C, 60 C is NOT reachable");
+    // Continuity: a cell larger than the gain it supposedly sits inside cannot drive k_eff to ~0; it is
+    // floored at half the stored gain (26 C -> ceiling 46 C, a 60 C target is unreachable, a 40 C one is OK).
+    const float row0_big[MAX31856_CHANNEL_COUNT] = { 0.0f, 51.0f, 0.0f };
+    test_stub_zones_set_coupling(0, true, row0_big);
+    const profile_segment_t segs40[] = { seg_of(40.0f, 5.0f) };
+    profile_t p_one40 = profile_of(0x01, segs40, 1);
+    TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one40, NULL, 0) == PROFILE_SEG_OK,
+               "a huge cell is floored at 0.5 * k_dc (ceiling 46 C), not driven to ~1 C: 40 C stays reachable");
+    TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one, NULL, 0) == PROFILE_SEG_UNREACHABLE,
+               "...and 60 C is still unreachable on the floored gain");
+    // A stale cell for a zone past thermo_count is ignored.
+    s_thermo_count = 1;
+    const float row0_stale[MAX31856_CHANNEL_COUNT] = { 0.0f, 20.0f, 0.0f };
+    test_stub_zones_set_coupling(0, true, row0_stale);
+    TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one, NULL, 0) == PROFILE_SEG_OK,
+               "a cell for zone 1 with thermo_count 1 is stale and not subtracted (k_eff stays 52, 60 C reachable)");
+    s_thermo_count = 2;
+    test_stub_zones_set_coupling(0, false, row0);
+    TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one, NULL, 0) == PROFILE_SEG_OK,
+               "no coupling cells: the gain stays as stored (documented optimistic fallback)");
+}
+
 // ---------------------------------------------------------------------------
 // 15. A zone-agnostic builtin (mask 0) must be judged SOLO per zone, not
 // against the resolved all-zones coupling mask -- review finding on 96bcc43.
@@ -1115,11 +1252,63 @@ static void test_per_zone_ambient_is_independent(void)
 // test_per_zone_ambient_is_independent() go red, then restore it.
 // ---------------------------------------------------------------------------
 
+
+// ---------------------------------------------------------------------------
+// C3: the loss model moves the 600 C verdict boundary to where the plant has it.
+// ---------------------------------------------------------------------------
+static void c3_feasibility_case(const char *preset)
+{
+    sim_kiln_cfg_t plant;
+    TEST_CHECK(sim_kiln_preset_by_name(preset, &plant), "preset exists");
+    plant.zone_count = 1;
+    const float amb = plant.zone[0].plant.ambient_c;
+    const float t_fit = SIM_KILN_BIG_T_TEST_C, t_cp = 0.75f * SIM_KILN_BIG_T_TEST_C;
+    double alpha = 0, beta = 0;
+    TEST_CHECK(slt_fit(&plant, t_cp, t_fit, &alpha, &beta), "two-point fit from the plant");
+    const float u600 = slt_truth_u_hold(&plant, 600.0f), ufit = slt_truth_u_hold(&plant, t_fit);
+    const float k_fit = (t_fit - amb) / ufit;
+    /* The same plant with the element power scaled so the TRUE hold duty at 600 C is d: 0.95 is reachable, 1.05 is not. */
+    const float d_cases[2] = { 0.95f, 1.05f };
+    for (int c = 0; c < 2; c++) {
+        const float f = u600 / d_cases[c];
+        for (int with_loss = 0; with_loss < 2; with_loss++) {
+            stub_reset();
+            s_zones[0].k_dc = f * k_fit;
+            s_zones[0].tau_s = 3000.0f;
+            if (with_loss) {
+                s_zones[0].loss_on = true;
+                zone_cfg_t *z = &s_zones[0].loss_cfg;
+                memset(z, 0, sizeof(*z));
+                z->model_fit_temp_c = t_fit; z->model_fit_ambient_c = amb;
+                z->loss_source = 1; z->loss_alpha = (float)(alpha / f); z->loss_beta = (float)(beta / f);
+                z->loss_t_amb_c = amb; z->loss_t_lo_c = t_cp; z->loss_t_hi_c = t_fit;
+            }
+            stub_zone_ambient(0, true, true, amb);
+            profile_segment_t seg = seg_of(600.0f, 0.0f);
+            const bool unreachable = profile_feasibility_segment(0, amb, &seg) == PROFILE_SEG_UNREACHABLE;
+            const bool truth_unreachable = d_cases[c] > 1.0f;
+            printf("  C3 %s: true duty at 600 C %.2f, %s: %s\n", preset, (double)d_cases[c], with_loss ? "loss model" : "single K ",
+                   unreachable ? "UNREACHABLE" : "reachable");
+            if (with_loss) {
+                TEST_CHECK(unreachable == truth_unreachable, "loss model: the 600 C verdict matches the plant");
+            }
+        }
+    }
+}
+
+static void test_c3_loss_model_feasibility_at_600(void)
+{
+    TEST_SECTION("C3: feasibility verdict at 600 C follows the plant with a loss model (big_rad30, big_rad60)");
+    c3_feasibility_case("big_rad30");
+    c3_feasibility_case("big_rad60");
+}
+
 void run_test_profile_feasibility(void)
 {
     test_no_model_is_never_ok_and_never_red();
     test_ceiling_unreachable();
     test_heating_rate();
+    test_coolgate_policy_ceiling_is_heating_only();
     test_cooling_rate();
     test_cooling_to_ambient();
     test_no_rate_limit();
@@ -1131,9 +1320,12 @@ void run_test_profile_feasibility(void)
     test_ceiling_test_gated_to_rising_segments();
     test_flat_segment_above_ceiling_is_unreachable();
     test_coupling_raises_ceiling_in_mask();
+    test_model_source_gates_the_coupling_row();
+    test_effective_gain_loses_undriven_neighbours();
     test_mask_zero_is_judged_coupled_across_configured_zones();
     test_segment_in_mask_zone_not_in_mask_is_unknown();
     test_persisted_ambient_raises_ceiling();
     test_no_persisted_ambient_falls_back_to_20();
     test_per_zone_ambient_is_independent();
+    test_c3_loss_model_feasibility_at_600();
 }

@@ -1040,22 +1040,15 @@ def _default_ote07_heat(ctx: dict):
 
 
 def _default_ote08_heat(ctx: dict):
-    """(start_fn, stop_fn, is_stopped_fn) reusing AT-01's start and
-    `_cleanup_autotune`. Ramp assist is handled by the caller via
-    `cases_autotune._with_ramp_assist_off`."""
+    """OT-E08 has no heat source of its own any more: the one-zone autotune
+    start it used was removed (OLDTUNE, 2026-12-28). start raises a clear
+    refusal and precheck returns it, so the case SKIPs with that reason."""
     from . import cases_autotune as A
-    srv = _srv(ctx)
+    why = ("needs a heat source: the one-zone autotune start was removed; start the "
+           "all-zones autotune from the web page and re-run with it active")
 
     def start():
-        ok, reason = A._at_preflight(ctx)
-        if not ok:
-            raise _StartRefused(reason)
-        ok_start, err = srv._autotune.start(zone=0, method=0, step_duty_or_setpoint_c=A.AT_STEP_DUTY)
-        if not ok_start:
-            raise _StartRefused(f"autotune.start refused: {err}")
-        if not _bounded_wait(ctx, lambda: srv._autotune.get_status().state_name in OTE08_ACTIVE_STATES,
-                             OTA_HEAT_START_WAIT_S):
-            raise RuntimeError(f"autotune not active within {OTA_HEAT_START_WAIT_S:.0f}s of start")
+        raise _StartRefused(why)
 
     def stop():
         A._cleanup_autotune(ctx)
@@ -1064,13 +1057,7 @@ def _default_ote08_heat(ctx: dict):
         return A._autotune_not_running(ctx)[0] and A._relays_off(ctx) is True
 
     def precheck() -> str:
-        ok, reason = A._autotune_not_running(ctx)
-        if not ok:
-            return reason
-        state = srv._profiles.get_exec_status().state_name
-        if state != "idle":
-            return f"executor state is {state!r}, not idle -- not starting autotune over a firing this case did not start"
-        return ""
+        return why
 
     return start, stop, is_stopped, precheck
 
@@ -1215,15 +1202,10 @@ def _case_update_refused_during_state(
 #: apart again.
 OTE07_DEFAULT_STATE = "running"
 
-#: Autotune has no single "active" state: `devices_autotune.AutotuneStatus.
-#: STATE_NAMES` reports settling/stepping/relay_approach/relay_cycling while
-#: a run is in flight, and which one is current legitimately changes DURING
-#: the case (settling -> stepping), so comparing a raw state_name before and
-#: after the push would fail on an ordinary, correct run. OT-E08 therefore
-#: normalizes any in-flight state to this one label and compares that; a run
-#: that drops to idle/done/aborted across the refused push still fails the
-#: judge's state_after check, which is the thing the case exists to catch.
-OTE08_ACTIVE_STATES = frozenset({"settling", "stepping", "relay_approach", "relay_cycling"})
+#: An autotune in flight reports the one state "allzones" (`devices_autotune.AutotuneStatus.STATE_NAMES`). OT-E08 normalizes it to one label
+#: and compares that; a run that drops to idle/done/aborted across the refused push still fails the judge's state_after check,
+#: which is the thing the case exists to catch.
+OTE08_ACTIVE_STATES = frozenset({"allzones"})
 OTE08_ACTIVE_LABEL = "active"
 
 

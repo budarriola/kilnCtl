@@ -337,7 +337,10 @@ static update_stage_err_t flush_head(update_stage_t *st)
     }
     if (st->gate != NULL) {
         update_image_id_t id;
-        const bool have_id = update_image_id_find(st->head, UPDATE_STAGE_HEAD_LEN, UPDATE_STAGE_IMAGE_ID_FROM, &id);
+        bool id_dirty = false;
+        const bool have_id =
+            update_image_id_find_ex(st->head, UPDATE_STAGE_HEAD_LEN, UPDATE_STAGE_IMAGE_ID_FROM, &id, &id_dirty);
+        dirty = dirty || id_dirty; // M2: the v3 identity record carries the build's dirty bit
         update_stage_err_t g = st->gate(st->gate_ctx, st->semver, st->commit, have_id ? &id : NULL, dirty);
         if (g != UPDATE_STAGE_OK) {
             return UPDATE_STAGE_ERR_POLICY;
@@ -353,6 +356,38 @@ static update_stage_err_t flush_head(update_stage_t *st)
         return UPDATE_STAGE_ERR_HASH;
     }
     return put(st, st->head, UPDATE_STAGE_HEAD_LEN);
+}
+
+// M6: re-read the staged image's head from flash and run `gate` exactly as the stage-time gate was run (descriptor
+// dirty bit, identity record, v3 dirty bit), so an install does not trust the verdict reached at stage time.
+update_stage_err_t update_stage_regate(update_stage_t *st, const char *semver, const char *commit,
+                                       stage_source_t source, update_stage_gate_fn gate, void *gate_ctx)
+{
+    if (st == NULL || gate == NULL || semver == NULL || st->phase != UPDATE_STAGE_IDLE) {
+        return UPDATE_STAGE_ERR_ARG;
+    }
+    if (st->io.read(st->io.ctx, STAGE_IMAGE_OFFSET, st->head, UPDATE_STAGE_HEAD_LEN) != 0) {
+        return UPDATE_STAGE_ERR_FLASH;
+    }
+    char v[STAGE_SEMVER_FIELD_LEN + 1];
+    char dn[STAGE_SEMVER_FIELD_LEN + 1];
+    memcpy(v, st->head + UPDATE_STAGE_APP_DESC_VERSION_OFFSET, STAGE_SEMVER_FIELD_LEN);
+    v[STAGE_SEMVER_FIELD_LEN] = '\0';
+    desc_version_normalise(v, dn);
+    bool dirty = strlen(dn) < strlen(strip_v(v));
+    update_image_id_t id;
+    bool id_dirty = false;
+    const bool have_id =
+        update_image_id_find_ex(st->head, UPDATE_STAGE_HEAD_LEN, UPDATE_STAGE_IMAGE_ID_FROM, &id, &id_dirty);
+    dirty = dirty || id_dirty;
+    // F2: a GitHub-fetched stage was admitted by the manifest gate, which does not apply the descriptor/v3 dirty
+    // rule (the manifest's own dirty flag and sha256 bind the bytes; a pre.3-like image reads "-dirty" yet is a
+    // clean release). The install recheck must agree with the gate that admitted it, or an image could download,
+    // verify and then fail at install.
+    if (source == STAGE_SOURCE_GITHUB) {
+        dirty = false;
+    }
+    return gate(gate_ctx, semver, commit, have_id ? &id : NULL, dirty);
 }
 
 void update_stage_set_gate(update_stage_t *st, update_stage_gate_fn gate, void *ctx)

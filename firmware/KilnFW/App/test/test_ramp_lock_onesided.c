@@ -64,6 +64,7 @@ typedef struct {
     bool  faulted;
     bool  sensor_ok;
     float actual_c;
+    float trim_applied_c; /* WP6a: zone_runtime_t.trim_applied_c */
     bool  monitor_only; /* SPARE_RELAY_ONOFF_PLAN.md sec 10: zone_runtime_t.monitor_only */
 } mirror_zone_t;
 
@@ -105,7 +106,7 @@ static uint8_t lock_lagging_mask(const mirror_zone_t zones[TEST_ZONE_COUNT], flo
         if (old_fabsf) {
             held = !zones[zi].sensor_ok || fabsf(zones[zi].actual_c - target_c) > TEST_RAMP_LOCK_BAND_C;
         } else {
-            held = !zones[zi].sensor_ok || (target_c - zones[zi].actual_c) > TEST_RAMP_LOCK_BAND_C;
+            held = !zones[zi].sensor_ok || ((target_c + fminf(zones[zi].trim_applied_c, 0.0f)) - zones[zi].actual_c) > TEST_RAMP_LOCK_BAND_C;
         }
         if (held) lagging |= (uint8_t)(1u << zi);
     }
@@ -131,20 +132,41 @@ static void exec_elapsed_accumulate(uint32_t *seconds, uint16_t *rem_ms, float d
  * scope -- see this file's header comment. Advances segment_elapsed_s and
  * steps target_c toward seg_target_c, but ONLY when lock_ok OR
  * stretched_this_tick (production's own disjunct); the rate used is
- * stretch_rate_c_per_s (converted to C/hr) while stretched_this_tick,
- * ramp_c_per_hr otherwise -- bit-identical to before sec 7.2 whenever
- * stretched_this_tick is false. */
+ * the stretched advance (ramp_assist_stretch_target_c, clamped to the commanded
+ * rate and gap-capped; the rate reported is the advance actually made) while
+ * stretched_this_tick, ramp_c_per_hr otherwise -- bit-identical to before
+ * sec 7.2 whenever stretched_this_tick is false. No test in this file runs a
+ * stretched tick (the stretch rule is covered by test_sim_firing_eval.c), and
+ * the stand-in below is bound to the real rule by
+ * ramp_stepping_gate_mirror_drift_check.py. */
+/* Stand-in for profile_executor_ramp_assist.c's rule of the same name (that file is not linked into this executable). */
+float ramp_assist_stretch_target_c(float target_c, float direction, float stretch_rate_c_per_s, float commanded_c_per_s, float dt_s, float cap_c)
+{
+    float rate = (stretch_rate_c_per_s < commanded_c_per_s) ? stretch_rate_c_per_s : commanded_c_per_s;
+    float nt = target_c + direction * rate * dt_s;
+    if (direction > 0.0f && nt > cap_c) {
+        nt = (cap_c > target_c) ? cap_c : target_c;
+    }
+    return nt;
+}
+static const float stretch_cap_c = INFINITY; /* no lagging-zone gap model in this mirror */
 static void step_schedule(float *target_c, uint32_t *segment_elapsed_s, uint16_t *segment_elapsed_rem_ms, float seg_target_c,
                           float ramp_c_per_hr, float dt_s, bool lock_ok,
                           bool stretched_this_tick, float stretch_rate_c_per_s)
 {
+    float new_target;
     if (!lock_ok && !stretched_this_tick) {
         return; /* the lock -- schedule frozen exactly as profile_executor.c freezes it */
     }
     exec_elapsed_accumulate(segment_elapsed_s, segment_elapsed_rem_ms, dt_s);
-    float rate_c_per_hr = stretched_this_tick ? (stretch_rate_c_per_s * 3600.0f) : ramp_c_per_hr;
     float direction = (seg_target_c >= *target_c) ? 1.0f : -1.0f;
-    float new_target = *target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
+    float rate_c_per_hr = ramp_c_per_hr;
+    if (stretched_this_tick) {
+        new_target = ramp_assist_stretch_target_c(*target_c, direction, stretch_rate_c_per_s, ramp_c_per_hr / 3600.0f, dt_s, stretch_cap_c);
+        rate_c_per_hr = fabsf(new_target - *target_c) * 3600.0f / dt_s;
+    } else {
+        new_target = *target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
+    }
     bool reached = (direction > 0.0f) ? (new_target >= seg_target_c) : (new_target <= seg_target_c);
     *target_c = reached ? seg_target_c : new_target;
 }
@@ -263,6 +285,47 @@ void run_test_ramp_lock_onesided(void)
         TEST_CHECK(target_c == 45.0f, detail);
         TEST_CHECK(segment_elapsed_s == 0, "a genuinely cold-lagging zone freezes the schedule exactly as before -- "
                                             "the fix is direction-selective, not a removal of the lock");
+    }
+
+    /* --- WP6a: each zone's lock band is measured against its OWN setpoint (shared target + applied trim). A zone
+     * sitting at its own setpoint under a -30 C trim (30 C below the shared target, deeper than the 25 C band) must
+     * NOT hold the lock: the dwell clock keeps running. A zone 30 C below its own setpoint still does. */
+    {
+        mirror_zone_t zones[TEST_ZONE_COUNT] = {
+            {.active = true, .faulted = false, .sensor_ok = true, .actual_c = 100.0f},
+            {.active = true, .faulted = false, .sensor_ok = true, .actual_c = 70.0f, .trim_applied_c = -30.0f},
+        };
+        float target_c = 100.0f;
+        uint32_t segment_elapsed_s = 0;
+        uint16_t segment_elapsed_rem_ms = 0;
+        for (int i = 0; i < 10; i++) {
+            uint8_t lagging = lock_lagging_mask(zones, target_c, /*old_fabsf=*/false);
+            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, 100.0f, 600.0f, 10.0f, lagging == 0,
+                          /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f);
+        }
+        TEST_CHECK(lock_lagging_mask(zones, target_c, false) == 0, "WP6a: a zone at its own -30 C setpoint does not hold the lock");
+        TEST_CHECK(segment_elapsed_s == 100, "WP6a: the dwell clock advances with a deep negative trim (no over-firing)");
+        zones[1].actual_c = 40.0f; /* 30 C below its own setpoint of 70 */
+        TEST_CHECK(lock_lagging_mask(zones, target_c, false) == 2u, "WP6a: a zone below its OWN setpoint still holds the lock");
+    }
+
+    /* --- WP6a: a POSITIVE trim never holds the lock (min(shared, own)): a zone 8 C below the shared target
+     * under a +20 trim (28 C below its own setpoint, deeper than the 25 C band) must not freeze the dwell clock. */
+    {
+        mirror_zone_t zones[TEST_ZONE_COUNT] = {
+            {.active = true, .faulted = false, .sensor_ok = true, .actual_c = 100.0f},
+            {.active = true, .faulted = false, .sensor_ok = true, .actual_c = 92.0f, .trim_applied_c = 20.0f},
+        };
+        float target_c = 100.0f;
+        uint32_t segment_elapsed_s = 0;
+        uint16_t segment_elapsed_rem_ms = 0;
+        for (int i = 0; i < 10; i++) {
+            uint8_t lagging = lock_lagging_mask(zones, target_c, /*old_fabsf=*/false);
+            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, 100.0f, 600.0f, 10.0f, lagging == 0,
+                          /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f);
+        }
+        TEST_CHECK(lock_lagging_mask(zones, target_c, false) == 0, "WP6a: a zone at target-8 under a +20 trim does not hold the lock");
+        TEST_CHECK(segment_elapsed_s == 100, "WP6a: the dwell clock advances with a positive trim (never frozen by it)");
     }
 
     /* --- NEGATIVE-TEST SEAM: an invalid sensor must still hold the lock,

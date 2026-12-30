@@ -1,0 +1,81 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## weaktop study (owner_real, wizard settings autotune gains, ramp assist + dwell lock on; wzr = the executor's WP-WZ weak-zone release)
+
+### 7. two variants on every phase 1 row (offset of the TRUE field S, bottom / mid / top, in cones against the PLANNED heat work; end of hold in h, * = the heating was ended by the rule)
+| case | plan vs chart (cone-10 units) | local-cone unit (x) | off: bot / mid / top (local cones) | h | A zero-excess: bot / mid / top | h | B equal-miss + cap 0.30: bot / mid / top | h | trips off / A / B | B, cone-10 units |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+  E3p truth: Ku 0.09622 (run 0.15744) Tu 120 s (run 66) L_own 33 29 30 s (run 25 13 15)
+  u_cp = 0.311 0.318 0.378 at 29132 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.580) dwell 6600 s K_i err 0.002 w_i err 0.001 k' 0.0734 0.1593 0.1111
+  owner: ticks=56002 (15.6 h) state=5 flags=0x40108 cp_tick=29131 peak=1121 tau_climb=36035 s reason="relay measured: four settled cycles (cap suppressed 0)"
+  [autotune variant 0 top ratio 0.00: state 5, 15.56 h, flags 0x40108, Kp 0.0189 / 0.0189 / 0.0219, Ti 238 / 238 / 238 s]
+| nominal plain cone 04 | -0.45 | 1.00 | -0.01 / +0.01 / +0.00 | 8.67 | -0.01 / +0.01 / +0.00 | 8.67 | -0.01 / +0.01 / +0.00 | 8.67 | 0 / 0 / 0 | B in cone-10 units -0.01 / +0.01 / +0.00 |
+| nominal plain cone 6 | +0.05 | 1.00 | +0.01 / +0.03 / +0.02 | 9.02 | +0.01 / +0.03 / +0.02 | 9.02 | +0.01 / +0.03 / +0.02 | 9.02 | 0 / 0 / 0 | B in cone-10 units +0.01 / +0.03 / +0.02 |
+| nominal plain cone 10 | +0.03 | 1.00 | +0.02 / +0.04 / +0.03 | 14.63 | +0.02 / +0.04 / +0.03 | 14.63 | +0.02 / +0.04 / +0.03 | 14.63 | 0 / 0 / 0 | B in cone-10 units +0.02 / +0.04 / +0.03 |
+| nominal BTFB04 | -0.08 | 1.00 | +0.00 / +0.02 / +0.02 | 10.34 | +0.00 / +0.02 / +0.02 | 10.34 | +0.00 / +0.02 / +0.02 | 10.34 | 0 / 0 / 0 | B in cone-10 units +0.00 / +0.02 / +0.02 |
+| nominal BTSB04 | -0.28 | 1.00 | +0.01 / +0.02 / +0.02 | 13.44 | +0.01 / +0.02 / +0.02 | 13.44 | +0.01 / +0.02 / +0.02 | 13.44 | 0 / 0 / 0 | B in cone-10 units +0.01 / +0.02 / +0.02 |
+| nominal BRTF6 | -0.42 | 1.00 | -0.21 / +0.02 / +0.01 | 6.02 | +0.04 / +0.22 / +0.21 | 6.67 | +0.04 / +0.22 / +0.21 | 6.67 | 0 / 0 / 0 | B in cone-10 units +0.04 / +0.22 / +0.21 |
+| nominal BRTS6 | -0.05 | 1.00 | +0.01 / +0.01 / +0.01 | 7.99 | +0.01 / +0.01 / +0.01 | 8.09 | +0.01 / +0.01 / +0.01 | 8.09 | 0 / 0 / 0 | B in cone-10 units +0.01 / +0.01 / +0.01 |
+| nominal C6PLST | -0.30 | 1.00 | +0.10 / +0.14 / +0.13 | 9.57 | +0.12 / +0.15 / +0.14 | 9.61 | +0.12 / +0.15 / +0.14 | 9.61 | 0 / 0 / 0 | B in cone-10 units +0.12 / +0.15 / +0.14 |
+| nominal C10RPL | +2.25 | 0.40 | +0.01 / +0.01 / +0.00 | 29.94 | +0.01 / +0.01 / +0.00 | 29.94 | +0.01 / +0.01 / +0.00 | 29.94 | 64 / 64 / 64 | B in cone-10 units +0.01 / +0.02 / +0.01 |
+| fast plain cone 04 | -0.45 | 1.00 | -0.00 / +0.02 / +0.01 | 8.71 | -0.00 / +0.02 / +0.01 | 8.71 | -0.00 / +0.02 / +0.01 | 8.71 | 0 / 0 / 0 | B in cone-10 units -0.00 / +0.02 / +0.01 |
+| fast plain cone 6 | +0.05 | 1.00 | +0.02 / +0.03 / +0.03 | 9.02 | +0.02 / +0.03 / +0.03 | 9.02 | +0.02 / +0.03 / +0.03 | 9.02 | 0 / 0 / 0 | B in cone-10 units +0.02 / +0.03 / +0.03 |
+| fast plain cone 10 | +0.03 | 1.00 | +0.05 / +0.08 / +0.06 | 14.65 | +0.05 / +0.08 / +0.06 | 14.65 | +0.05 / +0.08 / +0.06 | 14.65 | 0 / 0 / 0 | B in cone-10 units +0.05 / +0.08 / +0.06 |
+| fast BTFB04 | -0.08 | 1.00 | +0.01 / +0.02 / +0.02 | 10.34 | +0.01 / +0.02 / +0.02 | 10.34 | +0.01 / +0.02 / +0.02 | 10.34 | 0 / 0 / 0 | B in cone-10 units +0.01 / +0.02 / +0.02 |
+| fast BTSB04 | -0.28 | 1.00 | +0.01 / +0.03 / +0.02 | 13.44 | +0.01 / +0.03 / +0.02 | 13.44 | +0.01 / +0.03 / +0.02 | 13.44 | 0 / 0 / 0 | B in cone-10 units +0.01 / +0.03 / +0.02 |
+| fast BRTF6 | -0.42 | 1.00 | +0.02 / +0.03 / +0.03 | 5.76 | +0.01 / +0.02 / +0.01 | 6.52 | +0.01 / +0.02 / +0.01 | 6.52 | 0 / 0 / 0 | B in cone-10 units +0.01 / +0.02 / +0.01 |
+| fast BRTS6 | -0.05 | 1.00 | +0.01 / +0.02 / +0.02 | 7.78 | +0.01 / +0.02 / +0.01 | 7.85 | +0.01 / +0.02 / +0.01 | 7.85 | 0 / 0 / 0 | B in cone-10 units +0.01 / +0.02 / +0.01 |
+| fast C6PLST | -0.30 | 1.00 | +0.09 / +0.12 / +0.11 | 9.34 | +0.09 / +0.12 / +0.11 | 9.34 | +0.09 / +0.12 / +0.11 | 9.34 | 0 / 0 / 0 | B in cone-10 units +0.09 / +0.12 / +0.11 |
+| fast C10RPL | +2.25 | 0.40 | +0.01 / +0.02 / +0.01 | 29.94 | +0.01 / +0.02 / +0.01 | 29.94 | +0.01 / +0.02 / +0.01 | 29.94 | 64 / 64 / 64 | B in cone-10 units +0.02 / +0.04 / +0.02 |
+| slow plain cone 04 | -0.45 | 1.00 | +0.25 / +0.79 / +0.67 | 9.07 | -0.25 / +0.10 / +0.05 | 8.87* | -0.21 / +0.14 / +0.09 | 8.88* | 0 / 0 / 0 | B in cone-10 units -0.21 / +0.14 / +0.09 |
+COAST slow plain cone 04 A forecast +0.094 / +0.118 / +0.092 actual +0.099 / +0.035 / +0.027 local cone
+COAST slow plain cone 04 B forecast +0.091 / +0.102 / +0.086 actual +0.102 / +0.034 / +0.029 local cone
+| slow plain cone 6 | +0.05 | 1.00 | -0.31 / +0.02 / -0.40 | 9.25 | -0.16 / +0.29 / -0.35 | 9.37 | -0.16 / +0.29 / -0.35 | 9.37* | 0 / 0 / 0 | B in cone-10 units -0.16 / +0.29 / -0.35 |
+COAST slow plain cone 6 B forecast +0.162 / +0.130 / +0.133 actual +0.139 / +0.095 / +0.038 local cone
+| slow plain cone 10 | +0.03 | 1.00 | +2.30 / +2.46 / +0.22 | 16.12 | -0.01 / +0.04 / -0.41 | 15.97* | +0.18 / +0.22 / -0.32 | 16.09* | 0 / 0 / 0 | B in cone-10 units +0.18 / +0.22 / -0.32 |
+COAST slow plain cone 10 A forecast +0.064 / +0.064 / +0.061 actual +0.105 / +0.037 / +0.016 local cone
+COAST slow plain cone 10 B forecast +0.062 / +0.064 / +0.058 actual +0.099 / +0.035 / +0.015 local cone
+| slow BTFB04 | -0.08 | 1.00 | +0.00 / +0.01 / +0.01 | 10.34 | +0.00 / +0.01 / +0.01 | 10.34 | +0.00 / +0.01 / +0.01 | 10.34 | 0 / 0 / 0 | B in cone-10 units +0.00 / +0.01 / +0.01 |
+| slow BTSB04 | -0.28 | 1.00 | +0.00 / +0.02 / +0.01 | 13.44 | +0.00 / +0.02 / +0.01 | 13.44 | +0.00 / +0.02 / +0.01 | 13.44 | 0 / 0 / 0 | B in cone-10 units +0.00 / +0.02 / +0.01 |
+| slow BRTF6 | -0.42 | 1.00 | +1.25 / +2.12 / +1.07 | 7.83 | -0.14 / +0.03 / -0.23 | 7.52* | -0.12 / +0.05 / -0.22 | 7.53 | 0 / 0 / 0 | B in cone-10 units -0.12 / +0.05 / -0.22 |
+COAST slow BRTF6 A forecast +0.174 / +0.159 / +0.143 actual +0.123 / +0.043 / +0.037 local cone
+| slow BRTS6 | -0.05 | 1.00 | -0.20 / +0.01 / -0.32 | 8.57 | -0.19 / +0.01 / -0.38 | 8.74 | -0.19 / +0.01 / -0.38 | 8.74 | 0 / 0 / 0 | B in cone-10 units -0.19 / +0.01 / -0.38 |
+| slow C6PLST | -0.30 | 1.00 | +0.15 / +0.54 / +0.17 | 10.56 | -0.35 / +0.03 / -0.44 | 10.42* | -0.29 / +0.07 / -0.38 | 10.45* | 0 / 0 / 0 | B in cone-10 units -0.29 / +0.07 / -0.38 |
+COAST slow C6PLST A forecast +0.170 / +0.121 / +0.148 actual +0.130 / +0.035 / +0.041 local cone
+COAST slow C6PLST B forecast +0.165 / +0.122 / +0.146 actual +0.127 / +0.036 / +0.040 local cone
+| slow C10RPL | +2.25 | 0.40 | +1.03 / +1.04 / +0.26 | 32.82 | +0.20 / +0.20 / -0.12 | 32.43* | +0.38 / +0.38 / +0.06 | 33.20* | 64 / 9 / 12 | B in cone-10 units +0.94 / +0.96 / +0.15 |
+COAST slow C10RPL A forecast +0.009 / +0.009 / +0.009 actual +0.017 / +0.006 / +0.006 local cone
+COAST slow C10RPL B forecast +0.007 / +0.008 / +0.007 actual +0.014 / +0.005 / +0.005 local cone
+  u_cp = 0.437 0.438 0.519 at 29012 s
+  T_test 1105.0 (T* 1105.0, true hold max 0.795) dwell 10290 s K_i err 0.003 w_i err 0.002 k' 0.0719 0.1595 0.1095
+  owner: ticks=57602 (16.0 h) state=5 flags=0x10108 cp_tick=29011 peak=1109 tau_climb=24272 s reason="whole-run limit of 16 h reached in the dwell: flagged dwell result"
+  [autotune variant 2 top ratio 0.00: state 5, 16.00 h, flags 0x10108, Kp 0.0153 / 0.0131 / 0.0158, Ti 6167 / 3058 / 3561 s]
+| slow cone 10, slow's own autotune gains | +0.03 | 1.00 | +2.37 / +2.59 / +0.33 | 16.76 | +0.01 / +0.03 / -0.43 | 16.52* | +0.21 / +0.23 / -0.33 | 16.65* | 0 / 0 / 0 | B in cone-10 units +0.21 / +0.23 / -0.33 |
+COAST slow cone 10, slow's own autotune gains A forecast +0.061 / +0.062 / +0.062 actual +0.101 / +0.035 / +0.016 local cone
+COAST slow cone 10, slow's own autotune gains B forecast +0.057 / +0.058 / +0.057 actual +0.096 / +0.035 / +0.016 local cone
+| slow cone 10, witness trim +5 C on the Mid lead from the start | +0.03 | 1.00 | +2.38 / +2.97 / +0.39 | 16.07 | -0.06 / +0.03 / -0.45 | 15.83* | +0.13 / +0.23 / -0.35 | 15.96* | 0 / 0 / 0 | B in cone-10 units +0.13 / +0.23 / -0.35 |
+COAST slow cone 10, witness trim +5 C on the Mid lead from the start A forecast +0.061 / +0.061 / +0.061 actual +0.078 / +0.035 / +0.016 local cone
+COAST slow cone 10, witness trim +5 C on the Mid lead from the start B forecast +0.062 / +0.059 / +0.059 actual +0.104 / +0.038 / +0.016 local cone
+| slow cone 10, a witness look extends the peak dwell by 20 min (plan scored without it) | +0.03 | 1.00 | +2.85 / +2.97 / +0.83 | 16.53 | +1.67 / +1.69 / +0.85 | 17.27* | +1.92 / +1.94 / +1.10 | 17.52* | 0 / 2 / 3 | B in cone-10 units +1.92 / +1.94 / +1.10 |
+COAST slow cone 10, a witness look extends the peak dwell by 20 min (plan scored without it) A forecast +0.028 / +0.030 / +0.028 actual +0.066 / +0.024 / +0.022 local cone
+COAST slow cone 10, a witness look extends the peak dwell by 20 min (plan scored without it) B forecast +0.027 / +0.030 / +0.026 actual +0.063 / +0.023 / +0.021 local cone
+| slow cone 10, Top x1.00 of Mid | +0.03 | 1.00 | +0.63 / +1.95 / +1.95 | 15.30 | -0.37 / +0.49 / +0.54 | 14.92 | -0.58 / +0.14 / +0.16 | 14.79* | 0 / 0 / 0 | B in cone-10 units -0.58 / +0.14 / +0.16 |
+COAST slow cone 10, Top x1.00 of Mid B forecast +0.141 / +0.103 / +0.112 actual +0.107 / +0.060 / +0.055 local cone
+| nominal cone 10, Top x0.90 of Mid | +0.03 | 1.00 | +0.02 / +0.04 / +0.03 | 14.63 | +0.02 / +0.04 / +0.03 | 14.63 | +0.02 / +0.04 / +0.03 | 14.63 | 0 / 0 / 0 | B in cone-10 units +0.02 / +0.04 / +0.03 |
+| nominal cone 10, Top x0.85 of Mid | +0.03 | 1.00 | +0.03 / +0.05 / +0.03 | 14.60 | +0.03 / +0.05 / +0.03 | 14.60 | +0.03 / +0.05 / +0.03 | 14.60 | 0 / 0 / 0 | B in cone-10 units +0.03 / +0.05 / +0.03 |
+| nominal cone 10, Top x0.80 of Mid | +0.03 | 1.00 | +0.02 / +0.04 / +0.02 | 14.60 | +0.02 / +0.04 / +0.02 | 14.60 | +0.02 / +0.04 / +0.02 | 14.60 | 0 / 0 / 0 | B in cone-10 units +0.02 / +0.04 / +0.02 |
+| nominal cone 10, Top x0.75 of Mid | +0.03 | 1.00 | +0.04 / +0.06 / -0.03 | 14.60 | +0.04 / +0.06 / -0.03 | 14.60 | +0.04 / +0.06 / -0.03 | 14.60 | 0 / 0 / 0 | B in cone-10 units +0.04 / +0.06 / -0.03 |
+| fast cone 10, Top x0.80 of Mid | +0.03 | 1.00 | +0.05 / +0.08 / +0.07 | 14.65 | +0.05 / +0.08 / +0.07 | 14.65 | +0.05 / +0.08 / +0.07 | 14.65 | 0 / 0 / 0 | B in cone-10 units +0.05 / +0.08 / +0.07 |
+| fast cone 10, Top x0.75 of Mid | +0.03 | 1.00 | +0.04 / +0.07 / +0.05 | 14.61 | +0.04 / +0.07 / +0.05 | 14.61 | +0.04 / +0.07 / +0.05 | 14.61 | 0 / 0 / 0 | B in cone-10 units +0.04 / +0.07 / +0.05 |
+| size_3h_3z cone 10, zone 2 at 0.85 | +0.03 | 1.00 | +0.00 / +0.01 / +0.02 | 14.65 | +0.00 / +0.01 / +0.02 | 14.65 | +0.00 / +0.01 / +0.02 | 14.65 | 0 / 0 / 0 | B in cone-10 units +0.00 / +0.01 / +0.02 |
+| size_3h_3z cone 10, zone 0 at 0.85 | +0.03 | 1.00 | +0.00 / +0.01 / +0.01 | 14.65 | +0.00 / +0.01 / +0.01 | 14.65 | +0.00 / +0.01 / +0.01 | 14.65 | 0 / 0 / 0 | B in cone-10 units +0.00 / +0.01 / +0.01 |
+| size_6h_3z cone 10, zone 2 at 0.85 | +0.03 | 1.00 | +2.79 / +2.79 / +1.04 | 16.99 | +0.39 / +0.38 / -0.25 | 16.57 | +0.24 / +0.23 / -0.31 | 16.53* | 0 / 0 / 0 | B in cone-10 units +0.24 / +0.23 / -0.31 |
+COAST size_6h_3z cone 10, zone 2 at 0.85 B forecast +0.132 / +0.130 / +0.110 actual +0.220 / +0.216 / +0.094 local cone
+| size_6h_3z cone 10, zone 0 at 0.85 | +0.03 | 1.00 | +1.05 / +2.79 / +2.79 | 17.00 | -0.25 / +0.41 / +0.41 | 16.58 | -0.31 / +0.24 / +0.24 | 16.53* | 0 / 0 / 0 | B in cone-10 units -0.31 / +0.24 / +0.24 |
+COAST size_6h_3z cone 10, zone 0 at 0.85 B forecast +0.110 / +0.131 / +0.129 actual +0.094 / +0.217 / +0.219 local cone
+unit: plain cone 10 plan: the rule's cone = firing cone 33 to 34, ln F per cone 0.517
+unit: C10RPL plan: the rule's cone = firing cone 35 to 36, ln F per cone 1.293
+
+done (4 harness checks, 0 failed)

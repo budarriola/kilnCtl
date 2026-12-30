@@ -57,6 +57,7 @@ class _FakeOutcome:
 class _FakeRunner:
     """Stands in for BenchTestRunner, capturing the ctx it was built with."""
     captured_ctx = None
+    captured_confirm = None
     should_be_constructed = True
 
     def __init__(self, ctx, logs_root=None):
@@ -64,7 +65,9 @@ class _FakeRunner:
             raise AssertionError("BenchTestRunner must not be constructed after a host-resolution refusal")
         _FakeRunner.captured_ctx = ctx
 
-    def run(self, suite, cases, dry_run, allow_heat, tag, lcd_stop_heat=False, lcd_edit_heat=False, ota_allow_heat=False):
+    def run(self, suite, cases, dry_run, allow_heat, tag, lcd_stop_heat=False, lcd_edit_heat=False, ota_allow_heat=False,
+            confirm=False):
+        _FakeRunner.captured_confirm = confirm
         return _FakeOutcome()
 
 
@@ -82,6 +85,7 @@ class BenchTestRunHostResolutionTest(unittest.TestCase):
         self.assertIsNotNone(_FakeRunner.captured_ctx)
         self.assertEqual(_FakeRunner.captured_ctx["host"], "192.168.1.87")
         self.assertNotIn("error:", result)
+        self.assertIs(_FakeRunner.captured_confirm, False)  # default: unconfirmed
 
     def test_explicit_host_is_passed_through_untouched(self):
         with mock.patch.object(_ota_tool, "_ota_resolve_host_with_source",

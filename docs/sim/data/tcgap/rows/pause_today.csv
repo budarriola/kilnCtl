@@ -1,0 +1,56 @@
+key,plant,cone,phase,dur,rep,zone,state,detail,trip_h,trip_zone,fend_t,fend_guard,end_h,cones,peak,rt,inj
+ok2_6_none_0_0_0,ok2,6,none,0,0,0,FINISHED,,,,,,13.928,-0.06/+0.11/-0.07,1183/1186/1183,000,0
+ok2_6_pause_before_30_0_0,ok2,6,pause_before,30,0,0,FINISHED,,,,,,16.307,-0.12/+0.05/-0.12,1181/1184/1181,100,1
+ok2_6_pause_inside_30_0_0,ok2,6,pause_inside,30,0,0,FINISHED,,,,,,16.303,-0.12/+0.05/-0.12,1181/1184/1181,000,1
+ok2_6_pause_before_60_0_0,ok2,6,pause_before,60,0,0,FINISHED,,,,,,16.309,-0.12/+0.05/-0.12,1181/1184/1181,100,1
+ok2_6_pause_inside_60_0_0,ok2,6,pause_inside,60,0,0,FINISHED,,,,,,16.303,-0.12/+0.05/-0.12,1181/1184/1181,000,1
+ok2_6_pause_before_30_0_1,ok2,6,pause_before,30,0,1,FINISHED,,,,,,16.672,-0.06/+0.11/-0.06,1182/1185/1182,010,1
+ok2_6_pause_inside_30_0_1,ok2,6,pause_inside,30,0,1,FINISHED,,,,,,16.303,-0.12/+0.05/-0.12,1181/1184/1181,000,1
+ok2_6_pause_before_60_0_1,ok2,6,pause_before,60,0,1,FINISHED,,,,,,16.524,-0.06/+0.12/-0.06,1182/1185/1182,010,1
+ok2_6_pause_inside_60_0_1,ok2,6,pause_inside,60,0,1,FINISHED,,,,,,16.303,-0.12/+0.05/-0.12,1181/1184/1181,000,1
+ok3_6_none_0_0_0,ok3,6,none,0,0,0,FINISHED,,,,,,18.058,-0.26/+0.18/-0.84,1183/1190/1173,000,0
+ok3_6_pause_before_30_0_0,ok3,6,pause_before,30,0,0,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,12.803,-4.55/-4.34/-4.97,1109/1112/1103,000,0
+ok3_6_pause_inside_30_0_0,ok3,6,pause_inside,30,0,0,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,12.803,-4.55/-4.34/-4.97,1109/1112/1103,000,1
+ok3_6_pause_before_60_0_0,ok3,6,pause_before,60,0,0,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,12.803,-4.55/-4.34/-4.97,1109/1112/1103,000,0
+ok3_6_pause_inside_60_0_0,ok3,6,pause_inside,60,0,0,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,12.803,-4.55/-4.34/-4.97,1109/1112/1103,000,1
+ok3_6_pause_before_30_0_1,ok3,6,pause_before,30,0,1,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,10.941,-5.30/-5.10/-5.74,1106/1110/1100,010,1
+ok3_6_pause_inside_30_0_1,ok3,6,pause_inside,30,0,1,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,12.803,-4.55/-4.34/-4.97,1109/1112/1103,000,1
+ok3_6_pause_before_60_0_1,ok3,6,pause_before,60,0,1,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,10.877,-5.35/-5.16/-5.80,1106/1110/1100,010,1
+ok3_6_pause_inside_60_0_1,ok3,6,pause_inside,60,0,1,FINSHORT,"plateau end, guard 4 or 1 (finished short, no trip)",,,,,12.803,-4.55/-4.34/-4.97,1109/1112/1103,000,1
+large_04_none_0_0_0,large,04,none,0,0,0,FINISHED,,,,,,15.353,-0.01/+0.06/+0.02,1050/1051/1050,000,0
+large_04_pause_before_30_0_0,large,04,pause_before,30,0,0,FINISHED,,,,,,13.008,+0.08/+0.08/+0.09,1055/1055/1056,100,1
+large_04_pause_inside_30_0_0,large,04,pause_inside,30,0,0,FINISHED,,,,,,13.029,+0.10/+0.11/+0.11,1056/1056/1056,000,1
+large_04_pause_before_60_0_0,large,04,pause_before,60,0,0,FINISHED,,,,,,13.008,+0.08/+0.08/+0.09,1055/1055/1056,100,1
+large_04_pause_inside_60_0_0,large,04,pause_inside,60,0,0,FINISHED,,,,,,13.029,+0.10/+0.11/+0.11,1056/1056/1056,000,1
+large_04_pause_before_30_0_1,large,04,pause_before,30,0,1,FINISHED,,,,,,13.036,+0.11/+0.11/+0.12,1056/1056/1056,010,1
+large_04_pause_inside_30_0_1,large,04,pause_inside,30,0,1,FINISHED,,,,,,13.029,+0.10/+0.11/+0.11,1056/1056/1056,000,1
+large_04_pause_before_60_0_1,large,04,pause_before,60,0,1,FINISHED,,,,,,13.036,+0.11/+0.11/+0.12,1056/1056/1056,010,1
+large_04_pause_inside_60_0_1,large,04,pause_inside,60,0,1,FINISHED,,,,,,13.029,+0.10/+0.11/+0.11,1056/1056/1056,000,1
+large_6_none_0_0_0,large,6,none,0,0,0,FINISHED,,,,,,23.273,+0.03/+0.05/+0.06,1200/1200/1200,000,0
+large_6_pause_before_30_0_0,large,6,pause_before,30,0,0,FINISHED,,,,,,24.851,+0.02/+0.09/+0.06,1196/1195/1196,100,1
+large_6_pause_inside_30_0_0,large,6,pause_inside,30,0,0,FINISHED,,,,,,24.775,-0.05/+0.04/+0.07,1195/1197/1196,000,1
+large_6_pause_before_60_0_0,large,6,pause_before,60,0,0,FINISHED,,,,,,24.851,+0.02/+0.09/+0.06,1196/1195/1196,100,1
+large_6_pause_inside_60_0_0,large,6,pause_inside,60,0,0,FINISHED,,,,,,24.775,-0.05/+0.04/+0.07,1195/1197/1196,000,1
+large_6_pause_before_30_0_1,large,6,pause_before,30,0,1,FINISHED,,,,,,24.788,+0.04/+0.08/+0.06,1199/1199/1198,010,1
+large_6_pause_inside_30_0_1,large,6,pause_inside,30,0,1,FINISHED,,,,,,24.774,-0.05/+0.04/+0.07,1195/1197/1196,000,1
+large_6_pause_before_60_0_1,large,6,pause_before,60,0,1,FINISHED,,,,,,24.788,+0.04/+0.07/+0.06,1199/1199/1198,010,1
+large_6_pause_inside_60_0_1,large,6,pause_inside,60,0,1,FINISHED,,,,,,24.774,-0.05/+0.04/+0.07,1195/1197/1196,000,1
+small_04_none_0_0_0,small,04,none,0,0,0,FINISHED,,,,,,9.877,-0.00/-0.01/-0.01,1062/1062/1062,000,0
+small_04_pause_before_30_0_0,small,04,pause_before,30,0,0,FINISHED,,,,,,18.787,+0.15/-0.11/-0.12,1056/1057/1057,100,1
+small_04_pause_inside_30_0_0,small,04,pause_inside,30,0,0,FINISHED,,,,,,15.573,-0.15/+0.28/-0.17,1051/1057/1051,000,1
+small_04_pause_before_60_0_0,small,04,pause_before,60,0,0,FINISHED,,,,,,18.787,+0.15/-0.11/-0.12,1056/1057/1057,100,1
+small_04_pause_inside_60_0_0,small,04,pause_inside,60,0,0,FINISHED,,,,,,15.573,-0.15/+0.28/-0.17,1051/1057/1051,000,1
+small_04_pause_before_30_0_1,small,04,pause_before,30,0,1,FINISHED,,,,,,19.115,+0.03/+0.00/-0.01,1056/1055/1056,010,1
+small_04_pause_inside_30_0_1,small,04,pause_inside,30,0,1,FINISHED,,,,,,15.573,-0.15/+0.28/-0.17,1051/1057/1051,000,1
+small_04_pause_before_60_0_1,small,04,pause_before,60,0,1,FINISHED,,,,,,19.115,+0.03/+0.00/-0.01,1056/1055/1056,010,1
+small_04_pause_inside_60_0_1,small,04,pause_inside,60,0,1,FINISHED,,,,,,15.573,-0.15/+0.28/-0.17,1051/1057/1051,000,1
+large_1z_sep_04_none_0_0_0,large_1z_sep,04,none,0,0,0,FINISHED,,,,,,14.297,+0.04/+0.00/+0.00,1071/0/0,000,0
+large_1z_sep_04_pause_before_30_0_0,large_1z_sep,04,pause_before,30,0,0,FAULT,guard 7 (G7 sensor invalid),11.152,0,40149,7,11.152,-5.47/+0.00/+0.00,957/0/0,000,1
+large_1z_sep_04_pause_inside_30_0_0,large_1z_sep,04,pause_inside,30,0,0,FINISHED,,,,,,14.316,+0.04/+0.00/+0.00,1071/0/0,000,1
+large_1z_sep_04_pause_before_60_0_0,large_1z_sep,04,pause_before,60,0,0,FAULT,guard 7 (G7 sensor invalid),11.152,0,40149,7,11.152,-5.47/+0.00/+0.00,957/0/0,000,1
+large_1z_sep_04_pause_inside_60_0_0,large_1z_sep,04,pause_inside,60,0,0,FINISHED,,,,,,14.316,+0.04/+0.00/+0.00,1071/0/0,000,1
+large_1z_sep_6_none_0_0_0,large_1z_sep,6,none,0,0,0,FINISHED,,,,,,15.105,+0.05/+0.00/+0.00,1221/0/0,000,0
+large_1z_sep_6_pause_before_30_0_0,large_1z_sep,6,pause_before,30,0,0,FAULT,guard 7 (G7 sensor invalid),11.546,0,41567,7,11.546,-9.39/+0.00/+0.00,1110/0/0,000,1
+large_1z_sep_6_pause_inside_30_0_0,large_1z_sep,6,pause_inside,30,0,0,FINISHED,,,,,,15.160,+0.08/+0.00/+0.00,1223/0/0,000,1
+large_1z_sep_6_pause_before_60_0_0,large_1z_sep,6,pause_before,60,0,0,FAULT,guard 7 (G7 sensor invalid),11.546,0,41567,7,11.546,-9.39/+0.00/+0.00,1110/0/0,000,1
+large_1z_sep_6_pause_inside_60_0_0,large_1z_sep,6,pause_inside,60,0,0,FINISHED,,,,,,15.160,+0.09/+0.00/+0.00,1223/0/0,000,1

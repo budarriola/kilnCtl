@@ -464,6 +464,95 @@ static void test_decide_rollback(void)
     TEST_CHECK(!d.allowed, "out-of-range current_slot -> refused defensively");
 }
 
+// --- Golden vectors shared with tools/PcTools/tests/test_pico_two_slot.py ---
+// The PC tool (kilnctrl.pico_two_slot.encode_record) writes the first KLN1 record the
+// bootloader boots from. These two hex strings are the Python encoder's output for the same
+// inputs; the Python test parses THIS file and asserts its own encoder reproduces them, so a
+// layout change on either side fails one of the two tests.
+#define GOLDEN_SLOT_A_ONLY_HEX "314e4c4b0100000001000000000000000200000045230100efbeadde000000000000000000000000000000006162633132333464656635360000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffff453d1855"
+#define GOLDEN_BOTH_SLOTS_HEX "314e4c4b010000000403020101020000020000000c0b0a00bebafeca312e322e332d61000000000000000000616263646566303132333435363738396162636400f15365000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003000000f1fb09000df0ad0b312e332e302d620000000000000000003031323334353637383961626364656630313233f4f253650000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffff90dca038"
+
+static void hex_to_bytes(const char *hex, uint8_t *out, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        unsigned v = 0;
+        for (int k = 0; k < 2; k++) {
+            char c = hex[2 * i + k];
+            v = v * 16u + (unsigned)((c >= 'a') ? (c - 'a' + 10) : (c - '0'));
+        }
+        out[i] = (uint8_t)v;
+    }
+}
+
+static void test_golden_vectors(void)
+{
+    TEST_SECTION("KLN1 record golden vectors (byte-identical with the PC tool's encoder)");
+    uint8_t golden1[BOOTLOADER_METADATA_RECORD_LEN];
+    uint8_t golden2[BOOTLOADER_METADATA_RECORD_LEN];
+    TEST_CHECK(strlen(GOLDEN_SLOT_A_ONLY_HEX) == 2u * BOOTLOADER_METADATA_RECORD_LEN, "golden 1 is 256 bytes of hex");
+    TEST_CHECK(strlen(GOLDEN_BOTH_SLOTS_HEX) == 2u * BOOTLOADER_METADATA_RECORD_LEN, "golden 2 is 256 bytes of hex");
+    hex_to_bytes(GOLDEN_SLOT_A_ONLY_HEX, golden1, sizeof(golden1));
+    hex_to_bytes(GOLDEN_BOTH_SLOTS_HEX, golden2, sizeof(golden2));
+
+    // Vector 1: what pico_install_two_slot writes -- slot A VALID, slot B EMPTY.
+    bootloader_metadata_t m;
+    memset(&m, 0, sizeof(m));
+    m.format_version = BOOTLOADER_METADATA_FORMAT_VERSION;
+    m.seq = 1;
+    m.active_slot = BOOTLOADER_SLOT_A;
+    m.boot_attempts = 0;
+    fill_slot(&m.slots[BOOTLOADER_SLOT_A], BOOTLOADER_SLOT_VALID, 0x12345u, 0xDEADBEEFu, "", "abc1234def56", 0);
+    uint8_t rec[BOOTLOADER_METADATA_RECORD_LEN];
+    bootloader_metadata_pack(&m, rec);
+    TEST_CHECK(memcmp(rec, golden1, sizeof(rec)) == 0, "pack(slot A VALID, slot B EMPTY) == golden 1");
+
+    // The C parser accepts the Python-built bytes and reads the fields back.
+    bootloader_metadata_t back;
+    TEST_CHECK(bootloader_metadata_unpack(golden1, &back), "unpack accepts golden 1");
+    TEST_CHECK(back.seq == 1 && back.active_slot == BOOTLOADER_SLOT_A && back.boot_attempts == 0, "golden 1 header");
+    TEST_CHECK(back.slots[BOOTLOADER_SLOT_A].state == BOOTLOADER_SLOT_VALID &&
+                   back.slots[BOOTLOADER_SLOT_A].length == 0x12345u &&
+                   back.slots[BOOTLOADER_SLOT_A].crc32 == 0xDEADBEEFu,
+               "golden 1 slot A state/length/crc");
+    TEST_CHECK(back.slots[BOOTLOADER_SLOT_B].state == BOOTLOADER_SLOT_EMPTY, "golden 1 slot B EMPTY");
+
+    // Vector 2: every field populated.
+    memset(&m, 0, sizeof(m));
+    m.format_version = BOOTLOADER_METADATA_FORMAT_VERSION;
+    m.seq = 0x01020304u;
+    m.active_slot = BOOTLOADER_SLOT_B;
+    m.boot_attempts = 2;
+    fill_slot(&m.slots[BOOTLOADER_SLOT_A], BOOTLOADER_SLOT_VALID, 0x000A0B0Cu, 0xCAFEBABEu, "1.2.3-a",
+              "abcdef0123456789abcd", 1700000000u);
+    fill_slot(&m.slots[BOOTLOADER_SLOT_B], BOOTLOADER_SLOT_PENDING_VERIFY, 654321, 0x0BADF00Du, "1.3.0-b",
+              "0123456789abcdef0123", 1700000500u);
+    bootloader_metadata_pack(&m, rec);
+    TEST_CHECK(memcmp(rec, golden2, sizeof(rec)) == 0, "pack(all fields) == golden 2");
+    TEST_CHECK(bootloader_metadata_unpack(golden2, &back) && back.seq == 0x01020304u &&
+                   back.slots[BOOTLOADER_SLOT_B].state == BOOTLOADER_SLOT_PENDING_VERIFY,
+               "unpack accepts golden 2");
+
+    // The scan the bootloader runs over its sectors finds the PC-written record, in the main
+    // sector (record at slot 0, rest erased) and from the backup alone.
+    static uint8_t main_sec[BOOTLOADER_METADATA_FLASH_SIZE];
+    static uint8_t backup_sec[BOOTLOADER_METADATA_FLASH_SIZE];
+    memset(main_sec, 0xFF, sizeof(main_sec));
+    memset(backup_sec, 0xFF, sizeof(backup_sec));
+    memcpy(main_sec, golden1, sizeof(golden1));
+    memcpy(backup_sec, golden1, sizeof(golden1));
+    TEST_CHECK(bootloader_metadata_find_latest_ab(main_sec, backup_sec, &back) == 0, "main + backup golden: main slot 0 wins");
+    memset(main_sec, 0xFF, sizeof(main_sec));
+    TEST_CHECK(bootloader_metadata_find_latest_ab(main_sec, backup_sec, &back) == BOOTLOADER_METADATA_FROM_BACKUP,
+               "backup-only golden is found");
+
+    // And the boot decision on it is "boot slot A now, no trial attempt, nothing to persist".
+    TEST_CHECK(bootloader_metadata_unpack(golden1, &back), "unpack golden 1 again");
+    bootloader_boot_decision_t d = bootloader_decide_boot(&back);
+    TEST_CHECK(d.bootable && d.chosen_slot == BOOTLOADER_SLOT_A && !d.needs_metadata_update &&
+                   d.updated_meta.boot_attempts == 0,
+               "decide_boot(golden 1) boots slot A with no metadata write");
+}
+
 void run_test_bootloader_metadata(void)
 {
     test_crc32();
@@ -476,4 +565,5 @@ void run_test_bootloader_metadata(void)
     test_find_latest_ab();
     test_decide_after_crc_fail();
     test_decide_rollback();
+    test_golden_vectors();
 }

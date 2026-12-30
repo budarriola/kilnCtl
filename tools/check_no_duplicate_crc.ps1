@@ -131,6 +131,29 @@ $allowlist = @(
     'firmware/UnitTestFw/UnitTest/pc_tools/src/uart_control/protocol.py'
 )
 
+# CRC-32 (reflected, polynomial 0xEDB88320): the one shared implementation is
+# kiln_crc32_le() in CommonFW (its own directory is not scanned). Only a code
+# line counts (a comment or docstring that names the polynomial is not a copy).
+# Named exceptions, each a copy that must stay a copy:
+#   - the bootloader and the recovery image are separate images that do not link
+#     CommonFW's kiln_crc32.c (their own copies, kept on purpose)
+#   - cfg_fs_format_gate.c pins LittleFS's own lfs_crc (no final complement)
+#   - host-test stubs of the ESP ROM CRC, and tests that hold an independent CRC
+#     as the proof that the stored values did not change
+$crc32Allowlist = @(
+    'firmware/SaftyFW/bootloader/crc32.c',
+    'firmware/KilnFW_recovery/main/recovery_image_check.c',
+    'firmware/KilnFW_recovery/main/recovery_pico_proto.c',
+    'firmware/KilnFW/App/drivers/persist/cfg_fs_format_gate.c',
+    'firmware/KilnFW/App/test/stubs/esp_crc.h',
+    'firmware/KilnFW/App/test/stubs/esp_rom_crc.h',
+    'firmware/KilnFW/App/test/test_cfg_fs_format_gate.c',
+    'firmware/KilnFW/App/test/test_cfg_fs_mount_state.c',
+    'firmware/KilnFW/App/test/test_kiln_cfg_swap.c',
+    'firmware/KilnFW/App/test/test_totp_config_persist.c',
+    'tools/PcTools/tests/test_otadata_blob.py'
+)
+
 $searchExtensions = @('*.c', '*.h', '*.cpp', '*.hpp', '*.py')
 
 # Scan only git-tracked files. This is the key robustness fix: an agent
@@ -179,6 +202,38 @@ foreach ($f in $files) {
     }
 }
 
+$crc32Violations = @()
+# Every spelling of the CRC-32 polynomial: reflected hex, the same number in decimal, and the forward form.
+$crc32Pattern = '(?i)0x0*EDB88320|\b3988292384(?![0-9])|0x0*4C11DB7'
+$tripleQuote = '"{3}|' + "'{3}"
+foreach ($f in $files) {
+    if (-not (Test-Path -LiteralPath $f.FullName -PathType Leaf)) { continue }
+    $isPy = $f.Rel -like '*.py'
+    $hit = $false
+    $inDoc = $false
+    try {
+        foreach ($line in (Get-Content -LiteralPath $f.FullName -ErrorAction Stop)) {
+            if ($isPy) {
+                # A docstring (triple quotes) and a # comment are prose, every other line counts.
+                $q = ([regex]::Matches($line, $tripleQuote)).Count
+                $wasDoc = $inDoc
+                if ($q % 2 -eq 1) { $inDoc = -not $inDoc }
+                if ($wasDoc -or $inDoc -or $line -match '^\s*#') { continue }
+            } elseif ($line -match '^\s*(//|/\*|\*)') { continue }
+            if ($line -match $crc32Pattern) { $hit = $true; break }
+        }
+    } catch { continue }
+    if ($hit -and ($crc32Allowlist -notcontains $f.Rel)) { $crc32Violations += $f.Rel }
+}
+
+if ($crc32Violations.Count -gt 0) {
+    Write-Host "DUPLICATE CRC CHECK FAILED:" -ForegroundColor Red
+    foreach ($v in $crc32Violations) {
+        Write-Host "  $v -- computes CRC-32 (polynomial 0xEDB88320, 3988292384 or 0x04C11DB7) itself and is not a named exception; use kiln_crc32_le() from CommonFW (kiln/kiln_crc32.h)" -ForegroundColor Red
+    }
+    throw "$($crc32Violations.Count) CRC-32 duplicate(s) found -- see tools/check_no_duplicate_crc.ps1's `$crc32Allowlist"
+}
+
 if ($violations.Count -gt 0) {
     Write-Host "DUPLICATE CRC CHECK FAILED:" -ForegroundColor Red
     foreach ($v in $violations) {
@@ -189,5 +244,6 @@ if ($violations.Count -gt 0) {
 
 Write-Host "Duplicate CRC check passed: no untracked CRC-16/CCITT-FALSE (0x1021) implementation outside firmware/CommonFW."
 Write-Host "  ($($allowlist.Count) known pre-migration duplicate(s) allowlisted -- see script header; tracked by ROADMAP.md M2)"
+Write-Host "Duplicate CRC-32 check passed: no CRC-32 (0xEDB88320) code outside firmware/CommonFW except $($crc32Allowlist.Count) named exception(s)."
 
 exit 0

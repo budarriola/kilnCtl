@@ -1,0 +1,48 @@
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 908aa7c9d..8934c9c29 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -5,6 +5,7 @@
+ #include <math.h>
+ #include <stdarg.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ /* Fallback defaults, substituted by effective_f()/effective_ticks() below
+@@ -805,10 +806,33 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                          * duty/rate fails every compare = no relief. */
+                         bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
+                                          (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
+-                        if (delta < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
++                        if (getenv("G1ALL") && delta < expected + 1.0e9f) {
++                            const float dd_ = state->g1s_n * state->g1s_tt - state->g1s_t * state->g1s_t;
++                            const float sl2_ = dd_ > 1.0e-6f ? (state->g1s_n * state->g1s_ty - state->g1s_t * state->g1s_y) / dd_ : 99.0f;
++                            fprintf(stderr, "G1ALL z%d t_el %.0f start %.2f meas %.2f sp %.1f delta %.2f exp %.2f wduty %.1f wct %.1f bar %.1f mind %.2f slope %.3f rail %d rlx %d fs %d defer %d g1rel %d ctrel %d wouldtrip %d npeer %d", (int)in->peer_index_self, (double)state->progress_window_elapsed_s, (double)state->progress_window_start_c, (double)in->measurement_c, (double)in->setpoint_c, (double)delta, (double)expected, (double)state->progress_window_duty_s, (double)state->progress_window_ct_s, (double)(THERMAL_GUARD_G1CT_ON_FRAC * state->progress_window_duty_s), (double)state->progress_window_min_duty, (double)sl2_, (int)g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s), (int)in->progress_rise_check_relaxed, (int)in->finish_short, (int)in->g1_defer, (int)g1_relief, (int)g1ct_relief(state, in), (int)(delta < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short && !in->g1_defer), (int)in->peer_count);
++                            for (uint8_t q_ = 0; q_ < in->peer_count; q_++) fprintf(stderr, " | p%d c %.1f ok %d onoff %d sp %.1f", (int)q_, (double)in->peer_c[q_], (int)in->peer_ok[q_], in->peer_is_on_off ? (int)in->peer_is_on_off[q_] : -1, in->peer_setpoint_c ? (double)in->peer_setpoint_c[q_] : -1.0);
++                            fprintf(stderr, "\n");
++                        }
++                        if (getenv("G1WIN") && delta < expected && !g1_relief && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short && !in->g1_defer) {
++                            const float den_ = state->g1s_n * state->g1s_tt - state->g1s_t * state->g1s_t;
++                            const float sl_ = den_ > 1.0e-6f ? (state->g1s_n * state->g1s_ty - state->g1s_t * state->g1s_y) / den_ : 99.0f;
++                            fprintf(stderr, "G1WIN z%d meas %.1f slope %.3f fitdelta %.2f delta %.2f exp %.2f ct_ev %d ctrelief %d\n", (int)in->peer_index_self, (double)in->measurement_c, (double)sl_, (double)(sl_ * elapsed_min), (double)delta, (double)expected, (int)in->ct_evidence, (int)g1ct_relief(state, in));
++                        }
++                        float delta_j = delta; /* g1noct study switch: no usable CT -> judge the window's fitted rise instead of two single samples */
++                        if (getenv("G1NOCT") && !in->ct_evidence) {
++                            const float dn_ = state->g1s_n * state->g1s_tt - state->g1s_t * state->g1s_t;
++                            if (dn_ > 1.0e-6f) {
++                                float fd_ = (state->g1s_n * state->g1s_ty - state->g1s_t * state->g1s_y) / dn_ * elapsed_min;
++                                const float fdc_ = fd_ + (lead_c - state->progress_window_start_lead_c);
++                                if (fdc_ < fd_) fd_ = fdc_;
++                                delta_j = fd_;
++                                if (atoi(getenv("G1NOCT")) == 2) expected = -0.5f * elapsed_min; /* variant 2: bar = the g1ct slope floor */
++                            }
++                        }
++                        if (!getenv("G1OFF") && delta_j < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
+                             !in->g1_defer) {
+                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,
+-                                 "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta,
++                                 "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta_j,
+                                  (double)elapsed_min, (double)expected);
+                             return true;
+                         }

@@ -1,0 +1,16 @@
+B_0_22000_w2x0.7_p24_slide1.0_at1000,0,fault,34484,4,z1g4,+143.0,9.579;-3.10 +5.39 -3.17;1177 1319 1177,FAULT injected at 23787 s (6.61 h): sliding reading zone 1 at true 1000 C
+B_0_22000_w2x0.7_p24_slide1.0_at1000,1,fault,34484,4,z1g4,+143.0,9.579;-3.10 +5.39 -3.17;1177 1319 1177,FAULT injected at 23787 s (6.61 h): sliding reading zone 1 at true 1000 C
+B_0_22000_w2x0.7_p24_slide0.3_at1000,0,done,38500,,,,10.694;+0.21 +4.08 -0.38;1215 1290 1214,FAULT injected at 23787 s (6.61 h): sliding reading zone 1 at true 1000 C
+B_0_22000_w2x0.7_p24_slide0.3_at1000,1,done,38500,,,,10.694;+0.21 +4.08 -0.38;1215 1290 1214,FAULT injected at 23787 s (6.61 h): sliding reading zone 1 at true 1000 C
+B_0_22000_w2x0.7_p24_nstuck10_hold,0,fault,41070,4,z2g4,-143.7,11.408;-0.26 -0.86 -1.01;1198 1201 1187,FAULT injected at 38747 s (10.76 h): noisy stuck reading zone 1 at true 1190 C
+B_0_22000_w2x0.7_p24_nstuck10_hold,1,fault,41070,4,z2g4,-143.7,11.408;-0.26 -0.86 -1.01;1198 1201 1187,FAULT injected at 38747 s (10.76 h): noisy stuck reading zone 1 at true 1190 C
+B_0_22000_w2x0.7_p24_slide0.3_hold,0,done,41572,,,,11.548;+0.19 +0.52 -0.53;1213 1231 1202,FAULT injected at 38747 s (10.76 h): sliding reading zone 1 at true 1190 C
+B_0_22000_w2x0.7_p24_slide0.3_hold,1,done,41572,,,,11.548;+0.19 +0.52 -0.53;1213 1231 1202,FAULT injected at 38747 s (10.76 h): sliding reading zone 1 at true 1190 C
+B_0_22000_w2x0.7_p24_slide1.0_hold,0,done,41388,,,,11.497;+0.19 +1.33 -0.53;1216 1261 1206,FAULT injected at 38747 s (10.76 h): sliding reading zone 1 at true 1190 C
+B_0_22000_w2x0.7_p24_slide1.0_hold,1,done,41388,,,,11.497;+0.19 +1.33 -0.53;1216 1261 1206,FAULT injected at 38747 s (10.76 h): sliding reading zone 1 at true 1190 C
+B_0_22000_w2x0.7_p24_nstuck40_hold,0,fault,39502,4,z1g4,+26.8,10.973;-0.80 -0.24 -1.56;1198 1240 1189,FAULT injected at 38747 s (10.76 h): noisy stuck reading zone 1 at true 1190 C
+B_0_22000_w2x0.7_p24_nstuck40_hold,1,fault,39502,4,z1g4,+26.8,10.973;-0.80 -0.24 -1.56;1198 1240 1189,FAULT injected at 38747 s (10.76 h): noisy stuck reading zone 1 at true 1190 C
+B_0_22000_w2x0.7_p24_nstuck45_hold,0,fault,39405,4,z1g4,+22.2,10.946;-0.84 -0.39 -1.62;1198 1235 1189,FAULT injected at 38747 s (10.76 h): noisy stuck reading zone 1 at true 1190 C
+B_0_22000_w2x0.7_p24_nstuck45_hold,1,fault,39405,4,z1g4,+22.2,10.946;-0.84 -0.39 -1.62;1198 1235 1189,FAULT injected at 38747 s (10.76 h): noisy stuck reading zone 1 at true 1190 C
+B_0_22000_w2x0.7_p25_slide1.0_at1000,0,fault,50198,4,z1g4,+138.3,13.944;-7.04 +3.93 -7.50;1195 1332 1195,FAULT injected at 39734 s (11.04 h): sliding reading zone 1 at true 1000 C
+B_0_22000_w2x0.7_p25_slide1.0_at1000,1,fault,50198,4,z1g4,+138.3,13.944;-7.04 +3.93 -7.50;1195 1332 1195,FAULT injected at 39734 s (11.04 h): sliding reading zone 1 at true 1000 C

@@ -37,10 +37,11 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
 static uint32_t s_relays_off_ms;
 uint32_t kiln_io_relays_off_ms(const kiln_io_t *io) { (void)io; return s_relays_off_ms; }
 
-static bool s_exec_active, s_at_active, s_sweep_active;
+static bool s_exec_active, s_at_active, s_sweep_active, s_cal_active;
 bool profile_executor_get_active_id(uint8_t *out) { if (out) *out = 1; return s_exec_active; }
 bool autotune_engine_is_active(void) { return s_at_active; }
 bool zones_current_sweep_is_active(void) { return s_sweep_active; }
+bool ct_guided_cal_http_is_active(void) { return s_cal_active; }
 
 #define MAXP 8
 static safety_cfg_param_t s_rows[MAXP];
@@ -79,7 +80,7 @@ static void fresh(void)
     s_status.link_up = true; s_status.age_ms = 10;
     s_status_rc = ESP_OK;
     s_relays_off_ms = 60000u;
-    s_exec_active = s_at_active = s_sweep_active = false;
+    s_exec_active = s_at_active = s_sweep_active = s_cal_active = false;
     s_nrows = 0;
     ct_leak_alarm_service_bind(IO);
 }
@@ -175,6 +176,31 @@ int main(void)
     run_span(30000);
     CHECK(!ct_leak_alarm_is_active());
 
+    /* ct_topology.h derived topology (A1): summed == map {2,2,2}; 0x031F only when map unset. */
+    {
+        bool mv = false;
+        uint8_t mp[3];
+        fresh();
+        add_u8(0x031Fu, 1, true);
+        add_u8(0x0320u, 1, true); add_u8(0x0321u, 0, true); add_u8(0x0322u, 2, true); /* permuted */
+        CHECK(!ct_topology_committed_summed(mp, &mv));
+        CHECK(mv && mp[0] == 1 && mp[1] == 0 && mp[2] == 2);
+        fresh();
+        add_u8(0x031Fu, 1, true);
+        add_u8(0x0320u, 0, true); add_u8(0x0321u, 1, true); add_u8(0x0322u, 2, true); /* identity */
+        CHECK(!ct_topology_committed_summed(NULL, NULL));
+        fresh();
+        add_u8(0x031Fu, 0, true);
+        add_u8(0x0320u, 2, true); add_u8(0x0321u, 2, true); add_u8(0x0322u, 2, true);
+        CHECK(ct_topology_committed_summed(NULL, &mv) && mv);
+        fresh();
+        add_u8(0x031Fu, 1, true); /* map unset: fall back to 0x031F */
+        CHECK(ct_topology_committed_summed(NULL, &mv) && !mv);
+        fresh();
+        add_u8(0x031Fu, 1, false);
+        CHECK(!ct_topology_committed_summed(NULL, NULL));
+    }
+
     /* k_ct scales the floor (0.045 A * ref/k) */
     fresh();
     add_f32(CT_LEAK_PARAM_KCT(0), 0.25f); /* floor = 4x reference */
@@ -205,10 +231,10 @@ int main(void)
     CHECK(!ct_leak_alarm_is_active());
 
     /* each activity predicate suppresses evaluation */
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < 4; k++) {
         fresh();
         s_status.current_a[0] = 5.0f;
-        s_exec_active = (k == 0); s_at_active = (k == 1); s_sweep_active = (k == 2);
+        s_exec_active = (k == 0); s_at_active = (k == 1); s_sweep_active = (k == 2); s_cal_active = (k == 3);
         run_span(30000);
         CHECK(!ct_leak_alarm_is_active());
     }

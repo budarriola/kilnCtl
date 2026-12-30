@@ -16,7 +16,7 @@ per_s=-1.0f, production's own "no stretch" sentinel -- so this check binds
 that corrected shape rather than papering over the original gap.
 
 SCOPE: only the ZONE_RAMP ramp sub-case of the gate is compared -- the
-`} else if (lock_ok || stretched_this_tick) { s_exec.segment_elapsed_s +=
+`} else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling)) { s_exec.segment_elapsed_s +=
 ...; if (!s_exec.dwelling) { <ramp math> ... } }` fragment, stopping before
 the `s_exec.target_c = new_target;` assignment and everything after it
 (the dwelling-ENTRY transition: `if (s_exec.target_c == seg->target_c) {
@@ -32,7 +32,12 @@ so this check's extraction point stops before it, same discipline.
 WHAT IS COMPARED: both sides reduce to the same shape once these
 structurally-required differences are normalized away:
   - production's gate condition is `} else if (lock_ok || stretched_this_
-    tick) {` (an else-if attached to the io_blocking branch above it); the
+    tick || (s_exec.at_end_hold_req && s_exec.dwelling)) {` (E3h added the
+    third term: the engine's end-of-hold request passes the gate under the ramp lock; it needs
+    `dwelling`, and the mirror models only the not-dwelling ramp case, so the term is out of
+    scope here and normalize_prod strips it; ARRGATE added a fourth, exec_hold_over_under_lock(), which
+    returns false unless `dwelling`, so it is out of scope for the same reason; PROD_GATE_ANCHOR still pins
+    the FULL condition so any change to it fails the extraction) (an else-if attached to the io_blocking branch above it); the
     mirror is a free-standing function that inverts the same disjunct into
     an early return (`if (!lock_ok && !stretched_this_tick) { return; }`,
     De Morgan's negation of the same condition). Both sides are folded to
@@ -72,7 +77,11 @@ PROD_REL = "firmware/KilnFW/App/drivers/control/profile_executor.c"
 MIRROR_REL = "firmware/KilnFW/App/test/test_ramp_lock_onesided.c"
 
 # Anchored on the gate's own condition text, not a line number.
-PROD_GATE_ANCHOR = "} else if (lock_ok || stretched_this_tick) {\n"
+PROD_GATE_ANCHOR = (
+    "} else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling) ||\n"
+    "                   exec_hold_over_under_lock(&s_exec, ramp_assist_on, ramp_assist_cfg_stretch_max_pct())) { "
+    "/* the ramp lock must not hide the +0.20 cone end of the peak hold */\n"
+)
 PROD_STOP_ANCHOR = "                s_exec.target_c = new_target;\n"
 
 
@@ -139,6 +148,10 @@ PROD_REACHED_IF_RE = re.compile(
 def normalize_prod(fragment: str) -> list:
     fragment = strip_comments(fragment)
     flat = re.sub(r"\s+", " ", fragment).strip()
+    # E3h: the gate's `|| (s_exec.at_end_hold_req && s_exec.dwelling)` term needs dwelling, and the mirror only
+    # models the not-dwelling ramp case, so it is out of scope. (The fragment starts after the gate, so this is
+    # a no-op today; it keeps the comparison correct if the extraction ever includes the condition.)
+    flat = flat.replace(" || (s_exec.at_end_hold_req && s_exec.dwelling)", "")
     # production's outer `if (!s_exec.dwelling) { float new_target; if (seg->
     # ramp_c_per_hr <= 0.0f) { new_target = seg->target_c; } else { ... } }`
     # wrapper has no mirror counterpart: the mirror is scoped to the ramp
@@ -186,6 +199,10 @@ def normalize_mirror(func_body: str) -> list:
         elif line == "}" and lines and lines[-1] == "GATE_NOT_OK {":
             lines.pop()
             continue
+        elif line == "} else {":
+            line = "else {"  # production's normalizer drops the "}" chunk and keeps "else {"
+        elif line == "}":
+            continue  # production's normalizer drops lone close-braces too
         line = MIRROR_CALL_FOLD[0].sub(MIRROR_CALL_FOLD[1], line)
         for pattern, repl in FOLDS:
             line = pattern.sub(repl, line)
@@ -200,10 +217,13 @@ def normalize_mirror(func_body: str) -> list:
     # assignment computes -- folded away by stripping the leading `float `
     # off the `new_target =` assignment.
     for i, line in enumerate(lines):
+        if line == "float new_target;":
+            lines[i] = None  # production declares it outside the fragment (new_target is also set by the step-segment arm)
+            continue
         if line.startswith("float new_target = "):
             lines[i] = line[len("float "):]
             break
-    return lines
+    return [x for x in lines if x is not None]
 
 
 ACCUM_RE = re.compile(
@@ -224,6 +244,22 @@ def check_accumulate_helper(prod_text: str, mirror_text: str):
     if bodies[0] != bodies[1]:
         return ("exec_elapsed_accumulate() body differs.\n    production: "
                 f"{bodies[0]}\n    mirror:     {bodies[1]}")
+    return None
+
+
+STRETCH_TARGET_RE = re.compile(r"float ramp_assist_stretch_target_c\([^)]*\)\s*\{(.*?)\n\}", re.DOTALL)
+
+
+def check_stretch_target_copy(real_text: str, mirror_text: str):
+    """The mirror's stand-in for ramp_assist_stretch_target_c() must have the real function's body."""
+    bodies = []
+    for label, text in (("profile_executor_ramp_assist.c", real_text), ("mirror", mirror_text)):
+        matches = STRETCH_TARGET_RE.findall(text)
+        if len(matches) != 1:
+            return f"{label}: ramp_assist_stretch_target_c() not found exactly once ({len(matches)})"
+        bodies.append(re.sub(r"\s+", " ", strip_comments(matches[0])).strip())
+    if bodies[0] != bodies[1]:
+        return ("ramp_assist_stretch_target_c() copy differs.\n    real:   " f"{bodies[0]}\n    mirror: {bodies[1]}")
     return None
 
 
@@ -267,6 +303,18 @@ def main() -> int:
     if helper_err:
         print("RAMP-STEPPING GATE MIRROR DRIFT CHECK: FAILED (exec_elapsed_accumulate)")
         print(f"  {helper_err}")
+        return 1
+
+    try:
+        real_ra_text = resolve_driver_file(repo_root, "profile_executor_ramp_assist.c").read_text(encoding="utf-8")
+    except DriverFileError as exc:
+        print("RAMP-STEPPING GATE MIRROR DRIFT CHECK: FAILED (setup)")
+        print(f"  profile_executor_ramp_assist.c not found: {exc}")
+        return 1
+    copy_err = check_stretch_target_copy(real_ra_text, mirror_text)
+    if copy_err:
+        print("RAMP-STEPPING GATE MIRROR DRIFT CHECK: FAILED (ramp_assist_stretch_target_c)")
+        print(f"  {copy_err}")
         return 1
 
     prod_lines = normalize_prod(prod_fragment)

@@ -262,7 +262,9 @@ def expander_read_reg(reg: int, length: int = 1) -> str:
 
 @_core._tool()
 def expander_write_reg(reg: int, value: int, confirm: bool = False) -> str:
-    """Raw SX1509 register write (debug)."""
+    """Raw SX1509 register write (debug). Refused when it would change a relay pin (data, direction,
+    polarity, pull-up ...) or is a reset/test/clock/misc register: use io_set_relay / io_all_relays_off /
+    expander_reset instead. Other pins stay writable."""
     gate = _expander_gate("expander_write_reg", confirm)
     if gate:
         return gate

@@ -1,0 +1,30 @@
+round 6 direct driver results (g1q_r6_direct.c, compare lim = seconds later than dev that count as 'later')
+
+[grid, dev vs r5, lim 0]
+cases 3477, with a probe 1207, new trip where dev has none 33, dev trip but none now 0, later than dev by more than 0 s 0, worst later 0 s, earlier 824
+[grid, dev vs r5, lim 60]
+cases 3477, with a probe 1207, new trip where dev has none 33, dev trip but none now 0, later than dev by more than 60 s 0, worst later 0 s, earlier 824
+[grid, dev vs new, lim 0]
+cases 3477, with a probe 1207, new trip where dev has none 33, dev trip but none now 0, later than dev by more than 0 s 0, worst later 0 s, earlier 824
+[grid, dev vs new, lim 60]
+cases 3477, with a probe 1207, new trip where dev has none 33, dev trip but none now 0, later than dev by more than 60 s 0, worst later 0 s, earlier 824
+[stuck, dev vs r5, lim 0]
+cases 12000, with a probe 3291, new trip where dev has none 979, dev trip but none now 0, later than dev by more than 0 s 0, worst later 0 s, earlier 1246
+[stuck, dev vs r5, lim 60]
+cases 12000, with a probe 3291, new trip where dev has none 979, dev trip but none now 0, later than dev by more than 60 s 0, worst later 0 s, earlier 1246
+[stuck, dev vs new, lim 0]
+cases 12000, with a probe 3291, new trip where dev has none 979, dev trip but none now 0, later than dev by more than 0 s 0, worst later 0 s, earlier 1244
+[stuck, dev vs new, lim 60]
+cases 12000, with a probe 3291, new trip where dev has none 979, dev trip but none now 0, later than dev by more than 60 s 0, worst later 0 s, earlier 1244
+[cut, dev vs r5, lim 0]
+cases 6000, with a probe 1711, new trip where dev has none 490, dev trip but none now 0, later than dev by more than 0 s 709, worst later 868 s, earlier 390
+[cut, dev vs r5, lim 60]
+cases 6000, with a probe 1711, new trip where dev has none 490, dev trip but none now 0, later than dev by more than 60 s 611, worst later 868 s, earlier 390
+[cut, dev vs new, lim 0]
+cases 6000, with a probe 1711, new trip where dev has none 490, dev trip but none now 0, later than dev by more than 0 s 0, worst later 0 s, earlier 216
+[cut, dev vs new, lim 60]
+cases 6000, with a probe 1711, new trip where dev has none 490, dev trip but none now 0, later than dev by more than 60 s 0, worst later 0 s, earlier 216
+[fire 14000 healthy weak plants, dev vs r5]
+cases 14000, with a probe 59, new trip where dev has none 9, dev trip but none now 1, later than dev by more than 0 s 0, worst later 1000000 s, earlier 5
+[fire 14000, dev vs new]
+cases 14000, with a probe 59, new trip where dev has none 0, dev trip but none now 4, later than dev by more than 0 s 0, worst later 1000000 s, earlier 1

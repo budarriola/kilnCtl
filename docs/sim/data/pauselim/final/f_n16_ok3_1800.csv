@@ -1,0 +1,25 @@
+key,plant,cone,pwr,ct,slip,zone,seed,fault,state,detail,trip_h,trip_zone,end_h,cones,peak,ons,flips,inj
+ok3_6_1.0_1_0_0_dead600,ok3,6,1.0,1,0,2,0,dead:600,FAULT,guard 4 (G4 drift),9.957,2,9.957,-7.44/-7.05/-7.86,1096/1099/1090,1025,4,1
+ok3_6_1.0_1_0_0_deadhold,ok3,6,1.0,1,0,2,0,dead:hold,FINISHED,,,,18.058,-0.26/+0.18/-0.84,1183/1190/1173,1446,4,0
+ok3_6_1.0_1_0_0_weld600,ok3,6,1.0,1,0,2,0,weld:600,FAULT,guard 4 (G4 drift),10.291,2,10.291,-7.38/-6.93/-7.50,1096/1099/1090,1025,4,1
+ok3_6_1.0_1_0_0_weldhold,ok3,6,1.0,1,0,2,0,weld:hold,FINISHED,,,,18.058,-0.26/+0.18/-0.84,1183/1190/1173,1446,4,0
+ok3_6_1.0_1_0_0_pulled600,ok3,6,1.0,1,0,2,0,pulled:600,FINISHED,,,,16.481,-0.30/+0.19/-0.91,1185/1192/1175,1387,2,1
+ok3_6_1.0_1_0_0_pulledhold,ok3,6,1.0,1,0,2,0,pulled:hold,FINISHED,,,,18.058,-0.26/+0.18/-0.84,1183/1190/1173,1446,4,0
+ok3_6_1.0_1_0_0_detached600,ok3,6,1.0,1,0,2,0,detached:600,FAULT,guard 4 (G4 drift),9.957,2,9.957,-7.44/-7.04/-7.84,1096/1099/1090,1023,6,1
+ok3_6_1.0_1_0_0_detachedhold,ok3,6,1.0,1,0,2,0,detached:hold,FINISHED,,,,18.058,-0.26/+0.18/-0.84,1183/1190/1173,1446,4,0
+ok3_6_1.0_1_0_0_slide03600,ok3,6,1.0,1,0,2,0,slide03:600,FAULT,guard 4 (G4 drift),10.291,2,10.291,-7.43/-7.03/-7.83,1096/1099/1090,1025,4,1
+ok3_6_1.0_1_0_0_slide03hold,ok3,6,1.0,1,0,2,0,slide03:hold,FINISHED,,,,18.058,-0.26/+0.18/-0.84,1183/1190/1173,1446,4,0
+ok3_6_1.0_1_0_0_frozen600,ok3,6,1.0,1,0,2,0,frozen:600,FAULT,guard 4 (G4 drift),9.957,0,9.957,-7.44/-7.04/-7.84,1096/1099/1090,1025,4,1
+ok3_6_1.0_1_0_0_frozenhold,ok3,6,1.0,1,0,2,0,frozen:hold,FINISHED,,,,18.058,-0.26/+0.18/-0.84,1183/1190/1173,1446,4,0
+ok3_6_1.0_0_0_0_dead600,ok3,6,1.0,0,0,2,0,dead:600,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0
+ok3_6_1.0_0_0_0_deadhold,ok3,6,1.0,0,0,2,0,dead:hold,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0
+ok3_6_1.0_0_0_0_weld600,ok3,6,1.0,0,0,2,0,weld:600,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0
+ok3_6_1.0_0_0_0_weldhold,ok3,6,1.0,0,0,2,0,weld:hold,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0
+ok3_6_1.0_0_0_0_pulled600,ok3,6,1.0,0,0,2,0,pulled:600,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0
+ok3_6_1.0_0_0_0_pulledhold,ok3,6,1.0,0,0,2,0,pulled:hold,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0
+ok3_6_1.0_0_0_0_detached600,ok3,6,1.0,0,0,2,0,detached:600,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0
+ok3_6_1.0_0_0_0_detachedhold,ok3,6,1.0,0,0,2,0,detached:hold,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0
+ok3_6_1.0_0_0_0_slide03600,ok3,6,1.0,0,0,2,0,slide03:600,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0
+ok3_6_1.0_0_0_0_slide03hold,ok3,6,1.0,0,0,2,0,slide03:hold,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0
+ok3_6_1.0_0_0_0_frozen600,ok3,6,1.0,0,0,2,0,frozen:600,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0
+ok3_6_1.0_0_0_0_frozenhold,ok3,6,1.0,0,0,2,0,frozen:hold,FAULT,guard 3 (G3 runaway/weld),0.382,2,0.382,-inf/-inf/-inf,108/120/113,62,0,0

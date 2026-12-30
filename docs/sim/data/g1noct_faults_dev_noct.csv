@@ -1,0 +1,29 @@
+plant,fault,at_c,inject_s,end,first_runfault_s,delay_s,guard,peak_bot,peak_mid,peak_top,detail
+v0,dead,600,13794,fault,14655,861,4,602,606,601,drifted >30C from setpoint for 6
+v0,dead,1000,23475,fault,24182,707,4,1003,1006,1000,drifted >30C from setpoint for 6
+v0,k4,600,13794,fault,14636,842,4,596,599,601,drifted >30C from setpoint for 6
+v0,k4,1000,23475,fault,24179,704,4,998,1002,1000,drifted >30C from setpoint for 6
+v0,frozen,600,13794,fault,14393,599,8,618,622,653,reading unchanged at 590.6C for 
+v0,frozen,1000,23475,fault,24076,601,8,1023,1026,1034,reading unchanged at 995.0C for 
+v0,detached,600,13794,fault,14427,633,4,599,602,657,drifted >30C from setpoint for 6
+v0,detached,1000,23475,fault,24094,619,4,1001,1005,1033,drifted >30C from setpoint for 6
+v0,weld,600,13794,fault,14026,232,3,606,610,630,heat commanded off 146s but temperature rose 20.2C -- possible welded 
+v0,weld,1000,23475,fault,24260,785,3,1031,1035,1044,heat commanded off 240s but temperature rose 12.3C (rate 3.28C/min) --
+v0,weak,600,13794,fault,48012,34218,1,1042,1047,1012,heating but rose only 1.86C in 1
+v0,weak,1000,23475,fault,24336,861,1,1013,1018,1000,heating but rose only -9.60C in 
+v0,tcstep,600,13794,done,,,,1214,1220,1292,
+v0,tcstep,1000,23475,done,,,,1214,1219,1289,
+v2,dead,600,13804,fault,14703,899,4,603,606,600,drifted >30C from setpoint for 6
+v2,dead,1000,23614,fault,24123,509,1,1001,1009,1000,heating but rose only -44.03C in
+v2,k4,600,13804,fault,14660,856,1,596,600,600,heating but rose only -26.18C in
+v2,k4,1000,23614,fault,24123,509,1,985,1006,1000,heating but rose only -49.23C in
+v2,frozen,600,13804,fault,14405,601,8,618,624,643,reading unchanged at 591.1C for 
+v2,frozen,1000,23614,fault,24214,600,8,1005,1028,1021,reading unchanged at 998.6C for 
+v2,detached,600,13804,fault,14437,633,4,598,602,643,drifted >30C from setpoint for 6
+v2,detached,1000,23614,fault,24123,509,1,1001,1009,1016,heating but rose only -839.19C i
+v2,weld,600,13804,fault,14195,391,3,612,617,632,heat commanded off 255s but temperature rose 20.1C -- possible welded 
+v2,weld,1000,23614,fault,28220,4606,3,1111,1118,1126,heat commanded off 240s but temperature rose 4.4C (rate 1.11C/min) -- 
+v2,weak,600,13804,fault,37241,23437,1,853,858,824,heating but rose only 2.47C in 1
+v2,weak,1000,23614,fault,24123,509,1,1001,1012,1000,heating but rose only -6.05C in 
+v2,tcstep,600,13804,done,,,,1214,1216,1207,
+v2,tcstep,1000,23614,done,,,,1214,1216,1207,

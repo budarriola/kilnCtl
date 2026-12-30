@@ -358,6 +358,11 @@ bool kiln_cfg_store_reason_is_persist_failure(const char *reason);
  * report. */
 bool kiln_cfg_store_name_would_collide(const char *name, int32_t exclude_id);
 
+/* BACKUP-GAPS F8: true when the package describes the same kiln settings as saved slot `id`, ignoring only the per-zone
+ * tuning counter an autosave bumps. A restore onto the board that made the backup then does not copy an unchanged
+ * configuration again. False for an unknown slot, a slot without a Pico half, or any package that does not validate. */
+bool kiln_cfg_store_package_same_content_as_slot(const char *package_json, int32_t id);
+
 /* Package identity for slot `id` (docs/KILN_PROFILES_PLAN.md items 1/2/12) --
  * *out_pico_populated (may be NULL) is false for a slot saved by pre-v3
  * firmware and never re-saved since (kiln_cfg_entry_t's own "pico_populated"
@@ -471,6 +476,10 @@ bool kiln_cfg_store_import_package_json(const char *json, int32_t *out_id, char 
 bool kiln_cfg_store_import_package_json_as(const char *json, const char *name_override,
                                            int32_t *out_id, char *reason_out, size_t reason_cap);
 
+/* OT-01: refusal text for a package whose configuration has thermo_count 0. A backup restore matches it to skip
+ * that slot with a warning instead of failing the whole restore. */
+#define KILN_CFG_REASON_NO_ZONES "at least one zone is required"
+
 /* Validate-only seam (docs/KILN_PROFILES_PLAN.md item 17, backup-restore
  * follow-up): runs every check kiln_cfg_store_import_package_json() runs
  * (envelope, ESP-half validity, Pico-half param-id validity, hash,
@@ -488,6 +497,14 @@ bool kiln_cfg_store_import_package_json_as(const char *json, const char *name_ov
 bool kiln_cfg_store_validate_package_json(const char *json, char *name_out, size_t name_cap,
                                           uint16_t *out_pkg_schema, uint32_t *out_pkg_hash, char *reason_out,
                                           size_t reason_cap);
+
+/* Same as kiln_cfg_store_validate_package_json(), plus (OT-01) *legacy_zone_mask_out (nullable): bit z set when
+ * zone z of the package carries a thermo_mask that is not exactly one thermocouple (tolerated by restore only).
+ * On the KILN_CFG_REASON_NO_ZONES refusal (thermo_count 0, raised only after hash and Pico-half verification)
+ * the name/schema/hash outputs ARE filled so the caller can tell which board slot the package names. */
+bool kiln_cfg_store_validate_package_json_ex(const char *json, char *name_out, size_t name_cap,
+                                             uint16_t *out_pkg_schema, uint32_t *out_pkg_hash,
+                                             uint8_t *legacy_zone_mask_out, char *reason_out, size_t reason_cap);
 
 /* Section 2.4's auto-save, in its simplest correct form: if a kiln config is
  * currently marked active, re-saves the CURRENTLY LIVE zones config over
@@ -564,7 +581,46 @@ bool kiln_cfg_store_pico_half_recapture_pending(void);
  * flag above on success. Returns false only on an actual failed re-save
  * (the same failure modes kiln_cfg_store_save_current() itself can hit);
  * callers should check and log the result rather than discard it. */
-bool kiln_cfg_store_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap);
+#ifdef KILNCTL_KCFG_TEST_ONLY_RECAPTURE /* host tests only: no production caller, compiled out of the firmware */
+bool kiln_cfg_store_test_recapture_pico_half_confirmed(char *reason_out, size_t reason_cap);
+#endif
+
+/* KCFG-STALE (2026-12-18): call after the ESP ITSELF committed Pico params through an OPERATOR-INTENT path
+ * and the commit was confirmed by read-back AND persisted (never for the automatic ceiling reconcile, the
+ * swap, bench_preset, or a RAM-only apply). `ids` are the committed param ids; the Pico-derived dependents
+ * (i_present_a from i_normal_a, ct_topology / i_normal_a from the CT maps) are added here, and the live
+ * value of each is recorded. The service below later merges ONLY those ids into the ACTIVE slot's Pico
+ * half, and only if each live value is still the one recorded -- so a refresh can never absorb or clear a
+ * divergence on an id it did not commit. Records only (no write). No active slot, or n == 0: no-op. The table holds every Pico param, so it cannot overflow. The pending refresh is RAM only (lost on reboot). */
+void kiln_cfg_store_refresh_active_pico_half(const uint16_t *ids, size_t n);
+
+/* True while a refresh recorded above has not yet been performed or dropped. */
+bool kiln_cfg_store_pico_half_refresh_owed(void);
+/* FWSLOT: true while a refresh is owed AND no save of it has failed yet. The poll task services such a refresh on its next
+ * tick; after a failure it falls back to the 5 s interval, so the 5-failure give-up spans about 25 s, not 2.5 s. */
+bool kiln_cfg_store_pico_half_refresh_due_now(void);
+
+/* Performs the pending refresh (one NVS/file save: flash-worker context only). Compare-and-clears, so a commit
+ * recorded while it ran stays pending. Pending (kept) on swap-pending or save failure; dropped with a WARN when
+ * the active slot changed or a recorded value changed. Returns false only on a failed save. */
+bool kiln_cfg_store_service_pico_half_refresh(char *reason_out, size_t reason_cap);
+
+/* Snapshot the live values of the Pico-derived dependents (ct_topology, i_normal_a[0..2], i_present_a). A writer
+ * calls this BEFORE its COMMIT_CONFIG; a dependent is then recorded by the refresh only if its post-commit value
+ * differs from the snapshot. Without a snapshot no dependent is recorded (committed ids still are). The safety
+ * ceiling (abs_max_temp_c, 0x0104) is never recorded. */
+void kiln_cfg_store_refresh_snapshot_dependents(void);
+
+/* Call immediately BEFORE sending COMMIT_CONFIG. Invalidates the snapshot above if a cache refetch landed since it
+ * was taken (it would then no longer be the Pico's pre-commit state); see the definition for the boundary. */
+void kiln_cfg_store_refresh_note_commit_send(void);
+
+/* Seam like kiln_cfg_store_set_swap_pending_source(): while fn() is true (a backup restore is in flight) the
+ * refresh service leaves the pending refresh untouched. */
+void kiln_cfg_store_set_restore_in_flight_source(bool (*fn)(void));
+
+/* Test seam: cap the refresh table (0 = full table) to exercise the defensive overflow latch. */
+void kiln_cfg_store_test_set_refresh_cap(uint8_t cap);
 
 /* docs/audits/kiln_profiles_feature_review_2026-09-15.md Defect 1: during a
  * kiln swap (kiln_cfg_swap.c), the ESP half of the INCOMING package is
@@ -639,8 +695,10 @@ void kiln_cfg_store_set_autosave_target_override(int32_t id_or_none_sentinel);
  * some other task's in-flight import. */
 bool kiln_cfg_store_autosave_from_live_for_dispatcher(void *dispatcher_task, char *reason_out,
                                                       size_t reason_cap);
-bool kiln_cfg_store_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,
-                                                                 size_t reason_cap);
+#ifdef KILNCTL_KCFG_TEST_ONLY_RECAPTURE
+bool kiln_cfg_store_test_recapture_pico_half_confirmed_for_dispatcher(void *dispatcher_task, char *reason_out,
+                                                                      size_t reason_cap);
+#endif
 
 /* 2026-09-15 review (review_autosave_rework_5bc9afb5_2026-09-15.md, MEDIUM):
  * kiln_cfg_swap.c moves active_id to target_id right after content is
@@ -696,6 +754,16 @@ bool kiln_cfg_store_get_full_package(int32_t id, uint8_t *blob_out, uint16_t cap
  * nor an existing entry -- this is a bookkeeping call, never a way to point
  * active_id at a nonexistent slot. */
 bool kiln_cfg_store_set_active_id_raw(int32_t id, char *reason_out, size_t reason_cap);
+
+/* CFGOWN P1: after a kiln change has landed. When the outgoing and the new configuration are not the same kiln (zone count,
+ * relays, thermocouples, current transformers, element power, kiln volume), the measured heater currents and the cone offsets
+ * of the old kiln are forgotten ("not measured"); a tuning variant of the same kiln keeps them. Any doubt clears. Returns
+ * true when they were cleared. Call on the task that owns the zones batch (the clears are refused otherwise). */
+bool kiln_cfg_store_forget_measurements_if_other_kiln(const void *old_blob, size_t old_len, const void *new_blob,
+                                                      size_t new_len);
+/* The same question for a backup restore, after the restored zones were saved: zones_before is the zones_cfg_t from before the restore. Forgets only the
+ * element measurement (the backup does not carry it; the measured currents and cone offsets it does carry were just restored). */
+void kiln_cfg_store_forget_element_record_if_zones_changed(const void *zones_before);
 
 /* H6 (docs/audits/kiln_profiles_robustness_2026-09-14.md): this module has
  * one mutex protecting `s_store`, taken internally by every existing

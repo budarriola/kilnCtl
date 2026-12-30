@@ -123,8 +123,9 @@ typedef struct {
 
 // Reporting-only power-estimate quantities, docs/CURRENT_SENSE.md section
 // 3b. Deliberately a SEPARATE struct from current_snapshot_t (src/
-// snapshots.h) -- these are derived from the tau=0.5s filtered reading, and
-// no guard may ever be handed a filtered value (docs/CURRENT_SENSE.md
+// snapshots.h) -- i_conducting_a/conduction_fraction are derived from the tau=0.5s
+// filtered reading (p_avg_w/energy_wh, since PICOPWR, from the UNFILTERED amps that
+// really flowed, see current_sense.c), and no guard may ever be handed a filtered value (docs/CURRENT_SENSE.md
 // section 4). Keeping them in a different struct makes that a type-level
 // fact, not a comment a future author has to notice and honour.
 typedef struct {
@@ -142,8 +143,9 @@ typedef struct {
     bool     any_clipped;     // OR of current_snapshot_t.clipped[0..2] from the same sample pass
     // p_total_w: sum of the three p_avg_w[], NAN if ANY contributing channel
     // is NAN (unconfigured mains or -- not modeled yet -- a clipped channel;
-    // see current_sense.c). energy_wh: trapezoidal-ish accumulation of
-    // p_total_w over time since current_sense_init(), i.e. since last boot
+    // see current_sense.c). energy_wh: integral of the 120 s moving average
+    // of the power (V x the unfiltered amps that flowed), which fills from zero over the
+    // first 120 s, over time since current_sense_init(), i.e. since last boot
     // (kilnlink_power.h's documented "resets on reboot" contract). Frozen
     // (does not advance) on any sample pass where p_total_w is NAN, so a
     // temporarily-unconfigured mains voltage never silently loses energy

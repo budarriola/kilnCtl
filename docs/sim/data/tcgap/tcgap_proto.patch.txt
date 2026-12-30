@@ -1,0 +1,188 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+index 182a50447..99e5e7973 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+@@ -62,6 +62,7 @@
+ 
+ #include <math.h>
+ #include <string.h>
++int tg_mode(void); /* TCGAP study */
+ 
+ #include "cone_table.h"
+ 
+@@ -1489,6 +1490,7 @@ void weak_release_lead_tick(s_exec_state_t *ex, const bool *sensor_ok, float dt_
+             if (want < sp) { b = want - sp; engaged |= (uint8_t)(1u << zi); }
+         }
+         /* the offset comes back slowly: a lead that was held 19 C down must not see the setpoint jump (guard 1 reads that as a heating failure) */
++        if ((tg_mode() & 4) && (rt & (uint8_t)(1u << zi))) { b = z->lead_backoff_c; if (b < 0.0f) engaged |= (uint8_t)(1u << zi); } /* TCGAP D: a zone in ride-through keeps its back-off */
+         if (b > z->lead_backoff_c) { const float up = WZR_LEAD_RELEASE_C_PER_S * dt_s; b = (b - z->lead_backoff_c > up) ? z->lead_backoff_c + up : b; }
+         z->lead_backoff_c = b;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+index f20d6f50f..69a72d85d 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_relay_io.c
+@@ -1647,6 +1647,7 @@ void exec_enter_terminal_state(profile_exec_state_t st)
+  * Returns true if this trip faulted the whole run (global trip, abort
+  * policy, or the last active zone just faulted anyway), false if the run
+  * continues. Must be called with s_exec.lock held. */
++bool ridethru_solo_enter(uint8_t zi); /* TCGAP study */
+ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *detail)
+ {
+     bool global = (reason == THERMAL_GUARD_TRIP_RUNAWAY || reason == THERMAL_GUARD_TRIP_MAX_TEMP ||
+@@ -1658,6 +1659,8 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
+             ESP_LOGE(PE_TAG, "zone %u: %s", (unsigned)zi + 1u, detail);
+         } else if (ridethru_try_enter(zi)) {
+             return false;
++        } else if (ridethru_solo_enter(zi)) { /* TCGAP F (study) */
++            return false;
+         }
+     }
+     uint32_t source = (reason == THERMAL_GUARD_TRIP_SENSOR_INVALID) ? SAFETY_FAULT_SRC_THERMO
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c b/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
+index 0d8e31fc0..02c910ec0 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ridethru.c
+@@ -19,6 +19,18 @@
+ 
+ #include <math.h>
+ #include <stdio.h>
++#include <stdlib.h>
++
++/* TCGAP study (scratch prototype, host only, default TG_MODE=0 = today). bits: 1 A hold the zone's own last duty for TG_N s of a gap (default 120) instead of copying a neighbour,
++ * 2 B keep the PID state across a gap of at most TG_NB s (default 600): no bumpless re-seed at the return, 4 D freeze the zone's lead back-off during the gap,
++ * 8 E keep the guard windows across a gap of at most TG_NB s, 16 F one-zone kiln: hold own duty for TG_NF s (default 120) before the all-thermocouples-dead fault. */
++static int tg_env_int(const char *k, int d) { const char *e = getenv(k); return e && *e ? atoi(e) : d; }
++int tg_mode(void) { static int m = -1; if (m < 0) m = tg_env_int("TG_MODE", 0); return m; }
++int tg_n_s(void) { static int m = -1; if (m < 0) m = tg_env_int("TG_N", 120); return m; }
++int tg_nb_s(void) { static int m = -1; if (m < 0) m = tg_env_int("TG_NB", 600); return m; }
++static float tg_duty[8], tg_age[8];
++static bool tg_solo[8], tg_solo_done[8]; /* F: a zone with no working neighbour holds its own duty for TG_NF s before the all-thermocouples-dead fault */
++int tg_nf_s(void) { static int m = -1; if (m < 0) m = tg_env_int("TG_NF", 120); return m; }
+ 
+ int ridethru_pick_neighbor(uint8_t zi, uint8_t working_mask, uint8_t n_zones)
+ {
+@@ -48,6 +60,7 @@ float ridethru_duty(float neighbour_duty, float ratio)
+ 
+ void ridethru_zone_reset(zone_runtime_t *z)
+ {
++    for (unsigned q = 0; q < 8u; q++) tg_solo[q] = tg_solo_done[q] = false;
+     z->rt_active = false;
+     ridethru_win_reset(&z->rt_win);
+     z->rt_latched = false;
+@@ -114,6 +127,19 @@ bool ridethru_j7_pico_ready(void)
+     return profile_executor_j7_ride_ready(s_exec.safety, s_exec.thermo_bus);
+ }
+ 
++bool ridethru_solo_enter(uint8_t zi)
++{
++    if (!(tg_mode() & 16) || zi >= MAX31856_CHANNEL_COUNT || zi >= 8u || s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING) return false;
++    zone_runtime_t *z = &s_exec.zones[zi];
++    if (!z->active || z->rt_active || tg_solo_done[zi] || z->monitor_only || !profile_executor_zone_drives_run(zi)) return false;
++    ridethru_win_reset(&z->rt_win);
++    tg_solo[zi] = true; z->rt_active = true; z->rt_by_fall = false; z->rt_faults++; z->rt_recover_s = 0.0f; z->rt_follow = -1; z->rt_no_model = true;
++    z->rt_ratio_sp_c = NAN; z->rt_ratio_nb = -1; z->pid_sensor_outage = true;
++    z->rt_last_duty = isfinite(z->duty) ? z->duty : 0.0f; tg_duty[zi] = isfinite(z->pid_duty) ? z->pid_duty : z->rt_last_duty; tg_age[zi] = 0.0f;
++    ESP_LOGW(PE_TAG, "zone %u thermocouple lost with no other thermocouple; holding its own duty for %d s", (unsigned)zi + 1u, tg_nf_s());
++    return true;
++}
++
+ bool ridethru_try_enter(uint8_t zi)
+ {
+     if (zi >= MAX31856_CHANNEL_COUNT || s_exec.at_run) return false; /* an executor autotune run aborts on a TC fault, as before */
+@@ -129,7 +155,7 @@ bool ridethru_try_enter(uint8_t zi)
+     ridethru_win_reset(&z->rt_win); /* rtct: a ride-through starts with a closed window and no payback debt */
+     z->rt_active = true;
+     z->rt_by_fall = false;
+-    z->rt_faults++;
++    if (!(tg_mode() & 32)) z->rt_faults++; /* TCGAP G (bit 32): a gap does not count towards the flapping latch */
+     if (z->rt_faults > RT_MAX_FAULTS) z->rt_latched = true;
+     z->rt_recover_s = 0.0f;
+     z->rt_follow = -1;
+@@ -139,6 +165,7 @@ bool ridethru_try_enter(uint8_t zi)
+     z->pid_sensor_outage = true; /* if the PID resumes without a re-seed, re-base its derivative */
+     /* Keep the last commanded duty as the starting point of the bumpless return. */
+     z->rt_last_duty = isfinite(z->duty) ? z->duty : 0.0f;
++    tg_duty[zi & 7u] = isfinite(z->pid_duty) ? z->pid_duty : z->rt_last_duty; tg_age[zi & 7u] = 0.0f; /* z->duty is already 0 once the reading is invalid; the PID's own last duty is the zone's own */
+     if (z->rt_g4) {
+         /* g4follow: the caller logs its own line (the cause is not a lost thermocouple) */
+     } else if (j7_zone) {
+@@ -216,6 +243,9 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
+         }
+ #endif
+         const int nb = ridethru_pick_neighbor(zi, working, MAX31856_CHANNEL_COUNT);
++        if (tg_solo[zi & 7u] && tg_age[zi & 7u] > (float)tg_nf_s()) { /* F: the hold is used up: the next guard 6 tick faults as today */
++            z->rt_active = false; tg_solo[zi & 7u] = false; tg_solo_done[zi & 7u] = true; z->duty = 0.0f; want_relay_on[zi] = false; thermal_guard_reset(&z->guard_state); /* the guard can trip again (3 invalid reads) */ continue;
++        }
+         const float sp = zone_commanded_setpoint_c(z, zi);
+         bool changed = (nb != z->rt_follow);
+         if (nb >= 0 && (nb != z->rt_ratio_nb || !(isfinite(z->rt_ratio_sp_c) && z->rt_ratio_sp_c == sp))) {
+@@ -229,7 +259,10 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
+             z->rt_ratio_nb = (int8_t)nb;
+         }
+         float d = 0.0f;
+-        if (nb >= 0 && !z->rt_no_model) d = ridethru_duty(s_exec.zones[nb].guard_state.g1_probe ? s_exec.zones[nb].pid_duty : s_exec.zones[nb].duty, z->rt_ratio); /* round 5: a probing neighbour's forced full power is not copied: its PID duty is */
++        tg_age[zi & 7u] += (float)dt_ms / 1000.0f;
++        const bool tg_hold = (((tg_mode() & 1) && tg_age[zi & 7u] <= (float)tg_n_s()) || tg_solo[zi & 7u]);
++        if (tg_hold) { d = tg_duty[zi & 7u]; if (changed) changed = false; }
++        else if (nb >= 0 && !z->rt_no_model) d = ridethru_duty(s_exec.zones[nb].guard_state.g1_probe ? s_exec.zones[nb].pid_duty : s_exec.zones[nb].duty, z->rt_ratio); /* round 5: a probing neighbour's forced full power is not copied: its PID duty is */
+         if (changed) rt_log_follow(zi, nb, nb < 0 || z->rt_no_model);
+         z->rt_follow = (int8_t)nb;
+         z->duty = d;
+@@ -504,15 +537,20 @@ void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
+         z->rt_recover_s += dt_s;
+         if (z->rt_recover_s < RT_RECOVER_DEBOUNCE_S) continue;
+         /* Bumpless return to the zone's own PID at the duty it was running, derivative re-based on the live reading. */
++        const bool tg_short = tg_age[zi & 7u] <= (float)tg_nb_s();
++        if ((tg_mode() & 2) && tg_short) { z->pid_sensor_outage = true; /* keep the PID state: only the derivative is re-based */ }
++        else {
+         if (!z->monitor_only && profile_executor_zone_drives_run(zi) && z->control_mode != ZONE_CONTROL_MODE_OFF) {
+             seed_bumpless_with_ff(z, zi, z->rt_last_duty);
+             pid_reseed_derivative(&z->pid_state, z->actual_c);
+         }
+         z->pid_sensor_outage = false;
++        }
+         z->fuzzy_prev_effective_ki = z->pid_cfg.ki;
+-        thermal_guard_reset(&z->guard_state); /* fresh windows: the dead period must not count against guards 1-4, 7 */
++        if (!((tg_mode() & 8) && tg_short)) thermal_guard_reset(&z->guard_state); /* fresh windows: the dead period must not count against guards 1-4, 7 */
+         ridethru_win_reset(&z->rt_win); /* rtct: ride-through ends: drop the window state */
+         z->rt_active = false;
++        tg_solo[zi & 7u] = false; tg_solo_done[zi & 7u] = false;
+         z->rt_by_fall = false;
+         z->rt_recover_s = 0.0f;
+         z->rt_follow = -1;
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 04fde9579..d535953b8 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -891,6 +891,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+             if (fault == RXF_WELD) { if (s_shadow) sim_kiln_inject_fault(&s_ps2, &s_pc2, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = fault_zone; }
+             if (fault == RXF_K4) for (int kz = 0; kz < nz; kz++) { if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, kz, 0.0f); sim_kiln_inject_element_weak(&s_ps, &s_pc, kz, 0.0f); s_elem_frac[kz] = 0.0f; }
+             if (fault == RXF_WEAK) { const float wf = getenv("RX_FAULT_FRAC") ? (float)atof(getenv("RX_FAULT_FRAC")) : 0.5f; if (s_shadow) sim_kiln_inject_element_weak(&s_ps2, &s_pc2, fault_zone, wf); sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, wf); s_elem_frac[fault_zone] = wf; }
++            /* TCGAP study (default off): a second fault at the same moment on the same zone, RX_ALSO=dead (element 0) | weld (relay welded on) */
++            if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "dead") == 0) { sim_kiln_inject_element_weak(&s_ps, &s_pc, fault_zone, 0.0f); s_elem_frac[fault_zone] = 0.0f; }
++            if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "weld") == 0) { sim_kiln_inject_fault(&s_ps, &s_pc, fault_zone, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = fault_zone; }
+             printf("FAULT injected at %.0f s (%.2f h): %s zone %d at true %.0f C\n", t, t / 3600.0, rx_fault_label(fault), fault_zone, (double)s_ps.zone[fault_zone].sensor_node_c);
+         }
+         float meas_pico[NZ];
+@@ -915,6 +918,8 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+                 meas[z] += off;
+             }
+             if (fault == RXF_TC_OPEN && injected && z == fault_zone && t - inj_t < s_flt_dur_s) meas[z] = NAN;
++            /* TCGAP study (default off): RX_OPEN_PERIOD_S=<s> repeats the RX_FAULT_DUR open every period (a flickering contact); RX_OPEN_ZONES=<mask> opens those zones together */
++            if (fault == RXF_TC_OPEN && injected && getenv("RX_OPEN_PERIOD_S") && z == fault_zone && t - inj_t >= 0.0 && fmod(t - inj_t, atof(getenv("RX_OPEN_PERIOD_S"))) < s_flt_dur_s) meas[z] = NAN;
+             if (injected && z == fault_zone && (fault == RXF_NSTUCK || fault == RXF_PULLED || fault == RXF_SLIDE)) {
+                 rng = rng * 1664525u + 1013904223u;
+                 const float nz3 = ((float)((rng >> 8) & 0xFFFF) / 65535.0f - 0.5f) * 0.6f;
+@@ -1068,6 +1073,11 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+                        (double)s_ps.zone[2].sensor_node_c, (double)s_exec.zones[0].dwell_credit_s, (double)s_exec.zones[1].dwell_credit_s, (double)s_exec.zones[2].dwell_credit_s, (double)s_exec.dwell_credit_applied_s,
+                        (double)s_exec.zones[0].lead_backoff_c, (double)s_exec.zones[1].lead_backoff_c, (double)s_exec.zones[2].lead_backoff_c, (double)zone_commanded_setpoint_c(&s_exec.zones[0], 0), (double)zone_commanded_setpoint_c(&s_exec.zones[1], 1), (double)zone_commanded_setpoint_c(&s_exec.zones[2], 2));
+         }
++        if (getenv("TG_TR")) { /* TCGAP study (default off): TG_TR=<t0>,<t1> one TGTR line per zone per second: duty, PID duty, integral term, ride-through, back-off, commanded setpoint, reading */
++            static double q0 = -1, q1 = -1; if (q0 < 0) sscanf(getenv("TG_TR"), "%lf,%lf", &q0, &q1);
++            if (t >= q0 && t <= q1) for (int z = 0; z < nz; z++) { const zone_runtime_t *zr = &s_exec.zones[z];
++                printf("TGTR t=%.0f z%d rt %d duty %.3f pid %.3f int %.3f bo %.1f cmd %.1f act %.1f S %.1f on %d lock %d\n", t, z, (int)zr->rt_active, (double)zr->duty, (double)zr->pid_duty, (double)zr->pid_state.integral, (double)zr->lead_backoff_c, (double)zone_commanded_setpoint_c(zr, (uint8_t)z), (double)zr->actual_c, (double)s_ps.zone[z].sensor_node_c, (int)zr->relay_commanded_on, (int)s_exec.ramp_lock_held); }
++        }
+         tl_n += 1.0;
+         if (tl_s > 0.0 && injected && fmod(t - inj_t, tl_s) < 0.5)
+             printf("TL +%5.2f h (t %.2f h) true S %.0f %.0f %.0f | read %.0f %.0f %.0f | sp %.0f seg %d dwell %d lock %d rt %d%d%d state %d arrival_wait %.0f s stretch %.0f s | duty(avg since last) %.2f %.2f %.2f\n", (t - inj_t) / 3600.0, t / 3600.0, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c, (double)s_ps.zone[2].sensor_node_c,

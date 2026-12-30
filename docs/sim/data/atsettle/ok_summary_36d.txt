@@ -1,0 +1,25 @@
+== mode 36d against 0 (rows: bracket ct level: settle h, end min, kinds, storable)
+  asrun off cone6   settle       ->       end 539 -> 539 (+0) T_test nan -> nan kinds NONE/NO -> NONE/NO [no -> no] 
+  asrun off default settle       -> 0.17  end 449 -> 449 (+0) T_test 779 -> 782 kinds NONE/NO -> NONE/NO [no -> no] 
+  asrun on  cone6   settle       ->       end 599 -> 599 (+0) T_test 887 -> 887 kinds REFUSED -> REFUSED [no -> no] 
+  asrun on  default settle 3.26  -> 0.17  end 854 -> 529 (-325) T_test 779 -> 782 kinds SKIPPED -> SKIPPED [on request -> on request] 
+  high  off cone6   settle 2.05  -> 0.17  end 876 -> 883 (+7) T_test 931 -> 931 kinds REFUSED -> SKIPPED [no -> on request] better storable no -> on request; later by 7 min
+  high  off default settle 3.76  -> 0.22  end 912 -> 629 (-283) T_test 948 -> 945 kinds SKIPPED -> SKIPPED [on request -> on request] 
+  high  on  cone6   settle 2.05  -> 0.17  end 876 -> 883 (+7) T_test 931 -> 931 kinds REFUSED -> SKIPPED [no -> on request] better storable no -> on request; later by 7 min
+  high  on  default settle 3.76  -> 0.22  end 912 -> 629 (-283) T_test 948 -> 945 kinds SKIPPED -> SKIPPED [on request -> on request] 
+  low   off cone6   settle 3.07  -> 0.17  end 960 -> 949 (-11) T_test 1012 -> 1012 kinds REFUSED -> QUICK/Q [no -> on request] better storable no -> on request
+  low   off default settle 2.9   -> 0.16  end 916 -> 638 (-278) T_test 948 -> 949 kinds REFUSED -> SKIPPED [no -> on request] better storable no -> on request
+  low   on  cone6   settle 3.07  -> 0.17  end 960 -> 949 (-11) T_test 1012 -> 1012 kinds REFUSED -> QUICK/Q [no -> on request] better storable no -> on request
+  low   on  default settle 2.9   -> 0.16  end 916 -> 638 (-278) T_test 948 -> 949 kinds REFUSED -> SKIPPED [no -> on request] better storable no -> on request
+  nom   off cone6   settle 2.85  -> 0.17  end 818 -> 907 (+89) T_test 976 -> 976 kinds SKIPPED -> SKIPPED [on request -> on request] later by 89 min
+  nom   off default settle 3.66  -> 0.16  end 872 -> 667 (-205) T_test 948 -> 946 kinds SKIPPED -> SKIPPED [on request -> on request] 
+  nom   on  cone6   settle 2.85  -> 0.17  end 818 -> 907 (+89) T_test 976 -> 976 kinds SKIPPED -> SKIPPED [on request -> on request] later by 89 min
+  nom   on  default settle 3.66  -> 0.16  end 872 -> 667 (-205) T_test 948 -> 946 kinds SKIPPED -> SKIPPED [on request -> on request] 
+  mean end change over rows with a result in both: -120 min (14 rows)
+  fire asrun on  cone -22.41 / -22.82 / -25.08 -> -20.86 / -20.84 / -23.51
+  fire high  off cone -6.32 / -6.48 / -7.62 -> -7.17 / -7.43 / -8.45  WORSE by 0.95
+  fire high  on  cone -5.01 / -5.04 / -6.34 -> -5.60 / -5.74 / -6.92  WORSE by 0.70
+  fire nom   off cone -0.11 / -0.02 / -0.91 -> -0.06 / +0.01 / -0.89
+  fire nom   on  cone -0.11 / -0.02 / -0.91 -> -0.06 / +0.01 / -0.89
+  fire low off: only in mode 36d: +0.26 / +0.21 / -0.16
+  fire low on: only in mode 36d: +0.26 / +0.21 / -0.16

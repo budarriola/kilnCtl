@@ -392,6 +392,8 @@ spare relay is enabled as an aux output yet -- set a zone's type to "On/off devi
 <div id="oorules"></div>
 <button id="addOoBtn" type="button" class="small">+ Add on/off rule</button>
 
+<div id="trimsRow" class="hint" style="display:none;margin-top:1em"><span id="trimsText"></span>
+  <button id="clearTrimsBtn" type="button" class="small">Clear trims</button></div>
 <div style="margin-top:1em">
   <button id="saveBtn" type="button">Save profile</button>
   <button id="newBtn" type="button">New</button>
@@ -413,6 +415,14 @@ var zones = [];
 var zoneCeilings = []; // max_ramp_c_per_hr per zone, parallel to `zones`; 0 = unset
 var RAMP_WARN_FRACTION = 0.8; // mirrors PROFILE_RAMP_WARN_FRACTION in profiles_http.c
 var MAX_SEGMENTS = 12;
+/* Low-hold overshoot hint (neutral note, never blocks saving). Heating
+ * segments that end at or below LOWHOLD_MAX_TARGET_C with a hold, entered
+ * faster than LOWHOLD_MAX_RAMP_C_PER_H, can overshoot the hold on some kilns.
+ * Basis: the simulation study "Low-temperature feedforward study". */
+var LOWHOLD_MAX_TARGET_C = 120;
+var LOWHOLD_MAX_RAMP_C_PER_H = 60;
+var LOWHOLD_CRACK_MIN_C = 85;   // largest simulated overshoot at a fast ramp was about 15 C below boiling
+var LOWHOLD_CRACK_MAX_C = 100;  // boiling at sea level; the crack sentence applies below this
 
 // Owner's request (2026-08-27): relay/IO segments. relayNames/relayOwnedMask
 // come from /api/zones ("relay_names" is dense over KILN_IO_RELAY_COUNT,
@@ -507,7 +517,7 @@ function loadZones() {
     relayOwnedMask = data.relay_zone_owned_mask || 0;
     relayCount = data.relay_count || 4;
     for (var i = 0; i < data.thermo_count; i++) {
-      var zname = data.zones[i].name || ('Zone ' + i);
+      var zname = data.zones[i].name || ('Zone ' + (i + 1));
       zones.push(zname);
       zoneCeilings.push(data.zones[i].max_ramp_c_per_hr || 0);
       if (data.zones[i].zone_type === 1) {
@@ -597,7 +607,7 @@ function updateZoneCeiling() {
     el.textContent = 'Select at least one zone.';
   } else {
     el.textContent = ceiling > 0
-      ? 'Lowest max ramp rate ceiling among selected zones (Settings → Thermocouples & Zones): ' + ceiling + ' °C/hr.'
+      ? 'Lowest max ramp rate ceiling among selected zones (Settings → Thermocouples & Zones): ' + rateTxt(ceiling) + '.'
       : 'No max ramp rate set for the selected zone(s) yet -- ramp feasibility can\'t be checked until one is.';
   }
   document.getElementById('segments').querySelectorAll('.s-ramp').forEach(checkRamp);
@@ -607,9 +617,17 @@ function updateZoneCeiling() {
 // authoritative check to stay on-device (profiles_http.c's
 // PROFILE_RAMP_WARN_FRACTION), which still runs on save regardless of what
 // this shows. This just surfaces the same rule earlier, before a round trip.
+function lowHoldHint(rateC, targetC, holdMin, heating) {
+  // Stored units (C). 0.05 tolerance so exactly 60 C/h typed as 108 F/h does not trigger.
+  // A ramp of 0 means "none" (as fast as possible) and does trigger.
+  if (!heating || !(holdMin > 0) || !(targetC <= LOWHOLD_MAX_TARGET_C)) return '';
+  if (rateC > 0 && rateC <= LOWHOLD_MAX_RAMP_C_PER_H + 0.05) return '';
+  return 'May overshoot this hold by several degrees. ' + window.kcUnit.inputText(LOWHOLD_MAX_RAMP_C_PER_H, 'rate') + ' ' + window.kcUnit.label() +
+    '/h or slower stays closer.' + (targetC >= LOWHOLD_CRACK_MIN_C && targetC < LOWHOLD_CRACK_MAX_C ? ' Damp ware can crack if it passes boiling.' : '');
+}
 function checkRamp(input) {
   var ceiling = currentCeiling();
-  var rate = parseFloat(input.value) || 0;
+  var rate = window.kcUnit.readInput(input, 'rate') || 0; // C/hr
   input.classList.remove('near-ceiling', 'over-ceiling');
   // near-ceiling/over-ceiling are colour-only in the CSS above (border-color,
   // --warn vs --bad) -- WEB_UI_RESPONSIVE.md's colour-contrast audit
@@ -619,29 +637,73 @@ function checkRamp(input) {
   // touching layout or repainting anything -- an empty title below is the
   // "no warning" case and clears whatever the previous state left behind.
   input.title = '';
-  if (ceiling <= 0 || rate <= 0) return;
-  if (rate > ceiling) {
-    input.classList.add('over-ceiling');
-    input.title = 'Over the ' + ceiling + ' °C/hr ramp ceiling for the selected zone(s).';
-  } else if (rate > RAMP_WARN_FRACTION * ceiling) {
-    input.classList.add('near-ceiling');
-    input.title = 'Near the ' + ceiling + ' °C/hr ramp ceiling for the selected zone(s).';
+  // The ceiling limits heating only (coolgate): a segment whose target is below the previous segment's target
+  // is a cool, which a kiln cannot be forced to do faster than it can, so it is never marked.
+  var tgts = document.getElementById('segments').querySelectorAll('.s-target');
+  var seg = input.closest('.seg');
+  var tgtIn = seg ? seg.querySelector('.s-target') : null;
+  var cooling = false, heating = true; // equal targets: neither (a second hold at the same level)
+  for (var ti = 1; tgtIn && ti < tgts.length; ti++) {
+    if (tgts[ti] !== tgtIn) continue;
+    var rise = (window.kcUnit.readInput(tgtIn, 'abs') || 0) - (window.kcUnit.readInput(tgts[ti - 1], 'abs') || 0);
+    if (rise < 0) cooling = true;
+    heating = rise > 0;
+  }
+  if (!cooling && ceiling > 0 && rate > 0) {
+    if (rate > ceiling) {
+      input.classList.add('over-ceiling');
+      input.title = 'Over the ' + rateTxt(ceiling) + ' ramp ceiling for the selected zone(s).';
+    } else if (rate > RAMP_WARN_FRACTION * ceiling) {
+      input.classList.add('near-ceiling');
+      input.title = 'Near the ' + rateTxt(ceiling) + ' ramp ceiling for the selected zone(s).';
+    }
+  }
+  // Ceiling messages come first; the overshoot hint follows (title + visible note).
+  var dwellIn = seg ? seg.querySelector('.s-dwell') : null;
+  var hint = (tgtIn && dwellIn) ? lowHoldHint(rate, window.kcUnit.readInput(tgtIn, 'abs') || 0, Number(dwellIn.value) || 0, heating) : '';
+  if (hint) input.title = input.title ? input.title + ' ' + hint : hint;
+  if (seg) {
+    var note = seg.querySelector('.s-lowhint');
+    if (hint && !note) {
+      note = document.createElement('p');
+      note.className = 'hint s-lowhint';
+      seg.appendChild(note);
+    }
+    if (note) { note.textContent = hint; note.hidden = !hint; }
   }
 }
 
-// Deliberately NOT run through kcUnit here (UI_PLAN.md item 2's own
-// "conversion is display-only" rule): this is a user-entered/edited form
-// input whose raw value gets POSTed straight to /api/profile as seg*_target,
-// and profiles_http.c has always taken that number as Celsius. Converting
-// what's typed here without also converting it back before the POST would
-// silently double-apply a °F/°C error into a real firing setpoint -- exactly
-// the hazard the task called out. The label spells out "&deg;C" explicitly
-// so an operator with the toggle set to °F still knows what unit to type.
-// Ramp/dwell fields -- unchanged from before this pass, just factored out so
-// segmentRow() can pick between this and ioFieldsHtml() by kind.
+// Owner decision 2026-12-05: the selected C/F unit applies to every typed
+// temperature too. Target is an 'abs' input, Ramp a 'rate' input (deg/hr, no
+// +32); both are rendered with kcUnit.inputAttrs() and read back in C with
+// kcUnit.readInput() (an untouched box returns the stored C exactly), so the
+// POST to /api/profile stays in C. Labels carry a .kc-ul span that
+// refreshUnitLabels() rewrites on kcunitchange.
+function unitLabelText(kind) {
+  return window.kcUnit.label() + (kind === 'rate' ? '/hr' : '');
+}
+function unitLabelHtml(kind) {
+  return '<span class="kc-ul" data-ukind="' + kind + '">' + unitLabelText(kind) + '</span>';
+}
+function refreshUnitLabels() {
+  document.querySelectorAll('.kc-ul').forEach(function (el) {
+    el.textContent = unitLabelText(el.getAttribute('data-ukind'));
+  });
+}
+// "100 °C/hr" / "180 °F/hr" for a C/hr value.
+function rateTxt(cPerHr) {
+  return window.kcUnit.inputText(cPerHr, 'rate') + ' ' + unitLabelText('rate');
+}
+// Input value in C for the POST ('' when empty/invalid, as the raw .value was).
+function cFieldVal(el, kind) {
+  var v = window.kcUnit.readInput(el, kind);
+  return isNaN(v) ? '' : Math.round(v * 1000) / 1000;
+}
+// Ramp/dwell fields -- factored out so segmentRow() can pick between this and
+// ioFieldsHtml() by kind.
 function rampFieldsHtml(seg) {
-  return '<div><label>Target &deg;C</label><input type="number" step="1" class="s-target" value="' + (Number(seg.target_c) || 0) + '"></div>' +
-    '<div><label>Ramp &deg;C/hr (0=none)</label><input type="number" step="1" class="s-ramp" value="' + (Number(seg.ramp_c_per_hr) || 0) + '"></div>' +
+  return '<div><label>Target ' + unitLabelHtml('abs') + '</label><input type="number" step="1" class="s-target"' + window.kcUnit.inputAttrs(Number(seg.target_c) || 0, 'abs') + '></div>' +
+    '<div><label>Ramp ' + unitLabelHtml('rate') + ' (0=none)</label><input type="number" step="1" class="s-ramp"' + window.kcUnit.inputAttrs(Number(seg.ramp_c_per_hr) || 0, 'rate') + '></div>' +
     '<div><label>Dwell min</label><input type="number" step="1" class="s-dwell" value="' + (Number(seg.dwell_min) || 0) + '"></div>';
 }
 
@@ -700,7 +762,9 @@ function ioFieldsHtml(seg) {
       '<p class="hint">Default: forced OFF like every other relay/IO when a run ends. Checking this ' +
       'leaves it energized in its last commanded state instead -- only usable for a non-blocking ' +
       'segment commanding ON, and only honored if the run finishes cleanly (a fault, halt or pause ' +
-      'still forces off). The heating elements on this board are live.</p></div>';
+      'still forces off). The heating elements on this board are live.</p>' +
+      '<p class="hint">A vent or fan wired through a current sensor that draws more than about 2 A stops the firing with ' +
+      'safety trip S3, so wire it past the sensor.</p></div>';
 }
 
 // Enforces the same combination validate_io_segment() enforces server-side
@@ -735,6 +799,10 @@ function renderSegFields(fields, kind, seg) {
     fields.innerHTML = rampFieldsHtml(seg);
     var rampInput = fields.querySelector('.s-ramp');
     rampInput.addEventListener('input', function () { checkRamp(rampInput); });
+    var tgtInput = fields.querySelector('.s-target');
+    if (tgtInput) tgtInput.addEventListener('input', function () { document.getElementById('segments').querySelectorAll('.s-ramp').forEach(checkRamp); });
+    var dwellInput = fields.querySelector('.s-dwell');
+    if (dwellInput) dwellInput.addEventListener('input', function () { checkRamp(rampInput); });
     checkRamp(rampInput);
   }
 }
@@ -834,8 +902,8 @@ function segRowToData(row) {
   var sDwellEl = row.querySelector('.s-dwell');
   return {
     kind: 0,
-    target_c: targetEl ? targetEl.value : undefined,
-    ramp_c_per_hr: rampEl ? rampEl.value : undefined,
+    target_c: targetEl ? window.kcUnit.readInput(targetEl, 'abs') : undefined,
+    ramp_c_per_hr: rampEl ? window.kcUnit.readInput(rampEl, 'rate') : undefined,
     dwell_min: sDwellEl ? sDwellEl.value : undefined,
   };
 }
@@ -895,7 +963,7 @@ function drawSegPreview(points) {
   });
   if (tMax <= tMin) tMax = tMin + 1; // degenerate (all-flat/zero-duration) -- keep the axes finite
   // Owner request 2026-09-28: never span less than 5 degrees vertically
-  // (this sketch labels in C, so 5 C) -- same rule as main_page.html's
+  // (computed in C, so 5 C; axis labels are converted for display) -- same rule as main_page.html's
   // widenRangeToMinSpan(); also covers the old flat-data case.
   if (vMax - vMin < 5) { var vMid = (vMax + vMin) / 2; vMin = vMid - 2.5; vMax = vMid + 2.5; }
 
@@ -906,10 +974,10 @@ function drawSegPreview(points) {
   ctx.strokeRect(padL, padT, plotW, plotH);
 
   ctx.fillStyle = muted; ctx.font = '9px sans-serif';
-  ctx.fillText(vMax.toFixed(0) + '°C', 2, padT + 8);
-  ctx.fillText(vMin.toFixed(0) + '°C', 2, padT + plotH);
+  ctx.fillText(window.kcUnit.fmt(vMax, 0), 2, padT + 8);
+  ctx.fillText(window.kcUnit.fmt(vMin, 0), 2, padT + plotH);
   ctx.fillText('0 min', padL, cssH - 3);
-  ctx.fillText(tMax.toFixed(0) + ' min', cssW - padR - 30, cssH - 3);
+  ctx.fillText(window.kcDurMin(Math.round(tMax)), cssW - padR - 30, cssH - 3);
 
   ctx.beginPath();
   points.forEach(function (p, i) {
@@ -939,7 +1007,7 @@ function segmentRow(seg) {
       '<button type="button" class="small remove">&times;</button>' +
     '</div>' +
     '<div class="fields"></div>';
-  div.querySelector('.remove').addEventListener('click', function () { div.remove(); renderSegPreview(); refreshOoUi(); });
+  div.querySelector('.remove').addEventListener('click', function () { div.remove(); renderSegPreview(); refreshOoUi(); document.getElementById('segments').querySelectorAll('.s-ramp').forEach(checkRamp); });
   var fields = div.querySelector('.fields');
   renderSegFields(fields, kind, seg);
   div.querySelector('.seg-kind').addEventListener('change', function (ev) {
@@ -1032,7 +1100,7 @@ function ooZoneOptionsHtml(selected) {
     html += '<option value="' + selN + '" selected data-oo-stale="1">' +
             (ooIsAuxTarget(selN)
               ? 'Aux relay ' + (selN - AUX_RULE_BASE + 1) + ' (not an enabled aux output)'
-              : 'Zone ' + selN + ' (no longer an on/off zone)') + '</option>';
+              : 'Zone ' + (selN + 1) + ' (no longer an on/off zone)') + '</option>';
   }
   if (html === '') html = '<option value="">(none)</option>';
   return html;
@@ -1128,14 +1196,9 @@ function ooRuleFieldsHtml(r) {
         '<option value="1"' + (tempCmp === 1 ? ' selected' : '') + '>This zone\'s measured T is ABOVE</option>' +
         '<option value="2"' + (tempCmp === 2 ? ' selected' : '') + '>This zone\'s measured T is BELOW</option>' +
       '</select></div>' +
-      '<div><label>Threshold &deg;C</label>' +
-      /* Deliberately NOT run through kcUnit, matching rampFieldsHtml's own
-         "Target °C" input above (that field's comment: this editor's numeric
-         inputs are Celsius-only; only READ-ONLY previews (segmentTableHtml())
-         convert for display) -- one convention for every editable degree
-         field on this page, not two. */
-      '<input type="number" step="1" class="oo-tempval" value="' + tempC +
-      '"' + (tempCmp === 0 ? ' disabled' : '') + '></div>' +
+      '<div><label>Threshold ' + unitLabelHtml('abs') + '</label>' +
+      '<input type="number" step="1" class="oo-tempval"' + window.kcUnit.inputAttrs(tempC, 'abs') +
+      (tempCmp === 0 ? ' disabled' : '') + '></div>' +
     '</div>' +
     '<div class="oo-row2">' +
       '<div><label>Time window start (s into segment)</label>' +
@@ -1159,7 +1222,7 @@ var OO_INFO = {
     'server-side, most importantly a heater. An aux output with a temperature condition needs a ' +
     'thermocouple zone set on the aux output.',
   ooPhase: 'Which part of the step this rule may fire in. Leave both unchecked to allow either.',
-  ooDir: 'Whether the shared ramp/dwell target is rising, falling, or unchanged tick-to-tick. Leave all ' +
+  ooDir: 'Whether the shared ramp/dwell target is rising, falling, or unchanged from one check to the next. Leave all ' +
     'unchecked to allow any direction.',
   ooTemp: 'Compares this device\'s OWN zone\'s measured temperature against a threshold. "(none)" drops ' +
     'this axis out of the condition entirely (always true).',
@@ -1191,7 +1254,7 @@ var OO_DIR_NAMES = { 1: 'heating', 2: 'cooling', 4: 'flat' };
 // Save will actually serialize -- no separate state to keep in sync.
 function ooUpdateSummary(row) {
   var zoneIdx = parseInt(row.querySelector('.oo-zone').value, 10);
-  var zoneName = 'Zone ' + zoneIdx;
+  var zoneName = 'Zone ' + (zoneIdx + 1);
   if (ooIsAuxTarget(zoneIdx)) zoneName = 'Aux relay ' + (zoneIdx - AUX_RULE_BASE + 1);
   onOffZones.forEach(function (z) { if (z.index === zoneIdx) zoneName = z.name; });
   var segIdx = parseInt(row.querySelector('.oo-segment').value, 10);
@@ -1205,7 +1268,8 @@ function ooUpdateSummary(row) {
     dirNames.push(OO_DIR_NAMES[v]);
   });
   var tempCmp = parseInt(row.querySelector('.oo-tempcmp').value, 10);
-  var tempVal = row.querySelector('.oo-tempval').value;
+  var tempVal = window.kcUnit.inputText(window.kcUnit.readInput(row.querySelector('.oo-tempval'), 'abs')); // shown in the selected unit
+  var uLbl = window.kcUnit.label();
   var startS = parseInt(row.querySelector('.oo-start').value, 10) || 0;
   var stopS = parseInt(row.querySelector('.oo-stop').value, 10) || 0;
   var invert = row.querySelector('.oo-invert').checked;
@@ -1213,8 +1277,8 @@ function ooUpdateSummary(row) {
 
   var cond = 'during ' + (OO_PHASE_LABEL[phase] || 'any phase');
   cond += ' while ' + (dirNames.length ? dirNames.join(' or ') : 'any direction');
-  if (tempCmp === 1) cond += ', T ≥ ' + tempVal + '°C';
-  else if (tempCmp === 2) cond += ', T ≤ ' + tempVal + '°C';
+  if (tempCmp === 1) cond += ', T ≥ ' + tempVal + uLbl;
+  else if (tempCmp === 2) cond += ', T ≤ ' + tempVal + uLbl;
   if (startS > 0 || stopS > 0) {
     cond += ', ' + startS + '-' + (stopS > 0 ? stopS : 'end') + 's into the step';
   }
@@ -1276,7 +1340,7 @@ function ooRulesToParams() {
   rows.forEach(function (row, i) {
     var tempCmp = parseInt(row.querySelector('.oo-tempcmp').value, 10) || 0;
     var tempSource = tempCmp === 0 ? 0 : 1;
-    var tempC = tempCmp === 0 ? 0 : (parseFloat(row.querySelector('.oo-tempval').value) || 0); // Celsius-only input, see ooRuleFieldsHtml()
+    var tempC = tempCmp === 0 ? 0 : (cFieldVal(row.querySelector('.oo-tempval'), 'abs') || 0); // C via readInput; blank refused in ooRuleProblem()
     var phase = 0;
     row.querySelectorAll('.oo-phase:checked').forEach(function (cb) { phase |= parseInt(cb.value, 10); });
     var dir = 0;
@@ -1289,6 +1353,7 @@ function ooRulesToParams() {
     params.push('rule' + i + '_temp_source=' + tempSource);
     params.push('rule' + i + '_temp_cmp=' + tempCmp);
     params.push('rule' + i + '_temp_c=' + tempC);
+    /* WIZ2-R2 M1: a blank time is refused in ooRuleProblem(), never sent as 0 (on from the step start to its end). */
     params.push('rule' + i + '_time_start_s=' + (parseInt(row.querySelector('.oo-start').value, 10) || 0));
     params.push('rule' + i + '_time_stop_s=' + (parseInt(row.querySelector('.oo-stop').value, 10) || 0));
     params.push('rule' + i + '_invert=' + (row.querySelector('.oo-invert').checked ? 1 : 0));
@@ -1302,6 +1367,20 @@ function ooRulesToParams() {
 // the first problem as a message, or '' when every row is fine. The server
 // re-validates (profiles_http.c); this only keeps an obviously bad rule from
 // being sent.
+/* WIZ2-R2 M1: an empty number is never stored as 0 or a default. The first empty step number or a number that was not
+ * understood (kcNumberComma.pending) is named; '' when all are filled. */
+function stepNumberProblem() {
+  var p = (window.kcNumberComma ? window.kcNumberComma.pendingText() : "");
+  if (p) return p;
+  var bad = '';
+  document.querySelectorAll('#segments .seg').forEach(function (row, i) {
+    [['.s-target', 'Target'], ['.s-ramp', 'Ramp'], ['.s-dwell', 'Dwell min'], ['.io-dwell', 'Hold minutes']].forEach(function (f) {
+      var el = row.querySelector(f[0]);
+      if (!bad && el && String(el.value).trim() === '') bad = 'Step ' + (i + 1) + ': "' + f[1] + '" is empty. Type a number (0 is allowed).';
+    });
+  });
+  return bad;
+}
 function ooRuleProblem() {
   var problem = '';
   document.querySelectorAll('#oorules .oorule').forEach(function (row, i) {
@@ -1312,6 +1391,10 @@ function ooRuleProblem() {
       return;
     }
     var cmp = parseInt(row.querySelector('.oo-tempcmp').value, 10) || 0;
+    var pre = 'On/off rule ' + (i + 1) + ': ';
+    if (cmp !== 0 && String(row.querySelector('.oo-tempval').value).trim() === '') { problem = pre + 'the temperature is empty. Type a temperature.'; return; }
+    if (String(row.querySelector('.oo-start').value).trim() === '') { problem = pre + 'the start time is empty. Type 0 to start with the step.'; return; }
+    if (String(row.querySelector('.oo-stop').value).trim() === '') { problem = pre + 'the stop time is empty. Type a number of seconds (0 if the rule has no stop time).'; return; }
     var t = ooAuxTempProblem(zone, cmp);
     if (t) problem = 'On/off rule ' + (i + 1) + ': ' + t;
   });
@@ -1382,7 +1465,42 @@ window.addEventListener('beforeunload', function (e) {
   return '';
 });
 
+// WP10: the per-zone peak trims (profile v5 zone_trim_c, deg C deltas) as read-only text in the selected unit; '' when there are none.
+// One decimal while |delta| < 1 in that unit, never "+0". Same text on the live-edit page and the profile editor.
+// WP10b: names (optional) are the zone names by index; a zone is printed by its name ("Top +6 C"), "Zone N" when the name is not known, never a bare 0-based index.
+function trimsText(p, names) {
+  var t = p && Array.isArray(p.zone_trim_c) ? p.zone_trim_c : [];
+  var parts = [];
+  for (var i = 0; i < t.length && i < 3; i++) {
+    var v = Number(t[i]);
+    if (!isFinite(v) || Math.abs(v) < 0.05) continue;
+    var shown = window.kcUnit.toDisplay(v, 'delta');
+    var s = window.kcUnit.fmt(v, (shown !== null && Math.abs(shown) < 1) ? 1 : 0, 'delta');
+    var zn = names && names[i] ? String(names[i]) : 'Zone ' + (i + 1);
+    parts.push(zn + ' ' + (v > 0 && s.charAt(0) !== '-' ? '+' : '') + s);
+  }
+  if (!parts.length) return '';
+  var seg = p && typeof p.trim_seg === 'number' && p.trim_seg >= 0 && p.trim_seg < 255 ? ' at the peak (segment ' + (p.trim_seg + 1) + ')' : '';
+  return parts.join(', ') + seg;
+}
+
+var editingTrims = null;    /* the stored zone_trim_c / trim_seg of the profile being edited (read only here) */
+var clearTrimsPending = false; /* "Clear trims" pressed: the next save sends clear_trims=1 */
+function renderTrimsRow() {
+  var txt = editingTrims ? trimsText(editingTrims, zones) : '';
+  document.getElementById('trimsRow').style.display = txt ? '' : 'none';
+  document.getElementById('trimsText').textContent = txt ? 'Cone-check trims (read only): ' + txt + (clearTrimsPending ? ' -- will be cleared when you save.' : '.') : '';
+  document.getElementById('clearTrimsBtn').disabled = clearTrimsPending;
+  document.getElementById('clearTrimsBtn').style.display = window.kcSessionRole === 'admin' ? '' : 'none'; /* admin write: no button for anyone else */
+}
+document.getElementById('clearTrimsBtn').addEventListener('click', function () { clearTrimsPending = true; kcDirty = true; renderTrimsRow(); });
+/* The role can arrive after the first render (app.js polls it); app.js fires kc-admin-role when it first becomes admin. */
+window.addEventListener('kc-admin-role', function () { renderTrimsRow(); });
+
 function resetEditor() {
+  editingTrims = null;
+  clearTrimsPending = false;
+  renderTrimsRow();
   editingId = null;
   editingRev = null;
   editingName = null;
@@ -1994,7 +2112,7 @@ function ioSegmentText(seg) {
   var t = seg.io_target || 0;
   var name = (t >= 11) ? ('IO_' + (t - 10)) : (relayNames[t - 1] || ('Relay ' + t));
   var txt = name + ' ' + (seg.io_state ? 'ON' : 'OFF');
-  if (seg.dwell_min) txt += ' for ' + seg.dwell_min + ' min';
+  if (seg.dwell_min) txt += ' for ' + window.kcDurMin(seg.dwell_min);
   txt += (seg.io_blocking === 0) ? ' (runs with the next step)' : ' (waits here)';
   return txt;
 }
@@ -2003,13 +2121,9 @@ function ioSegmentText(seg) {
  * (owner request 2026-09-18 -- the two lists are meant to look the same, so
  * there is one builder, not two that drift apart).
  *
- * Ramp rate stays in raw °C/hr -- it is a RATE, not a temperature reading,
- * and this table's own header names the unit explicitly, so it is left out
- * of the °C/°F toggle (UI_PLAN.md item 7 is about temperatures, not every
- * number with a degree symbol in it anywhere). Target is a genuine
- * temperature and does convert. Neither is a live device reading, so no
- * kc-live-value here -- just unit-converted like every other on-screen °C
- * figure. */
+ * Ramp rate is a 'rate' (deg/hr: x9/5 in F, no +32), Target is 'abs'; both
+ * follow the selected unit and the header names it. Neither is a live device
+ * reading, so no kc-live-value here. */
 function segmentTableHtml(segments) {
   var rows = '';
   (segments || []).forEach(function (seg, i) {
@@ -2020,11 +2134,11 @@ function segmentTableHtml(segments) {
               window.kcEscapeHtml(ioSegmentText(seg)) + '</td></tr>';
       return;
     }
-    rows += '<tr' + cls + '><td>' + (i + 1) + '</td><td>' + rampText(seg.ramp_c_per_hr) +
-            '</td><td>' + window.kcUnit.toDisplay(seg.target_c).toFixed(0) + '</td><td>' + (Number(seg.dwell_min) || 0) + '</td></tr>';
+    rows += '<tr' + cls + '><td>' + (i + 1) + '</td><td>' + rampText(seg.ramp_c_per_hr > 0 ? window.kcUnit.inputText(seg.ramp_c_per_hr, 'rate') : 0) +
+            '</td><td>' + window.kcUnit.toDisplay(seg.target_c).toFixed(0) + '</td><td>' + window.kcEscapeHtml(window.kcDurMin(Number(seg.dwell_min) || 0)) + '</td></tr>';
   });
-  return '<table><tr><th>Step</th><th>Ramp &deg;C/hr</th><th>Target ' + window.kcUnit.label() + '</th>' +
-         '<th>Hold min</th></tr>' + rows + '</table>';
+  return '<table><tr><th>Step</th><th>Ramp ' + window.kcUnit.label() + '/hr</th><th>Target ' + window.kcUnit.label() + '</th>' +
+         '<th>Hold</th></tr>' + rows + '</table>';
 }
 
 /* Saving with a builtin id means "copy into the first free user slot" (the
@@ -2050,13 +2164,13 @@ function copyBuiltin(p) {
   msg.textContent = 'Copying…';
   fetch('/api/profile', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: params.join('&'),
-  }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+  }).then(function (r) { return readAnswer(r); })
     .then(function (res) {
       if (!res.ok || res.data.ok === false) {
         msg.innerHTML = '<span class="err">' + window.kcEscapeHtml(res.data.reason || res.data.error || 'copy failed') + '</span>';
         return;
       }
-      msg.textContent = 'Saved a copy into profile slot ' + res.data.id + '.';
+      msg.textContent = 'Saved a copy as profile number ' + res.data.id + '.';
       refreshAll();
     }).catch(function (authErr) {
       if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(authErr)) return;
@@ -2123,6 +2237,9 @@ function editProfile(id) {
     p.segments.forEach(function (seg) { container.appendChild(segmentRow(seg)); });
     renderSegPreview();
     loadOoRulesIntoEditor(p.on_off_rules || []);
+    editingTrims = { zone_trim_c: p.zone_trim_c, trim_seg: p.trim_seg };
+    clearTrimsPending = false;
+    renderTrimsRow();
     kcDirty = false;
     document.getElementById('msg').innerHTML = '';
     window.scrollTo(0, document.body.scrollHeight);
@@ -2216,7 +2333,7 @@ function importBundle(profiles, msg) {
     }
     fetch('/api/profile/import', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(profiles[i]),
-    }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    }).then(function (r) { return readAnswer(r); })
       .then(function (res) { if (res.ok && res.data.ok !== false) ok++; else fail++; })
       .catch(function () { fail++; })
       .then(function () { next(i + 1); });
@@ -2248,13 +2365,13 @@ document.getElementById('importFile').addEventListener('change', function (evt) 
     msg.textContent = 'Importing…';
     fetch('/api/profile/import', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(check.data),
-    }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    }).then(function (r) { return readAnswer(r); })
       .then(function (res) {
         if (!res.ok || res.data.ok === false) {
           msg.innerHTML = '<span class="err">' + window.kcEscapeHtml(res.data.reason || res.data.error || 'Import failed.') + '</span>';
           return;
         }
-        msg.textContent = 'Imported into profile slot ' + res.data.id + '.';
+        msg.textContent = 'Imported as profile number ' + res.data.id + '.';
         refreshAll();
       }).catch(function (authErr) {
         if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(authErr)) return;
@@ -2306,8 +2423,8 @@ document.getElementById('saveBtn').addEventListener('click', function () {
       params.push('seg' + i + '_io_leave_on=' + (row.querySelector('.io-leave').checked ? '1' : '0'));
       params.push('seg' + i + '_dwell=' + row.querySelector('.io-dwell').value);
     } else {
-      params.push('seg' + i + '_target=' + row.querySelector('.s-target').value);
-      params.push('seg' + i + '_ramp=' + row.querySelector('.s-ramp').value);
+      params.push('seg' + i + '_target=' + cFieldVal(row.querySelector('.s-target'), 'abs'));
+      params.push('seg' + i + '_ramp=' + cFieldVal(row.querySelector('.s-ramp'), 'rate'));
       params.push('seg' + i + '_dwell=' + row.querySelector('.s-dwell').value);
     }
   });
@@ -2322,17 +2439,18 @@ document.getElementById('saveBtn').addEventListener('click', function () {
       'longer an on/off device -- fix or remove that rule before saving.</span>';
     return;
   }
-  var ooBad = ooRuleProblem();
+  var ooBad = stepNumberProblem() || ooRuleProblem();
   if (ooBad) {
     msg.innerHTML = '<span class="err">' + window.kcEscapeHtml(ooBad) + '</span>';
     return;
   }
   params = params.concat(ooRulesToParams());
+  if (clearTrimsPending) params.push('clear_trims=1');
   msg.textContent = 'Saving…';
   var savedEditSeq = kcEditSeq;
   fetch('/api/profile', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: params.join('&'),
-  }).then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
+  }).then(function (r) { return readAnswer(r); })
     .then(function (result) {
       if (result.data && result.data.error === 'profile_changed') {
         msg.innerHTML = '<span class="err">Not saved: this profile was changed or deleted elsewhere since you opened it. ' +
@@ -2351,6 +2469,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
       msg.innerHTML = html;
       editingId = result.data.id;
       editingRev = (typeof result.data.slot_rev === 'number') ? result.data.slot_rev : null;
+      if (clearTrimsPending || result.data.trims_cleared === true) { editingTrims = null; clearTrimsPending = false; renderTrimsRow(); }
       editingName = null; /* the board may normalise the saved name; the rev alone guards the next save */
       /* Edits typed while the save was in flight are not in what was saved: keep the guard armed for them. */
       if (kcEditSeq === savedEditSeq) kcDirty = false;
@@ -2362,7 +2481,27 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     });
 });
 
-loadZones().then(function () { resetEditor(); refreshAll(); });
+/* Read a board answer. The board answers in JSON; when it does not (a plain-text refusal, a proxy page), say what
+   happened in plain words instead of letting the failed parse look like a lost connection. */
+function readAnswer(r) {
+  return r.text().then(function (t) {
+    var d = null;
+    try { d = JSON.parse(t); } catch (e) { d = null; }
+    if (d === null || typeof d !== 'object') {
+      var why = r.status === 413 ? 'This profile is too large for the board to accept. Remove some steps or rules and try again.'
+        : (r.ok ? 'The board answered in a way this page does not understand. Reload the list to see whether it was saved.'
+          : 'The board answered, but refused the request (HTTP ' + r.status + (t ? ': ' + String(t).slice(0, 120) : '') + ').');
+      d = { ok: false, error: why };
+    }
+    return { ok: r.ok, data: d };
+  });
+}
+
+/* Deferred: app.js is <script defer>, so window.kcUnit etc. do not exist while this inline script runs
+   (the loadZones() fetch can resolve first and resetEditor() renders unit labels). */
+function bootPage() { loadZones().then(function () { resetEditor(); refreshAll(); }); }
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPage);
+else bootPage();
 
 // UI_PLAN.md item 7: re-render Target columns in the new unit immediately on
 // toggle. renderList()/renderFavorites() rebuild from the already-fetched
@@ -2370,7 +2509,11 @@ loadZones().then(function () { resetEditor(); refreshAll(); });
 // re-reads window.kcUnit at render time, so a fresh build picks up the new
 // unit; any row expanded before the toggle just collapses back to unopened,
 // the same as it already did for the catalogue pre-combination.
-window.addEventListener('kcunitchange', function () { renderList(); renderFavorites(); renderRecent(); });
+window.addEventListener('kcunitchange', function () {
+  renderList(); renderFavorites(); renderRecent();
+  refreshUnitLabels(); updateZoneCeiling(); renderSegPreview();
+  document.querySelectorAll('#oorules .oorule').forEach(ooUpdateSummary);
+});
 
 document.getElementById('profileFilter').addEventListener('input', function (e) {
   filterQuery = e.target.value;

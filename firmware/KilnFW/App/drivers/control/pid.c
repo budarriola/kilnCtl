@@ -3,23 +3,32 @@
 #include <math.h>
 #include <string.h>
 
-/* ki-blowup guard (separate concern from the hold/climb floor change this
- * file also carries -- see both call sites' comments): the floor division
- * (-ff_hold / ki, formerly -ff_u / ki) is guarded against ki == 0 but was
- * NOT guarded against a small POSITIVE ki. Note the failure mode is NOT
- * primarily that ki*integral (the duty-space i_term) comes out too large --
- * i_term == -ff_hold by construction right after the floor applies, which is
- * an entirely ordinary duty-scale number regardless of ki. The failure mode
- * is that the RAW state->integral = -ff_hold/ki itself becomes enormous for
- * a small ki (e.g. ff_hold=0.5, ki=1e-6 -> integral=-500000), which then
- * feeds pid_rescale_integral_for_new_ki() (state->integral *= old_ki/new_ki)
- * -- a further ki change can blow that raw value up again, and float32
- * precision on an accumulator that size is already poor long before that.
- * So this bounds the RAW integral magnitude directly, not a duty-space
- * quantity -- no legitimate accumulation (a realistic ki together with a
- * duty-scale floor) should ever need |integral| anywhere near this bound;
- * anything reaching it is the small-ki blowup, not a real control need. */
-#define PID_INTEGRAL_RAW_ABS_BOUND 100000.0f
+/* Limits on the integral (ki-blowup guard).  The hold/climb floor divides by ki (-ff_hold / ki); that division is guarded against ki == 0, but for a small positive ki the raw
+ * integral itself becomes enormous (ff_hold 0.5, ki 1e-6 -> -500000), and pid_rescale_integral_for_new_ki() (integral *= old_ki / new_ki) can blow it up again on a later ki change.
+ *
+ * POSITIVE side (pid_integral_abs_bound): the bound is on the duty-space term ki * integral, the output range (|ki * integral| <= 1), not on the raw integral (TCGAP, 2026-12-27):
+ * a raw bound of 1e5 cut the I term of a slow zone (ki 1.07e-6) to 0.107 where 0.354 was needed, and its duty sat at 0.77 instead of 1.00 for hours after a re-seed. A rescale
+ * keeps ki * integral, so nothing compounds in duty space. PID_INTEGRAL_RAW_ABS_BACKSTOP only guards float range for a ki that is practically zero.
+ *
+ * NEGATIVE side (pid_integral_neg_bound): min(1 / ki, 1e5). So for ki up to 1e-5 the limit is the old raw 1e5; for ki ABOVE 1e-5 it is 1 / ki, tighter than the old limit (owner and
+ * preset ki are 1.07e-6 to 5.5e-6, so they keep 1e5). The raw 1e5 is kept there because it is also the -hold floor, which a resume seeds at duty 0, and a floor of the full
+ * -hold / ki took a slow zone hours to integrate away (measured: a 60 s pause at 1000 C ended a firing 6 cones short). */
+#define PID_INTEGRAL_RAW_ABS_BACKSTOP 1.0e12f
+
+static float pid_integral_abs_bound(float ki)
+{
+    if (!(ki > 0.0f)) {
+        return 0.0f;
+    }
+    float bound = 1.0f / ki;
+    return (bound > PID_INTEGRAL_RAW_ABS_BACKSTOP) ? PID_INTEGRAL_RAW_ABS_BACKSTOP : bound;
+}
+
+/* See the block above: min(1 / ki, 1e5). */
+static float pid_integral_neg_bound(float ki)
+{
+    return fminf(pid_integral_abs_bound(ki), 1.0e5f);
+}
 
 void pid_reset(pid_state_t *state)
 {
@@ -33,6 +42,9 @@ void pid_reseed_derivative(pid_state_t *state, float measurement)
     }
     state->prev_measurement = measurement;
     state->d_filtered = 0.0f;
+    state->close_rate_f = 0.0f; /* E3z-F3: paired with d_filtered (reset-one-side class) */
+    state->prev_sp_valid = false;
+    state->freeze_latched = false;
 }
 
 void pid_seed_bumpless(pid_state_t *state, const pid_cfg_t *cfg, float setpoint, float measurement,
@@ -40,6 +52,9 @@ void pid_seed_bumpless(pid_state_t *state, const pid_cfg_t *cfg, float setpoint,
 {
     state->prev_measurement = measurement;
     state->d_filtered = 0.0f;
+    state->close_rate_f = 0.0f; /* E3z-F3: paired with d_filtered */
+    state->prev_sp_valid = false;
+    state->freeze_latched = false;
     float p_term = cfg->kp * (cfg->b * setpoint - measurement);
     float integral_needed = (cfg->ki > 0.0f) ? (u_desired - p_term - ff_u) / cfg->ki : 0.0f;
     /* Same floor pid_update_terms() enforces every tick: the integral may
@@ -57,15 +72,16 @@ void pid_seed_bumpless(pid_state_t *state, const pid_cfg_t *cfg, float setpoint,
         integral_needed = integral_floor;
     }
     /* ki-blowup guard (separate from the hold/climb change above) -- see
-     * PID_INTEGRAL_RAW_ABS_BOUND's doc comment at the top of this file: a
+     * duty-space bound (pid_integral_abs_bound)'s doc comment at the top of this file: a
      * small (positive or negative-approaching) ki makes integral_needed a
      * huge RAW integral even for a modest u_desired/ff_hold. Bound the raw
-     * magnitude directly, both directions -- the hazard (compounding via
-     * pid_rescale_integral_for_new_ki()) is symmetric. */
-    if (integral_needed < -PID_INTEGRAL_RAW_ABS_BOUND) {
-        integral_needed = -PID_INTEGRAL_RAW_ABS_BOUND;
-    } else if (integral_needed > PID_INTEGRAL_RAW_ABS_BOUND) {
-        integral_needed = PID_INTEGRAL_RAW_ABS_BOUND;
+     * magnitude directly: positive side by the duty-space bound, negative side
+     * by the same bound but never beyond the old raw 1e5 (pid_integral_neg_bound). */
+    const float integral_bound = pid_integral_abs_bound(cfg->ki);
+    if (integral_needed < -pid_integral_neg_bound(cfg->ki)) {
+        integral_needed = -pid_integral_neg_bound(cfg->ki);
+    } else if (integral_needed > integral_bound) {
+        integral_needed = integral_bound;
     }
     state->integral = integral_needed;
     state->initialized = true;
@@ -77,15 +93,16 @@ void pid_rescale_integral_for_new_ki(pid_state_t *state, float old_ki, float new
         return; /* nothing sensible to rescale against/onto, or nothing changed */
     }
     double rescaled = state->integral * (double)old_ki / (double)new_ki;
-    /* ki-blowup guard -- see PID_INTEGRAL_RAW_ABS_BOUND's doc comment at the
+    /* ki-blowup guard -- see duty-space bound (pid_integral_abs_bound)'s doc comment at the
      * top of this file. This function is the compounding path the guard's
      * doc comment names explicitly: a ki drop rescales an already-large raw
      * integral even larger, and a further ki drop compounds it again. Bound
      * the result the same way the other two call sites do. */
-    if (rescaled > (double)PID_INTEGRAL_RAW_ABS_BOUND) {
-        rescaled = (double)PID_INTEGRAL_RAW_ABS_BOUND;
-    } else if (rescaled < -(double)PID_INTEGRAL_RAW_ABS_BOUND) {
-        rescaled = -(double)PID_INTEGRAL_RAW_ABS_BOUND;
+    const double rescale_bound = (double)pid_integral_abs_bound(new_ki);
+    if (rescaled > rescale_bound) {
+        rescaled = rescale_bound;
+    } else if (rescaled < -(double)pid_integral_neg_bound(new_ki)) {
+        rescaled = -(double)pid_integral_neg_bound(new_ki);
     }
     state->integral = (float)rescaled;
 }
@@ -99,10 +116,27 @@ float pid_update(pid_state_t *state, const pid_cfg_t *cfg, float setpoint, float
 float pid_update_terms(pid_state_t *state, const pid_cfg_t *cfg, float setpoint, float measurement,
                        float dt_s, float ff_u, float ff_hold, pid_terms_t *out_terms)
 {
+    return pid_update_terms_ex(state, cfg, setpoint, measurement, dt_s, ff_u, ff_hold, out_terms, false, 0.0f);
+}
+
+/* INTBAND: the most holding power (0..1) a zone without a heating model is believed to need at this temperature. */
+static float keep_power_level(float temp_c)
+{
+    const float x = temp_c <= 0.0f ? 0.0f : (temp_c >= PID_KEEP_FULL_C ? 1.0f : temp_c / PID_KEEP_FULL_C);
+    return x * x;
+}
+
+float pid_update_terms_ex(pid_state_t *state, const pid_cfg_t *cfg, float setpoint, float measurement,
+                          float dt_s, float ff_u, float ff_hold, pid_terms_t *out_terms, bool hold_schedule,
+                          float freeze_min_rate_c_per_min)
+{
     if (!state->initialized) {
         state->prev_measurement = measurement;
         state->integral = 0.0f;
         state->d_filtered = 0.0f;
+        state->close_rate_f = 0.0f;
+        state->prev_sp_valid = false;
+        state->freeze_latched = false;
         state->initialized = true;
     }
     if (!(dt_s > 0.0f)) {
@@ -130,8 +164,32 @@ float pid_update_terms(pid_state_t *state, const pid_cfg_t *cfg, float setpoint,
          * re-enter the range with it and overdrive. Cold-start state is what
          * the loop is built to enter from (see the initialized branch). Both
          * paired states are cleared together (reset-one-side class). */
-        state->integral = 0.0f;
+        /* INTBAND: without a heating model the integral IS the loop's only knowledge of the holding power, and the ramp lock holds the
+         * setpoint at this range edge, so clearing it on every crossing left the zone at kp * range for hours. Such a zone
+         * (keep_integral) keeps it while it is BELOW the setpoint. Close to the edge the integral also follows the full output the zone
+         * really gets (back-calculation, it stops where P + I = full at the edge); farther below it stands still, so a long climb winds
+         * nothing up. Above the setpoint (a cooling segment) it is cleared as before. */
+        if (!(cfg->keep_integral && error > 0.0f)) {
+            state->integral = 0.0f;
+        } else if (cfg->ki > 0.0f) {
+            /* The holding power of any kiln is small when it is cold: full output seen during a fast climb to a low hold (candling, 90 to 400 C) is climb power,
+             * and an integral that learned it overshoots the hold by 20 to 33 C. Both limits (the kept integral and the level the follow aims at) are a share of full output
+             * that follows (T / PID_KEEP_FULL_C)^2, and the share is 1 from PID_KEEP_FULL_C up. The square: a kiln's heat loss grows faster than linearly with temperature
+             * (conduction about T, radiation about T^4); T^2 sits between them and stays well above the power the simulated kilns need at 90 to 400 C. 800 C: the knee the second review chose among 600 C, 600 / 1000 C and 800 C: limits that are full from 600 C
+             * bring back rows that end 7 cones short, and 600 / 1000 C leaves a 15 C overshoot at the low holds (docs/sim/INTBAND_STUDY.md section 9). The limit is a continuous function
+             * of the reading: it moves smoothly in a pause and with a borrowed reading, and a momentary thermocouple gap does not call the PID at all, so the integral stands (the last reading stands). */
+            const float level = keep_power_level(measurement);
+            const float keep_max = level / cfg->ki;
+            if (state->integral > keep_max) state->integral = keep_max;
+            if (error <= cfg->pid_range_c + PID_KEEP_FOLLOW_BAND_C) {
+                const float gap = (1.0f - cfg->kp * cfg->pid_range_c) * level - cfg->ki * (float)state->integral;
+                if (gap > 0.0f) state->integral += dt_s / (PID_KEEP_FOLLOW_TAU_S + dt_s) * gap / cfg->ki;
+            }
+        }
         state->d_filtered = 0.0f;
+        state->close_rate_f = 0.0f;
+        state->prev_sp_valid = false;
+        state->freeze_latched = false;
         float u = (error > 0.0f) ? 1.0f : 0.0f;
         if (out_terms) {
             *out_terms = (pid_terms_t){.p = u, .i = 0.0f, .d = 0.0f, .ff = 0.0f};
@@ -157,7 +215,29 @@ float pid_update_terms(pid_state_t *state, const pid_cfg_t *cfg, float setpoint,
     float unclamped = p_term + cfg->ki * state->integral + d_term + ff_u;
     bool would_push_further_out =
         (unclamped >= 1.0f && error > 0.0f) || (unclamped <= 0.0f && error < 0.0f);
-    if (!would_push_further_out) {
+    /* E3z-F3: gap-closing rate = -(d error / dt) = measurement rise rate minus setpoint rate (a zone tracking a rising
+     * target with constant lag is NOT closing), 60 s low-passed every tick so it is warm when a hold begins. A
+     * non-finite or implausible (> 1 C/s: setpoint step) sample counts as 0, i.e. not closing. */
+    float sp_rate = state->prev_sp_valid ? (setpoint - state->prev_setpoint) / dt_s : 0.0f;
+    float close_sample = -raw_d - sp_rate;
+    if (!isfinite(close_sample) || fabsf(close_sample) > 1.0f) close_sample = 0.0f;
+    state->prev_setpoint = setpoint;
+    state->prev_sp_valid = true;
+    state->close_rate_f += dt_s / (PID_CLOSE_RATE_TAU_S + dt_s) * (close_sample - state->close_rate_f);
+    float fz_need = error / PID_FREEZE_CLOSE_MIN;
+    if (!(freeze_min_rate_c_per_min >= 0.0f)) freeze_min_rate_c_per_min = 0.0f;
+    if (fz_need < freeze_min_rate_c_per_min) fz_need = freeze_min_rate_c_per_min;
+    /* hysteresis: enter at ENTER x need, stay frozen until it falls below EXIT x need; any non-held or non-positive-error tick drops the latch */
+    const float close_c_per_min = state->close_rate_f * 60.0f;
+    if (!hold_schedule || !(error > 0.0f)) {
+        state->freeze_latched = false;
+    } else if (state->freeze_latched) {
+        if (close_c_per_min < PID_FREEZE_EXIT_MARGIN * fz_need) state->freeze_latched = false;
+    } else if (close_c_per_min >= PID_FREEZE_ENTER_MARGIN * fz_need) {
+        state->freeze_latched = true;
+    }
+    const bool frozen_by_hold = state->freeze_latched; /* E3z-F3: see pid_update_terms_ex() in pid.h */
+    if (!would_push_further_out && !frozen_by_hold) {
         state->integral += error * dt_s;
     }
 
@@ -190,7 +270,7 @@ float pid_update_terms(pid_state_t *state, const pid_cfg_t *cfg, float setpoint,
     if (i_term < i_floor) {
         i_term = i_floor;
         state->integral = (cfg->ki > 0.0f) ? i_floor / cfg->ki : 0.0f;
-        /* ki-blowup guard -- see PID_INTEGRAL_RAW_ABS_BOUND's doc comment at
+        /* ki-blowup guard -- see duty-space bound (pid_integral_abs_bound)'s doc comment at
          * the top of this file. Same bound as pid_seed_bumpless(), kept
          * separate because this path recomputes state->integral from i_floor
          * every bound tick rather than once at a seed. Recomputing i_term
@@ -199,21 +279,19 @@ float pid_update_terms(pid_state_t *state, const pid_cfg_t *cfg, float setpoint,
          * what the clamped integral actually contributes -- it stops
          * matching -ff_hold exactly once this guard has engaged, which is
          * the intended, visible cost of protecting against the ki blowup. */
-        if (state->integral < -PID_INTEGRAL_RAW_ABS_BOUND) {
-            state->integral = -PID_INTEGRAL_RAW_ABS_BOUND;
+        if (state->integral < -pid_integral_neg_bound(cfg->ki)) {
+            state->integral = -pid_integral_neg_bound(cfg->ki);
             i_term = cfg->ki * state->integral;
         }
     } else if (i_term > 1.0f) {
         i_term = 1.0f;
         state->integral = (cfg->ki > 0.0f) ? 1.0f / cfg->ki : 0.0f;
-        /* ki-blowup guard, positive side -- see PID_INTEGRAL_RAW_ABS_BOUND's
-         * doc comment at the top of this file. The macro name claims a
-         * two-sided absolute bound; a tiny positive ki makes 1.0f/ki just as
-         * enormous on this branch as -ff_hold/ki is on the negative one, so
-         * this side needs the same clamp for the guard to actually be what
-         * it says it is. */
-        if (state->integral > PID_INTEGRAL_RAW_ABS_BOUND) {
-            state->integral = PID_INTEGRAL_RAW_ABS_BOUND;
+        /* ki-blowup guard, positive side -- see duty-space bound (pid_integral_abs_bound)'s
+         * doc comment at the top of this file. A tiny positive ki makes
+         * 1.0f/ki just as enormous on this branch as -ff_hold/ki is on the
+         * negative one, so this side needs its own clamp too. */
+        if (state->integral > pid_integral_abs_bound(cfg->ki)) {
+            state->integral = pid_integral_abs_bound(cfg->ki);
             i_term = cfg->ki * state->integral;
         }
     }

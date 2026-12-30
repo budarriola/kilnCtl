@@ -121,6 +121,8 @@ static inline esp_err_t esp_netif_tcpip_exec(esp_netif_callback_fn fn, void *ctx
  * always reported addr 0. Declared here (not just defined in a .c) so any
  * host-test file including this stub may set it. */
 extern uint32_t g_stub_netif_ip_addr;
+/* The station netif is up (after the whole handshake) -- host tests that model the driver redirect this. */
+static inline bool esp_netif_is_netif_up(esp_netif_t *netif) { (void)netif; return true; }
 
 static inline esp_err_t esp_netif_get_ip_info(esp_netif_t *netif, esp_netif_ip_info_t *info)
 {

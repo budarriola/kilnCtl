@@ -190,6 +190,13 @@ async function checkPageOnce(cdpPort, base, page, probe, settleMs = 2500, ignore
     const r = await cdp.send('Runtime.evaluate', { expression: probe, returnByValue: true, awaitPromise: true });
     if (r.exceptionDetails) return [`${page}: probe threw: ${JSON.stringify(r.exceptionDetails.exception?.description || r.exceptionDetails.text)}`];
     const fails = (r.result.value || []).map((s) => `${page}: ${s}`);
+    if (ignore404) {
+      // Race pass: a page that CATCHES the parse-time TypeError (try/catch or .catch) still shows its error text and never
+      // reaches the uncaught-exception handler above, so also scan the visible text for engine error messages.
+      const t = await cdp.send('Runtime.evaluate', { expression: 'document.body ? document.body.innerText : ""', returnByValue: true });
+      const m = /Cannot read propert(?:y|ies) of undefined|is not defined|is not a function/.exec(String(t.result.value || ''));
+      if (m) fails.push(`${page}: visible page text contains "${m[0]}" (a caught parse-time error)`);
+    }
     for (const e of errors) fails.push(`${page}: ${e}`);
     return fails;
   } finally {
@@ -206,10 +213,10 @@ const HELPERS = `
 `;
 
 const ZONES_PROBE = `(function(){ ${HELPERS}
-  // Relay name/device-type rows: one per hardware relay (4), 2 of them spares.
+  // Relay name/device-type rows: one per hardware relay (4), 2 of them zone-owned, 2 unowned (selectable type).
   need('#relayNames .relayname', 4);
-  need('#relayNames .relayname.relayspare', 2);
-  var spare = document.querySelectorAll('#relayNames .relayname.relayspare');
+  need('#relayNames .relayname select.relaytypeinput', 2);
+  var spare = Array.prototype.filter.call(document.querySelectorAll('#relayNames .relayname'), function (r) { return r.querySelector('select.relaytypeinput'); });
   spare.forEach(function (row, i) {
     var sel = row.querySelector('select.relaytypeinput');
     if (!sel) { F.push('spare relay row ' + i + ' has no select.relaytypeinput'); return; }
@@ -220,7 +227,7 @@ const ZONES_PROBE = `(function(){ ${HELPERS}
     if (!row.querySelector('input.relaynameinput[type=text]')) F.push('spare relay row ' + i + ' has no name input');
   });
   // Zone-owned relays carry hidden echoes, not a selectable type.
-  need('#relayNames .relayname:not(.relayspare) input.relaytypeinput[type=hidden]', 2);
+  need('#relayNames .relayname input.relaytypeinput[type=hidden]', 2);
   // Aux editor: one row per hardware relay (AUX_COUNT 4); relays 1-2 are zone-owned.
   need('#auxOutputs .auxrow', 4);
   need('#auxOutputs .auxrow .aux-enabled', 2);
@@ -307,7 +314,7 @@ async function main() {
     console.log(`ui_content_smoke: Chrome DevTools port ${cdpPort} never came up (attempt ${attempt}/3)`);
     if (attempt >= 3) { console.log('ui_content_smoke: FAILED -- Chrome is present but its DevTools port never came up in 3 launches.'); process.exit(1); }
   }
-  const wd = setTimeout(() => { console.log('ui_content_smoke: OVERALL TIMEOUT'); killTreeSync(chrome.pid); process.exit(4); }, 270000);
+  let wd = setTimeout(() => { console.log('ui_content_smoke: OVERALL TIMEOUT'); killTreeSync(chrome.pid); process.exit(4); }, 270000);
   wd.unref();
   const { server, port } = await startServer();
   const base = `http://127.0.0.1:${port}`;
@@ -330,10 +337,20 @@ async function main() {
     const pages = walkFiles(DIR).filter((f) => /_page\.html$/.test(f)).map((f) => path.basename(f));
     if (pages.length < 10) throw new Error(`only ${pages.length} *_page.html found; scan is broken`);
     scriptDelayMs = 1500;
-    for (let i = 0; i < pages.length; i += 6) {
-      const res = await Promise.all(pages.slice(i, i + 6).map((p) => checkPage(cdpPort, base, p, p === 'readiness_page.html' ? READY_PROBE : '[]', scriptDelayMs + 1500, true)));
+    // The overall watchdog scales with the page count (about 8 s per delayed page; check_ui_content_smoke.ps1 uses the same figure).
+    clearTimeout(wd);
+    wd = setTimeout(() => { console.log('ui_content_smoke: OVERALL TIMEOUT'); killTreeSync(chrome.pid); process.exit(4); }, 180000 + pages.length * 8000);
+    wd.unref();
+    // Chrome allows 6 connections per host. A delayed page parks its held-back script requests on them for the whole delay
+    // (most pages hold 2 scripts; only safety_commissioning and setup_wizard hold 3), so parallel pages starve each other's
+    // /api fetches until the scripts release, and the race the pass exists to expose (fetch callbacks running BEFORE app.js)
+    // became load-dependent. Keep this at 1: two 3-script pages would already fill all 6 sockets.
+    const RACE_CONCURRENCY = 1;
+    for (let i = 0; i < pages.length; i += RACE_CONCURRENCY) {
+      const tPage = Date.now();
+      const res = await Promise.all(pages.slice(i, i + RACE_CONCURRENCY).map((p) => checkPage(cdpPort, base, p, p === 'readiness_page.html' ? READY_PROBE : '[]', scriptDelayMs + 1500, true)));
       res.forEach((f, j) => {
-        console.log(`ui_content_smoke: ${pages[i + j]} (scripts delayed ${scriptDelayMs} ms): ${f.length ? f.length + ' failure(s)' : 'ok'}`);
+        console.log(`ui_content_smoke: ${pages[i + j]} (scripts delayed ${scriptDelayMs} ms, ${((Date.now() - tPage) / 1000).toFixed(1)} s): ${f.length ? f.length + ' failure(s)' : 'ok'}`);
         failures = failures.concat(f);
       });
     }

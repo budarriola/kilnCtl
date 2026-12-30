@@ -1,0 +1,3 @@
+plant,cone,pct,ct,coupling,mode,extra,state,detail,trip_h,trip_zone,end_h,cones
+large,6,100,1,0,col,,FINISHED,,,,10.692,+0.53/+0.54/+0.54
+large,10,100,1,0,col,,FINISHED,,,,15.578,+0.44/+0.43/+0.43

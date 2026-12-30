@@ -52,13 +52,13 @@ The `test_safety_cfg_http.c` stub does not model the drain inside `send_commit`,
 
 `profile_executor.c:2516/2519` calls `autotune_engine_abort("pico_fatal_reboot")` or `autotune_engine_abort("heat_grant_unconfirmed")`. It does so on every guard-9 watchdog tick while `reboot_hold` or `k4_unconfirmed` stands.
 
-The profile pause beside it is bounded (`pause_with_reason_bounded`, 1000 ms). `autotune_engine_abort()` (`autotune_engine_guard.c:274`) is not: it does `xSemaphoreTake(s_at.lock, portMAX_DELAY)`.
+The profile pause beside it is bounded (`pause_with_reason_bounded`, 1000 ms). `autotune_engine_abort()` (`autotune_engine_guard.c`) is not: it does `xSemaphoreTake(s_at.lock, portMAX_DELAY)`.
 
 The autotune start path holds `s_at.lock` across a long section (`autotune_engine.c` ~1197-1587). A watchdog tick landing there blocks guard 9's own task until the start finishes.
 
 Mitigations seen:
 - the acquire calls run outside `s_at.lock` (~1594/1705);
-- `abort_locked()` reaches `force_relays_off()`, which releases the AUTOTUNE claim (`autotune_engine_guard.c:172`);
+- `abort_locked()` reaches `force_relays_off()`, which releases the AUTOTUNE claim (`autotune_engine_guard.c`);
 - lock order (`s_exec.lock` before `s_at.lock`) is respected, because the call is made with no exec lock held.
 
 So this is a liveness stall, not a deadlock. **Fix:** a bounded variant of `autotune_engine_abort()` for the watchdog, or a `state_is_running()` precheck before the take.
@@ -67,7 +67,7 @@ So this is a liveness stall, not a deadlock. **Fix:** a bounded variant of `auto
 
 `heat_enable.c:307`: firefx3 added "enable landed under a reboot hold, so record nothing and queue a release". If `note_pico_boot()` sets `reboot_classify_pending` (not the hold) while an enable is on the wire, the `else if (err == ESP_OK)` branch records `granted = true`. The Pico then holds an enable granted to a board that has not yet classified the reboot.
 
-A fatal classification still clears it afterwards, so the exposure is one DIAG period. The window is narrow. `note_pico_boot()` runs on the watchdog task, and `reconcile()`'s retry from that task is already gated. The race needs a `heat_enable_acquire_since()` send from another task in flight at that moment: the profile start path (`profile_executor_run.c:1543`) or the autotune task (`autotune_engine.c:1594/1705`). `heat_enable_acquire_since()` itself checks only the release epoch, not either reboot flag, before it sends. **Fix:** extend the line 307 condition to `s_he.reboot_hold || s_he.reboot_classify_pending`.
+A fatal classification still clears it afterwards, so the exposure is one DIAG period. The window is narrow. `note_pico_boot()` runs on the watchdog task, and `reconcile()`'s retry from that task is already gated. The race needs a `heat_enable_acquire_since()` send from another task in flight at that moment: the profile start path (`profile_executor_run.c:1543`) or the autotune task (`autotune_engine.c`). `heat_enable_acquire_since()` itself checks only the release epoch, not either reboot flag, before it sends. **Fix:** extend the line 307 condition to `s_he.reboot_hold || s_he.reboot_classify_pending`.
 
 ### A4 (LOW): slow re-announce comment says "one frame"; it is a 4-frame burst (FIXED a3c6475c1)
 

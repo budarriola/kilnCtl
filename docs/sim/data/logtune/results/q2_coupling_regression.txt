@@ -1,0 +1,5 @@
+on mid = a + b*t[h] + c*top: c=-0.300 +- 0.122, b=-0.0135/h
+   no trend: c=-0.376
+ct mid = a + b*t[h] + c*top: c=-0.058 +- 0.160, b=-0.0151/h
+   no trend: c=-0.153
+bot on top c=-0.041

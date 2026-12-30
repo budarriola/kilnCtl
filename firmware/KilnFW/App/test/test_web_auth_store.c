@@ -61,9 +61,33 @@ static const uint8_t SALT_C[WEB_AUTH_SALT_LEN] = {
 // construction is checked against elsewhere in this tree. ---------------
 static void test_crc32_vector(void)
 {
-    TEST_SECTION("crc32_compute standard test vector");
-    uint32_t crc = crc32_compute("123456789", 9);
+    TEST_SECTION("CRC-32 standard test vector");
+    uint32_t crc = kiln_crc32_le(0, (const uint8_t *)"123456789", 9);
     TEST_CHECK(crc == 0xCBF43926u, "CRC32(\"123456789\") must be the standard 0xCBF43926");
+}
+
+// Stored blobs written by an earlier build (former local CRC-32) must still
+// verify. The policy blob is fully explicit; the two role blobs are filled
+// with the byte pattern (i*7+3)&0xFF. Expected values are zlib CRC-32 of the
+// same bytes, computed independently of this code.
+static void test_crc32_old_stored_values(void)
+{
+    TEST_SECTION("stored blob CRC-32 values from an old build");
+    web_auth_policy_blob_t pol;
+    memset(&pol, 0, sizeof(pol));
+    pol.version = 1u;
+    pol.web_enabled = true;
+    pol.lcd_enabled = false;
+    pol.web_timeout_s = 900;
+    pol.lcd_timeout_s = 300;
+    TEST_CHECK(policy_blob_crc(&pol) == 0xD4C97DA7u, "policy blob CRC unchanged");
+
+    web_auth_web_blob_t web;
+    web_auth_lcd_blob_t lcd;
+    for (size_t i = 0; i < sizeof(web); i++) ((uint8_t *)&web)[i] = (uint8_t)(i * 7u + 3u);
+    for (size_t i = 0; i < sizeof(lcd); i++) ((uint8_t *)&lcd)[i] = (uint8_t)(i * 7u + 3u);
+    TEST_CHECK(sizeof(web) == 196u && web_blob_crc(&web) == 0x13764321u, "web blob CRC unchanged");
+    TEST_CHECK(sizeof(lcd) == 124u && lcd_blob_crc(&lcd) == 0x3A47AD39u, "lcd blob CRC unchanged");
 }
 
 // --- Password strength (item 3) -----------------------------------------
@@ -1483,6 +1507,7 @@ int main(void)
     test_lk01_lk02_checked_setter();
     test_az02_read_errors_fail_closed();
     test_crc32_vector();
+    test_crc32_old_stored_values();
     test_password_strength();
     test_pin_strength();
     test_hash_properties();

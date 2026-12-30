@@ -112,25 +112,7 @@ esp_err_t uart_bridge_ext_start_flash_worker(void);
  * comment and the re-entrancy hazard. */
 #include "flash_worker.h"
 
-/* True iff the CALLING task is this same internal-SRAM-stack worker --
- * i.e. iff calling uart_bridge_ext_run_on_flash_worker() right now would be
- * a re-entrant, redundant dispatch onto the job the worker is already
- * running. See adaptive_tune.c's adaptive_tune_clear_ki_baseline() for the
- * caller this exists for (autotune_engine_accept(), reached over the UART
- * bridge, runs ON this worker) and uart_bridge_ext.c's own bx_run_on_
- * internal_stack() comment for the deadlock this avoids. */
-bool uart_bridge_ext_is_on_flash_worker(void);
-
-/* True once the flash-safe worker task itself has been created (i.e.
- * uart_bridge_ext_start_flash_worker() has run/succeeded, or one of the
- * lazy fallbacks has). A caller that can run before main_control_bringup()
- * -- cfg_fs_mount.c's deferred auto-format task is the first -- must poll
- * this instead of dispatching blind: uart_bridge_ext_run_on_flash_worker()
- * fails immediately ("flash-safe worker not started -- job dropped") if
- * called before the worker exists, which used to make every cold-boot
- * auto-format fail in ~16 ms. See uart_bridge_ext.c's doc comment on this
- * function for the incident. */
-bool uart_bridge_ext_flash_worker_started(void);
+/* uart_bridge_ext_is_on_flash_worker() and uart_bridge_ext_flash_worker_started() are declared in flash_worker.h. */
 
 /* CONTROL (task 8): zone config reads + narrow PID/model writes -- see
  * uart_task_ids.h for the scope cap versus /api/zones. No hardware handle

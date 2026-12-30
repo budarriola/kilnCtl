@@ -1,0 +1,31 @@
+all rows (270 keys)
+| variant | rows | within 0.35 | lead over | under (finished or short) | fault | unfinished | cured vs today | regressed vs today | new faults |
+|---|---|---|---|---|---|---|---|---|---|
+| today | 270 | 126 | 2 | 91 | 20 | 31 | 0 | 0 | 0 |
+| a ratchet | 270 | 137 | 2 | 92 | 15 | 24 | 24 | 5 | 1 |
+| b slow fall 0.1 | 270 | 129 | 2 | 99 | 16 | 24 | 15 | 5 | 1 |
+| c no cooling | 270 | 125 | 2 | 119 | 3 | 21 | 26 | 22 | 0 |
+| d floor15 | 270 | 131 | 2 | 116 | 2 | 19 | 26 | 31 | 0 |
+| d floor25 | 270 | 141 | 2 | 100 | 9 | 18 | 32 | 15 | 3 |
+| d floor35 | 270 | 132 | 2 | 93 | 18 | 25 | 9 | 2 | 1 |
+| a+c | 270 | 126 | 3 | 116 | 3 | 22 | 27 | 23 | 0 |
+| d25+c | 270 | 129 | 3 | 119 | 2 | 17 | 30 | 26 | 0 |
+| a+d25 | 270 | 142 | 2 | 99 | 9 | 18 | 32 | 15 | 3 |
+| e release | 270 | 122 | 2 | 93 | 20 | 33 | 8 | 9 | 3 |
+| e+d25 | 270 | 141 | 2 | 102 | 8 | 17 | 30 | 10 | 2 |
+
+slip rows of the 29 healthy groups of 54
+| variant | rows | within 0.35 | lead over | under (finished or short) | fault | unfinished | cured vs today | regressed vs today | new faults |
+|---|---|---|---|---|---|---|---|---|---|
+| today | 116 | 85 | 1 | 15 | 11 | 4 | 0 | 0 | 0 |
+| a ratchet | 116 | 90 | 1 | 14 | 8 | 3 | 13 | 3 | 1 |
+| b slow fall 0.1 | 116 | 83 | 1 | 22 | 7 | 3 | 5 | 2 | 0 |
+| c no cooling | 116 | 84 | 1 | 26 | 2 | 3 | 16 | 10 | 0 |
+| d floor15 | 116 | 97 | 1 | 15 | 2 | 1 | 21 | 11 | 0 |
+| d floor25 | 116 | 96 | 1 | 11 | 5 | 3 | 20 | 4 | 2 |
+| d floor35 | 116 | 88 | 1 | 15 | 9 | 3 | 3 | 0 | 0 |
+| a+c | 116 | 85 | 1 | 25 | 2 | 3 | 17 | 11 | 0 |
+| d25+c | 116 | 87 | 1 | 25 | 2 | 1 | 18 | 10 | 0 |
+| a+d25 | 116 | 97 | 1 | 11 | 4 | 3 | 20 | 4 | 1 |
+| e release | 116 | 80 | 1 | 17 | 11 | 7 | 2 | 5 | 2 |
+| e+d25 | 116 | 96 | 1 | 13 | 4 | 2 | 19 | 1 | 1 |

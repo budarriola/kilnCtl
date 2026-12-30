@@ -7,6 +7,7 @@
  *
  * This file is #included by profiles_http.c (and by test_backup_import.c) rather than compiled as
  * its own object, so no CMake or host-test source list needs to learn a new file. */
+#include "unit_pref.h" /* the threshold range in the user's unit */
 #include "on_off_trigger_decide.h" /* ON_OFF_PHASE_*, ON_OFF_DIR_*, ON_OFF_TEMP_CMP_* */
 /* Owner's design rule, the exact one rules_http.c's check_relay_not_zone_owned()
  * already enforces for RULE-driven relays (that file is untouched by this pass
@@ -55,6 +56,20 @@ static bool profile_relay_is_zone_owned(const profile_validate_state_t *st, uint
  * relay_mask comment and rules_task.c's compute_heater_relay_mask() both
  * already document. Only meaningful for seg->seg_kind ==
  * PROFILE_SEG_KIND_RELAY_IO -- callers check the kind first. */
+/* A zone has a thermocouple iff its thermo_mask != 0 (an ON/OFF zone may have none). Candidate state when
+ * given, else the live config. An unreadable live zone counts as having one (other checks refuse it). */
+static bool profile_zone_has_tc(const profile_validate_state_t *st, uint8_t zi)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT) {
+        return true;
+    }
+    if (st != NULL) {
+        return st->zone_thermo_mask[zi] != 0;
+    }
+    uint8_t m = 0;
+    return !zones_config_get_thermo_mask(zi, &m) || m != 0;
+}
+
 bool validate_io_segment_in_state(const profile_segment_t *seg, uint8_t seg_num, const profile_validate_state_t *st,
                                   char *err_msg, size_t err_cap)
 {
@@ -79,13 +94,13 @@ bool validate_io_segment_in_state(const profile_segment_t *seg, uint8_t seg_num,
                 (unsigned)(PROFILE_IO_TARGET_IO_BASE + KILN_IO_DIGITAL_COUNT - 1u));
         return false;
     }
-    if (is_relay) {
+    if (is_relay && !(st != NULL && st->lenient)) {
         uint8_t owning_zone = 0;
         if (profile_relay_is_zone_owned(st, t, &owning_zone)) {
             snprintf(err_msg, err_cap,
                     "segment %u: relay %u is assigned to zone %u -- only relays not owned by any "
                     "zone can be a segment target",
-                    seg_num, t, owning_zone);
+                    seg_num, t, (unsigned)owning_zone + 1u);
             return false;
         }
         /* Owner decision 2026-10-04 (plan sec 14 item 10): a relay bound to an
@@ -138,16 +153,17 @@ bool validate_io_segment_in_state(const profile_segment_t *seg, uint8_t seg_num,
 bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_validate_state_t *st, char *err_msg,
                                     size_t err_cap)
 {
+    const bool lenient = st != NULL && st->lenient;
     for (uint8_t i = 0; i < candidate->on_off_rule_count; i++) {
         const profile_on_off_rule_t *r = &candidate->on_off_rules[i];
         if (i >= PROFILE_MAX_ON_OFF_RULES) {
-            snprintf(err_msg, err_cap, "rule %u: on_off_rule_count exceeds PROFILE_MAX_ON_OFF_RULES (%u)", i,
+            snprintf(err_msg, err_cap, "rule %u: on_off_rule_count exceeds PROFILE_MAX_ON_OFF_RULES (%u)", i + 1u,
                      (unsigned)PROFILE_MAX_ON_OFF_RULES);
             return false;
         }
         if (r->segment_index >= candidate->segment_count) {
-            snprintf(err_msg, err_cap, "rule %u: segment_index %u does not exist in this profile (%u segments)",
-                     i, r->segment_index, candidate->segment_count);
+            snprintf(err_msg, err_cap, "rule %u: segment %u does not exist in this profile (%u segments)",
+                     i + 1u, r->segment_index + 1u, candidate->segment_count);
             return false;
         }
         for (uint8_t j = 0; j < i; j++) {
@@ -155,12 +171,18 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
              * first match and never looks for a second (profile_executor.c). */
             if (candidate->on_off_rules[j].segment_index == r->segment_index &&
                 candidate->on_off_rules[j].zone_index == r->zone_index) {
-                snprintf(err_msg, err_cap, "rule %u: duplicates rule %u (segment %u, target %u) -- one rule per "
-                         "segment and target", i, j, r->segment_index, r->zone_index);
+                snprintf(err_msg, err_cap, "rule %u: duplicates rule %u (segment %u, same zone or relay) -- one rule per "
+                         "segment and target", i + 1u, j + 1u, r->segment_index + 1u);
                 return false;
             }
         }
-        if (profile_rule_target_is_aux(r->zone_index)) {
+        if (profile_rule_target_is_aux(r->zone_index) && lenient) {
+            if (r->temp_source > 1) {
+                snprintf(err_msg, err_cap, "rule %u: temp_source %u is reserved for aux targets (use 0 or 1)", i + 1u,
+                         r->temp_source);
+                return false;
+            }
+        } else if (profile_rule_target_is_aux(r->zone_index)) {
             /* Aux target (plan sec 6): the aux entry for that relay must be enabled
              * and not conflicted; a temperature axis needs a valid tc_zone and the
              * "this zone's TC" source (1 = the entry's tc_zone). Sources 2/3 stay
@@ -177,24 +199,24 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
                 have_aux = aux_outputs_cfg_get(relay, &ax);
             }
             if (!have_aux) {
-                snprintf(err_msg, err_cap, "rule %u: aux relay %u cannot be read", i, relay);
+                snprintf(err_msg, err_cap, "rule %u: aux relay %u cannot be read", i + 1u, relay);
                 return false;
             }
             if (ax.conflicted) {
                 snprintf(err_msg, err_cap,
                          "rule %u: aux relay %u is conflicted (a zone also claims that relay) -- resolve it on the "
                          "zones page first",
-                         i, relay);
+                         i + 1u, relay);
                 return false;
             }
             if (!ax.enabled) {
                 snprintf(err_msg, err_cap,
                          "rule %u: aux relay %u is not an enabled aux output -- enable it on the zones page first",
-                         i, relay);
+                         i + 1u, relay);
                 return false;
             }
             if (r->temp_source > 1) {
-                snprintf(err_msg, err_cap, "rule %u: temp_source %u is reserved for aux targets (use 0 or 1)", i,
+                snprintf(err_msg, err_cap, "rule %u: temp_source %u is reserved for aux targets (use 0 or 1)", i + 1u,
                          r->temp_source);
                 return false;
             }
@@ -203,20 +225,30 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
                 snprintf(err_msg, err_cap,
                          "rule %u: aux relay %u temperature rule needs temp_source 1 and a thermocouple zone "
                          "set on the aux output",
-                         i, relay);
+                         i + 1u, relay);
+                return false;
+            }
+            if (r->enable && r->temp_cmp != ON_OFF_TEMP_CMP_NONE && ax.tc_zone < MAX31856_CHANNEL_COUNT &&
+                !profile_zone_has_tc(st, ax.tc_zone)) {
+                snprintf(err_msg, err_cap,
+                         "rule %u: aux relay %u follows zone %u, which has no thermocouple; a temperature rule "
+                         "needs one",
+                         i + 1u, relay, (unsigned)ax.tc_zone + 1u);
                 return false;
             }
         } else {
             if (r->zone_index >= MAX31856_CHANNEL_COUNT) {
                 snprintf(err_msg, err_cap,
-                         "rule %u: zone_index %u out of range (zones 0-%u, aux relays %u-%u)", i, r->zone_index,
+                         "rule %u: zone_index %u out of range (zones 0-%u, aux relays %u-%u)", i + 1u, r->zone_index,
                          (unsigned)(MAX31856_CHANNEL_COUNT - 1u), (unsigned)PROFILE_RULE_TARGET_AUX_BASE,
                          (unsigned)(PROFILE_RULE_TARGET_AUX_BASE + PROFILE_RULE_TARGET_AUX_COUNT - 1u));
                 return false;
             }
             zone_type_t zt = ZONE_TYPE_HEATER;
             bool have_zt = true;
-            if (st != NULL) {
+            if (lenient) {
+                zt = ZONE_TYPE_ON_OFF; /* restore: the start of a firing refuses a rule on a zone that is not on/off */
+            } else if (st != NULL) {
                 zt = (zone_type_t)st->zone_type[r->zone_index];
             } else {
                 have_zt = zones_config_get_zone_type(r->zone_index, &zt);
@@ -228,28 +260,33 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
                 snprintf(err_msg, err_cap,
                          "rule %u: zone %u is not configured as an on/off device -- refusing to let on/off logic "
                          "drive it",
-                         i, r->zone_index);
+                         i + 1u, (unsigned)r->zone_index + 1u);
+                return false;
+            }
+            if (!lenient && r->enable && r->temp_cmp != ON_OFF_TEMP_CMP_NONE && !profile_zone_has_tc(st, r->zone_index)) {
+                snprintf(err_msg, err_cap,
+                         "rule %u: zone %u has no thermocouple; a temperature rule needs one", i + 1u, (unsigned)r->zone_index + 1u);
                 return false;
             }
         }
         if ((r->phase_mask & (uint8_t)~(ON_OFF_PHASE_RAMP | ON_OFF_PHASE_DWELL)) != 0) {
-            snprintf(err_msg, err_cap, "rule %u: phase_mask has unknown bits set", i);
+            snprintf(err_msg, err_cap, "rule %u: phase_mask has unknown bits set", i + 1u);
             return false;
         }
         if ((r->direction_mask & (uint8_t)~(ON_OFF_DIR_HEATING | ON_OFF_DIR_COOLING | ON_OFF_DIR_FLAT)) != 0) {
-            snprintf(err_msg, err_cap, "rule %u: direction_mask has unknown bits set", i);
+            snprintf(err_msg, err_cap, "rule %u: direction_mask has unknown bits set", i + 1u);
             return false;
         }
         if (r->temp_cmp > ON_OFF_TEMP_CMP_BELOW) {
-            snprintf(err_msg, err_cap, "rule %u: temp_cmp %u is not a known comparison", i, r->temp_cmp);
+            snprintf(err_msg, err_cap, "rule %u: temp_cmp %u is not a known comparison", i + 1u, r->temp_cmp);
             return false;
         }
         if (r->temp_source > 3) {
-            snprintf(err_msg, err_cap, "rule %u: temp_source %u is not a known source", i, r->temp_source);
+            snprintf(err_msg, err_cap, "rule %u: temp_source %u is not a known source", i + 1u, r->temp_source);
             return false;
         }
         if (r->temp_source == 2 && r->temp_ref_zone >= MAX31856_CHANNEL_COUNT) {
-            snprintf(err_msg, err_cap, "rule %u: temp_ref_zone %u out of range", i, r->temp_ref_zone);
+            snprintf(err_msg, err_cap, "rule %u: temp_ref_zone %u out of range", i + 1u, r->temp_ref_zone);
             return false;
         }
         /* TODO (Opus review N8): the catalog/export/edit HTTP handlers do not
@@ -264,8 +301,11 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
         if (r->temp_cmp != ON_OFF_TEMP_CMP_NONE &&
             (isnan(r->temp_threshold_c) || r->temp_threshold_c < PROFILE_TARGET_C_MIN ||
              r->temp_threshold_c > PROFILE_TARGET_C_MAX)) {
-            snprintf(err_msg, err_cap, "rule %u: temp_threshold_c out of range (%.0f-%.0f)", i,
-                     (double)PROFILE_TARGET_C_MIN, (double)PROFILE_TARGET_C_MAX);
+            snprintf(err_msg, err_cap, "rule %u: temperature threshold must be between %.0f %s and %.0f %s", i + 1u,
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MIN, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()),
+                     (double)unit_pref_convert(PROFILE_TARGET_C_MAX, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()));
             return false;
         }
         /* time_stop_s == 0 means "to end of segment" (profiles_types.h) --
@@ -275,11 +315,11 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
          * 1440 minutes/segment); no separate range check needed. */
         if (r->time_stop_s != 0 && r->time_stop_s <= r->time_start_s) {
             snprintf(err_msg, err_cap, "rule %u: time_stop_s must be after time_start_s (or 0 for end-of-segment)",
-                     i);
+                     i + 1u);
             return false;
         }
         if (r->enable > 1 || r->invert > 1) {
-            snprintf(err_msg, err_cap, "rule %u: enable/invert must be 0 or 1", i);
+            snprintf(err_msg, err_cap, "rule %u: enable/invert must be 0 or 1", i + 1u);
             return false;
         }
     }

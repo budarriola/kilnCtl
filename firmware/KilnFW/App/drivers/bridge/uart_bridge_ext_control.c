@@ -102,6 +102,7 @@ static bool control_zones_write_refused(char *reason, size_t reason_cap)
 {
     sys_mode_snapshot_t snap = { 0 };
     relay_authority_heat_run_active(&snap.profile_running, &snap.autotune_running);
+    snap.restore_in_flight = zones_config_batch_refuses_writer(); /* CFGOWN: batch owner */
     return system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, reason, reason_cap);
 }
 
@@ -158,7 +159,7 @@ static void control_handle_message(void *vargs)
                 float dead_time_s = uart_bridge_ext_f32_le(&msg.payload[10]);
                 zones_set_result_t r = zones_config_set_model_checked(zi, k_dc, tau_s, dead_time_s);
                 uart_bridge_ext_reply_ok_err(ctx->proto, &msg, UART_TASK_ID_CONTROL, subcmd, r == ZONES_SET_OK,
-                                             r == ZONES_SET_BUSY_RUNNING ? "run active" : NULL);
+                                             r == ZONES_SET_BUSY_RUNNING ? "busy, retry (run active or config changing)" : NULL);
                 break;
             }
             case CONTROL_CMD_GET_UNIT_PREF: {
@@ -380,7 +381,7 @@ static size_t profiles_build_get(uint8_t *out, uint8_t id)
  * see uart_task_ids.h for why. */
 static size_t profiles_build_exec_status(uint8_t *out)
 {
-    /* profile_exec_status_t is 1512 B; this runs on bx_flash_worker, whose
+    /* profile_exec_status_t is 1752 B; this runs on bx_flash_worker, whose
      * stack ceiling profile_executor_get_active_id()'s own doc comment
      * measures at 3792 B (zero headroom on clean main) -- a stack-local
      * instance here would be the same class of regression that function

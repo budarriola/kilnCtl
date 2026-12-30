@@ -1,0 +1,422 @@
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine.h b/firmware/KilnFW/App/drivers/control/autotune_engine.h
+index 2fe3f2e8e..3eea5b947 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine.h
+@@ -724,6 +724,7 @@ bool autotune_az_t_test_bounds(float *default_c, float *limit_c);
+ #define AUTOTUNE_AZ_FLAG_T_TEST_BUDGET 0x800000u /* E3v: the climb was still short of the nominal T_test at cap - (30 min settle + 90 min dwell): the hold was taken at the lagging zone's reading and a dwell measured there (lowered T_test, flagged, relay skipped for time) */
+ #define AUTOTUNE_AZ_FLAG_T_TEST_PLANNED 0x4000000u /* atplan (owner 2026-12-23): at the checkpoint the run estimate (scaled by the measured first leg) did not fit the stated T_test in 16 h, so the test was aimed at a lower level on purpose, with the full settle and dwell. A note, not a blocker: a proper test at a lower level, accepted like a climb-detector lowering. Never in AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS (the persisted layout fingerprint stays) */
+ #define AUTOTUNE_AZ_FLAG_TC_DISCARD   0x2000000u /* tcdrop L3: a relay cycle, gain bin or fit window was discarded because a thermocouple reading was held (dropout) */
++#define AUTOTUNE_AZ_FLAG_WIDE_SETTLE  0x20000000u /* ATHEADROOM P3 (rule WS), informational (not blocking, not in the persisted fingerprint): the dwell started with every zone within the wide band max(3 C, 1 % of (T_test - ambient)) of the level, flat and not at a duty rail, for 30 min, instead of the 1.5 C band */
+ #define AUTOTUNE_AZ_FLAG_PINNED_LOW   0x1000000u /* AT-FIT (c): in the settle a zone stayed above the band with its duty at 0 for 30 min (heated by its neighbours): it cannot be identified, the run ends there flagged, no dwell (not a trip) */
+ #define AUTOTUNE_AZ_FLAG_RELAY_WINDOW  0x200000u /* the relay was skipped up front: its predicted period is under 2.4 heater windows (SKIPPED, no-relay gains) */
+ 
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+index 4b5dfee1f..3e94a1bf5 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones.c
+@@ -1161,6 +1161,7 @@ static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
+     w->settle_n = 0u;
+     w->band_run = 0u;
+     w->low_run = 0u;
++    az_ws_wide_reset(w); /* ATHEADROOM P3: paired with band_run (a level lowering enters here again) */
+     w->flags |= fired ? AUTOTUNE_AZ_FLAG_HR_FIRED : AUTOTUNE_AZ_FLAG_CLIMB_DONE;
+     az_ws_freeze_kw(w); /* k' at dwell entry is read on the last window of the ramp */
+ }
+@@ -1172,6 +1173,11 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
+     w->settle_n++;
+     if (w->fire_pending) return true; /* a hold-now is still to be taken (refused, retried): never start the dwell at the old T_test meanwhile */
+     if (az_ws_band_step(w, w->t_test_c)) {
++        az_ws_wide_reset(w); /* the strict band path wins: no flag, the stretch's duty slots are overwritten by the band's own seed */
++        w->ph = AZ_P_DWELL;
++        return true;
++    }
++    if (az_ws_wide_step(w, w->t_test_c)) { /* ATHEADROOM P3 (rule WS): flat, in the wide band, off both rails for 30 min */
+         w->ph = AZ_P_DWELL;
+         return true;
+     }
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+index 446439fe4..f98655dc7 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_allzones_fit.c
+@@ -712,6 +712,70 @@ bool az_ws_band_step(az_ws_t *w, float t_c)
+     return true;
+ }
+ 
++void az_ws_wide_reset(az_ws_t *w)
++{
++    w->ws_n = 0u;
++    for (uint8_t k = 0; k < AAZ_MAX_ZONES; k++) w->ws_sy[k] = w->ws_sxy[k] = 0.0;
++    w->flags &= ~AUTOTUNE_AZ_FLAG_WIDE_SETTLE;
++}
++
++/* ATHEADROOM P3 (rule WS), see docs/sim/ATHEADROOM_DESIGN.md section 2. Per settle sample: every zone's 5 min mean within max(2 x AZ_BAND_C, 1 % of (t_c - ambient)) of
++ * t_c, its 10 min mean commanded duty strictly between AZ_LOW_PIN_DUTY and AAZ_SAT_DUTY, and no held sample in the 10 min ring; AZ_WS_SAMPLES (30 min) of that in a row, then the
++ * least-squares slope of each zone's reading over those 30 min at most AZ_PIN_SLOPE_C_MIN in magnitude (a NaN slope fails; a failed slope restarts the 30 min). The delivered
++ * duty of every sample of the stretch is stored in dwell_u from slot 0 (dwell_n is set only when the dwell starts, to the last AZ_BAND_SAMPLES of them). */
++bool az_ws_wide_step(az_ws_t *w, float t_c)
++{
++    const float band = fmaxf(2.0f * AZ_BAND_C, AZ_WS_BAND_FRAC * (t_c - w->t_amb_c));
++    bool ok = w->cw_n >= AZ_WIN_N && isfinite(band);
++    for (uint16_t j = 0; ok && j < AZ_WIN_N; j++) if (w->cw_h[j] != 0u) ok = false;
++    for (uint8_t k = 0; ok && k < w->nz; k++) {
++        const float m = az_cw_mean_t(w, k);
++        float d = 0.0f;
++        for (uint16_t j = 0; j < AZ_WIN_N; j++) d += w->cw_c[k][j];
++        d /= (float)AZ_WIN_N;
++        ok = isfinite(m) && fabsf(m - t_c) <= band && d > AZ_LOW_PIN_DUTY && d < (float)AAZ_SAT_DUTY;
++    }
++    if (!ok) {
++        w->ws_n = 0u;
++        for (uint8_t k = 0; k < AAZ_MAX_ZONES; k++) w->ws_sy[k] = w->ws_sxy[k] = 0.0;
++        return false;
++    }
++    for (uint8_t k = 0; k < w->nz; k++) {
++        w->dwell_u[k][w->ws_n] = w->s_d[k];
++        w->ws_sy[k] += (double)w->s_t[k];
++        w->ws_sxy[k] += (double)w->ws_n * (double)w->s_t[k];
++    }
++    if (++w->ws_n < AZ_WS_SAMPLES) return false;
++    const double n = (double)AZ_WS_SAMPLES, sx = n * (n - 1.0) / 2.0, den = n * ((n - 1.0) * n * (2.0 * n - 1.0) / 6.0) - sx * sx;
++    for (uint8_t k = 0; k < w->nz; k++) {
++        const double slope_c_min = (n * w->ws_sxy[k] - sx * w->ws_sy[k]) / den * 60.0 / (double)AAZ_GB_SAMPLE_S;
++        if (!(fabs(slope_c_min) <= (double)AZ_PIN_SLOPE_C_MIN)) { /* NaN fails: the 30 min restarts */
++            w->ws_n = 0u;
++            for (uint8_t j = 0; j < AAZ_MAX_ZONES; j++) w->ws_sy[j] = w->ws_sxy[j] = 0.0;
++            return false;
++        }
++    }
++    /* The dwell store is seeded as the band path seeds it: the last AZ_BAND_SAMPLES (5 min) of the stretch. (Seeding all 30 min kept the settle drift in the fit and the dwell of several
++     * hold-limited presets then never concluded, see docs/sim/ATHEADROOM_P3.md "The seed".) T_i is the mean over the seeded samples and the dwell. */
++    for (uint8_t k = 0; k < w->nz; k++) {
++        for (uint16_t j = 0; j < AZ_BAND_SAMPLES; j++) w->dwell_u[k][j] = w->dwell_u[k][AZ_WS_SAMPLES - AZ_BAND_SAMPLES + j];
++        w->ws_sy[k] = (double)az_cw_mean_t(w, k) * (double)AZ_BAND_SAMPLES;
++    }
++    w->dwell_n = AZ_BAND_SAMPLES;
++    w->ws_n = 0u;
++    w->flags |= AUTOTUNE_AZ_FLAG_WIDE_SETTLE;
++    return true;
++}
++
++double az_ws_zone_t_c(const az_ws_t *w, uint8_t k)
++{
++    if ((w->flags & AUTOTUNE_AZ_FLAG_WIDE_SETTLE) && w->dwell_n > 0u && k < AAZ_MAX_ZONES) {
++        const double t = w->ws_sy[k] / (double)w->dwell_n;
++        if (isfinite(t)) return t;
++    }
++    return (double)w->t_test_c;
++}
++
+ bool az_ws_pinned_out_of_band(const az_ws_t *w, float t_c, uint8_t *zone_out)
+ {
+     _Static_assert(AZ_PIN_SAMPLES == AZ_WIN_N, "the pin test reads the whole 10 min ring (cw_c from index 0, cw_t oldest at cw_pos)");
+@@ -773,6 +837,7 @@ void az_ws_dwell_add(az_ws_t *w)
+     if (w->dwell_n >= AZ_DWELL_N) return;
+     for (uint8_t k = 0; k < w->nz; k++) w->dwell_u[k][w->dwell_n] = w->s_d[k];
+     w->dwell_n++;
++    if (w->flags & AUTOTUNE_AZ_FLAG_WIDE_SETTLE) for (uint8_t k = 0; k < w->nz; k++) w->ws_sy[k] += (double)w->s_t[k]; /* ATHEADROOM P3: T_i, the zone's own mean reading over the dwell */
+ }
+ 
+ int az_dwell_conv_lag(double tau_s, int n)
+@@ -791,7 +856,7 @@ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
+     const int n = (int)w->dwell_n;
+     for (int j = 0; j < n; j++) w->dwd[j] = (double)w->dwell_u[k][j];
+     const double *pu = w->dwd;
+-    const bool ok = aaz_dwell_balance(&pu, 1, n, (double)AAZ_GB_SAMPLE_S, (double)w->t_test_c, (double)w->t_amb_c, NULL, (double)w->hold_tau_s, &w->dz);
++    const bool ok = aaz_dwell_balance(&pu, 1, n, (double)AAZ_GB_SAMPLE_S, az_ws_zone_t_c(w, k), (double)w->t_amb_c, NULL, (double)w->hold_tau_s, &w->dz);
+     w->dz_ok[k] = ok;
+     w->dz_soaked[k] = ok && w->dz.soaked[0];
+     w->dz_uinf[k] = ok ? w->dz.u_inf[0] : NAN;
+@@ -825,14 +890,15 @@ AZF_NOINLINE bool az_ws_dwell_result(az_ws_t *w)
+     }
+     const double mean = sum / (double)w->nz;
+     for (uint8_t k = 0; k < w->nz; k++) {
+-        w->dw_k[k] = ((double)w->t_test_c - (double)w->t_amb_c) / w->dz_uinf[k];
++        const double ti = az_ws_zone_t_c(w, k); /* ATHEADROOM P3: T_test on the strict path, the zone's own mean reading over the dwell on the wide path */
++        w->dw_k[k] = (ti - (double)w->t_amb_c) / w->dz_uinf[k];
+         w->dw_w[k] = w->dz_uinf[k] / mean;
+         w->dw_kp[k] = 0.0;
+         if (!w->cp_done || !isfinite(w->u_cp[k]) || !(w->u_cp[k] > 0.0)) continue;
+         /* The check at T_test (plan 2.1): the checkpoint model's prediction against the measured hold, then the exact two-point refit. */
+-        if (w->has_curve[k] && aaz_mismatch_flag(aaz_loss_u(&w->loss[k], (double)w->t_test_c), w->dz_uinf[k])) w->flags |= AUTOTUNE_AZ_FLAG_MISMATCH;
++        if (w->has_curve[k] && aaz_mismatch_flag(aaz_loss_u(&w->loss[k], ti), w->dz_uinf[k])) w->flags |= AUTOTUNE_AZ_FLAG_MISMATCH;
+         aaz_loss_t m2;
+-        if (!aaz_loss_two_point((double)w->t_amb_c, (double)w->t_cp_c, w->u_cp[k], (double)w->t_test_c, w->dz_uinf[k], &m2)) continue;
++        if (!aaz_loss_two_point((double)w->t_amb_c, (double)w->t_cp_c, w->u_cp[k], ti, w->dz_uinf[k], &m2)) continue;
+         w->loss[k] = m2;
+         w->has_curve[k] = true;
+         w->dw_two_pt |= (uint8_t)(1u << k);
+@@ -866,6 +932,7 @@ bool az_ws_note_aux(az_ws_t *w, uint8_t mask)
+     w->ph = AZ_P_SETTLE; /* the window restarts: back to the in-band wait, the dwell store counts again from there */
+     w->dwell_n = 0u;
+     w->band_run = 0u;
++    az_ws_wide_reset(w); /* ATHEADROOM P3: paired with band_run and dwell_n */
+     w->dwell_pending = 0u;
+     memset(w->dz_ok, 0, sizeof(w->dz_ok));
+     return true;
+diff --git a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+index a217064d0..39fc0ae5d 100644
+--- a/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
++++ b/firmware/KilnFW/App/drivers/control/autotune_engine_internal.h
+@@ -1218,6 +1218,8 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
+ /* E3l: the climb detector, the settle into band and the dwell (plan section 3 / 2.1 step 3). Samples are 10 s. */
+ #define AZ_CLIMB_MIN_SAMPLES (2u * AZ_WIN_N) /* the detector runs once two 10 min windows of the climb exist */
+ #define AZ_BAND_C 1.5f                       /* the dwell starts when every zone's 5 min mean reading is within this of T_test ... */
++#define AZ_WS_SAMPLES 180u                   /* ATHEADROOM P3 (rule WS): the wide settle condition holds for 30 min in a row ... */
++#define AZ_WS_BAND_FRAC 0.01f                /* ... every zone within max(2 x AZ_BAND_C, this x (T_test - ambient)) of T_test ... */
+ #define AZ_BAND_SAMPLES 30u                  /* ... for 5 min (the dwell then counts from the start of that stretch); also the mean's length */
+ #define AZ_SETTLE_MAX_SAMPLES 1440u          /* 4 h to get into band, else no dwell result (flagged) */
+ #define AZ_PIN_DUTY 0.99f                    /* test_stop: mean commanded duty at or over this ... */
+@@ -1389,6 +1391,8 @@ typedef struct az_ws {
+     bool     fire_pending;                 /* the detector fired: hold_now(t_fire_c) is retried each tick until the executor takes it */
+     float    t_fire_c;
+     uint16_t settle_n, band_run;
++    uint16_t ws_n;                        /* ATHEADROOM P3 (rule WS): consecutive settle samples meeting the wide condition (dwell_u holds their delivered duty from slot 0; dwell_n stays 0 until the dwell starts) */
++    double   ws_sy[AAZ_MAX_ZONES], ws_sxy[AAZ_MAX_ZONES]; /* per zone: sum of the stretch's readings (continued over the dwell: T_i = ws_sy / dwell_n once WIDE_SETTLE is set), and sum of index x reading */
+     uint16_t low_run;                     /* AT-FIT (c): consecutive settle samples with a zone pinned low above the band */
+     float    hold_tau_s;                   /* the longest checkpoint hold tau: the dwell stationarity window floor */
+     float    dwell_u[AAZ_MAX_ZONES][AZ_DWELL_N];
+@@ -1528,6 +1532,11 @@ void  az_ws_freeze_kw(az_ws_t *w);
+ /* In-band stretch bookkeeping: true once every zone has been within AZ_BAND_C of t_c for AZ_BAND_SAMPLES; the dwell store is then seeded
+  * with that stretch and dwell_n = AZ_BAND_SAMPLES. */
+ bool  az_ws_band_step(az_ws_t *w, float t_c);
++/* ATHEADROOM P3 (rule WS): true once the wide settle condition has held for AZ_WS_SAMPLES samples (the dwell store is then seeded, WIDE_SETTLE set). az_ws_wide_reset clears the stretch and the flag. */
++bool  az_ws_wide_step(az_ws_t *w, float t_c);
++void  az_ws_wide_reset(az_ws_t *w);
++/* The level zone k's dwell is judged at: its own mean reading over the dwell on the wide path, else T_test. */
++double az_ws_zone_t_c(const az_ws_t *w, uint8_t k);
+ /* test_stop: some zone's mean commanded duty over the last 10 min is at or over AZ_PIN_DUTY while it reads out of band. */
+ bool  az_ws_pinned_out_of_band(const az_ws_t *w, float t_c, uint8_t *zone_out);
+ /* AT-FIT (c): some zone's 10 min mean commanded duty is at or under AZ_LOW_PIN_DUTY while it reads above the band of t_c and is not falling by more than AZ_PIN_SLOPE_C_MIN. */
+diff --git a/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c b/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c
+index 1b890b250..1433685e9 100644
+--- a/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c
++++ b/firmware/KilnFW/App/drivers/http/dashboard_autotune_http.c
+@@ -59,6 +59,7 @@ static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
+     {AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, "t_test_budget"},
+     {AUTOTUNE_AZ_FLAG_T_TEST_PLANNED, "t_test_planned"},
+     {AUTOTUNE_AZ_FLAG_TC_DISCARD, "tc_discard"},
++    {AUTOTUNE_AZ_FLAG_WIDE_SETTLE, "wide_settle"},
+ };
+ /* E3p: the per-zone result block. Names of AUTOTUNE_AZ_RF_* and the result kinds. */
+ static const struct { uint32_t mask; const char *name; } k_az_res_flag_names[] = {
+diff --git a/firmware/KilnFW/App/drivers/http/main_page.html b/firmware/KilnFW/App/drivers/http/main_page.html
+index 8ed5e6aa1..dab285ad6 100644
+--- a/firmware/KilnFW/App/drivers/http/main_page.html
++++ b/firmware/KilnFW/App/drivers/http/main_page.html
+@@ -4979,6 +4979,10 @@ function rcAzNotes(at) {
+   if (lc.length) t += ' Low confidence for zone ' + lc.join(', ') + ': the gains are the middle estimate, capped at the relay point.';
+   if (nl.length) t += ' No loss model for zone ' + nl.join(', ') + ': Accept saves one K for it, so its hold feedforward is less accurate away from the test temperature.';
+   var nm = Array.isArray(at.az_flag_names) ? at.az_flag_names : [];
++  if (nm.indexOf('wide_settle') >= 0 && window.kcUnit) { // ATHEADROOM P3 (rule WS): max(3 C, 1 % of (T_test - 20 C)) as a temperature difference (x 1.8 in F, no offset)
++    var wsD = function (c) { return (Math.round(window.kcUnit.toDisplay(c, 'delta') * 10) / 10) + ' ' + window.kcUnit.label(); };
++    t += ' The hold started with the zones within ' + wsD(rcNum(at.t_test_c) === null ? 3 : Math.max(3, 0.01 * (Number(at.t_test_c) - 20))) + ' of the test level instead of ' + wsD(1.5) + ', because they had stopped moving.';
++  }
+   if (nm.indexOf('t_test_planned') >= 0 && nm.indexOf('dwell_done') >= 0 && nm.indexOf('reach_stop') < 0 && nm.indexOf('t_test_budget') < 0 && nm.indexOf('hr_fired') < 0 && rcNum(at.t_test_c) !== null && rcNum(at.t_test_stated_c) !== null && Number(at.t_test_stated_c) - Number(at.t_test_c) > 5 && window.kcUnit) {
+     t += ' You asked for ' + Math.round(window.kcUnit.toDisplay(Number(at.t_test_stated_c), 'abs')) + ' ' + window.kcUnit.label() + '. The run was predicted not to finish at that level inside the 16 hour limit, so it tested at ' + Math.round(window.kcUnit.toDisplay(Number(at.t_test_c), 'abs')) + ' ' + window.kcUnit.label() + '.';
+   }
+diff --git a/firmware/KilnFW/App/drivers/http/zones_page.html b/firmware/KilnFW/App/drivers/http/zones_page.html
+index 42b6cc76d..1b6c481a6 100644
+--- a/firmware/KilnFW/App/drivers/http/zones_page.html
++++ b/firmware/KilnFW/App/drivers/http/zones_page.html
+@@ -3926,7 +3926,7 @@ var AZ_NOTE_TEXT = {
+   cp_unconverged: 'checkpoint not converged', cp_no_curve: 'no checkpoint curve', climb_done: 'climb done',
+   cp_headroom: 'checkpoint headroom', cp_estimate: 'checkpoint estimate', hr_fired: 'climb detector fired', t_test_planned: 'test planned at a lower temperature',
+   dwell_done: 'dwell measured', not_soaked: 'not fully soaked', mismatch: 'hold differs from the checkpoint model',
+-  aux_restart: 'dwell restarted by an aux change', trace_full: 'trace full', relay_done: 'relay measured', tc_discard: 'thermocouple dropout: affected windows measured again'
++  wide_settle: 'wide settle', aux_restart: 'dwell restarted by an aux change', trace_full: 'trace full', relay_done: 'relay measured', tc_discard: 'thermocouple dropout: affected windows measured again'
+ };
+ function azNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
+ function azC2U(c, unit) { c = azNum(c); if (c === null) return null; return unit === 'f' ? c * 9 / 5 + 32 : c; }
+@@ -4035,10 +4035,17 @@ function azConeOptions(s, unit) {
+   });
+   return out;
+ }
++/* ATHEADROOM P3 (rule WS): the wide settle band the engine used, max(3 C, 1 % of (T_test - ambient)) with the ambient taken as 20 C (the status does not carry it; the page rounds), shown as a temperature DIFFERENCE (x 1.8, no 32 offset) in the selected unit. */
++function azWideSettleSentence(p) {
++  function d(c) { var v = azD2U(c, p.unit); return (Math.round(v * 10) / 10) + ' ' + azUnitLabel(p.unit); }
++  var n = (p.tTestC === null) ? 3 : Math.max(3, 0.01 * (p.tTestC - 20));
++  return 'The hold started with the zones within ' + d(n) + ' of the test level instead of ' + d(1.5) + ', because they had stopped moving.';
++}
+ function azNoteLine(p) {
+-  var n = p.flagNames.filter(function (x) { return AZ_FLAGGED.indexOf(x) < 0; });
+-  if (!n.length) return '';
+-  return 'Notes: ' + n.map(function (x) { return AZ_NOTE_TEXT[x] || x; }).join(', ') + '.';
++  var n = p.flagNames.filter(function (x) { return AZ_FLAGGED.indexOf(x) < 0 && x !== 'wide_settle'; });
++  var ws = p.flagNames.indexOf('wide_settle') >= 0 ? azWideSettleSentence(p) : '';
++  if (!n.length) return ws;
++  return 'Notes: ' + n.map(function (x) { return AZ_NOTE_TEXT[x] || x; }).join(', ') + '.' + (ws ? ' ' + ws : '');
+ }
+ var azStartWarn = ''; /* AT-FIT: the start response's warning (the stored model cannot follow the bring-up schedule, and/or a predicted run time near the 16 hour limit), shown with the status until the next start */
+ /* The remaining-time words: 'about N min left', or, when the elapsed time plus the estimate would pass the 16 hour limit, that the run may reach the limit (no end time past it is promised). */
+diff --git a/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js b/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js
+index 8d570a313..63708cb0c 100644
+--- a/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js
++++ b/firmware/KilnFW/App/test/test_autotune_all_zones_ui.js
+@@ -241,6 +241,14 @@ assert(/azDiscardBtn'\)\.disabled = !\(fin && !azBusy\)/.test(Z), 'L6: Discard i
+ }
+ assert(az.startWarn('{"ok":true,"scope":"all","warning":"predicted run 14.2 h"}') === 'predicted run 14.2 h' && az.startWarn('{"ok":true,"scope":"all"}') === '' && az.startWarn('not json') === '', 'AT-FIT: the start response warning is read, absent or unreadable gives none');
+ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.test(Z) && /' Warning: ' \+ azStartWarn/.test(Z), 'AT-FIT: the start warning is kept and shown on the status line while the run is active');
++{ // ATHEADROOM P3: the wide settle sentence, band max(3 C, 1 % of (T_test - 20 C)) as a temperature difference in the selected unit
++  const ws = function (extra) { return az.note(az.parse(Object.assign({}, st, { temp_unit: 'C', t_test_c: 950, az_flag_names: ['dwell_done', 'wide_settle'] }, extra))); };
++  assert(ws({}) === 'Notes: dwell measured. The hold started with the zones within 9.3 \u00b0C of the test level instead of 1.5 \u00b0C, because they had stopped moving.', 'P3: wide settle sentence (C)');
++  assert(ws({ temp_unit: 'F' }) === 'Notes: dwell measured. The hold started with the zones within 16.7 \u00b0F of the test level instead of 2.7 \u00b0F, because they had stopped moving.', 'P3: wide settle sentence (F: x 1.8, no 32 offset)');
++  assert(/within 3 \u00b0C of/.test(ws({ t_test_c: 200 })), 'P3: the 3 C floor');
++  assert(ws({ az_flag_names: ['wide_settle'] }).indexOf('Notes:') < 0 && ws({ az_flag_names: ['dwell_done'] }) === 'Notes: dwell measured.', 'P3: no note without the flag; the flag alone gives the sentence only');
++  assert(az.FLAGGED.indexOf('wide_settle') < 0, 'P3: wide_settle is informational, never a blocking flag');
++}
+ { // atpage: stated against taken, the start form's default hint, and an end reason for every run that ends without a result
+   const lowered = function (extra) { return az.parse(Object.assign({}, st, { temp_unit: 'C', t_test_c: 1136, t_test_stated_c: 1220, az_flag_names: ['dwell_done', 'hr_fired'] }, extra)); };
+   const bud = { az_flag_names: ['dwell_done', 't_test_budget'] }, hr = { az_flag_names: ['dwell_done', 'hr_fired'] };
+diff --git a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+index b06a6fc5a..bed3ab996 100644
+--- a/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
++++ b/firmware/KilnFW/App/test/test_autotune_engine_prestart.c
+@@ -8357,6 +8357,7 @@ static void test_e3o_loadcap_case15(void);
+ static void test_e3o_relay_skip_rules(void);
+ static void test_e3o_relay_growth_and_budget(void);
+ static void test_atfit(void);
++static void test_athr_p3_wide_settle(void);
+ static void k_start(void);
+ static void test_e3o_review_cases(void);
+ static void test_atrelay_ct_seam(void);
+@@ -8631,6 +8632,7 @@ void run_test_autotune_engine_prestart(void)
+     test_e3o_relay_skip_rules();
+     test_e3o_relay_growth_and_budget();
+     test_atfit();
++    test_athr_p3_wide_settle();
+     test_e3o_review_cases();
+     test_atrelay_ct_seam();
+     test_atrelay_ct_single_zone();
+@@ -12545,6 +12547,113 @@ static void test_atfit(void)
+     o_reset_stubs();
+ }
+ 
++/* ATHEADROOM P3 (rule WS, wide settle): the dwell may start with the zones in max(3 C, 1 % of (T_test - ambient)) of the level, flat, off both duty rails, for 30 min. */
++static int p3_run(const float off[3], const float duty[3], float slope_c_min, int n, int first_dwell_at)
++{
++    /* feeds n settle samples (10 s each); returns the 1-based index of the sample on which the phase became DWELL, or 0 */
++    for (int i = 0; i < n && k_running(); i++) {
++        const float t[3] = {1105.0f + off[0] + slope_c_min * (float)i / 6.0f, 1105.0f + off[1], 1105.0f + off[2]};
++        k_feed3(2, true, t, duty, duty);
++        if (s_at.az_ws && s_at.az_ws->ph == AZ_P_DWELL) return first_dwell_at + i + 1;
++    }
++    return 0;
++}
++static void p3_enter(char *err, size_t cap)
++{
++    l_climb_run(err, cap);
++    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
++}
++static void test_athr_p3_wide_settle(void)
++{
++    TEST_SECTION("ATHEADROOM P3 (rule WS): the wide settle starts the dwell for zones that stopped moving; every limit and the reset");
++    char err[200] = {0};
++    const float zero[3] = {0.0f, 0.0f, 0.0f}, wide[3] = {5.0f, 0.0f, -1.0f}, duty_ok[3] = {0.3f, 0.8f, 0.8f};
++    p3_enter(err, sizeof(err));
++    TEST_CHECK(s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE, "P3: settle entered");
++    const float band = fmaxf(2.0f * AZ_BAND_C, AZ_WS_BAND_FRAC * (s_at.az_ws->t_test_c - s_at.az_ws->t_amb_c));
++    TEST_CHECK(band > 6.0f && band < 14.0f, "P3: the wide band at this level is above the +5 C offset used below");
++    { /* (1) the wide path: +5 / 0 / -1 C (outside the 1.5 C band), flat, duties 0.3 / 0.8 / 0.8 */
++        const int at = p3_run(wide, duty_ok, 0.0f, 400, 0);
++        TEST_CHECK(at >= (int)AZ_WS_SAMPLES && at <= (int)AZ_WS_SAMPLES + 70, "P3: the dwell starts after 30 min of the wide condition (not before 180 samples)");
++        TEST_CHECK((s_at.az_flags & AUTOTUNE_AZ_FLAG_WIDE_SETTLE) != 0u && s_at.az_ws->dwell_n == AZ_BAND_SAMPLES, "P3: the wide path sets WIDE_SETTLE and seeds the dwell store as the band does (the last 5 min of the stretch)");
++        for (int i = 0; i < 10; i++) { const float t[3] = {1110.0f, 1105.0f, 1104.0f}; k_feed3(2, true, t, duty_ok, duty_ok); }
++        const az_ws_t *w = s_at.az_ws;
++        TEST_CHECK(fabs(az_ws_zone_t_c(w, 0) - 1110.0) < 0.1 && fabs(az_ws_zone_t_c(w, 1) - 1105.0) < 0.1 && fabs(az_ws_zone_t_c(w, 2) - 1104.0) < 0.1,
++                   "P3: each zone's own mean reading over the dwell is its T_i");
++        /* an aux restart goes back to the settle: the stretch and the flag go with it (paired state) */
++        az_ws_t *wm = s_at.az_ws;
++        (void)az_ws_note_aux(wm, 0x5u);
++        TEST_CHECK(wm->ph == AZ_P_SETTLE && wm->dwell_n == 0u && wm->ws_n == 0u && (wm->flags & AUTOTUNE_AZ_FLAG_WIDE_SETTLE) == 0u && wm->ws_sy[0] == 0.0,
++                   "P3: an aux restart clears the stretch, the sums and WIDE_SETTLE");
++    }
++    { /* (2) one zone outside the band: no start */
++        const float off[3] = {band + 4.0f, 0.0f, 0.0f};
++        p3_enter(err, sizeof(err));
++        TEST_CHECK(p3_run(off, duty_ok, 0.0f, 500, 0) == 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_WIDE_SETTLE) == 0u, "P3: one zone outside the wide band: no dwell");
++    }
++    { /* (3) slope above 0.05 C/min: no start; 0.04 starts */
++        const float off2[3] = {4.0f, 0.0f, 0.0f}, off3[3] = {9.0f, 0.0f, 0.0f};
++        p3_enter(err, sizeof(err));
++        TEST_CHECK(p3_run(off2, duty_ok, 0.06f, 500, 0) == 0, "P3: a slope of 0.06 C/min on one zone: no dwell");
++        p3_enter(err, sizeof(err));
++        TEST_CHECK(p3_run(off2, duty_ok, 0.04f, 500, 0) > 0, "P3: a slope of 0.04 C/min starts (the limit is 0.05)");
++        p3_enter(err, sizeof(err));
++        TEST_CHECK(p3_run(off3, duty_ok, -0.06f, 500, 0) == 0, "P3: a falling slope of 0.06 C/min: no dwell (magnitude)");
++    }
++    { /* (4) duty rails */
++        const float hi[3] = {0.3f, 0.96f, 0.8f}, ok2[3] = {0.3f, 0.949f, 0.8f}, lo[3] = {0.3f, 0.005f, 0.8f}, lo_ok[3] = {0.3f, 0.012f, 0.8f}, sat[3] = {0.3f, 1.0f, 0.8f};
++        p3_enter(err, sizeof(err));
++        TEST_CHECK(p3_run(wide, hi, 0.0f, 500, 0) == 0, "P3: a zone at 0.96 commanded: no dwell");
++        p3_enter(err, sizeof(err));
++        TEST_CHECK(p3_run(wide, sat, 0.0f, 500, 0) == 0, "P3: a zone at 1.0 commanded: no dwell");
++        p3_enter(err, sizeof(err));
++        TEST_CHECK(p3_run(wide, ok2, 0.0f, 500, 0) > 0, "P3: a zone at 0.949 starts (the rail is 0.95)");
++        p3_enter(err, sizeof(err));
++        TEST_CHECK(p3_run(wide, lo, 0.0f, 500, 0) == 0, "P3: a zone at 0.005 commanded: no dwell");
++        p3_enter(err, sizeof(err));
++        TEST_CHECK(p3_run(wide, lo_ok, 0.0f, 500, 0) > 0, "P3: a zone at 0.012 starts (the rail is 0.01)");
++    }
++    { /* (5) the 30 min restarts when the condition breaks */
++        p3_enter(err, sizeof(err));
++        int at = p3_run(wide, duty_ok, 0.0f, 120, 0);
++        const float off[3] = {5.0f, 0.0f, 30.0f};
++        at |= p3_run(off, duty_ok, 0.0f, 45, 0);
++        at |= p3_run(wide, duty_ok, 0.0f, 150, 0);
++        TEST_CHECK(at == 0, "P3: 120 samples, a break, 150 more: the 30 min restarted, no dwell yet (240 without the restart)");
++        TEST_CHECK(p3_run(wide, duty_ok, 0.0f, 120, 0) > 0, "P3: the stretch completes after the restart");
++    }
++    { /* (6) the strict band wins when it is met first; no flag */
++        p3_enter(err, sizeof(err));
++        const int at = p3_run(wide, duty_ok, 0.0f, 20, 0) | p3_run(zero, duty_ok, 0.0f, 120, 0);
++        TEST_CHECK(at > 0 && s_at.az_ws->dwell_n >= AZ_BAND_SAMPLES && (s_at.az_flags & AUTOTUNE_AZ_FLAG_WIDE_SETTLE) == 0u && s_at.az_ws->ws_n == 0u,
++                   "P3: inside the 1.5 C band the strict path starts the dwell, WIDE_SETTLE stays clear");
++        TEST_CHECK(az_ws_zone_t_c(s_at.az_ws, 0) == (double)s_at.az_ws->t_test_c, "P3: the strict path judges every zone at T_test");
++    }
++    { /* (7) a held sample breaks the stretch */
++        p3_enter(err, sizeof(err));
++        int at = p3_run(wide, duty_ok, 0.0f, 150, 0);
++        s_k_held_mask = 0x1u;
++        at |= p3_run(wide, duty_ok, 0.0f, 1, 0);
++        s_k_held_mask = 0u;
++        at |= p3_run(wide, duty_ok, 0.0f, 100, 0);
++        TEST_CHECK(at == 0, "P3: a held sample restarts the 30 min");
++    }
++    { /* (8) a level lowering (az_enter_settle again) and a new run reset the stretch */
++        p3_enter(err, sizeof(err));
++        (void)p3_run(wide, duty_ok, 0.0f, 120, 0);
++        az_ws_t *w = s_at.az_ws;
++        TEST_CHECK(w->ws_n > 0u && w->ws_sy[0] != 0.0, "P3: the stretch is under way");
++        az_enter_settle(w, 1090.0f, false);
++        TEST_CHECK(w->ws_n == 0u && w->ws_sy[0] == 0.0 && w->ws_sxy[0] == 0.0 && (w->flags & AUTOTUNE_AZ_FLAG_WIDE_SETTLE) == 0u, "P3: a level lowering clears the stretch and the sums");
++        p3_enter(err, sizeof(err));
++        TEST_CHECK(s_at.az_ws->ws_n == 0u && s_at.az_ws->ws_sy[1] == 0.0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_WIDE_SETTLE) == 0u, "P3: a new run starts with the stretch and the flag clear");
++    }
++    az_reset();
++    g_test_stub_tick = 0;
++    reset_at_exec_stub();
++    o_reset_stubs();
++}
++
+ /* E3o review: relay-phase cases for the operator Stop (H1), the heartbeat and the zones reported to the Pico (M1, M4), the off-epoch race (M2),
+  * the limits (M4), the hand-over latch (M6) and the guards (M7: global block, invalid TC, max_temp). */
+ static void o_cleanup(void)
+diff --git a/firmware/KilnFW/App/test/test_run_dashboard.js b/firmware/KilnFW/App/test/test_run_dashboard.js
+index 9f561c8f6..3487ea74d 100644
+--- a/firmware/KilnFW/App/test/test_run_dashboard.js
++++ b/firmware/KilnFW/App/test/test_run_dashboard.js
+@@ -318,6 +318,14 @@ const J = JSON.stringify;
+   run('runCardDismiss()');
+   assert(run('rcAtSeen') === false && run('rcSwSeen') === true, 'Dismiss drops the autotune result only');
+   assert(/saved/.test(els.runCardText.textContent) && els.runCard.hidden === false, 'the pending sweep result is shown next');
++  // ATHEADROOM P3: the wide settle sentence on the dashboard (C and F), informational only
++  wdw.kcUnit = { toDisplay: (c, k) => k === 'delta' ? c : c, label: () => '\u00b0C' };
++  m = run('rcModel(' + J(Object.assign({}, AZ_OK, { t_test_c: 950, az_flag_names: ['dwell_done', 'wide_settle'] })) + ',null,false,false)');
++  wdw.kcUnit = { toDisplay: (c, k) => k === 'delta' ? c * 9 / 5 : c * 9 / 5 + 32, label: () => '\u00b0F' };
++  const mf = run('rcModel(' + J(Object.assign({}, AZ_OK, { t_test_c: 950, az_flag_names: ['dwell_done', 'wide_settle'] })) + ',null,false,false)');
++  wdw.kcUnit = undefined;
++  assert(/within 16\.7 \u00b0F of the test level instead of 2\.7 \u00b0F/.test(mf.text), 'P3: the dashboard sentence in F converts the difference by 1.8 without the offset');
++  assert(/within 9\.3 .{1,3}C of the test level instead of 1\.5 .{1,3}C, because they had stopped moving\./.test(m.text) && m.ok !== false, 'P3: the dashboard carries the wide settle sentence');
+   // LOW-5: restart and notes
+   m = run('rcModel(' + J(Object.assign({}, AZ_OK, { az_restored: true, az_saved_at_s: 1800000000, az_result: [{ zone: 0, kind: 'full', kp: 5, ti_s: 100, flag_names: ['low_confidence'] }] })) + ',null,false,false)');
+   assert(/from before the restart \(finished /.test(m.text) && /Low confidence for zone 1/.test(m.text) && /No loss model for zone 1/.test(m.text), 'done text carries the restart, low-confidence and no-loss-model notes');

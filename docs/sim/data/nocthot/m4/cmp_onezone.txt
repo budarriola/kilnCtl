@@ -1,0 +1,5 @@
+set onezone: rows base 90 before 90 after 90
+  base                   DONE 9 FAULT 76 SHORT 5 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 3
+  before (mean 0.85)     DONE 9 FAULT 28 SHORT 53 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 3
+  after (highest 0.90)   DONE 9 FAULT 28 SHORT 53 | over-fire rows (above +0.35 cone and hotter than base): 0 (worst +0.00 ); any row above +0.35: 3
+  rows that differ after vs before: 0

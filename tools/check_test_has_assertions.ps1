@@ -47,6 +47,25 @@ $pyDirs = @(
     (Join-Path $repoRoot "tools\PcTools\tests")
 )
 
+# Brace matching must not see braces inside string/char literals or comments
+# (a JSON fragment "{\"a\":[" in a test body ended or extended the function body early and
+# produced false "no assertion" reports). Blank every literal and comment to spaces of the same
+# length (newlines kept) so indices still line up with the original text.
+Add-Type -TypeDefinition @"
+using System.Text;
+using System.Text.RegularExpressions;
+public static class KilnLiteralBlanker {
+    static readonly Regex Re = new Regex("\"(?:\\\\(?:\\r\\n|.)|[^\"\\\\\\n])*\"|'(?:\\\\(?:\\r\\n|.)|[^'\\\\\\n])*'|//(?:\\\\\\r?\\n|[^\\n])*|/\\*.*?\\*/", RegexOptions.Singleline);
+    public static string Blank(string t) {
+        return Re.Replace(t, m => {
+            var sb = new StringBuilder(m.Length);
+            foreach (char c in m.Value) sb.Append((c == '\n' || c == '\r') ? c : ' ');
+            return sb.ToString();
+        });
+    }
+}
+"@
+
 $violations = @()
 $scannedFiles = 0
 $scannedFns = 0
@@ -80,6 +99,7 @@ foreach ($dir in $cDirs) {
     $files = Get-ChildItem -Path $dir -Filter "test_*.c" -File
     foreach ($file in $files) {
         $text = Get-Content -Raw -Path $file.FullName
+        $scan = [KilnLiteralBlanker]::Blank($text)
         $scannedFiles++
 
         # Locally-defined helper functions (static ret name(...) { ), with
@@ -105,11 +125,17 @@ foreach ($dir in $cDirs) {
             $hDepth = 1
             $hi = $hStart
             while ($hDepth -gt 0 -and $hi -lt $text.Length) {
-                if ($text[$hi] -eq '{') { $hDepth++ }
-                elseif ($text[$hi] -eq '}') { $hDepth-- }
+                if ($scan[$hi] -eq '{') { $hDepth++ }
+                elseif ($scan[$hi] -eq '}') { $hDepth-- }
                 $hi++
             }
-            $localFns[$hName] = $text.Substring($hStart, $hi - $hStart - 1)
+            $localFns[$hName] = $scan.Substring($hStart, $hi - $hStart - 1)
+        }
+
+        # Function-like macros (#define NAME(args) body, with backslash continuations) count as
+        # helpers too: a test that only invokes a local macro whose body asserts is delegating.
+        foreach ($mm2 in [regex]::Matches($scan, '(?m)^[ \t]*#[ \t]*define[ \t]+(\w+)\([^)\n]*\)((?:[^\n]*\\\r?\n)*[^\n]*)')) {
+            $localFns[$mm2.Groups[1].Value] = $mm2.Groups[2].Value
         }
 
         # Which local helpers actually assert, transitively. Seeded with the
@@ -149,11 +175,11 @@ foreach ($dir in $cDirs) {
             $d = 1
             $k = $mStart
             while ($d -gt 0 -and $k -lt $text.Length) {
-                if ($text[$k] -eq '{') { $d++ }
-                elseif ($text[$k] -eq '}') { $d-- }
+                if ($scan[$k] -eq '{') { $d++ }
+                elseif ($scan[$k] -eq '}') { $d-- }
                 $k++
             }
-            $menuBody = $text.Substring($mStart, $k - $mStart - 1)
+            $menuBody = $scan.Substring($mStart, $k - $mStart - 1)
             foreach ($cm2 in [regex]::Matches($menuBody, '(test_\w+)\s*\(\s*\)\s*;')) {
                 [void]$dispatched.Add($cm2.Groups[1].Value)
             }
@@ -170,18 +196,19 @@ foreach ($dir in $cDirs) {
             $depth = 1
             $i = $bodyStart
             while ($depth -gt 0 -and $i -lt $text.Length) {
-                $c = $text[$i]
+                $c = $scan[$i]
                 if ($c -eq '{') { $depth++ }
                 elseif ($c -eq '}') { $depth-- }
                 $i++
             }
             $body = $text.Substring($bodyStart, $i - $bodyStart - 1)
+            $scanBody = $scan.Substring($bodyStart, $i - $bodyStart - 1)
 
             $scannedFns++
-            $checks = [regex]::Matches($body, $assertMacroPattern)
+            $checks = [regex]::Matches($scanBody, $assertMacroPattern)
             if ($checks.Count -eq 0) {
                 $delegates = $false
-                foreach ($cm3 in [regex]::Matches($body, '(\w+)\s*\(')) {
+                foreach ($cm3 in [regex]::Matches($scanBody, '(\w+)\s*\(')) {
                     $callee = $cm3.Groups[1].Value
                     if ($callee -ne $name -and $assertingFns.Contains($callee)) {
                         $delegates = $true
@@ -203,9 +230,9 @@ foreach ($dir in $cDirs) {
                 $d = 1
                 $j = $argStart
                 while ($d -gt 0 -and $j -lt $body.Length) {
-                    if ($body[$j] -eq '(') { $d++ }
-                    elseif ($body[$j] -eq ')') { $d-- }
-                    if ($d -eq 1 -and $body[$j] -eq ',') { break }
+                    if ($scanBody[$j] -eq '(') { $d++ }
+                    elseif ($scanBody[$j] -eq ')') { $d-- }
+                    if ($d -eq 1 -and $scanBody[$j] -eq ',') { break }
                     $j++
                 }
                 $firstArg = $body.Substring($argStart, $j - $argStart).Trim()

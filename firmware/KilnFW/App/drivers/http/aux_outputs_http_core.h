@@ -46,6 +46,7 @@ typedef struct {
     /* true = REFUSE; writes the operator-facing reason. */
     bool (*mode_blocked)(aux_http_action_t action, char *reason, size_t cap);
     uint8_t (*zones_union)(void); /* OR of every configured zone's relay_mask */
+    bool (*zone_has_tc)(uint8_t zone); /* zone's thermo_mask != 0; NULL = not checked */
     bool (*get)(uint8_t relay, aux_output_t *out);
     esp_err_t (*set)(uint8_t relay, const aux_output_entry_t *entry, uint8_t zones_union);
     uint8_t (*enabled_mask)(void);

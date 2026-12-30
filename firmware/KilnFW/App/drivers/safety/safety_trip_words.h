@@ -2,6 +2,7 @@
 #define SAFETY_TRIP_WORDS_H
 
 #include <math.h>
+#include "../common/unit_text.h" /* AUDIT5 LOW-1: UT_ABS / UT_DELTA unit-carrying temperatures */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -69,7 +70,7 @@ static inline const char *safety_trip_words_cause(uint8_t reason)
     case 5:  return "Safety thermocouple reading invalid past its grace period -- most often "
                      "no probe is connected to the safety processor (open circuit); can also "
                      "be a wiring fault or damaged probe";
-    case 6:  return "The ESP main controller asserted the isolated fault line -- see fault source below";
+    case 6:  return "The main controller stopped the kiln because it found a fault";
     case 7:  return "The safety link between ESP and safety processor went silent past its timeout";
     case 8:  return "E-stop input was asserted";
     case 9:  return "Chamber temperature rose faster than physically possible for this kiln";
@@ -138,8 +139,18 @@ static inline const char *safety_trip_words_cause_numbered(uint8_t reason, float
     switch (reason) {
     case 1: /* S1 overtemp: both numbers are the right sensor/threshold */
         if (tc_ok && thr_ok) {
-            snprintf(buf, buf_len, "Chamber reached %.1fC, above the %.1fC over-temp limit.",
-                      (double)trip_safety_tc_c, (double)trip_deciding_threshold);
+            if (trip_safety_tc_c > trip_deciding_threshold) {
+                snprintf(buf, buf_len, "Chamber reached %.1f" UT_ABS ", above the %.1f" UT_ABS " over-temp limit.",
+                          (double)trip_safety_tc_c, (double)trip_deciding_threshold);
+            } else {
+                /* Pico S1 checks every TC (own J7 + ESP zone readings); the frame's
+                 * safety-TC value is not the decider here, and the deciding zone/
+                 * value are not on the wire (KNOWN_ISSUES SR-36). Do not claim it. */
+                snprintf(buf, buf_len,
+                          "An over-temp check tripped at the %.1f" UT_ABS " limit (safety TC read "
+                          "%.1f" UT_ABS ").",
+                          (double)trip_deciding_threshold, (double)trip_safety_tc_c);
+            }
             return buf;
         }
         break;
@@ -148,7 +159,7 @@ static inline const char *safety_trip_words_cause_numbered(uint8_t reason, float
              * frame, so it is deliberately not claimed. */
         if (tc_ok && thr_ok) {
             snprintf(buf, buf_len,
-                      "Chamber reached %.1fC, more than %.1fC above setpoint for longer than "
+                      "Chamber reached %.1f" UT_ABS ", more than %.1f" UT_DELTA " above setpoint for longer than "
                       "the over-setpoint window allows.",
                       (double)trip_safety_tc_c, (double)trip_deciding_threshold);
             return buf;
@@ -192,7 +203,7 @@ static inline const char *safety_trip_words_cause_numbered(uint8_t reason, float
               * frozen-window threshold it was judged against. */
         if (tc_ok && thr_ok) {
             snprintf(buf, buf_len,
-                      "A safety sensor held at %.1fC without changing for longer than the "
+                      "A safety sensor held at %.1f" UT_ABS " without changing for longer than the "
                       "%.0fs frozen-window threshold.",
                       (double)trip_safety_tc_c, (double)trip_deciding_threshold);
             return buf;
@@ -204,7 +215,7 @@ static inline const char *safety_trip_words_cause_numbered(uint8_t reason, float
               * missing reading is said plainly rather than guessed. */
         if (thr_ok) {
             snprintf(buf, buf_len,
-                      "Enclosure/cold-junction temperature exceeded its %.1fC limit "
+                      "Enclosure/cold-junction temperature exceeded its %.1f" UT_ABS " limit "
                       "(this firmware does not currently carry the exact reading at trip).",
                       (double)trip_deciding_threshold);
             return buf;
@@ -245,7 +256,7 @@ static inline const char *safety_trip_words_remedy(uint8_t reason)
     case 4:  return "Clear the trip from the Safety page when the test is done.";
     case 5:  return "Connect a working thermocouple to the safety processor (or check its "
                      "wiring if one is already attached), then press Clear Trip.";
-    case 6:  return "Resolve the fault source named below, then press Clear Trip.";
+    case 6:  return "Fix the fault the main controller reported (the run page names it), then press Clear Trip.";
     case 7:  return "Restore the wired link between the ESP and safety processor, then press Clear Trip.";
     case 8:  return "Release the E-stop, then press Clear Trip.";
     case 9:  return "This guard ships disabled; if it ever trips, treat it as a possible runaway and check the load.";
@@ -258,6 +269,103 @@ static inline const char *safety_trip_words_remedy(uint8_t reason)
     case 16: return "Power-cycle the safety processor; if it recurs, the board needs service.";
     default: return "See firmware/SaftyFW/docs/SAFETY_MODEL.md for this guard.";
     }
+}
+
+/* Decodes diag_trip_mask (trip_mask = 1 << (reason-1), docs/agent_rules/FLASH_OTA.md)
+ * into every latched reason's short name plus what to do, e.g. 0x0080 ->
+ * "S7 E-stop -- release the E-stop, then Clear Trip on the Safety page".
+ * Several bits: all names, comma-joined. No quotes/backslashes (embedded in
+ * JSON by callers). mask == 0 writes "no trip". Presentation only. */
+static inline const char *safety_trip_mask_words(uint16_t mask, char *buf, size_t buf_len)
+{
+    if (buf == NULL || buf_len == 0) {
+        return buf;
+    }
+    buf[0] = '\0';
+    if (mask == 0u) {
+        snprintf(buf, buf_len, "no trip");
+        return buf;
+    }
+    /* S9 (bit 9, welded contactor) first with its remedy, so a long multi-bit mask can never
+     * truncate it away; the other names follow after "; also: ". */
+    size_t used = 0;
+    if (mask & (1u << 9)) {
+        snprintf(buf, buf_len, "%s -- NOT clearable here: remove power at the breaker, inspect the contactor",
+                 safety_trip_words_short(10u));
+        used = strlen(buf);
+        if (mask & (uint16_t)~(1u << 9)) {
+            snprintf(buf + used, buf_len - used, "; also: ");
+        }
+    }
+    bool first = true;
+    for (unsigned bit = 0; bit < 16u; bit++) {
+        if (bit != 9u && (mask & (1u << bit))) {
+            used = strlen(buf);
+            snprintf(buf + used, buf_len - used, "%s%s", first ? "" : ", ",
+                     safety_trip_words_short((uint8_t)(bit + 1u)));
+            first = false;
+        }
+    }
+    if (mask & (1u << 9)) {
+        return buf;
+    }
+    used = strlen(buf);
+    snprintf(buf + used, buf_len - used, " -- %s",
+             (mask & ((1u << 14) | (1u << 15))) ? "power-cycle the safety processor"
+             : (mask & (1u << 7))  ? "release the E-stop, then Clear Trip on the Safety page"
+             : (mask & (1u << 5))  ? "a reboot latches S6a (expected); then Clear Trip on the Safety page"
+                                   : "resolve the cause, then Clear Trip on the Safety page");
+    return buf;
+}
+
+/* histlead: the operator's start/resume refusal, ONE wording for the web start, the LCD "Cannot Start" modal, the readiness
+ * gate and relay_authority_start_blocked(): what tripped (the existing short names, comma-joined; S9 and the power-cycle
+ * guards never say "press Clear Trip" because it would not work) and what to do. Static strings only, no quotes or
+ * backslashes (embedded in JSON). Writes at most buf_len bytes, always NUL-terminated; returns strlen. A truncated
+ * multi-name list loses the tail of the sentence, never the NUL. mask 0 (no names reported yet) still reads as a trip. */
+#ifdef ESP_PLATFORM
+/* One shared frame instead of its locals inlined into profile_executor_run() (httpd start path, ceiling 4608 B). */
+#define SAFETY_TRIP_WORDS_NOINLINE __attribute__((noinline))
+#else
+#define SAFETY_TRIP_WORDS_NOINLINE
+#endif
+static SAFETY_TRIP_WORDS_NOINLINE size_t safety_trip_refusal_words(uint16_t mask, char *buf, size_t buf_len)
+{
+    if (buf == NULL || buf_len == 0) {
+        return 0;
+    }
+    size_t used = 0;
+    int n;
+#define STW_ADV() do { if (n < 0) { buf[used] = '\0'; return used; } \
+                        used += ((size_t)n < buf_len - used) ? (size_t)n : buf_len - used - 1u; } while (0)
+    /* S9 (welded contactor, bit 9) first, with its remedy, so a long multi-bit mask can never truncate it away; the other
+     * names follow after "; also tripped: ". */
+    const bool s9 = (mask & (1u << 9)) != 0u;
+    n = snprintf(buf, buf_len, s9 ? "the safety processor tripped (%s). NOT clearable here: remove power at the breaker and inspect the contactor"
+                                  : "the safety processor tripped%s",
+                 s9 ? safety_trip_words_short(10u) : "");
+    STW_ADV();
+    const uint16_t rest = (uint16_t)(mask & (uint16_t)~(1u << 9));
+    bool first = true;
+    for (unsigned bit = 0; bit < 16u && used + 1u < buf_len; bit++) {
+        if (rest & (1u << bit)) {
+            n = snprintf(buf + used, buf_len - used, "%s%s", first ? (s9 ? "; also tripped: " : " (") : ", ",
+                         safety_trip_words_short((uint8_t)(bit + 1u)));
+            first = false;
+            STW_ADV();
+        }
+    }
+    if (!s9) {
+        n = snprintf(buf + used, buf_len - used, "%s%s", rest ? ")" : "",
+                     (rest & ((1u << 14) | (1u << 15))) ? ". Power-cycle the safety processor"
+                     : (rest & (1u << 7)) ? ". Release the E-stop, then press Clear Trip on the Safety page (admin login needed)"
+                     : (rest & (1u << 5)) ? ". The main controller signalled a fault (a reboot can cause it): check the Safety page, then press Clear Trip (admin login needed)"
+                     : (rest == (1u << 3)) ? ". Clear the trip on the Safety page when the test is done (admin login needed)"
+                                           : ". Fix the cause, then press Clear Trip on the Safety page (admin login needed)");
+        STW_ADV();
+    }
+#undef STW_ADV
+    return used;
 }
 
 /* Decodes Frame B (SAFETY_CMD_DIAG)'s warn_mask, per LINK_PROTOCOL.md's
@@ -280,6 +388,7 @@ static inline const char *safety_warn_words_short(uint16_t warn_mask, char *buf,
     static const struct { uint16_t bit; const char *word; } bits[] = {
         { 1u << 3,  "S4 load-should-be-off current present" },
         { 1u << 4,  "S5 sensor invalid/missing (pre-trip)" },
+        { 1u << 7,  "S7 E-stop was pressed during an earlier trip" },
         { 1u << 9,  "S9 current present, uncommissioned" },
         { 1u << 10, "S10 safety TC disagrees with zone TCs" },
         { 1u << 12, "S12 enclosure/CJ over-temp (pre-trip)" },

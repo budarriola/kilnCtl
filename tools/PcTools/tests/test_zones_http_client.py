@@ -124,6 +124,7 @@ def _sample_get_response(n_zones: int = 3) -> dict:
         "safety_wiring": {"link_up": True, "tc_temp_valid": False, "tc_temp_c": 0.0,
                            "tc_fault": 0, "relay_energized": False},
         "ct_warn_mask": 0,
+        "heater_window_ms_max": 60000,  # HWINDOW-G3: GET-only use limit, never POSTed
         "relay_names": ["", "", "", ""],
         "timing_profiles": [
             {"index": 0, "name": "Default", "guard_progress_duty_min": 0.0, "guard_progress_window_s": 0.0,
@@ -167,6 +168,28 @@ def _decode_body(body: str) -> dict:
 
 
 class BuildPostBodyTest(unittest.TestCase):
+    def test_heater_window_ms_max_is_read_only_and_never_posted(self):
+        """HWINDOW-G3: /api/zones serves heater_window_ms_max; the POST builder must accept and drop it."""
+        current = _sample_get_response()
+        self.assertIn("heater_window_ms_max", current)
+        body = zh.build_post_body(current, {"name": "p", "zones": []})
+        self.assertNotIn("heater_window_ms_max", body)
+
+    def test_stored_long_window_is_resent_clamped(self):
+        """HWINDOW-G3 L5: a stored 180 s window re-posts as 60 s, min on/off at a third (20 s); a 60 s window and
+        its own min values are untouched; a preset that sets the window itself is not silently clamped."""
+        current = _sample_get_response()
+        z = current["zones"][0]
+        z["heater_window_ms"], z["heater_min_on_ms"], z["heater_min_off_ms"] = 180000, 30000, 45000
+        f = _decode_body(zh.build_post_body(current, {"name": "p", "zones": []}))
+        self.assertEqual(tuple(float(f[k]) for k in ("z0_window", "z0_minon", "z0_minoff")), (60000.0, 20000.0, 20000.0))
+        z["heater_window_ms"], z["heater_min_on_ms"], z["heater_min_off_ms"] = 60000, 15000, 12000
+        f = _decode_body(zh.build_post_body(current, {"name": "p", "zones": []}))
+        self.assertEqual(tuple(float(f[k]) for k in ("z0_window", "z0_minon", "z0_minoff")), (60000.0, 15000.0, 12000.0))
+        z["heater_window_ms"] = 180000
+        f = _decode_body(zh.build_post_body(current, {"name": "p", "zones": [{"index": 0, "heater_window_ms": 90000}]}))
+        self.assertEqual(float(f["z0_window"]), 90000.0)
+
     def test_echoes_every_current_field_when_preset_overrides_nothing(self):
         current = _sample_get_response()
         preset = {"name": "empty", "zones": []}
@@ -181,7 +204,7 @@ class BuildPostBodyTest(unittest.TestCase):
     def test_preset_override_lands_on_the_right_zone_only(self):
         current = _sample_get_response()
         preset = {
-            "name": "p", "zones": [{"index": 1, "relay_mask": 1, "control_mode": 0,
+            "name": "p", "zones": [{"index": 1, "relay_mask": 2, "control_mode": 0,
                                      "cal_offset_c": 0.0, "pid_kp": 0.0, "pid_ki": 0.0, "pid_kd": 0.0,
                                      "max_ramp_c_per_hr": 0.0, "max_temp_c": 42.5, "min_temp_c": 0.0}],
         }
@@ -191,6 +214,14 @@ class BuildPostBodyTest(unittest.TestCase):
         # clobbered by zone 1's override.
         self.assertEqual(form["z0_maxtemp"], repr(80.0))
         self.assertEqual(form["z2_maxtemp"], repr(80.0))
+
+    def test_overlapping_relay_masks_refused_in_build_post_body(self):
+        """B1: two zones on one relay never reach the wire."""
+        current = _sample_get_response()
+        preset = {"name": "p", "zones": [{"index": 1, "relay_mask": current["zones"][0]["relay_mask"]}]}
+        with self.assertRaises(zh.ZonesHttpError) as cm:
+            zh.build_post_body(current, preset)
+        self.assertIn("is assigned to zone 1 and zone 2", str(cm.exception))
 
     def test_heater_min_on_ms_is_echoed_and_preset_overridable(self):
         """heater_min_on_ms became a real per-zone setting on 2026-08-28 (a

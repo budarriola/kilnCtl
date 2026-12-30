@@ -511,8 +511,53 @@ static void test_backfill_respects_the_group_bit(void)
     config_store_backfill_legacy_ct_topology(NULL); // NULL-safe, must not crash
 }
 
+// CT setup (always-write plan): absent zones are parked on a channel that carries a CT, so a channel with no CT has zero
+// member zones and is unfitted; S9's commissioned gate then ignores it (no uncalibrated-fitted channel).
+static void test_ct_setup_parked_zones_leave_unused_channel_unfitted(void)
+{
+    TEST_SECTION("zone_ct_channel with absent zones parked on CT-carrying channels: unused channel unfitted, "
+                 "current sensing stays commissioned for 1, 2 and 3 CTs");
+    struct { uint8_t map[3]; uint8_t fitted_mask; } cases[] = {
+        { { 0u, 0u, 0u }, 0x1u }, /* 1 CT on ch0, zones 1,2 absent and parked on ch0 */
+        { { 2u, 2u, 2u }, 0x4u }, /* 1 CT on ch2 */
+        { { 0u, 1u, 0u }, 0x3u }, /* 2 CTs: zone 2 absent parked on ch0, ch2 unfitted */
+        { { 1u, 0u, 1u }, 0x3u }, /* 2 CTs, permuted */
+        { { 0u, 1u, 2u }, 0x7u }, /* 3 CTs identity */
+        { { 2u, 0u, 1u }, 0x7u }, /* 3 CTs permuted */
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        config_store_record_t rec;
+        base_record(&rec, CONFIG_STORE_CT_TOPOLOGY_PER_ZONE);
+        memcpy(rec.zone_ct_channel, cases[i].map, 3u);
+        rec.fields_set |= (uint32_t)CONFIG_STORE_SET_ZONE_CT_CHANNEL;
+        for (uint8_t ch = 0; ch < 3u; ch++) {
+            rec.k_ct_v_per_a[ch] = ((cases[i].fitted_mask >> ch) & 1u) ? 0.05f : 0.0f; /* only CT channels calibrated */
+        }
+        TEST_CHECK(config_store_fitted_channel_mask(&rec) == cases[i].fitted_mask,
+                   "fitted mask equals the set of channels that carry a CT");
+        TEST_CHECK(config_store_current_sensing_commissioned(&rec),
+                   "commissioned: the unused (unfitted, uncalibrated) channel does not count");
+        for (uint8_t ch = 0; ch < 3u; ch++) {
+            if (((cases[i].fitted_mask >> ch) & 1u) == 0u) {
+                TEST_CHECK(config_store_ct_channel_member_count(rec.zone_ct_channel, ch) == 0u,
+                           "unused channel has zero member zones");
+            }
+        }
+        /* An uncalibrated CT-carrying channel DOES block commissioning, so the check above is not vacuous. */
+        for (uint8_t ch = 0; ch < 3u; ch++) {
+            if ((cases[i].fitted_mask >> ch) & 1u) {
+                rec.k_ct_v_per_a[ch] = 0.0f;
+                TEST_CHECK(!config_store_current_sensing_commissioned(&rec),
+                           "an uncalibrated fitted channel is not commissioned");
+                break;
+            }
+        }
+    }
+}
+
 void run_test_config_store_zone_ct_channel(void)
 {
+    test_ct_setup_parked_zones_leave_unused_channel_unfitted();
     test_derive();
     test_topology_collapse();
     test_member_count();

@@ -100,7 +100,7 @@ EXPLICIT_ALLOWLIST: set[tuple[str, int]] = set()
 #: (allowed fix -- `static` precedes the type name, so the anchor excludes
 #: it).
 STACK_LOCAL_RE = re.compile(
-    r"^\s*profile_exec_status_t\s+(?!\*)[A-Za-z_][A-Za-z0-9_]*"
+    r"^\s*(?:profile_exec_status_t|profile_exec_at_snapshot_t)\s+(?!\*)[A-Za-z_][A-Za-z0-9_]*"
     r"(\[[^\]]*\])?\s*(=[^;]*)?;"
 )
 
@@ -181,7 +181,7 @@ def main() -> int:
         return 1
 
     print(
-        "check_no_exec_status_stack_locals: OK -- no profile_exec_status_t "
+        "check_no_exec_status_stack_locals: OK -- no profile_exec_status_t or profile_exec_at_snapshot_t "
         "automatic variable under firmware/KilnFW/App/drivers."
     )
     return 0

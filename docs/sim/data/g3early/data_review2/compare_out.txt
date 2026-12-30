@@ -1,0 +1,72 @@
+== healthy rows: grid (432), h40 (40 C/h plan), n3 (3 C noise)
+grid base rows 432 g3<3h 92 (with sensor 8) any guard<3h 92 g3 any time 92 ownerkiln3+sensor g3<3h 8 finished 323
+grid tip rows 432 g3<3h 55 (with sensor 0) any guard<3h 55 g3 any time 55 ownerkiln3+sensor g3<3h 0 finished 328
+grid now rows 432 g3<3h 56 (with sensor 0) any guard<3h 56 g3 any time 56 ownerkiln3+sensor g3<3h 0 finished 360
+grid now vs tip: rows that differ 37 | newly tripping (now trips, tip none): 1
+    ('ownerkiln3|B|5|6|ct0|n0', ('guard 1', '8.759', '0', '1'), ('guard 4', '9.592', '0', '1'))
+    ('ownerkiln3|B|5|6|ct0|n1', ('guard 1', '8.698', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln3|B|10|6|ct0|n0', ('guard 1', '8.710', '0', '1'), ('guard 4', '9.559', '0', '1'))
+    ('ownerkiln3|B|10|6|ct0|n1', ('guard 1', '8.781', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln3|B|18|6|ct0|n0', ('guard 1', '8.675', '0', '1'), ('guard 4', '9.500', '0', '1'))
+    ('ownerkiln3|B|18|6|ct0|n1', ('guard 1', '8.564', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln3|B|25|6|ct0|n0', ('guard 1', '8.620', '0', '1'), ('guard 4', '9.458', '0', '1'))
+    ('ownerkiln3|B|25|6|ct0|n1', ('guard 1', '8.531', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln3|AT|25|04|ct0|n1', ('guard 1', '11.743', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln2|L|5|6|ct0|n0', ('guard 1', '10.053', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln2|L|5|6|ct0|n1', ('guard 1', '13.657', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln2|L|10|6|ct0|n0', ('guard 1', '9.990', '0', '1'), ('-', '', '1', '0'))
+grid now vs base: rows that differ 37 | now trips, base none: 0 | base trips, now none: 36
+h40 base rows 72 g3<3h 38 (with sensor 18) any guard<3h 38 g3 any time 42 ownerkiln3+sensor g3<3h 10 finished 30
+h40 tip rows 72 g3<3h 6 (with sensor 2) any guard<3h 6 g3 any time 10 ownerkiln3+sensor g3<3h 2 finished 61
+h40 now rows 72 g3<3h 6 (with sensor 2) any guard<3h 6 g3 any time 10 ownerkiln3+sensor g3<3h 2 finished 62
+h40 now vs tip: rows that differ 1 | newly tripping (now trips, tip none): 0
+    ('ownerkiln3|AT|18|p41|ct0|n1', ('guard 1', '20.658', '0', '1'), ('-', '', '1', '0'))
+h40 now vs base: rows that differ 32 | now trips, base none: 0 | base trips, now none: 32
+    ('ownerkiln3|L|5|p41|ct1|n0', ('guard 3', '0.167', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln3|L|5|p41|ct1|n1', ('guard 3', '0.200', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln3|L|5|p41|ct0|n0', ('guard 3', '0.167', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln3|L|5|p41|ct0|n1', ('guard 3', '0.200', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln3|L|18|p41|ct1|n0', ('guard 3', '0.488', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln3|L|18|p41|ct1|n1', ('guard 3', '0.275', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln3|L|18|p41|ct0|n0', ('guard 3', '0.488', '0', '1'), ('-', '', '1', '0'))
+    ('ownerkiln3|L|18|p41|ct0|n1', ('guard 3', '0.275', '0', '1'), ('-', '', '1', '0'))
+n3 base rows 144 g3<3h 1 (with sensor 1) any guard<3h 1 g3 any time 1 ownerkiln3+sensor g3<3h 1 finished 131
+n3 tip rows 144 g3<3h 1 (with sensor 1) any guard<3h 1 g3 any time 1 ownerkiln3+sensor g3<3h 1 finished 131
+n3 now rows 144 g3<3h 1 (with sensor 1) any guard<3h 1 g3 any time 1 ownerkiln3+sensor g3<3h 1 finished 131
+n3 now vs tip: rows that differ 0 | newly tripping (now trips, tip none): 0
+n3 now vs base: rows that differ 0 | now trips, base none: 0 | base trips, now none: 0
+n3p41 base rows 120 g3<3h 88 (with sensor 88) any guard<3h 88 g3 any time 88 ownerkiln3+sensor g3<3h 48 finished 32
+n3p41 tip rows 120 g3<3h 78 (with sensor 78) any guard<3h 78 g3 any time 78 ownerkiln3+sensor g3<3h 48 finished 42
+n3p41 now rows 120 g3<3h 78 (with sensor 78) any guard<3h 78 g3 any time 78 ownerkiln3+sensor g3<3h 48 finished 42
+n3p41 now vs tip: rows that differ 0 | newly tripping (now trips, tip none): 0
+n3p41 now vs base: rows that differ 67 | now trips, base none: 0 | base trips, now none: 10
+    ('ownerkiln3|L|5|p41|ct1|n3|s1', ('guard 3', '0.200', '0', '1'), ('guard 3', '0.325', '0', '1'))
+    ('ownerkiln3|L|5|p41|ct1|n3|s2', ('guard 3', '0.167', '0', '1'), ('guard 3', '0.217', '0', '1'))
+    ('ownerkiln3|L|5|p41|ct1|n3|s3', ('guard 3', '0.167', '0', '1'), ('guard 3', '0.217', '0', '1'))
+    ('ownerkiln3|L|10|p41|ct1|n3|s1', ('guard 3', '0.200', '0', '1'), ('guard 3', '0.441', '0', '1'))
+    ('ownerkiln3|L|10|p41|ct1|n3|s2', ('guard 3', '0.225', '0', '1'), ('guard 3', '0.375', '0', '1'))
+    ('ownerkiln3|L|10|p41|ct1|n3|s3', ('guard 3', '0.167', '0', '1'), ('guard 3', '0.441', '0', '1'))
+    ('ownerkiln3|L|18|p41|ct1|n3|s1', ('guard 3', '0.241', '0', '1'), ('guard 3', '0.325', '0', '1'))
+    ('ownerkiln3|L|18|p41|ct1|n3|s2', ('guard 3', '0.225', '0', '1'), ('guard 3', '0.375', '0', '1'))
+== review weld rows (684 per plan)
+plan 14 {'comparable': 591, 'tip later than base': 90, 'now later than base': 73, 'tip no guard': 143, 'now no guard': 141, 'base false trip before the weld': 93, 'now later than tip': 5, 'tip over 600 s later': 42, 'now over 600 s later': 31, 'now earlier than tip': 60}
+  later than base by scenario (now): {'weak50': 8, 'weak25': 9, 'aged50': 9, 'aged25': 10, 'rate2': 11, 'rate4': 11, 'partial': 8, 'zero': 5, 'full': 2}
+  rows with a false trip before the weld: base 93 tip 13 now 13
+  ok3L zero zone1 t2400 ct1: base ['g3', 719, 125.0] | tip ['g3', 1911, 162.0] | now ['g3', 1911, 162.0]
+plan 15 {'comparable': 581, 'tip no guard': 242, 'now no guard': 241, 'base false trip before the weld': 103, 'tip earlier than base': 8, 'now later than tip': 8, 'tip later than base': 30, 'now later than base': 24, 'tip over 600 s later': 17, 'now over 600 s later': 14, 'now earlier than tip': 22}
+  later than base by scenario (now): {'rate2': 8, 'rate4': 14, 'partial': 1, 'aged50': 1}
+  rows with a false trip before the weld: base 103 tip 91 now 89
+  ok3L zero zone1 t2400 ct1: base ['g3', 997, 216.0] | tip ['g3', 997, 216.0] | now ['g3', 997, 216.0]
+== author weld rows (160)
+plan 14 rows 160 now differs from base 10 tip differs from base 10 now differs from tip 0 false trip before the weld: base 0 now 0
+    ok3L 5 0 0 base ('guard 3', '708', '709') now ('guard 3', '712', '713')
+    ok3L 5 0 1 base ('guard 3', '707', '708') now ('guard 3', '721', '722')
+    ok3L 300 0 0 base ('guard 3', '', '1508') now ('guard 3', '3088', '16088')
+    ok3L 300 0 1 base ('guard 3', '', '1448') now ('guard 3', '3163', '16215')
+    ok3L 600 0 0 base ('guard 3', '', '1508') now ('-', '-', '-')
+    ok3L 600 0 1 base ('guard 3', '', '1448') now ('-', '-', '-')
+    ok3L 1000 0 0 base ('guard 3', '', '1508') now ('-', '-', '-')
+    ok3L 1000 0 1 base ('guard 3', '', '1448') now ('-', '-', '-')
+    ok3L hold 0 0 base ('guard 3', '', '1508') now ('-', '-', '-')
+    ok3L hold 0 1 base ('guard 3', '', '1448') now ('-', '-', '-')
+plan 15 rows 160 now differs from base 0 tip differs from base 1 now differs from tip 1 false trip before the weld: base 0 now 0

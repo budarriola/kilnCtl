@@ -1,0 +1,20 @@
+  detail zone HRC B4 el 22560 est 19515 sum 42075 cap 57600
+  detail zone HRC B4 el 23160 est 18930 sum 42090 cap 57600
+  detail zone HRC B4 el 23760 est 18325 sum 42085 cap 57600
+  detail zone HRC B4 el 24360 est 17727 sum 42087 cap 57600
+  detail zone HRC B4 el 24960 est 18796 sum 43756 cap 57600
+  detail zone HRC B4 el 25560 est 18067 sum 43627 cap 57600
+  detail zone HRC B4 el 26160 est 17401 sum 43561 cap 57600
+  detail zone HRC B4 el 26760 est 16759 sum 43519 cap 57600
+  detail zone HRC B4 el 27360 est 16134 sum 43494 cap 57600
+  detail zone HRC B4 el 27960 est 15521 sum 43481 cap 57600
+  detail zone HRC B4 el 28560 est 14916 sum 43476 cap 57600
+  detail zone HRC B4 el 29160 est 14327 sum 43487 cap 57600
+  detail zone HRC B4 el 29760 est 13755 sum 43515 cap 57600
+  detail zone HRC B4 el 30360 est 13191 sum 43551 cap 57600
+  detail zone HRC DWELL_FINISH soaked 0 dwell_n 1440 t_test 948.5 why dwell ended at the 4 h maximum without settling: flagged not soaked
+  detail zone HRC   zone 0 dz_ok 1 dz_soaked 0 dz_conv 0 u_inf 0.7843 wmean 0.0000
+  detail zone HRC   zone 1 dz_ok 1 dz_soaked 0 dz_conv 0 u_inf 0.2007 wmean 0.0000
+  detail zone HRC   zone 2 dz_ok 1 dz_soaked 1 dz_conv 1 u_inf 0.7872 wmean 0.7802
+autotune: state 5 (DONE) flags 0x41030E, ended at 54962 s (15.27 h), T_test 948 C, dwell 14400 s, peak 955 C, reason "dwell ended at the 4 h maximum without settling: flagged not soaked"
+  phases: RAMP@1s HOLD@17771s CLIMB@21364s SETTLE@30429s DWELL@40861s; checkpoint tick 21361, relay ticks 0; the engine's own estimate at the start 12.3 h (cap 16 h), at the end of the run 3600 s remaining

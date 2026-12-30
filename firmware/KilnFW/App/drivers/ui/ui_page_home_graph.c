@@ -1,12 +1,20 @@
 #include "ui_page_home_graph.h"
+#include "profile_history_search.h"
 
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <ctype.h>
+
+#include "cooling_text.h"
 
 void ui_page_home_format_mmss(uint32_t seconds, char *out, size_t out_cap)
 {
+    if (seconds >= 3600u) {
+        ui_page_home_format_hm_words(seconds, out, out_cap); /* LCDFIX 3: never "581:00" */
+        return;
+    }
     uint32_t m = seconds / 60u;
     uint32_t s = seconds % 60u;
     snprintf(out, out_cap, "%lu:%02lu", (unsigned long)m, (unsigned long)s);
@@ -68,9 +76,9 @@ bool ui_page_home_build_x_label(float horizon_s, bool has_span, char *out, size_
     float ticks[4];
     ui_page_home_x_ticks(horizon_s, ticks);
     char t1_buf[16], t2_buf[16], t3_buf[16];
-    ui_page_home_format_mmss((uint32_t)lroundf(ticks[1]), t1_buf, sizeof(t1_buf));
-    ui_page_home_format_mmss((uint32_t)lroundf(ticks[2]), t2_buf, sizeof(t2_buf));
-    ui_page_home_format_mmss((uint32_t)lroundf(ticks[3]), t3_buf, sizeof(t3_buf));
+    ui_page_home_format_plan_time((uint32_t)lroundf(ticks[1]), t1_buf, sizeof(t1_buf)); /* LCDFIX 3: an hour or more is "9 h 41 min", never "581:00" */
+    ui_page_home_format_plan_time((uint32_t)lroundf(ticks[2]), t2_buf, sizeof(t2_buf));
+    ui_page_home_format_plan_time((uint32_t)lroundf(ticks[3]), t3_buf, sizeof(t3_buf));
     snprintf(out, out_cap, "0:00|%s|%s|%s", t1_buf, t2_buf, t3_buf);
     return true;
 }
@@ -281,18 +289,6 @@ float ui_page_home_active_horizon_s(float plan_horizon_s, float elapsed_s)
     return h;
 }
 
-float ui_page_home_history_tolerance_s(float horizon_s, size_t point_count, float sample_period_s)
-{
-    float tol = sample_period_s;
-    if (point_count > 1 && horizon_s > 0.0f) {
-        float half_bucket = horizon_s / (float)(point_count - 1) * 0.5f;
-        if (half_bucket > tol) {
-            tol = half_bucket;
-        }
-    }
-    return tol;
-}
-
 size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_cap)
 {
     if (out == NULL || out_cap == 0) {
@@ -318,4 +314,555 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
         snprintf(out, out_cap, "Paused: %.40s", reason);
     }
     return strlen(out);
+}
+
+bool ui_page_home_release_reason_is_early_end(uint8_t reason)
+{
+    return reason >= 4u && reason <= 11u;
+}
+
+size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    if (reason == 8u) snprintf(out, out_cap, "Enough heat work in one zone. Heat is off");
+    else if (reason == 9u) snprintf(out, out_cap, "Kiln too slow to finish in a day. Heat off");
+    else if (reason == 11u) snprintf(out, out_cap, "Hold cut short. Check element, relay, thermocouple"); /* GLAZEHOLD-G1 WZR_GLAZE_END */
+    else if (reason == 2u) snprintf(out, out_cap, "Every zone had the cone's heat work. Heat is off"); /* HOLDCAP: only used when the end names no zone short (the caller checks the mask) */
+    else out[0] = '\0';
+    return strlen(out);
+}
+
+size_t ui_page_home_heatwork_end_text(char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "Cone heat work reached, peak not. Heat is off");
+    return strlen(out);
+}
+
+size_t ui_page_home_no_current_text(const char *zone_name, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "%.8s: no current. Breaker off, check element", (zone_name != NULL && zone_name[0] != '\0') ? zone_name : "Zone");
+    return strlen(out);
+}
+
+ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool safety_silent, bool standing_diverged, bool pause_text, bool finish_short_text, bool setup_text)
+{
+    if (trip_strip_shown) return UI_HOME_NOTICE_HIDDEN_BY_TRIP;
+    if (safety_silent) return UI_HOME_NOTICE_SAFETY_SILENT;
+    if (standing_diverged) return UI_HOME_NOTICE_DIVERGED;
+    if (pause_text) return UI_HOME_NOTICE_PAUSE;
+    if (finish_short_text) return UI_HOME_NOTICE_FINISH_SHORT;
+    if (setup_text) return UI_HOME_NOTICE_SETUP;
+    return UI_HOME_NOTICE_LAG;
+}
+
+size_t ui_page_home_safety_silent_text(bool cooling, int hot_disp, const char *unit_suffix, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    if (cooling) {
+        /* both facts, 49 characters at most ("Safety processor not answering. Cooling, 1262 F"); the long form would not fit with them */
+        snprintf(out, out_cap, "Safety processor not answering. Cooling, %d %s", hot_disp, unit_suffix ? unit_suffix : "C");
+    } else {
+        snprintf(out, out_cap, "Safety processor not answering. Check its connection");
+    }
+    return strlen(out);
+}
+
+size_t ui_page_home_setup_text(char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "Setup not finished, Start is refused. Use the web page");
+    return strlen(out);
+}
+
+bool ui_page_home_safety_silent_visible(bool unknown_now, uint8_t *tick_count)
+{
+    if (tick_count == NULL) {
+        return unknown_now;
+    }
+    if (!unknown_now) {
+        *tick_count = 0u;
+        return false;
+    }
+    if (*tick_count < UI_PAGE_HOME_SAFETY_SILENT_TICKS) {
+        (*tick_count)++;
+    }
+    return *tick_count >= UI_PAGE_HOME_SAFETY_SILENT_TICKS;
+}
+
+size_t ui_page_home_pause_resume_refusal_text(bool resume, char *inout, size_t cap)
+{
+    if (inout == NULL || cap == 0) {
+        return 0;
+    }
+    if (inout[0] == '\0') {
+        snprintf(inout, cap, resume ? "The run changed. Nothing was resumed." : "The run changed. Nothing was paused.");
+    }
+    return strlen(inout);
+}
+
+bool ui_page_home_legend_use_top(bool prefer_top, bool hit_bottom, bool hit_top)
+{
+    if (prefer_top) return !(hit_top && !hit_bottom);
+    return hit_bottom && !hit_top;
+}
+
+bool ui_page_home_tc_noise_show(uint16_t tick)
+{
+    return (tick % 20u) < 6u; /* about 6 s in every 20 s at the 1 Hz refresh: a latched notice must not hide the progress block for the whole firing */
+}
+
+bool ui_page_home_tc_noise_visible(bool bar_running, uint16_t tick)
+{
+    return !bar_running || ui_page_home_tc_noise_show(tick); /* with no progress block (IDLE: after Stop, the autotune relay phase) the line stays: alternating with nothing would resize the chart every few seconds */
+}
+
+/* The zone names (15 characters each, "Zone n" for an unnamed one) of a notice mask, comma separated, and how many zones: shared by the TCNOISE and the SENSOR-SILENT lines. */
+static size_t notice_zone_list(uint8_t zone_mask, const char *const *names, size_t name_count, char *list, size_t list_cap)
+{
+    size_t n = 0, len = 0;
+    list[0] = '\0';
+    for (size_t zi = 0; zi < 8 && zi < sizeof(zone_mask) * 8u; zi++) {
+        if ((zone_mask & (1u << zi)) == 0u) {
+            continue;
+        }
+        char piece[24];
+        if (names != NULL && zi < name_count && names[zi] != NULL && names[zi][0] != '\0') {
+            snprintf(piece, sizeof(piece), "%s%.15s", len ? ", " : "", names[zi]);
+        } else {
+            snprintf(piece, sizeof(piece), "%sZone %u", len ? ", " : "", (unsigned)zi + 1u);
+        }
+        const size_t pl = strlen(piece);
+        if (len + pl < list_cap) {
+            memcpy(list + len, piece, pl + 1u);
+            len += pl;
+        }
+        n++;
+    }
+    return n;
+}
+
+size_t ui_page_home_tc_noise_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    char list[64]; /* three 15-character names and their separators */
+    const size_t n = notice_zone_list(zone_mask, names, name_count, list, sizeof(list));
+    if (n == 0) {
+        return 0;
+    }
+    if (n == 1) {
+        snprintf(out, out_cap, "%s thermocouple jumps when its heater switches", list);
+    } else {
+        snprintf(out, out_cap, "%s: thermocouples jump with their heaters", list);
+    }
+    return strlen(out);
+}
+
+size_t ui_page_home_ct_silent_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    char list[64];
+    const size_t n = notice_zone_list(zone_mask, names, name_count, list, sizeof(list));
+    if (n == 0) {
+        return 0;
+    }
+    if (n == 1) {
+        snprintf(out, out_cap, "%s: no current sensor reading, see web page", list);
+    } else {
+        snprintf(out, out_cap, "No current sensor reading: %s", list);
+    }
+    return strlen(out);
+}
+
+size_t ui_page_home_target_miss_text(uint8_t zone_mask, const char *const *names, size_t name_count, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    char list[64];
+    if (notice_zone_list(zone_mask, names, name_count, list, sizeof(list)) == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "Target not reached: %.34s. See web page", list);
+    return strlen(out);
+}
+
+size_t ui_page_home_finish_short_text(bool state_done, bool finish_short, bool early_end, bool all_zones, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (!state_done || !finish_short) {
+        return 0;
+    }
+    snprintf(out, out_cap, early_end ? (all_zones ? "Finished short, heat off. Check all elements+thermocouples" : "Finished short, heat off. Check elements + thermocouples") : "Target not reached, see web page");
+    return strlen(out);
+}
+
+size_t ui_page_home_tclost_end_text(bool boot, uint8_t lost_mask, const char *const *names, size_t name_count, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    char list[32];
+    size_t n = 0, len = 0;
+    list[0] = '\0';
+    for (size_t zi = 0; zi < 8; zi++) {
+        if ((lost_mask & (1u << zi)) == 0u) {
+            continue;
+        }
+        char piece[16];
+        if (names != NULL && zi < name_count && names[zi] != NULL && names[zi][0] != '\0') {
+            snprintf(piece, sizeof(piece), "%s%.8s", n ? ", " : "", names[zi]);
+        } else {
+            snprintf(piece, sizeof(piece), "%sZone %u", n ? ", " : "", (unsigned)zi + 1u);
+        }
+        const size_t pl = strlen(piece);
+        if (len + pl < sizeof(list)) {
+            memcpy(list + len, piece, pl + 1u);
+            len += pl;
+        }
+        n++;
+    }
+    /* Live at most 53 characters for two zones with 8-letter names (the strip's safe length is 55), after a reboot 56 (the line speaks of the last firing, no "heat off"). More than two zones, or none: the plain line. */
+    if (n == 0u || n > 2u) {
+        snprintf(out, out_cap, "%s", boot ? "Last firing short, thermocouples lost. See web page" : "Finished short, thermocouples lost. See web page");
+    } else {
+        snprintf(out, out_cap, "%s %s thermocouple%s lost", boot ? "Last firing short:" : "Finished short,", list, n == 1u ? "" : "s");
+    }
+    return strlen(out);
+}
+
+size_t ui_page_home_stall_end_text(bool boot, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    /* ONEZONE-G1 M5: a one-zone kiln that stopped getting hotter at full power ends as finished short, and the cause can be an element, the relay or a thermocouple. Live line 55 chars, after a reboot 56 (no "heat off" there). */
+    snprintf(out, out_cap, "%s", boot ? "Last firing stalled. Check elements, relay, thermocouple" : "Not getting hotter. Check elements, relay, thermocouple");
+    return strlen(out);
+}
+
+size_t ui_page_home_autotune_end_line(ui_page_home_end_latch_t *latch, bool exec_idle, bool firing_running, bool az_active, const char *reason, char *out, size_t out_cap)
+{
+    if (out != NULL && out_cap > 0) {
+        out[0] = '\0';
+    }
+    if (latch == NULL) {
+        return 0;
+    }
+    if (az_active) {
+        latch->hidden = false; /* a new autotune: its end shows */
+    } else if (firing_running) {
+        latch->hidden = true; /* a firing started after the autotune ended: that end is history */
+    }
+    if (latch->hidden || !exec_idle) {
+        return 0;
+    }
+    return ui_page_home_autotune_end_text(reason, out, out_cap);
+}
+
+size_t ui_page_home_autotune_end_text(const char *reason, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (reason == NULL || reason[0] == '\0') {
+        return 0;
+    }
+    snprintf(out, out_cap, "Autotune ended: %s", reason);
+    return strlen(out);
+}
+
+size_t ui_page_home_finish_short_boot_text(uint8_t reason, uint8_t mask, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    /* Own words, not the live line's: "Last firing", and no "heat is off" (a relay may be on again by now). At most 458 px in the strip's font. */
+    const char *t;
+    switch (reason) {
+    case 2u: t = mask == 0u ? "Last firing: every zone had the cone's heat work" : "Last firing: target not reached, see web page"; break; /* HOLDCAP: a lead-cap end that names no zone short */
+    case 0u: case 1u: case 3u: t = "Last firing: target not reached, see web page"; break;
+    case 4u: t = "Last firing ended early. Check elements + thermocouples"; break;
+    case 5u: return ui_page_home_stall_end_text(true, out, out_cap);  /* ONEZONE-G1 M5: the one-zone guard 1 end */
+    case 6u:
+        if ((mask & (uint8_t)(mask - 1u)) != 0u) { t = "Last firing ended early. Check all elements+thermocouples"; break; }
+        return ui_page_home_stall_end_text(true, out, out_cap);
+    case 7u: t = "Last firing: cone heat work reached, peak not"; break;                 /* not "check elements" */
+    case 8u: t = "Last firing ended early: enough heat work in one zone"; break;        /* LEADBACK WZR_OVERFIRE_END */
+    case 9u: t = "Last firing ended early: kiln too slow for one day"; break;           /* LEADBACK WZR_SLOW_END */
+    case 10u: return ui_page_home_tclost_end_text(true, mask, NULL, 0, out, out_cap);          /* TCTWO-ALONE: the caller with zone names uses ui_page_home_tclost_end_text itself */
+    case 11u: t = "Last firing: hold cut. Check element, relay, thermocouple"; break;    /* GLAZEHOLD-G1 WZR_GLAZE_END (57 chars) */
+    default: t = "Last firing ended early, see web page"; break;                        /* a reason this build does not know (a newer build stored it) */
+    }
+    snprintf(out, out_cap, "%s", t);
+    return strlen(out);
+}
+
+bool ui_page_home_lowlevel_gap(float fit_c, float peak_c)
+{
+    return isfinite(fit_c) && isfinite(peak_c) && fit_c > -200.0f && (peak_c - fit_c) > UI_PAGE_HOME_LOWLEVEL_GAP_C;
+}
+
+size_t ui_page_home_lowlevel_text(int fit_disp, int peak_disp, const char *unit_suffix, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "Heating settings were measured at %d %s, far below this firing's peak of %d %s. It may end early. Run autotune at a higher cone.", fit_disp,
+             unit_suffix ? unit_suffix : "C", peak_disp, unit_suffix ? unit_suffix : "C");
+    return strlen(out);
+}
+
+size_t ui_page_home_fault_text(unsigned guard, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "%sSee web page.", cooling_text_fault_words(guard));
+    return strlen(out);
+}
+
+uint32_t ui_page_home_chart_signature(const int32_t *actual, const int32_t *planned, size_t n)
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t a = actual ? (uint32_t)actual[i] : 0u;
+        uint32_t p = planned ? (uint32_t)planned[i] : 0u;
+        for (int b = 0; b < 4; b++) {
+            h = (h ^ ((a >> (8 * b)) & 0xFFu)) * 16777619u;
+        }
+        for (int b = 0; b < 4; b++) {
+            h = (h ^ ((p >> (8 * b)) & 0xFFu)) * 16777619u;
+        }
+    }
+    return h;
+}
+
+void ui_page_home_format_hmm(uint32_t seconds, char *out, size_t out_cap)
+{
+    uint32_t mins = (seconds + 30u) / 60u;
+    snprintf(out, out_cap, "%lu:%02lu", (unsigned long)(mins / 60u), (unsigned long)(mins % 60u));
+}
+
+void ui_page_home_format_hm_words(uint32_t seconds, char *out, size_t out_cap)
+{
+    /* LCDFIX 7: the LCD has ONE duration text, cooling_text_duration() (the cooling banner's): "40 s", "7 min 30 s", "45 min", "9 h 41 min", "5 h", above 24 h whole hours.
+     * This name stays for the callers; only a zero length (a 0 min dwell) keeps its old "0 min". */
+    if (seconds == 0u) {
+        snprintf(out, out_cap, "0 min");
+        return;
+    }
+    (void)cooling_text_duration(seconds, out, out_cap);
+}
+
+void ui_page_home_format_lag_span(float seconds, char *out, size_t out_cap)
+{
+    if (!(seconds >= 60.0f)) {
+        snprintf(out, out_cap, "%lu s", (unsigned long)lroundf(seconds > 0.0f ? seconds : 0.0f));
+    } else {
+        ui_page_home_format_hm_words((uint32_t)lroundf(seconds), out, out_cap);
+    }
+}
+
+size_t ui_page_home_finish_clock_text(const struct tm *now, const struct tm *fin, int64_t remaining_s, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (now == NULL || fin == NULL || remaining_s < 0) {
+        return 0;
+    }
+    cooling_text_clock_t c;
+    cooling_text_make_clock(now, fin, remaining_s > (int64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)remaining_s, &c);
+    return cooling_text_clock(&c, out, out_cap);
+}
+
+void ui_page_home_format_plan_time(uint32_t seconds, char *out, size_t out_cap)
+{
+    if (seconds < 3600u) {
+        ui_page_home_format_mmss(seconds, out, out_cap);
+    } else {
+        ui_page_home_format_hm_words(seconds, out, out_cap);
+    }
+}
+
+size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, const char *finish_clock, bool may_end_sooner, char *out, size_t out_cap)
+{
+    return ui_page_home_progress_text_about(elapsed_s, remaining_s, finish_clock, may_end_sooner, false, out, out_cap);
+}
+
+/* G4SAG-R2: the same line; about = the remaining time is counted from the kiln's measured climb while the firing is put off, so the page says "about" and the LCD says it too (dashboard_json.c deferred_about) */
+size_t ui_page_home_progress_text_about(uint32_t elapsed_s, int64_t remaining_s, const char *finish_clock, bool may_end_sooner, bool about, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    char e[24];
+    ui_page_home_format_hm_words(elapsed_s, e, sizeof(e));
+    int n;
+    if (remaining_s < 0) {
+        n = snprintf(out, out_cap, "%s elapsed", e);
+    } else {
+        char r[32];
+        ui_page_home_format_hm_words((uint32_t)remaining_s, r, sizeof(r));
+        if (about) { /* the figure is a measured guess: "about 8 h 08 min left, done 1:36 AM" (the clock then needs no "about" of its own) */
+            if (finish_clock != NULL && finish_clock[0] != '\0') n = snprintf(out, out_cap, "%s elapsed, about %s left, done %s", e, r, finish_clock);
+            else n = snprintf(out, out_cap, "%s elapsed, about %s left", e, r);
+        } else
+        if (finish_clock != NULL && finish_clock[0] != '\0') {
+            n = may_end_sooner ? snprintf(out, out_cap, isalpha((unsigned char)finish_clock[0]) ? "%s elapsed, %s left, %s or sooner" : "%s elapsed, %s left, %s, maybe sooner", e, r, finish_clock) : snprintf(out, out_cap, isalpha((unsigned char)finish_clock[0]) ? "%s elapsed, %s left, done %s" : "%s elapsed, %s left, done about %s", e, r, finish_clock); /* a day-named finish drops "about": the line must stay on one 464 px row */
+        } else {
+            n = snprintf(out, out_cap, may_end_sooner ? "%s elapsed, %s left, maybe less" : "%s elapsed, %s left", e, r);
+        }
+    }
+    if (n < 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)n < out_cap ? (size_t)n : out_cap - 1u;
+}
+
+float ui_page_home_kiln_mean(const float *vals, uint8_t mask, size_t nz)
+{
+    return profile_history_mean_valid(vals, mask, nz);
+}
+
+float ui_page_home_actual_bucket(size_t i, size_t now_idx, float recorded_avg_c, float live_avg_c)
+{
+    if (i > now_idx) {
+        return NAN;
+    }
+    if (i == now_idx && isfinite(live_avg_c)) {
+        return live_avg_c;
+    }
+    return recorded_avg_c;
+}
+
+bool ui_page_home_plan_dash_gap(size_t i, size_t now_idx)
+{
+    return (i % 5u) == 2u && i != now_idx;
+}
+
+float ui_page_home_plan_joined(size_t i, size_t now_idx, float t_i, float now_s, float past_c, float fallback_c,
+                               float now_setpoint_c, const profile_plan_point_t *rest, size_t rest_n)
+{
+    if (i < now_idx) {
+        return isfinite(past_c) ? past_c : fallback_c;
+    }
+    if (i == now_idx) {
+        return now_setpoint_c;
+    }
+    if (rest == NULL || rest_n == 0) {
+        return NAN;
+    }
+    float dt = t_i - now_s;
+    if (dt < 0.0f) {
+        dt = 0.0f;
+    }
+    if (dt > rest[rest_n - 1].t + 0.5f) {
+        return NAN;
+    }
+    for (size_t k = 1; k < rest_n; k++) {
+        if (dt <= rest[k].t) {
+            float t0 = rest[k - 1].t, t1 = rest[k].t;
+            if (t1 <= t0) {
+                return rest[k].c;
+            }
+            return rest[k - 1].c + (dt - t0) / (t1 - t0) * (rest[k].c - rest[k - 1].c);
+        }
+    }
+    return rest[rest_n - 1].c;
+}
+
+/* ---- LCDIDLE ---- */
+
+ui_home_graph_mode_t ui_page_home_graph_mode(bool run_live, bool relay_phase_active)
+{
+    if (run_live) return UI_HOME_GRAPH_RUN;
+    return relay_phase_active ? UI_HOME_GRAPH_RELAY : UI_HOME_GRAPH_AFTER;
+}
+
+/* The round step sizes of the whole-firing axis, in the displayed unit. */
+static const int32_t k_axis_steps[] = { 1, 2, 5, 10, 15, 20, 25, 40, 50, 75, 100, 150, 200, 250, 300, 400, 500, 1000 };
+
+void ui_page_home_idle_y_axis_range(float lo, float hi, float floor_disp, float min_span_disp, int32_t *out_axis_lo, int32_t *out_axis_hi)
+{
+    if (!isfinite(lo) || !isfinite(hi) || hi < lo) {
+        lo = hi = isfinite(lo) ? lo : 0.0f;
+    }
+    const size_t nsteps = sizeof(k_axis_steps) / sizeof(k_axis_steps[0]);
+    const float span = hi - lo;
+    const float need = (span > min_span_disp ? span : min_span_disp);
+    const int32_t floor_i = (int32_t)lroundf(floor_disp);
+    int32_t alo = 0, ahi = 0;
+    size_t si = 0;
+    while (si + 1 < nsteps && (float)k_axis_steps[si] * 5.0f < need) si++;
+    for (; si < nsteps; si++) {
+        const int32_t st = k_axis_steps[si];
+        const float mid = (lo + hi) * 0.5f;
+        alo = (int32_t)floorf((mid - 2.5f * (float)st) / (float)st) * st;
+        if ((float)alo > lo) alo -= st;
+        ahi = alo + 5 * st;
+        if ((float)ahi < hi) {
+            alo += st; /* the data sits in the top step: try one step higher */
+            ahi = alo + 5 * st;
+        }
+        if ((float)alo <= lo && (float)ahi >= hi) break;
+    }
+    if (si >= nsteps) { /* cannot happen for a sane span; keep the last candidate covering the data */
+        alo = (int32_t)floorf(lo);
+        ahi = (int32_t)ceilf(hi) + 1;
+    }
+    /* The freezing floor (32 F, 0 C): data that is itself above it never draws an axis below it, and the axis then starts at ZERO, a round
+     * number in both units (a 32 F start gave the labels 32, 532, 1032 ...). The step is re-chosen for the zero start, so the data still fits. */
+    if (alo < floor_i && lo >= (float)floor_i && floor_i >= 0) {
+        for (size_t k = 0; k < nsteps; k++) {
+            alo = 0;
+            ahi = 5 * k_axis_steps[k];
+            if ((float)ahi >= hi && (float)ahi >= need) break;
+        }
+    }
+    *out_axis_lo = alo;
+    *out_axis_hi = ahi;
+}
+
+float ui_page_home_horizon_round_s(float span_s)
+{
+    if (!(span_s > 0.0f)) return 30.0f;
+    return ceilf(span_s / 30.0f) * 30.0f;
+}
+
+void ui_page_home_whole_y_axis_range(float lo, float hi, float floor_disp, float min_span_disp, bool have_held, int32_t held_lo, int32_t held_hi,
+                                     int32_t *out_axis_lo, int32_t *out_axis_hi)
+{
+    /* The data range is widened by the axis already shown for this firing, so the new axis always contains the old one: it only ever grows
+     * (a real overshoot, more of the plan revealed), never breathes, and does not jump when the run ends and the view changes. */
+    if (have_held) {
+        if (isfinite(lo) && (float)held_lo < lo) lo = (float)held_lo;
+        if (isfinite(hi) && (float)held_hi > hi) hi = (float)held_hi;
+    }
+    ui_page_home_idle_y_axis_range(lo, hi, floor_disp, min_span_disp, out_axis_lo, out_axis_hi);
 }

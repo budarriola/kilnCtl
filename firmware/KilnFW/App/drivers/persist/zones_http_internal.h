@@ -118,7 +118,11 @@ NVS_KEY_LEN_CHECK(KILN_NVS_PARTITION);
  * single 0-7 u8 field, smaller still -- also left inside the existing 4096.
  * z%u_ct_mask (2026-08-27) is the same shape as z%u_thermo_mask, similarly
  * left inside 4096. */
-#define ZONES_BODY_MAX 4096
+/* BACKUP-GAPS F9: raised 4096 -> 8192. The real page posts 3897-3926 B for 3 zones with every override set and 4129 B with
+ * long names (measured by the settings test audit), so 4096 refused a valid page. test_zones_save_masks.js posts the
+ * page's own maximum (every field at its longest, every name percent-encoded) and checks it against this value, and
+ * test_zones_http.c posts a body of exactly this size and one byte more. The buffer is PSRAM (zones_post_body()). */
+#define ZONES_BODY_MAX 8192
 
 /* ---- shared config state (owned by zones_config_store.c) -------------- */
 
@@ -232,9 +236,7 @@ uint32_t zones_config_rev_for_test(void); /* the in-RAM rev floor the next save 
 void zones_config_load_fault_reset_for_test(void); /* clears the boot-latched zones_cfg_load_fault_t */
 esp_err_t nvs_save(void);
 
-/* true = the zones blob re-read from the cfg file right now equals the in-RAM config byte for byte. For a
- * caller that must know a write really landed (a RAM-only read-back cannot see a failed save). */
-bool zones_config_persisted_equals_ram(void);
+/* zones_config_persisted_equals_ram() is declared in zones_config_accessors.h. */
 
 /* RELAY_LIFE_BUDGET.md: pushes s_zones.cfg.zones[zone_index]'s
  * relay_type out to relay_cycles_set_type() for every relay named in that
@@ -252,6 +254,8 @@ void zones_config_push_relay_type(uint8_t zone_index);
  * right after a successful load, since a fresh boot has no per-zone "just
  * changed" edge to key a narrower push off. */
 void zones_config_push_all_relay_types(void);
+/* Push changed per-channel thermocouple types to the MAX31856s (boot + every live zones commit). */
+void zones_config_apply_channel_tc_types(void);
 
 /* One-shot "move an ON_OFF zone to an aux output" (docs/SPARE_RELAY_ONOFF_PLAN.md section 10).
  * zones_post_body() hands a request whose body `is_request` accepts to `handler` (which sends
@@ -300,9 +304,11 @@ typedef struct {
     uint8_t  measured_mask; /* bit i = zone i has a measured normal current */
     float    normal_current_a[MAX31856_CHANNEL_COUNT];
     /* v2: the derived CT-channel -> zone mapping. bit c of
-     * ct_map_derived_mask set means ct_map_zone[c] is a zone index the sweep
+     * ct_map_derived_mask set means ct_map_zone[c] is a RELAY index the sweep
      * derived UNAMBIGUOUSLY (COMMISSIONING_UX.md sec 1.2's condition); a
-     * clear bit means "never derived", and ct_map_zone[c] is meaningless. */
+     * clear bit means "never derived", and ct_map_zone[c] is meaningless.
+     * The field keeps its old name (it is persisted) but since B2 the value is a RELAY index 0..3 (any relay may
+     * drive any zone), not a zone index. */
     uint8_t  ct_map_derived_mask;
     uint8_t  ct_map_zone[ZONE_CT_CHANNEL_COUNT];
     /* v3: the derived CT volts-per-amp scale. bit c of k_ct_derived_mask set
@@ -320,7 +326,7 @@ _Static_assert(sizeof(zone_normals_cfg_t) <= PREF_CFG_FS_MAX_ITEM,
 
 void zone_normals_load(void);
 bool zone_normals_set(uint8_t zone_index, float amps);
-bool zone_normals_invalidate_mask(uint8_t zone_mask);
+/* zone_normals_invalidate_mask() is declared in zones_config_accessors.h. */
 
 /* Read-only dual-write status for GET /api/cfgfs's "zone_normals" row -- same
  * contract as profiles_builtin_get_dualwrite_status() (fresh re-read of both
@@ -334,7 +340,7 @@ void relay_names_get_dualwrite_status(bool *file_valid, uint32_t *file_rev, bool
                                       bool *diverged);
 
 bool zone_ct_map_clear(void);
-bool zone_ct_map_set(uint8_t ct_channel, uint8_t zone_index);
+bool zone_ct_map_set(uint8_t ct_channel, uint8_t relay_index);
 bool zone_k_ct_clear(void);
 bool zone_k_ct_set(uint8_t ct_channel, float k_v_per_a);
 
@@ -369,8 +375,6 @@ esp_err_t zones_get_handler(httpd_req_t *req);
  * GET /api/zones ran low on json_cap headroom; also defined in
  * zones_http_get.c, registered from zones_http_start() alongside get_uri. */
 esp_err_t zones_diag_get_handler(httpd_req_t *req);
-/* *err_reason value for a scratch-allocation failure: the caller answers 503, not 400. */
-#define ZONES_HTTP_ERR_OOM "out of memory"
 bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_count, uint8_t relay_count,
                                   uint8_t timing_profile_count, const zone_cfg_t *current_z, zone_cfg_t *z,
                                   const char **err_reason);
@@ -450,6 +454,10 @@ typedef struct {
     bool (*abort_requested)(void *ctx);
     void (*delay_poll)(void *ctx);
     void *ctx;
+    /* Optional (NULL = never dropped). True when a relay of `relay_mask` that this zone commanded on is no longer
+     * on: something (danger mode, a stop, a relays-off command) switched it off mid-window, so the readings are not
+     * a normal current and must never be stored. */
+    bool (*relays_dropped)(void *ctx, uint8_t relay_mask);
 } zone_sweep_zone_deps_t;
 
 typedef struct {
@@ -457,6 +465,13 @@ typedef struct {
     void (*set_zone_index)(void *ctx, uint8_t zi);
     void (*record_normal)(void *ctx, uint8_t zi, float avg_a);
     void (*record_ct_channels)(void *ctx, uint8_t zi, uint8_t relay_mask, const float *per_ch_avg_a);
+    /* B2: a zone wired to several relays is also energized one relay at a time (after its whole-zone
+     * step); this reports the per-channel averages of relay `relay_idx` (0..3) alone. May be NULL. */
+    void (*record_relay_ct)(void *ctx, uint8_t zi, uint8_t relay_idx, const float *per_ch_avg_a);
+    /* L6: false when the per-relay probe steps of zone `zi` would be ignored by record_relay_ct (its CT is shared or
+     * summed, so there is no per-relay channel to derive). The engine then skips them instead of energizing each
+     * relay alone for nothing. May be NULL (probe whenever record_relay_ct is set). */
+    bool (*probe_wanted)(void *ctx, uint8_t zi);
     void (*zone_done)(void *ctx);
     void *ctx;
 } zone_sweep_all_hooks_t;
@@ -588,6 +603,10 @@ zone_sweep_refusal_t zone_sweep_check_refusal(bool already_running, bool have_hw
                                               bool autotune_active, bool link_up, bool trip_latched,
                                               bool relays_on, bool ct_topology_unknown);
 void zone_sweep_force_relays_off(void);
+/* Also used by the guided CT calibration (ct_guided_cal_http.c) to supervise its energized window the way a sweep
+ * zone is supervised: the same thermocouple read and the same effective temperature ceiling. */
+float zone_sweep_effective_ceiling_c(void);
+void zone_sweep_read_zone_temp(uint8_t zi, float *out_c, bool *out_valid);
 void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t *deps,
                               const zone_sweep_all_hooks_t *hooks, zone_sweep_all_result_t *out);
 
@@ -596,6 +615,7 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
  * hw_deps in zones_current_sweep_task.c. Host tests supply their own fakes
  * instead and never link these. */
 kiln_io_owner_relay_result_t zone_sweep_hw_energize(void *ctx, uint8_t relay_mask, uint32_t *out_safety_sources);
+kiln_io_owner_relay_result_t zone_sweep_hw_energize_k4(void *ctx, uint8_t relay_mask, uint32_t *out_safety_sources);
 void zone_sweep_hw_force_off(void *ctx);
 void zone_sweep_hw_read_temp(void *ctx, uint8_t zi, float *out_c, bool *out_valid);
 float zone_sweep_hw_sample_current(void *ctx, uint8_t zi);
@@ -603,6 +623,7 @@ void zone_sweep_hw_sample_channels(void *ctx, float *out_a);
 bool zone_sweep_hw_link_up(void *ctx);
 bool zone_sweep_hw_trip_latched(void *ctx);
 bool zone_sweep_hw_abort_requested(void *ctx);
+bool zone_sweep_hw_relays_dropped(void *ctx, uint8_t relay_mask);
 void zone_sweep_hw_delay_poll(void *ctx);
 
 #endif /* ZONES_HTTP_INTERNAL_H */

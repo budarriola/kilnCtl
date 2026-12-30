@@ -1,0 +1,13 @@
+ATC6 REACH_STOP ph 0 zone 2 t_c 875.0 t_test 1222.2 msg zone 3: element weak or dead, or at its reachable maximum (full command, flat below the checkpoint): run ends here
+  u_cp = nan nan nan at 0 s
+  owner: ticks=31470 (8.7 h) state=5 flags=0x4000 cp_tick=0 peak=906 tau_climb=0 s est_cp=0 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/0/0/0/0/0/31470 reason="zone 3: element weak or dead, or at its reachable maximum (full command, flat below the checkpo"
+autotune: state 5 (DONE) flags 0x04000, ended at 31470 s (8.74 h), T_test 875 C, dwell 0 s, peak 906 C, reason "zone 3: element weak or dead, or at its reachable maximum (full command, flat below the checkpo"
+  phases: RAMP@1s; checkpoint tick 0, relay ticks 0; the engine's own estimate at the start 14.5 h (cap 16 h), at the end of the run 30701 s remaining
+  result zone 0 (bottom): kind 4 flags 0x00100 K nan C tau nan s L nan s (ff_l nan, l_meas 203) Kp nan Ti nan s alpha nan beta nan
+  result zone 1 (middle): kind 4 flags 0x00100 K nan C tau nan s L nan s (ff_l nan, l_meas 189) Kp nan Ti nan s alpha nan beta nan
+  result zone 2 (top): kind 4 flags 0x00100 K nan C tau nan s L nan s (ff_l nan, l_meas 178) Kp nan Ti nan s alpha nan beta nan
+  detail zone 0: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 1: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  detail zone 2: kprime nan ku nan tu nan tan_l nan l_use nan shadow kp nan ti nan kp*span nan
+  guard trips during the autotune (count mode; ESP+Pico): 0
+RXGAINS none (a result was withheld or has no gains) kinds 4/4/4

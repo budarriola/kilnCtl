@@ -532,7 +532,7 @@ units, not derived from anything autotune measures.**
   (steady-state °C per unit duty), `tau_s` (FOPDT time constant, seconds),
   `dead_time_s` (transport delay, seconds), plus the resulting `kp`/`ki`/
   `kd` (`pid_autotune.h:187-190`) and, for relay-based identification,
-  `ku` (ultimate gain, `pid_autotune.h:249`). **None of these are inputs to
+  `ku` (ultimate gain, `relay_model_t` in pid_autotune.h). **None of these are inputs to
   `pid_fuzzy_adjust()` today** — the fuzzy layer only ever sees `error_c`
   and `error_rate_c_per_s`, both raw degC/degC-per-s, compared against a
   raw-degC/raw-degC-per-s band. The gain-multiplication contract (§1) means

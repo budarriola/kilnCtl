@@ -171,7 +171,18 @@ foreach ($name in $ceilingNameSet) {
 # absent from $requiredNames means check_stack_margin_registration.ps1 would
 # never notice that task LOSING its stack_margin_register() call site --
 # exactly the failure mode this pass's own "backlight_pwm" finding was. ------
+# Virtual TASKS rows: another entry point of an already-registered task, so no stack_margin_register()
+# call of its own (and it must stay out of $requiredNames: task_liveness.py would report it absent).
+$virtualTaskRows = @("ct_gcal_commission")  # ct_commission_http.c runs the same "ct_gcal" task (registered as "ct_gcal")
 foreach ($name in $taskNameSet) {
+    if ($virtualTaskRows -contains $name) {
+        # The exemption is only valid while the virtual entry point still launches via ctg_launch(ctm_task, ...).
+        $ctmSrc = Join-Path $PSScriptRoot "..\firmware\KilnFW\App\drivers\http\ct_commission_http.c"
+        if (-not (Test-Path $ctmSrc) -or -not ((Get-Content -Raw $ctmSrc) -match "ctg_launch\(ctm_task")) {
+            $failures += "TASKS row '$name' is exempted as a virtual entry point of the ct_gcal task, but ct_commission_http.c no longer matches ctg_launch(ctm_task -- the exemption is stale; give it its own stack_margin_register() and `$requiredNames entry, or remove the TASKS row."
+        }
+        continue
+    }
     if (-not $requiredNameSet.Contains($name)) {
         $failures += "TASKS row '$name' ($budgetsPyPath) is not in `$requiredNames ($registrationPs1Path) -- its stack_margin_register() call site could be lost with nothing catching it."
     }

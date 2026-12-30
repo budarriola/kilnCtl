@@ -16,11 +16,15 @@
 /* nvs_flash.h kept for NVS_DEFAULT_PART_NAME only -- see wifi_prov_nvs.c's
  * identical comment; every actual nvs_*() call in this file below now goes
  * through hal_kv_*() instead. */
+#include "flash_worker.h" /* uart_bridge_ext_run_on_flash_worker / _post_*_on_flash_worker prototypes */
 #include "nvs_flash.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "cfg_save_lock.h" /* s_zcfg_save_mutex */
+#include "safety_cfg_store.h" /* safety_cfg_store_set_refetch_listener() -- WP8b H1 */
+#include "tc_suspect_store.h" /* decision 70: suspect-thermocouple latch hook */
+#include "witness_offsets_store.h" /* WITNESS_CONE WP8: learned-offset invalidation hook */
 #include "freertos/task.h" /* xTaskGetCurrentTaskHandle() -- autosave dispatcher identity, 2026-09-16 */
 #include "kiln_cfg_swap.h" /* kiln_cfg_swap_zone_edits_at_risk() -- review 12 LOW-1 */
 #include "kiln_cfg_store.h" /* kiln_cfg_store_autosave_from_live() -- docs/KILN_PROFILES_PLAN.md
@@ -121,6 +125,73 @@ void zones_config_load_fault_reset_for_test(void)
 bool zones_config_is_undecided(void)
 {
     return s_zones_cfg_undecided;
+}
+
+
+/* ---- Batch owner (owner_judge package CFGOWN, items B/C/J/K) ----
+ * While a restore, kiln configuration swap, factory reset or autotune accept changes the zones config as one unit, no
+ * OTHER task may change or save it: the setters (zones_config_writes_refused()) and the one shared gate nvs_save()
+ * refuse, so a half-written set is never stored and a rollback of the unit cannot undo someone else's edit. The owning
+ * task itself always writes. Same shape as relay_authority_reset_refuses_writer(); the writer claim
+ * (safety_cfg_writer_guard) stays the exclusive-use owner of the Pico staging, this one only covers the zones RAM and
+ * file. A begin that finds another owner is refused, never waited for.
+ * Release: every owner pairs begin/end around ONE call on every path (see the call sites). A task that dies without
+ * its end() cannot lock the settings for good: the claim carries a lease (ZONES_BATCH_LEASE_S from begin); after it the
+ * claim is ignored and the next begin takes over. */
+#define ZONES_BATCH_LEASE_S 900u
+static portMUX_TYPE s_batch_mux = portMUX_INITIALIZER_UNLOCKED;
+static void *s_batch_task = NULL;
+static uint8_t s_batch_depth = 0;
+static uint32_t s_batch_deadline_tick = 0;
+
+static bool batch_lease_live_locked(void)
+{
+    return s_batch_task != NULL && (int32_t)(s_batch_deadline_tick - (uint32_t)xTaskGetTickCount()) > 0;
+}
+
+bool zones_config_batch_begin(void)
+{
+    void *me = (void *)xTaskGetCurrentTaskHandle();
+    bool ok = true;
+    portENTER_CRITICAL(&s_batch_mux);
+    if (batch_lease_live_locked() && s_batch_task != me) {
+        ok = false;
+    } else {
+        if (s_batch_task != me || s_batch_depth == 0) {
+            s_batch_depth = 0;
+        }
+        s_batch_task = me;
+        if (s_batch_depth < 255) {
+            s_batch_depth++;
+        }
+        s_batch_deadline_tick = (uint32_t)xTaskGetTickCount() + (uint32_t)pdMS_TO_TICKS(ZONES_BATCH_LEASE_S * 1000u);
+    }
+    portEXIT_CRITICAL(&s_batch_mux);
+    return ok;
+}
+
+void zones_config_batch_end(void)
+{
+    void *me = (void *)xTaskGetCurrentTaskHandle();
+    portENTER_CRITICAL(&s_batch_mux);
+    if (s_batch_task == me && s_batch_depth > 0 && --s_batch_depth == 0) {
+        s_batch_task = NULL;
+    }
+    portEXIT_CRITICAL(&s_batch_mux);
+}
+
+bool zones_config_batch_refuses_writer(void)
+{
+    void *me = (void *)xTaskGetCurrentTaskHandle();
+    portENTER_CRITICAL(&s_batch_mux);
+    bool refuse = batch_lease_live_locked() && s_batch_task != me;
+    portEXIT_CRITICAL(&s_batch_mux);
+    return refuse;
+}
+
+bool zones_config_writes_refused(void)
+{
+    return s_zones_cfg_undecided || zones_config_batch_refuses_writer();
 }
 
 uint32_t zones_config_rev_for_test(void)
@@ -596,6 +667,73 @@ static bool zones_config_persist_migrated_blob_verified(uint8_t on_disk_version_
     return false;
 }
 
+/* WITNESS_CONE sec 7.1 invalidation: reports every zone's LIVE meaning stamp (thermocouple assignment, TC type,
+ * calibration offset, sheath lag tau, read from the RAM config) to the learned-offset store, which clears the zones
+ * whose stamp changed (RAM only; the persist is witness_offsets_flush()). Called after every save ATTEMPT whatever
+ * its result, on the refused-save paths, and at load, so a RAM change that never reached flash still clears. */
+_Static_assert(MAX31856_CHANNEL_COUNT >= WITNESS_OFFSETS_MAX_ZONES, "learned-offset store zones must exist in the zones config");
+static void zones_witness_report_live(void)
+{
+    uint32_t wm[WITNESS_OFFSETS_MAX_ZONES];
+    uint32_t ww[WITNESS_OFFSETS_MAX_ZONES]; /* the learned-offset store's stamps (salted for a tubed zone); wm is the TC-suspect latch's, unchanged */
+    for (uint8_t z = 0; z < WITNESS_OFFSETS_MAX_ZONES; z++) {
+        if (!zones_config_witness_meaning(z, &wm[z])) {
+            wm[z] = 0u;
+        }
+        if (!zones_config_witness_offsets_meaning(z, &ww[z])) {
+            ww[z] = 0u;
+        }
+    }
+    /* decision 70 (b): a changed thermocouple clears its latch, and so does disabling the zone (thermo_count lowered): a disabled zone can
+     * neither be repaired nor checked, so a stale latch on it must not outlive it. WP8b M1: the same `gone` clears a learned witness
+     * offset (a zone disabled then re-enabled starts with none). An undecided boot holds defaults: nothing is cleared. */
+    uint8_t gone = 0;
+    if (!zones_config_is_undecided()) {
+        const uint8_t tcount = zones_config_get_thermo_count();
+        for (uint8_t z = tcount; z < TC_SUSPECT_MAX_ZONES; z++) gone = (uint8_t)(gone | (1u << z));
+    }
+    (void)witness_offsets_zones_changed_ex(ww, WITNESS_OFFSETS_MAX_ZONES, gone);
+    (void)tc_suspect_zones_changed(wm, TC_SUSPECT_MAX_ZONES, gone);
+}
+
+/* WP8b M3: queued by witness_offsets_set/import/clear_all after a failed write: a flush retry on the flash worker (inline when
+ * already on it). Never reached under the witness save lock. */
+static void zones_witness_flush_job(void *arg)
+{
+    (void)arg;
+    (void)witness_offsets_flush();
+    (void)tc_suspect_flush();
+}
+static void zones_witness_request_flush(void)
+{
+    if (uart_bridge_ext_is_on_flash_worker()) {
+        void (*volatile job)(void *arg) = zones_witness_flush_job;
+        job(NULL);
+    } else {
+        (void)uart_bridge_ext_run_on_flash_worker(zones_witness_flush_job, NULL);
+    }
+}
+
+/* Non-blocking post (flash_worker.h): NEVER awaited. Used from safety_poll_task, the sole ESP->Pico heartbeat sender (an await
+ * there can stall the heartbeat past S6b's link timeout). */
+/* FWSLOT-H1: the witness flush posts through its own slot (flash_worker.h), never the safety recapture's. */
+static void zones_witness_post_flush_job(void *arg)
+{
+    zones_witness_flush_job(arg);
+}
+
+/* WP8b H1/M-c: safety_cfg_store calls this on safety_poll_task, while it holds s_store_lock, after every refetch that landed:
+ * the Pico's tc_type or tc_offset_c may have changed, which changes a J7 zone's stamp (and may make a pending tc_suspect mark
+ * appliable). RAM reconcile ONLY here; if either store is dirty the persist is a non-blocking post to the flash worker. A
+ * refused post is a "not yet": the tables stay dirty and the next zones save / refetch flushes them. */
+static void zones_witness_on_pico_cfg_changed(void)
+{
+    zones_witness_report_live();
+    if (witness_offsets_dirty() || tc_suspect_dirty()) {
+        (void)uart_bridge_ext_post_witness_on_flash_worker(zones_witness_post_flush_job);
+    }
+}
+
 /* out_found/out_valid are nvs_load_from()'s own outputs, passed straight
  * through -- see FIX 1's history here: zones_http_start() used to reconstruct
  * "was anything found in kiln_nvs" from s_zones.cfg.version != 0 after this
@@ -779,6 +917,11 @@ esp_err_t nvs_load(bool *out_found, bool *out_valid)
     }
     free(resolved);
 
+    /* WP8b L1 / LOW-1: the learned-offset and tc_suspect stores' locks exist before any task can reach it, trustworthy load or not. */
+    witness_offsets_store_init();
+    tc_suspect_store_init();
+    witness_offsets_set_flush_requester(zones_witness_request_flush);
+    safety_cfg_store_set_refetch_listener(zones_witness_on_pico_cfg_changed);
     if (err == ESP_OK && trustworthy) {
         /* RELAY_LIFE_BUDGET.md, "on load": s_zones.cfg is now
          * whatever this boot is actually going to run with (a decoded
@@ -792,6 +935,12 @@ esp_err_t nvs_load(bool *out_found, bool *out_valid)
          * an unusable config load leaves the existing types alone rather
          * than resetting them to the zeroed struct's default. */
         zones_config_push_all_relay_types();
+        (void)witness_offsets_store_start(); /* the one file read, on the boot/init task */
+        zones_witness_report_live();
+        (void)witness_offsets_flush();
+        (void)tc_suspect_store_start();
+        zones_witness_report_live(); /* the stamps again, now that the latch file is read */
+        (void)tc_suspect_flush();
     }
 
     /* Single-migration-step hazard fix (2026-09-16, coordinator finding):
@@ -839,12 +988,7 @@ esp_err_t nvs_load(bool *out_found, bool *out_valid)
     return err;
 }
 
-/* Hand-declared, same convention relay_cycles.c/safety_cfg_store.c/
- * factory_reset.c/diagnostics_http.c already use (see flash_worker.h's own
- * doc comment) -- avoids pulling in the whole UART bridge API for one call.
- */
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
-bool uart_bridge_ext_is_on_flash_worker(void);
+/* (WP8b: the flash worker prototypes now come from flash_worker.h.) */
 
 /* Job body for nvs_save()'s auto-save dispatch, immediately below --
  * `arg` is unused (kiln_cfg_store_autosave_from_live() reads the live
@@ -864,6 +1008,8 @@ static void zones_autosave_job(void *arg)
      * concurrent zones write -- the PC control bridge's SET_ZONE_PID, which
      * reaches this very function from bx_flash_worker -- does not, and is
      * still saved into the genuinely active slot rather than dropped. */
+    (void)tc_suspect_flush(); /* decision 70 (b): persist a latch clear on the flash worker */
+    (void)witness_offsets_flush(); /* WP8: persist a learned-offset clear on the flash worker, not the caller */
     char reason[96];
     reason[0] = '\0';
     if (!kiln_cfg_store_autosave_from_live_for_dispatcher(arg, reason, sizeof(reason))) {
@@ -910,13 +1056,20 @@ esp_err_t nvs_save(void)
      * zone_normals_save_locked() write their own keys without calling nvs_save(), so this gate does not apply
      * to them (harmless while the kiln-config rollback journal never restores relay names or zone normals). While a kept rollback journal would re-import or
      * fault over a zones edit at the next boot, refuse the save; HTTP writers map this to 409. */
+    if (zones_config_batch_refuses_writer()) {
+        ESP_LOGW(ZONES_HTTP_TAG, "zones config NOT saved: a restore, kiln change, reset or accept is changing it");
+        zones_witness_report_live();
+        return ESP_ERR_INVALID_STATE;
+    }
     if (kiln_cfg_swap_zone_edits_at_risk()) {
         ESP_LOGW(ZONES_HTTP_TAG, "zones config NOT saved: a kiln-config rollback journal is pending");
+        zones_witness_report_live(); /* the RAM change a setter just made still invalidates learned offsets */
         return ESP_ERR_INVALID_STATE;
     }
     if (s_zones_cfg_undecided) {
         ESP_LOGE(ZONES_HTTP_TAG, "zones config NOT saved: this boot could not read the stored config (load fault "
                                  "latched), a save would overwrite a possibly higher-rev file with defaults -- reboot");
+        zones_witness_report_live();
         return ESP_ERR_INVALID_STATE;
     }
     /* Persist a SNAPSHOT, never the live struct: copy s_zones.cfg and read the rev under
@@ -927,12 +1080,14 @@ esp_err_t nvs_save(void)
     zones_cfg_t *snap = persist_scratch_alloc(sizeof(*snap));
     if (snap == NULL) {
         ESP_LOGE(ZONES_HTTP_TAG, "zones config NOT persisted: no memory for the snapshot");
+        zones_witness_report_live();
         return ESP_ERR_NO_MEM;
     }
     zcfg_save_lock(); /* outer lock; rev read .. rev bump below; see s_zcfg_save_mutex */
     if (cfg_save_lock_reset_refused()) { /* factory reset in flight (pref_cfg_fs.h writer fence) */
         zcfg_save_unlock();
         free(snap);
+        zones_witness_report_live();
         return ESP_ERR_INVALID_STATE;
     }
     zones_cfg_lock();
@@ -970,6 +1125,10 @@ esp_err_t nvs_save(void)
                                  "lives in RAM until reboot",
                  esp_err_to_name(err));
     }
+    /* WP8: a zone whose TC assignment/type/calibration/lag changed in RAM loses its learned cone offset, whether or
+     * not this save reached flash. RAM only (no file I/O, no save lock): the persist is witness_offsets_flush() in
+     * zones_autosave_job(), dispatched onto the flash worker below. */
+    zones_witness_report_live();
 
     /* docs/KILN_PROFILES_PLAN.md section 2.4 (2026-09-14 "finish upload/
      * download" follow-up, item 13 -- auto-save): every zones-config write
@@ -1722,7 +1881,7 @@ bool zones_config_get_normal_current(uint8_t zone_index, float *out_amps, bool *
  * outside this file to call. */
 bool zone_normals_set(uint8_t zone_index, float amps)
 {
-    if (zone_index >= MAX31856_CHANNEL_COUNT || !isfinite(amps) || amps < 0.0f) {
+    if (zone_index >= MAX31856_CHANNEL_COUNT || !isfinite(amps) || amps < 0.0f || zones_config_batch_refuses_writer()) { /* CFGOWN */
         return false;
     }
     zcfg_save_lock();
@@ -1760,6 +1919,9 @@ bool zone_normals_invalidate_mask(uint8_t zone_mask)
 {
     if (zone_mask == 0) {
         return true;
+    }
+    if (zones_config_batch_refuses_writer()) { /* CFGOWN: a restore/swap/reset/accept is rewriting the zones */
+        return false;
     }
     zone_mask &= (uint8_t)((1u << MAX31856_CHANNEL_COUNT) - 1u);
     zcfg_save_lock();
@@ -1800,13 +1962,13 @@ bool zone_ct_map_clear(void)
     return clear_err == ESP_OK;
 }
 
-bool zone_ct_map_set(uint8_t ct_channel, uint8_t zone_index)
+bool zone_ct_map_set(uint8_t ct_channel, uint8_t relay_index)
 {
-    if (ct_channel >= ZONE_CT_CHANNEL_COUNT || zone_index >= MAX31856_CHANNEL_COUNT) {
-        return false;
+    if (ct_channel >= ZONE_CT_CHANNEL_COUNT || relay_index >= KILN_IO_RELAY_COUNT) {
+        return false; /* B2: the value is a RELAY index 0..3, not a zone index */
     }
     zcfg_save_lock();
-    s_zone_normals.cfg.ct_map_zone[ct_channel] = zone_index;
+    s_zone_normals.cfg.ct_map_zone[ct_channel] = relay_index;
     s_zone_normals.cfg.ct_map_derived_mask |= (uint8_t)(1u << ct_channel);
     bool ok = zone_normals_save_locked() == ESP_OK;
     zcfg_save_unlock();

@@ -159,6 +159,7 @@
 #include "freertos/task.h"
 
 #include "kilnlink/kilnlink_frame.h"
+#include "kilnlink/kilnlink_update.h"
 #include "kilnlink/kilnlink_ct_auto_zero_status.h"
 #include "kilnlink/kilnlink_stack_margin.h"
 #include "kilnlink/kilnlink_test_trip.h"
@@ -494,6 +495,22 @@ static inline bool safety_link_is_stale(uint16_t age_ms, uint32_t threshold_ms)
     return age_ms == SAFETY_LINK_AGE_NEVER || (uint32_t)age_ms > threshold_ms;
 }
 
+/* H2 (LINKSIL): pure decision, host-testable. Should the SAFETY_LINK fault source keep the isolated line LOW for now?
+ * Yes only when the link was confirmed once this boot, the peer's version is not known to be incompatible, and the
+ * quiet (frame age, or time since the version was lost on an otherwise fresh link) is still under the firing-abort
+ * limit. Everything else (never confirmed, incompatible peer, 30 s or more) lets the line follow the source bit. */
+static inline bool safety_link_fault_line_deferred_decide(bool ever_confirmed, bool version_known_incompatible,
+                                                          uint16_t age_ms, uint32_t degraded_ms)
+{
+    if (!ever_confirmed || version_known_incompatible) {
+        return false;
+    }
+    if (safety_link_is_stale(age_ms, SAFETY_LINK_FIRING_ABORT_SILENCE_MS - 1u)) {
+        return false; /* 30 s: the same limit the executor aborts a firing at (it uses age > 30000) */
+    }
+    return degraded_ms < SAFETY_LINK_FIRING_ABORT_SILENCE_MS;
+}
+
 /* Bug fix (2026-08-23), pure decision -- host-testable, no locking/hardware.
  * Pulled out of safety_link.c's safety_drain_inbox_ex() loop: after one
  * inbox message has just been dispatched, should the next uart_protocol_
@@ -722,6 +739,19 @@ static inline bool safety_link_status_push_gap_observed(uint32_t frames_received
  * without a power cycle on the ESP side). */
 #define SAFETY_LINK_BACKOFF_MAX_STREAK    6u
 #define SAFETY_LINK_BACKOFF_MAX_EXTRA_MS  4500u
+#define SAFETY_LINK_READBACK_MIN_GAP_MS   1000u
+/* H2 (LINKSIL review): the extra sleep of the poll loop after no_reply_streak misses. Only while the Pico was never
+ * confirmed this boot (no Pico fitted); once it was, a stretched loop is a safety delay (the 1.5 s heat block, the 30 s
+ * line and the return of heat are all decided once per pass). Host-testable, called by safety_poll_task(). */
+static inline uint32_t safety_link_backoff_extra_ms(uint32_t period_ms, uint8_t no_reply_streak, bool ever_confirmed)
+{
+    if (no_reply_streak == 0u || ever_confirmed) {
+        return 0u;
+    }
+    uint32_t extra = period_ms * ((1u << (no_reply_streak - 1u)) - 1u);
+    return extra > SAFETY_LINK_BACKOFF_MAX_EXTRA_MS ? SAFETY_LINK_BACKOFF_MAX_EXTRA_MS : extra;
+}
+
 
 /* A down link is logged once on the transition, then at most this often, so a
  * permanently absent Pico leaves periodic evidence in the log without one
@@ -752,8 +782,8 @@ static inline bool safety_link_status_push_gap_observed(uint32_t frames_received
  * byte-for-byte since KilnFW cannot #include SaftyFW's header (a separate
  * repository/build target). See uart_task_ids.h's SAFETY_CMD_UPDATE_* block
  * for the five command ids this section works with. */
-#define SAFETY_LINK_UPDATE_STATUS_HEADER_LEN 16u
-#define SAFETY_LINK_UPDATE_STATUS_MAX_GAPS   32u
+#define SAFETY_LINK_UPDATE_STATUS_HEADER_LEN KILNLINK_UPDATE_STATUS_HEADER_LEN
+#define SAFETY_LINK_UPDATE_STATUS_MAX_GAPS   KILNLINK_UPDATE_STATUS_MAX_GAPS
 
 /* update_task_wire_state_t, SaftyFW src/tasks/update_task.c -- mirrored,
  * same reasoning as above. */
@@ -787,15 +817,19 @@ typedef enum {
      * it as terminal and would sit out the full RELAY_ERASE_TIMEOUT_MS
      * (120 s) waiting for a RECEIVING that will never come. */
     SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP = 9,
+    /* 2026-12-18 (SaftyFW update_task.c, OTA review L5): UPDATE_BEGIN refused because the Pico's running slot is
+     * still PENDING_VERIFY (unconfirmed); erasing the other slot would destroy the last VALID fallback. A
+     * DEFERRAL, not a failure: last_error is 0 and the caller retries later without spending attempt budget. */
+    SAFETY_LINK_UPDATE_STATE_REFUSED_CONFIRM_PENDING = 10,
 } safety_link_update_state_t;
 
 /* UPDATE_STATUS_ERR_* bitmask, SaftyFW src/tasks/update_task.c -- mirrored,
  * same reasoning as above. */
 #define SAFETY_LINK_UPDATE_ERR_RELAY_CLOSED         (1u << 0)
 #define SAFETY_LINK_UPDATE_ERR_TRIP_PENDING         (1u << 1)
-#define SAFETY_LINK_UPDATE_ERR_TOO_HOT              (1u << 2)
+#define SAFETY_LINK_UPDATE_ERR_TOO_HOT              (1u << 2) /* legacy: current SaftyFW never emits it (no temperature gate) */
 #define SAFETY_LINK_UPDATE_ERR_HEADER_INVALID       (1u << 3)
-#define SAFETY_LINK_UPDATE_ERR_VERSION_INCOMPATIBLE (1u << 4)
+#define SAFETY_LINK_UPDATE_ERR_VERSION_INCOMPATIBLE (1u << 4) /* legacy: never emitted (dead path removed 2026-12-18) */
 #define SAFETY_LINK_UPDATE_ERR_RETRANSMIT_CAP       (1u << 5)
 #define SAFETY_LINK_UPDATE_ERR_CRC_MISMATCH         (1u << 6)
 #define SAFETY_LINK_UPDATE_ERR_INTERNAL             (1u << 7)
@@ -1448,6 +1482,11 @@ typedef struct {
      * Becomes safety_link_status_t::diag_frame_age_ms. Meaningless until diag_ever_received. */
     bool                  diag_stale_latched; /* REBOOTFX7 LOW-1: set once the DIAG age was seen past SAFETY_LINK_DIAG_FRESH_MS; cleared only by the next DIAG apply */
     uint32_t              diag_tick; /* ms receive stamp (uart_proto_message_t::rx_ms), not a tick count */
+    /* cost-e1: Frame E energy_wh (f64 at bytes 47..54, Wh since the Pico last booted) and the ms receive stamp of the frame that carried it.
+     * Kept out of `cached` so safety_link_status_t does not grow. Read only through safety_link_get_power_energy_ex(). */
+    double                power_energy_wh;
+    uint32_t              power_energy_rx_ms;
+    bool                  power_energy_known;
 
     /* Last CONFIG_PAGE (0x1F) frame that arrived while NOBODY was waiting for
      * one, kept so safety_link_get_config_page() can still find it.
@@ -1623,6 +1662,30 @@ typedef struct {
      * from this mask -- the line never moved, so there is nothing else to
      * undo. Read/written only under state_lock. */
     uint32_t fault_pending_deassert_mask;
+
+    /* H2 (LINKSIL): true while the SAFETY_LINK source bit (fault_sources above) is set for a reason that must
+     * NOT yet move the physical line: the link was confirmed once this boot (peer heard, version known and
+     * compatible), is now quiet or lost its version only because it went quiet, and the quiet is shorter than
+     * SAFETY_LINK_FIRING_ABORT_SILENCE_MS. The bit still blocks every relay-on (relay_authority); only the pin
+     * ignores it, so a Pico that restarts for a few seconds is not tripped (S6a) by the line. Set by the poll
+     * through safety_link_set_fault_line_deferred(); read by safety_apply_fault_locked(). state_lock. */
+    bool fault_line_deferred;
+    /* Set once the peer was heard AND its version was known and compatible, this ESP boot. Never cleared.
+     * Until then a missing or unknown peer keeps the line asserted exactly as before. state_lock. */
+    bool link_ever_confirmed;
+    /* M2 (LINKSIL): set after a commit was ACKed (the Pico's settings checksum changed): the poll asks for its FW_VERSION once, which carries the new config_crc. state_lock. */
+    bool fw_version_refresh_pending;
+    /* M3 (LINKSIL review): counts FW_VERSION frames applied; a refresh request stays pending until this moves. state_lock. */
+    uint32_t fw_version_rx_count;
+    /* L5 (LINKSIL review): tick of the last owed read-back try (read back at most once per second). Poll-task-only. */
+    TickType_t cfg_readback_last_try_tick;
+    bool cfg_readback_tried;
+    /* M2: a save ended UNCONFIRMED (read-back or persist check failed): the poll reads the Pico's config back, every pass, until that works. state_lock. */
+    bool cfg_readback_owed;
+    /* Poll-task-only: tick (hal ms) when the link was first seen degraded (stale, or version lost) in the
+     * current spell, for the version-lost-on-a-fresh-link case where age_ms says nothing. */
+    uint64_t degraded_since_ms;
+    bool     degraded_since_valid;
 
     /* hal_time_now_ms() at the most recent 0->1 transition of each fault-
      * source bit (indexed by bit position, 0..SAFETY_LINK_FAULT_SRC_BIT_
@@ -1901,6 +1964,37 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
  * safety_link_get_status() without copying the large status struct. */
 esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fresh, uint8_t *out_reason);
 
+/* A frame older than this is not trusted as a live energy counter (Pico sends Frame E every 2 s; three missed pushes). */
+#define SAFETY_LINK_POWER_FRESH_MS 6500u
+
+/* cost-e1: the Pico's Frame E energy counter (Wh since the Pico last booted; resets on its reboot) and the 120 s average total power
+ * (NaN if a contributing channel is invalid or mains voltage is unset), plus the Frame E flags the energy accounting must see before it
+ * trusts the counter. valid is true only when the link is up, a POWER frame arrived within SAFETY_LINK_POWER_FRESH_MS and the counter is
+ * finite and non-negative; otherwise energy_wh is 0. Short lock, no status-struct copy.
+ * calibrated / mains_configured / clipped are the Pico's own bits (flags bit2 / bit0 / bit1): calibrated is ONE bit for the whole current measurement
+ * (the Pico reports it when its CT calibration is usable), mains_configured says power uses a configured nominal voltage. Both are false
+ * when no frame arrived. *out is zeroed first; valid has the meaning above. */
+typedef struct {
+    bool   valid;
+    double energy_wh;
+    float  power_total_w;
+    bool   calibrated;
+    bool   mains_configured;
+    bool   clipped;
+} safety_link_power_energy_t;
+esp_err_t safety_link_get_power_energy_ex(SafetyLinkClass *link, safety_link_power_energy_t *out);
+
+
+/* A2 (ZONE_SENSOR_RELAY_FLEX_PLAN): the Pico J7 sample for the virtual thermocouple channel
+ * (control/thermo_channel_read.c provider), copied under the link lock without the large status
+ * struct. link_up/age_ms are computed on read, as safety_link_get_status() does. */
+esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bool *out_peer_known,
+                                    uint16_t *out_peer_protocol, bool *out_peer_compatible,
+                                    uint8_t *out_flags, float *out_tc_temp_c, uint16_t *out_age_ms);
+
+/* onezone1a: narrow read of the V3 borrowed fact (J7 witness rule), copied under the link lock. *out_known is false (and *out_borrowed false) until a V3 frame confirmed it. */
+esp_err_t safety_link_get_j7_borrowed(SafetyLinkClass *link, bool *out_known, bool *out_borrowed);
+
 /* Narrow DIAG read for safety_cfg_write.c's F3 persisted check: just whether a
  * DIAG was ever received and its flags byte, without copying the whole (large)
  * safety_link_status_t onto a caller's task stack. Same locking as
@@ -2027,9 +2121,25 @@ esp_err_t safety_link_get_peer_build_status(SafetyLinkClass *link, bool *out_kno
  * onto SAFETY_FAULT_SRC_MANUAL. Automatic reasons (PC link lost, thermocouple
  * fault, ...) belong in their own source bits via set_fault_source, so that
  * clearing one reason cannot clear another's assertion -- the line is high
- * whenever any source is set. get_fault() reports the resulting line state. */
+ * whenever any source is set. */
 esp_err_t safety_link_set_fault(SafetyLinkClass *link, bool assert_fault);
-bool      safety_link_get_fault(SafetyLinkClass *link);
+/* H2 (LINKSIL): tells the link whether the SAFETY_LINK source bit may keep the isolated line low for now (see
+ * safety_link_fault_line_deferred_decide()). Called by the poll every pass, before safety_link_set_fault_source(). */
+void safety_link_set_fault_line_deferred(SafetyLinkClass *link, bool deferred);
+/* Records, once per boot, that the peer was heard with a known compatible version. */
+void safety_link_note_peer_confirmed(SafetyLinkClass *link);
+/* M2 (LINKSIL): called after a COMMIT_CONFIG was ACKed / when a save ended UNCONFIRMED. */
+void safety_link_note_commit_acked(SafetyLinkClass *link);
+void safety_link_note_cfg_readback_owed(SafetyLinkClass *link);
+/* M3 (LINKSIL review): after sending the version request, call this with the FW_VERSION count read before it: the pending flag drops only if a FW_VERSION frame was applied since; otherwise the poll asks again next pass. */
+void safety_link_fw_refresh_settle(SafetyLinkClass *link, uint32_t rx_count_before);
+/* L5 (LINKSIL review): true at most once per SAFETY_LINK_READBACK_MIN_GAP_MS (and stamps the try); the number of tries is not limited. Poll task only. */
+bool safety_link_readback_try_due(SafetyLinkClass *link);
+/* Level of the physical line's driver as last applied: true = asserted (the Pico sees mainFault). */
+bool safety_link_fault_line_asserted(SafetyLinkClass *link);
+
+/* L5 (LINKSIL): safety_link_send_clear_trip() answers this (instead of ESP_OK) while the E-stop input is still pressed. */
+#define SAFETY_LINK_CLEAR_REFUSED_ESTOP ((esp_err_t)ESP_ERR_NOT_FINISHED)
 esp_err_t safety_link_set_fault_source(SafetyLinkClass *link, uint32_t source_mask,
                                         bool assert_fault);
 uint32_t  safety_link_get_fault_sources(SafetyLinkClass *link);
@@ -2060,6 +2170,13 @@ esp_err_t safety_link_get_fault_edges(SafetyLinkClass *link, safety_fault_edge_s
  * boot_fault_sources in app_main -- a no-op if it is ever left uncalled. */
 void safety_link_mark_boot_clean(void);
 
+/* Update-reboot variant of the above (owner 2026-11-29): arm/disarm the same bounded S6a-only (mask exactly
+ * 0x0020) clear window around the Pico reboot ota_pico_relay.c initiates after a successful Pico update.
+ * See safety_link_frames.c for the full bounds. _armed() is true while a window is open (test/diagnostic). */
+void safety_link_arm_update_trip_clear(SafetyLinkClass *link);
+void safety_link_disarm_update_trip_clear(void);
+bool safety_link_update_trip_clear_armed(void);
+
 /* Policy switch for the one source this driver can raise by itself: whether
  * losing *this* link asserts the fault line.
  *
@@ -2087,7 +2204,6 @@ esp_err_t safety_link_fault_on_link_loss(SafetyLinkClass *link, bool enable);
  * false again on every exit path (success, refusal, timeout, internal
  * failure) via its single exit point. Safe to call from any task. */
 esp_err_t safety_link_set_update_in_progress(SafetyLinkClass *link, bool in_progress);
-bool      safety_link_get_fault_on_link_loss(SafetyLinkClass *link);
 
 /* --- Phase 10 (SaftyFW) / TODO.md 9.5: Pico firmware-update relay --------
  * Thin, additive wrappers -- App/drivers/net/ota_pico_relay.c is the only

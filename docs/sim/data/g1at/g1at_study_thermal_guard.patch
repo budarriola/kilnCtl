@@ -1,0 +1,58 @@
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 8c58fdb8f..52e8177d3 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -5,6 +5,7 @@
+ #include <math.h>
+ #include <stdarg.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ /* Fallback defaults, substituted by effective_f()/effective_ticks() below
+@@ -439,8 +440,15 @@ static G1CT_NOINLINE bool g1ct_between(const thermal_guard_input_t *in)
+     }
+     return in->measurement_c >= lo && in->measurement_c <= hi && nearest <= THERMAL_GUARD_G1CT_BETWEEN_PEER_C;
+ }
++/* G1AT STUDY (scratch, not firmware): G1AT_NORELIEF=1 disables g1ct_relief; G1AT_LOG=1 prints every guard 1 window decision and every relay swing window. */
++static int g1at_env(const char *n) { const char *e = getenv(n); return e ? atoi(e) : 0; }
++static int g1at_norelief(void) { static int m = -1; if (m < 0) m = g1at_env("G1AT_NORELIEF"); return m; }
++static int g1at_log(void) { static int m = -1; if (m < 0) m = g1at_env("G1AT_LOG"); return m; }
++static unsigned g1at_calls[8];
+ static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const thermal_guard_input_t *in)
+ {
++    if (g1at_log() && in->relay_min_swing_c > 0.0f) printf("G1AT RELIEF_IN_RELAY\n");
++    if (g1at_norelief()) return false;
+     /* L1: progress_window_ct_s counts wall seconds, progress_window_duty_s is rail-normalised: a zone whose duty rail is below 2 x THERMAL_GUARD_G1CT_ON_FRAC never reaches half and gets no relief (fails safe). */
+     if (!(state->progress_window_duty_s > 0.0f) || !(state->progress_window_ct_s >= THERMAL_GUARD_G1CT_ON_FRAC * state->progress_window_duty_s)) return false;
+     if (!in->peer_c || !in->peer_ok || !isfinite(in->measurement_c)) return false;
+@@ -460,6 +468,7 @@ static G1CT_NOINLINE bool g1ct_relief(const thermal_guard_state_t *state, const
+ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t *cfg,
+                         const thermal_guard_input_t *in)
+ {
++    g1at_calls[in->peer_index_self & 7u]++;
+     if (state->is_tripped) {
+         return false; /* already latched -- caller should have stopped driving anyway */
+     }
+@@ -634,6 +643,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                 }
+                 if (state->progress_window_elapsed_s >= window_s) {
+                     float swing = state->progress_window_max_c - state->progress_window_min_c;
++                    if (g1at_log()) printf("G1AT RL t=%u z=%u swing=%.2f need=%.2f rd=%.1f sp=%.1f\n", g1at_calls[in->peer_index_self & 7u], (unsigned)in->peer_index_self, (double)swing, (double)in->relay_min_swing_c, (double)in->measurement_c, (double)in->setpoint_c);
+                     if (swing < in->relay_min_swing_c) {
+                         float elapsed_min = state->progress_window_elapsed_s / 60.0f;
+                         trip(state, THERMAL_GUARD_TRIP_RELAY_STALLED,
+@@ -821,6 +831,13 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                          * duty/rate fails every compare = no relief. */
+                         bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
+                                          (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
++                        if (g1at_log()) {
++                            const bool need = delta < expected && !g1_relief;
++                            const bool ctr = need ? g1ct_relief(state, in) : false;
++                            const bool would = need && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short && !in->g1_defer;
++                            printf("G1AT W t=%u z=%u rd=%.1f sp=%.1f delta=%.2f exp=%.2f margin=%.2f g1r=%d ctr=%d would=%d saved=%d ctsec=%.0f dutysec=%.0f el=%.0f rail=%d\n", g1at_calls[in->peer_index_self & 7u], (unsigned)in->peer_index_self, (double)in->measurement_c,
++                                   (double)in->setpoint_c, (double)delta, (double)expected, (double)(delta - expected), (int)g1_relief, (int)ctr, (int)would, (int)(would && ctr), (double)state->progress_window_ct_s, (double)state->progress_window_duty_s, (double)state->progress_window_elapsed_s, (int)g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s));
++                        }
+                         if (delta < expected && !g1_relief && !g1ct_relief(state, in) && g12_window_at_rail(state->progress_window_duty_s, state->progress_window_elapsed_s) && !in->progress_rise_check_relaxed && !in->finish_short &&
+                             !in->g1_defer) {
+                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,

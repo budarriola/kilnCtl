@@ -55,6 +55,9 @@ function run(state) {
          'OG-02: id hashed only for a record needing a decision, before the update claim is taken');
   assert(/static portMUX_TYPE s_id_mux/.test(HTTP) && /portENTER_CRITICAL\(&s_id_mux\)/.test(HTTP), 'OG-03: cached id published under a spinlock');
   assert(/UPD_INST_KEY_LEN/.test(HTTP) && /read_hashed_len\(\)/.test(HTTP), 'OG-04: hash covers the install image_length');
+  const dm = NET.match(/for \(unsigned a = 0; update_install_http_drop_stale_request\(\) == 1; a\+\+\) \{[\s\S]*?\n\s*\}/);
+  assert(!!dm && /update_install_confirm_retry_delay_ms\(a\)/.test(dm[0]) && /if \(w == 0\) break;/.test(dm[0]) && /vTaskDelay\(pdMS_TO_TICKS\(w\)\)/.test(dm[0]),
+         'CFGOWN L4: a stale install request that finds the claim busy (an update, or a settings change) is retried with the confirm backoff, then given up');
   assert(/high-water mark before mark loop/.test(NET), 'OF-04: stack high-water logged before the mark loop');
   console.log(passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);

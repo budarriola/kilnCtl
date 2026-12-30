@@ -84,6 +84,14 @@ static int64_t s_divergence_last_log_us = -CONFIG_DIVERGENCE_LOG_INTERVAL_US;
 static bool s_divergence_active = false;
 static char s_divergence_reason[CONFIG_DIVERGENCE_REASON_MAX] = { 0 };
 
+/* L14: a zones save or a backup restore commits the ESP ceiling and the Pico ceiling in two steps (raise before the commit, lower after it). The check below
+ * compares the two exactly, so between the steps it saw a difference that the save itself closes a moment later, and raised the alarm: all relays forced off and
+ * a firing halted by a save that was about to finish. While a save is bracketed (begin/end) the check does not run; a save that never ends is not trusted
+ * for more than SAVE_GRACE_US, so a lost end can never switch the check off for good. */
+#define SAFETY_CEILING_SAVE_GRACE_US ((int64_t)30 * 1000 * 1000)
+static uint32_t s_save_depth;
+static int64_t s_save_begin_us;
+
 /* 2026-09-15 review (docs/audits/review_divergence_check_561efa3b_2026-09-15.md,
  * HIGH 2): kiln_cfg_store_apply() imports only the ESP half and switches the
  * active slot without ever pushing the Pico half over kilnlink -- there is no
@@ -137,6 +145,35 @@ uint32_t safety_ceiling_sync_latch_evaluated_generation(void)
     divergence_state_lock_give();
     return gen;
 }
+
+void safety_ceiling_sync_save_begin(void)
+{
+    divergence_state_lock_take();
+    if (s_save_depth == 0u) {
+        s_save_begin_us = (int64_t)hal_time_now_us();
+    }
+    s_save_depth++;
+    divergence_state_lock_give();
+}
+
+void safety_ceiling_sync_save_end(void)
+{
+    divergence_state_lock_take();
+    if (s_save_depth > 0u) {
+        s_save_depth--;
+    }
+    divergence_state_lock_give();
+}
+
+/* True while a bracketed save is in progress and younger than the grace time. */
+bool safety_ceiling_sync_save_in_progress(void)
+{
+    divergence_state_lock_take();
+    const bool active = s_save_depth > 0u && ((int64_t)hal_time_now_us() - s_save_begin_us) < SAFETY_CEILING_SAVE_GRACE_US;
+    divergence_state_lock_give();
+    return active;
+}
+
 
 static safety_ceiling_disable_heat_fn s_disable_all_relays_off = NULL;
 static safety_ceiling_disable_heat_fn s_disable_halt_run = NULL;
@@ -749,6 +786,74 @@ bool safety_ceiling_sync_required_ceiling_c(float *out_c)
     return true;
 }
 
+static safety_ceiling_live_reading_fn s_live_reading_fn;
+
+void safety_ceiling_sync_set_live_reading_source(safety_ceiling_live_reading_fn fn)
+{
+    s_live_reading_fn = fn;
+}
+
+/* Shared tail: old/new known, ask the policy, fetch the reading + sentence only when the policy needs one. */
+static bool check_lowered_impl(float old_c, bool old_known, float new_c, char *reason_out, size_t reason_cap)
+{
+    if (reason_out && reason_cap > 0) {
+        reason_out[0] = '\0';
+    }
+    if (!s_live_reading_fn || !old_known || !(new_c > 0.0f) || !(new_c < old_c)) {
+        return true;
+    }
+    float hot = 0.0f;
+    char text[160];
+    text[0] = '\0';
+    const bool hot_valid = s_live_reading_fn(&hot, text, sizeof(text));
+    if (!safety_ceiling_policy_lowered_below_live(old_c, old_known, new_c, hot_valid, hot)) {
+        return true;
+    }
+    if (reason_out && reason_cap > 0) {
+        snprintf(reason_out, reason_cap, "%s", text);
+    }
+    return false;
+}
+
+/* "Old" for the value rule is the HIGHER of the ceiling the ESP's zone config requires and the Pico's cached ceiling:
+ * safety_ceiling_sync_apply_lower() acts on the Pico's value, so a Pico sitting above the ESP (an earlier lowering that
+ * failed, or a ceiling set higher on the safety page) must still be judged as the lowering it will be. */
+static bool old_ceiling_for_value_check(float *old_c)
+{
+    float req = 0.0f;
+    float pico = 0.0f;
+    const bool have_req = safety_ceiling_sync_required_ceiling_c(&req);
+    const bool have_pico = safety_ceiling_sync_get_current_pico_ceiling(&pico);
+    if (!have_req && !have_pico) {
+        return false;
+    }
+    *old_c = (have_req && (!have_pico || req > pico)) ? req : pico;
+    return true;
+}
+
+bool safety_ceiling_sync_check_lowered_vs_live(SafetyLinkClass *link, const float *new_max_temp_c, size_t n,
+                                                char *reason_out, size_t reason_cap)
+{
+    if (!link || !new_max_temp_c) {
+        if (reason_out && reason_cap > 0) {
+            reason_out[0] = '\0';
+        }
+        return true;
+    }
+    const float new_c = safety_ceiling_policy_target_c(new_max_temp_c, n);
+    float old_c = 0.0f;
+    const bool old_known = old_ceiling_for_value_check(&old_c);
+    return check_lowered_impl(old_c, old_known, new_c, reason_out, reason_cap);
+}
+
+bool safety_ceiling_sync_check_target_vs_live(SafetyLinkClass *link, float new_target_c, char *reason_out,
+                                               size_t reason_cap)
+{
+    float old_c = 0.0f;
+    const bool old_known = link && old_ceiling_for_value_check(&old_c);
+    return check_lowered_impl(old_c, old_known, new_target_c, reason_out, reason_cap);
+}
+
 /* 2026-09-22 (opus review, advisory adopted): the poll-side caller
  * (safety_link_poll.c) ticks this every ~500 ms purely to re-assert a
  * level-triggered condition -- if the lock is already held (the swap-worker
@@ -835,7 +940,7 @@ static bool reconcile_on_link_up_impl(SafetyLinkClass *link, bool blocking)
         bool target_known = target_c > 0.0f;
         float pico_c = 0.0f;
         bool pico_known = safety_ceiling_sync_get_current_pico_ceiling(&pico_c);
-        if (backup_import_restore_in_flight()) {
+        if (backup_import_restore_in_flight() || safety_ceiling_sync_save_in_progress()) { /* L14: a zones save is two ceiling steps: no latch and no alarm in between, but heat stays off while the ceilings differ (same reason as above) */
             enforce_heat_off_during_restore(target_c, target_known, pico_c, pico_known, now_us);
         } else {
             enforce_ceiling_divergence(target_c, target_known, pico_c, pico_known);

@@ -120,7 +120,8 @@ typedef enum {
     SAFETY_TC_EXTERNAL_OVERHEAT = 1,
 } safety_tc_placement_mode_t;
 
-/* SAFETY_MODEL.md section 3, "tc_source" -- which sensor is the active
+/* DEPRECATED (AT, owner 2026-11-19), ignored by every guard: tc_source no longer selects anything.
+ * SAFETY_MODEL.md section 3, "tc_source" -- which sensor was the active
  * safety reading. Only S13 (borrowed-channel staleness) and S11's "which
  * source is active" note care about this; S1/S5/S12 above operate on
  * whatever in->tc_c/cj_c/tc_valid the caller hands them regardless of where
@@ -218,9 +219,9 @@ typedef struct {
     float cj_max_c;
     float cj_time_s;
 
-    /* S13. tc_source picks whether S13 can be active at all -- WARN/TRIP
-     * (SAFETY_MODEL.md section 4, S13: "BORROWED_ZONE/BOTH only"). 0 ->
-     * borrowed_stale_s=10.0s, borrowed_stale_trip_s=60.0s. */
+    /* S13. tc_source is DEPRECATED (AT, owner 2026-11-19) and IGNORED: the own J7 TC and every
+     * zone are always used. The field stays only so a stored config and old callers still compile.
+     * 0 -> borrowed_stale_s=10.0s, borrowed_stale_trip_s=60.0s. */
     safety_tc_source_t tc_source;
     float borrowed_stale_s;
     float borrowed_stale_trip_s;
@@ -320,6 +321,13 @@ typedef struct {
      * zone-indexed relay facts determine the same thing directly. */
     uint8_t zone_ct_channel[3];
     bool    zone_ct_channel_valid;
+
+    /* M2 (any-relay-any-zone): true when the committed ct_channel_map is not the identity {0,1,2}. The legacy
+     * per_zone S14 arm pairs i_normal_a[ch] (zone ch) with the relay ct_channel_map[ch] names, which is only the
+     * same zone's relay for an identity map. While zone_ct_channel is uncommitted (the mapped arm does not run),
+     * a non-identity map therefore SKIPS that arm's S14 rather than compare a channel against the wrong normal.
+     * Zero-initialized = identity, so every existing cfg keeps today's behaviour. */
+    bool    ct_channel_map_nonidentity;
 } safety_guard_cfg_t;
 
 /* One call's worth of input. tc_c/cj_c/fault_bits/spi_failed follow
@@ -412,6 +420,17 @@ typedef struct {
      * "no active zones this tick" and both guards go inactive, same as
      * context_valid == false. */
     uint8_t zone_count;
+    /* Protocol 19: ACTIVE zones whose sensor is this Pico's own J7 TC. They bound S2's setpoint
+     * (max_zone_setpoint_c) but are not working zones: S10 and every other consumer still key on
+     * zone_count alone. Zero (the default) is today's behaviour. */
+    uint8_t s2_only_zone_count;
+    /* j7ride: the ESP speaks protocol >= 20 and the context is valid, so a zone can be PROVEN live (conversion counter
+     * advancing, value not stuck: snapshots.h). zone_proven_count is how many working zones are proven. They are used ONLY
+     * to decide whether a lost own TC may be tolerated: with proof_capable, tolerance (and the no-zone grace) needs
+     * zone_proven_count >= 1, and a J7-sourced zone may then ride through. S1/S2/S8 never use them (zone_ok/zone_c/
+     * zone_hot_max_c stay the WORKING set). proof_capable false = today's behaviour (MED-1 for a J7 zone). */
+    bool    proof_capable;
+    uint8_t zone_proven_count;
     float   max_zone_setpoint_c;    /* S2 */
     float   nearest_zone_measured_c; /* S10 */
 
@@ -541,13 +560,30 @@ typedef struct {
      * running without CTs. */
     bool current_sensing_disabled;
 
-    /* S13. sample_counter_advancing is already the caller's comparison of
-     * this tick's context frame's per-zone sample_counter against the last
-     * one seen (SAFETY_MODEL.md section 4, S13) -- this module has no
-     * notion of "last frame" to compare against on its own, by design (it
-     * has no I/O and would have to keep frame history to do that itself,
-     * which is exactly the kind of state this module tries not to own). */
-    bool sample_counter_advancing;
+    /* AT (owner 2026-11-19): every thermocouple is an in-chamber TC. The Pico's own J7 reading
+     * (tc_valid/tc_c/tc_lead_c/fault_bits/spi_failed above) is always used, alongside EVERY
+     * working ESP zone reading, already reduced by the caller (snapshots.h
+     * context_reduce_hottest(); "working" is defined there: fresh context, link up, measured-valid,
+     * finite, no OPEN/OVUV/TCRANGE, sample_counter advancing, plausible for its tc_type; idle zones
+     * count). The own-TC "ok" verdict is derived here from the existing fields (it is exactly
+     * !s5_bad_read_now()), so there is one definition.
+     * zone_hot_max_c / zone_working_count: the hottest working zone and how many work (0 -> the
+     * zone side contributes nothing and the guards behave exactly as the own-TC-only guards did).
+     * zone_ok/zone_c/zone_tcrange: the same facts per zone_index for S8's per-TC windows and the
+     * SR-33 near-ceiling TCRANGE rule. zone_stalled_any: some zone looks otherwise good but its
+     * sample_counter has not advanced in time (S13). All must be false/0 when context_valid is false. */
+    float   zone_hot_max_c;
+    uint8_t zone_working_count;
+    bool    zone_ok[3];
+    float   zone_c[3];
+    bool    zone_tcrange[3];
+    bool    zone_open[3];            /* M2: zone reports OPEN this tick (resets the TCRANGE window) */
+    bool    zone_stalled_any;
+    /* MED-2: a measured-valid finite zone reading ABOVE its type's range (or any reading of an
+     * out-of-table tc_type), fresh context, link up, no fault bits. Counts as over the ceiling for
+     * S1 only (never dropped, never feeds S2). zone_over_c is the hottest such value. */
+    bool    zone_over_any;
+    float   zone_over_c;
 
     /* S6a. mainFault (GPIO10, active low), already debounced 200ms by
      * discrete_task -- same division as estop_pressed above. */
@@ -651,13 +687,18 @@ typedef struct {
     /* SR-33: last good reading and the consecutive TCRANGE reads that follow one near the ceiling. */
     float   s1_last_valid_c;
     bool    s1_last_valid_known;
-    uint8_t s1_tcrange_near_ceiling_streak;
+    float   s1_tcrange_near_ceiling_s; /* M2: seconds of TCRANGE-without-OPEN near the ceiling */
 
     /* S5: consecutive-bad-read count and cumulative bad time (both must
      * clear before WARN; the same running elapsed timer continues past
      * WARN toward blind_grace_s for the TRIP promotion). */
     uint16_t s5_bad_streak;
     float    s5_bad_elapsed_s;
+    bool     s5_own_ok_in_run; /* AT-10: own TC was good while K4 energized this run; clears at run end */
+    bool     s5_seen_read;     /* AT-16: S5 has evaluated at least one own-TC sample since reset */
+    bool     s5_resume_pending; /* AT-15: ride-through allowance restored after a benign reboot; waits for K4 */
+    float    s5_resume_age_s;   /* AT-15: seconds the restored allowance has waited for K4 to energize */
+    float    s5_nozone_s;       /* AT-18: seconds of own-fault ride-through with no working zone */
     bool     s5_warn; /* WARN state active -- caller clears TEMP_VALID while this is true */
     bool     s5_not_installed; /* true while blind_grace_s has been exceeded
                                  * AND in->safety_tc_not_installed_declared was
@@ -702,8 +743,30 @@ typedef struct {
     float   s8_post_elapsed_s;
     float   s8_post_last_rate_c_per_min;
 
+    /* AT: per-zone TC state, indexed by zone_index. SR-33 (last good zone reading and the
+     * consecutive TCRANGE reads after one near the ceiling) and S8's per-TC rate window (same
+     * algorithm as the own-TC window above; a zone window RESETS whenever its reading is not ok).
+     * s8z_post_elapsed_s: time the zone's frozen tripping window has been held since the latch,
+     * for the whole-hold average in the S8 clear check. */
+    float   s1z_last_valid_c[3];
+    bool    s1z_last_valid_known[3];
+    float   s1z_tcrange_elapsed_s[3];  /* M2: per-zone seconds of TCRANGE-without-OPEN */
+    bool    s8z_window_active[3];
+    float   s8z_window_start_c[3];
+    float   s8z_window_elapsed_s[3];
+    uint8_t s8z_over_rate_streak[3];
+    float   s8z_post_elapsed_s[3];
+    float   s8z_notok_elapsed_s[3]; /* LOW-3: continuous not-working time; window resets only after borrowed_stale_s */
+    bool    s11z_active[3];         /* LOW-4: S11 frozen-value window per zone, only while the own TC is faulted */
+    float   s11z_last_c[3];
+    float   s11z_elapsed_s[3];
+
     /* S2: sustained-over-setpoint timer. */
     float s2_over_elapsed_s;
+    /* L-5: hottest-TC history while over the S2 margin (10 s samples, up to 120 s back). */
+    float   s2_hist_c[13];
+    uint8_t s2_hist_n;
+    float   s2_hist_tick_s;
 
     /* S3: sustained "current present, nothing recently commanded" timer. */
     float s3_stuck_elapsed_s;
@@ -751,6 +814,9 @@ typedef struct {
      * Non-latching, like every other *_warn level in this struct. */
     bool  ct_guards_disabled;
     bool  trip_ineffective;
+    /* L7 (LINKSIL): the E-stop was pressed while ANOTHER trip was latched (S7 itself could not trip: one reason at a time). Survives safety_guards_clear() so the clear does not
+     * erase the fact; reported as warn_mask bit 7 until heat is next commanded. safety_guards_reset() (a reboot) forgets it. */
+    bool  estop_during_trip;
 
     /* S10: WARN only, sustained-disagreement timer + level. */
     bool  s10_warn;
@@ -788,6 +854,24 @@ typedef struct {
 
 void safety_guards_reset(safety_guard_state_t *state);
 
+/* AT-15: restore the own-TC ride-through allowance after a BENIGN Pico reboot of an active firing
+ * (the caller decides benign; a fatal reboot or a trip never calls this). It survives until K4
+ * energizes again, or SAFETY_GUARD_RESUME_WAIT_S passes without that. */
+#define SAFETY_GUARD_RESUME_WAIT_S 120.0f
+void safety_guards_restore_ride_through(safety_guard_state_t *state);
+
+/* L1: re-latch a trip that was persisted across a watchdog reset (S9 only today). No-op when a trip is
+ * already latched; returns true when it latched, so the caller runs the normal newly-tripped path. */
+bool safety_guards_restore_trip(safety_guard_state_t *state, safety_trip_t reason);
+
+/* AT-16: true when the own TC has been bad for both S5 bars (count and time), i.e. persistently,
+ * not one glitch. Used by the enable refusal. */
+/* L4: true while the latest own-TC sample is bad (OPEN/OVUV/TCRANGE bits, SPI failure or an invalid reading;
+ * s5_bad_streak counts consecutive bad samples and is zeroed by the next good one). Enable is refused while this
+ * holds unless the AT-10 ride-through allowance (s5_own_ok_in_run) applies. */
+bool safety_guards_s5_latest_sample_bad(const safety_guard_state_t *state);
+bool safety_guards_s5_persistently_bad(const safety_guard_state_t *state, const safety_guard_cfg_t *cfg);
+
 /* Explicit operator acknowledgement -- the only way out of a latched trip
  * (SAFETY_MODEL.md section 2, "latching is not auto-recovery"). Resets
  * every window too, so the next tick starts clean, exactly like
@@ -801,6 +885,12 @@ void safety_guards_clear(safety_guard_state_t *state);
  * re-report is_tripped == true until safety_guards_clear(). */
 bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *cfg,
                          const safety_guard_input_t *in);
+
+/* S9 evidence still building on a tripped state (K4 commanded open and current still seen on a
+ * commissioned chain, or the unclearable-latch streak started). Shared by safety_guards_try_clear()
+ * and the update reboot/rollback gate (a reboot would reset the S9 timer). Pure. */
+bool safety_guards_s9_evidence_building(const safety_guard_state_t *state, bool current_sensing_disabled,
+                                        bool any_current_present, bool current_sensing_commissioned);
 
 // Attempts to clear a latched trip: resets guard state (safety_guards_clear),
 // then immediately re-evaluates one tick against `in` (the caller's current

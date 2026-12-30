@@ -1,0 +1,29 @@
+# sim_tube_study (docs/sim/TUBE_LAG_STUDY.md)
+tau(T) schedule points: 50 C -> 437 s, 1105 C -> 20 s
+
+## g12study: CT shadow detector, false fires over every firing of this run (0 firings, 0 zone-seconds of usable on-time)
+
+| N (usable on-seconds) | 5 | 10 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|---|
+| false fires | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## weaktop study (owner_real, wizard settings autotune gains, ramp assist + dwell lock on; wzr = the executor's WP-WZ weak-zone release)
+
+### 7. two variants on every phase 1 row (offset of the TRUE field S, bottom / mid / top, in cones against the PLANNED heat work; end of hold in h, * = the heating was ended by the rule)
+| case | plan vs chart (cone-10 units) | label / firing ln F per cone (x, info) | off: bot / mid / top (firing-cone local cones, true field; tail = both sides through the tail to peak-150 C, hold = both sides cut at the end of the hold) | h | A zero-excess: tail ; hold | h | B equal-miss + cap 0.30: tail ; hold | h | trips off / A / B (total, before the end of the hold) | lead back-off engagements | B in the label cone (old unit) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+  E3p truth: Ku 0.09436 (run 0.10941) Tu 143 s (run 115) L_own 40 35 36 s (run 34 23 23)
+  u_cp = 0.233 0.243 0.288 at 25922 s
+  T_test 910.0 (T* 1105.0, true hold max 0.427) dwell 5400 s K_i err 0.006 w_i err 0.003 k' 0.0736 0.1572 0.1109
+  owner: ticks=48212 (13.4 h) state=5 flags=0x4010A cp_tick=25921 peak=927 tau_climb=39204 s est_cp=19944 s phases(ramp/hold/climb/settle/dwell/relay/end) 1/22329/25922/32847/41069/46171/48212 reason="relay measured: four settled cycles (cap suppressed 0)"
+  [autotune variant 0 top ratio 0.00: state 5, 13.39 h, flags 0x4010A, Kp 0.0226 / 0.0227 / 0.0263, Ti 253 / 253 / 253 s]
+WZRFIN t 67245 s seg 1 sp 1280.3 dwelling 1 reason 2 E 0.300 S 0.666 held 7600
+  (C10COOL heating end: setpoint after the end 1252.1 C, lowest reading 1252.2 C, schedule setpoint 1280.3 C)
+DBG slow C10COOL: finish at 18.679 h, end 18.679 h, reading-based (n=1) +0.71 / +0.75 / -0.06, node (n=2) +0.86 / +0.36 / -0.44, load (n=3) +0.02 / -0.20 / -0.81, true S +0.72 / +0.76 / -0.06
+| slow C10COOL | +0.04 | 0.82 | tail +1.51 / +1.56 / -0.35 ; hold +2.13 / +2.18 / -0.12 | 18.58 | tail -1.02 / -0.81 / -3.13 ; hold -0.27 / +0.03 / -2.28 | 17.50* | tail -0.46 / -0.44 / -1.30 ; hold +0.26 / +0.29 / -0.64 | 18.68* | 1 (0) / 0 (0) / 0 (0) | engagements A / B 0 / 11 | B label-cone local (old unit) +0.56 / +0.58 / -0.08 |
+COAST slow C10COOL A forecast +0.062 / +0.029 / +0.030 actual +0.125 / +0.049 / +0.020 local cone
+COAST slow C10COOL B forecast +0.025 / +0.012 / +0.015 actual +0.190 / +0.182 / +0.194 local cone
+unit: plain cone 10 plan: the rule's cone = firing cone 33 to 34, ln F per cone 0.517
+unit: C10RPL plan: the rule's cone = firing cone 35 to 36, ln F per cone 1.293
+
+done (3 harness checks, 0 failed)

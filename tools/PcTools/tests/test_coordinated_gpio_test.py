@@ -107,51 +107,22 @@ def _clients(boards: FakeBoards, preflight: GpioTestPreflight) -> GpioTestClient
     )
 
 
-def test_happy_path_all_pass_and_restores_both_boards():
+def test_retired_test_refuses_before_touching_any_board():
+    """The probe denies GPIO4/5, so the test refuses at the start, one sentence, before any halt or client."""
     boards = FakeBoards()
     result = run_coordinated_gpio_test(_clients(boards, _ok_preflight()), confirm=True)
 
-    assert not result.refused
-    assert len(result.steps) == 4
-    assert result.all_passed is True
-    for step in result.steps:
-        assert step.passed, step
-    # Restoration always happens.
-    assert boards.closed
-    assert boards.pico_reset
-    assert boards.esp_reset
-    assert boards.halted
-    assert sorted(boards.detached) == [4, 5, 10]
+    assert result.refused
+    assert any("can no longer run" in r and "GPIO4" in r for r in result.refusal_reasons)
+    assert not boards.halted and not boards.pico_reset and not boards.esp_reset
 
 
-def test_step_b_mismatch_is_reported_as_failed_not_swallowed():
-    boards = FakeBoards()
+def test_retired_test_lazy_never_builds_the_client():
+    built = []
 
-    # Break Step B only: Pico4 -> ESP4/5 no longer inverts, by making
-    # pico_read('s ESP-side proxy) match instead of invert. We simulate this
-    # by overriding esp_read to return the SAME level pico4 was set to
-    # (should be inverted per HARDWARE.md) once Step B starts driving pico4.
-    orig_esp_read = boards.esp_read
+    result = run_coordinated_gpio_test_lazy(_ok_preflight, lambda: built.append(1), confirm=True)
 
-    def broken_esp_read(gpio_num):
-        if gpio_num == 5 and boards.pico_out.get(4) is not None and boards.esp_modes.get(4) == "input":
-            # Step B: report same-as-driven instead of inverted -- a wiring
-            # mismatch a real board could exhibit.
-            return boards.pico_out[4]
-        return orig_esp_read(gpio_num)
-
-    boards.esp_read = broken_esp_read
-
-    result = run_coordinated_gpio_test(_clients(boards, _ok_preflight()), confirm=True)
-
-    assert not result.refused
-    step_a = [s for s in result.steps if s.label.startswith("stepA_")]
-    step_b = [s for s in result.steps if s.label.startswith("stepB_")]
-    assert all(s.passed for s in step_a)
-    assert all(not s.passed for s in step_b)
-    assert result.all_passed is False
-    # Restoration still happens even though the result is a mismatch.
-    assert boards.pico_reset and boards.esp_reset
+    assert result.refused and not built
 
 
 def test_refuses_when_safety_armed():
@@ -252,19 +223,6 @@ def test_lazy_confirm_false_never_builds_the_client():
 
     assert result.refused
     assert build_calls == []
-
-
-def test_lazy_happy_path_builds_and_runs():
-    boards = FakeBoards()
-
-    def build_clients():
-        return _clients(boards, _ok_preflight())
-
-    result = run_coordinated_gpio_test_lazy(_ok_preflight, build_clients, confirm=True)
-
-    assert not result.refused
-    assert result.all_passed is True
-    assert boards.closed  # built, run, and cleaned up
 
 
 def test_second_preflight_read_refusal_still_closes_client():

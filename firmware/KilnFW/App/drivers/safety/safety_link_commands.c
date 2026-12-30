@@ -120,6 +120,8 @@ esp_err_t safety_link_send_clear_trip(SafetyLinkClass *link)
     }
     bool diag_known = link->cached.diag_ever_received;
     uint16_t trip_mask = link->cached.diag_trip_mask;
+    /* L5 (LINKSIL): the E-stop input is still asserted in the live status: a clear now is pointless (S7 latches again at once), so say so instead of answering ok. */
+    const bool estop_pressed = (link->cached.flags & SAFETY_FLAG_ESTOP) != 0u && safety_link_up_locked(link);
     /* kilnlink audit 2026-10-09 M4: read under the same lock as the mask so
      * both describe the one DIAG frame. */
     bool trip_seq_known = link->cached.diag_trip_seq_known;
@@ -146,6 +148,10 @@ esp_err_t safety_link_send_clear_trip(SafetyLinkClass *link)
         ESP_LOGW(TAG, "clear_trip: refused locally, nothing currently latched (diag_state=%u)",
                  diag_state);
         return ESP_ERR_INVALID_STATE;
+    }
+    if (estop_pressed) {
+        ESP_LOGW(TAG, "clear_trip: refused locally, the E-stop is still pressed");
+        return SAFETY_LINK_CLEAR_REFUSED_ESTOP;
     }
 
     kilnlink_clear_trip_t msg = {
@@ -1554,6 +1560,13 @@ esp_err_t safety_link_send_set_param(SafetyLinkClass *link, uint16_t param_id, u
     }
 
     kilnlink_set_param_t msg = { .param_id = param_id, .type = type, .value = value };
+    {
+        const float before = value.f32_val;
+        if (kilnlink_set_param_clamp_i_present(&msg)) {
+            ESP_LOGW(TAG, "set_param: i_present_a %.1f A is above the Pico ceiling, clamped to %.1f A",
+                     (double)before, (double)msg.value.f32_val);
+        }
+    }
     uint8_t payload[KILNLINK_SET_PARAM_MAX_LEN];
     kilnlink_set_param_status_t status = KILNLINK_SET_PARAM_OK;
     size_t len = kilnlink_set_param_encode(&msg, payload, sizeof(payload), &status);

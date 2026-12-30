@@ -1,0 +1,5 @@
+label,end,hours,cone_bot,cone_mid,cone_top,fault_t,fault_guard,g4peak,unrelieved,release_reasons
+ctot1.1_weak0.7_z1,done,11.351,-0.36,-1.21,-0.34,,,3/599/1 u2/42/0),3+3+2
+ctot1.1_weak0.7_z2,done,12.287,-0.69,-0.49,-3.79,,,30/0/599 u4/0/4),3
+ctot1.1_weak0.8_z0,done,12.574,-0.70,-0.42,-0.30,,,599/204/599 u3/32/102),3+2
+weak0.7_z0,done,11.741,-2.31,-0.43,-0.45,,,599/298/459 u3/2/48),3+1

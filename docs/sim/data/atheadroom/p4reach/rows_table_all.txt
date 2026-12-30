@@ -1,0 +1,64 @@
+base | low cton cone6 | fire - | DONE 14 h 30 min T_test 1220 | kinds REFUSED/REFUSED/REFUSED | flags 0x80400C cp_no_curve|climb_done|reach_stop|t_test_budget | saveable no
+b1 | low cton cone6 | fire 10 h 06 min lvl 1059.8 P 0.861 thr 0.85 | DONE 14 h 06 min T_test 1060 | kinds REFUSED/REFUSED/REFUSED | flags 0x00844 cp_no_curve|hr_fired|dwell_none | saveable no
+b5 | low cton cone6 | fire 9 h 24 min lvl 1011.8 P 0.813 thr 0.80 | DONE 16 h 00 min T_test 1012 | kinds REFUSED/REFUSED/REFUSED | flags 0x10344 cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+b6 | low cton cone6 | fire 9 h 24 min lvl 1011.8 P 0.813 thr 0.80 | DONE 16 h 00 min T_test 1012 | kinds REFUSED/REFUSED/REFUSED | flags 0x10344 cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+base | low cton default | fire - | DONE 15 h 16 min T_test 948 | kinds REFUSED/REFUSED/REFUSED | flags 0x41030E cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time | saveable no
+b1 | low cton default | fire - | DONE 15 h 16 min T_test 948 | kinds REFUSED/REFUSED/REFUSED | flags 0x41030E cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time | saveable no
+b5 | low cton default | fire - | DONE 15 h 16 min T_test 948 | kinds REFUSED/REFUSED/REFUSED | flags 0x41030E cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time | saveable no
+b6 | low cton default | fire - | DONE 15 h 16 min T_test 948 | kinds REFUSED/REFUSED/REFUSED | flags 0x41030E cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time | saveable no
+base | low ctoff cone6 | fire - | DONE 14 h 30 min T_test 1220 | kinds REFUSED/REFUSED/REFUSED | flags 0x80400C cp_no_curve|climb_done|reach_stop|t_test_budget | saveable no
+b1 | low ctoff cone6 | fire 10 h 06 min lvl 1059.8 P 0.861 thr 0.85 | DONE 14 h 06 min T_test 1060 | kinds REFUSED/REFUSED/REFUSED | flags 0x00844 cp_no_curve|hr_fired|dwell_none | saveable no
+b5 | low ctoff cone6 | fire 9 h 24 min lvl 1011.8 P 0.813 thr 0.80 | DONE 16 h 00 min T_test 1012 | kinds REFUSED/REFUSED/REFUSED | flags 0x10344 cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+b6 | low ctoff cone6 | fire 9 h 24 min lvl 1011.8 P 0.813 thr 0.80 | DONE 16 h 00 min T_test 1012 | kinds REFUSED/REFUSED/REFUSED | flags 0x10344 cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+base | low ctoff default | fire - | DONE 15 h 16 min T_test 948 | kinds REFUSED/REFUSED/REFUSED | flags 0x41030E cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time | saveable no
+b1 | low ctoff default | fire - | DONE 15 h 16 min T_test 948 | kinds REFUSED/REFUSED/REFUSED | flags 0x41030E cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time | saveable no
+b5 | low ctoff default | fire - | DONE 15 h 16 min T_test 948 | kinds REFUSED/REFUSED/REFUSED | flags 0x41030E cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time | saveable no
+b6 | low ctoff default | fire - | DONE 15 h 16 min T_test 948 | kinds REFUSED/REFUSED/REFUSED | flags 0x41030E cp_unconverged|cp_no_curve|climb_done|dwell_done|not_soaked|relay_skipped|relay_time | saveable no
+base | nom cton cone6 | fire - | NOT DONE 14 h 17 min T_test 1210 | kinds REFUSED/REFUSED/REFUSED | flags 0x80000C cp_no_curve|climb_done|t_test_budget | saveable no
+b1 | nom cton cone6 | fire 9 h 35 min lvl 1000.1 P 0.862 thr 0.85 | DONE 16 h 00 min T_test 1000 | kinds REFUSED/REFUSED/REFUSED | flags 0x10344 cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+b5 | nom cton cone6 | fire 9 h 12 min lvl 976.1 P 0.834 thr 0.80 | DONE 13 h 38 min T_test 976 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x10144 cp_no_curve|hr_fired|dwell_done|relay_skipped | saveable on request
+b6 | nom cton cone6 | fire 9 h 12 min lvl 976.1 P 0.834 thr 0.80 | DONE 13 h 38 min T_test 976 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x10144 cp_no_curve|hr_fired|dwell_done|relay_skipped | saveable on request
+base | nom cton default | fire - | DONE 14 h 32 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x5010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done | saveable on request
+b1 | nom cton default | fire - | DONE 14 h 32 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x5010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done | saveable on request
+b5 | nom cton default | fire - | DONE 14 h 32 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x5010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done | saveable on request
+b6 | nom cton default | fire - | DONE 14 h 32 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x5010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done | saveable on request
+base | nom ctoff cone6 | fire - | NOT DONE 13 h 22 min T_test 1222 | kinds NONE/NONE/NONE | flags 0x0000C cp_no_curve|climb_done | saveable no
+b1 | nom ctoff cone6 | fire 9 h 35 min lvl 1000.1 P 0.862 thr 0.85 | DONE 16 h 00 min T_test 1000 | kinds REFUSED/REFUSED/REFUSED | flags 0x10344 cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+b5 | nom ctoff cone6 | fire 9 h 12 min lvl 976.1 P 0.834 thr 0.80 | DONE 13 h 38 min T_test 976 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x10144 cp_no_curve|hr_fired|dwell_done|relay_skipped | saveable on request
+b6 | nom ctoff cone6 | fire 9 h 12 min lvl 976.1 P 0.834 thr 0.80 | DONE 13 h 38 min T_test 976 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x10144 cp_no_curve|hr_fired|dwell_done|relay_skipped | saveable on request
+base | nom ctoff default | fire - | DONE 14 h 32 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x5010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done | saveable on request
+b1 | nom ctoff default | fire - | DONE 14 h 32 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x5010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done | saveable on request
+b5 | nom ctoff default | fire - | DONE 14 h 32 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x5010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done | saveable on request
+b6 | nom ctoff default | fire - | DONE 14 h 32 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x5010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped|relay_done | saveable on request
+base | high cton cone6 | fire - | DONE 14 h 36 min T_test 931 | kinds REFUSED/REFUSED/REFUSED | flags 0x10346 cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+b1 | high cton cone6 | fire - | DONE 14 h 36 min T_test 931 | kinds REFUSED/REFUSED/REFUSED | flags 0x10346 cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+b5 | high cton cone6 | fire - | DONE 14 h 36 min T_test 931 | kinds REFUSED/REFUSED/REFUSED | flags 0x10346 cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+b6 | high cton cone6 | fire - | DONE 14 h 36 min T_test 931 | kinds REFUSED/REFUSED/REFUSED | flags 0x10346 cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+base | high cton default | fire - | DONE 15 h 12 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x1010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped | saveable on request
+b1 | high cton default | fire 8 h 27 min lvl 920.3 P 0.863 thr 0.85 | DONE 15 h 49 min T_test 920 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x10146 cp_unconverged|cp_no_curve|hr_fired|dwell_done|relay_skipped | saveable on request
+b5 | high cton default | fire 8 h 27 min lvl 920.3 P 0.863 thr 0.85 | DONE 15 h 49 min T_test 920 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x10146 cp_unconverged|cp_no_curve|hr_fired|dwell_done|relay_skipped | saveable on request
+b6 | high cton default | fire - | DONE 15 h 12 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x1010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped | saveable on request
+base | high ctoff cone6 | fire - | DONE 14 h 36 min T_test 931 | kinds REFUSED/REFUSED/REFUSED | flags 0x10346 cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+b1 | high ctoff cone6 | fire - | DONE 14 h 36 min T_test 931 | kinds REFUSED/REFUSED/REFUSED | flags 0x10346 cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+b5 | high ctoff cone6 | fire - | DONE 14 h 36 min T_test 931 | kinds REFUSED/REFUSED/REFUSED | flags 0x10346 cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+b6 | high ctoff cone6 | fire - | DONE 14 h 36 min T_test 931 | kinds REFUSED/REFUSED/REFUSED | flags 0x10346 cp_unconverged|cp_no_curve|hr_fired|dwell_done|not_soaked|relay_skipped | saveable no
+base | high ctoff default | fire - | DONE 15 h 12 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x1010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped | saveable on request
+b1 | high ctoff default | fire 8 h 27 min lvl 920.3 P 0.863 thr 0.85 | DONE 15 h 49 min T_test 920 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x10146 cp_unconverged|cp_no_curve|hr_fired|dwell_done|relay_skipped | saveable on request
+b5 | high ctoff default | fire 8 h 27 min lvl 920.3 P 0.863 thr 0.85 | DONE 15 h 49 min T_test 920 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x10146 cp_unconverged|cp_no_curve|hr_fired|dwell_done|relay_skipped | saveable on request
+b6 | high ctoff default | fire - | DONE 15 h 12 min T_test 948 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x1010E cp_unconverged|cp_no_curve|climb_done|dwell_done|relay_skipped | saveable on request
+base | asrun cton cone6 | fire - | DONE 9 h 59 min T_test 887 | kinds REFUSED/REFUSED/REFUSED | flags 0x04000 reach_stop | saveable no
+b1 | asrun cton cone6 | fire - | DONE 9 h 59 min T_test 887 | kinds REFUSED/REFUSED/REFUSED | flags 0x04000 reach_stop | saveable no
+b5 | asrun cton cone6 | fire - | DONE 9 h 59 min T_test 887 | kinds REFUSED/REFUSED/REFUSED | flags 0x04000 reach_stop | saveable no
+b6 | asrun cton cone6 | fire - | DONE 9 h 59 min T_test 887 | kinds REFUSED/REFUSED/REFUSED | flags 0x04000 reach_stop | saveable no
+base | asrun cton default | fire - | DONE 14 h 56 min T_test 805 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x10146 cp_unconverged|cp_no_curve|hr_fired|dwell_done|relay_skipped | saveable on request
+b1 | asrun cton default | fire 7 h 17 min lvl 793.0 P 0.875 thr 0.85 | NOT DONE 13 h 32 min T_test 793 | kinds REFUSED/REFUSED/REFUSED | flags 0x00046 cp_unconverged|cp_no_curve|hr_fired | saveable no
+b5 | asrun cton default | fire 7 h 03 min lvl 779.1 P 0.840 thr 0.80 | DONE 14 h 14 min T_test 779 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x10146 cp_unconverged|cp_no_curve|hr_fired|dwell_done|relay_skipped | saveable on request
+b6 | asrun cton default | fire 7 h 03 min lvl 779.1 P 0.840 thr 0.80 | DONE 14 h 14 min T_test 779 | kinds SKIPPED/SKIPPED/SKIPPED | flags 0x10146 cp_unconverged|cp_no_curve|hr_fired|dwell_done|relay_skipped | saveable on request
+base | asrun ctoff cone6 | fire - | NOT DONE 8 h 59 min T_test nan | kinds NONE/NONE/NONE | flags 0x00000 none | saveable no
+b1 | asrun ctoff cone6 | fire - | NOT DONE 8 h 59 min T_test nan | kinds NONE/NONE/NONE | flags 0x00000 none | saveable no
+b5 | asrun ctoff cone6 | fire - | NOT DONE 8 h 59 min T_test nan | kinds NONE/NONE/NONE | flags 0x00000 none | saveable no
+b6 | asrun ctoff cone6 | fire - | NOT DONE 8 h 59 min T_test nan | kinds NONE/NONE/NONE | flags 0x00000 none | saveable no
+base | asrun ctoff default | fire - | NOT DONE 7 h 46 min T_test 805 | kinds NONE/NONE/NONE | flags 0x00046 cp_unconverged|cp_no_curve|hr_fired | saveable no
+b1 | asrun ctoff default | fire 7 h 17 min lvl 793.0 P 0.875 thr 0.85 | NOT DONE 7 h 35 min T_test 793 | kinds NONE/NONE/NONE | flags 0x00046 cp_unconverged|cp_no_curve|hr_fired | saveable no
+b5 | asrun ctoff default | fire 7 h 03 min lvl 779.1 P 0.840 thr 0.80 | NOT DONE 7 h 29 min T_test 779 | kinds NONE/NONE/NONE | flags 0x00046 cp_unconverged|cp_no_curve|hr_fired | saveable no
+b6 | asrun ctoff default | fire 7 h 03 min lvl 779.1 P 0.840 thr 0.80 | NOT DONE 7 h 29 min T_test 779 | kinds NONE/NONE/NONE | flags 0x00046 cp_unconverged|cp_no_curve|hr_fired | saveable no

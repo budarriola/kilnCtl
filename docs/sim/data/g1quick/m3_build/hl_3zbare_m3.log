@@ -1,0 +1,8 @@
+
+G1Q gains bare, tau 0 (KILN_G1Q_GAINS=skip): z0 own kind 2 Kp 0.0101 Ti 4896 | stored by the firing: Kp 0.0101 Ti 4896 
+ff L 167 K 2451 tau 16318 | z1 own kind 2 Kp 0.0089 Ti 4987 | stored by the firing: Kp 0.0089 Ti 4987 ff L 268 K 2419 
+tau 16623 | z2 own kind 2 Kp 0.0119 Ti 4918 | stored by the firing: Kp 0.0119 Ti 4918 ff L 167 K 2073 tau 16392 |
+G1Q healthy firing bare, tau 0 | CT off: trips 0, first none at 0 s, max true 0 C
+G1Q healthy firing bare, tau 0 | CT on: trips 0, first none at 0 s, max true 0 C
+
+

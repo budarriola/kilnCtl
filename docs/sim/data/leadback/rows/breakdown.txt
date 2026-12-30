@@ -1,0 +1,33 @@
+by slip C: counts of k (all non-slipped zones within 0.35) / u (under) / o (over) / F (fault) / U (unfinished), 54 firings per slip level
+| slip C | today | a | b | c | d25 | a+d25 |
+|---|---|---|---|---|---|---|
+| 0.0 | k29 u16 o1 F1 U7 | k28 u18 o1 F1 U6 | k28 u18 o1 F1 U6 | k25 u24 o1 U4 | k26 u22 o1 F1 U4 | k26 u22 o1 F1 U4 |
+| 5.0 | k30 u16 F3 U5 | k29 u18 F3 U4 | k28 u18 F4 U4 | k26 u23 F1 U4 | k30 u18 F3 U3 | k31 u18 F2 U3 |
+| 8.0 | k29 u15 F4 U6 | k28 u18 F3 U5 | k30 u17 F2 U5 | k26 u23 U5 | k30 u19 U5 | k30 u19 U5 |
+| 10.0 | k22 u20 F5 U7 | k29 u17 F3 U5 | k25 u20 F4 U5 | k26 u23 U5 | k30 u19 F1 U4 | k30 u18 F2 U4 |
+| 12.0 | k16 u24 o1 F7 U6 | k23 u21 o1 F5 U4 | k18 u26 o1 F5 U4 | k22 u26 o1 F2 U3 | k25 u22 o1 F4 U2 | k25 u22 o1 F4 U2 |
+
+by plant (all slips, 45 firings per plant):
+| plant | today | a | b | c | d25 | a+d25 |
+|---|---|---|---|---|---|---|
+| ok2 | k19 u21 o1 F4 | k25 u17 o1 F2 | k21 u21 o1 F2 | k26 u18 o1 | k28 u16 o1 | k28 u16 o1 |
+| ok3 | k7 u31 F7 | k9 u30 F6 | k8 u30 F7 | k9 u34 F2 | k13 u28 F4 | k13 u28 F4 |
+| large | k33 u12 | k25 u20 | k25 u20 | k25 u20 | k25 u20 | k25 u20 |
+| small | k18 u1 U26 | k25 u1 U19 | k25 u1 U19 | k26 u3 U16 | k25 u8 U12 | k25 u8 U12 |
+| ok2_wt85 | k13 u22 F5 U5 | k18 u18 F4 U5 | k13 u23 F4 U5 | k20 u19 F1 U5 | k20 u19 F1 U5 | k20 u19 F1 U5 |
+| large_wt85 | k36 u4 o1 F4 | k35 u6 o1 F3 | k37 u4 o1 F3 | k19 u25 o1 | k30 u9 o1 F4 U1 | k31 u8 o1 F4 U1 |
+
+by cone:
+| cone | today | a | b | c | d25 | a+d25 |
+|---|---|---|---|---|---|---|
+| 04 | k59 u20 F3 U8 | k76 u11 F3 | k70 u18 F2 | k73 u15 F2 | k82 u6 F2 | k82 u6 F2 |
+| 6 | k36 u29 o1 F7 U17 | k29 u38 o1 F4 U18 | k27 u39 o1 F5 U18 | k26 u48 o1 U15 | k28 u48 o1 F2 U11 | k29 u48 o1 F1 U11 |
+| 10 | k31 u42 o1 F10 U6 | k32 u43 o1 F8 U6 | k32 u42 o1 F9 U6 | k26 u56 o1 F1 U6 | k31 u46 o1 F5 U7 | k31 u45 o1 F6 U7 |
+
+by power:
+| 1.0 | k54 u11 o1 F15 U9 | k63 u9 o1 F11 U6 | k57 u14 o1 F12 U6 | k63 u20 o1 F2 U4 | k67 u16 o1 F5 U1 | k68 u16 o1 F4 U1 |
+| 0.9 | k50 u28 o1 F3 U8 | k48 u30 o1 F3 U8 | k47 u31 o1 F3 U8 | k45 u36 o1 F1 U7 | k48 u31 o1 F3 U7 | k48 u31 o1 F3 U7 |
+| 0.8 | k22 u52 F2 U14 | k26 u53 F1 U10 | k25 u54 F1 U10 | k17 u63 U10 | k26 u53 F1 U10 | k26 u52 F2 U10 |
+
+largest non-slipped-zone cone error of any finished row (max over rows):  {'today': 1.18, 'a': 1.18, 'b': 1.18, 'c': 1.18, 'd25': 1.18, 'a+d25': 1.18}
+rows where a non-slipped zone > +0.35: {'today': 2, 'a': 2, 'b': 2, 'c': 2, 'd25': 2, 'a+d25': 2}

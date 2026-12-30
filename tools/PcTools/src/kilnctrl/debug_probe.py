@@ -388,6 +388,46 @@ def program(peer: str, elf_path: Optional[str] = None) -> "tuple[bool, str]":
     return _run(peer, tcl, timeout_s=90)
 
 
+def write_records_tcl(prefix: str, steps: str) -> str:
+    """PT-02: the writes run inside a Tcl catch so `reset run` is unconditional (a Tcl error used to
+    abort the chain before the reset, leaving the Pico halted); the error is re-reported after it."""
+    return (f"{prefix}init; halt; set kc_sector none; "
+            f"set kc_rc [catch {{ {steps}}} kc_err]; reset run; "
+            f'if {{$kc_rc != 0}} {{ echo "write_records failed at sector $kc_sector: $kc_err"; '
+            f"shutdown error }}; exit")
+
+
+def write_records(peer: str, writes: "list[tuple[int, bytes]]", sector_size: int = 0x1000) -> "tuple[bool, str]":
+    """Erases the 4 KB sector at each address, writes the bytes there and verifies them, in order,
+    in ONE OpenOCD session with the core halted (so the Pico's bootloader cannot run and append to
+    the metadata log between the erase and the write), then resets. Used only by pico_two_slot to
+    write the KLN1 metadata records (flash write_image of a temp .bin; no ELF involved)."""
+    import tempfile
+    peer_cfg = resolve_peer(peer)
+    openocd_util.kill_openocd_sessions_impl()
+    tmp_paths: "list[str]" = []
+    try:
+        steps = ""
+        for address, data in writes:
+            if address % sector_size or not data or len(data) > sector_size:
+                return False, f"bad write_records request at 0x{address:x} ({len(data)} bytes)"
+            fd, path = tempfile.mkstemp(suffix=".bin")
+            tmp_paths.append(path)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            p = path.replace("\\", "/")
+            steps += (f"set kc_sector 0x{address:x}; flash erase_address 0x{address:x} 0x{sector_size:x}; "
+                      f'flash write_image "{p}" 0x{address:x} bin; verify_image "{p}" 0x{address:x} bin; ')
+        tcl = write_records_tcl(_adapter_prefix(peer_cfg), steps)
+        return _run(peer, tcl, timeout_s=90)
+    finally:
+        for path in tmp_paths:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
 def reset(peer: str, mode: str = "run") -> "tuple[bool, str]":
     """``mode`` is one of "run", "halt", "init" (maps to OpenOCD's
     ``reset run``/``reset halt``/``reset init``)."""

@@ -22,13 +22,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kilnlink/kilnlink_update.h"
 #include "flash_layout.h" // BOOTLOADER_SLOT_FLASH_SIZE -- bootloader/, see CMakeLists include path
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define UPDATE_CHUNK_LEN 248u // UPDATE_PROTOCOL.md section 4, UPDATE_DATA's per-frame image payload
+#define UPDATE_CHUNK_LEN KILNLINK_UPDATE_CHUNK_LEN // UPDATE_PROTOCOL.md section 4, UPDATE_DATA's per-frame image payload
+
+// The shared update constants must agree with the bootloader layout.
+_Static_assert(BOOTLOADER_SLOT_FLASH_SIZE == KILNLINK_UPDATE_SLOT_SIZE, "slot size differs from kilnlink_update.h");
+_Static_assert(BOOTLOADER_SLOT_A_FLASH_OFFSET == KILNLINK_UPDATE_SLOT_A_OFFSET, "slot A offset differs from kilnlink_update.h");
+_Static_assert(BOOTLOADER_SLOT_B_FLASH_OFFSET == KILNLINK_UPDATE_SLOT_B_OFFSET, "slot B offset differs from kilnlink_update.h");
 
 // ceil(BOOTLOADER_SLOT_FLASH_SIZE / UPDATE_CHUNK_LEN). 851968 / 248 =
 // 3435.35..., so 3436 -- computed as an integer-arithmetic ceiling division
