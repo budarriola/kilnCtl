@@ -4940,12 +4940,10 @@ static void atswing_default_pins(void)
     atsw_pin_dead_noisy(1.0f, "no response to heater switching"); /* the relay response check (measured 2026-12-24) */
     atsw_pin_dead_noisy(2.0f, "drifted >25C from setpoint"); /* the drift check: the noisier reading wanders further and is caught there */
 }
-/* RLDEAD pins (docs/sim/G1SLOW_STUDY.md section 13, item 6): a heating element that dies in the relay phase must not leave a result that can be stored. Rows of the study (owner_real kilns, 910 C, the wizard's settings,
- * fault 'dead:<zone>' at <rlat> s into the relay phase): fast kiln zone 1 at 1203 s (526 s before the end on stock: four settled cycles complete, a FULL result before the rule), nominal zone 3 at 1809 s (the stored
- * Kp fell to a third), without the current sensor (KILN_M1_CT=0: the reading alone) and with it; own3 zone 2 without one
- * at 900 s (its gains would be doubled; the one own3 row here, that plant takes about ten times as long to run). Healthy rows that must keep their result: a sensor that
- * reads 0 A in the whole run, and a reading that drops 8 C once and stays there (the owner kiln's top thermocouple steps by 5 to 8 C). expect_done: the run must end
- * DONE with every zone's result FULL or SKIPPED (a healthy row); otherwise it must end not DONE with the zone named and "no result" in the reason. */
+/* RLDEAD pins (docs/sim/G1SLOW_STUDY.md section 13, item 6): a heating element that dies in the relay phase must not leave a result that can be stored, and a healthy kiln must keep its result. Whole runs
+ * of the fast owner_real kiln (910 C, the wizard's settings; the one that takes least time), fault '<kind>:<zone>:<value>' at <rlat> s into the relay phase. The limits themselves are pinned on the study's
+ * nearest rows of every kiln, own3 among them, in test_autotune_engine_prestart.c (test_rldead_rules). ct = false: no current sensors, the reading alone. expect_done: the run must end DONE with every zone's
+ * result FULL or SKIPPED; otherwise it must end not DONE with the zone named and "no result" in the reason. */
 static void rldead_pin(const char *what, int variant, const char *fault, const char *rlat, bool ct, bool expect_done, const char *want)
 {
     tf_setenv("KILN_M1_CT", ct ? NULL : "0");
@@ -4968,17 +4966,15 @@ static void rldead_pin(const char *what, int variant, const char *fault, const c
 static void rldead_default_pins(void)
 {
     printf("\n## rldead pins (a dead element in the relay phase leaves no storable result; healthy kilns keep theirs)\n");
-    rldead_pin("fast kiln, healthy", 1, NULL, NULL, true, true, NULL);
-    rldead_pin("nominal kiln, healthy", 0, NULL, NULL, true, true, NULL);
     tf_setenv("KILN_M1_CT_BLIND", "0");
-    rldead_pin("fast kiln, healthy, zone 1's current sensor never worked", 1, NULL, NULL, true, true, NULL);
+    rldead_pin("healthy, zone 1's current sensor never worked", 1, NULL, NULL, true, true, NULL);
     tf_setenv("KILN_M1_CT_BLIND", NULL);
-    rldead_pin("fast kiln, healthy, zone 1's reading drops 8 C once, 1031 s into the relay", 1, "step:0:8", "1031", true, true, NULL);
-    rldead_pin("fast kiln, zone 1 dead 1203 s into the relay, reading only", 1, "dead:0:0", "1203", false, false, "zone 1: element weak or dead");
-    rldead_pin("fast kiln, zone 1 dead 1203 s into the relay, with the sensor", 1, "dead:0:0", "1203", true, false, "zone 1: element weak or dead");
-    rldead_pin("nominal kiln, zone 3 dead 1809 s into the relay, reading only", 0, "dead:2:0", "1809", false, false, "zone 3: element weak or dead");
-    rldead_pin("fast kiln, zone 2 dead 300 s into the relay (the relay limit ends it on stock, a Quick result), with the sensor", 1, "dead:1:0", "300", true, false, "zone 2: element weak or dead");
-    rldead_pin("own3 kiln, zone 2 dead 900 s into the relay, reading only (stored gains were twice the healthy ones)", 5, "dead:1:0", "900", false, false, "zone 2: element weak or dead");
+    rldead_pin("healthy, zone 1's reading drops 8 C once, 1031 s into the relay, reading only", 1, "step:0:8", "1031", false, true, NULL);
+    rldead_pin("healthy, zone 1's reading drops 8 C once, 1461 s into the relay (the last cycle but one), its sensor shows the current", 1, "step:0:8", "1461", true, true, NULL);
+    rldead_pin("zone 1 dead 1203 s into the relay, reading only", 1, "dead:0:0", "1203", false, false, "zone 1: element weak or dead");
+    rldead_pin("zone 1 dead 1203 s into the relay, with the sensor", 1, "dead:0:0", "1203", true, false, "zone 1: element weak or dead during the relay (no current");
+    rldead_pin("zone 2 loses half of its element 1031 s into the relay, with the sensor", 1, "weak:1:0.5", "1031", true, false, "zone 2: element weak or dead, or thermocouple moved");
+    rldead_pin("zone 2 dead 300 s into the relay (the relay limit ends it), with the sensor", 1, "dead:1:0", "300", true, false, "zone 2: element weak or dead");
 }
 /* atswing2 round 2 (default off, KILN_TUBE_IDDUMP=1 for the five study plants, always in the atswmat rows): one ATSWID line per zone with the stored result next to the truth the harness already computes
  * (m1_truth_gains: oracle Kp / Ti, true own dead time; the true Tu is ti_or / 2.2): kind (1 FULL, 2 QUICK), Kp, Ti, L, the relay Tu (FULL only), the same run's no-relay (dwell tangent) SIMC gains and tangent L. */
@@ -5206,7 +5202,7 @@ int main(void)
     else if (!getenv("KILN_WT7") && part_on("wtpins")) wt_default_pins();
     if (!getenv("KILN_WT7") && part_on("atswrev")) atswrev_default_pins();
     if (!getenv("KILN_WT7") && part_on("atswrev")) atswing_default_pins();
-    if (!getenv("KILN_WT7") && part_on("atswrev")) rldead_default_pins();
+    if (!getenv("KILN_WT7") && (part_on("atswrev") || part_on("rldead"))) rldead_default_pins();
     if (getenv("KILN_TUBE_PART") && strstr(getenv("KILN_TUBE_PART"), "atswmat")) atswmat_part();
     printf("\ndone (%d harness checks, %d failed)\n", g_test_count, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;

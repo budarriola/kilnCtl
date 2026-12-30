@@ -439,6 +439,8 @@ static AZ_NOINLINE void az_rl_init_drive(az_ws_t *w)
     w->rs_trip = 0u;
     memset(w->rs_miss, 0, sizeof(w->rs_miss));
     memset(w->rl_ct_none_s, 0, sizeof(w->rl_ct_none_s));
+    memset(w->rl_ct_hi_a, 0, sizeof(w->rl_ct_hi_a));
+    memset(w->rl_ct_age_s, 0xFF, sizeof(w->rl_ct_age_s)); /* AZ_RL_CT_NEVER */
     w->rl_n = 0u;
     w->rl_acc_n = 0u;
     w->rl_hi_n = 0u;
@@ -964,10 +966,15 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
     /* atrelayct: the executor's CT evidence (same code, latch and drift advice): a CT reading current with this window rendered fully off (relay_held_off, or the
      * verification window with every relay commanded off) trips guard 3 after its 30 s wait and 60 s sustain; the CT's own fall of about 10 s after a window ends is inside that wait. */
     profile_executor_at_g3_evidence(g, zi, zr->heater_state.relay_on, g->dt_s);
-    if (g->ct_evidence && g->ct_live_run && zr->heater_state.relay_on && !w->rl_vf) { /* RLDEAD: relay-on seconds since the zone's own sensor last read current: guard 4's absolute floor and its proof
-                                                                                        * that the sensor showed current this run, never ct_weld_threshold_a (it can come from a stored normal current) */
-        if (g->ct_current_a >= g->ct_g4_threshold_a) w->rl_ct_none_s[k] = 0u;
-        else if (w->rl_ct_none_s[k] < 0xFFFFu) w->rl_ct_none_s[k]++;
+    if (zr->heater_state.relay_on && !w->rl_vf) { /* RLDEAD: what the zone's own sensor says while its relay is on. Guard 4's absolute floor and its proof that the sensor showed current this run,
+                                                   * never ct_weld_threshold_a (it can come from a stored normal current); the only ratio is against this relay phase's own highest reading */
+        const bool usable = g->ct_evidence && g->ct_live_run;
+        const bool flows = usable && g->ct_current_a >= g->ct_g4_threshold_a;
+        if (flows) w->rl_ct_none_s[k] = 0u;
+        else if (usable && w->rl_ct_none_s[k] < 0xFFFFu) w->rl_ct_none_s[k]++; /* a missing or stale sample is no evidence of a dead element ... */
+        if (flows) w->rl_ct_hi_a[k] = fmaxf(w->rl_ct_hi_a[k], g->ct_current_a);
+        if (flows && g->ct_current_a >= AZ_RL_CT_KEEP * w->rl_ct_hi_a[k]) w->rl_ct_age_s[k] = 0u;
+        else if (w->rl_ct_age_s[k] < AZ_RL_CT_NEVER) w->rl_ct_age_s[k]++; /* ... and none of a working one */
     }
     g->relay_min_swing_c = az_rl_swing_bar(w);
     /* E3r: guard 3 (heat commanded off, temperature rose) judges the rise from where the off window began. In the relay a zone commanded to its low
@@ -1189,7 +1196,8 @@ static AZ_NOINLINE bool az_rl_edge(az_ws_t *w)
 /* RLDEAD: the zone whose own element died in the relay gives a measurement that is not its own. Judged where the relay would finish, on the four whole cycles the fit uses (the five newest
  * rising edges of the commanded level, found as aaz_relay_fit_ex finds them; without five there is no fit either). A settled relay repeats its cycles; a zone without its heater cools
  * through them. It is ended when its cycle mean fell by more than AZ_RL_FALL_BASE_C + AZ_RL_FALL_SWING x its own swing (peak to peak) AND was still falling in the last cycle: a reading that
- * stepped down once and stayed (a thermocouple that moved, the 5-8 C steps of the real kiln's top reading) is no dead element. True: the run ended. */
+ * stepped down once and stayed (a thermocouple that moved, the 5-8 C steps of the real kiln's top reading) is no dead element. A step inside the last two cycles looks like one, so a zone whose own,
+ * proven sensor still reads this relay phase's current is not judged: its element works, whatever the reading does. True: the run ended. */
 static AZ_NOINLINE bool az_rl_dead_zone(az_ws_t *w)
 {
     enum { NC = AZ_RELAY_CYCLES };
@@ -1206,6 +1214,7 @@ static AZ_NOINLINE bool az_rl_dead_zone(az_ws_t *w)
         if (w->rl_store[i][8] >= mid && w->rl_store[i - 1][8] < mid) e[NC - ne++] = i; /* e[0] oldest */
     if (ne <= NC) return false;
     for (uint8_t k = 0; k < w->nz; k++) {
+        if (w->rl_ct_age_s[k] <= AZ_RL_CT_ALIVE_S) continue; /* its element carries current */
         float mean[NC], swing = 0.0f;
         for (int c = 0; c < NC; c++) {
             float sum = 0.0f, mn = 1.0e9f, mx = -1.0e9f;

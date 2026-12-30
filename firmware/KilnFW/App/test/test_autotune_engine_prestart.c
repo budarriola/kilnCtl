@@ -1909,6 +1909,7 @@ static void test_atfit(void);
 static void k_start(void);
 static void test_e3o_review_cases(void);
 static void test_atrelay_ct_seam(void);
+static void test_rldead_rules(void);
 static void test_e3p_refusals_and_bounds(void);
 /* CKPT W: the kp x span clamp. span 1024 so 40 / 1024 is exact in a float; 1.5 x the bound is clamped, anything beyond is refused as before. */
 static void ckpt_clamp_cases(void)
@@ -2062,6 +2063,7 @@ void run_test_autotune_engine_prestart(void)
     test_tcdrop_az_relay_cycle_discard();
     test_e3o_relay_guards_case6();
     test_atswrev_phase_check();
+    test_rldead_rules();
     test_e3o_excluded_case8();
     test_onesetup_relay_phase_settings();
     test_onesetup_relay_tube_floor();
@@ -6438,6 +6440,112 @@ static void o_cleanup(void)
     g_at_bump_epoch_in_gate = false;
     s_stub_extra_ch_ok[1] = true;
     s_stub_max_temp_c = 1300.0f;
+}
+
+/* RLDEAD (docs/sim/G1SLOW_STUDY.md section 13, item 6): the two rules that end a relay with a dead element, on a scripted sensor (ticked through the engine) and a scripted relay store. The same rules
+ * run on whole simulated kilns in sim_tube_study (rldead_default_pins). */
+static float s_rld_a = 10.0f;      /* zone 2's current with its relay on; zones 1 and 3 read 10 A */
+static bool s_rld_usable = true;   /* zone 2's sensor gives a usable sample */
+static bool s_rld_live = true;     /* zone 2's sensor showed current earlier in the run */
+static void rld_hook(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, float dt_s)
+{
+    (void)dt_s;
+    gin->ct_evidence = zi != 1u || s_rld_usable;
+    gin->ct_live_run = zi != 1u || (s_rld_usable && s_rld_live);
+    gin->ct_current_a = !relay_on ? 0.0f : zi != 1u ? 10.0f : s_rld_a;
+    gin->ct_weld_threshold_a = 6.0f; /* above the floor: a stored normal current must not decide */
+    gin->ct_g4_threshold_a = 1.5f;
+}
+/* ticks the relay until zone 2's relay was on for n seconds with this sensor */
+static void rld_run(float amps, bool usable, unsigned n)
+{
+    s_rld_a = amps;
+    s_rld_usable = usable;
+    for (unsigned on = 0, t = 0; on < n && t < 2000u && k_running() && s_at.az_ws->rl_st == AZ_RL_DRIVE; t++) {
+        on += s_at.zr[1].heater_state.relay_on ? 1u : 0u;
+        o_tick();
+    }
+}
+/* a store of one lead-in and four whole cycles of p samples in which zone 2 has the cycle means m[] and the swing s (zones 1 and 3 are settled). True: the run ended with no result, zone 2 named */
+static bool rld_ends_at(az_ws_t *w, int p, const float *m, float s)
+{
+    const uint16_t keep = w->rl_n;
+    w->rl_n = (uint16_t)(5 * p + 1);
+    for (int i = 0; i <= 5 * p; i++) {
+        const int c = i / p - 1;
+        const float y = 0.5f * s * sinf(6.2831853f * (float)(i % p) / (float)p);
+        for (int k = 0; k < 3; k++) w->rl_store[i][2 + k] = y + (k == 1 ? m[c < 0 ? 0 : c > 3 ? 3 : c] : m[0]);
+        w->rl_store[i][8] = i % p < p / 2 ? 1.0f : 0.0f;
+    }
+    w->msg[0] = '\0';
+    const bool ended = az_rl_dead_zone(w);
+    const bool named = w->rl_fin && !w->rl_fin_ok && strstr(w->msg, "zone 2: element weak or dead") != NULL && strstr(w->msg, "no result") != NULL && strlen(w->msg) < sizeof(s_at.abort_reason);
+    TEST_CHECK(ended == named, "RLDEAD: the reading test ends the run with no result and names zone 2, or leaves it alone");
+    w->rl_fin = false;
+    w->rl_n = keep;
+    return ended;
+}
+static bool rld_ends(az_ws_t *w, int p, const float *m) { return rld_ends_at(w, p, m, 4.0f); } /* the limit is then 4.9 C */
+static void test_rldead_rules(void)
+{
+    TEST_SECTION("RLDEAD: a dead element in the relay leaves no result; a zone whose own sensor reads its current is never taken for one");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    const float flat[4] = {900.0f, 900.0f, 900.0f, 900.0f}, cools[4] = {900.0f, 898.0f, 896.0f, 894.0f}, step[4] = {900.0f, 900.0f, 892.0f, 892.0f}, late[4] = {900.0f, 900.0f, 900.0f, 892.0f};
+    s_stub_g3_hook = rld_hook;
+    s_rld_live = false; /* a sensor that never showed current: no evidence for either rule */
+    s_rld_a = 0.0f, s_rld_usable = true;
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    for (int n = 0; n < 20 && k_running() && s_at.az_ws->rl_st != AZ_RL_DRIVE; n++) o_tick();
+    az_ws_t *w = s_at.az_ws;
+    rld_run(0.0f, true, AZ_RL_CT_NONE_S + 5u);
+    TEST_CHECK(az_rl_no_current_slot(w) < 0, "a sensor that never showed current in this run does not end it");
+    for (int p = 24; p <= 120; p += 48) { /* 240, 720 and 1200 s cycles */
+        TEST_CHECK(!rld_ends(w, p, flat) && !rld_ends(w, p, step), "no sensor: a settled zone, and one lasting 8 C step before the last cycle, are left alone");
+        TEST_CHECK(rld_ends(w, p, cools) && rld_ends(w, p, late), "no sensor: a zone that cools through the cycles is ended; so is a step in the last cycle, which cannot be told from it");
+    }
+    { /* the rows of the study nearest the limits (docs/sim/data/rldead/cycle_means_stock.csv): cycle means and swing of the named zone */
+        static const struct { float m[4], s; bool ends; const char *what; } r[] = {
+            {{909.7f, 903.6f, 904.0f, 903.3f}, 2.6f, false, "own3 zone 3, healthy, one 8 C step early in the relay (last cycle 11 percent of the fall)"},
+            {{1101.4f, 1097.2f, 1096.7f, 1096.0f}, 1.9f, false, "slow bottom 1100 C zone 1, healthy, one 5 C step (last cycle 13 percent)"},
+            {{908.5f, 907.6f, 905.8f, 904.5f}, 2.0f, false, "own3 zone 3, healthy, thermocouple drifting 0.3 C/min (0.95 of the limit)"},
+            {{910.6f, 910.6f, 907.4f, 905.3f}, 1.7f, true, "own3 zone 2 dead at 959 s: it swings 1.7 C and falls 5.3 C (stored Kp x1.9, Ti 435 s for 13258 s)"},
+            {{880.6f, 880.4f, 876.3f, 875.2f}, 1.6f, true, "own3 zone 2 dead at 639 s, test at 880 C (last cycle 20 percent)"},
+            {{910.7f, 910.8f, 904.3f, 897.4f}, 8.0f, true, "fast zone 1 dead at 1203 s"},
+            {{909.7f, 909.7f, 909.7f, 889.6f}, 28.4f, true, "fast zone 3 dead at 1512 s, in the last cycle"},
+            {{910.5f, 910.6f, 910.7f, 883.2f}, 30.3f, true, "nominal zone 3 dead at 1811 s (stored Kp a third)"},
+        };
+        for (unsigned i = 0; i < sizeof(r) / sizeof(r[0]); i++) TEST_CHECK(rld_ends_at(w, 24, r[i].m, r[i].s) == r[i].ends, r[i].what);
+    }
+    s_rld_live = true;
+    rld_run(10.0f, true, 5u);
+    TEST_CHECK(!rld_ends(w, 24, late) && !rld_ends(w, 24, cools), "the zone's own sensor reads its current: its element works, the reading does not end the run");
+    rld_run(8.6f, true, AZ_RL_CT_ALIVE_S + 5u);
+    TEST_CHECK(!rld_ends(w, 24, late), "8.6 A of 10 A (a mains dip of 14 percent): still its current");
+    rld_run(10.0f, false, 5u);
+    TEST_CHECK(!rld_ends(w, 24, late), "a sample missing for 5 relay-on seconds changes nothing");
+    rld_run(10.0f, false, AZ_RL_CT_NONE_S + 5u);
+    TEST_CHECK(rld_ends(w, 24, late) && az_rl_no_current_slot(w) < 0, "a sensor gone silent proves nothing: the reading is judged again, and the silence alone never ends the run");
+    rld_run(7.5f, true, AZ_RL_CT_ALIVE_S + 5u);
+    TEST_CHECK(rld_ends(w, 24, cools), "a quarter of the element gone (7.5 A of 10 A): the reading is judged");
+    rld_run(5.0f, true, AZ_RL_CT_NONE_S + 5u);
+    TEST_CHECK(rld_ends(w, 24, cools) && !rld_ends(w, 24, flat) && az_rl_no_current_slot(w) < 0, "half of the element gone (5 A of 10 A): a cooling reading ends the run, a steady one does not");
+    rld_run(10.0f, true, 5u);
+    rld_run(0.0f, true, AZ_RL_CT_NONE_S - 5u);
+    TEST_CHECK(az_rl_no_current_slot(w) < 0, "55 relay-on seconds without current: not yet");
+    rld_run(0.0f, true, 10u);
+    TEST_CHECK(k_running() && w->rl_st == AZ_RL_DRIVE && az_rl_no_current_slot(w) == 1, "65 relay-on seconds without current: zone 2's element is dead");
+    const uint32_t flags = w->flags;
+    w->flags |= AUTOTUNE_AZ_FLAG_RELAY_SHORT; /* as the store-full and 16 h ends do */
+    az_rl_end_run(w, true);
+    TEST_CHECK(w->rl_fin && !w->rl_fin_ok && (w->flags & AUTOTUNE_AZ_FLAG_RELAY_SHORT) == 0u && strstr(w->msg, "zone 2: element weak or dead") != NULL && strstr(w->msg, "no current") != NULL && strlen(w->msg) < sizeof(s_at.abort_reason),
+               "an end that would leave a result ends without one, naming zone 2, and drops the note of the result that is not given");
+    w->flags = flags;
+    o_tick(); /* the verdict above ends the run on this tick */
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_stub_relay_state == 0 && !s_stub_at_board_lock && s_at.az_res[1].kind == AUTOTUNE_AZ_RES_REFUSED && strstr(s_at.abort_reason, "zone 2: element weak or dead") != NULL,
+               "the run ends ABORTED: every relay off, the board free, every zone's result refused, the reason shown");
+    s_stub_g3_hook = NULL;
+    s_rld_a = 10.0f, s_rld_usable = s_rld_live = true;
+    o_cleanup();
 }
 
 /* atrelayct: the relay phase asks the executor for guard 3's CT evidence once per tick and per zone, hands the per-run latch over (carry) at the phase

@@ -67,10 +67,10 @@ static unsigned s_nofit_mask = 0u; /* test knob: bit i set = zone i's grey-box s
 
 /* G1AT study (docs/sim/G1SLOW_STUDY.md, section 13), default off: KILN_G1AT_RLFAULT=<kind>:<zone>[:<rate C/min>] injects a fault KILN_G1AT_RLAT seconds (default 900) after the relay phase began.
  * kinds: dead (element of the zone), k4 (all elements: the contactor opened), weld (relay welded shut), pulled (the zone's reading falls to ambient at once), slide (the reading slides low at the rate),
- * step (the reading drops by rate C once and then follows the zone again: a thermocouple that moved), stuck (the reading is held at its value at the injection), drift (atswrev: the reading stops following the zone: it is its value at the injection, moved by rate C/min (negative = up),
+ * weak (the element keeps the fraction <rate> of its power and its current, one of two parallel wires open), step (the reading drops by rate C once and then follows the zone again: a thermocouple that moved), stuck (the reading is held at its value at the injection), drift (atswrev: the reading stops following the zone: it is its value at the injection, moved by rate C/min (negative = up),
  * plus gaussian-like noise of KILN_G1AT_NOISE C (default 0.3); the 9.5 residual of ATHIGH_STUDY.md). The CT hook reads 0 A for a dead element (and for every zone after k4). */
 static struct { bool on, injected; int kind; int zone; float rate; int at_s; int tick; float hold_c; unsigned dead_mask; float true_peak[SIM_KILN_MAX_ZONES]; int inj_tick; } s_g1at;
-enum { G1AT_DEAD = 1, G1AT_K4, G1AT_WELD, G1AT_PULLED, G1AT_SLIDE, G1AT_STUCK, G1AT_DRIFT, G1AT_STEP };
+enum { G1AT_DEAD = 1, G1AT_K4, G1AT_WELD, G1AT_PULLED, G1AT_SLIDE, G1AT_STUCK, G1AT_DRIFT, G1AT_STEP, G1AT_WEAK };
 static void g1at_parse(void)
 {
     memset(&s_g1at, 0, sizeof(s_g1at));
@@ -80,7 +80,7 @@ static void g1at_parse(void)
     int z = 0;
     float r = 0.0f;
     sscanf(e, "%15[a-z0-9]:%d:%f", k, &z, &r);
-    s_g1at.kind = !strcmp(k, "dead") ? G1AT_DEAD : !strcmp(k, "k4") ? G1AT_K4 : !strcmp(k, "weld") ? G1AT_WELD : !strcmp(k, "pulled") ? G1AT_PULLED : !strcmp(k, "slide") ? G1AT_SLIDE : !strcmp(k, "stuck") ? G1AT_STUCK : !strcmp(k, "drift") ? G1AT_DRIFT : !strcmp(k, "step") ? G1AT_STEP : 0;
+    s_g1at.kind = !strcmp(k, "dead") ? G1AT_DEAD : !strcmp(k, "k4") ? G1AT_K4 : !strcmp(k, "weld") ? G1AT_WELD : !strcmp(k, "pulled") ? G1AT_PULLED : !strcmp(k, "slide") ? G1AT_SLIDE : !strcmp(k, "stuck") ? G1AT_STUCK : !strcmp(k, "drift") ? G1AT_DRIFT : !strcmp(k, "step") ? G1AT_STEP : !strcmp(k, "weak") ? G1AT_WEAK : 0;
     s_g1at.on = s_g1at.kind != 0, s_g1at.zone = z, s_g1at.rate = r;
     s_g1at.at_s = getenv("KILN_G1AT_RLAT") ? atoi(getenv("KILN_G1AT_RLAT")) : 900;
 }
@@ -432,7 +432,7 @@ static void m1_ct_hook(thermal_guard_input_t *gin, uint8_t zi, bool relay_on, fl
     const bool g1at_dead = s_g1at.on && ((s_g1at.dead_mask >> zi) & 1u) != 0u; /* G1AT: a dead element carries no current */
     const char *blind_env = getenv("KILN_M1_CT_BLIND"); /* RLDEAD: KILN_M1_CT_BLIND=<zone 0-based>: that zone's sensor reads 0 A in the whole run although the element is good */
     const bool blind = blind_env && blind_env[0] != '\0' && atoi(blind_env) == (int)zi;
-    const float target = !blind && (relay_on || welded) && (welded || !g1at_dead) ? 10.0f : 0.0f;
+    const float target = !blind && (relay_on || welded) && (welded || !g1at_dead) ? 10.0f * (s_g1at.on && s_g1at.injected && s_g1at.kind == G1AT_WEAK && s_g1at.zone == (int)zi ? s_g1at.rate : 1.0f) : 0.0f;
     float *c = &s_m1_ct_a[zi];
     *c += (target - *c) * (target > *c ? 1.0f : 0.2f);
     gin->ct_evidence = true;
@@ -578,6 +578,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
                         s_g1at.hold_c = sim_kiln_reading_c(gs, gc, s_g1at.zone);
                         o->kill_tick = i;
                         if (s_g1at.kind == G1AT_DEAD) { sim_kiln_inject_element_weak(gs, gc, s_g1at.zone, 0.0f); s_g1at.dead_mask |= 1u << s_g1at.zone; }
+                        if (s_g1at.kind == G1AT_WEAK) sim_kiln_inject_element_weak(gs, gc, s_g1at.zone, s_g1at.rate);
                         if (s_g1at.kind == G1AT_K4) for (int q = 0; q < plant.zone_count; q++) { sim_kiln_inject_element_weak(gs, gc, q, 0.0f); s_g1at.dead_mask |= 1u << q; }
                         if (s_g1at.kind == G1AT_WELD) { s_m1_weld_relay = s_g1at.zone + 1; s_m1_weld_started = true; sim_kiln_inject_fault(gs, gc, s_g1at.zone, SIM_ZONE_FAULT_RELAY_WELDED); }
                     }
