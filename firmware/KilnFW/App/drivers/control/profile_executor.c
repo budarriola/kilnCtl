@@ -219,7 +219,7 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
  * threshold. The threshold deliberately ignores the stored normal_current_a (it goes stale when an element is
  * replaced): max(committed i_present_a, GUARD3_CT_MIN_ABS_A). Per-channel summed topology and CTs shared with
  * another zone are refused (a neighbour's current would read as a weld). */
-#define GUARD3_CT_MIN_ABS_A 1.5f
+#define GUARD3_CT_MIN_ABS_A WELD_FLOOR_A /* WELD-REPORT: the stuck-on relay check reads the same absolute floor (profile_executor_weld.h) */
 #define GUARD3_CT_MAX_AGE_MS 3000u
 #define GUARD3_VETO_EXPIRE_S 30.0f /* MED-1: relay-on time without on-current after which the CT plausibility latch is dropped */
 #if defined(__GNUC__)
@@ -545,6 +545,152 @@ void profile_executor_ncn_run_start(void)
     s_exec.ncn_estop = false;
     stallend_reset(&s_exec.stall_end); /* STALLEND: the window is per firing (a resume starts it empty) */
     g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
+}
+
+/* WELD-REPORT (profile_executor_weld.h, docs/sim/WELD_REPORT_STUDY.md). One second of the stuck-on relay check: every active zone with its OWN usable current sensor (calibrated, unshared; a stale link
+ * counts as a sensor with no evidence) is looked at; the zone relays are held off by apply_relay() while the start check runs. `k4_s` = how long K4 has been closed (a huge value at the end of a firing: K4 is
+ * still held there). Executor task, s_exec.lock held, after guard3_ct_refresh(). Never reads a stored normal current. */
+static GUARD3_NOINLINE int weld_exec_tick(float dt_s, float k4_s)
+{
+    if (s_exec.weld.phase == WELD_OFF) return WELD_CLEAR;
+    uint8_t kind[WELD_ZONES] = { WELD_SENSOR_NONE, WELD_SENSOR_NONE, WELD_SENSOR_NONE };
+    float cur[WELD_ZONES] = { 0.0f, 0.0f, 0.0f };
+    uint8_t look = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WELD_ZONES; zi++) {
+        if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted || s_exec.zones[zi].monitor_only) continue;
+        float c = 0.0f, thr = 0.0f;
+        const g3ct_t ct = guard3_ct_probe_snap(&s_g3, zi, &c, &thr);
+        if (ct == G3CT_NONE) continue;
+        look |= (uint8_t)(1u << zi);
+        kind[zi] = (ct == G3CT_OK) ? WELD_SENSOR_OK : WELD_SENSOR_STALE;
+        cur[zi] = c;
+    }
+    return weld_step(&s_exec.weld, kind, cur, look, k4_s, dt_s);
+}
+
+/* WELD-REPORT: while the start check holds the zone relays off, the pulse is not running either: the same "decided OFF" rewind the load cap uses. Without it the 10 s minimum on-time counts from the start of the
+ * window, so a hold that ends inside the pulse would leave a first pulse of a second or two on the contacts. Called after the check's own tick: on the tick that ends the check nothing is denied. s_exec.lock held. */
+static GUARD3_NOINLINE void exec_weld_hold_pulses(bool want_relay_on[MAX31856_CHANNEL_COUNT], const bool relay_on_before[MAX31856_CHANNEL_COUNT], const uint32_t cycles_before[MAX31856_CHANNEL_COUNT])
+{
+    if (!weld_holding(&s_exec.weld)) return;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (!want_relay_on[zi]) continue;
+        want_relay_on[zi] = false;
+        heater_output_note_denied(&s_exec.zones[zi].heater_state, relay_on_before[zi], cycles_before[zi]);
+    }
+}
+
+/* WELD-REPORT: arm the start check at a run start and at a resume (K4 was released by the pause). Armed only when some active zone has its own current sensor: a kiln without one waits not at all. The K4
+ * timer restarts, so a start right after a stop cannot read the old firing's "K4 closed" as the new one's. s_exec.lock held. */
+void exec_weld_arm_start(void)
+{
+    s_exec.weld.phase = WELD_OFF;
+    s_exec.weld_end_pending = false;
+    guard3_ct_refresh();
+    bool any = false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WELD_ZONES; zi++) {
+        float c = 0.0f, thr = 0.0f;
+        if (!s_exec.zones[zi].active) { /* a zone this run does not use is not looked at: its notice stays (its relay would heat it as soon as K4 closes), unless the kiln has no such zone or relay any more: nothing could ever look at it again */
+            uint8_t rm = 0;
+            if (!zones_config_get_relay_mask(zi, &rm) || rm == 0u) s_exec.weld_notice_mask &= (uint8_t)~(1u << zi);
+            continue;
+        }
+        if (!s_exec.zones[zi].monitor_only && guard3_ct_probe_snap(&s_g3, zi, &c, &thr) != G3CT_NONE) any = true;
+        else s_exec.weld_notice_mask &= (uint8_t)~(1u << zi); /* used, but it cannot be checked any more: an old notice is not carried on */
+    }
+    if (!any) return;
+    weld_arm(&s_exec.weld, WELD_START);
+    s_exec.weld_end_pending = !s_exec.at_run; /* a firing (not an autotune) is checked again at its end */
+    s_exec.k4_closed_s = 0.0f;
+    s_exec.k4_seen = false;
+}
+
+/* WELD-REPORT: the plain-words text of the notice and of a refused start. ONE sentence shape for the web page, the LCD and the fault text. `name` = the zone's name (or NULL: "Zone n"). The LCD cuts a name to 8 characters. */
+size_t exec_weld_text(char *out, size_t cap, const char *name)
+{
+    if (out == NULL || cap == 0) return 0;
+    snprintf(out, cap, "%s: relay stuck on. Breaker off, replace relay", (name != NULL && name[0] != '\0') ? name : "Zone");
+    return strlen(out);
+}
+
+/* WELD-REPORT: a stuck-on relay was found at the start: the run ends FAULTED with every relay off and K4 given back (the start is refused). Same teardown as exec_handle_mode_state_violation(). s_exec.lock held. */
+static void exec_weld_refuse(uint8_t mask)
+{
+    s_exec.weld_notice_mask = (uint8_t)((s_exec.weld_notice_mask & (uint8_t)~s_exec.weld.clear_mask) | (mask & 0x07u)); /* a zone that was not looked at keeps its notice */
+    uint8_t first = 0;
+    while (first < WELD_ZONES && !(mask & (1u << first))) first++;
+    char nm[16];
+    char who[24];
+    if (!(zones_config_get_name(first, nm, sizeof(nm)) && nm[0])) snprintf(nm, sizeof(nm), "Zone %u", (unsigned)first + 1u);
+    snprintf(who, sizeof(who), "%.8s", nm);
+    exec_enter_terminal_state(PROFILE_EXEC_FAULTED);
+    char t[64];
+    (void)exec_weld_text(t, sizeof(t), who);
+    snprintf(s_exec.fault_reason, sizeof(s_exec.fault_reason), "%s. Not %s", t, s_exec.paused_run ? "resumed" : "started"); /* paused_run: set by a resume, cleared by a start */
+    s_exec.fault_zone = (int8_t)first;
+    s_exec.fault_guard = THERMAL_GUARD_TRIP_NONE;
+    ESP_LOGE(PE_TAG, "WELD: zone mask 0x%02X reads current with every zone relay off after K4 closed: start refused", (unsigned)mask);
+    force_all_relays_off();
+    io_segs_force_all_off(false);
+    release_profile_relay_claim();
+}
+
+/* WELD-REPORT: is there a reason to open K4 at once instead of finishing the end check? A Pico trip (the emergency stop is one), any fault source or a lost safety link; a zone relay whose OFF write failed or that is
+ * on (a manual command after the end): K4 is then the only thing that takes the heat away, and the current says nothing about a stuck contact; another owner of the heat (autotune, sweep, sensor calibration); a safety
+ * processor that restarted (its K4 is open, and the claim must not ask for it again or use up the "restarted" verdict that the next start has to see). */
+static GUARD3_NOINLINE bool weld_end_must_open(bool pico_tripped)
+{
+    if (pico_tripped || s_exec.zone_off_pending_mask != 0u || relay_authority_on_blocked(s_exec.safety, NULL)) return true;
+    if (heat_enable_test_claimant_held() || heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE)) return true;
+    if (heat_enable_reboot_undecided() || heat_enable_reboot_hold()) return true;
+    uint8_t zone_relays = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) if (s_exec.zones[zi].active) zone_relays |= s_exec.zones[zi].relay_mask;
+    return s_exec.io != NULL && (kiln_io_get_relay_shadow(s_exec.io) & zone_relays) != 0u;
+}
+
+static uint32_t ticks_to_ms(TickType_t ticks); /* defined below */
+/* WELD-REPORT: the second way out of the end hold, from the watchdog task (2 s, s_exec.lock held): a control task that stopped ticking must not leave K4 closed behind a finished firing. */
+#define WELD_END_BACKSTOP_MS 15000u /* over the 12 s window plus one slow tick */
+static void exec_weld_end_backstop(bool must_open)
+{
+    if (!s_exec.weld_end_pending || s_exec.state != PROFILE_EXEC_DONE) return;
+    if (!must_open && ticks_to_ms(xTaskGetTickCount() - s_exec.weld_end_since) < WELD_END_BACKSTOP_MS) return;
+    s_exec.weld_end_pending = false;
+    s_exec.weld.phase = WELD_OFF;
+    heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE);
+}
+
+/* WELD-REPORT: see profile_executor.h. Relays are off (DONE), so the ordering rule (relays before K4) holds. */
+bool profile_executor_weld_end_cancel(void)
+{
+    if (s_exec.lock == NULL || xSemaphoreTake(s_exec.lock, pdMS_TO_TICKS(1000)) != pdTRUE) return false;
+    const bool held = s_exec.weld_end_pending && s_exec.state == PROFILE_EXEC_DONE;
+    exec_weld_end_backstop(true);
+    xSemaphoreGive(s_exec.lock);
+    return held;
+}
+
+/* WELD-REPORT: the end of a firing. Called every not-RUNNING tick (1 s, s_exec.lock held). release_profile_relay_claim() leaves K4 held at a DONE end of a checked firing (weld_end_pending); here the zones, commanded
+ * off, are looked at for at most the window (real time: a slow tick counts for what it took), then K4 is given back. Nothing indicates current at the first look: no delay at all. Returns true while K4 is still being held. */
+static GUARD3_NOINLINE bool exec_weld_end_tick(bool pico_tripped)
+{
+    if (!s_exec.weld_end_pending) return false;
+    if (s_exec.state == PROFILE_EXEC_PAUSED) return false; /* a pause gave K4 back already */
+    if (s_exec.state != PROFILE_EXEC_DONE) { s_exec.weld_end_pending = false; s_exec.weld.phase = WELD_OFF; return false; }
+    if (weld_end_must_open(pico_tripped)) { s_exec.weld_end_pending = false; s_exec.weld.phase = WELD_OFF; return false; }
+    if (s_exec.weld.phase == WELD_OFF) weld_arm(&s_exec.weld, WELD_END);
+    guard3_ct_refresh();
+    const TickType_t weld_now = xTaskGetTickCount();
+    const float weld_dt_s = (float)ticks_to_ms(weld_now - s_exec.weld_end_prev) / 1000.0f;
+    s_exec.weld_end_prev = weld_now;
+    const int v = weld_exec_tick(weld_dt_s, 1.0e9f);
+    if (v == WELD_PENDING) return true;
+    s_exec.weld_end_pending = false;
+    if (v == WELD_STUCK) {
+        s_exec.weld_notice_mask |= (uint8_t)(s_exec.weld.stuck_mask & 0x07u);
+        ESP_LOGE(PE_TAG, "WELD: zone mask 0x%02X still reads current with every zone relay off at the end of the firing", (unsigned)s_exec.weld.stuck_mask);
+    }
+    return false; /* the caller's idle backstop gives the claim back in this same tick: K4 opens (relays are off, ordering rule) */
 }
 
 /* G12: when guard 1 trips a zone whose "no current" notice is set, say so in plain words (the trip decision is unchanged). */
@@ -2650,6 +2796,16 @@ void executor_task_entry(void *arg)
             }
         }
         guard3_ct_refresh(); /* H2/L6: one link status read and one param scan per tick */
+        if (s_exec.weld.phase == WELD_START) { /* WELD-REPORT: the start check; every zone relay is held off by apply_relay() until it ends */
+            const int wv = weld_exec_tick(dt_s, s_exec.k4_closed_s);
+            if (wv == WELD_STUCK) {
+                exec_weld_refuse(s_exec.weld.stuck_mask);
+                run_faulted_this_tick = true;
+            } else if (wv == WELD_CLEAR) {
+                s_exec.weld_notice_mask &= (uint8_t)~s_exec.weld.clear_mask; /* looked at and found nothing: that zone's old notice goes; a zone not looked at keeps it */
+            }
+            exec_weld_hold_pulses(want_relay_on, relay_on_before_tick, cycles_before_tick);
+        }
         tcstep_clock(dt_s); /* tcstep: one shared 10 s sample clock for every zone */
         /* G4CLIMB / C10G4 L2: every zone's plateau history is ticked here, in its own loop before any guard, so a trip in an early zone never leaves its neighbours' buckets one tick (up to one bucket) behind; the guard's own reading scale */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
@@ -3321,7 +3477,7 @@ static EXEC_NOINLINE void exec_wear_save_idle(void)
  * firing record is not part of executor_task_entry()'s frame (check_executor_task_stack_budget). Called with s_exec.lock held; releases it. */
 static EXEC_NOINLINE void exec_not_running_tick_tail(bool pre_lock_pico_tripped)
 {
-    heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE);
+    if (!exec_weld_end_tick(pre_lock_pico_tripped)) heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE); /* WELD-REPORT: K4 is held up to the window at a DONE end of a checked firing */
     /* F1/F2: aux outputs drop on any safety fault even while paused
      * or idle; never assume K4 covers them (wiring varies). */
     profile_executor_aux_fault_drop(pre_lock_pico_tripped);
@@ -3767,6 +3923,7 @@ void watchdog_task_entry(void *arg)
         if (!safety_processor_tripped) {
             s_idle_trip_logged = false;
         }
+        exec_weld_end_backstop(tick_stale || safety_processor_tripped || safety_link_silent_30s); /* WELD-REPORT: K4 of a finished firing never waits on a control task that stopped */
         run_snapshot_buf_t wdt_snap;
         if (wdt_faulted) {
             capture_run_snapshot(&wdt_snap);

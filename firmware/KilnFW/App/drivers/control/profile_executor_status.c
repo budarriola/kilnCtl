@@ -493,6 +493,7 @@ bool profile_executor_resume(void)
      * based timing this replaced, which needed to shift phase_start_tick by
      * the paused duration). prev_control_tick is reset so the next tick's
      * measured dt_s doesn't include the whole pause. */
+    exec_weld_arm_start(); /* WELD-REPORT: K4 was released by the pause and is asked for again: the zone relays wait for the stuck-on relay check (no own current sensor: none) */
     s_exec.prev_control_tick = xTaskGetTickCount();
     s_exec.resume_step = true; /* PAUSEFIX: the first tick steps the setpoint back to the coldest driven zone when the pause cooled it past its band */
     /* PAUSEFIX HIGH-2: resume_climb is NOT cleared here: a pause during the climb back resumes the climb (the hold / relay-IO branch ends it at the goal, a start clears it) */
@@ -694,6 +695,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
     /* G12 "no current" notice: the zone bits, plus 0x80 when at least two zones show it and every zone that had a usable CT this run shows it (the contactor or the supply). */
     out->ct_silent_mask = (uint8_t)(s_exec.cts_mask & 0x07u); /* SENSOR-SILENT */
     out->ct_none_mask = (uint8_t)(s_exec.ncn_mask & 0x07u);
+    out->weld_mask = (uint8_t)(s_exec.weld_notice_mask & 0x07u); /* WELD-REPORT */
     const uint8_t ct_none_zones = out->ct_none_mask;
     if (ct_none_zones != 0u && (ct_none_zones & (uint8_t)(ct_none_zones - 1u)) != 0u && (uint8_t)(s_exec.ncn_ok_mask & 0x07u) == ct_none_zones) {
         out->ct_none_mask |= 0x80u;

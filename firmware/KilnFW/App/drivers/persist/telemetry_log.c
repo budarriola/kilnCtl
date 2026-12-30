@@ -153,6 +153,7 @@ static void telemetry_log_task(void *arg)
     float lag_prev_achieved[MAX31856_CHANNEL_COUNT] = {0};
     bool lb_prev = false; /* LEADBACK round 3: the deferral flag seen at the last poll */
     bool g4f_prev[MAX31856_CHANNEL_COUNT] = {false}; /* g4follow: the hand-off bit seen at the last poll */
+    uint8_t weld_prev = 0; /* WELD-REPORT: the zone bits of the stuck-relay notice seen at the last poll */
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(TELEMETRY_LOG_TICK_MS));
@@ -210,6 +211,16 @@ static void telemetry_log_task(void *arg)
             }
             g4f_prev[zi] = g4;
         }
+
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { /* WELD-REPORT: one ERROR when a zone's bit joins the stuck-relay notice (a refused start or the end of a firing); it is written before the FAULTED event of the same poll */
+            const uint8_t wb = (uint8_t)(1u << zi);
+            if ((fst->weld_mask & wb) && !(weld_prev & wb)) {
+                char wnote[EVENT_LOG_NOTE_LEN];
+                snprintf(wnote, sizeof(wnote), "weld z%u", (unsigned)zi + 1u);
+                event_log_emit(LOG_STORE_KIND_FIRING, EVENT_LOG_SEV_ERROR, EVENT_LOG_SRC_FIRING, EVENT_CODE_FIRING_WELD, zi, 0, wnote);
+            }
+        }
+        weld_prev = (uint8_t)(fst->weld_mask & 0x07u);
 
         if (fst->state == PROFILE_EXEC_RUNNING) { /* LEADBACK round 3: one WARN when a finish-short verdict is deferred (once per run; the flag is cleared at the next run start) */
             profile_exec_weak_release_t lbw;

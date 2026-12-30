@@ -48,7 +48,8 @@ typedef enum {
     COOLING_LEAD_SHORT,  /* the firing ended short of its goal (an early end)  "Firing ended short. " */
     COOLING_LEAD_TARGET, /* the whole program ran, a zone missed its target     "Target not reached. " */
     COOLING_LEAD_CONE,   /* the cone's heat work was reached, the peak was not  "Cone reached. " */
-    COOLING_LEAD_FAULT   /* the executor is FAULTED                             "Stopped by guard N. " / "Stopped by a fault. " */
+    COOLING_LEAD_FAULT,  /* the executor is FAULTED                             "Stopped by guard N. " / "Stopped by a fault. " */
+    COOLING_LEAD_WELD    /* a heater relay was found stuck on (WELD-REPORT)     "Heater relay stuck. " */
 } cooling_text_lead_t;
 
 /* The banner text for the cooling report fields (degrees C and seconds; the unit is the selected one). clock may be NULL (not synced).

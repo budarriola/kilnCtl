@@ -268,6 +268,9 @@ def profile_exec(req):
          "plan_ahead": plan_ahead, "runs": [], "at_test_c": None, "weak_release": False, "weak_release_mask": 0,
          "last_run": {"present": False},
          "ct_drift": 0, "ct_drift_a": [0.0] * 3, "zones": zones, "aux": []}
+    wm = int((P.scen.get("run") or {}).get("weld_mask") or 0) & 7   # WELD-REPORT: zone bits of a heater relay found stuck on, as the kiln sends them (only when non-zero)
+    if wm:
+        d["weld"] = wm
     if sname != "idle":
         d["witness"] = {"setup": False, "hot_start": False, "pre_done": False, "scheduled_dwell_min": 30, "added_min": 0, "headroom_min": 30,
                         "net_min": 0, "seq": 1, "cone_gen": 1, "placed_mask": 0, "observed_mask": 0, "anchored_mask": 0, "seg": None,

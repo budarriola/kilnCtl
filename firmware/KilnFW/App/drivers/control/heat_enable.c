@@ -653,6 +653,14 @@ static void he_release_common(heat_enable_claimant_t who, uint32_t bit, bool sto
         s_he.warned_pending = false;
         he_k4_reset_locked();
         s_he.reboot_classify_pending = false;
+        if (s_he.reboot_hold && !stop_transition) {
+            /* WELD-REPORT: a finished firing's K4 hold ended by the idle tick is not an operator's answer to a
+             * Pico restart seen during it: the verdict goes back into the latch, as for a restart with no claim. */
+            s_he.reboot_fatal_latched = true;
+            s_he.latch_first_sight = s_he.hold_first_sight;
+            s_he.latch_lost_trip_only = false;
+            s_he.latch_expirable = false;
+        }
         s_he.reboot_hold = false;
         s_he.hold_lost_trip_only = false;
         s_he.hold_repeated_benign = false;

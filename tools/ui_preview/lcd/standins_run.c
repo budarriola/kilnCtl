@@ -213,6 +213,7 @@ void profile_executor_get_status(profile_exec_status_t *o)
         if (zone_active(z) && g_sc.tc_lost[z]) o->tc_fall_mask |= (uint8_t)(1u << z);
     }
     o->tc_held_mask = 0;
+    o->weld_mask = (uint8_t)g_sc.weld_mask; /* WELD-REPORT */
 }
 bool profile_executor_get_active_id(uint8_t *out_id) { profile_exec_status_t s; profile_executor_get_status(&s); *out_id = s.profile_id; return s.state == PROFILE_EXEC_RUNNING || s.state == PROFILE_EXEC_PAUSED; }
 void profile_executor_get_weak_release(profile_exec_weak_release_t *o) { memset(o, 0, sizeof(*o)); o->zone = -1; o->defer_slow = g_sc.deferred; if (!g_sc.after_reboot && g_sc.state == SC_FINISHED_SHORT && g_sc.release_reason > 0) { o->reason = (uint8_t)g_sc.release_reason; o->mask = (uint8_t)g_sc.release_mask; o->zone = 0; } }

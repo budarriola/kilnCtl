@@ -14,6 +14,8 @@
 
 #include "hal_esp_common.h"
 #include "hal_wdt.h"
+#include "heat_enable.h" /* heat_enable_service_pending_release() -- K4 opens before the reset */
+#include "profile_executor.h" /* profile_executor_weld_end_cancel() */
 #include "ota_http.h" /* interlocks -- same idiom as factory_reset.c's
                         * reset_post_handler(); the challenge/response auth
                         * this used to also require was retired 2026-09-29 */
@@ -427,6 +429,13 @@ static esp_err_t sw_reset_post_handler(httpd_req_t *req)
                 "may be welded). Rebooting would clear that latch. Remove power at the breaker; "
                 "nothing was rebooted.");
         }
+    }
+
+    // A firing that ended seconds ago may still hold K4 for its stuck-relay look: end that look and tell the Pico
+    // now (this task has the stack for the exchange), or it refuses its own reboot as "relay armed" and K4 stays
+    // closed while this controller restarts.
+    if (profile_executor_weld_end_cancel()) {
+        heat_enable_service_pending_release();
     }
 
     // No body to read: unlike /api/factory_reset, this route has no scope

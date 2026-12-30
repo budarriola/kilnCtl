@@ -577,6 +577,13 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                 s_cool_lead = boot_reason == (uint8_t)WZR_HEATWORK_END ? COOLING_LEAD_CONE : (boot_reason >= (uint8_t)WZR_DRIFT_END ? COOLING_LEAD_SHORT : COOLING_LEAD_TARGET);
             }
         }
+        if ((st->weld_mask & 0x07u) != 0u) { /* WELD-REPORT: a heater relay found stuck on (refused start, or the end of a firing) shows in the finish-short slot until the next start check; first zone named, the web page names all */
+            uint8_t wz = 0;
+            while (!(st->weld_mask & (1u << wz))) wz++;
+            char wname[16];
+            if (!(zones_config_get_name(wz, wname, sizeof(wname)) && wname[0])) snprintf(wname, sizeof(wname), "Zone %u", (unsigned)wz + 1u);
+            fs_text = ui_page_home_weld_text(wname, fs_buf, sizeof(fs_buf)) > 0;
+        }
         if (fs_text) unit_text_render_inplace(fs_buf, sizeof(fs_buf), unit_pref_get() == UNIT_PREF_FAHRENHEIT); /* WEBUNIT: a notice text may carry unit markers */
         /* Every notice but the TCNOISE line uses the standard strip height; the TCNOISE line (below) uses the height of the progress block it alternates with, so the flex-grow chart keeps its size
          * when the line and the progress block take turns every few seconds (LCD: no scrolling, no resizing chart). */
@@ -774,6 +781,7 @@ lag_notice_done:;
      * action row (the _Static_assert in ui_page_home.c). A new run of any kind hides it in the same tick (run state read live). */
     ui_home_cool_refresh(st, (s_ui_home_trip_strip != NULL && !lv_obj_has_flag(s_ui_home_trip_strip, LV_OBJ_FLAG_HIDDEN)) ||
                                  (s_ui_home_lag_notice != NULL && !lv_obj_has_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN) && (s_lag_pick == UI_HOME_NOTICE_DIVERGED || s_lag_pick == UI_HOME_NOTICE_SAFETY_SILENT)),
+                         (st->weld_mask & 0x07u) != 0u ? COOLING_LEAD_WELD : /* WELD-REPORT: a firing ends hot, so this banner replaces the stuck relay notice for hours: it must say it */
                          st->state == PROFILE_EXEC_FAULTED ? COOLING_LEAD_FAULT : (s_lag_pick == UI_HOME_NOTICE_FINISH_SHORT ? s_cool_lead : COOLING_LEAD_NONE));
     if (s_ui_home_cool_visible) {
         if (s_ui_home_lag_notice != NULL) lv_obj_add_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);

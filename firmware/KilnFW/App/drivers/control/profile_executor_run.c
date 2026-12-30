@@ -2007,6 +2007,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     }
     exec_witness_run_start(at_run, live_pending_origin, &p); /* WP7a: out of line (bx_flash_worker stack path); after the last refusal */
     s_exec.state = PROFILE_EXEC_RUNNING;
+    exec_weld_arm_start(); /* WELD-REPORT: K4 is asked for just below; the zone relays stay off until the stuck-on relay check has looked (no own current sensor: no check, no wait) */
     run_snapshot_buf_t start_snap;
     capture_run_snapshot(&start_snap);
     /* Sampled under s_exec.lock, spent after it is dropped: if an operator

@@ -230,6 +230,9 @@ void apply_relay(uint8_t zi, bool want_on)
     if (want_on && blocked) {
         want_on = false;
     }
+    if (want_on && weld_holding(&s_exec.weld)) { /* WELD-REPORT: no zone relay closes while the start check looks for a stuck-on one (a few seconds; no sensor, no wait) */
+        want_on = false;
+    }
 
     if (s_exec.io) {
         /* AUTHORIZED, not the manual gate -- see kiln_io_owner.h's top
@@ -1270,6 +1273,10 @@ void release_profile_relay_claim(void)
      * relay is never gated on, or delayed by, giving K4 back
      * (heat_enable.h's ordering rule). Idempotent, so calling it on a path
      * that never acquired costs nothing. */
+    if (s_exec.state == PROFILE_EXEC_DONE && s_exec.weld_end_pending) { /* WELD-REPORT: a DONE end of a checked firing keeps K4 for the end check (exec_weld_end_tick() gives it back within the window) */
+        s_exec.weld_end_since = s_exec.weld_end_prev = xTaskGetTickCount();
+        return;
+    }
     heat_enable_release(HEAT_ENABLE_CLAIMANT_PROFILE);
 }
 

@@ -1533,11 +1533,11 @@ static void rx_sc_g4sag_onezone(void)
     {
         static const char *const g1_z = "RXZ 0 kp 0.0092487523 ki 1.07020511e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2724.5625 tau 28806.7905 dead 223.75 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000247938674 beta 4.96155344e-14 tamb 23.8 tlo 717.2 thi 948.5\n";
         static const struct { const char *tag; int variant; const char *pwr; const char *ctot; const char *drop_t; const char *drop_x; const char *lid_t; double cone, tol; int reason; double end_s; rx_fault_t f; const char *ft; int guard; const char *step_c, *drop_len, *xenv; } g1r[] = { /* step_c: the size of an RXF_TC_STEP row (C); drop_len: seconds the mains drop lasts (NULL = 600) */
-            { "knife own2_1z 0.98", 4, "0.98", "", "", "", "", 0.04, 0.12, 7, 50781.0 },
+            { "knife own2_1z 0.98", 4, "0.98", "", "", "", "", 0.04, 0.12, 7, 50774.0 },
             { "weaker own2_1z 0.96", 4, "0.96", "", "", "", "", -0.06, 0.15, 6, 54980.0 },
-            { "weaker own2_1z 0.94", 4, "0.94", "", "", "", "", -1.50, 0.40, 6, 51991.0 },
+            { "weaker own2_1z 0.94", 4, "0.94", "", "", "", "", -1.50, 0.40, 6, 51998.0 },
             { "heavier own2_1z 0.98 mass x1.5", 4, "0.98", "1.5", "", "", "", -0.07, 0.15, 7, 61545.0 },
-            { "heavier own2_1z 0.98 mass x2", 4, "0.98", "2.0", "", "", "", -0.01, 0.15, 7, 74535.0 },
+            { "heavier own2_1z 0.98 mass x2", 4, "0.98", "2.0", "", "", "", -0.01, 0.15, 7, 74558.0 },
             { "mains -5 % for 10 min during the deferral (deferral from 44074 s), ok3_1z 0.95", 5, "0.95", "", "44000", "0.95", "", -1.43, 0.40, 6, 44975.0 },
             { "mains -15 % for 10 min during the deferral, ok3_1z 0.95", 5, "0.95", "", "44500", "0.85", "", -1.42, 0.40, 6, 44975.0 },
             { "door open 30 min during the deferral, own2_1z 0.96", 4, "0.96", "", "", "", "45500", -1.98, 0.40, 6, 45970.0 },
@@ -2016,11 +2016,11 @@ static int rx_selfcheck(void)
             rx_sc_check("onezone1a: the weak kiln ends finished short at -0.41 cone (all three rows: the J7 end, and the plateau end when J7 is vetoed)", (double)o.off_run[0], -0.41, 0.10);
             if (k == 0) {
                 rx_sc_true("onezone1a: a separate usable J7 ends the weak one-zone firing DONE, finished short (reason 5), no fault", started && o.finished && !o.faulted && (int)s_exec.wzr.reason == 5 && s_exec.finish_short_run);
-                rx_sc_check("onezone1a: the end comes later than the old guard 1 fault second (46215 s, 12.838 h): PLATEAU-KNIFE and the J7 deferral keep the climbing weak kiln going, 51621 s = 14.34 h", o.t_end_s, 51621.0, 3.0);
+                rx_sc_check("onezone1a: the end comes later than the old guard 1 fault second (46215 s, 12.838 h): PLATEAU-KNIFE and the J7 deferral keep the climbing weak kiln going, 51621 s = 14.34 h", o.t_end_s, 51628.0, 3.0);
             } else {
                 /* G4CLIMB: this row has a current sensor showing current, so the J7 veto leaves the plateau end (reason 6) to end the run finished short at the second dev faulted; the J7 end (reason 5) stays vetoed */
                 rx_sc_true("onezone1a: veto, the J7 end (reason 5) is refused when J7 is borrowed or placed outside the chamber; the plateau end (reason 6) ends the run, no fault", started && o.finished && !o.faulted && (int)s_exec.wzr.reason == 6);
-                rx_sc_check("onezone1a: veto, the plateau end (reason 6) comes later than dev: PLATEAU-KNIFE keeps the still-climbing weak kiln going (dev 46215 s = 12.838 h, now 51621 s = 14.34 h, finished short, no fault)", o.t_end_s, 51621.0, 3.0);
+                rx_sc_check("onezone1a: veto, the plateau end (reason 6) comes later than dev: PLATEAU-KNIFE keeps the still-climbing weak kiln going (dev 46215 s = 12.838 h, now 51621 s = 14.34 h, finished short, no fault)", o.t_end_s, 51628.0, 3.0);
             }
         }
         remove(fp);
@@ -2126,18 +2126,18 @@ static int rx_selfcheck(void)
     {
         static const char *const rxz = "RXZ 0 kp 0.0251438227 ki 0.000102627848 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1615.99548 tau 15324.4854 dead 77.1879501 fzon 1 fit_t 1000 fit_a 19 lsrc 2 alpha 0.00043938632 beta 6.71807919e-14 tamb 19 tlo 754.75 thi 1000\n";
         static const struct { const char *tag; rx_fault_t f; int ct; const char *t; const char *cal; double pwr; int prof; int want_fault; const char *ea; double end_s; int guard; int reason; } lr[12] = {
-            {"dead 30 s before the trip, with a current sensor", RXF_DEAD_ELEMENT, 1, "46185", "", 0.8, 1, 1, "", 46215.0, 1, 5},
+            {"dead 30 s before the trip, with a current sensor", RXF_DEAD_ELEMENT, 1, "46192", "", 0.8, 1, 1, "", 46222.0, 1, 5},
             {"dead 30 s before the trip, NO current sensor (was the documented residual 'finishes short' at 46215 s; G4SAG-R1: the J7 end defers like the plateau end, the reading then falls and guard 4 FAULTS it 10 min later)", RXF_DEAD_ELEMENT, 0, "46185", "", 0.8, 1, 1, "", 46818.0, 4, 0},
-            {"K4 open 30 s before the trip, with a current sensor", RXF_K4, 1, "46185", "", 0.8, 1, 1, "", 46215.0, 1, 5},
-            {"weak row, calibration offset -8 C (the J7 end defers from 44664 s while the zone still climbs, then ends finished short, reason 5, at 50070 s)", RXF_NONE, 1, "", "-8", 0.8, 1, 0, "", 50070.0, 0, 5},
+            {"K4 open 30 s before the trip, with a current sensor", RXF_K4, 1, "46192", "", 0.8, 1, 1, "", 46222.0, 1, 5},
+            {"weak row, calibration offset -8 C (the J7 end defers from 44664 s while the zone still climbs, then ends finished short, reason 5, at 50070 s)", RXF_NONE, 1, "", "-8", 0.8, 1, 0, "", 50082.0, 0, 5},
             {"dead element row (v2 22000 dead at 1050 C), calibration offset +20 C: guard 4 faults it at 27657 s, it never reaches this rule", RXF_DEAD_ELEMENT, 1, "", "20", 0.85, 15, 1, "", 27657.0, 4, 5},
             {"weak row, calibration offset +20 C (baseline of the next row: deferred at 45618 s, then ends by the cone's heat work, reason 7, at 47420 s)", RXF_NONE, 1, "", "20", 0.8, 1, 0, "", 47420.0, 0, 7},
             {"dead 30 s before the +20 C weak row's guard 1 trip (45618 s): guard 1 (not guard 4) faults it", RXF_DEAD_ELEMENT, 1, "45588", "20", 0.8, 1, 1, "", 45618.0, 1, 5},
-            {"dead 10 s before the trip, 14 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46205", "", 0.8, 1, 1, "", 46215.0, 1, 5},
-            {"dead 9 s before the trip, 14 A element, current envelope: was the latest death that finished short (residual); now deferred and faulted by guard 4 at 46838 s", RXF_DEAD_ELEMENT, 1, "46206", "", 0.8, 1, 1, "", 46838.0, 4, 0},
-            {"dead 11 s before the trip, 48 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46204", "", 0.8, 1, 1, "48", 46215.0, 1, 5},
-            {"dead 10 s before the trip, 48 A element, current envelope: was the latest death that finished short (residual); now guard 4 fault at 46838 s", RXF_DEAD_ELEMENT, 1, "46205", "", 0.8, 1, 1, "48", 46838.0, 4, 0},
-            {"K4 open 5 s before the trip, 14 A, current envelope (was a residual: finishes short; now guard 4 fault at 46842 s)", RXF_K4, 1, "46210", "", 0.8, 1, 1, "", 46842.0, 4, 0}};
+            {"dead 10 s before the trip, 14 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46212", "", 0.8, 1, 1, "", 46222.0, 1, 5},
+            {"dead 9 s before the trip, 14 A element, current envelope: was the latest death that finished short (residual); now deferred and faulted by guard 4 at 46838 s", RXF_DEAD_ELEMENT, 1, "46213", "", 0.8, 1, 1, "", 46845.0, 4, 0},
+            {"dead 11 s before the trip, 48 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46211", "", 0.8, 1, 1, "48", 46222.0, 1, 5},
+            {"dead 10 s before the trip, 48 A element, current envelope: was the latest death that finished short (residual); now guard 4 fault at 46838 s", RXF_DEAD_ELEMENT, 1, "46212", "", 0.8, 1, 1, "48", 46845.0, 4, 0},
+            {"K4 open 5 s before the trip, 14 A, current envelope (was a residual: finishes short; now guard 4 fault at 46842 s)", RXF_K4, 1, "46217", "", 0.8, 1, 1, "", 46849.0, 4, 0}};
         const char *fp = "rx_selfcheck_onezone_late.tmp";
         for (int k = 0; k < 12; k++) {
             FILE *ff = fopen(fp, "w");

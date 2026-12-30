@@ -2029,6 +2029,14 @@ static void test_exec_tail_order_and_full_document(void)
     json[o++] = '}';
     json[o] = '\0';
     TEST_CHECK(json_looks_complete(json) && strstr(json, "ct_none") == NULL, "G12: ct_none is absent when zero");
+    TEST_CHECK(strstr(json, "\"weld\"") == NULL, "WELD-REPORT: weld is absent when zero");
+    st.weld_mask = 0x0F; /* only the three zone bits are told */
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"weld\":7,") != NULL, "WELD-REPORT: weld is emitted when non-zero (zone bits only)");
+    st.weld_mask = 0;
     st.ct_silent_mask = 255;
     o = (size_t)snprintf(json, sizeof json, "{");
     o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);

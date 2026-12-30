@@ -420,6 +420,7 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
         }
     }
     if (st->ct_none_mask) o = json_append_clamped(json, cap, o, "\"ct_none\":%u,", (unsigned)st->ct_none_mask); /* G12: zones whose relay is on but no current flows (bit 7: every measured zone, the contactor); emitted only when non-zero */
+    if (st->weld_mask) o = json_append_clamped(json, cap, o, "\"weld\":%u,", (unsigned)(st->weld_mask & 0x07u)); /* WELD-REPORT: zone bits of a heater relay found stuck on; only when non-zero (<= 10 B) */
     if (st->at_warmup_hold) o = json_append_clamped(json, cap, o, "\"at_warmup_hold\":true,"); /* ATCANDLE-L5: the autotune's candle warm-up hold may end early; only when set (<= 20 B) */
     if (st->ct_silent_mask) o = json_append_clamped(json, cap, o, "\"ct_silent\":%u,", (unsigned)st->ct_silent_mask); /* SENSOR-SILENT: zone bits of a configured current sensor with no usable sample for 300 relay-on seconds this firing; only when non-zero (<= 16 B) */
     return append_zone_status_json(json, cap, o, st, false);

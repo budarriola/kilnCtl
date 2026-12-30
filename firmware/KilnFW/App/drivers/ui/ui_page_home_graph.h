@@ -404,6 +404,8 @@ size_t ui_page_home_autotune_end_line(ui_page_home_end_latch_t *latch, bool exec
 size_t ui_page_home_fault_text(unsigned guard, char *out, size_t out_cap);
 /* STALLEND: the lag line when the "relay is on but no current flows" notice names a zone: at most 8 chars of the name, then the words (at most 55 chars with a 6-letter name, the strip's safe length). Returns the length. */
 size_t ui_page_home_no_current_text(const char *zone_name, char *out, size_t out_cap);
+/* WELD-REPORT: the LCD line of a heater relay found stuck on, "<name>: relay stuck on. Breaker off, replace relay" (name cut to 8 characters, at most 55 in all). The web page shows the same words (main_page.html weldLine()); exec_weld_text() in profile_executor.c is the same sentence for the fault text. */
+size_t ui_page_home_weld_text(const char *zone_name, char *out, size_t out_cap);
 
 /* Which message the home notice strip shows this tick (one message, no scrolling). A live trip strip hides it; then the config mismatch, the pause reason, the finished-short line; else the lag notice logic. */
 typedef enum { UI_HOME_NOTICE_LAG = 0, UI_HOME_NOTICE_HIDDEN_BY_TRIP, UI_HOME_NOTICE_DIVERGED, UI_HOME_NOTICE_PAUSE, UI_HOME_NOTICE_FINISH_SHORT,

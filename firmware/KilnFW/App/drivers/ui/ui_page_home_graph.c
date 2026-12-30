@@ -352,6 +352,15 @@ size_t ui_page_home_no_current_text(const char *zone_name, char *out, size_t out
     return strlen(out);
 }
 
+size_t ui_page_home_weld_text(const char *zone_name, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    snprintf(out, out_cap, "%.8s: relay stuck on. Breaker off, replace relay", (zone_name != NULL && zone_name[0] != '\0') ? zone_name : "Zone");
+    return strlen(out);
+}
+
 ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool safety_silent, bool standing_diverged, bool pause_text, bool finish_short_text, bool setup_text)
 {
     if (trip_strip_shown) return UI_HOME_NOTICE_HIDDEN_BY_TRIP;

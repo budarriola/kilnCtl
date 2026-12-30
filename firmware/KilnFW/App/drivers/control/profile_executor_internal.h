@@ -63,6 +63,7 @@
 #include "profile_executor_weak_release.h" /* s_exec_state_t::wzr */
 #include "profile_executor_plateau.h" /* s_exec_state_t::plateau (G4CLIMB) */
 #include "profile_executor_stall_end.h" /* s_exec_state_t::stall_end (STALLEND) */
+#include "profile_executor_weld.h" /* s_exec_state_t::weld (WELD-REPORT) */
 #include "profile_executor_live_pickup.h" /* profile_live_pickup_result_t -- live_edit_last_refusal field below */
 #include "run_state.h"
 #include "run_kinds.h" /* s_exec_state_t::runk (COOLING M1) */
@@ -1051,6 +1052,12 @@ typedef struct {
     stallend_t stall_end; /* STALLEND: the 3 h stall window (about 2.5 KB, PSRAM with the rest of s_exec); reset at run start, resume and a live edit of the plan, and by stallend_tick on every restart condition */
     float k4_closed_s;
     bool k4_seen;
+    /* WELD-REPORT (profile_executor_weld.h): the stuck-on relay check at a start and at a firing end. weld_notice_mask = the zones found stuck on, kept after the run until the next start check that finds none (PSRAM, no stored key). */
+    weld_check_t weld;
+    uint8_t weld_notice_mask;
+    bool weld_end_pending; /* a checked firing: its DONE end keeps K4 until exec_weld_end_tick() has looked (or the window ran out) */
+    TickType_t weld_end_since; /* when the DONE end kept K4 (release_profile_relay_claim()): the hold is bounded on this clock, not on a count of ticks */
+    TickType_t weld_end_prev;  /* the last end look (weld_end_since before the first one) */
     TickType_t k4_prev_tick;
     /* E3h: per-zone delivered on-ticks (relay actually commanded on after min-on, load cap and authority) and the
      * RUNNING tick count since the last profile_executor_at_snapshot(); stretch flag of the last tick. */
@@ -1537,6 +1544,8 @@ void firing_stats_cache_store(uint8_t profile_id, uint32_t started_unix_s);
 void apply_relay(uint8_t zi, bool want_on);
 float profile_executor_guard_commanded_duty(bool heat_blocked, float intended_duty);
 void profile_executor_ncn_run_start(void); /* L3: run start clears the no-current notice for every zone */
+void exec_weld_arm_start(void); /* WELD-REPORT: arm the start check (run start and resume); a kiln without an own current sensor on an active zone is not checked */
+size_t exec_weld_text(char *out, size_t cap, const char *name); /* WELD-REPORT: "<name>: relay stuck on. Breaker off, replace relay" */
 float profile_executor_guard_duty_rail(uint8_t zi); /* G12: this zone's upper duty limit this tick (guards 1/2 judge at 0.85 of it) */
 float profile_executor_guard_sanity_rate(float configured_rate_c_per_min, float target_rate_c_per_s);
 float profile_executor_guard_sanity_rate_ex(float configured_rate_c_per_min, float target_rate_c_per_s,

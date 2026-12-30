@@ -14010,6 +14010,404 @@ static void test_g4ct_mask_clears(void)
     TEST_CHECK(s_exec.g4_stretch_mask == 0x05 && s_exec.g4_prevon_mask == 0x05 && s_exec.g4_seen_mask == 0x05, "a fresh session clears only its zone's bits");
 }
 
+/* ---- WELD-REPORT: the stuck-on relay check (profile_executor_weld.h, docs/sim/WELD_REPORT_STUDY.md). Driven in production order: arm, then one weld_exec_tick() a second after
+ * guard3_ct_refresh(), then apply_relay() as the zone loop does. ---- */
+enum { WM_HEALTHY = 0, WM_STUCK0, WM_NOISE, WM_NOISE_AT_FLOOR, WM_FALLING, WM_STUCK1, WM_STUCK_ALL };
+static float weld_cur(int mode, int sec, int zone)
+{
+    static const float noise[4] = { 0.0f, 0.5f, 0.2f, 0.4f }, noise_hi[4] = { 1.2f, 1.9f, 1.4f, 2.0f };
+    switch (mode) {
+    case WM_STUCK0: return zone == 0 ? 12.0f : 0.0f;
+    case WM_STUCK1: return zone == 1 ? 12.0f : 0.0f;
+    case WM_STUCK_ALL: return 12.0f;
+    case WM_NOISE: return noise[(sec + zone) & 3];
+    case WM_NOISE_AT_FLOOR: return noise_hi[(sec + zone) & 3];
+    case WM_FALLING: return 20.0f * expf(-(float)sec / 10.0f); /* the tail of the last firing's current */
+    default: return 0.0f;
+    }
+}
+typedef struct { int end_s; int verdict; bool verified; bool gate_ok; uint8_t stuck_mask; } weld_play_t;
+/* nzones sensors (zone i has own CT i), all zones active; K4 known closed from second k4_at on (k4_closed_s counts from there) */
+static weld_play_t weld_play(int mode, int nzones, int k4_at, uint32_t age_ms, int max_s)
+{
+    weld_play_t r = { 0, WELD_PENDING, false, true, 0 };
+    g3_wiring_reset();
+    for (int z = 0; z < nzones; z++) { g_stub_g3_ct_mask[z] = (uint8_t)(1u << z); s_exec.zones[z].active = true; }
+    g_stub_relay_mask[0] = 0x01u;
+    exec_weld_arm_start();
+    for (int sec = 1; sec <= max_s; sec++) {
+        g3_link(true, age_ms, weld_cur(mode, sec, 0), weld_cur(mode, sec, 1), weld_cur(mode, sec, 2));
+        s_exec.k4_closed_s = sec >= k4_at ? (float)(sec - k4_at) : 0.0f;
+        if (s_exec.weld.phase == WELD_START) {
+            guard3_ct_refresh();
+            const int v = weld_exec_tick(1.0f, s_exec.k4_closed_s);
+            if (v != WELD_PENDING) { r.verdict = v; r.end_s = sec; r.verified = s_exec.weld.verified; r.stuck_mask = s_exec.weld.stuck_mask; }
+        }
+        s_exec.zones[0].relay_commanded_on = false;
+        apply_relay(0, true);
+        if (s_exec.zones[0].relay_commanded_on == weld_holding(&s_exec.weld)) r.gate_ok = false; /* on exactly when not holding */
+        if (r.verdict != WELD_PENDING) break;
+    }
+    g_stub_relay_mask[0] = 0;
+    return r;
+}
+static void test_weld_start_check(void)
+{
+    TEST_SECTION("WELD-REPORT: the start check (every zone relay held off, own sensors read, a stuck-on relay refuses the start, nothing else ever does)");
+    weld_play_t r;
+    r = weld_play(WM_HEALTHY, 1, 3, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_CLEAR && r.verified && r.end_s >= 5 && r.end_s <= 8 && r.gate_ok, "healthy start with a sensor: the relays wait for K4 (closed at 3 s) and two settled looks, then go; verified, no refusal");
+    r = weld_play(WM_HEALTHY, 1, 8, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_CLEAR && r.verified && r.end_s >= 10 && r.end_s <= 13 && r.gate_ok, "K4 slow by 5 s: the check starts when K4 is known closed, the start waits that long and is never refused");
+    r = weld_play(WM_STUCK0, 1, 3, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_STUCK && r.stuck_mask == 0x01 && r.end_s >= 14 && r.end_s <= 17 && r.gate_ok, "12 A with every relay off for 10 s after K4 closed: stuck on, zone 1 named, the relays were held off the whole time");
+    r = weld_play(WM_STUCK0, 1, 8, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_STUCK && r.stuck_mask == 0x01 && r.end_s <= 20, "stuck relay, K4 slow by 5 s: still found inside the 20 s the check may take");
+    r = weld_play(WM_STUCK1, 3, 3, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_STUCK && r.stuck_mask == 0x02, "three zones with sensors, only zone 2 stuck: only zone 2 is named");
+    r = weld_play(WM_STUCK_ALL, 3, 3, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_STUCK && r.stuck_mask == 0x07, "all three stuck: all three named in the same verdict");
+    r = weld_play(WM_NOISE, 3, 3, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_CLEAR && r.verified && r.gate_ok, "a noisy sensor (0.5 A of noise, nothing at the floor): cleared at once, never refused");
+    r = weld_play(WM_NOISE_AT_FLOOR, 1, 3, 500u, 60);
+    TEST_CHECK(r.verdict == WELD_CLEAR && !r.verified && r.stuck_mask == 0 && r.end_s <= 20 && r.gate_ok, "a sensor that flickers across the floor (1.2 to 2.0 A): never steady for 10 s: the check ends unverified inside 20 s, no refusal");
+    r = weld_play(WM_STUCK0, 1, 3, 60000u, 60);
+    TEST_CHECK(r.verdict == WELD_CLEAR && !r.verified && r.stuck_mask == 0 && r.end_s <= 20 && r.gate_ok, "stale link data (12 A shown, 60 s old): no evidence either way: unverified, inside 20 s, never refused");
+    r = weld_play(WM_FALLING, 1, 3, 500u, 60);
+    TEST_CHECK(r.verdict == WELD_CLEAR && r.stuck_mask == 0 && r.end_s <= 20, "a start right after a stop: the reading falls from 20 A with a 10 s time constant: never judged stuck");
+    r = weld_play(WM_STUCK0, 1, 100, 500u, 60);
+    TEST_CHECK(r.verdict == WELD_CLEAR && !r.verified && r.end_s == 20 && r.gate_ok, "K4 never known closed: the zone relays wait 20 s at most, then the start goes on unchecked (heat is blocked anyway while K4 is open), never refused");
+    /* a kiln without any usable sensor: nothing is armed, nothing waits */
+    g3_wiring_reset();
+    g3_stub_params(false, 0, 0.0f, false, false);
+    s_exec.zones[0].active = true;
+    s_exec.weld_notice_mask = 0x01;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_OFF && !s_exec.weld_end_pending && s_exec.weld_notice_mask == 0, "no current sensor installed: no check, no wait, no end check; an old notice is not carried on");
+    /* a sensor that belongs to two zones (shared) is no evidence for either; an unassigned zone has none */
+    g3_wiring_reset();
+    g_stub_g3_ct_mask[0] = 0x01u; g_stub_g3_ct_mask[1] = 0x01u; g_stub_g3_ct_mask[2] = 0x00u;
+    s_exec.zones[0].active = s_exec.zones[1].active = s_exec.zones[2].active = true;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_OFF, "two zones share sensor 1, the third has none: nothing is looked at, nothing waits");
+    g_stub_g3_ct_mask[2] = 0x04u;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_START, "the third zone has its own sensor: only that zone is looked at");
+    g3_link(true, 500u, 12.0f, 12.0f, 0.0f); /* the shared sensor shows current; the zone with its own sensor does not */
+    s_exec.k4_closed_s = 5.0f;
+    guard3_ct_refresh();
+    int v = WELD_PENDING;
+    for (int i = 0; i < 6 && v == WELD_PENDING; i++) v = weld_exec_tick(1.0f, 5.0f);
+    TEST_CHECK(v == WELD_CLEAR && s_exec.weld.stuck_mask == 0, "current on the shared sensor is never read as a stuck relay of either zone");
+    /* an autotune start is checked like a firing start but has no end check (the engine owns its end) */
+    g3_wiring_reset();
+    s_exec.zones[0].active = true;
+    s_exec.at_run = true;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_START && !s_exec.weld_end_pending, "autotune start: checked at the start, no end check");
+    s_exec.at_run = false;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_START && s_exec.weld_end_pending && s_exec.k4_closed_s == 0.0f && !s_exec.k4_seen, "firing start: checked, end check pending, the K4 timer counts again from this start");
+    g3_wiring_done();
+}
+/* The decision uses the absolute floor only: a stored normal current of any size changes nothing (BRIEF: no decision uses a stored normal as a ratio). */
+static void test_weld_never_reads_a_stored_normal(void)
+{
+    TEST_SECTION("WELD-REPORT: the verdict does not read the stored normal current or the Pico's i_present");
+    for (int v = 0; v < 3; v++) {
+        g3_wiring_reset();
+        g3_stub_params(true, 1, v == 0 ? 0.0f : (v == 1 ? 20.0f : 0.5f), true, false); /* i_present: none / 20 A / 0.5 A */
+        g_stub_ctn_norm[0] = v == 2 ? 0.0f : 18.0f; g_stub_ctn_measured[0] = v != 2;
+        s_exec.zones[0].active = true;
+        exec_weld_arm_start();
+        g3_link(true, 500u, 6.0f, 0.0f, 0.0f); /* 6 A: far above the 1.5 A floor, far under half of a 20 A normal */
+        int verdict = WELD_PENDING;
+        for (int sec = 1; sec <= 20 && verdict == WELD_PENDING; sec++) { s_exec.k4_closed_s = (float)sec; guard3_ct_refresh(); verdict = weld_exec_tick(1.0f, (float)sec); }
+        TEST_CHECK(verdict == WELD_STUCK && s_exec.weld.stuck_mask == 0x01, "6 A with every relay off is stuck whatever the stored normal and i_present say");
+    }
+    memset(g_stub_ctn_norm, 0, sizeof(g_stub_ctn_norm)); memset(g_stub_ctn_measured, 0, sizeof(g_stub_ctn_measured));
+    g3_wiring_done();
+}
+/* The first pulse after the start check: the minimum on-time counts from when the contacts close, as after a load-cap denial, whatever part of the window the check used up. Order as in the RUNNING tick: the pulse
+ * decision, the check's tick, exec_weld_hold_pulses(), apply_relay(). */
+static void test_weld_first_pulse_is_whole(void)
+{
+    TEST_SECTION("WELD-REPORT: the first pulse after the start check is never shorter than the 10 s minimum on-time, and no relay switch is counted while the check holds");
+    const heater_output_cfg_t cfg = { .window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 2000u };
+    for (int hold_s = 3; hold_s <= 14; hold_s++) {
+        g3_wiring_reset();
+        g_stub_relay_mask[0] = 0x01u;
+        s_exec.zones[0].active = true;
+        exec_weld_arm_start();
+        zone_runtime_t *z = &s_exec.zones[0];
+        memset(&z->heater_state, 0, sizeof(z->heater_state));
+        int first_on = 0, on_s = 0, first_run = 0;
+        for (int sec = 1; sec <= 58; sec++) { /* one window: duty 0.2 = 12 s */
+            bool want[MAX31856_CHANNEL_COUNT] = { false }, before[MAX31856_CHANNEL_COUNT] = { false };
+            uint32_t cycles[MAX31856_CHANNEL_COUNT] = { 0 };
+            before[0] = z->heater_state.relay_on;
+            cycles[0] = z->heater_state.cycle_count;
+            want[0] = heater_output_duty(&z->heater_state, &cfg, 0.2f, 1000u);
+            if (sec >= hold_s) s_exec.weld.phase = WELD_OFF; /* the check ends in this tick */
+            exec_weld_hold_pulses(want, before, cycles);
+            apply_relay(0, want[0]);
+            TEST_CHECK(z->heater_state.relay_on == z->relay_commanded_on, "the pulse state and the contact agree on every tick");
+            if (z->relay_commanded_on) { on_s++; if (!first_on) first_on = sec; }
+            else if (first_on && !first_run) first_run = on_s;
+        }
+        if (hold_s <= 12) {
+            TEST_CHECK(first_on == hold_s && first_run >= 10 && first_run <= 12, "the check ends inside the pulse: the contacts close in that same tick and stay closed for at least 10 s");
+            TEST_CHECK(z->heater_state.cycle_count == 2u, "one switch on, one off");
+        } else {
+            TEST_CHECK(first_on == 0 && z->heater_state.cycle_count == 0u, "the pulse was over before the check: nothing this window");
+        }
+    }
+    g_stub_relay_mask[0] = 0;
+    memset(&s_exec.zones[0].heater_state, 0, sizeof(s_exec.zones[0].heater_state));
+    g3_wiring_done();
+}
+/* The refused start: FAULTED with every relay off and K4 given back, the notice kept, the plain-words text; and a later start that looks and finds nothing clears it. */
+static void test_weld_refusal_and_notice(void)
+{
+    TEST_SECTION("WELD-REPORT: a refused start ends FAULTED, relays off, K4 given back; the notice (status weld_mask) stays until a start check finds nothing");
+    reset_relay_claim_test_state();
+    arm_heat_enable_as_if_running();
+    g3_wiring_reset();
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.zones[1].active = true;
+    g_stub_g3_ct_mask[1] = 0x02u;
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.claimed_relay_mask = 0x01;
+    snprintf(g_stub_zone_name[1], sizeof g_stub_zone_name[1], "Bottom");
+    TEST_CHECK(heat_enable_is_granted(), "setup: K4 granted");
+    exec_weld_refuse(0x02);
+    heat_enable_service_pending_release();
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED && s_exec.fault_zone == 1 && s_exec.fault_guard == THERMAL_GUARD_TRIP_NONE, "FAULTED, zone 2 named, no guard number");
+    TEST_CHECK(strcmp(s_exec.fault_reason, "Bottom: relay stuck on. Breaker off, replace relay. Not started") == 0, "fault text: the shared sentence, then 'Not started'");
+    TEST_CHECK(!heat_enable_is_granted(), "K4 is given back (the claim is released)");
+    TEST_CHECK(s_exec.weld_notice_mask == 0x02, "the notice names zone 2");
+    s_exec.paused_run = true; /* as profile_executor_resume() leaves it */
+    exec_weld_refuse(0x02);
+    TEST_CHECK(strcmp(s_exec.fault_reason, "Bottom: relay stuck on. Breaker off, replace relay. Not resumed") == 0, "after a pause the text says 'Not resumed': the firing had started");
+    s_exec.paused_run = false;
+    profile_exec_status_t st;
+    memset(&st, 0, sizeof(st));
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.weld_mask == 0x02, "status weld_mask carries it");
+    /* it stays over the idle state and over a start that cannot check (no sensor)... no: an unchecked start drops it (see the first test); a checked start keeps it until it looks */
+    s_exec.state = PROFILE_EXEC_IDLE;
+    memset(&st, 0, sizeof(st));
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.weld_mask == 0x02, "idle after the refusal: still told");
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld_notice_mask == 0x02 && s_exec.weld.phase == WELD_START, "a new start arms the check and keeps the notice until the check has looked");
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    int v = WELD_PENDING;
+    for (int sec = 1; sec <= 12 && v == WELD_PENDING; sec++) { guard3_ct_refresh(); v = weld_exec_tick(1.0f, (float)sec); if (v == WELD_CLEAR) s_exec.weld_notice_mask &= (uint8_t)~s_exec.weld.clear_mask; } /* as the RUNNING tick does */
+    TEST_CHECK(v == WELD_CLEAR && s_exec.weld_notice_mask == 0, "the next start check looks, reads nothing, and the notice is gone");
+    /* a run that does not use the stuck zone says nothing about it: the notice stays, with and without sensors on the zones it does use */
+    s_exec.weld_notice_mask = 0x02;
+    g_stub_relay_mask[1] = 0x02u; /* the kiln still has zone 2 and its relay */
+    s_exec.zones[1].active = false;
+    s_exec.zones[0].active = true;
+    g_stub_g3_ct_mask[0] = 0x01u;
+    exec_weld_arm_start();
+    v = WELD_PENDING;
+    for (int sec = 1; sec <= 12 && v == WELD_PENDING; sec++) { guard3_ct_refresh(); v = weld_exec_tick(1.0f, (float)sec); if (v == WELD_CLEAR) s_exec.weld_notice_mask &= (uint8_t)~s_exec.weld.clear_mask; }
+    TEST_CHECK(v == WELD_CLEAR && s_exec.weld.verified && s_exec.weld_notice_mask == 0x02, "a firing of zone 1 only, checked and clean: zone 2's notice stays");
+    g_stub_g3_ct_mask[0] = 0x00u;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_OFF && s_exec.weld_notice_mask == 0x02, "a firing of zone 1 only, no sensor there: zone 2's notice stays");
+    g_stub_relay_mask[1] = 0u; /* zone 2 was removed, turned into a monitor or an extra output, or another kiln was selected */
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld_notice_mask == 0, "the kiln has no zone 2 heater relay any more: nothing could ever look at it, the next start drops the notice");
+    g3_wiring_done();
+}
+/* The end of a firing: K4 is kept for the end check; healthy zones with nothing indicating current open K4 at once, a falling tail within the window, a stuck relay is told. */
+enum { WE_NONE = 0, WE_PICO_TRIP, WE_FAULT_SRC, WE_OFF_FAILED, WE_RELAY_ON, WE_OTHER_OWNER, WE_SLOW_TICKS, WE_PICO_REBOOT, WE_PICO_REBOOT_UNKNOWN };
+static int weld_end_play_ex(int mode, int nzones, int max_s, bool *k4_held_at_start, int event, int event_s)
+{
+    reset_relay_claim_test_state();
+    arm_heat_enable_as_if_running();
+    g3_wiring_reset();
+    s_exec.lock = xSemaphoreCreateMutex();
+    for (int z = 0; z < nzones; z++) { g_stub_g3_ct_mask[z] = (uint8_t)(1u << z); s_exec.zones[z].active = true; }
+    s_exec.claimed_relay_mask = 0x01;
+    s_exec.state = PROFILE_EXEC_DONE;
+    s_exec.weld_end_pending = true;
+    release_profile_relay_claim(); /* the DONE transition's own release */
+    *k4_held_at_start = heat_enable_is_granted();
+    int open_s = -1;
+    static int dummy_io;
+    s_exec.io = (kiln_io_t *)&dummy_io;
+    s_exec.zones[0].relay_mask = 0x01u;
+    const int step = event == WE_SLOW_TICKS ? event_s : 1;
+    for (int sec = step; sec <= max_s; sec += step) {
+        g_test_stub_tick += pdMS_TO_TICKS(1000u * (unsigned)step);
+        const bool ev = sec >= event_s;
+        if (ev && event == WE_FAULT_SRC) s_test_relay_authority_blocked = true;
+        if (ev && event == WE_OFF_FAILED) s_exec.zone_off_pending_mask = 0x01u;
+        if (ev && event == WE_RELAY_ON) g_stub_relay_shadow = 0x01u;
+        if (ev && event == WE_OTHER_OWNER) (void)heat_enable_acquire(HEAT_ENABLE_CLAIMANT_SWEEP);
+        if (sec == 1 && event >= WE_PICO_REBOOT) heat_enable_note_pico_boot(1u, true, 0u, 1000u);
+        if (ev && event == WE_PICO_REBOOT) heat_enable_note_pico_boot(2u, true, SAFETY_LINK_DIAG_BOOT_WATCHDOG, 5000u);
+        if (ev && event == WE_PICO_REBOOT_UNKNOWN) heat_enable_note_pico_boot(2u, false, 0u, 5000u);
+        g3_link(true, 500u, weld_cur(mode, sec, 0), weld_cur(mode, sec, 1), weld_cur(mode, sec, 2));
+        if (!exec_weld_end_tick(ev && event == WE_PICO_TRIP)) heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE); /* as exec_not_running_tick_tail() does */
+        heat_enable_service_pending_release(); /* the deferred release send */
+        if (!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE)) { open_s = sec; break; }
+    }
+    s_test_relay_authority_blocked = false;
+    g_stub_relay_shadow = 0;
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_SWEEP);
+    heat_enable_service_pending_release();
+    s_exec.io = NULL;
+    return open_s;
+}
+static int weld_end_play(int mode, int nzones, int max_s, bool *k4_held_at_start)
+{
+    return weld_end_play_ex(mode, nzones, max_s, k4_held_at_start, WE_NONE, 0);
+}
+/* What ends the hold at once: a trip or a fault, a relay whose OFF failed or that is on, another owner; and it is bounded in real time, also when the control task has stopped (the watchdog's way out). */
+static void test_weld_end_hold_is_cut_short(void)
+{
+    TEST_SECTION("WELD-REPORT: the end hold of K4 ends at once on a trip, a fault or a lost link, a failed OFF write, a zone relay switched on, another heat owner; and it is bounded in real time");
+    static const struct { int ev; const char *what; } c[7] = {
+        { WE_PICO_TRIP, "a Pico trip (emergency stop) in second 4 opens K4 in second 4, no notice" },
+        { WE_FAULT_SRC, "a fault source or a lost link in second 4 opens K4 in second 4, no notice" },
+        { WE_OFF_FAILED, "a zone relay whose OFF write failed: K4 opens at once, and the current is not called a stuck relay" },
+        { WE_RELAY_ON, "a zone relay switched on after the end: K4 opens at once, no notice" },
+        { WE_OTHER_OWNER, "a current sweep that starts in the window: the firing gives its claim back at once, no notice" },
+        { WE_PICO_REBOOT_UNKNOWN, "a safety processor that restarted in the window and has not said why: the claim is given back at once, no notice" },
+        { WE_PICO_REBOOT, "a safety processor that restarts in the window: the claim is given back at once, no notice" } };
+    bool held = false;
+    for (int k = 0; k < 7; k++) {
+        const int open_s = weld_end_play_ex(WM_STUCK0, 1, 30, &held, c[k].ev, 4);
+        TEST_CHECK(held && open_s == 4 && s_exec.weld_notice_mask == 0 && !s_exec.weld_end_pending, c[k].what);
+    }
+    (void)heat_enable_acquire(HEAT_ENABLE_CLAIMANT_PROFILE);
+    TEST_CHECK(heat_enable_reboot_hold(), "and the next start still sees that the safety processor restarted");
+    /* a reset or an update that starts in the window */
+    (void)weld_end_play_ex(WM_STUCK0, 1, 2, &held, WE_NONE, 0);
+    TEST_CHECK(held && heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE) && s_exec.weld_end_pending, "setup: K4 held, 2 s into the window");
+    g_test_stub_semaphore_take_default = pdTRUE; /* the stub's mutex is taken, not timed out */
+    TEST_CHECK(profile_executor_weld_end_cancel(), "a restart of the board: the look is ended");
+    TEST_CHECK(!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE) && !s_exec.weld_end_pending, "and K4 is given back at once");
+    TEST_CHECK(!profile_executor_weld_end_cancel(), "nothing held any more");
+    (void)weld_end_play_ex(WM_STUCK0, 1, 2, &held, WE_NONE, 0);
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    TEST_CHECK(!profile_executor_weld_end_cancel() && heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE), "it never takes a running firing's K4");
+    s_exec.state = PROFILE_EXEC_DONE;
+    (void)profile_executor_weld_end_cancel();
+    g_test_stub_semaphore_take_default = pdFALSE;
+    const int slow = weld_end_play_ex(WM_STUCK0, 1, 90, &held, WE_SLOW_TICKS, 5);
+    TEST_CHECK(held && slow > 0 && slow <= 15, "ticks that take 5 s each: the 12 s are real seconds, not 12 ticks");
+    /* the control task stopped: only the watchdog runs */
+    (void)weld_end_play_ex(WM_STUCK0, 1, 2, &held, WE_NONE, 0);
+    TEST_CHECK(heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE) && s_exec.weld_end_pending, "setup: K4 held, 2 s into the window");
+    exec_weld_end_backstop(false);
+    TEST_CHECK(heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE), "the watchdog leaves a running check alone");
+    g_test_stub_tick += pdMS_TO_TICKS(14000u);
+    exec_weld_end_backstop(false);
+    TEST_CHECK(!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE) && !s_exec.weld_end_pending, "no control tick for 14 s more: the watchdog gives K4 back");
+    (void)weld_end_play_ex(WM_STUCK0, 1, 2, &held, WE_NONE, 0);
+    exec_weld_end_backstop(true);
+    TEST_CHECK(!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE), "a stale control tick or a Pico trip seen by the watchdog: at once");
+    (void)weld_end_play_ex(WM_STUCK0, 1, 2, &held, WE_NONE, 0);
+    s_exec.state = PROFILE_EXEC_RUNNING; /* a new firing started in the window: the claim is its own now */
+    g_test_stub_tick += pdMS_TO_TICKS(60000u);
+    exec_weld_end_backstop(true);
+    TEST_CHECK(heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE), "a new firing's K4 is never taken by the old end check");
+    s_exec.state = PROFILE_EXEC_DONE;
+    exec_weld_end_backstop(true);
+    heat_enable_service_pending_release();
+    g3_wiring_done();
+}
+static void test_weld_end_check(void)
+{
+    TEST_SECTION("WELD-REPORT: the end of a firing (K4 kept for the end check, at most the window; nothing at the first look = no delay; a stuck relay is told)");
+    bool held = false;
+    int open_s = weld_end_play(WM_HEALTHY, 1, 30, &held);
+    TEST_CHECK(held && open_s == 1 && s_exec.weld_notice_mask == 0, "healthy zone reading 0 A at the first look: K4 stays held through the end transition and opens on the first tick: no delay");
+    open_s = weld_end_play(WM_NOISE, 3, 30, &held);
+    TEST_CHECK(held && open_s == 1 && s_exec.weld_notice_mask == 0, "noise under the floor on three zones: no delay either");
+    open_s = weld_end_play(WM_FALLING, 1, 30, &held);
+    TEST_CHECK(held && open_s >= 2 && open_s <= 13 && s_exec.weld_notice_mask == 0, "the last pulse's current falling with a 10 s time constant: K4 opens when the window ends (12 s at most), no notice");
+    open_s = weld_end_play(WM_STUCK0, 1, 30, &held);
+    TEST_CHECK(held && open_s >= 10 && open_s <= 13 && s_exec.weld_notice_mask == 0x01, "a relay stuck on after the firing: K4 opens after the window, the notice names zone 1");
+    open_s = weld_end_play(WM_STUCK_ALL, 3, 30, &held);
+    TEST_CHECK(open_s <= 13 && s_exec.weld_notice_mask == 0x07, "three stuck zones: all named");
+    /* no sensor: no end check armed at the start, K4 released by the transition itself */
+    reset_relay_claim_test_state();
+    arm_heat_enable_as_if_running();
+    g3_wiring_reset();
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.state = PROFILE_EXEC_DONE;
+    s_exec.weld_end_pending = false;
+    release_profile_relay_claim();
+    heat_enable_service_pending_release();
+    TEST_CHECK(!heat_enable_is_granted(), "a firing that was not checked: the DONE transition releases K4 as before");
+    /* a halt or a fault during the hold does not wait, and a pause gave K4 back already */
+    reset_relay_claim_test_state();
+    arm_heat_enable_as_if_running();
+    g3_wiring_reset();
+    s_exec.state = PROFILE_EXEC_FAULTED; /* not DONE: the transition releases at once */
+    s_exec.weld_end_pending = true;
+    release_profile_relay_claim();
+    heat_enable_service_pending_release();
+    TEST_CHECK(!heat_enable_is_granted(), "a FAULTED end releases K4 at once, whatever the end check says");
+    g3_wiring_done();
+}
+
+/* WELD-REPORT: the executor task loop is not host-drivable, so its wiring is pinned by a scan of the comment-stripped sources: the start check ticks right after the per-tick CT refresh and before the zone loop,
+ * apply_relay() holds the relays while it runs, a run start and a resume arm it, the end tick sits in the not-running tail before the K4 backstop, and the DONE end keeps K4 only for a checked firing. */
+static char *weld_read_stripped(const char *rel)
+{
+    char c1[160], c2[160], c3[160];
+    snprintf(c1, sizeof c1, "../drivers/control/%s", rel);
+    snprintf(c2, sizeof c2, "App/drivers/control/%s", rel);
+    snprintf(c3, sizeof c3, "firmware/KilnFW/App/drivers/control/%s", rel);
+    const char *cand[3] = { c1, c2, c3 };
+    char *t = test_read_source_anchored(__FILE__, c1, cand, 3);
+    if (!t) return NULL;
+    char *code = pe_strip_c_comments(t);
+    free(t);
+    return code;
+}
+static void test_weld_call_sites(void)
+{
+    TEST_SECTION("WELD-REPORT: call sites (tick after the CT refresh and before the zone loop; relay hold in apply_relay; arm at run start and resume; end tick before the K4 backstop)");
+    char *ex = weld_read_stripped("profile_executor.c");
+    char *run = weld_read_stripped("profile_executor_run.c");
+    char *stat = weld_read_stripped("profile_executor_status.c");
+    char *rio = weld_read_stripped("profile_executor_relay_io.c");
+    TEST_CHECK(ex && run && stat && rio, "sources readable");
+    if (ex && run && stat && rio) {
+        const char *tick = strstr(ex, "weld_exec_tick(dt_s, s_exec.k4_closed_s)");
+        const char *refresh = tick ? strstr((tick - ex > 200) ? tick - 200 : ex, "guard3_ct_refresh();") : NULL;
+        const char *loop = tick ? strstr(tick, "for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && !run_faulted_this_tick; zi++)") : NULL;
+        TEST_CHECK(refresh && tick && loop && refresh < tick && tick < loop, "the start check ticks once per RUNNING tick right after guard3_ct_refresh(), before the zone loop");
+        const char *hold = tick ? strstr(tick, "exec_weld_hold_pulses(want_relay_on, relay_on_before_tick, cycles_before_tick);") : NULL;
+        TEST_CHECK(hold && loop && hold < loop, "the held pulses are rewound after the check's tick and before the zone loop");
+        TEST_CHECK(strstr(ex, "exec_weld_refuse(s_exec.weld.stuck_mask);") != NULL, "a stuck verdict refuses the start through exec_weld_refuse()");
+        const char *endt = strstr(ex, "if (!exec_weld_end_tick(pre_lock_pico_tripped)) heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE);");
+        TEST_CHECK(strstr(ex, "exec_weld_end_backstop(tick_stale || safety_processor_tripped || safety_link_silent_30s);") != NULL, "the watchdog task runs the second way out of the end hold");
+        TEST_CHECK(strstr(ex, "s_exec.weld_notice_mask &= (uint8_t)~s_exec.weld.clear_mask;") != NULL, "a start check clears only the notices of the zones it looked at");
+        TEST_CHECK(endt != NULL, "the not-running tail runs the end tick before the K4 backstop");
+        TEST_CHECK(strstr(run, "exec_weld_arm_start();") != NULL, "profile_executor_run() arms the start check (firing, power-loss resume and autotune start all come through it)");
+        TEST_CHECK(strstr(stat, "exec_weld_arm_start();") != NULL, "profile_executor_resume() arms the start check (the pause gave K4 back)");
+        TEST_CHECK(strstr(rio, "if (want_on && weld_holding(&s_exec.weld))") != NULL, "apply_relay() holds a zone relay off while the start check runs");
+        TEST_CHECK(strstr(rio, "if (s_exec.state == PROFILE_EXEC_DONE && s_exec.weld_end_pending) {") != NULL, "release_profile_relay_claim() keeps K4 only at the DONE end of a checked firing");
+    }
+    free(ex); free(run); free(stat); free(rio);
+    char *tl = weld_read_stripped("../persist/telemetry_log.c");
+    TEST_CHECK(tl != NULL, "telemetry_log.c readable");
+    if (tl) {
+        TEST_CHECK(strstr(tl, "if ((fst->weld_mask & wb) && !(weld_prev & wb)) {") != NULL && strstr(tl, "EVENT_CODE_FIRING_WELD") != NULL, "telemetry_log emits one history event when a zone bit of the weld notice appears");
+    }
+    free(tl);
+}
+
 /* ctnormdrift: the stored-normal drift notice, driven through guard3_fill_input() exactly as the executor tick does (1 s per call). */
 static void ctn_setup(float stored_a, float live_a)
 {
@@ -15036,6 +15434,7 @@ static void test_nocur_never_gates(void)
         "out->ct_none_mask = (uint8_t)(s_exec.ncn_mask & 0x07u);",
         "if (s_exec.ncn_acc_s[zi] >= NOCUR_SET_S) {", "s_exec.ncn_mask |= bit;", "s_exec.ncn_mask = 0;", "s_exec.ncn_seen_mask = 0;", "s_exec.ncn_ok_mask = 0;",
         "void profile_executor_ncn_run_start(void)", "profile_executor_ncn_run_start();",
+        "s_exec.k4_closed_s = 0.0f;", "const int wv = weld_exec_tick(dt_s, s_exec.k4_closed_s);", /* WELD-REPORT: the stuck-on relay check reads the K4 timer (when to start looking) and restarts it at a start; it is no input to a guard */
         "if (ct_none_zones != 0u && (ct_none_zones & (uint8_t)(ct_none_zones - 1u)) != 0u && (uint8_t)(s_exec.ncn_ok_mask & 0x07u) == ct_none_zones) {",
         "if (s_exec.ncn_estop) out->ct_none_mask |= 0x40u;",
         "const uint8_t ct_none_zones = out->ct_none_mask;",
@@ -28506,6 +28905,13 @@ void run_test_profile_executor_prestart(void)
     test_g4climb_duty_cycle_age();
     test_nocthot_executor();
     test_g4ct_mask_clears();
+    test_weld_start_check();
+    test_weld_never_reads_a_stored_normal();
+    test_weld_first_pulse_is_whole();
+    test_weld_refusal_and_notice();
+    test_weld_end_check();
+    test_weld_end_hold_is_cut_short();
+    test_weld_call_sites();
     test_tcdrop_delta_sources();
     test_d71_review_fixes();
     test_rtnocap_long_ride_through_never_faults();

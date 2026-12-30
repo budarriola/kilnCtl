@@ -27,7 +27,8 @@ Time: a scenario clock `t` (seconds since the scenario was loaded, scaled by the
     "remaining_s": 21600,            // at t = 0; the clock subtracts t in the same states
     "held_back_zone": null,          // zone index that holds the others back, or null
     "finished_short_reason": null,   // text, only for finished_short
-    "cost": 3.42                     // example currency amount so far, or null
+    "cost": 3.42,                    // example currency amount so far, or null
+    "weld_mask": 0                   // optional (WELD-REPORT): zone bits (1 = first zone) of a heater relay found stuck on; the web page and the LCD notice strip show the kiln's sentence
   },
   "temps": [                         // one entry per zone
     {"start_c": 410, "rate_c_per_min": 3.5, "min_c": 20, "max_c": 1230, "wobble_c": 0.6, "duty": 0.8, "current_a": 38.0}
