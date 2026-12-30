@@ -11,6 +11,7 @@
  * task/lifecycle machinery that call into it. */
 
 #include "profile_executor_internal.h"
+#include "executor_guard_rates.h" /* RULEHDR: guard 1 sanity rate and guard 4 band rules, shared with the tests */
 
 #include <math.h>
 
@@ -374,18 +375,7 @@ float profile_executor_guard_zone_ramp_rate(float shared_rate_c_per_s, float cap
 float profile_executor_guard_sanity_rate_ex(float configured_rate_c_per_min, float target_rate_c_per_s,
                                             bool rate_is_stretch)
 {
-    float configured = (configured_rate_c_per_min > 0.0f) ? configured_rate_c_per_min : PROFILE_EXECUTOR_DEFAULT_SANITY_RATE_C_PER_MIN;
-    /* EA C4 (docs/ELEMENT_AGING_PLAN.md F5): a stretched rate is the lagging
-     * zone's own achieved rate, so narrowing guard 1 to it would let a
-     * near-stalled zone demand almost no rise. Keep the configured rate. */
-    if (rate_is_stretch) {
-        return configured;
-    }
-    float ramp_rate_c_per_min = fabsf(target_rate_c_per_s) * 60.0f;
-    if (ramp_rate_c_per_min > 0.0f && ramp_rate_c_per_min < configured) {
-        return ramp_rate_c_per_min;
-    }
-    return configured;
+    return exec_guard_sanity_rate_ex(configured_rate_c_per_min, target_rate_c_per_s, rate_is_stretch); /* the rule itself: executor_guard_rates.h */
 }
 
 float profile_executor_guard_sanity_rate(float configured_rate_c_per_min, float target_rate_c_per_s)
@@ -403,19 +393,7 @@ float profile_executor_guard_sanity_rate(float configured_rate_c_per_min, float 
 float profile_executor_guard_drift_band_c(float configured_drift_c, float lock_band_c, float actual_c,
                                           float raw_c, bool extend)
 {
-    float off = actual_c - raw_c;
-    if (!(off > 0.0f)) {
-        off = 0.0f;
-    }
-    if (off > THERMAL_GUARD_DRIFT_OFFSET_CAP_C) {
-        off = THERMAL_GUARD_DRIFT_OFFSET_CAP_C; /* a larger lead/offset must not widen guard 4 without bound */
-    }
-    /* EA-12 review: guard 4 reads raw_c while the ramp lock and setpoint use actual_c, so the
-     * calibration/lead offset aligns the two frames and is always added (it is not a loosening).
-     * The lock-band extension applies only while the lock holds this zone or the arrival gate
-     * waits. A lock band of 0 means the default 25 C (exec_threshold). */
-    float widened = ramp_assist_drift_band_base_c(configured_drift_c, lock_band_c, extend);
-    return widened + off;
+    return exec_guard_drift_band_c(configured_drift_c, lock_band_c, actual_c, raw_c, extend); /* the rule itself: executor_guard_rates.h */
 }
 
 bool profile_executor_on_off_actuation_gate(bool *actuated_on, float *held_s, bool decided_on,

@@ -12,46 +12,21 @@
 #include "test_common.h"
 #include "../drivers/control/pid.h"
 #include "../drivers/control/pid_fuzzy.h"
+#include "../drivers/control/executor_fuzzy_gain.h"
 #include "../drivers/control/thermal_guard.h"
 #include "../drivers/control/heater_output.h"
 #include "sim_plant.h"
 
-/* Mirrors profile_executor.c's ZONE_CONTROL_MODE_PID_FUZZY per-tick wiring
- * exactly (pid_fuzzy_prepare_gains(), a static function there and so not
- * directly callable from a host test): read error_rate_c_per_s from
- * state->d_filtered as it stands BEFORE this tick's pid_update_terms() call
- * (hazard 1 -- the filtered derivative pid.c already maintains, no dSP/dt
- * term, see pid_fuzzy.c/profile_executor.c's matching comments), compute the
- * fuzzy-adjusted gains, bump-transfer Ki via pid.c's own
- * pid_rescale_integral_for_new_ki() (hazard 3), then call pid_update() with
- * the adjusted gains. *prev_ki starts at 0.0f (matches
- * zone_runtime_t::fuzzy_prev_effective_ki's cold-start convention) and is
- * updated by this call for the caller to pass back in next tick.
- *
- * Caveat: this is a hand-written MIRROR of pid_fuzzy_prepare_gains(), not a
- * call into it -- that function is `static` in profile_executor.c and (like
- * pid_family_zone_tick(), see mandatory-test-1's comment below) is not
- * reachable from a host test without either exposing it or reconstructing
- * zone_runtime_t/s_exec here. Every test in this file that calls
- * fuzzy_tick() is therefore exercising this copy of the wiring, not the
- * production one -- a future change to pid_fuzzy_prepare_gains() (a
- * reordered step, a dropped rescale call, a different signal fed to
- * error_rate_c_per_s) would silently diverge from this mirror and go
- * undetected by every test below. */
+/* One PID_FUZZY control tick as the firing runs it: error_rate_c_per_s is state->d_filtered as it stands BEFORE this tick's update (hazard 1), the gain step is the firing's own
+ * exec_fuzzy_apply_gains() (executor_fuzzy_gain.h, called by pid_fuzzy_prepare_gains()), then pid_update() runs with the adjusted gains. *prev_ki starts at 0.0f (the cold-start
+ * convention of zone_runtime_t::fuzzy_prev_effective_ki) and is updated by this call. The bands are the fixed 20 C / 0.5 C/s a plant model would give. */
 static float fuzzy_tick(pid_state_t *state, const pid_cfg_t *base_cfg, uint8_t strength_pct,
                         float *prev_ki, float setpoint, float measurement, float dt_s, float ff_u)
 {
     float error_c = setpoint - measurement;
     float error_rate_c_per_s = state->d_filtered;
-    float kp, ki, kd;
-    pid_fuzzy_adjust(error_c, error_rate_c_per_s, 20.0f, 0.5f, base_cfg->kp, base_cfg->ki, base_cfg->kd,
-                     strength_pct, &kp, &ki, &kd);
-    pid_rescale_integral_for_new_ki(state, *prev_ki, ki);
-    *prev_ki = ki;
     pid_cfg_t adjusted = *base_cfg;
-    adjusted.kp = kp;
-    adjusted.ki = ki;
-    adjusted.kd = kd;
+    exec_fuzzy_apply_gains(state, base_cfg, error_c, error_rate_c_per_s, 20.0f, 0.5f, strength_pct, prev_ki, &adjusted);
     return pid_update(state, &adjusted, setpoint, measurement, dt_s, ff_u, ff_u);
 }
 
@@ -354,5 +329,26 @@ void run_test_closed_loop(void)
                 guard_tripped_f, (int)trip_reason_f, trip_step_f, guard_state_f.detail);
         TEST_CHECK(!guard_tripped_f, detail_f);
         TEST_CHECK_NEAR(plant_f.sensor_c, setpoint_c, 10.0, "fuzzy mode settles within 10C of setpoint after 4 simulated hours, same as classic PID");
+    }
+
+    /* RULEHDR: the shared gain step itself: the integral is rescaled for the new Ki (keeping Ki * integral) and the previous Ki becomes the new one. */
+    {
+        pid_cfg_t base = {0};
+        base.kp = 0.1f; base.ki = 0.02f; base.kd = 0.0f;
+        pid_state_t st;
+        pid_reset(&st);
+        st.integral = 10.0f;
+        float prev_ki = base.ki;
+        pid_cfg_t out = base;
+        exec_fuzzy_apply_gains(&st, &base, 40.0f, 0.5f, 20.0f, 0.5f, 100, &prev_ki, &out);
+        TEST_CHECK(out.ki != base.ki, "precondition: at full strength this error/rate changes Ki");
+        TEST_CHECK(prev_ki == out.ki, "the previous Ki becomes the new effective Ki");
+        TEST_CHECK_NEAR(st.integral * out.ki, 10.0f * base.ki, 1e-4, "the integral is rescaled for the new Ki: Ki * integral is kept");
+        pid_cfg_t zero_out = base;
+        float prev_zero = 0.0f;
+        pid_reset(&st);
+        st.integral = 10.0f;
+        exec_fuzzy_apply_gains(&st, &base, 40.0f, 0.5f, 20.0f, 0.5f, 0, &prev_zero, &zero_out);
+        TEST_CHECK(zero_out.kp == base.kp && zero_out.ki == base.ki && zero_out.kd == base.kd && st.integral == 10.0f, "strength 0 gives the base gains bit for bit and leaves the integral alone");
     }
 }

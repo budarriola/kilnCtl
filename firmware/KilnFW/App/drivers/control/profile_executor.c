@@ -4,6 +4,9 @@
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR (RAM-04, 2026-10-16: task-only data, no ISR/DMA/cache-off access) */
 #include "profile_executor.h"
 #include "profile_executor_internal.h"
+#include "executor_approach_cap.h" /* RULEHDR: the executor rules shared with the tests: approach-rate cap, ramp-lock decision, ramp stepping */
+#include "executor_ramp_lock.h"
+#include "executor_ramp_step.h"
 
 #include <assert.h>
 #include <math.h>
@@ -1270,19 +1273,6 @@ static void profile_executor_account_relay_starvation(zone_runtime_t *z, float d
 
 /* ---- control task ----------------------------------------------------------- */
 
-/* Accumulate one tick's measured dt into a whole-second counter without
- * per-tick rounding loss: the sub-second remainder carries in *rem_ms
- * (firing review 2026-10-09 item 3; the old (uint32_t)(dt_s + 0.5f) per tick
- * let a 0.4 s tick add 0 and a 0.6 s tick add 1, drifting elapsed time and so
- * dwell/rule timing). NaN/negative/absurd dt adds nothing. */
-static void exec_elapsed_accumulate(uint32_t *seconds, uint16_t *rem_ms, float dt_s)
-{
-    if (!(dt_s > 0.0f) || dt_s > 3600.0f) return;
-    uint32_t ms = (uint32_t)(dt_s * 1000.0f + 0.5f) + (uint32_t)*rem_ms;
-    *seconds += ms / 1000u;
-    *rem_ms = (uint16_t)(ms % 1000u);
-}
-
 /* Not inlined into executor_task_entry(): its frame is at the stack budget ceiling (check_executor_task_stack_budget). */
 #if defined(__GNUC__)
 static __attribute__((noinline)) void exec_tick_account(uint32_t dt_ms, float dt_s)
@@ -1987,13 +1977,13 @@ void executor_task_entry(void *arg)
              * commanded duty). !sensor_ok[zi] still holds the lock exactly
              * as before -- an invalid reading says nothing about direction
              * and must still stop the ramp. */
-            if (!sensor_ok[zi] || ((s_exec.target_c + fminf(s_exec.zones[zi].trim_applied_c, 0.0f)) - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {
+            if (exec_ramp_lock_zone_held(sensor_ok[zi], s_exec.target_c, s_exec.zones[zi].trim_applied_c, s_exec.zones[zi].actual_c, EXEC_RAMP_LOCK_BAND_C(zi))) {
                 lock_ok = false;
                 lagging |= (uint8_t)(1u << zi);
             }
         }
-        /* WP-WZ: weak-zone equal-miss release (profile_executor_weak_release.h). Runs on the loop result (the loop itself is
-         * mirror-checked), drops released zones from the hold and may release more. */
+        /* WP-WZ: weak-zone equal-miss release (profile_executor_weak_release.h). Runs on the loop result (the zone decision is
+         * exec_ramp_lock_zone_held()), drops released zones from the hold and may release more. */
         ridethru_filter_lock(&lock_ok, &lagging); /* decision 71: a ride-through zone's dead reading must not hold the schedule */
         weak_release_exec_tick(&s_exec, sensor_ok, &lock_ok, &lagging, ramp_assist_cfg_enabled(), ramp_assist_cfg_stretch_max_pct(), dt_s);
         weak_release_lead_tick(&s_exec, sensor_ok, dt_s); /* weaktop: lead back-off while a lagging zone holds the schedule; ends the heating when the lead heat work meets the laggard's shortfall */
@@ -2165,43 +2155,12 @@ void executor_task_entry(void *arg)
                    exec_hold_over_under_lock(&s_exec, ramp_assist_on, ramp_assist_cfg_stretch_max_pct())) { /* the ramp lock must not hide the +0.20 cone end of the peak hold */
             exec_elapsed_accumulate(&s_exec.segment_elapsed_s, &s_exec.segment_elapsed_rem_ms, dt_s);
             if (!s_exec.dwelling) {
-                float new_target;
-                if (seg->ramp_c_per_hr <= 0.0f) {
-                    new_target = seg->target_c;
-                } else {
-                    /* PID_EXPANSION_PLAN.md sec 7.2: while stretched_this_tick,
-                     * advance at the achievable rate instead of the commanded
-                     * one -- everything else below (the "reached" clamp to
-                     * seg->target_c, the dwelling handoff) is identical either
-                     * way, so the next segment's own target/shape is read
-                     * fresh from s_exec.profile once this one arrives and is
-                     * untouched by which rate got it there. */
-                    /* Stretch cap (owner 2026-12-14): never faster than commanded. */
-                    float direction = (seg->target_c >= s_exec.target_c) ? 1.0f : -1.0f;
-                    float rate_c_per_hr = seg->ramp_c_per_hr;
-                    if (stretched_this_tick) {
-                        /* never faster than commanded; heating: gap-capped (see ramp_assist_stretch_target_c) */
-                        new_target = ramp_assist_stretch_target_c(s_exec.target_c, direction, stretch_rate_c_per_s,
-                                                                  seg->ramp_c_per_hr / 3600.0f, dt_s, stretch_cap_c);
-                        /* the advance actually made, so feedforward and guard 1 see the real rise (a capped tick is 0) */
-                        rate_c_per_hr = fabsf(new_target - s_exec.target_c) * 3600.0f / dt_s;
-                    } else {
-                        new_target = s_exec.target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
-                    }
-                    bool reached = (direction > 0.0f) ? (new_target >= seg->target_c) : (new_target <= seg->target_c);
-                    if (reached) {
-                        new_target = seg->target_c;
-                    } else {
-                        /* The rate actually driving target_c this tick,
-                         * signed and in the units the feedforward term
-                         * wants -- the stretched rate while stretched, same
-                         * as before otherwise. Only claimed while the ramp
-                         * still has distance left to run: the tick that
-                         * arrives at the segment target is already a partial
-                         * one, and the ticks after it are a dwell. */
-                        s_exec.target_rate_c_per_s = direction * rate_c_per_hr / 3600.0f;
-                    }
-                }
+                bool ramp_reached = false;
+                float ramp_rate_c_per_s = 0.0f;
+                /* PID_EXPANSION_PLAN.md sec 7.2: while stretched_this_tick the target advances at the achievable rate instead of the commanded one; the 'reached' clamp to seg->target_c and the dwelling handoff below are identical either way. */
+                float new_target = exec_ramp_step_target_c(s_exec.target_c, seg->target_c, seg->ramp_c_per_hr, stretched_this_tick, stretch_rate_c_per_s, stretch_cap_c, dt_s, &ramp_reached, &ramp_rate_c_per_s);
+                /* The rate actually driving target_c this tick, signed, in the units the feedforward term wants. Only claimed while the ramp still has distance left: the tick that arrives is already a partial one, and the ticks after it are a dwell. */
+                if (!ramp_reached) s_exec.target_rate_c_per_s = ramp_rate_c_per_s;
                 s_exec.target_c = new_target;
                 if (s_exec.target_c == seg->target_c) {
                     s_exec.dwelling = true;
@@ -2467,28 +2426,7 @@ void executor_task_entry(void *arg)
             zone_runtime_t *z = &s_exec.zones[zi];
             float cap_c_per_hr = 0.0f;
             (void)zones_config_get_approach_rate_cap_c_per_hr(zi, &cap_c_per_hr);
-            if (cap_c_per_hr <= 0.0f) {
-                z->effective_target_c = s_exec.target_c;
-                continue;
-            }
-            if (!isfinite(z->effective_target_c)) {
-                /* First tick this zone has ever been active under a cap
-                 * (freshly activated mid-run, or a stale NAN somehow
-                 * survived -- defensive) -- snap rather than climb from an
-                 * undefined starting point. profile_executor_run.c already
-                 * seeds this at run start for the normal case. */
-                z->effective_target_c = s_exec.target_c;
-                continue;
-            }
-            float max_step_c = cap_c_per_hr * (dt_s / 3600.0f);
-            float delta_c = s_exec.target_c - z->effective_target_c;
-            if (delta_c > max_step_c) {
-                delta_c = max_step_c;
-            } else if (delta_c < -max_step_c) {
-                delta_c = -max_step_c;
-            }
-            if (s_exec.wzr_lowered && delta_c > 0.0f) delta_c = 0.0f; /* after a rule end the cap never raises a base setpoint (no rise is commanded) */
-            z->effective_target_c += delta_c;
+            z->effective_target_c = exec_approach_cap_next_target_c(z->effective_target_c, s_exec.target_c, cap_c_per_hr, dt_s, s_exec.wzr_lowered);
         }
 
         zone_trim_applied_tick(dt_s); /* WP6a: slew each zone's applied peak trim (all zeros: no-op) */

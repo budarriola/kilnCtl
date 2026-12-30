@@ -15,6 +15,7 @@
 #include "esp_log.h"
 #include "adaptive_tune.h" /* adaptive_tune_get_fuzzy_confidence_c()/_floor_now() -- sec 3 gate */
 #include "pid_fuzzy.h"
+#include "executor_fuzzy_gain.h" /* RULEHDR: the fuzzy gain step, shared with the closed-loop tests */
 #include "pid_fuzzy_confidence.h" /* pid_fuzzy_confidence_cap_l()/_strength_pct(), oscillation backstop */
 #include "zones_config_accessors.h"
 #include "zones_config_json.h" /* zones_config_get_fuzzy_strength_pct(), MAX31856_CHANNEL_COUNT */
@@ -466,13 +467,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
  * on invented numbers). Computed at use time, not persisted -- no
  * ZONES_CFG_VERSION bump needed.
  *
- * A separate function (not inlined into pid_fuzzy_prepare_gains() below) so
- * fuzzy_gain_mirror_drift_check.py's statement-for-statement mirror
- * comparison against test_closed_loop.c's hand-written fuzzy_tick() sees
- * one call here, the same shape as the strength_pct resolution it already
- * folds to a single token, instead of a multi-statement block with nested
- * control flow the mirror (which has no zone_runtime_t/model concept at
- * all) has no equivalent for. */
+ * A separate function so pid_fuzzy_prepare_gains() below stays one straight line. */
 static bool resolve_fuzzy_bands(const zone_runtime_t *z, uint8_t zi,
                                 float *out_error_band_c, float *out_rate_band_c_per_s)
 {
@@ -488,9 +483,7 @@ static bool resolve_fuzzy_bands(const zone_runtime_t *z, uint8_t zi,
  * zone that has simply never been autotuned), that this zone's fuzzy layer is
  * disabled for lack of an identified plant model. A separate function for the
  * same reason resolve_fuzzy_bands() above is one: keeps pid_fuzzy_prepare_
- * gains()'s body free of the braced control flow fuzzy_gain_mirror_drift_
- * check.py's statement splitter cannot tolerate (see that check's own
- * split_statements() docstring). */
+ * gains()'s body free of braced control flow. */
 static void log_fuzzy_disabled_no_model_once(uint8_t zi)
 {
     static bool s_warned_fuzzy_disabled_no_model[MAX31856_CHANNEL_COUNT];
@@ -565,13 +558,7 @@ void pid_fuzzy_prepare_gains(zone_runtime_t *z, uint8_t zi, bool harvest_freeze,
      * Logged once per zone per boot so the operator can tell fuzzy is
      * inactive and why (log_fuzzy_disabled_no_model_once() above), not
      * silently indistinguishable from an operator-configured strength_pct=0.
-     *
-     * Both statements below are single-line `if` bodies (no braces) so
-     * fuzzy_gain_mirror_drift_check.py's split_statements() -- which assumes
-     * no nested compound statements in this fragment -- still sees plain
-     * ';'-terminated statements; the mirror has no model concept at all, so
-     * both are dropped entirely in that check's normalization (PROD_ONLY_
-     * STMT_RES), the same treatment strength_pct's own derivation gets. */
+     */
     float error_band_c = 0.0f, rate_band_c_per_s = 0.0f;
     bool bands_from_model = resolve_fuzzy_bands(z, zi, &error_band_c, &rate_band_c_per_s);
     if (!bands_from_model) strength_pct = 0;
@@ -621,24 +608,8 @@ void pid_fuzzy_prepare_gains(zone_runtime_t *z, uint8_t zi, bool harvest_freeze,
     if (osc_just_tripped) adaptive_tune_fuzzy_confidence_floor_now(zi);
     if (z->fuzzy_osc.tripped_this_firing) strength_pct = 0;
 
-    float adj_kp = z->pid_cfg.kp, adj_ki = z->pid_cfg.ki, adj_kd = z->pid_cfg.kd;
-    pid_fuzzy_adjust(error_c, error_rate_c_per_s, error_band_c, rate_band_c_per_s,
-                     z->pid_cfg.kp, z->pid_cfg.ki, z->pid_cfg.kd,
-                     strength_pct, &adj_kp, &adj_ki, &adj_kd);
-
-    /* Hazard 3's bump transfer, via pid.c's own pid_rescale_integral_for_new_ki()
-     * (see its header comment for why this is the right tool, not
-     * pid_seed_bumpless()). z->fuzzy_prev_effective_ki starting at 0.0f on a
-     * cold start/mode change/reseed makes this a no-op right after any of
-     * those -- pid_reset()/pid_seed_bumpless() already gave the integral a
-     * correct starting value for THAT discontinuity, so rescaling again on
-     * top of a value just deliberately set would be wrong, not extra-safe. */
-    pid_rescale_integral_for_new_ki(&z->pid_state, z->fuzzy_prev_effective_ki, adj_ki);
-    z->fuzzy_prev_effective_ki = adj_ki;
-
-    out_cfg->kp = adj_kp;
-    out_cfg->ki = adj_ki;
-    out_cfg->kd = adj_kd;
+    /* Hazard 3's bump transfer lives in the shared step (executor_fuzzy_gain.h): z->fuzzy_prev_effective_ki starting at 0.0f on a cold start/mode change/reseed makes it a no-op right after any of those. */
+    exec_fuzzy_apply_gains(&z->pid_state, &z->pid_cfg, error_c, error_rate_c_per_s, error_band_c, rate_band_c_per_s, strength_pct, &z->fuzzy_prev_effective_ki, out_cfg);
 }
 
 /* How long the PC link may stay silent before a running firing is aborted.

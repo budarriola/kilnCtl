@@ -59,6 +59,7 @@
 // through -- the constraint holds by construction, not by an added runtime
 // check.
 #include "profile_executor_internal.h"
+#include "executor_guard_rates.h" /* RULEHDR: guard 4 band rule, shared with the tests */
 #include "zone_guard_floor.h" /* ONESETUP */
 #include "profile_trims.h" /* profile_peak_segment_index() */
 
@@ -106,10 +107,7 @@ void ramp_assist_zone_lag_tick_ex(zone_runtime_t *z, bool lagging_now, float dt_
 
 float ramp_assist_drift_band_base_c(float configured_drift_c, float lock_band_c, bool extend)
 {
-    float base = (configured_drift_c > 0.0f) ? configured_drift_c : THERMAL_GUARD_DRIFT_HYSTERESIS_C;
-    float lock = (lock_band_c > 0.0f) ? lock_band_c : PROFILE_EXECUTOR_RAMP_LOCK_BAND_C;
-    float ext = lock + THERMAL_GUARD_DRIFT_LOCK_EXTEND_C;
-    return (extend && ext > base) ? ext : base;
+    return exec_guard_drift_band_base_c(configured_drift_c, lock_band_c, extend); /* the rule itself: executor_guard_rates.h */
 }
 
 /* actual + guard 4's lock-widened limit - 2 C. Guard 4 reads raw_c, and profile_executor_guard_drift_band_c adds the offset (actual - raw)

@@ -2,9 +2,7 @@
 firmware/KilnFW/App/drivers file by name.
 
 Several of this directory's drift-guard / fingerprint checks
-(approach_rate_cap_mirror_drift_check.py, fuzzy_gain_mirror_drift_check.py,
-ramp_lock_decision_mirror_drift_check.py, ramp_stepping_gate_mirror_drift_check.py,
-frame_a_offset_drift_check.py, power_diag_flag_mirror_drift_check.py,
+(frame_a_offset_drift_check.py, power_diag_flag_mirror_drift_check.py,
 wire_protocol_fingerprint_check.py) used to build a flat
 ``repo_root / "firmware/KilnFW/App/drivers/<name>"`` path by hand.
 firmware/KilnFW/App/drivers/ is being split into layer subdirectories

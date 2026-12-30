@@ -1115,6 +1115,7 @@ static zone_control_mode_t g_stub_control_mode[MAX31856_CHANNEL_COUNT];
  * any existing test's ground: see test_mode_state_check_rule2_no_false_
  * positive_on_faulted_zone_mode_switch(). */
 static bool g_stub_control_mode_read_ok = false;
+static int g_stub_control_mode_reads_left = -1; /* >= 0: that many reads succeed, then every read fails (thermo_count shrank meanwhile); -1: no limit */
 
 bool zones_config_get_control_mode(uint8_t zone_index, zone_control_mode_t *out_mode)
 {
@@ -1122,6 +1123,8 @@ bool zones_config_get_control_mode(uint8_t zone_index, zone_control_mode_t *out_
         *out_mode = (zone_index < MAX31856_CHANNEL_COUNT) ? g_stub_control_mode[zone_index]
                                                             : ZONE_CONTROL_MODE_OFF;
     }
+    if (g_stub_control_mode_reads_left == 0) return false;
+    if (g_stub_control_mode_reads_left > 0) g_stub_control_mode_reads_left--;
     return g_stub_control_mode_read_ok;
 }
 
@@ -9279,6 +9282,14 @@ static void test_fuzzy_prepare_gains_matches_pid_fuzzy_adjust_directly(void)
     TEST_CHECK(out.kp > 1.0f, "POS/large error at STEADY rate must nudge Kp UP, per the rule table");
     TEST_CHECK(out.ki == 0.02f, "POS/large error at STEADY rate must leave Ki UNCHANGED, per the rule table");
     TEST_CHECK(out.kd == 2.0f, "POS/large error at STEADY rate must leave Kd UNCHANGED, per the rule table");
+
+    /* RULEHDR: the same with a rate that is not 0, so the wiring rate = pid_state.d_filtered is judged too. */
+    z.pid_state.d_filtered = model_rate_band;
+    pid_fuzzy_prepare_gains(&z, 0, false, 1.0f, &out);
+    const float steady_kp = expect_kp, steady_ki = expect_ki, steady_kd = expect_kd;
+    pid_fuzzy_adjust(300.0f, model_rate_band, model_error_band, model_rate_band, 1.0f, 0.02f, 2.0f, PID_FUZZY_CONFIDENCE_S_MAX_PCT, &expect_kp, &expect_ki, &expect_kd);
+    TEST_CHECK(expect_kp != steady_kp || expect_ki != steady_ki || expect_kd != steady_kd, "precondition: this rate gives other gains than a steady one");
+    TEST_CHECK(out.kp == expect_kp && out.ki == expect_ki && out.kd == expect_kd, "with a rate, the gains equal a direct pid_fuzzy_adjust() call with that rate");
 }
 
 static void test_fuzzy_prepare_gains_nan_strength_falls_back_to_base_not_large(void)
@@ -10993,10 +11004,17 @@ static void test_wp6a_executor_wires_trim_tick_before_control_pass(void)
     free(src);
     TEST_CHECK(code != NULL, "strip comments");
     if (code == NULL) return;
-    const char *cap = strstr(code, "z->effective_target_c += delta_c;");
+    const char *cap = strstr(code, "exec_approach_cap_next_target_c(z->effective_target_c");
     const char *trim = strstr(code, "zone_trim_applied_tick(dt_s);");
     const char *ff = strstr(code, "zone_refresh_ff_model_at(zi, zone_commanded_setpoint_c(&s_exec.zones[zi], zi));");
     TEST_CHECK(cap && trim && ff && cap < trim && trim < ff, "zone_trim_applied_tick(dt_s) sits between the two");
+    /* RULEHDR: the shared rules are only as good as what the tick hands them, and their own tests cannot see that. */
+    TEST_CHECK(strstr(code, "if (exec_ramp_lock_zone_held(sensor_ok[zi], s_exec.target_c, s_exec.zones[zi].trim_applied_c, s_exec.zones[zi].actual_c, EXEC_RAMP_LOCK_BAND_C(zi))) {") != NULL,
+               "the ramp lock decides on the zone's own sensor, applied trim, reading and band");
+    TEST_CHECK(strstr(code, "} else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling) ||") != NULL,
+               "the schedule advances while the lock is open or the ramp is stretched");
+    TEST_CHECK(strstr(code, "exec_ramp_step_target_c(s_exec.target_c, seg->target_c, seg->ramp_c_per_hr, stretched_this_tick, stretch_rate_c_per_s, stretch_cap_c, dt_s, &ramp_reached, &ramp_rate_c_per_s)") != NULL,
+               "the ramp step gets this tick's stretch decision, rate and cap");
     free(code);
 }
 
@@ -31307,6 +31325,107 @@ static void test_onesetup_every_field_start_and_reload(void)
     s_test_zones_config_valid = false;
 }
 
+/* RULEHDR: for the same stored settings a start and a reload give the same guard settings, field by field (every field zone_guard_cfg_for_zone() fills, including the limits,
+ * the sanity rate, guard 8's neighbour difference and the arrival band the reload used to leave alone). Order as production runs it: start under settings A, change the store to B,
+ * reload, then compare with a fresh start under B. */
+static void onesetup_guard_fields_equal(const char *when, const thermal_guard_cfg_t *a, const thermal_guard_cfg_t *b)
+{
+    char why[160];
+#define RULEHDR_SAME(f) \
+    do { \
+        snprintf(why, sizeof why, "%s: %s is the same after a reload as after a start (%.4f vs %.4f)", when, #f, (double)a->f, (double)b->f); \
+        TEST_CHECK(a->f == b->f, why); \
+    } while (0)
+    RULEHDR_SAME(max_temp_c);
+    RULEHDR_SAME(min_temp_c);
+    RULEHDR_SAME(sanity_rate_c_per_min);
+    RULEHDR_SAME(wrong_dir_window_s);
+    RULEHDR_SAME(wrong_dir_rate_c_per_min);
+    RULEHDR_SAME(off_settle_s);
+    RULEHDR_SAME(runaway_rate_c_per_min);
+    RULEHDR_SAME(runaway_margin_c);
+    RULEHDR_SAME(drift_period_s);
+    RULEHDR_SAME(sensor_fault_debounce_ticks);
+    RULEHDR_SAME(frozen_window_s);
+    RULEHDR_SAME(cross_zone_max_delta_c);
+    RULEHDR_SAME(cross_zone_period_s);
+    RULEHDR_SAME(progress_duty_min);
+    RULEHDR_SAME(progress_window_s);
+    RULEHDR_SAME(drift_hysteresis_c);
+    RULEHDR_SAME(frozen_eps_c);
+    RULEHDR_SAME(progress_band_c);
+#undef RULEHDR_SAME
+    /* 18 fields above + the 2 the executor computes per tick (climb_window_floor_s, drift_below_hysteresis_c). A new guard setting changes the size: add it to the reload, to the list above and to
+     * onesetup_store(), then to this count. */
+    TEST_CHECK(sizeof(thermal_guard_cfg_t) == 20u * sizeof(float), "every field of thermal_guard_cfg_t is compared (a new field must be added here)");
+    TEST_CHECK(memcmp(a, b, sizeof *a) == 0, "the whole guard configuration is the same after a reload as after a start");
+}
+
+static void test_rulehdr_start_and_reload_give_the_same_guard_settings(void)
+{
+    TEST_SECTION("RULEHDR: a start and a reload give the same guard settings for the same stored settings, field by field; a narrower arrival band restarts guard 1/2's window, a wider one does not");
+    monitor_only_tick_setup(false);
+    const uint8_t mask_save0 = g_stub_thermo_mask[0], mask_save1 = g_stub_thermo_mask[1];
+    const bool mode_ok_save = g_stub_control_mode_read_ok;
+    set_test_thermo_reading(0, 100.0f);
+    set_test_thermo_reading(1, 100.0f);
+    char err[300] = {0};
+    for (int pass = 0; pass < 2; pass++) { /* pass 0: the band narrows 9 -> 4.5; pass 1: it widens 4.5 -> 9 */
+        const float band_a = (pass == 0) ? 9.0f : 4.5f, band_b = (pass == 0) ? 4.5f : 9.0f;
+        onesetup_store(0.0f);
+        g_stub_max_temp_c[0] = 1300.0f;
+        g_stub_progress_band_c[0] = band_a;
+        s_exec.state = PROFILE_EXEC_IDLE;
+        bool ok = profile_executor_run(0, err, sizeof err);
+        TEST_CHECK(ok && s_exec.state == PROFILE_EXEC_RUNNING, ok ? "started under settings A" : err);
+        onesetup_store(1.0f); /* every other field differs too */
+        g_stub_max_temp_c[0] = 1310.0f;
+        g_stub_progress_band_c[0] = band_b;
+        s_exec.zones[0].guard_state.progress_window_active = true;
+        s_exec.zones[0].guard_state.progress_window_elapsed_s = 123.0f;
+        g_stub_control_mode_read_ok = true; /* the read must SUCCEED, or reload_zone_config() early-returns */
+        (void)reload_zone_config(0);
+        thermal_guard_cfg_t reloaded = s_exec.zones[0].guard_cfg;
+        const bool window_active = s_exec.zones[0].guard_state.progress_window_active;
+        const float window_elapsed = s_exec.zones[0].guard_state.progress_window_elapsed_s;
+        /* The same settings saved again change nothing: a repeated save never restarts the window. */
+        s_exec.zones[0].guard_state.progress_window_active = true;
+        TEST_CHECK(!reload_zone_config(0) && s_exec.zones[0].guard_state.progress_window_active, "saving the same settings again changes nothing and does not restart the window");
+        /* The zone's settings go away between the first read and the guard settings: the running limits stay, never "no limit". */
+        const float max_store = g_stub_max_temp_c[0], delta_store = g_stub_cross_delta_c[0];
+        g_stub_max_temp_c[0] = g_stub_cross_delta_c[0] = 0.0f;
+        g_stub_control_mode_reads_left = 1;
+        (void)reload_zone_config(0);
+        g_stub_control_mode_reads_left = -1;
+        TEST_CHECK(memcmp(&s_exec.zones[0].guard_cfg, &reloaded, sizeof reloaded) == 0 && reloaded.max_temp_c == 1310.0f, "a failed read during a reload leaves every running guard setting as it was");
+        g_stub_max_temp_c[0] = max_store;
+        g_stub_cross_delta_c[0] = delta_store;
+        if (pass == 0) {
+            TEST_CHECK(!window_active, "a narrower arrival band restarts guard 1/2's progress window (the next tick takes a fresh start reading)");
+        } else {
+            TEST_CHECK(window_active && window_elapsed == 123.0f, "a wider arrival band leaves the running progress window and its count alone");
+        }
+        profile_executor_halt();
+        s_exec.state = PROFILE_EXEC_IDLE;
+        ok = profile_executor_run(0, err, sizeof err);
+        TEST_CHECK(ok && s_exec.state == PROFILE_EXEC_RUNNING, ok ? "started under settings B" : err);
+        onesetup_guard_fields_equal(pass == 0 ? "narrower band" : "wider band", &reloaded, &s_exec.zones[0].guard_cfg);
+        profile_executor_halt();
+    }
+    g_stub_control_mode_read_ok = mode_ok_save;
+    memset(g_stub_guard_thr, 0, sizeof g_stub_guard_thr);
+    memset(g_stub_guard_extra, 0, sizeof g_stub_guard_extra);
+    g_stub_guard_extra_present = false;
+    g_stub_cross_delta_c[0] = g_stub_cross_delta_c[1] = 0.0f;
+    g_stub_sanity_rate = g_stub_progress_band_c[0] = 0.0f;
+    g_stub_max_temp_c[0] = 0.0f;
+    g_stub_heater_window_ms = g_stub_heater_min_on_ms = g_stub_heater_min_off_ms = 0.0f;
+    g_stub_thermo_mask[0] = mask_save0;
+    g_stub_thermo_mask[1] = mask_save1;
+    s_test_profiles_http_get_ok = false;
+    s_test_zones_config_valid = false;
+}
+
 static void test_e3i_start_refusal_and_nominal_dt(void)
 {
     TEST_SECTION("E3i: a bootstrap zone with no valid max temperature refuses the start; the module sees the nominal dt");
@@ -31553,6 +31672,7 @@ static void run_test_e3g(void)
     test_atwin_cold_cap_renders_at_zone_timing();
     test_atwin_start_refused_when_zones_apart();
     test_onesetup_every_field_start_and_reload();
+    test_rulehdr_start_and_reload_give_the_same_guard_settings();
     test_e3i_bumpless_gain_change();
     test_e3i_cap_lift_without_gain_change();
     test_e3i_cold_cap_is_hard();

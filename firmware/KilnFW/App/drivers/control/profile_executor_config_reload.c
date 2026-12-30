@@ -195,40 +195,16 @@ bool reload_zone_config(uint8_t zi)
      * envelope this firing ran under is not the one the zone is configured
      * with today. Note this can only ever change what trips NEXT tick -- an
      * already-latched trip is untouched (see this function's header). */
-    float max_temp_c = 0.0f, min_temp_c = -20.0f;
-    if (zones_config_get_temp_limits(zi, &max_temp_c, &min_temp_c)) {
-        if (max_temp_c != z->guard_cfg.max_temp_c) {
-            ESP_LOGW(PE_TAG, "OPERATOR ACTION MID-FIRING: zone %u guard max_temp_c %.1f -> %.1f",
-                     zi, (double)z->guard_cfg.max_temp_c, (double)max_temp_c);
-            z->guard_cfg.max_temp_c = max_temp_c;
-            changed = true;
-        }
-        if (min_temp_c != z->guard_cfg.min_temp_c) {
-            ESP_LOGW(PE_TAG, "OPERATOR ACTION MID-FIRING: zone %u guard min_temp_c %.1f -> %.1f",
-                     zi, (double)z->guard_cfg.min_temp_c, (double)min_temp_c);
-            z->guard_cfg.min_temp_c = min_temp_c;
-            changed = true;
-        }
-    }
-
-    float sanity_rate = 0.0f;
-    if (zones_config_get_sanity_rate(zi, &sanity_rate)) {
-        float applied = (sanity_rate > 0.0f) ? sanity_rate : PROFILE_EXECUTOR_DEFAULT_SANITY_RATE_C_PER_MIN;
-        if (applied != z->guard_cfg.sanity_rate_c_per_min) {
-            ESP_LOGW(PE_TAG, "OPERATOR ACTION MID-FIRING: zone %u guard sanity_rate_c_per_min %.3f -> %.3f",
-                     zi, (double)z->guard_cfg.sanity_rate_c_per_min, (double)applied);
-            z->guard_cfg.sanity_rate_c_per_min = applied;
-            changed = true;
-        }
-    }
-
-    /* TODO.md 6A.3's remaining named thresholds -- same "raw pass-through,
-     * thermal_guard.c owns the 0->default substitution" reasoning as run()'s
-     * own guard_cfg build above, and the same loud-logging-per-field
-     * discipline as every other guard threshold in this function. */
+    /* RULEHDR: what a fresh start would load, from the same function (zone_guard_cfg_for_zone(): limits, sanity rate, the eight thresholds, the five overrides, guard 8's
+     * neighbour difference, the arrival band), so a start and a reload cannot disagree on any guard setting. Each field that differs is applied and logged by name. */
     {
-        thermal_guard_cfg_t nc; /* ONESETUP: what a fresh start would load: the same function */
-        zone_guard_cfg_for_zone(zi, true, &nc);
+    thermal_guard_cfg_t nc; /* scoped: the frame must not grow */
+    zone_guard_cfg_for_zone(zi, true, &nc);
+    /* A failed read must not loosen a limit: zone_guard_cfg_for_zone() fills a field it could not read with 0 (no maximum temperature, no neighbour difference). Every getter fails for a
+     * zone index past thermo_count, which another task may shrink after the check at the top of this function, so ask again before anything is applied. */
+    if (!zones_config_get_control_mode(zi, &mode)) {
+        ESP_LOGE(PE_TAG, "zone %u: the settings went away while they were read -- its guard settings stay as they were", zi);
+    } else {
         {
 #define RELOAD_GUARD_FIELD(field, new_val, fmt)                                                          \
             if ((new_val) != z->guard_cfg.field) {                                                       \
@@ -237,6 +213,9 @@ bool reload_zone_config(uint8_t zi)
                 z->guard_cfg.field = (new_val);                                                           \
                 changed = true;                                                                           \
             }
+            RELOAD_GUARD_FIELD(max_temp_c, nc.max_temp_c, "%.1f")
+            RELOAD_GUARD_FIELD(min_temp_c, nc.min_temp_c, "%.1f")
+            RELOAD_GUARD_FIELD(sanity_rate_c_per_min, nc.sanity_rate_c_per_min, "%.3f")
             RELOAD_GUARD_FIELD(wrong_dir_window_s, nc.wrong_dir_window_s, "%.1f")
             RELOAD_GUARD_FIELD(wrong_dir_rate_c_per_min, nc.wrong_dir_rate_c_per_min, "%.3f")
             RELOAD_GUARD_FIELD(off_settle_s, nc.off_settle_s, "%.1f")
@@ -245,32 +224,39 @@ bool reload_zone_config(uint8_t zi)
             RELOAD_GUARD_FIELD(drift_period_s, nc.drift_period_s, "%.1f")
             RELOAD_GUARD_FIELD(sensor_fault_debounce_ticks, nc.sensor_fault_debounce_ticks, "%.0f")
             RELOAD_GUARD_FIELD(frozen_window_s, nc.frozen_window_s, "%.1f")
-            {
-                /* The five v8 overrides reload mid-firing on exactly the same terms as the eight above: an operator who widens a window during a run must see it take effect, and logged. */
-                {
-                    RELOAD_GUARD_FIELD(progress_duty_min, nc.progress_duty_min, "%.3f")
-                    RELOAD_GUARD_FIELD(progress_window_s, nc.progress_window_s, "%.1f")
-                    RELOAD_GUARD_FIELD(drift_hysteresis_c, nc.drift_hysteresis_c, "%.1f")
-                    RELOAD_GUARD_FIELD(frozen_eps_c, nc.frozen_eps_c, "%.3f")
-                    RELOAD_GUARD_FIELD(cross_zone_period_s, nc.cross_zone_period_s, "%.1f")
-                }
-            }
+            /* The five v8 overrides reload mid-firing on exactly the same terms: an operator who widens a window during a run must see it take effect, and logged. */
+            RELOAD_GUARD_FIELD(progress_duty_min, nc.progress_duty_min, "%.3f")
+            RELOAD_GUARD_FIELD(progress_window_s, nc.progress_window_s, "%.1f")
+            RELOAD_GUARD_FIELD(drift_hysteresis_c, nc.drift_hysteresis_c, "%.1f")
+            RELOAD_GUARD_FIELD(frozen_eps_c, nc.frozen_eps_c, "%.3f")
+            RELOAD_GUARD_FIELD(cross_zone_period_s, nc.cross_zone_period_s, "%.1f")
 #undef RELOAD_GUARD_FIELD
         }
+        if (nc.cross_zone_max_delta_c != z->guard_cfg.cross_zone_max_delta_c) {
+            /* 0 here disarms guard 8 entirely (zones_http.h's deliberate opposite
+             * convention to sanity_rate), so this particular edit can silently
+             * remove a protection rather than merely widen it -- all the more
+             * reason for it to be in the log by name. */
+            ESP_LOGW(PE_TAG, "OPERATOR ACTION MID-FIRING: zone %u guard cross_zone_max_delta_c %.1f -> %.1f%s",
+                     zi, (double)z->guard_cfg.cross_zone_max_delta_c, (double)nc.cross_zone_max_delta_c,
+                     (nc.cross_zone_max_delta_c <= 0.0f) ? " (guard 8 now DISABLED for this zone)" : "");
+            z->guard_cfg.cross_zone_max_delta_c = nc.cross_zone_max_delta_c;
+            changed = true;
+        }
+        if (nc.progress_band_c != z->guard_cfg.progress_band_c) {
+            /* The arrival band decides every tick whether guard 1's window is a "climbing" one (it owes a rise) or an "arrived" one (it only must not fall). A narrower band can turn a
+             * window that has been running as "arrived" into a climbing one that owes a rise from before the edit: saving a setting would then trip the guard. So a narrower band
+             * restarts guard 1/2's progress window, in the log; its start reading and elapsed time are taken afresh on the next guard tick, which also drops guard 2's armed second check
+             * (delays that detection by at most one window and one second check; the clocks of the other guards are untouched). A wider band needs no restart: it only makes a running climbing window easier. */
+            const bool narrower = nc.progress_band_c < z->guard_cfg.progress_band_c;
+            ESP_LOGW(PE_TAG, "OPERATOR ACTION MID-FIRING: zone %u guard progress_band_c %.1f -> %.1f%s",
+                     zi, (double)z->guard_cfg.progress_band_c, (double)nc.progress_band_c,
+                     narrower ? " (guard 1/2 progress window restarted)" : "");
+            z->guard_cfg.progress_band_c = nc.progress_band_c;
+            if (narrower) z->guard_state.progress_window_active = false;
+            changed = true;
+        }
     }
-
-    float cross_zone_delta_c = 0.0f;
-    if (zones_config_get_cross_zone_delta(zi, &cross_zone_delta_c) &&
-        cross_zone_delta_c != z->guard_cfg.cross_zone_max_delta_c) {
-        /* 0 here disarms guard 8 entirely (zones_http.h's deliberate opposite
-         * convention to sanity_rate), so this particular edit can silently
-         * remove a protection rather than merely widen it -- all the more
-         * reason for it to be in the log by name. */
-        ESP_LOGW(PE_TAG, "OPERATOR ACTION MID-FIRING: zone %u guard cross_zone_max_delta_c %.1f -> %.1f%s",
-                 zi, (double)z->guard_cfg.cross_zone_max_delta_c, (double)cross_zone_delta_c,
-                 (cross_zone_delta_c <= 0.0f) ? " (guard 8 now DISABLED for this zone)" : "");
-        z->guard_cfg.cross_zone_max_delta_c = cross_zone_delta_c;
-        changed = true;
     }
 
     /* TODO.md 6A.7's "re-check max_ramp_c_per_hr against a running profile":

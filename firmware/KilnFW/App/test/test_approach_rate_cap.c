@@ -24,6 +24,8 @@
 #include <string.h>
 
 #include "test_common.h"
+#include "executor_approach_cap.h"
+#include "executor_ramp_step.h"
 
 #define TEST_ZONE_COUNT 2
 
@@ -33,47 +35,22 @@ typedef struct {
     float effective_target_c;
 } mirror_cap_zone_t;
 
-/* weaktop: the one piece of executor state the cap loop reads besides the target: the lowered-target latch (named as production names it, so the drift check
- * compares the line byte for byte). */
+/* The cap rule is the firing's own: exec_approach_cap_next_target_c() (executor_approach_cap.h), called by executor_task_entry and here. weaktop: wzr_lowered is the executor's
+ * lowered-target latch, passed in. */
 static struct { bool wzr_lowered; } s_exec;
 
-/* Mirrors profile_executor.c's per-tick approach-rate-cap update loop
- * (the block this pass added immediately before "Control mode, per active
- * zone (pass 1: decide, don't apply yet)"). cap_c_per_hr <= 0.0f is
- * "uncapped" -- effective_target_c is simply set to shared_target_c, every
- * tick, unconditionally. */
 static void cap_update_tick(mirror_cap_zone_t *z, float shared_target_c, float cap_c_per_hr, float dt_s)
 {
     if (!z->active || z->faulted) return;
-    if (cap_c_per_hr <= 0.0f) {
-        z->effective_target_c = shared_target_c;
-        return;
-    }
-    if (!isfinite(z->effective_target_c)) {
-        z->effective_target_c = shared_target_c;
-        return;
-    }
-    float max_step_c = cap_c_per_hr * (dt_s / 3600.0f);
-    float delta_c = shared_target_c - z->effective_target_c;
-    if (delta_c > max_step_c) {
-        delta_c = max_step_c;
-    } else if (delta_c < -max_step_c) {
-        delta_c = -max_step_c;
-    }
-    if (s_exec.wzr_lowered && delta_c > 0.0f) delta_c = 0.0f; /* after a rule end the cap never raises a base setpoint (no rise is commanded) */
-    z->effective_target_c += delta_c;
+    z->effective_target_c = exec_approach_cap_next_target_c(z->effective_target_c, shared_target_c, cap_c_per_hr, dt_s, s_exec.wzr_lowered);
 }
 
-/* Mirrors profile_executor.c's ramp-stepping gate for the ordinary
- * lock_ok/no-stretch ramp sub-case (same fragment test_ramp_lock_onesided.c
- * mirrors as step_schedule(), reproduced here under a different name so this
- * file is self-contained). */
+/* One unstretched ramp tick of the shared target: the firing's own rule (executor_ramp_step.h). */
 static bool step_schedule_reached(float *target_c, float seg_target_c, float ramp_c_per_hr, float dt_s)
 {
-    float direction = (seg_target_c >= *target_c) ? 1.0f : -1.0f;
-    float new_target = *target_c + direction * ramp_c_per_hr * (dt_s / 3600.0f);
-    bool reached = (direction > 0.0f) ? (new_target >= seg_target_c) : (new_target <= seg_target_c);
-    *target_c = reached ? seg_target_c : new_target;
+    bool reached = false;
+    float rate_c_per_s = 0.0f;
+    *target_c = exec_ramp_step_target_c(*target_c, seg_target_c, ramp_c_per_hr, false, -1.0f, INFINITY, dt_s, &reached, &rate_c_per_s);
     return reached;
 }
 
