@@ -1,0 +1,85 @@
+exe,cfg,zone,point,tw,result,true
+base.exe,ok3_3z/B/110/0.9,0,start,1,END1@82502,
+new3.exe,ok3_3z/B/110/0.9,0,start,1,END1@82502,
+base.exe,ok3_3z/B/110/0.9,0,at100,1800,END1@82502,
+new3.exe,ok3_3z/B/110/0.9,0,at100,1800,END1@82502,
+base.exe,ok3_3z/B/110/0.9,0,at300,6800,END1@82502,
+new3.exe,ok3_3z/B/110/0.9,0,at300,6800,END1@82502,
+base.exe,ok3_3z/B/110/0.9,1,start,1,guard 3@1109,101 131 114
+new3.exe,ok3_3z/B/110/0.9,1,start,1,guard 3@1109,101 131 114
+base.exe,ok3_3z/B/110/0.9,1,at100,1450,guard 3@3231,178 201 177
+new3.exe,ok3_3z/B/110/0.9,1,at100,1450,guard 3@3231,178 201 177
+base.exe,ok3_3z/B/110/0.9,1,at300,6800,END1@79489,
+new3.exe,ok3_3z/B/110/0.9,1,at300,6800,END1@79489,
+base.exe,ok3_3z/B/110/0.9,2,start,1,guard 3@802,69 103 135
+new3.exe,ok3_3z/B/110/0.9,2,start,1,guard 3@802,69 103 135
+base.exe,ok3_3z/B/110/0.9,2,at100,1490,guard 3@1997,115 123 155
+new3.exe,ok3_3z/B/110/0.9,2,at100,1490,guard 3@1997,115 123 155
+base.exe,ok3_3z/B/110/0.9,2,at300,6800,END1@82502,
+new3.exe,ok3_3z/B/110/0.9,2,at300,6800,END1@82502,
+base.exe,own2_3z/B/100/0.9,0,start,1,guard 3@481,90 70 61
+new3.exe,own2_3z/B/100/0.9,0,start,1,guard 3@481,90 70 61
+base.exe,own2_3z/B/100/0.9,0,at100,8350,END1@39415,
+new3.exe,own2_3z/B/100/0.9,0,at100,8350,END1@39415,
+base.exe,own2_3z/B/100/0.9,0,at300,12920,END1@39415,
+new3.exe,own2_3z/B/100/0.9,0,at300,12920,END1@39415,
+base.exe,own2_3z/B/100/0.9,1,start,1,guard 3@481,53 84 70
+new3.exe,own2_3z/B/100/0.9,1,start,1,guard 3@481,53 84 70
+base.exe,own2_3z/B/100/0.9,1,at100,8300,guard 3@9100,173 194 174
+new3.exe,own2_3z/B/100/0.9,1,at100,8300,guard 3@9100,173 194 174
+base.exe,own2_3z/B/100/0.9,1,at300,12910,END1@39125,
+new3.exe,own2_3z/B/100/0.9,1,at300,12910,END1@39125,
+base.exe,own2_3z/B/100/0.9,2,start,1,guard 3@481,46 61 101
+new3.exe,own2_3z/B/100/0.9,2,start,1,guard 3@481,46 61 101
+base.exe,own2_3z/B/100/0.9,2,at100,8290,guard 3@9392,184 184 213
+new3.exe,own2_3z/B/100/0.9,2,at100,8290,guard 3@9392,184 184 213
+base.exe,own2_3z/B/100/0.9,2,at300,12910,END1@39415,
+new3.exe,own2_3z/B/100/0.9,2,at300,12910,END1@39415,
+base.exe,own2_3z/B/110/0.9,0,start,1,guard 3@961,118 102 102
+new3.exe,own2_3z/B/110/0.9,0,start,1,guard 3@961,118 102 102
+base.exe,own2_3z/B/110/0.9,0,at100,2030,END1@98540,
+new3.exe,own2_3z/B/110/0.9,0,at100,2030,END1@98540,
+base.exe,own2_3z/B/110/0.9,0,at300,6800,END1@98540,
+new3.exe,own2_3z/B/110/0.9,0,at300,6800,END1@98540,
+base.exe,own2_3z/B/110/0.9,1,start,1,guard 3@961,103 128 107
+new3.exe,own2_3z/B/110/0.9,1,start,1,guard 3@961,103 128 107
+base.exe,own2_3z/B/110/0.9,1,at100,2050,guard 3@2740,163 183 163
+new3.exe,own2_3z/B/110/0.9,1,at100,2050,guard 3@2740,163 183 163
+base.exe,own2_3z/B/110/0.9,1,at300,6790,END1@98463,
+new3.exe,own2_3z/B/110/0.9,1,at300,6790,END1@98463,
+base.exe,own2_3z/B/110/0.9,2,start,1,guard 3@842,106 110 140
+new3.exe,own2_3z/B/110/0.9,2,start,1,guard 3@842,106 110 140
+base.exe,own2_3z/B/110/0.9,2,at100,2060,guard 3@3532,192 193 222
+new3.exe,own2_3z/B/110/0.9,2,at100,2060,guard 3@3532,192 193 222
+base.exe,own2_3z/B/110/0.9,2,at300,6800,END1@98541,
+new3.exe,own2_3z/B/110/0.9,2,at300,6800,END1@98541,
+base.exe,own2_3z/B/120/0.9,0,start,1,guard 3@481,91 72 67
+new3.exe,own2_3z/B/120/0.9,0,start,1,guard 3@481,91 72 67
+base.exe,own2_3z/B/120/0.9,0,at100,3670,guard 3@4441,166 146 137
+new3.exe,own2_3z/B/120/0.9,0,at100,3670,guard 3@4441,166 146 137
+base.exe,own2_3z/B/120/0.9,0,at300,14660,END1@88742,
+new3.exe,own2_3z/B/120/0.9,0,at300,14660,END1@88742,
+base.exe,own2_3z/B/120/0.9,1,start,1,guard 3@481,61 91 76
+new3.exe,own2_3z/B/120/0.9,1,start,1,guard 3@481,61 91 76
+base.exe,own2_3z/B/120/0.9,1,at100,3650,guard 3@4120,136 161 143
+new3.exe,own2_3z/B/120/0.9,1,at100,3650,guard 3@4120,136 161 143
+base.exe,own2_3z/B/120/0.9,1,at300,14650,END1@88416,
+new3.exe,own2_3z/B/120/0.9,1,at300,14650,END1@88416,
+base.exe,own2_3z/B/120/0.9,2,start,1,guard 3@481,51 64 103
+new3.exe,own2_3z/B/120/0.9,2,start,1,guard 3@481,51 64 103
+base.exe,own2_3z/B/120/0.9,2,at100,3680,guard 3@4280,139 143 175
+new3.exe,own2_3z/B/120/0.9,2,at100,3680,guard 3@4280,139 143 175
+base.exe,own2_3z/B/120/0.9,2,at300,14650,guard 3@16526,364 366 388
+new3.exe,own2_3z/B/120/0.9,2,at300,14650,guard 3@16526,364 366 388
+base.exe,ok3_1z/B_oz/110/0.9,0,start,1,guard 3@635,77 115 141
+new3.exe,ok3_1z/B_oz/110/0.9,0,start,1,guard 3@635,77 115 141
+base.exe,ok3_1z/B_oz/110/0.9,0,at100,2180,guard 3@2886,165 198 220
+new3.exe,ok3_1z/B_oz/110/0.9,0,at100,2180,guard 3@2886,165 198 220
+base.exe,ok3_1z/B_oz/110/0.9,0,at300,6760,guard 3@7335,331 356 366
+new3.exe,ok3_1z/B_oz/110/0.9,0,at300,6760,guard 3@7335,331 356 366
+base.exe,ok3_1z/B_oz/120/0.9,0,start,1,guard 3@481,62 95 120
+new3.exe,ok3_1z/B_oz/120/0.9,0,start,1,guard 3@481,62 95 120
+base.exe,ok3_1z/B_oz/120/0.9,0,at100,3910,guard 3@4467,149 181 202
+new3.exe,ok3_1z/B_oz/120/0.9,0,at100,3910,guard 3@4467,149 181 202
+base.exe,ok3_1z/B_oz/120/0.9,0,at300,14600,guard 3@15068,324 348 357
+new3.exe,ok3_1z/B_oz/120/0.9,0,at300,14600,guard 3@15068,324 348 357
