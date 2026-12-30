@@ -2,9 +2,9 @@
 // switch for the forthcoming "ramp assist" feature: during a real firing, if
 // the kiln cannot keep up with a commanded ramp rate, ramp assist will (1)
 // warn the user, (2) automatically stretch the schedule so every target
-// temperature is still reached, and (3) reduce dwell time by a heat-work-
-// weighted credit for time already spent within half a cone step of the
-// target. A target above the kiln's permitted maximum stays a hard refusal
+// temperature is still reached. It never shortens a hold: the (3)rd planned
+// part, a heat-work-weighted dwell credit, is not spent in a firing any more
+// (HOLD60-COLD, docs/sim/HOLD60_STUDY.md). A target above the kiln's permitted maximum stays a hard refusal
 // either way -- ramp assist never stretches past that ceiling.
 //
 // 2026-11-19 (docs/ELEMENT_AGING_PLAN.md C2, owner decision): the setting is now labelled "Stretch
@@ -27,7 +27,7 @@
 // WHY THIS TOGGLE IS LOAD-BEARING (the primary hazard this module exists to
 // prevent): PID tuning runs and A/B controller comparisons on this project
 // measure tracking error against a KNOWN, COMMANDED ramp/dwell shape. If ramp
-// assist is enabled and silently stretches a ramp or shortens a dwell mid-run,
+// assist is enabled and silently stretches a ramp mid-run,
 // the schedule the tuning pass THINKS it is running no longer matches the one
 // that actually ran -- every IAE/overshoot/settle-time number computed from
 // that run is comparing against the wrong target and becomes invalid, and two
@@ -84,7 +84,7 @@ extern "C" {
 // hazard (the reason this flag exists at all), not just the mechanism.
 #define RAMP_ASSIST_CFG_PID_TEST_WARNING                                                          \
     "Ramp assist is for real firings, not PID tuning or A/B controller comparisons. When "         \
-    "enabled, the executor may automatically stretch ramps and shorten dwells to keep up with "    \
+    "enabled, the executor may automatically stretch ramps to keep up with "                       \
     "the kiln's real capability -- a tuning or comparison run needs the RAW, unassisted "          \
     "schedule to produce comparable tracking-error numbers. Turn this OFF for tuning."
 

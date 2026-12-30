@@ -5396,7 +5396,11 @@ scenario, see its own RUNTIME NOTE) and `tools/PcTools/tests/
 test_ramp_assist.py` (21/21 passed, unaffected — `ramp_assist.py` itself
 was not modified for this section).
 
-#### 7.6.2a BOUNDED in-dwell dwell credit (owner decision, 2026-09-03)
+#### 7.6.2a BOUNDED in-dwell dwell credit (owner decision, 2026-09-03; no longer spent in a firing since 2026-12-30)
+
+**HOLD60-COLD (2026-12-30, `docs/sim/HOLD60_STUDY.md`): no firing spends dwell credit any more.** A healthy
+kiln reads slightly under its setpoint for the whole hold, so the credit below grew about one second per
+second and cut every hold to about half. The peak hold ends by its own heat work, every other hold by its time.
 
 **The owner's decision, following §7.6.2's "does not materially help" and
 "recommendation" paragraphs: let credit shorten the dwell it was earned in,

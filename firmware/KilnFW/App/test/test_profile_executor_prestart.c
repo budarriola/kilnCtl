@@ -10579,7 +10579,7 @@ static void wp7a_arm_run(void)
 
 static void test_wp7a_credit_suppressed_on_witness_segment(void)
 {
-    TEST_SECTION("WP7a: dwell credit is not spent on the witness segment (setup alone, and after a record-only apply)");
+    TEST_SECTION("WP7a / HOLD60-COLD: dwell credit is not spent in a firing, nor on the witness segment (setup alone, and after a record-only apply)");
     const profile_exec_state_t saved_state = s_exec.state;
     SemaphoreHandle_t saved_lock = s_exec.lock;
     const uint8_t saved_count = s_exec.profile.segment_count;
@@ -10589,7 +10589,23 @@ static void test_wp7a_credit_suppressed_on_witness_segment(void)
     s_exec.dwell_credit_applied_s = 200.0f;
     s_exec.dwell_credit_cap_s = 900.0f;
     s_exec.segment_index = 1;
-    TEST_CHECK(exec_dwell_credit_total_spend_s(1) > 500.0f, "control: no witness segment: credit is spent (applied 200 + live top-up 400, under the cap)");
+    /* HOLD60-COLD: no segment of a firing spends credit: the plateau before the peak, the peak, the hold after it, with a weak zone released, with a peak below the cone table */
+    s_exec.dwelling = true;
+    for (uint8_t si = 0; si < 3; si++) {
+        s_exec.segment_index = si;
+        TEST_CHECK(exec_dwell_credit_total_spend_s(si) == 0.0f, "HOLD60: a firing spends no dwell credit on any segment (600 s are banked, the cap is 900)");
+    }
+    s_exec.segment_index = 1;
+    s_exec.wzr.rel_mask = 0x4;
+    TEST_CHECK(exec_dwell_credit_total_spend_s(1) == 0.0f, "HOLD60: a weak zone released in mid-hold: the banked credit does not jump in and end the hold");
+    s_exec.wzr.rel_mask = 0;
+    s_exec.profile.segments[1].target_c = 500.0f;
+    TEST_CHECK(exec_dwell_credit_total_spend_s(1) == 0.0f, "HOLD60: a peak without a cone set: no credit either");
+    s_exec.profile.segments[1].target_c = 1222.0f;
+    s_exec.dwelling = false;
+    s_exec.at_run = true;
+    TEST_CHECK(exec_dwell_credit_total_spend_s(2) > 500.0f, "control: an autotune run still spends it (applied 200 + live top-up 400, under the cap)");
+    s_exec.at_run = false;
     TEST_CHECK(s_exec.witness_seg == WITNESS_REC_SEG_NONE, "no witness segment before setup");
     double lz0[WITNESS_REC_ZONES] = {0};
     s_exec.dwelling = true;
@@ -10597,9 +10613,8 @@ static void test_wp7a_credit_suppressed_on_witness_segment(void)
     TEST_CHECK(s_exec.witness_seg == 1, "setup alone names the witness segment (no apply needed)");
     TEST_CHECK(exec_dwell_credit_total_spend_s(1) == 0.0f, "after setup alone: the spend on the witness segment is 0, the dwell ends at nominal");
     TEST_CHECK(s_exec.dwell_credit_applied_s == 0.0f, "setup mid-dwell: a credited end in progress moves back to nominal");
-    TEST_CHECK(exec_dwell_credit_total_spend_s(2) > 0.0f || s_exec.zones[0].dwell_credit_s > 0.0f, "other segments still bank credit");
+    TEST_CHECK(s_exec.zones[0].dwell_credit_s > 0.0f, "banking is unaffected");
     s_exec.dwell_credit_applied_s = 200.0f;
-    TEST_CHECK(exec_dwell_credit_total_spend_s(2) > 0.0f, "another segment still spends credit");
     /* a record-only apply: the record changes (an observation commit, no dwell change) but the segment stays named */
     witness_inference_t inf;
     memset(&inf, 0, sizeof(inf));
@@ -10612,9 +10627,10 @@ static void test_wp7a_credit_suppressed_on_witness_segment(void)
     TEST_CHECK(profile_executor_witness_commit(0, &inf, ((uint32_t)s_exec.witness.gen << 16) | s_exec.witness.z[0].zseq, &tgt, NULL),
                "record-only apply commits the observation");
     TEST_CHECK(s_exec.witness_seg == 1 && exec_dwell_credit_total_spend_s(1) == 0.0f, "after a record-only apply: still suppressed");
-    /* run start clears it (the source wiring is scanned below); a reset record means no suppression */
-    s_exec.witness_seg = WITNESS_REC_SEG_NONE;
-    TEST_CHECK(exec_dwell_credit_total_spend_s(1) > 0.0f, "witness_seg cleared (run start): credit is spent again");
+    s_exec.at_run = true;
+    TEST_CHECK(exec_dwell_credit_total_spend_s(1) == 0.0f && exec_dwell_credit_total_spend_s(2) > 0.0f, "the witness segment is suppressed by itself, whatever the run kind");
+    s_exec.at_run = false;
+    s_exec.witness_seg = WITNESS_REC_SEG_NONE; /* run start clears it (the source wiring is scanned below) */
     memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
     s_exec.dwell_credit_applied_s = 0.0f;
     s_exec.dwell_credit_cap_s = 0.0f;
@@ -10789,9 +10805,9 @@ static void test_wp7a_executor_wiring(void)
         TEST_CHECK(code != NULL, "strip comments");
         if (code) {
             TEST_CHECK(strstr(code, "float total_spend_s = exec_dwell_credit_total_spend_s(s_exec.segment_index);") != NULL,
-                       "the dwell block spends credit through the witness-aware helper");
+                       "the dwell block spends credit through the helper that suppresses it");
             TEST_CHECK(strstr(code, "if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f;") != NULL,
-                       "dwell entry zeroes the applied credit on the witness segment");
+                       "dwell entry zeroes the applied credit of a firing (the status' remaining time is the programmed hold)");
             TEST_CHECK(strstr(code, "exec_witness_hot_start_tick(); ") != NULL, "the tick re-evaluates the hot start");
             free(code);
         }

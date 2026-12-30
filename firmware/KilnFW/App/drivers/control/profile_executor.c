@@ -1067,12 +1067,16 @@ size_t profile_executor_get_run_kinds_json(char *buf, size_t cap)
     return n;
 }
 
+/* HOLD60-COLD (docs/sim/HOLD60_STUDY.md): a firing never spends dwell credit. A healthy kiln reads 0.5 to 1.5 C under its setpoint for the whole hold, so the credit grew about one second per second
+ * and cut every hold to about half: a 60 min peak hold ended after 33 min, 0.6 cone cold, a 60 min hold at a lower temperature after about 37 min. The peak hold ends by its own heat work (exec_hold_heat_tick) or its
+ * time, every other hold by its time. True for the whole run, so a hold in progress can never jump to a credited end. Only an executor autotune run still passes (its holds are open-ended or below the
+ * cone table, where no credit is banked). */
 static bool exec_credit_suppressed(uint8_t seg_idx)
 {
-    return exec_witness_segment(&s_exec, seg_idx);
+    return !s_exec.at_run || exec_witness_segment(&s_exec, seg_idx);
 }
 
-/* The total credit spend against this dwell: ramp_assist_dwell_credit_total_spend_s(), or 0 on the witness segment. Evaluated every tick, so a
+/* The total credit spend against this dwell: ramp_assist_dwell_credit_total_spend_s(), or 0 in every firing (exec_credit_suppressed). Evaluated every tick, so a
  * credited end already in progress moves back to nominal the tick the segment is named (suppression can only lengthen a hold). */
 static float exec_dwell_credit_total_spend_s(uint8_t seg_idx)
 {
@@ -2353,7 +2357,7 @@ void executor_task_entry(void *arg)
                     if (s_exec.dwell_credit_applied_s > s_exec.dwell_credit_cap_s) {
                         s_exec.dwell_credit_applied_s = s_exec.dwell_credit_cap_s;
                     }
-                    if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f; /* WP7a sec 4.6: the witness segment */
+                    if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f; /* HOLD60-COLD: every firing; the status' remaining time then shows the programmed hold */
                 }
             } else {
                 bool resume_climbing = false; /* PAUSEFIX: the hold's setpoint is still climbing back after a resume */
@@ -2405,7 +2409,7 @@ void executor_task_entry(void *arg)
                  * 2), so a credited exit can happen before nominal_s, but
                  * never before the zone is physically at target_c. */
                 uint32_t nominal_s = seg->dwell_min * 60u;
-                float total_spend_s = exec_dwell_credit_total_spend_s(s_exec.segment_index); /* WP7a: 0 on the witness segment */
+                float total_spend_s = exec_dwell_credit_total_spend_s(s_exec.segment_index); /* 0 in every firing (HOLD60-COLD) */
                 uint32_t credited_threshold_s = (total_spend_s >= (float)nominal_s)
                     ? 0u : nominal_s - (uint32_t)total_spend_s;
                 bool target_reached = ramp_assist_dwell_target_reached(&s_exec);

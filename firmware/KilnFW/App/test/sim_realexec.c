@@ -2057,6 +2057,46 @@ static int rx_selfcheck(void)
         g_stub_coil_power_w[0] = 0.0f;
         s_rx_nz = NZ, s_j7 = true;
     }
+    /* HOLD60-COLD pin (docs/sim/HOLD60_STUDY.md): the one-zone ownerkiln (nominal bracket, autotuned gains with a stored model), cone 6 with a 60 min peak hold (peak 1190 C, the plan is the cone). Before the fix the dwell credit
+     * ended the hold after 1966 s of 3600 (cone -0.64, end 10.377 h); now the heat-work end owns the hold (floor 75 %, then 0.98 of the plan's heat work): cone -0.03, end 10.798 h, hold ran 3481 s. Pinned: cone within 0.15 of -0.03. */
+    {
+        const char *fp = "rx_selfcheck_hold60.tmp";
+        FILE *ff = fopen(fp, "w");
+        if (ff) {
+            fputs("RXPLANT variant 3 ctot 22000 ct 1 maxramp 300\n"
+                  "RXZ 0 kp 0.0159670822 ki 3.26236e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1445.62524 tau 16314.4492 dead 212.099884 fzon 1 fit_t 1222.19995 fit_a 8.5 lsrc 2 alpha 0.000641675142 beta 1.21685524e-14 tamb 8.5 tlo 918.774963 thi 1222.19995\n"
+                  "RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 1.000000000 n 2 | 150 1090.0000 0 60 1190.0000 3600 | h60 cone 6\n"
+                  "RXPROF 16 cone 29 xc 29 lpc 0.604096545 planf 1.000000000 n 3 | 150 1000.0000 3600 150 1090.0000 0 60 1190.0000 3600 | h60 cone 6, 60 min at 1000 C before it\n", ff);
+            fclose(ff);
+        }
+        rx_row_t row;
+        rx_out_t o;
+        rx_clear_zone_inputs();
+        s_plant_seen = false;
+        s_rx_nz = NZ, s_j7 = true;
+        s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+        _putenv("RX_MAX_H=60"); _putenv("RX_ONEZONE=1"); _putenv("RX_KILN_MAX=1355");
+        rx_apply_onezone_env();
+        const bool started = ff != NULL && rx_load_file(fp, 15, &row) && rx_fire(&row, RXF_NONE, 0, 0.0f, &o);
+        printf("selfcheck hold60 one-zone ownerkiln cone 6 hold 60: end %.0f s hold end %.3f h cone %+.2f finished %d faulted %d\n", o.t_end_s, o.t_hold_end_s / 3600.0, (double)o.off_end[0], (int)o.finished, (int)o.faulted);
+        rx_sc_true("hold60: the one-zone cone 6 firing with a 60 min peak hold finished, no fault", started && o.finished && !o.faulted);
+        rx_sc_check("hold60: the cone error is the measured one (-0.03; with the dwell credit it was -0.64)", (double)o.off_end[0], -0.03, 0.15);
+        /* the same program with a 60 min plateau at 1000 C before the peak: the plateau is held in full (3600 s; the credit used to end it after about 2200 s) and the peak hold still ends at the cone */
+        const double end_plain_s = o.t_hold_end_s;
+        rx_clear_zone_inputs();
+        s_plant_seen = false;
+        s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+        rx_apply_onezone_env();
+        const bool started2 = rx_load_file(fp, 16, &row) && rx_fire(&row, RXF_NONE, 0, 0.0f, &o);
+        printf("selfcheck hold60 with a 60 min plateau at 1000 C: hold end %.3f h (plain %.3f h) cone %+.2f finished %d faulted %d\n", o.t_hold_end_s / 3600.0, end_plain_s / 3600.0, (double)o.off_end[0], (int)o.finished, (int)o.faulted);
+        rx_sc_true("hold60 plateau: finished, no fault", started2 && o.finished && !o.faulted);
+        rx_sc_true("hold60 plateau: the 60 min plateau is held in full (the peak hold ends at least 55 min later than without it)", o.t_hold_end_s - end_plain_s >= 3300.0);
+        rx_sc_check("hold60 plateau: the cone error at the end", (double)o.off_end[0], 0.0, 0.15);
+        remove(fp);
+        _putenv("RX_MAX_H="); _putenv("RX_ONEZONE="); _putenv("RX_KILN_MAX=");
+        g_stub_coil_power_w[0] = 0.0f;
+        s_rx_nz = NZ, s_j7 = true;
+    }
     /* onezone1a fix round (H1): an element that DIES during the guard 1 window is a fault, never a finished-short end, with a separate usable J7, with and without a current sensor, on both plants.
      * The rows are from docs/sim/data/onezone/onezone1a_dead_sweep.csv (power 0.85, dead element injected at the zone's true field C); before the window-shape conditions each of them ended DONE, reason 5. */
     {

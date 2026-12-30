@@ -27,7 +27,7 @@ No user control offsets heat work. Relevant pieces:
 | What | Where | Relevance |
 |---|---|---|
 | Per-zone heat-work estimate | `drivers/control/heatwork_estimator.c/.h` (`heatwork_accumulate()`, `heatwork_report()`), `heatwork_kinetics_table.h` (generated from `tools/PcTools/src/kilnctrl/data/orton_ss_rates.csv`) | One Arrhenius integral per Orton self-supporting cone (38 cones, Kissinger fit per cone to the 27/108/270 F/hr columns), every 1 s tick for every active non-faulted zone including monitor-only, through PAUSED and the natural cool to 150 C below peak. Shown as `/api/profile_exec` `zones[].heatwork` (`heatworkBarHtml()` in `main_page.html`). RAM only. Reused here. |
-| Ramp-assist dwell credit | `profile_executor_ramp_assist.c`, `cone_table.c` | Shortens a dwell by banked heat work, at most `EXEC_DWELL_CREDIT_MAX_FRACTION` (0.5). Suppressed on the witness segment (sec 4.6). |
+| Ramp-assist dwell credit | `profile_executor_ramp_assist.c`, `cone_table.c` | Shortens a dwell by banked heat work, at most `EXEC_DWELL_CREDIT_MAX_FRACTION` (0.5). Not spent in any firing since HOLD60-COLD (sec 4.6). |
 | Ramp stretch, arrival gate | same | Unchanged; the forecast ignores the extra heat work they add (sec 4.4). |
 | Stall finish-short latch (owner 2026-11-19) | `profile_executor_internal.h` `finish_short*` | Unchanged; corrections allowed while latched (sec 4.7). |
 | Live profile edit | `drivers/http/profiles_live_http.c`, `drivers/persist/live_profile.c`; LCD core `drivers/http/live_edit_apply.c` | The only manual route. The witness route reuses the LCD core (sec 4.5). |
@@ -464,6 +464,9 @@ the core, so it never forks. Executor pickup re-validation stays the final gate;
 shown from the live status (`has_refusal` for that generation), as the LCD page does.
 
 ### 4.6 Dwell credit
+
+Since HOLD60-COLD (`docs/sim/HOLD60_STUDY.md`) no segment of any firing spends dwell credit; the rule below, for the
+witness segment alone, still stands and is now covered by the general one.
 
 Once sets are placed, ramp-assist dwell credit is not spent on `witness_seg` (it would count approach
 heat work twice, and a record-only "no change" says the scheduled hold is right).

@@ -2158,7 +2158,9 @@ float ramp_assist_dwell_credit_spend(s_exec_state_t *ex, float nominal_dwell_s,
  * so the pre-existing unconditional-nominal-elapsed fallback is untouched --
  * a dwell with no credit (assist off, or a run that never lagged) is exactly
  * as bit-identical as before; credit only ever gives an EARLY exit option,
- * never removes the guaranteed one. */
+ * never removes the guaranteed one.
+ *
+ * HOLD60-COLD (2026-12-30): no firing spends credit any more (exec_credit_suppressed(), profile_executor.c), only an executor autotune run still passes this path. */
 
 /* Fraction of nominal_dwell_s the TOTAL bounded-credit reduction may never
  * exceed, for any dwell, at any mass loading, however much credit is banked.
