@@ -111,13 +111,14 @@ function Get-CodeOnlyLines {
     return $result
 }
 
-# --- 2. What every PRODUCTION (non-test) .c file in App/drivers assigns ---
+# --- 2. What every PRODUCTION (non-test) .c or .h file in App/drivers assigns ---
 # Production spans the whole tree (not just control/ and persist/): the
 # fields flow from persist/zones_config_* accessors through http/ JSON
 # parse/serialize into control/thermal_guard_cfg_t designated initializers,
 # and excluding any of those subtrees would risk a false failure someone
 # "fixes" by weakening the check.
-$sourceFiles = Get-ChildItem -Path $driversDir -Filter "*.c" -Recurse -File |
+# Headers count too: zone_output_setup.h (static functions shared by start, reload and autotune) is the main producer.
+$sourceFiles = Get-ChildItem -Path $driversDir -Include "*.c", "*.h" -Recurse -File |
     Where-Object { $_.FullName -notmatch '\\test\\' }
 
 if ($sourceFiles.Count -eq 0) {
