@@ -9,22 +9,22 @@ nominal,1,0,1809,DONE,30942,relay measured: four settled cycles (cap suppressed 
 nominal,0,0,1809,DONE,30942,relay measured: four settled cycles (cap suppressed 0),28903,2039,1|2491|30762|0.0223|232,1|2439|15585|0.0228|232,1|2096|18066|0.0265|232,1809,230
 nominal,1,0,2029,DONE,30962,relay measured: four settled cycles (cap suppressed 0),28903,2059,1|2491|30762|0.0215|240,1|2439|15585|0.0219|240,1|2096|18066|0.0255|240,2029,30
 nominal,0,0,2029,DONE,30962,relay measured: four settled cycles (cap suppressed 0),28903,2059,1|2491|30762|0.0215|240,1|2439|15585|0.0219|240,1|2096|18066|0.0255|240,2029,30
-nominal,1,1,300,NOT DONE,30151,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,1248,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,948
-nominal,0,1,300,NOT DONE,30151,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,1248,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,948
-nominal,1,1,823,NOT DONE,30677,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,1774,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,823,951
-nominal,0,1,823,NOT DONE,30677,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,1774,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,823,951
-nominal,1,1,1441,NOT DONE,31331,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,2428,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1441,987
-nominal,0,1,1441,NOT DONE,31331,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,2428,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1441,987
+nominal,1,1,300,NOT DONE,30151,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,1248,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,948
+nominal,0,1,300,NOT DONE,30151,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,1248,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,948
+nominal,1,1,823,NOT DONE,30677,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,1774,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,823,951
+nominal,0,1,823,NOT DONE,30677,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,1774,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,823,951
+nominal,1,1,1441,NOT DONE,31331,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,2428,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1441,987
+nominal,0,1,1441,NOT DONE,31331,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,2428,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1441,987
 nominal,1,1,1809,DONE,31052,relay measured: four settled cycles (cap suppressed 0),28903,2149,1|2491|30762|0.0202|260,1|2439|15585|0.0206|260,1|2096|18066|0.0240|260,1809,340
 nominal,0,1,1809,DONE,31052,relay measured: four settled cycles (cap suppressed 0),28903,2149,1|2491|30762|0.0202|260,1|2439|15585|0.0206|260,1|2096|18066|0.0240|260,1809,340
 nominal,1,1,2029,DONE,30962,relay measured: four settled cycles (cap suppressed 0),28903,2059,1|2491|30762|0.0215|240,1|2439|15585|0.0219|240,1|2096|18066|0.0255|240,2029,30
 nominal,0,1,2029,DONE,30962,relay measured: four settled cycles (cap suppressed 0),28903,2059,1|2491|30762|0.0215|240,1|2439|15585|0.0219|240,1|2096|18066|0.0255|240,2029,30
-nominal,1,2,300,NOT DONE,30051,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,1148,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,848
-nominal,0,2,300,NOT DONE,30051,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,1148,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,848
-nominal,1,2,823,NOT DONE,30545,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,1642,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,823,819
-nominal,0,2,823,NOT DONE,30545,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,1642,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,823,819
-nominal,1,2,1441,NOT DONE,31231,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,2328,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1441,887
-nominal,0,2,1441,NOT DONE,31231,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,28903,2328,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1441,887
+nominal,1,2,300,NOT DONE,30051,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,1148,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,848
+nominal,0,2,300,NOT DONE,30051,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,1148,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,848
+nominal,1,2,823,NOT DONE,30545,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,1642,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,823,819
+nominal,0,2,823,NOT DONE,30545,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,1642,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,823,819
+nominal,1,2,1441,NOT DONE,31231,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,2328,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1441,887
+nominal,0,2,1441,NOT DONE,31231,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,28903,2328,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1441,887
 nominal,1,2,1809,DONE,31292,relay measured: four settled cycles (cap suppressed 0),28903,2389,1|2491|30762|0.0072|620,1|2439|15585|0.0073|620,1|2096|18066|0.0085|620,1809,580
 nominal,0,2,1809,DONE,31292,relay measured: four settled cycles (cap suppressed 0),28903,2389,1|2491|30762|0.0072|620,1|2439|15585|0.0073|620,1|2096|18066|0.0085|620,1809,580
 nominal,1,2,2029,DONE,30962,relay measured: four settled cycles (cap suppressed 0),28903,2059,1|2491|30762|0.0215|240,1|2439|15585|0.0219|240,1|2096|18066|0.0255|240,2029,30
@@ -39,64 +39,64 @@ fast,1,0,1469,DONE,39712,relay measured: four settled cycles (cap suppressed 0),
 fast,0,0,1469,DONE,39712,relay measured: four settled cycles (cap suppressed 0),37983,1729,1|3010|38176|0.0215|243,1|3021|19484|0.0214|243,1|2610|23141|0.0248|243,1469,260
 fast,1,0,1689,DONE,39702,relay measured: four settled cycles (cap suppressed 0),37983,1719,1|3010|38176|0.0210|244,1|3021|19484|0.0209|244,1|2610|23141|0.0242|244,1689,30
 fast,0,0,1689,DONE,39702,relay measured: four settled cycles (cap suppressed 0),37983,1719,1|3010|38176|0.0210|244,1|3021|19484|0.0209|244,1|2610|23141|0.0242|244,1689,30
-fast,1,1,300,DONE,39171,zone 1: 901.0C is over the relay limit: Quick result,37983,1188,3|3010|38176|0.0087|11453,3|3021|19484|0.0081|5845,3|2610|23141|0.0095|6942,300,888
-fast,0,1,300,DONE,39171,zone 1: 901.0C is over the relay limit: Quick result,37983,1188,3|3010|38176|0.0087|11453,3|3021|19484|0.0081|5845,3|2610|23141|0.0095|6942,300,888
-fast,1,1,687,NOT DONE,39698,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,37983,1715,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,687,1028
-fast,0,1,687,NOT DONE,39698,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,37983,1715,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,687,1028
+fast,1,1,300,DONE,39171,zone 1: 901.0 C is over the relay limit: Quick result,37983,1188,3|3010|38176|0.0087|11453,3|3021|19484|0.0081|5845,3|2610|23141|0.0095|6942,300,888
+fast,0,1,300,DONE,39171,zone 1: 901.0 C is over the relay limit: Quick result,37983,1188,3|3010|38176|0.0087|11453,3|3021|19484|0.0081|5845,3|2610|23141|0.0095|6942,300,888
+fast,1,1,687,NOT DONE,39698,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,37983,1715,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,687,1028
+fast,0,1,687,NOT DONE,39698,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,37983,1715,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,687,1028
 fast,1,1,1203,DONE,40042,relay measured: four settled cycles (cap suppressed 0),37983,2059,1|3010|38176|0.0143|325,1|3021|19484|0.0143|325,1|2610|23141|0.0165|325,1203,856
 fast,0,1,1203,DONE,40042,relay measured: four settled cycles (cap suppressed 0),37983,2059,1|3010|38176|0.0143|325,1|3021|19484|0.0143|325,1|2610|23141|0.0165|325,1203,856
 fast,1,1,1469,DONE,39812,relay measured: four settled cycles (cap suppressed 0),37983,1829,1|3010|38176|0.0170|270,1|3021|19484|0.0169|270,1|2610|23141|0.0196|270,1469,360
 fast,0,1,1469,DONE,39812,relay measured: four settled cycles (cap suppressed 0),37983,1829,1|3010|38176|0.0170|270,1|3021|19484|0.0169|270,1|2610|23141|0.0196|270,1469,360
 fast,1,1,1689,DONE,39702,relay measured: four settled cycles (cap suppressed 0),37983,1719,1|3010|38176|0.0210|244,1|3021|19484|0.0209|244,1|2610|23141|0.0242|244,1689,30
 fast,0,1,1689,DONE,39702,relay measured: four settled cycles (cap suppressed 0),37983,1719,1|3010|38176|0.0210|244,1|3021|19484|0.0209|244,1|2610|23141|0.0242|244,1689,30
-fast,1,2,300,DONE,39063,zone 1: 900.7C is over the relay limit: Quick result,37983,1080,3|3010|38176|0.0087|11453,3|3021|19484|0.0081|5845,3|2610|23141|0.0095|6942,300,780
-fast,0,2,300,DONE,39063,zone 1: 900.7C is over the relay limit: Quick result,37983,1080,3|3010|38176|0.0087|11453,3|3021|19484|0.0081|5845,3|2610|23141|0.0095|6942,300,780
-fast,1,2,687,NOT DONE,39597,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,37983,1614,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,687,927
-fast,0,2,687,NOT DONE,39597,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,37983,1614,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,687,927
+fast,1,2,300,DONE,39063,zone 1: 900.7 C is over the relay limit: Quick result,37983,1080,3|3010|38176|0.0087|11453,3|3021|19484|0.0081|5845,3|2610|23141|0.0095|6942,300,780
+fast,0,2,300,DONE,39063,zone 1: 900.7 C is over the relay limit: Quick result,37983,1080,3|3010|38176|0.0087|11453,3|3021|19484|0.0081|5845,3|2610|23141|0.0095|6942,300,780
+fast,1,2,687,NOT DONE,39597,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,37983,1614,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,687,927
+fast,0,2,687,NOT DONE,39597,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,37983,1614,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,687,927
 fast,1,2,1203,DONE,40022,relay measured: four settled cycles (cap suppressed 0),37983,2039,1|3010|38176|0.0178|320,1|3021|19484|0.0177|320,1|2610|23141|0.0205|320,1203,836
 fast,0,2,1203,DONE,40022,relay measured: four settled cycles (cap suppressed 0),37983,2039,1|3010|38176|0.0178|320,1|3021|19484|0.0177|320,1|2610|23141|0.0205|320,1203,836
 fast,1,2,1469,DONE,39882,relay measured: four settled cycles (cap suppressed 0),37983,1899,1|3010|38176|0.0175|285,1|3021|19484|0.0175|285,1|2610|23141|0.0202|285,1469,430
 fast,0,2,1469,DONE,39882,relay measured: four settled cycles (cap suppressed 0),37983,1899,1|3010|38176|0.0175|285,1|3021|19484|0.0175|285,1|2610|23141|0.0202|285,1469,430
 fast,1,2,1689,DONE,39702,relay measured: four settled cycles (cap suppressed 0),37983,1719,1|3010|38176|0.0210|244,1|3021|19484|0.0209|244,1|2610|23141|0.0242|244,1689,30
 fast,0,2,1689,DONE,39702,relay measured: four settled cycles (cap suppressed 0),37983,1719,1|3010|38176|0.0210|244,1|3021|19484|0.0209|244,1|2610|23141|0.0242|244,1689,30
-slow,1,0,300,NOT DONE,32547,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,1524,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1224
-slow,0,0,300,NOT DONE,32547,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,1524,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1224
-slow,1,0,839,NOT DONE,33085,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2062,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,1223
-slow,0,0,839,NOT DONE,33085,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2062,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,1223
-slow,1,0,1469,NOT DONE,33752,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2729,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,1260
-slow,0,0,1469,NOT DONE,33752,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2729,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,1260
-slow,1,0,1849,NOT DONE,34080,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,3057,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,1208
-slow,0,0,1849,NOT DONE,34080,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,3057,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,1208
+slow,1,0,300,NOT DONE,32547,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,1524,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1224
+slow,0,0,300,NOT DONE,32547,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,1524,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1224
+slow,1,0,839,NOT DONE,33085,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2062,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,1223
+slow,0,0,839,NOT DONE,33085,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2062,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,1223
+slow,1,0,1469,NOT DONE,33752,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2729,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,1260
+slow,0,0,1469,NOT DONE,33752,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2729,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,1260
+slow,1,0,1849,NOT DONE,34080,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,3057,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,1208
+slow,0,0,1849,NOT DONE,34080,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,3057,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,1208
 slow,1,0,2069,DONE,33122,relay measured: four settled cycles (cap suppressed 0),31023,2099,1|1783|21246|0.0254|245,1|1772|11339|0.0256|245,1|1523|12886|0.0298|245,2069,30
 slow,0,0,2069,DONE,33122,relay measured: four settled cycles (cap suppressed 0),31023,2099,1|1783|21246|0.0254|245,1|1772|11339|0.0256|245,1|1523|12886|0.0298|245,2069,30
-slow,1,1,300,NOT DONE,32148,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,1125,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,825
-slow,0,1,300,NOT DONE,32148,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,1125,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,825
-slow,1,1,839,NOT DONE,32700,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,1677,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,838
-slow,0,1,839,NOT DONE,32700,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,1677,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,838
-slow,1,1,1469,NOT DONE,33377,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2354,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,885
-slow,0,1,1469,NOT DONE,33377,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2354,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,885
-slow,1,1,1849,NOT DONE,33712,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2689,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,840
-slow,0,1,1849,NOT DONE,33712,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2689,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,840
+slow,1,1,300,NOT DONE,32148,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,1125,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,825
+slow,0,1,300,NOT DONE,32148,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,1125,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,825
+slow,1,1,839,NOT DONE,32700,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,1677,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,838
+slow,0,1,839,NOT DONE,32700,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,1677,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,838
+slow,1,1,1469,NOT DONE,33377,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2354,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,885
+slow,0,1,1469,NOT DONE,33377,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2354,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,885
+slow,1,1,1849,NOT DONE,33712,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2689,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,840
+slow,0,1,1849,NOT DONE,33712,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2689,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,840
 slow,1,1,2069,DONE,33122,relay measured: four settled cycles (cap suppressed 0),31023,2099,1|1783|21246|0.0254|245,1|1772|11339|0.0256|245,1|1523|12886|0.0298|245,2069,30
 slow,0,1,2069,DONE,33122,relay measured: four settled cycles (cap suppressed 0),31023,2099,1|1783|21246|0.0254|245,1|1772|11339|0.0256|245,1|1523|12886|0.0298|245,2069,30
-slow,1,2,300,NOT DONE,32100,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,1077,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,777
-slow,0,2,300,NOT DONE,32100,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,1077,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,777
-slow,1,2,839,NOT DONE,32644,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,1621,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,782
-slow,0,2,839,NOT DONE,32644,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,1621,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,782
-slow,1,2,1469,NOT DONE,33301,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2278,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,809
-slow,0,2,1469,NOT DONE,33301,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2278,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,809
-slow,1,2,1849,NOT DONE,33641,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2618,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,769
-slow,0,2,1849,NOT DONE,33641,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,31023,2618,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,769
+slow,1,2,300,NOT DONE,32100,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,1077,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,777
+slow,0,2,300,NOT DONE,32100,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,1077,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,777
+slow,1,2,839,NOT DONE,32644,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,1621,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,782
+slow,0,2,839,NOT DONE,32644,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,1621,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,839,782
+slow,1,2,1469,NOT DONE,33301,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2278,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,809
+slow,0,2,1469,NOT DONE,33301,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2278,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1469,809
+slow,1,2,1849,NOT DONE,33641,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2618,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,769
+slow,0,2,1849,NOT DONE,33641,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,31023,2618,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1849,769
 slow,1,2,2069,DONE,33122,relay measured: four settled cycles (cap suppressed 0),31023,2099,1|1783|21246|0.0254|245,1|1772|11339|0.0256|245,1|1523|12886|0.0298|245,2069,30
 slow,0,2,2069,DONE,33122,relay measured: four settled cycles (cap suppressed 0),31023,2099,1|1783|21246|0.0254|245,1|1772|11339|0.0256|245,1|1523|12886|0.0298|245,2069,30
-own3,1,0,300,NOT DONE,53388,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,1244,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,944
-own3,0,0,300,NOT DONE,53388,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,1244,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,944
-own3,1,0,639,NOT DONE,53736,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,1592,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,639,953
-own3,0,0,639,NOT DONE,53736,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,1592,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,639,953
-own3,1,0,1119,NOT DONE,54235,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,2091,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1119,972
-own3,0,0,1119,NOT DONE,54235,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,2091,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1119,972
-own3,1,0,1349,NOT DONE,54445,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,2301,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1349,952
-own3,0,0,1349,NOT DONE,54445,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,2301,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1349,952
+own3,1,0,300,NOT DONE,53388,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,1244,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,944
+own3,0,0,300,NOT DONE,53388,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,1244,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,944
+own3,1,0,639,NOT DONE,53736,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,1592,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,639,953
+own3,0,0,639,NOT DONE,53736,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,1592,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,639,953
+own3,1,0,1119,NOT DONE,54235,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,2091,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1119,972
+own3,0,0,1119,NOT DONE,54235,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,2091,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1119,972
+own3,1,0,1349,NOT DONE,54445,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,2301,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1349,952
+own3,0,0,1349,NOT DONE,54445,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,2301,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1349,952
 own3,1,0,1569,DONE,53733,relay measured: four settled cycles (cap suppressed 0),52144,1589,2|1060|9927|0.0185|2978,2|3973|44194|0.0067|13258,2|1095|11590|0.0192|3477,1569,20
 own3,0,0,1569,DONE,53733,relay measured: four settled cycles (cap suppressed 0),52144,1589,2|1060|9927|0.0185|2978,2|3973|44194|0.0067|13258,2|1095|11590|0.0192|3477,1569,20
 own3,1,1,300,DONE,54903,relay measured: four settled cycles (cap suppressed 0),52144,2759,2|1060|9927|0.0185|2978,2|3973|44194|0.0067|13258,2|1095|11590|0.0192|3477,300,2459
@@ -109,83 +109,83 @@ own3,1,1,1349,DONE,53793,relay measured: four settled cycles (cap suppressed 0),
 own3,0,1,1349,DONE,53793,relay measured: four settled cycles (cap suppressed 0),52144,1649,2|1060|9927|0.0185|2978,2|3973|44194|0.0067|13258,2|1095|11590|0.0192|3477,1349,300
 own3,1,1,1569,DONE,53743,relay measured: four settled cycles (cap suppressed 0),52144,1599,2|1060|9927|0.0185|2978,2|3973|44194|0.0067|13258,2|1095|11590|0.0192|3477,1569,30
 own3,0,1,1569,DONE,53743,relay measured: four settled cycles (cap suppressed 0),52144,1599,2|1060|9927|0.0185|2978,2|3973|44194|0.0067|13258,2|1095|11590|0.0192|3477,1569,30
-own3,1,2,300,NOT DONE,53514,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,1370,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1070
-own3,0,2,300,NOT DONE,53514,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,1370,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1070
-own3,1,2,639,NOT DONE,53860,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,1716,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,639,1077
-own3,0,2,639,NOT DONE,53860,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,1716,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,639,1077
-own3,1,2,1119,NOT DONE,54357,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,2213,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1119,1094
-own3,0,2,1119,NOT DONE,54357,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,2213,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1119,1094
-own3,1,2,1349,NOT DONE,54549,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,2405,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1349,1056
-own3,0,2,1349,NOT DONE,54549,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,52144,2405,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1349,1056
+own3,1,2,300,NOT DONE,53514,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,1370,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1070
+own3,0,2,300,NOT DONE,53514,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,1370,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1070
+own3,1,2,639,NOT DONE,53860,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,1716,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,639,1077
+own3,0,2,639,NOT DONE,53860,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,1716,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,639,1077
+own3,1,2,1119,NOT DONE,54357,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,2213,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1119,1094
+own3,0,2,1119,NOT DONE,54357,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,2213,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1119,1094
+own3,1,2,1349,NOT DONE,54549,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,2405,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1349,1056
+own3,0,2,1349,NOT DONE,54549,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,52144,2405,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1349,1056
 own3,1,2,1569,DONE,53743,relay measured: four settled cycles (cap suppressed 0),52144,1599,2|1060|9927|0.0185|2978,2|3973|44194|0.0067|13258,2|1095|11590|0.0192|3477,1569,30
 own3,0,2,1569,DONE,53743,relay measured: four settled cycles (cap suppressed 0),52144,1599,2|1060|9927|0.0185|2978,2|3973|44194|0.0067|13258,2|1095|11590|0.0192|3477,1569,30
-onezone,1,0,300,NOT DONE,28773,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,27501,1272,4|nan|nan|nan|nan,,,300,972
-onezone,0,0,300,NOT DONE,28773,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,27501,1272,4|nan|nan|nan|nan,,,300,972
-onezone,1,0,895,NOT DONE,29280,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,27501,1779,4|nan|nan|nan|nan,,,895,884
-onezone,0,0,895,NOT DONE,29280,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,27501,1779,4|nan|nan|nan|nan,,,895,884
-onezone,1,0,1567,NOT DONE,29993,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,27501,2492,4|nan|nan|nan|nan,,,1567,925
-onezone,0,0,1567,NOT DONE,29993,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,27501,2492,4|nan|nan|nan|nan,,,1567,925
-onezone,1,0,1989,NOT DONE,30326,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,27501,2825,4|nan|nan|nan|nan,,,1989,836
-onezone,0,0,1989,NOT DONE,30326,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,27501,2825,4|nan|nan|nan|nan,,,1989,836
+onezone,1,0,300,NOT DONE,28773,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,27501,1272,4|nan|nan|nan|nan,,,300,972
+onezone,0,0,300,NOT DONE,28773,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,27501,1272,4|nan|nan|nan|nan,,,300,972
+onezone,1,0,895,NOT DONE,29280,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,27501,1779,4|nan|nan|nan|nan,,,895,884
+onezone,0,0,895,NOT DONE,29280,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,27501,1779,4|nan|nan|nan|nan,,,895,884
+onezone,1,0,1567,NOT DONE,29993,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,27501,2492,4|nan|nan|nan|nan,,,1567,925
+onezone,0,0,1567,NOT DONE,29993,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,27501,2492,4|nan|nan|nan|nan,,,1567,925
+onezone,1,0,1989,NOT DONE,30326,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,27501,2825,4|nan|nan|nan|nan,,,1989,836
+onezone,0,0,1989,NOT DONE,30326,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,27501,2825,4|nan|nan|nan|nan,,,1989,836
 onezone,1,0,2209,DONE,29740,relay measured: four settled cycles (cap suppressed 0),27501,2239,1|2352|22487|0.0201|285,,,2209,30
 onezone,0,0,2209,DONE,29740,relay measured: four settled cycles (cap suppressed 0),27501,2239,1|2352|22487|0.0201|285,,,2209,30
-slowbot1000,1,0,300,NOT DONE,49543,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,1920,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1620
-slowbot1000,0,0,300,NOT DONE,49543,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,1920,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1620
-slowbot1000,1,0,963,NOT DONE,50177,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,2554,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,1591
-slowbot1000,0,0,963,NOT DONE,50177,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,2554,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,1591
+slowbot1000,1,0,300,NOT DONE,49543,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,1920,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1620
+slowbot1000,0,0,300,NOT DONE,49543,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,1920,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1620
+slowbot1000,1,0,963,NOT DONE,50177,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,2554,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,1591
+slowbot1000,0,0,963,NOT DONE,50177,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,2554,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,1591
 slowbot1000,1,0,1686,DONE,49972,relay measured: four settled cycles (cap suppressed 0),47623,2349,1|1656|26427|0.0309|275,1|1698|16336|0.0302|275,1|1450|18862|0.0353|275,1686,663
 slowbot1000,0,0,1686,DONE,49972,relay measured: four settled cycles (cap suppressed 0),47623,2349,1|1656|26427|0.0309|275,1|1698|16336|0.0302|275,1|1450|18862|0.0353|275,1686,663
 slowbot1000,1,0,2159,DONE,49992,relay measured: four settled cycles (cap suppressed 0),47623,2369,1|1656|26427|0.0305|280,1|1698|16336|0.0298|280,1|1450|18862|0.0349|280,2159,210
 slowbot1000,0,0,2159,DONE,49992,relay measured: four settled cycles (cap suppressed 0),47623,2369,1|1656|26427|0.0305|280,1|1698|16336|0.0298|280,1|1450|18862|0.0349|280,2159,210
 slowbot1000,1,0,2379,DONE,50032,relay measured: four settled cycles (cap suppressed 0),47623,2409,1|1656|26427|0.0297|288,1|1698|16336|0.0290|288,1|1450|18862|0.0340|288,2379,30
 slowbot1000,0,0,2379,DONE,50032,relay measured: four settled cycles (cap suppressed 0),47623,2409,1|1656|26427|0.0297|288,1|1698|16336|0.0290|288,1|1450|18862|0.0340|288,2379,30
-slowbot1000,1,1,300,NOT DONE,48781,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,1158,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,858
-slowbot1000,0,1,300,NOT DONE,48781,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,1158,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,858
-slowbot1000,1,1,963,NOT DONE,49437,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,1814,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,851
-slowbot1000,0,1,963,NOT DONE,49437,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,1814,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,851
-slowbot1000,1,1,1686,NOT DONE,50235,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,2612,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1686,926
-slowbot1000,0,1,1686,NOT DONE,50235,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,2612,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1686,926
-slowbot1000,1,1,2159,NOT DONE,50713,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,3090,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,2159,931
-slowbot1000,0,1,2159,NOT DONE,50713,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,3090,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,2159,931
+slowbot1000,1,1,300,NOT DONE,48781,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,1158,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,858
+slowbot1000,0,1,300,NOT DONE,48781,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,1158,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,858
+slowbot1000,1,1,963,NOT DONE,49437,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,1814,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,851
+slowbot1000,0,1,963,NOT DONE,49437,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,1814,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,851
+slowbot1000,1,1,1686,NOT DONE,50235,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,2612,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1686,926
+slowbot1000,0,1,1686,NOT DONE,50235,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,2612,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1686,926
+slowbot1000,1,1,2159,NOT DONE,50713,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,3090,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,2159,931
+slowbot1000,0,1,2159,NOT DONE,50713,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,3090,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,2159,931
 slowbot1000,1,1,2379,DONE,50032,relay measured: four settled cycles (cap suppressed 0),47623,2409,1|1656|26427|0.0297|288,1|1698|16336|0.0290|288,1|1450|18862|0.0340|288,2379,30
 slowbot1000,0,1,2379,DONE,50032,relay measured: four settled cycles (cap suppressed 0),47623,2409,1|1656|26427|0.0297|288,1|1698|16336|0.0290|288,1|1450|18862|0.0340|288,2379,30
-slowbot1000,1,2,300,NOT DONE,48704,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,1081,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,781
-slowbot1000,0,2,300,NOT DONE,48704,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,1081,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,781
-slowbot1000,1,2,963,NOT DONE,49364,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,1741,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,778
-slowbot1000,0,2,963,NOT DONE,49364,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,1741,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,778
-slowbot1000,1,2,1686,NOT DONE,50109,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,2486,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1686,800
-slowbot1000,0,2,1686,NOT DONE,50109,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,2486,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1686,800
-slowbot1000,1,2,2159,NOT DONE,50519,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,2896,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,2159,737
-slowbot1000,0,2,2159,NOT DONE,50519,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,47623,2896,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,2159,737
+slowbot1000,1,2,300,NOT DONE,48704,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,1081,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,781
+slowbot1000,0,2,300,NOT DONE,48704,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,1081,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,781
+slowbot1000,1,2,963,NOT DONE,49364,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,1741,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,778
+slowbot1000,0,2,963,NOT DONE,49364,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,1741,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,963,778
+slowbot1000,1,2,1686,NOT DONE,50109,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,2486,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1686,800
+slowbot1000,0,2,1686,NOT DONE,50109,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,2486,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1686,800
+slowbot1000,1,2,2159,NOT DONE,50519,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,2896,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,2159,737
+slowbot1000,0,2,2159,NOT DONE,50519,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,47623,2896,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,2159,737
 slowbot1000,1,2,2379,DONE,50032,relay measured: four settled cycles (cap suppressed 0),47623,2409,1|1656|26427|0.0297|288,1|1698|16336|0.0290|288,1|1450|18862|0.0340|288,2379,30
 slowbot1000,0,2,2379,DONE,50032,relay measured: four settled cycles (cap suppressed 0),47623,2409,1|1656|26427|0.0297|288,1|1698|16336|0.0290|288,1|1450|18862|0.0340|288,2379,30
-slowbot1100,1,0,300,NOT DONE,50515,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,1822,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1522
-slowbot1100,0,0,300,NOT DONE,50515,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,1822,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1522
-slowbot1100,1,0,847,NOT DONE,51039,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2346,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,1499
-slowbot1100,0,0,847,NOT DONE,51039,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2346,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,1499
-slowbot1100,1,0,1483,NOT DONE,51664,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2971,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,1488
-slowbot1100,0,0,1483,NOT DONE,51664,zone 1: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2971,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,1488
+slowbot1100,1,0,300,NOT DONE,50515,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,1822,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1522
+slowbot1100,0,0,300,NOT DONE,50515,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,1822,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,1522
+slowbot1100,1,0,847,NOT DONE,51039,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2346,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,1499
+slowbot1100,0,0,847,NOT DONE,51039,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2346,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,1499
+slowbot1100,1,0,1483,NOT DONE,51664,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2971,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,1488
+slowbot1100,0,0,1483,NOT DONE,51664,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2971,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,1488
 slowbot1100,1,0,1869,DONE,50812,relay measured: four settled cycles (cap suppressed 0),48693,2119,1|1588|30174|0.0288|280,1|1608|17449|0.0284|280,1|1375|20112|0.0332|280,1869,250
 slowbot1100,0,0,1869,DONE,50812,relay measured: four settled cycles (cap suppressed 0),48693,2119,1|1588|30174|0.0288|280,1|1608|17449|0.0284|280,1|1375|20112|0.0332|280,1869,250
 slowbot1100,1,0,2089,DONE,50812,relay measured: four settled cycles (cap suppressed 0),48693,2119,1|1588|30174|0.0298|282,1|1608|17449|0.0295|282,1|1375|20112|0.0345|282,2089,30
 slowbot1100,0,0,2089,DONE,50812,relay measured: four settled cycles (cap suppressed 0),48693,2119,1|1588|30174|0.0298|282,1|1608|17449|0.0295|282,1|1375|20112|0.0345|282,2089,30
-slowbot1100,1,1,300,NOT DONE,49773,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,1080,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,780
-slowbot1100,0,1,300,NOT DONE,49773,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,1080,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,780
-slowbot1100,1,1,847,NOT DONE,50320,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,1627,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,780
-slowbot1100,0,1,847,NOT DONE,50320,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,1627,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,780
-slowbot1100,1,1,1483,NOT DONE,50939,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2246,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,763
-slowbot1100,0,1,1483,NOT DONE,50939,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2246,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,763
-slowbot1100,1,1,1869,NOT DONE,51312,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2619,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1869,750
-slowbot1100,0,1,1869,NOT DONE,51312,zone 2: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2619,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1869,750
+slowbot1100,1,1,300,NOT DONE,49773,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,1080,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,780
+slowbot1100,0,1,300,NOT DONE,49773,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,1080,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,780
+slowbot1100,1,1,847,NOT DONE,50320,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,1627,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,780
+slowbot1100,0,1,847,NOT DONE,50320,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,1627,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,780
+slowbot1100,1,1,1483,NOT DONE,50939,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2246,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,763
+slowbot1100,0,1,1483,NOT DONE,50939,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2246,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,763
+slowbot1100,1,1,1869,NOT DONE,51312,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2619,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1869,750
+slowbot1100,0,1,1869,NOT DONE,51312,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2619,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1869,750
 slowbot1100,1,1,2089,DONE,50812,relay measured: four settled cycles (cap suppressed 0),48693,2119,1|1588|30174|0.0298|282,1|1608|17449|0.0295|282,1|1375|20112|0.0345|282,2089,30
 slowbot1100,0,1,2089,DONE,50812,relay measured: four settled cycles (cap suppressed 0),48693,2119,1|1588|30174|0.0298|282,1|1608|17449|0.0295|282,1|1375|20112|0.0345|282,2089,30
-slowbot1100,1,2,300,NOT DONE,49719,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,1026,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,726
-slowbot1100,0,2,300,NOT DONE,49719,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,1026,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,726
-slowbot1100,1,2,847,NOT DONE,50277,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,1584,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,737
-slowbot1100,0,2,847,NOT DONE,50277,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,1584,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,737
-slowbot1100,1,2,1483,NOT DONE,50882,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2189,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,706
-slowbot1100,0,2,1483,NOT DONE,50882,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2189,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,706
-slowbot1100,1,2,1869,NOT DONE,51285,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2592,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1869,723
-slowbot1100,0,2,1869,NOT DONE,51285,zone 3: relay guard tripped: drifted >25C from setpoint for 600s afte,48693,2592,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1869,723
+slowbot1100,1,2,300,NOT DONE,49719,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,1026,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,726
+slowbot1100,0,2,300,NOT DONE,49719,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,1026,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,300,726
+slowbot1100,1,2,847,NOT DONE,50277,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,1584,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,737
+slowbot1100,0,2,847,NOT DONE,50277,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,1584,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,847,737
+slowbot1100,1,2,1483,NOT DONE,50882,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2189,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,706
+slowbot1100,0,2,1483,NOT DONE,50882,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2189,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1483,706
+slowbot1100,1,2,1869,NOT DONE,51285,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2592,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1869,723
+slowbot1100,0,2,1869,NOT DONE,51285,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s afte,48693,2592,4|nan|nan|nan|nan,4|nan|nan|nan|nan,4|nan|nan|nan|nan,1869,723
 slowbot1100,1,2,2089,DONE,50812,relay measured: four settled cycles (cap suppressed 0),48693,2119,1|1588|30174|0.0298|282,1|1608|17449|0.0295|282,1|1375|20112|0.0345|282,2089,30
 slowbot1100,0,2,2089,DONE,50812,relay measured: four settled cycles (cap suppressed 0),48693,2119,1|1588|30174|0.0298|282,1|1608|17449|0.0295|282,1|1375|20112|0.0345|282,2089,30

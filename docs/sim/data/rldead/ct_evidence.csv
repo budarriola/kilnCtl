@@ -30,11 +30,11 @@ step8_z0_0.85,nominal,DONE,2059,1750,relay measured: four settled cycles (cap su
 step5_z0_0.92,nominal,DONE,2049,1894,relay measured: four settled cycles (cap suppressed 0),1|0.0219|238,1|0.0224|238,1|0.0260|238,0.56,0.00,-0.05,0.90,-5.82,0.61,0,0,0
 step8_z0_0.92,nominal,DONE,2049,1894,relay measured: four settled cycles (cap suppressed 0),1|0.0222|235,1|0.0226|235,1|0.0263|235,0.80,-0.00,-0.06,0.93,6.65,0.69,0,0,0
 weak0.75_z1_0.02,nominal,DONE,1999,41,relay measured: four settled cycles (cap suppressed 0),1|0.0220|242,1|0.0224|242,1|0.0261|242,-1.32,0.46,0.05,0.26,0.31,0.42,0,0,0
-weak0.5_z1_0.02,nominal,DONE,1494,41,zone 1: 900.4C is over the relay limit: Quick result,3|0.0103|9229,3|0.0095|4676,3|0.0114|5420,,,,,,,,,
-weak0.3_z1_0.02,nominal,NOT DONE,1375,41,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z1_0.02,nominal,DONE,1494,41,zone 1: 900.4 C is over the relay limit: Quick result,3|0.0103|9229,3|0.0095|4676,3|0.0114|5420,,,,,,,,,
+weak0.3_z1_0.02,nominal,NOT DONE,1375,41,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z1_0.2,nominal,DONE,1809,411,relay measured: four settled cycles (cap suppressed 0),1|0.0223|240,1|0.0228|240,1|0.0265|240,-0.68,0.59,0.03,-0.55,0.34,0.22,0,0,0
-weak0.5_z1_0.2,nominal,DONE,1206,411,zone 1: 899.2C is over the relay limit: Quick result,3|0.0103|9229,3|0.0095|4676,3|0.0114|5420,,,,,,,,,
-weak0.3_z1_0.2,nominal,NOT DONE,1780,411,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z1_0.2,nominal,DONE,1206,411,zone 1: 899.2 C is over the relay limit: Quick result,3|0.0103|9229,3|0.0095|4676,3|0.0114|5420,,,,,,,,,
+weak0.3_z1_0.2,nominal,NOT DONE,1780,411,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z1_0.4,nominal,DONE,2049,823,relay measured: four settled cycles (cap suppressed 0),1|0.0226|240,1|0.0231|240,1|0.0268|240,-0.75,0.64,0.03,0.58,0.29,0.07,0,0,0
 weak0.5_z1_0.4,nominal,DONE,2139,823,relay measured: four settled cycles (cap suppressed 0),1|0.0258|252,1|0.0264|252,1|0.0307|252,-0.17,1.93,-1.26,-0.74,0.27,0.24,0,484,0
 weak0.3_z1_0.4,nominal,DONE,2269,823,relay measured: four settled cycles (cap suppressed 0),1|0.0232|288,1|0.0237|288,1|0.0276|288,-0.67,3.10,-0.83,-0.30,0.30,0.73,0,799,0
@@ -60,14 +60,14 @@ step8_z1_0.85,nominal,DONE,2059,1750,relay measured: four settled cycles (cap su
 step5_z1_0.92,nominal,DONE,2049,1894,relay measured: four settled cycles (cap suppressed 0),1|0.0219|238,1|0.0224|238,1|0.0260|238,0.10,0.26,-0.05,0.40,0.97,0.61,0,0,0
 step8_z1_0.92,nominal,DONE,2049,1894,relay measured: four settled cycles (cap suppressed 0),1|0.0222|235,1|0.0226|235,1|0.0263|235,0.12,0.41,-0.06,0.50,0.98,0.69,0,0,0
 weak0.75_z2_0.02,nominal,DONE,1749,41,relay measured: four settled cycles (cap suppressed 0),1|0.0237|240,1|0.0242|240,1|0.0281|240,-1.02,0.04,0.55,0.63,0.29,0.35,0,0,0
-weak0.5_z2_0.02,nominal,DONE,1197,41,zone 1: 900.7C is over the relay limit: Quick result,3|0.0103|9229,3|0.0095|4676,3|0.0114|5420,,,,,,,,,
-weak0.3_z2_0.02,nominal,DONE,1197,41,zone 1: 900.7C is over the relay limit: Quick result,3|0.0103|9229,3|0.0095|4676,3|0.0114|5420,,,,,,,,,
+weak0.5_z2_0.02,nominal,DONE,1197,41,zone 1: 900.7 C is over the relay limit: Quick result,3|0.0103|9229,3|0.0095|4676,3|0.0114|5420,,,,,,,,,
+weak0.3_z2_0.02,nominal,DONE,1197,41,zone 1: 900.7 C is over the relay limit: Quick result,3|0.0103|9229,3|0.0095|4676,3|0.0114|5420,,,,,,,,,
 weak0.75_z2_0.2,nominal,DONE,1809,411,relay measured: four settled cycles (cap suppressed 0),1|0.0237|240,1|0.0242|240,1|0.0281|240,-1.03,0.03,0.58,0.62,0.30,0.35,0,0,0
 weak0.5_z2_0.2,nominal,DONE,1889,411,relay measured: four settled cycles (cap suppressed 0),1|0.0264|252,1|0.0270|252,1|0.0314|252,-0.89,-0.49,1.61,0.77,-0.86,0.22,0,0,833
-weak0.3_z2_0.2,nominal,DONE,1435,411,zone 1: 901.2C is over the relay limit: Quick result,3|0.0103|9229,3|0.0095|4676,3|0.0114|5420,,,,,,,,,
+weak0.3_z2_0.2,nominal,DONE,1435,411,zone 1: 901.2 C is over the relay limit: Quick result,3|0.0103|9229,3|0.0095|4676,3|0.0114|5420,,,,,,,,,
 weak0.75_z2_0.4,nominal,DONE,2049,823,relay measured: four settled cycles (cap suppressed 0),1|0.0230|240,1|0.0235|240,1|0.0273|240,-0.82,0.02,0.58,0.56,-0.41,0.31,0,0,0
 weak0.5_z2_0.4,nominal,DONE,2159,823,relay measured: four settled cycles (cap suppressed 0),1|0.0260|262,1|0.0266|262,1|0.0309|262,-0.64,-0.47,1.27,-0.47,0.51,-0.07,0,0,728
-weak0.3_z2_0.4,nominal,NOT DONE,2292,823,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.4,nominal,NOT DONE,2292,823,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.6,nominal,DONE,2049,1235,relay measured: four settled cycles (cap suppressed 0),1|0.0233|235,1|0.0238|235,1|0.0277|235,-0.39,0.03,0.84,-0.75,0.59,0.21,0,0,0
 weak0.5_z2_0.6,nominal,DONE,2109,1235,relay measured: four settled cycles (cap suppressed 0),1|0.0250|250,1|0.0255|250,1|0.0297|250,-0.19,-0.91,1.78,1.29,0.71,0.47,0,0,416
 weak0.3_z2_0.6,nominal,DONE,2219,1235,relay measured: four settled cycles (cap suppressed 0),1|0.0238|280,1|0.0243|280,1|0.0282|280,-1.21,-0.56,2.96,0.67,0.29,0.25,0,0,572
@@ -121,7 +121,7 @@ step5_z0_0.92,fast,DONE,1709,1581,relay measured: four settled cycles (cap suppr
 step8_z0_0.92,fast,DONE,1709,1581,relay measured: four settled cycles (cap suppressed 0),1|0.0219|242,1|0.0218|242,1|0.0252|242,0.55,-0.06,0.01,1.06,0.58,1.62,0,0,0
 weak0.75_z1_0.02,fast,DONE,1729,34,relay measured: four settled cycles (cap suppressed 0),1|0.0220|269,1|0.0219|269,1|0.0254|269,-0.01,-0.51,0.03,-0.29,1.08,0.45,0,0,0
 weak0.5_z1_0.02,fast,DONE,1909,34,relay measured: four settled cycles (cap suppressed 0),1|0.0235|245,1|0.0234|245,1|0.0271|245,-1.02,0.52,0.09,0.67,0.28,0.40,0,0,0
-weak0.3_z1_0.02,fast,DONE,1148,34,zone 1: 899.5C is over the relay limit: Quick result,3|0.0087|11453,3|0.0081|5845,3|0.0095|6942,,,,,,,,,
+weak0.3_z1_0.02,fast,DONE,1148,34,zone 1: 899.5 C is over the relay limit: Quick result,3|0.0087|11453,3|0.0081|5845,3|0.0095|6942,,,,,,,,,
 weak0.75_z1_0.2,fast,DONE,1669,343,relay measured: four settled cycles (cap suppressed 0),1|0.0218|257,1|0.0217|257,1|0.0251|257,-0.83,0.61,0.05,0.63,0.28,0.23,0,0,0
 weak0.5_z1_0.2,fast,DONE,1789,343,relay measured: four settled cycles (cap suppressed 0),1|0.0224|258,1|0.0223|258,1|0.0258|258,-1.16,0.86,-0.02,0.54,-0.10,-3.65,0,501,0
 weak0.3_z1_0.2,fast,DONE,1949,343,relay measured: four settled cycles (cap suppressed 0),1|0.0206|298,1|0.0205|298,1|0.0237|298,-1.08,2.45,-0.22,0.63,0.29,0.29,0,705,0
@@ -151,10 +151,10 @@ step5_z1_0.92,fast,DONE,1709,1581,relay measured: four settled cycles (cap suppr
 step8_z1_0.92,fast,DONE,1709,1581,relay measured: four settled cycles (cap suppressed 0),1|0.0219|242,1|0.0218|242,1|0.0252|242,-0.04,0.27,0.01,0.23,1.10,1.62,0,0,0
 weak0.75_z2_0.02,fast,DONE,1739,34,relay measured: four settled cycles (cap suppressed 0),1|0.0215|250,1|0.0214|250,1|0.0248|250,-0.68,0.18,0.52,-0.07,0.16,0.36,0,0,0
 weak0.5_z2_0.02,fast,DONE,2109,34,relay measured: four settled cycles (cap suppressed 0),1|0.0251|245,1|0.0250|245,1|0.0289|245,-0.41,0.12,0.22,-0.57,0.39,0.80,0,0,895
-weak0.3_z2_0.02,fast,DONE,1373,34,zone 1: 902.5C is over the relay limit: Quick result,3|0.0087|11453,3|0.0081|5845,3|0.0095|6942,,,,,,,,,
+weak0.3_z2_0.02,fast,DONE,1373,34,zone 1: 902.5 C is over the relay limit: Quick result,3|0.0087|11453,3|0.0081|5845,3|0.0095|6942,,,,,,,,,
 weak0.75_z2_0.2,fast,DONE,1679,343,relay measured: four settled cycles (cap suppressed 0),1|0.0218|265,1|0.0217|265,1|0.0251|265,-0.43,-0.01,0.57,-0.12,-0.98,0.36,0,0,0
 weak0.5_z2_0.2,fast,DONE,1699,343,relay measured: four settled cycles (cap suppressed 0),1|0.0253|238,1|0.0252|238,1|0.0292|238,-1.06,-0.02,0.77,0.62,0.04,0.32,0,0,658
-weak0.3_z2_0.2,fast,NOT DONE,2063,343,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.2,fast,NOT DONE,2063,343,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.4,fast,DONE,1729,687,relay measured: four settled cycles (cap suppressed 0),1|0.0226|252,1|0.0226|252,1|0.0261|252,-0.78,-0.17,0.63,0.62,0.03,0.23,0,0,0
 weak0.5_z2_0.4,fast,DONE,1759,687,relay measured: four settled cycles (cap suppressed 0),1|0.0256|250,1|0.0255|250,1|0.0295|250,-0.37,-0.44,1.32,0.75,-1.08,0.17,0,0,378
 weak0.3_z2_0.4,fast,DONE,1849,687,relay measured: four settled cycles (cap suppressed 0),1|0.0264|272,1|0.0263|272,1|0.0304|272,-1.32,-0.57,2.28,0.49,-0.23,0.19,0,0,492
@@ -180,23 +180,23 @@ step8_z2_0.85,fast,DONE,1709,1461,relay measured: four settled cycles (cap suppr
 step5_z2_0.92,fast,DONE,1709,1581,relay measured: four settled cycles (cap suppressed 0),1|0.0216|243,1|0.0215|243,1|0.0249|243,-0.05,-0.04,0.19,0.31,0.32,1.02,0,0,0
 step8_z2_0.92,fast,DONE,1709,1581,relay measured: four settled cycles (cap suppressed 0),1|0.0219|242,1|0.0218|242,1|0.0252|242,-0.04,-0.06,0.30,0.23,0.58,1.01,0,0,0
 weak0.75_z0_0.02,own3,DONE,2479,31,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,0.61,0.03,-0.54,0.23,0.32,0.22,0,0,0
-weak0.5_z0_0.02,own3,NOT DONE,2133,31,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z0_0.02,own3,NOT DONE,1277,31,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z0_0.02,own3,NOT DONE,2133,31,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z0_0.02,own3,NOT DONE,1277,31,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z0_0.2,own3,DONE,2669,319,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,1.03,-0.04,-0.95,-0.08,1.33,-0.05,0,0,0
-weak0.5_z0_0.2,own3,NOT DONE,2345,319,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z0_0.2,own3,NOT DONE,1536,319,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z0_0.2,own3,NOT DONE,2345,319,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z0_0.2,own3,NOT DONE,1536,319,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z0_0.4,own3,DONE,2369,639,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,1.74,0.02,-1.30,0.20,0.54,0.24,0,0,0
-weak0.5_z0_0.4,own3,NOT DONE,2679,639,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z0_0.4,own3,NOT DONE,1865,639,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z0_0.4,own3,NOT DONE,2679,639,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z0_0.4,own3,NOT DONE,1865,639,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z0_0.6,own3,DONE,2129,959,relay measured: four settled cycles (cap suppressed 0),1|0.0370|455,1|0.0127|455,1|0.0370|455,1.40,-0.01,-1.04,0.57,-0.38,0.69,0,0,0
-weak0.5_z0_0.6,own3,NOT DONE,2981,959,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z0_0.6,own3,NOT DONE,2167,959,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z0_0.6,own3,NOT DONE,2981,959,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z0_0.6,own3,NOT DONE,2167,959,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z0_0.75,own3,DONE,1949,1199,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,0.79,0.01,-0.44,1.12,3.72,1.17,0,0,0
-weak0.5_z0_0.75,own3,NOT DONE,3259,1199,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z0_0.75,own3,NOT DONE,2439,1199,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z0_0.75,own3,NOT DONE,3259,1199,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z0_0.75,own3,NOT DONE,2439,1199,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z0_0.88,own3,DONE,1569,1407,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.05,-0.04,0.21,-1.64,0.20,0.59,0,0,0
-weak0.5_z0_0.88,own3,NOT DONE,3557,1407,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z0_0.88,own3,NOT DONE,2665,1407,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z0_0.88,own3,NOT DONE,3557,1407,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z0_0.88,own3,NOT DONE,2665,1407,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 step5_z0_0.45,own3,DONE,1819,719,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,0.52,-0.45,-0.27,0.12,0.08,0.50,0,0,0
 step8_z0_0.45,own3,DONE,1779,719,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,1.08,-0.64,-0.64,0.08,0.06,0.21,0,0,0
 step5_z0_0.55,own3,DONE,1589,879,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,0.64,-0.38,-0.30,-0.12,0.46,0.16,0,0,0
@@ -241,22 +241,22 @@ step5_z1_0.92,own3,DONE,1489,1471,relay measured: four settled cycles (cap suppr
 step8_z1_0.92,own3,DONE,1489,1471,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.08,-0.01,0.30,-0.54,-1.45,0.71,0,0,0
 weak0.75_z2_0.02,own3,DONE,2489,31,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.22,0.04,0.30,0.28,0.02,0.48,0,0,0
 weak0.5_z2_0.02,own3,DONE,5456,31,whole-run limit of 16 h reached in the relay: Quick result,3|0.0185|2978,3|0.0067|13258,3|0.0192|3477,,,,,,,,,
-weak0.3_z2_0.02,own3,NOT DONE,1577,31,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.02,own3,NOT DONE,1577,31,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.2,own3,DONE,2069,319,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.95,-0.04,1.24,0.15,0.34,0.16,0,0,0
-weak0.5_z2_0.2,own3,NOT DONE,5410,319,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z2_0.2,own3,NOT DONE,1820,319,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z2_0.2,own3,NOT DONE,5410,319,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.2,own3,NOT DONE,1820,319,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.4,own3,DONE,1889,639,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-1.05,-0.04,1.55,0.31,0.48,0.25,0,0,0
 weak0.5_z2_0.4,own3,DONE,5456,639,whole-run limit of 16 h reached in the relay: Quick result,3|0.0185|2978,3|0.0067|13258,3|0.0192|3477,,,,,,,,,
-weak0.3_z2_0.4,own3,NOT DONE,2171,639,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.4,own3,NOT DONE,2171,639,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.6,own3,DONE,1779,959,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.73,-0.02,1.15,0.76,0.76,0.63,0,0,0
 weak0.5_z2_0.6,own3,DONE,5456,959,whole-run limit of 16 h reached in the relay: Quick result,3|0.0185|2978,3|0.0067|13258,3|0.0192|3477,,,,,,,,,
-weak0.3_z2_0.6,own3,NOT DONE,2492,959,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.6,own3,NOT DONE,2492,959,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.75,own3,DONE,1779,1199,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.48,-0.01,0.91,0.77,-2.28,0.90,0,0,0
 weak0.5_z2_0.75,own3,DONE,5456,1199,whole-run limit of 16 h reached in the relay: Quick result,3|0.0185|2978,3|0.0067|13258,3|0.0192|3477,,,,,,,,,
-weak0.3_z2_0.75,own3,NOT DONE,2746,1199,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.75,own3,NOT DONE,2746,1199,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.88,own3,DONE,1589,1407,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.24,-0.05,0.38,0.53,0.35,0.77,0,0,0
 weak0.5_z2_0.88,own3,DONE,5456,1407,whole-run limit of 16 h reached in the relay: Quick result,3|0.0185|2978,3|0.0067|13258,3|0.0192|3477,,,,,,,,,
-weak0.3_z2_0.88,own3,NOT DONE,2970,1407,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.88,own3,NOT DONE,2970,1407,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 step5_z2_0.45,own3,DONE,1819,719,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.56,-0.45,0.82,-0.11,0.08,-0.16,0,0,0
 step8_z2_0.45,own3,DONE,1779,719,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.60,-0.64,1.05,-0.15,0.06,-0.12,0,0,0
 step5_z2_0.55,own3,DONE,1589,879,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.47,-0.38,0.85,0.16,0.46,-0.06,0,0,0
@@ -270,23 +270,23 @@ step8_z2_0.85,own3,DONE,1849,1359,relay measured: four settled cycles (cap suppr
 step5_z2_0.92,own3,DONE,1489,1471,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.08,-0.01,0.30,-0.54,-1.45,0.71,0,0,0
 step8_z2_0.92,own3,DONE,1489,1471,relay measured: four settled cycles (cap suppressed 0),2|0.0185|2978,2|0.0067|13258,2|0.0192|3477,-0.08,-0.01,0.30,-0.54,-1.45,0.71,0,0,0
 weak0.75_z0_0.02,one,DONE,6559,44,relay measured: four settled cycles (cap suppressed 0),1|0.0280|270,,,-0.44,,,0.99,,,0,,
-weak0.5_z0_0.02,one,NOT DONE,2649,44,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.02,one,NOT DONE,1577,44,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.02,one,NOT DONE,2649,44,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.02,one,NOT DONE,1577,44,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.2,one,DONE,2599,447,relay measured: four settled cycles (cap suppressed 0),1|0.0254|298,,,-0.07,,,-3.21,,,0,,
-weak0.5_z0_0.2,one,NOT DONE,4447,447,zone 1: relay guard tripped: drifted >26C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.2,one,NOT DONE,2061,447,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.2,one,NOT DONE,4447,447,zone 1: relay guard tripped: drifted >26 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.2,one,NOT DONE,2061,447,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.4,one,DONE,3139,895,relay measured: four settled cycles (cap suppressed 0),1|0.0280|270,,,-0.44,,,0.99,,,0,,
-weak0.5_z0_0.4,one,NOT DONE,5710,895,zone 1: relay guard tripped: drifted >26C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.4,one,NOT DONE,2415,895,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.4,one,NOT DONE,5710,895,zone 1: relay guard tripped: drifted >26 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.4,one,NOT DONE,2415,895,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.6,one,DONE,3799,1343,relay measured: four settled cycles (cap suppressed 0),1|0.0280|270,,,0.43,,,1.00,,,0,,
-weak0.5_z0_0.6,one,NOT DONE,5710,1343,zone 1: relay guard tripped: drifted >26C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.6,one,NOT DONE,2724,1343,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.6,one,NOT DONE,5710,1343,zone 1: relay guard tripped: drifted >26 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.6,one,NOT DONE,2724,1343,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.75,one,DONE,4459,1679,relay measured: four settled cycles (cap suppressed 0),1|0.0223|360,,,-0.01,,,0.23,,,0,,
-weak0.5_z0_0.75,one,NOT DONE,6011,1679,zone 1: relay guard tripped: drifted >26C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.75,one,NOT DONE,3035,1679,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.75,one,NOT DONE,6011,1679,zone 1: relay guard tripped: drifted >26 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.75,one,NOT DONE,3035,1679,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.88,one,DONE,2399,1970,relay measured: four settled cycles (cap suppressed 0),1|0.0174|325,,,-0.10,,,-0.71,,,0,,
-weak0.5_z0_0.88,one,NOT DONE,6371,1970,zone 1: relay guard tripped: drifted >26C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.88,one,NOT DONE,3362,1970,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.88,one,NOT DONE,6371,1970,zone 1: relay guard tripped: drifted >26 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.88,one,NOT DONE,3362,1970,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 step5_z0_0.45,one,DONE,2539,1007,relay measured: four settled cycles (cap suppressed 0),1|0.0222|252,,,0.05,,,3.52,,,0,,
 step8_z0_0.45,one,DONE,2359,1007,relay measured: four settled cycles (cap suppressed 0),1|0.0198|288,,,0.28,,,-0.02,,,0,,
 step5_z0_0.55,one,DONE,2239,1231,relay measured: four settled cycles (cap suppressed 0),1|0.0210|282,,,-0.05,,,0.22,,,0,,
@@ -300,23 +300,23 @@ step8_z0_0.85,one,DONE,2229,1903,relay measured: four settled cycles (cap suppre
 step5_z0_0.92,one,DONE,2289,2059,relay measured: four settled cycles (cap suppressed 0),1|0.0199|295,,,-0.08,,,-0.95,,,0,,
 step8_z0_0.92,one,DONE,2349,2059,relay measured: four settled cycles (cap suppressed 0),1|0.0191|310,,,-0.04,,,-3.63,,,0,,
 weak0.75_z0_0.02,onebig,DONE,2839,48,relay measured: four settled cycles (cap suppressed 0),1|0.0352|358,,,0.02,,,17.52,,,0,,
-weak0.5_z0_0.02,onebig,NOT DONE,4449,48,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.02,onebig,NOT DONE,2430,48,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.02,onebig,NOT DONE,4449,48,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.02,onebig,NOT DONE,2430,48,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.2,onebig,DONE,4579,481,relay measured: four settled cycles (cap suppressed 0),1|0.0368|300,,,-0.27,,,0.08,,,0,,
-weak0.5_z0_0.2,onebig,NOT DONE,5344,481,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.2,onebig,NOT DONE,2909,481,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.2,onebig,NOT DONE,5344,481,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.2,onebig,NOT DONE,2909,481,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.4,onebig,DONE,3849,963,relay measured: four settled cycles (cap suppressed 0),1|0.0355|358,,,0.17,,,0.32,,,0,,
-weak0.5_z0_0.4,onebig,NOT DONE,6367,963,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.4,onebig,NOT DONE,3367,963,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.4,onebig,NOT DONE,6367,963,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.4,onebig,NOT DONE,3367,963,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.6,onebig,DONE,4509,1445,relay measured: four settled cycles (cap suppressed 0),1|0.0348|360,,,-0.02,,,0.43,,,0,,
-weak0.5_z0_0.6,onebig,NOT DONE,6554,1445,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.6,onebig,NOT DONE,3740,1445,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.6,onebig,NOT DONE,6554,1445,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.6,onebig,NOT DONE,3740,1445,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.75,onebig,DONE,3299,1806,relay measured: four settled cycles (cap suppressed 0),3|0.0109|15549,,,-0.09,,,1.12,,,0,,
-weak0.5_z0_0.75,onebig,NOT DONE,6732,1806,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.75,onebig,NOT DONE,3975,1806,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.75,onebig,NOT DONE,6732,1806,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.75,onebig,NOT DONE,3975,1806,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.88,onebig,DONE,3299,2119,relay measured: four settled cycles (cap suppressed 0),1|0.0167|520,,,-0.02,,,7.16,,,0,,
-weak0.5_z0_0.88,onebig,NOT DONE,6911,2119,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.88,onebig,NOT DONE,4219,2119,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.88,onebig,NOT DONE,6911,2119,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.88,onebig,NOT DONE,4219,2119,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 step5_z0_0.45,onebig,DONE,2419,1084,relay measured: four settled cycles (cap suppressed 0),1|0.0356|289,,,0.20,,,1.57,,,0,,
 step8_z0_0.45,onebig,DONE,2469,1084,relay measured: four settled cycles (cap suppressed 0),1|0.0363|297,,,-0.08,,,0.83,,,0,,
 step5_z0_0.55,onebig,DONE,2349,1324,relay measured: four settled cycles (cap suppressed 0),1|0.0336|353,,,-0.29,,,0.23,,,0,,
@@ -330,14 +330,14 @@ step8_z0_0.85,onebig,DONE,2639,2047,relay measured: four settled cycles (cap sup
 step5_z0_0.92,onebig,DONE,2579,2216,relay measured: four settled cycles (cap suppressed 0),1|0.0250|338,,,0.30,,,0.54,,,0,,
 step8_z0_0.92,onebig,DONE,2879,2216,relay measured: four settled cycles (cap suppressed 0),1|0.0188|746,,,0.26,,,0.47,,,0,,
 weak0.75_z0_0.02,sb1100,DONE,2289,42,relay measured: four settled cycles (cap suppressed 0),1|0.0271|330,1|0.0267|330,1|0.0313|330,1.46,-0.16,-0.48,0.33,-0.46,0.32,0,0,0
-weak0.5_z0_0.02,sb1100,NOT DONE,2645,42,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z0_0.02,sb1100,NOT DONE,2029,42,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z0_0.02,sb1100,NOT DONE,2645,42,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z0_0.02,sb1100,NOT DONE,2029,42,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z0_0.2,sb1100,DONE,2179,423,relay measured: four settled cycles (cap suppressed 0),1|0.0285|302,1|0.0282|302,1|0.0330|302,1.44,-0.41,-0.28,0.31,0.24,0.31,0,0,0
 weak0.5_z0_0.2,sb1100,DONE,2959,423,relay measured: four settled cycles (cap suppressed 0),3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,3.38,-0.82,-1.22,0.35,0.30,0.37,1871,0,0
-weak0.3_z0_0.2,sb1100,NOT DONE,2384,423,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z0_0.2,sb1100,NOT DONE,2384,423,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z0_0.4,sb1100,DONE,2189,847,relay measured: four settled cycles (cap suppressed 0),1|0.0288|298,1|0.0285|298,1|0.0333|298,1.63,-0.34,-0.27,0.29,0.34,0.35,0,0,0
 weak0.5_z0_0.4,sb1100,DONE,2599,847,relay measured: four settled cycles (cap suppressed 0),3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,3.26,-0.84,-0.95,0.37,0.37,0.36,1275,0,0
-weak0.3_z0_0.4,sb1100,NOT DONE,2823,847,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z0_0.4,sb1100,NOT DONE,2823,847,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z0_0.6,sb1100,DONE,2069,1271,relay measured: four settled cycles (cap suppressed 0),1|0.0310|268,1|0.0306|268,1|0.0358|268,1.31,-0.31,-0.32,0.52,0.32,0.31,0,0,0
 weak0.5_z0_0.6,sb1100,DONE,2299,1271,relay measured: four settled cycles (cap suppressed 0),1|0.0274|325,1|0.0270|325,1|0.0316|325,2.56,-0.46,-0.73,0.49,0.78,0.44,713,0,0
 weak0.3_z0_0.6,sb1100,DONE,3079,1271,relay measured: four settled cycles (cap suppressed 0),3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,3.93,-1.19,-1.54,0.60,0.73,0.58,1391,0,0
@@ -360,23 +360,23 @@ step8_z0_0.85,sb1100,DONE,2189,1801,relay measured: four settled cycles (cap sup
 step5_z0_0.92,sb1100,DONE,2129,1949,relay measured: four settled cycles (cap suppressed 0),1|0.0298|282,1|0.0294|282,1|0.0344|282,0.71,-0.01,-0.20,0.97,18.71,1.04,0,0,0
 step8_z0_0.92,sb1100,DONE,2189,1949,relay measured: four settled cycles (cap suppressed 0),1|0.0289|298,1|0.0286|298,1|0.0334|298,1.13,-0.16,-0.34,0.98,1.98,1.02,0,0,0
 weak0.75_z1_0.02,sb1100,DONE,3859,42,relay measured: four settled cycles (cap suppressed 0),3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,-0.25,0.50,-0.36,-0.12,0.10,0.33,0,0,0
-weak0.5_z1_0.02,sb1100,NOT DONE,1502,42,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z1_0.02,sb1100,NOT DONE,1034,42,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z1_0.02,sb1100,NOT DONE,1502,42,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z1_0.02,sb1100,NOT DONE,1034,42,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z1_0.2,sb1100,DONE,2959,423,relay measured: four settled cycles (cap suppressed 0),3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,-0.41,0.94,-0.48,0.37,0.34,0.26,0,0,0
-weak0.5_z1_0.2,sb1100,NOT DONE,1984,423,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z1_0.2,sb1100,NOT DONE,1447,423,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z1_0.2,sb1100,NOT DONE,1984,423,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z1_0.2,sb1100,NOT DONE,1447,423,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z1_0.4,sb1100,DONE,2719,847,relay measured: four settled cycles (cap suppressed 0),3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,-0.40,1.24,-0.65,0.17,0.20,0.28,0,0,0
-weak0.5_z1_0.4,sb1100,DONE,2550,847,zone 1: 1097.5C is over the relay limit: Quick result,3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,,,,,,,,,
-weak0.3_z1_0.4,sb1100,NOT DONE,1929,847,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z1_0.4,sb1100,DONE,2550,847,zone 1: 1097.5 C is over the relay limit: Quick result,3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,,,,,,,,,
+weak0.3_z1_0.4,sb1100,NOT DONE,1929,847,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z1_0.6,sb1100,DONE,2479,1271,relay measured: four settled cycles (cap suppressed 0),1|0.0265|372,1|0.0262|372,1|0.0306|372,-0.32,1.69,-0.82,0.92,0.28,0.23,0,0,0
-weak0.5_z1_0.6,sb1100,NOT DONE,3126,1271,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z1_0.6,sb1100,NOT DONE,2341,1271,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z1_0.6,sb1100,NOT DONE,3126,1271,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z1_0.6,sb1100,NOT DONE,2341,1271,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z1_0.75,sb1100,DONE,2299,1589,relay measured: four settled cycles (cap suppressed 0),1|0.0283|328,1|0.0280|328,1|0.0327|328,-0.08,0.94,-0.49,0.58,0.58,0.73,0,0,0
-weak0.5_z1_0.75,sb1100,NOT DONE,3426,1589,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z1_0.75,sb1100,NOT DONE,2648,1589,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z1_0.75,sb1100,NOT DONE,3426,1589,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z1_0.75,sb1100,NOT DONE,2648,1589,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z1_0.88,sb1100,DONE,2239,1864,relay measured: four settled cycles (cap suppressed 0),1|0.0278|310,1|0.0275|310,1|0.0321|310,0.03,0.64,-0.43,0.23,0.73,1.02,0,0,0
-weak0.5_z1_0.88,sb1100,NOT DONE,3607,1864,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z1_0.88,sb1100,NOT DONE,2885,1864,zone 2: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z1_0.88,sb1100,NOT DONE,3607,1864,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z1_0.88,sb1100,NOT DONE,2885,1864,zone 2: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 step5_z1_0.45,sb1100,DONE,2179,953,relay measured: four settled cycles (cap suppressed 0),1|0.0279|300,1|0.0275|300,1|0.0322|300,0.27,0.07,-0.29,0.62,2.28,0.22,0,0,0
 step8_z1_0.45,sb1100,DONE,2239,953,relay measured: four settled cycles (cap suppressed 0),1|0.0266|318,1|0.0263|318,1|0.0307|318,0.40,-0.18,-0.28,0.38,-0.46,0.41,0,0,0
 step5_z1_0.55,sb1100,DONE,2129,1165,relay measured: four settled cycles (cap suppressed 0),1|0.0295|285,1|0.0291|285,1|0.0341|285,0.10,0.31,-0.37,1.65,-0.23,0.21,0,0,0
@@ -390,23 +390,23 @@ step8_z1_0.85,sb1100,DONE,2189,1801,relay measured: four settled cycles (cap sup
 step5_z1_0.92,sb1100,DONE,2129,1949,relay measured: four settled cycles (cap suppressed 0),1|0.0298|282,1|0.0294|282,1|0.0344|282,0.09,0.36,-0.20,0.72,0.53,1.04,0,0,0
 step8_z1_0.92,sb1100,DONE,2189,1949,relay measured: four settled cycles (cap suppressed 0),1|0.0289|298,1|0.0286|298,1|0.0334|298,0.04,0.51,-0.34,0.43,0.66,1.02,0,0,0
 weak0.75_z2_0.02,sb1100,DONE,3919,42,relay measured: four settled cycles (cap suppressed 0),3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,-0.43,-0.41,0.77,0.14,0.34,0.30,0,0,0
-weak0.5_z2_0.02,sb1100,NOT DONE,1341,42,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z2_0.02,sb1100,NOT DONE,924,42,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z2_0.02,sb1100,NOT DONE,1341,42,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.02,sb1100,NOT DONE,924,42,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.2,sb1100,DONE,3079,423,relay measured: four settled cycles (cap suppressed 0),3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,-0.51,-0.66,1.03,0.13,0.30,0.30,0,0,0
-weak0.5_z2_0.2,sb1100,NOT DONE,1823,423,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z2_0.2,sb1100,NOT DONE,1338,423,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z2_0.2,sb1100,NOT DONE,1823,423,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.2,sb1100,NOT DONE,1338,423,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.4,sb1100,DONE,2719,847,relay measured: four settled cycles (cap suppressed 0),3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,-0.36,-0.77,1.27,0.28,0.27,0.29,0,0,0
-weak0.5_z2_0.4,sb1100,NOT DONE,2339,847,zone 3: element weak or dead during the relay (zone 1 is -2C over),4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z2_0.4,sb1100,NOT DONE,1839,847,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z2_0.4,sb1100,NOT DONE,2339,847,zone 3: element weak or dead during the relay (zone 1 is -2 C over),4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.4,sb1100,NOT DONE,1839,847,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.6,sb1100,DONE,2419,1271,relay measured: four settled cycles (cap suppressed 0),1|0.0298|358,1|0.0294|358,1|0.0344|358,-0.57,-0.68,1.57,0.50,0.26,0.29,0,0,0
-weak0.5_z2_0.6,sb1100,NOT DONE,2911,1271,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z2_0.6,sb1100,NOT DONE,2236,1271,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z2_0.6,sb1100,NOT DONE,2911,1271,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.6,sb1100,NOT DONE,2236,1271,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.75,sb1100,DONE,2359,1589,relay measured: four settled cycles (cap suppressed 0),3|0.0159|9052,3|0.0147|5235,3|0.0177|6034,-0.25,-0.69,1.12,0.61,0.56,0.54,0,0,0
-weak0.5_z2_0.75,sb1100,NOT DONE,3191,1589,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z2_0.75,sb1100,NOT DONE,2536,1589,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z2_0.75,sb1100,NOT DONE,3191,1589,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.75,sb1100,NOT DONE,2536,1589,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 weak0.75_z2_0.88,sb1100,DONE,2239,1864,relay measured: four settled cycles (cap suppressed 0),1|0.0258|312,1|0.0255|312,1|0.0298|312,-0.01,-0.26,0.40,4.92,1.61,0.98,0,0,0
-weak0.5_z2_0.88,sb1100,NOT DONE,3485,1864,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
-weak0.3_z2_0.88,sb1100,NOT DONE,2824,1864,zone 3: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.5_z2_0.88,sb1100,NOT DONE,3485,1864,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
+weak0.3_z2_0.88,sb1100,NOT DONE,2824,1864,zone 3: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,4|nan|nan,4|nan|nan,,,,,,,,,
 step5_z2_0.45,sb1100,DONE,2179,953,relay measured: four settled cycles (cap suppressed 0),1|0.0279|300,1|0.0275|300,1|0.0322|300,0.27,0.07,-0.29,0.62,2.28,0.22,0,0,0
 step8_z2_0.45,sb1100,DONE,2239,953,relay measured: four settled cycles (cap suppressed 0),1|0.0266|318,1|0.0263|318,1|0.0307|318,0.40,-0.18,-0.28,0.38,-0.46,0.41,0,0,0
 step5_z2_0.55,sb1100,DONE,2129,1165,relay measured: four settled cycles (cap suppressed 0),1|0.0295|285,1|0.0291|285,1|0.0341|285,0.10,-0.21,0.12,1.65,0.35,-0.68,0,0,0
@@ -419,24 +419,24 @@ step5_z2_0.85,sb1100,DONE,2129,1801,relay measured: four settled cycles (cap sup
 step8_z2_0.85,sb1100,DONE,2189,1801,relay measured: four settled cycles (cap suppressed 0),1|0.0249|298,1|0.0246|298,1|0.0288|298,0.04,-0.15,0.61,0.36,2.02,0.98,0,0,0
 step5_z2_0.92,sb1100,DONE,2129,1949,relay measured: four settled cycles (cap suppressed 0),1|0.0298|282,1|0.0294|282,1|0.0344|282,0.09,-0.01,0.13,0.72,18.71,0.94,0,0,0
 step8_z2_0.92,sb1100,DONE,2189,1949,relay measured: four settled cycles (cap suppressed 0),1|0.0289|298,1|0.0286|298,1|0.0334|298,0.04,-0.16,0.26,0.43,1.98,0.97,0,0,0
-weak0.75_z0_0.02,oneown3,NOT DONE,6413,38,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.5_z0_0.02,oneown3,NOT DONE,1765,38,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.02,oneown3,NOT DONE,1339,38,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.75_z0_0.02,oneown3,NOT DONE,6413,38,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.02,oneown3,NOT DONE,1765,38,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.02,oneown3,NOT DONE,1339,38,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.2,oneown3,DONE,9729,385,the relay did not settle in 2 h (store full): Quick result,3|0.0151|4535,,,,,,,,,,,
-weak0.5_z0_0.2,oneown3,NOT DONE,2212,385,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.2,oneown3,NOT DONE,1693,385,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.2,oneown3,NOT DONE,2212,385,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.2,oneown3,NOT DONE,1693,385,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.4,oneown3,DONE,9729,771,the relay did not settle in 2 h (store full): Quick result,3|0.0151|4535,,,,,,,,,,,
-weak0.5_z0_0.4,oneown3,NOT DONE,2575,771,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.4,oneown3,NOT DONE,2049,771,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.4,oneown3,NOT DONE,2575,771,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.4,oneown3,NOT DONE,2049,771,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.6,oneown3,DONE,9729,1157,the relay did not settle in 2 h (store full): Quick result,3|0.0151|4535,,,,,,,,,,,
-weak0.5_z0_0.6,oneown3,NOT DONE,3081,1157,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.6,oneown3,NOT DONE,2486,1157,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.6,oneown3,NOT DONE,3081,1157,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.6,oneown3,NOT DONE,2486,1157,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.75,oneown3,DONE,9729,1446,the relay did not settle in 2 h (store full): Quick result,3|0.0151|4535,,,,,,,,,,,
-weak0.5_z0_0.75,oneown3,NOT DONE,3312,1446,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.75,oneown3,NOT DONE,2765,1446,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.75,oneown3,NOT DONE,3312,1446,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.75,oneown3,NOT DONE,2765,1446,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 weak0.75_z0_0.88,oneown3,DONE,9729,1697,the relay did not settle in 2 h (store full): Quick result,3|0.0151|4535,,,,,,,,,,,
-weak0.5_z0_0.88,oneown3,NOT DONE,3495,1697,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
-weak0.3_z0_0.88,oneown3,NOT DONE,2973,1697,zone 1: relay guard tripped: drifted >25C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.5_z0_0.88,oneown3,NOT DONE,3495,1697,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
+weak0.3_z0_0.88,oneown3,NOT DONE,2973,1697,zone 1: relay guard tripped: drifted >25 C from setpoint for 600s after settling,4|nan|nan,,,,,,,,,,,
 step5_z0_0.45,oneown3,DONE,2419,868,relay measured: four settled cycles (cap suppressed 0),1|0.0370|408,,,-0.23,,,0.06,,,0,,
 step8_z0_0.45,oneown3,DONE,3669,868,relay measured: four settled cycles (cap suppressed 0),2|0.0151|4535,,,0.02,,,0.33,,,0,,
 step5_z0_0.55,oneown3,DONE,2309,1060,relay measured: four settled cycles (cap suppressed 0),3|0.0151|4535,,,-0.00,,,30.91,,,0,,
