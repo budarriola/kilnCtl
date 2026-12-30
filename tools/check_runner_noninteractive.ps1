@@ -9,7 +9,7 @@ $src = Get-Content -LiteralPath $runner -Raw
 $fails = @()
 if ($src -notmatch '"-NoProfile",\s*"-NonInteractive",\s*"-ExecutionPolicy",\s*"Bypass",\s*"-File"') { $fails += "runner does not launch .ps1 checks with -NoProfile -NonInteractive -ExecutionPolicy Bypass -File" }
 if ($src -notmatch '-RedirectStandardInput \$inFile') { $fails += "runner does not redirect child stdin (-RedirectStandardInput)" }
-foreach ($p in 1800, 900) { if ($src -notmatch "-PerCheckTimeoutSec $p ") { $fails += "runner phase lacks -PerCheckTimeoutSec $p" } }
+foreach ($p in 7200, 900) { if ($src -notmatch "-PerCheckTimeoutSec $p ") { $fails += "runner phase lacks -PerCheckTimeoutSec $p" } }
 if ($src -notmatch 'check timed out') { $fails += "runner timeout FAIL text lacks 'timed out'" }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("noninter_" + $PID)

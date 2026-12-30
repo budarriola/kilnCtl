@@ -740,11 +740,20 @@ try {
         })
     }
 
+    # Executables whose own run is longer than the default limit: about three times their run on a busy PC (2026-12-29:
+    # sim_realexec 1216 s, sim_witness 994 s, sim_at_e3q 776 s, sim_tube_study 537 s, main 331 s, sim_at_m1 222 s).
+    $script:hostRunMinTimeout = @{ sim_realexec = 3600; sim_witness = 3600; sim_at_e3q = 2400; sim_tube_study = 1800; main = 1200; sim_at_m1 = 900 }
+    function Get-HostRunTimeout {
+        param([string]$Name)
+        if ($script:hostRunMinTimeout.ContainsKey($Name)) { return [Math]::Max($TestTimeoutSec, $script:hostRunMinTimeout[$Name]) }
+        return $TestTimeoutSec
+    }
+
     function Invoke-HostTestRun {
         param([string]$Name, [string]$ExePath)
         $script:builtExes += $Name
         if ($script:runJobs -gt 1) {
-            $asyncTimeout = if ($Name -eq "sim_witness") { [Math]::Max($TestTimeoutSec, 900) } elseif ($Name -eq "main") { [Math]::Max($TestTimeoutSec, 600) } else { $TestTimeoutSec }
+            $asyncTimeout = Get-HostRunTimeout $Name
             Start-HostRunAsync -Name $Name -ExePath $ExePath -Timeout $asyncTimeout
             return
         }
@@ -755,8 +764,7 @@ try {
         New-Item -ItemType Directory -Force -Path $script:hostScratchCwd | Out-Null
         Push-Location $script:hostScratchCwd
         try {
-            # sim_witness (WITNESS_CONE sec 9.3) runs ~3-5 min alone (full W7 grid, denser-look variants, LRISK) and longer on a loaded host: its own bound.
-            $runTimeout = if ($Name -eq "sim_witness") { [Math]::Max($TestTimeoutSec, 900) } elseif ($Name -eq "main") { [Math]::Max($TestTimeoutSec, 600) } else { $TestTimeoutSec }
+            $runTimeout = Get-HostRunTimeout $Name
             $exeExit = Invoke-HostTestProcess -Name $Name -ExePath $ExePath -TimeoutSec $runTimeout
         } finally {
             Pop-Location
