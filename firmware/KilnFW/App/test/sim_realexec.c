@@ -452,7 +452,7 @@ static void rx_configure_zones(int nz, float kiln_max_c)
         g_stub_thermo_mask[z] = (uint8_t)((s_j7 && z == 1) ? (1u << THERMO_J7_CHANNEL) : (1u << z));
         g_stub_max_ramp_c_per_hr[z] = s_maxramp;
         g_stub_relay_mask[z] = (uint8_t)(1u << (z + 1));
-        g_stub_tc_sheath_tau_s[z] = 60.0f;
+        g_stub_tc_sheath_tau_s[z] = getenv("RX_SHEATH_S") ? (float)atof(getenv("RX_SHEATH_S")) : 60.0f; /* COLDDRIVE study switch: the declared sheath lag setting (default 60, the harness value; 0 = compensation off) */
         if (!g_stub_cfg_persist) g_stub_coupling_present[z] = false; /* an autotune accept stores no coupling row (ADAPTCMP: with the learner's writes persisted the row it wrote stays) */
     }
     g_stub_peek_max_c = kiln_max_c;
@@ -814,6 +814,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     const float slide_cpm = getenv("RX_SLIDE_CPM") ? (float)atof(getenv("RX_SLIDE_CPM")) : 0.3f;
     for (int z = 0; z < NZ; z++) s_ts_first_s[z] = -1.0;
     const float step_c = getenv("RX_STEP_C") ? (float)atof(getenv("RX_STEP_C")) : -200.0f;
+    FILE *trace3 = getenv("RX_TRACE3") ? fopen(getenv("RX_TRACE3"), "wb") : NULL; if (trace3) fprintf(trace3, "t,z,rate_ch,reading,node,p,i,d,ff,pidduty,duty,sp\n");
     FILE *trace = getenv("RX_TRACE") ? fopen(getenv("RX_TRACE"), "wb") : NULL; /* RX_TRACE=<file>: one CSV row per 10 s for offline detector studies (STEPFAULT_STUDY.md); off by default */
     double tr_on[NZ] = {0, 0, 0}, tr_ct[NZ] = {0, 0, 0}, tr_n = 0.0;
     if (trace) fprintf(trace, "t,sp,seg,dwell,lock,gate,state,stretch,arrwait,rt0,rt1,rt2,m0,m1,m2,s0,s1,s2,d0,d1,d2,ct0,ct1,ct2,bo0,bo1,bo2,inj\n");
@@ -1214,6 +1215,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             if (j7_t0 >= 0.0) s_j7_read += getenv("RX_J7_SLIDE_CPM") ? -(float)atof(getenv("RX_J7_SLIDE_CPM")) * (float)((t - j7_t0) / 60.0) : (float)atof(getenv("RX_J7_STEP_C"));
         }
         if (nz == 1 && getenv("RX_J7SRC")) s_j7_c = isfinite(s_j7_read) ? s_j7_read : meas[0]; /* the Pico's J7 as the executor sees it next tick (RX_J7_SAME: it follows the zone's own reading, faults included) */
+        if (trace3) { /* RX_TRACE3=<csv> (COLDDRIVE study, default off): one row per second and zone: ramp rate, reading, true node, p, i, d, ff, pid duty, relay state */
+            for (int z = 0; z < nz; z++) fprintf(trace3, "%.0f,%d,%.2f,%.2f,%.2f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f\n", t, z, (double)s_exec.zones[z].duty_breakdown.ff_rate_pretaper_c_per_s * 3600.0, (double)meas[z], (double)s_ps.zone[z].sensor_node_c, (double)s_exec.zones[z].last_pid_terms.p, (double)s_exec.zones[z].last_pid_terms.i, (double)s_exec.zones[z].last_pid_terms.d, (double)s_exec.zones[z].last_pid_terms.ff, (double)s_exec.zones[z].pid_duty, (double)duty[z], (double)s_exec.target_c);
+        }
         if (trace) {
             tr_n += 1.0;
             for (int z = 0; z < nz; z++) { tr_on[z] += duty[z]; tr_ct[z] += g_stub_ct_a[z]; }
@@ -1326,6 +1330,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     if (!o->finished && !o->faulted) { o->t_end_s = t; if (!hold_noted) for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); rx_sec_note(row, o); }
     if (trace) fclose(trace);
     if (trace2) fclose(trace2);
+    if (trace3) fclose(trace3);
     if (s_mn.log) fclose(s_mn.log);
     o->wall_s = (double)(clock() - c0) / CLOCKS_PER_SEC;
     (void)inj_t; (void)peak;
@@ -1747,7 +1752,7 @@ static void rx_sc_order(void)
 
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_PAUSE_S") || getenv("RX_PWRDROP_AFTER_DEFER_S") || getenv("RX_PWRDROP_AFTER_RESUME_S") || getenv("RX_PAUSE_AFTER_FAULT_S") || getenv("RX_STEP_ZONES") || getenv("RX_STEP_STAG_S") || getenv("RX_STEP_FALLS") || getenv("RX_STEP_SIZES") || getenv("RX_SPIKE_C") || getenv("RX_HSTEP_C") || getenv("RX_DIP_C") || getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_PRESET") || getenv("RX_LID_AT_S") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_PAUSE_S") || getenv("RX_PWRDROP_AFTER_DEFER_S") || getenv("RX_PWRDROP_AFTER_RESUME_S") || getenv("RX_PAUSE_AFTER_FAULT_S") || getenv("RX_STEP_ZONES") || getenv("RX_STEP_STAG_S") || getenv("RX_STEP_FALLS") || getenv("RX_STEP_SIZES") || getenv("RX_SPIKE_C") || getenv("RX_HSTEP_C") || getenv("RX_DIP_C") || getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_PRESET") || getenv("RX_LID_AT_S") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_TRACE3") || getenv("RX_SHEATH_S") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     if (getenv("RX_SC_ORD_CHILD")) { /* G4SAG-R2: a fresh process for the order rows (first: the child inherits RX_SC_ONLY and must not start the subset again) */
         rx_ord_res_t r;
