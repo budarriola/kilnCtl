@@ -3677,9 +3677,10 @@ void run_test_thermal_guard(void)
     /* PAUSEFALL: after a short pause the thermocouple in its tube falls on for some minutes (large kiln, 120 s at 1000 C: 22 C in 150 s, back at the first reading after 10 minutes). Guard 1's first window after the
      * resume is measured from its low. variant 0: that kiln, no trip. 1: it stays at its low. 2: it falls on. 3: it climbs back only 0.7 C. 4: the same fall begins 310 s after the resume. 5: the whole fall comes in the SECOND window.
      * 6: no resume at all. 1 to 6 trip at the end of the window that holds the fall, not later. 7: variant 0, then flat: the low of the first window does not count in the second. 8: at the low the heat goes off for one tick (a new
-     * window opens there), then flat: the fall before that window does not count in it. */
-    for (int variant = 0; variant < 9; variant++) {
-        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.15f, .progress_window_s = 600.0f};
+     * window opens there), then flat: the fall before that window does not count in it. 9: flat with one low sample (6 C, noise) in the first 300 s: no credit. 10: 400 s at low duty after the resume, then the fall of variant 0: the
+     * time after the resume is over, no credit. 11: a flat low with a last sample 6 C high: the end of the window is a mean too. */
+    for (int variant = 0; variant < 12; variant++) {
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.15f, .progress_window_s = 600.0f, .drift_period_s = 7200.0f /* guard 4 is not the subject */};
         thermal_guard_state_t s;
         thermal_guard_reset(&s);
         thermal_guard_input_t in = base_input();
@@ -3690,6 +3691,7 @@ void run_test_thermal_guard(void)
         if (variant != 6) thermal_guard_restart_windows(&s); else thermal_guard_reset(&s);
         int trip_s = 0;
         const int from = variant == 4 ? 310 : variant == 5 ? 620 : 0;
+        if (variant == 10) for (int sec = 0; sec < 400; sec += 10) { in.commanded_duty = 0.2f; in.measurement_c = 1001.0f + 0.4f * (float)((sec / 10) & 1); thermal_guard_tick(&s, &cfg, &in); }
         for (int sec = 0; sec <= 1400 && trip_s == 0; sec += 10) {
             const int k = sec - from;
             float m = 1001.0f;
@@ -3700,6 +3702,8 @@ void run_test_thermal_guard(void)
                 else if (k <= 150) m -= 0.15f * (float)k;
                 else m += variant == 1 || variant == 8 ? -22.5f : variant == 7 && k > 600 ? 0.0f : variant == 3 ? -22.5f + 0.7f * (float)(k - 150) / 450.0f : -22.5f + 0.05f * (float)(k - 150);
             }
+            if (variant == 9) m = sec == 120 ? 995.0f : 1001.0f;
+            if (variant == 11) m = sec == 0 ? 1001.0f : sec >= 600 ? 992.0f : 986.0f;
             in.measurement_c = m + 0.4f * (float)((sec / 10) & 1); /* never a frozen reading */
             in.commanded_duty = variant == 8 && k == 160 ? 0.0f : 1.0f;
             if (thermal_guard_tick(&s, &cfg, &in)) trip_s = sec;

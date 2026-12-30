@@ -483,8 +483,8 @@ typedef struct {
     bool  g1_rise_ref_ok;
     float g1_rise_blk_sum;
     float g1_rise_blk_s;
-    /* PAUSEFALL: seconds left after a resume in which guard 1's first window also remembers its low, and how far under the window start that low is (>= 0). All zero = no resume in this window. */
-    float g1_settle_s, g1_settle_drop_c;
+    /* PAUSEFALL: seconds left after a resume in which guard 1's window also remembers its low (they run whether or not a window is open); how far under the window start the lowest 60 s mean of that time is (>= 0); the last 60 s mean, relative to the window start. All zero = no resume in this window. */
+    float g1_settle_s, g1_settle_drop_c, g1_settle_now_c;
     /* G1QUICK-M4: the below-rail probe tracker (its own window, separate from the progress window) and its output. All zero = idle; reset, restart_windows and probe_clear zero them together. */
     bool  g1_probe;          /* output: the executor commands this zone at its rail while set */
     bool  g1_probe_new;      /* set at the probe start; the executor reads and clears it to log once per probe */

@@ -1984,12 +1984,12 @@ static bool leadback_over_look(const bool *exempt, float dt_s)
 }
 
 /* PAUSELIM: the one "recovering after a pause" test (LEADBACK's reheat wait, now for every pause): true from a resume until the coldest driving zone is back at its reading before the pause, or a 5 minute mean over an hour shows no more climb. */
-/* PAUSELIM: guard 4's post-pause allowance is for the kiln's own sag, which every driving zone shares. A zone that falls 10 C more than its peers since the pause (a sliding or sticking thermocouple), or, with no peer, 10 C under its first reading after the resume, loses the allowance. */
+/* PAUSELIM: guard 4's post-pause allowance is for the kiln's own sag, which every driving zone shares. A zone that falls 10 C more than its peers since the pause (a sliding or sticking thermocouple), or, with no peer, 10 C under its highest reading since the resume (judged from PAUSE_ALLOW_LAG_S on), loses the allowance. */
 #define PAUSE_ALLOW_PEER_C 10.0f
 #define PAUSE_ALLOW_CLIMB_C 2.5f
 #define PAUSE_ALLOW_SETTLE_S 1200.0f /* the zones recover at different rates in the first 20 minutes */
 #define PAUSE_ALLOW_ODD_S 600.0f
-#define PAUSE_ALLOW_LAG_S 540.0f /* no peer: a thermocouple in a tube still falls after the heat is back (a large kiln: 14 C in the 2 minutes after a pause of 5 minutes, back at its first reading after 4), so the zone is judged against its highest reading only from here, just before the 600 s drift clock of guard 4 can run out: a slide or a dead element has lost the allowance by then all the same */
+#define PAUSE_ALLOW_LAG_S 540.0f /* no peer: a thermocouple in a tube still falls after the heat is back (a large kiln: 14 C in the 2 minutes after a pause of 5 minutes, back at its first reading after 4), so the zone is judged against its highest reading only from here, just before the 600 s drift clock of guard 4 can run out: a dead element or a slide of over 1.1 C/min loses the allowance then; until then a reading over 25 C lower gets no relief anyway (THERMAL_GUARD_G4R_BELOW_C) */
 static void pause_allowance_peers(float dt_s)
 {
     float drop[MAX31856_CHANNEL_COUNT]; bool ok[MAX31856_CHANNEL_COUNT]; float sum = 0.0f; unsigned n = 0u;
