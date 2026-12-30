@@ -106,6 +106,35 @@ static void test_shape_stalled_kiln(void)
     TEST_CHECK(!plateau_shape_ok_peers(&h, 1099.7f, pc), "heating never proven (best climb under 10 C): refused");
 }
 
+/* G4WORN: the whole kiln turns over at its power limit (a worn kiln with the stored gains, cone 6 / 10: the zone climbed 4 C per 10 minutes, was flat for the window before and now sags 3 to 4 C while every peer sags too). Numbers are the
+ * executor's own history values at the trip, measured in sim_realexec (docs/sim/data/g4worn/). */
+static void test_shape_worn_kiln(void)
+{
+    TEST_SECTION("G4WORN: the whole kiln turns over at its power limit (plateau_worn_kiln)");
+    float pc[4] = {4.40f, 4.06f, -1.63f, -5.01f};  /* ok3_3z stored gains, cone 10, zone 2 tripped; the backed-off middle zone falls fastest */
+    const float best = -4.11f;
+    plateau_hist_t h = hist_climbs(4.25f, 3.92f, 0.96f, -3.62f);
+    TEST_CHECK(!plateau_shape_ok_peers(&h, 1141.8f, pc), "without the best-peer figure the old clauses refuse this kiln (fall -3.62 under the -3 floor, a 3.92 C window 20 minutes ago)");
+    TEST_CHECK(plateau_shape_ok_floor(&h, 1141.8f, pc, PLATEAU_DECAY_FLOOR_C, best), "every zone sags in the last window, the zone stopped climbing in the window before: accepted");
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1141.8f, pc, PLATEAU_DECAY_FLOOR_C, NAN), "no best-peer figure: refused as before");
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1141.8f, pc, PLATEAU_DECAY_FLOOR_C, 0.5f), "the best peer still climbs +0.5: not a kiln-wide turn, refused");
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1141.8f, pc, PLATEAU_DECAY_FLOOR_C, -0.1f), "the best peer is flat (-0.1, within noise): refused");
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 599.0f, pc, PLATEAU_DECAY_FLOOR_C, best), "under 600 C: refused");
+    h = hist_climbs(4.25f, 3.92f, 0.96f, -5.4f);
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1141.8f, pc, PLATEAU_DECAY_FLOOR_C, best), "a fall steeper than 5 C per 10 minutes: refused (the LEADBACK memory floor; an element that died falls faster than a kiln at its limit)");
+    pc[3] = -5.4f;
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1141.8f, pc, PLATEAU_DECAY_FLOOR_C, -5.0f), "the same fall with the peers falling as much (-5.4 against a mean of -5.4): still refused, only the -5 floor does it");
+    pc[3] = -5.01f;
+    h = hist_climbs(4.25f, 3.92f, 1.4f, -3.62f);
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1141.8f, pc, PLATEAU_DECAY_FLOOR_C, best), "the zone still climbed 1.4 C in the window before: refused (it turned over only just now)");
+    h = hist_climbs(4.25f, 3.92f, 0.96f, -2.0f);
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1141.8f, pc, PLATEAU_DECAY_FLOOR_C, best), "the zone falls 3 C less than the peers' mean (-2.0 against -5.01) and 2.1 more than the best peer: refused (better than the best peer by over 1.0)");
+    h = hist_climbs(4.25f, 3.92f, 0.96f, -3.62f); pc[3] = -3.0f;
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1141.8f, pc, PLATEAU_DECAY_FLOOR_C, best), "the zone falls 0.6 C more than the peers' mean: refused (a sliding thermocouple)");
+    h = hist_climbs(4.25f, 3.92f, 0.96f, -0.1f); pc[3] = -5.01f;
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1141.8f, pc, PLATEAU_DECAY_FLOOR_C, best), "a flat zone (-0.1) beside peers that fall 4 C: not a sag (a frozen reading), refused");
+}
+
 static void test_sag_above_noise_and_stuck(void)
 {
     TEST_SECTION("G4SAG-R1 L3: the sag of the stalled clause must exceed the zone's noise; M3: a flat reading beside moving peers is stuck");
@@ -257,22 +286,22 @@ static void test_shape_onezone_floor(void)
     const float f = PLATEAU_ONEZONE_DECAY_FLOOR_C;
     plateau_hist_t h = hist_climbs(2.2f, 2.0f, 1.9f, 0.3f); /* a kiln at its power limit: 2 C per 10 min, then the climb stops (the rows of the study) */
     TEST_CHECK(!plateau_shape_ok_peers(&h, 1187.0f, NULL), "with peers' floor (1.0): an abrupt stop after 1.9 C refused (as before)");
-    TEST_CHECK(plateau_shape_ok_floor(&h, 1187.0f, NULL, f), "one-zone floor: the same stop accepted");
+    TEST_CHECK(plateau_shape_ok_floor(&h, 1187.0f, NULL, f, NAN), "one-zone floor: the same stop accepted");
     h = hist_climbs(6.7f, 6.3f, 4.8f, -0.8f);
-    TEST_CHECK(plateau_shape_ok_floor(&h, 1031.0f, NULL, f), "a stop after 4.8 C per 10 min (the largest seen on a healthy weak kiln, 6.7 earlier): accepted");
+    TEST_CHECK(plateau_shape_ok_floor(&h, 1031.0f, NULL, f, NAN), "a stop after 4.8 C per 10 min (the largest seen on a healthy weak kiln, 6.7 earlier): accepted");
     h = hist_climbs(9.0f, 9.0f, f + 0.1f, 0.0f);
-    TEST_CHECK(!plateau_shape_ok_floor(&h, 1031.0f, NULL, f), "a stop from a climb just above the floor: refused (a stuck thermocouple on a ramp)");
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1031.0f, NULL, f, NAN), "a stop from a climb just above the floor: refused (a stuck thermocouple on a ramp)");
     h = hist_climbs(9.0f, 9.0f, f - 0.1f, 0.0f);
-    TEST_CHECK(plateau_shape_ok_floor(&h, 1031.0f, NULL, f), "a stop from a climb just under the floor: accepted");
+    TEST_CHECK(plateau_shape_ok_floor(&h, 1031.0f, NULL, f, NAN), "a stop from a climb just under the floor: accepted");
     h = hist_climbs(2.2f, 2.0f, 1.9f, -1.2f);
-    TEST_CHECK(!plateau_shape_ok_floor(&h, 1187.0f, NULL, f), "a FALL (-1.2 C per 10 min) is refused whatever the floor");
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1187.0f, NULL, f, NAN), "a FALL (-1.2 C per 10 min) is refused whatever the floor");
     h = hist_climbs(2.2f, 2.0f, 1.9f, 0.3f);
-    TEST_CHECK(!plateau_shape_ok_floor(&h, 599.0f, NULL, f) && !plateau_shape_ok_floor(&h, NAN, NULL, f), "under 600 C and a NaN reading are refused whatever the floor");
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 599.0f, NULL, f, NAN) && !plateau_shape_ok_floor(&h, NAN, NULL, f, NAN), "under 600 C and a NaN reading are refused whatever the floor");
     h.best_climb_c = 5.0f;
-    TEST_CHECK(!plateau_shape_ok_floor(&h, 1187.0f, NULL, f), "heating never proven is refused whatever the floor");
+    TEST_CHECK(!plateau_shape_ok_floor(&h, 1187.0f, NULL, f, NAN), "heating never proven is refused whatever the floor");
     plateau_hist_t z;
     plateau_hist_reset(&z);
-    TEST_CHECK(!plateau_shape_ok_floor(&z, 1187.0f, NULL, f), "an empty history is refused");
+    TEST_CHECK(!plateau_shape_ok_floor(&z, 1187.0f, NULL, f, NAN), "an empty history is refused");
 }
 
 static void test_current_rule(void)
@@ -293,6 +322,7 @@ void run_test_plateau_shape(void)
     test_shape();
     test_shape_peers();
     test_shape_stalled_kiln();
+    test_shape_worn_kiln();
     test_sag_above_noise_and_stuck();
     test_goes_on();
     test_hist_edges();

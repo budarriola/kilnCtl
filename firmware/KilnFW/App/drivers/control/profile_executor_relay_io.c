@@ -2327,17 +2327,19 @@ static bool plateau_peers_ok(uint8_t zi)
 /* C10G4: the peers' mean 10 minute climbs (index 3 = the last) for plateau_shape_ok_peers, over the zones that are evidence of the kiln: active, driving (not on/off or monitor-only), a usable reading (not
  * faulted, not held, not in ride-through or a g4follow hand-off: a held or open-loop zone's climb says nothing about the kiln) and a full history. False when there are none (then today's test only) or when the
  * tripping zone's own reading is held or faulted (a suspect thermocouple never gets the peer-relative acceptance). */
-static bool plateau_peer_climbs(uint8_t zi, float *out)
+static bool plateau_peer_climbs(uint8_t zi, float *out, float *best_last)
 {
     if (s_exec.zones[zi].tc_held || s_exec.zones[zi].faulted) return false;
     float sum[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     unsigned n = 0;
+    *best_last = -1.0e9f; /* G4WORN: the best peer's last 10 minute climb */
     for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
         const zone_runtime_t *pz = &s_exec.zones[pi];
         float pc[4];
         if (pi == zi || !pz->active || exec_zone_exempt(zone_is_on_off(pi), pz->monitor_only)) continue;
         if (pz->rt_active || pz->faulted || pz->tc_held || !pz->actual_valid || !isfinite(pz->actual_c) || !plateau_climbs(&s_exec.plateau[pi], pc)) continue;
         for (unsigned k = 0; k < 4u; k++) sum[k] += pc[k];
+        if (pc[3] > *best_last) *best_last = pc[3];
         n++;
     }
     if (n == 0u) return false;
@@ -2674,8 +2676,8 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
 {
     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
-    float peer_climb[4];
-    const bool have_peers = plateau_peer_climbs(zi, peer_climb);
+    float peer_climb[4], peer_best;
+    const bool have_peers = plateau_peer_climbs(zi, peer_climb, &peer_best);
     /* ONEZONE-G1 (A): on a kiln with no other driving zone the plateau may stop abruptly after a small climb (a ceiling kiln: climbs of 2 to 3 C per 10 minutes, then none): the abrupt-stop clause only judges
      * climbs above PLATEAU_ONEZONE_DECAY_FLOOR_C, a stop from a ramp stays a fault. Every other clause is unchanged. */
     const uint8_t alone_lost = alone_end_ok(zi, gs, ct_ev, meas_c); /* TCTWO-ALONE: the lost zones, 0 = not this case */
@@ -2687,7 +2689,7 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
     if (!alone) {
         if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_peers_ok(zi)) return false;
         if (!((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c))
-              || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c))) {
+              || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c, have_peers ? peer_best : NAN))) {
             const defer_sag_t sag = have_peers ? DEFER_SAG_FAULT : defer_sag_verdict(zi, gs, ct_ev, meas_c); /* G4SAG-R2 H2: with peers the peer-relative test above is the evidence (a zone that falls alone while they climb is a sliding thermocouple) */
             if (sag != DEFER_SAG_FAULT && !leadback_verdict_valid(zi) && j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* the test below, asked before the heat is left on for a wait of an unqualified zone: a usable safety thermocouple that says the zone reads false-low keeps the fault at once. A qualified zone keeps its one put-off (DEFER_SAG_WAIT) without it, as before: a door that cools the safety thermocouple 35 C more than the zone for some minutes is no fault */
             if (sag == DEFER_SAG_WAIT) { thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; }

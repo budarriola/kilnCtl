@@ -3099,7 +3099,14 @@ static void test_c10g4_executor(void)
     G4C_ENDS(true, "own climbs all under 2.5 (2.49) with sharing peers: finished short");
     g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
     g4c_set_climbs(0, 2.51f, 1.5f, -1.2f, -1.2f); g4c_set_climbs(1, 2.4f, 1.4f, -1.3f, -1.2f); g4c_set_climbs(2, 2.4f, 1.4f, -1.1f, -1.1f);
-    G4C_FAULT(true, "one own climb 2.51 (a sudden loss on a kiln that was still climbing): a fault");
+    G4C_ENDS(true, "G4WORN: one own climb 2.51 then a sag every zone shares (best peer -1.1): the whole kiln reversed at its limit, finished short (was a fault before G4WORN)");
+    /* G4WORN review: the executor hands the BEST peer's last climb to the shape test, not the mean or the worst: with one peer still climbing 0.2 C the kiln has not turned over, although the zone is inside every bound against the mean (-0.98) and the worst peer (-2.15) */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 2.6f, 1.5f, 0.9f, -1.2f); g4c_set_climbs(1, 2.6f, 1.5f, 0.9f, -2.15f); g4c_set_climbs(2, 2.6f, 1.5f, 0.9f, 0.2f);
+    G4C_FAULT(true, "G4WORN: one peer sags 2.15 C, the other still climbs 0.2 C: not the whole kiln, a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 2.6f, 1.5f, 0.9f, -1.2f); g4c_set_climbs(1, 2.6f, 1.5f, 0.9f, -2.15f); g4c_set_climbs(2, 2.6f, 1.5f, 0.9f, -0.3f);
+    G4C_ENDS(true, "G4WORN: the same with that peer sagging 0.3 C: every zone turned over, finished short");
     /* M2: the neighbour choice. The excluded neighbour (zone 1) is flat, the remaining one (zone 2) sags with the zone: each exclusion is what makes this end finished short
      * (a flat neighbour that counted would pull the mean up and refuse it). A neighbour in ride-through (rt_active) cannot be tested here: plateau_peers_ok already refuses the whole trip for it. */
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); g_stub_zone_is_on_off[1] = true;

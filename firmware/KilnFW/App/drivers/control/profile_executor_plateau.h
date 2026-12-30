@@ -44,6 +44,7 @@ extern "C" {
 #define PLATEAU_STALL_OWN_MAX_C 1.25f     /* G4SAG: the zone's own climbs in the three newest windows are at most this (it stopped climbing at least 20 minutes ago); 1.0 was 0.01 short of ok3_3z stored gains cone 6 seed 3 after INTBAND (1.01, -0.94, -1.27) */
 #define PLATEAU_STALL_BETTER_C 1.0f       /* G4SAG: and this zone may not be better than the peers by more than this per 10 minutes (a frozen reading beside sagging peers is not the kiln) */
 #define PLATEAU_STALL_SAG_MIN_C 0.2f      /* G4SAG-R1 L3: each of the zone's last two climbs of the stalled clause must be this far below zero: a flat noisy reading has climbs of 0 +- noise, both negative by chance (the study's sags were -0.9 and more; noise of 0.3 C moves a 10 minute climb by 0.03 C, 3 C by 0.3) */
+#define PLATEAU_WORN_FLOOR_C (-5.0f)      /* G4WORN: the kiln-wide turn-over clause accepts a fall down to this per 10 minutes (the same -5 C floor as the LEADBACK memory: a fall of 6 shared by all zones stays a fault, next to a dead element). Natural cooling at 1100 C is several C per MINUTE, so 0.5 C/min is a kiln at its power limit, not an element that died; a thermocouple sliding at 0.3 C/min falls 3 C more than its peers and is refused by the peer bound */
 #define PLATEAU_STUCK_FLAT_C 0.3f         /* G4SAG-R1 M3: a zone whose four 10 minute climbs are all within this (flat within its own noise over the history) ... */
 #define PLATEAU_STUCK_PEER_MOVE_C 1.0f    /* ... while some peer's climb in one of those windows is at least this (the others move) is a stuck reading: never deferred */
 #define PLATEAU_PEER_OWN_MAX_CLIMB_C 2.5f /* C10G4 M1: the peer rule is offered only when none of the zone's own four 10 minute climbs exceeds this (the kiln was already near its ceiling); a weakened element that still showed a climb above this is a fault, not a shared sag */
@@ -100,7 +101,20 @@ static inline bool plateau_stalled_kiln(const float *climb, const float *peer_cl
     return stalled;
 }
 
-static inline bool plateau_shape_ok_floor(const plateau_hist_t *h, float meas_c, const float *peer_climb_c, float decay_floor_c)
+/* G4WORN (docs/sim/G4FOLLOW_STUDY.md, G4WORN section): the whole kiln turns over at its power limit. `peer_best_c` = the best (largest) last 10 minute climb among the peers (NAN = not offered). Accepted when
+ *   - every zone sags in the last window: the zone's own climb and the best peer's are both under -PLATEAU_STALL_SAG_MIN_C (a single zone's fault never looks like this: its peers keep heating);
+ *   - the zone is not worse than the peers' mean by PLATEAU_PEER_WORSE_C, not better than the best peer by PLATEAU_STALL_BETTER_C, and not under PLATEAU_WORN_FLOOR_C;
+ *   - the zone stopped climbing in the window before (at most PLATEAU_STALL_OWN_MAX_C): the oldest two windows are not bounded (the kiln was on its ramp or lead back-off when it turned over).
+ * The history is 5 minute means, so the newest window lags the trip by up to 5 minutes: the clause must work with a reversal that began 10 to 15 minutes ago. */
+static inline bool plateau_worn_kiln(const float *climb, const float *peer_climb_c, float peer_best_c)
+{
+    if (!isfinite(peer_best_c) || !isfinite(peer_climb_c[3])) return false;
+    if (!(climb[3] < -PLATEAU_STALL_SAG_MIN_C) || !(peer_best_c < -PLATEAU_STALL_SAG_MIN_C)) return false;
+    if (climb[3] - peer_climb_c[3] < -PLATEAU_PEER_WORSE_C || climb[3] - peer_best_c > PLATEAU_STALL_BETTER_C || climb[3] < PLATEAU_WORN_FLOOR_C) return false;
+    return climb[2] <= PLATEAU_STALL_OWN_MAX_C;
+}
+
+static inline bool plateau_shape_ok_floor(const plateau_hist_t *h, float meas_c, const float *peer_climb_c, float decay_floor_c, float peer_best_c)
 {
     if (h == NULL || !isfinite(meas_c) || meas_c < PLATEAU_MIN_C) return false;
     if (h->n < PLATEAU_BUCKETS || h->best_climb_c < PLATEAU_PROVEN_CLIMB_C) return false;
@@ -118,6 +132,7 @@ static inline bool plateau_shape_ok_floor(const plateau_hist_t *h, float meas_c,
      * [peers - PLATEAU_PEER_WORSE_C, peers + PLATEAU_STALL_BETTER_C] and not under PLATEAU_PEER_FLOOR_C: the zone does what the whole kiln does, so what it did 20 minutes ago (a stop from a climb, a fall
      * beyond the zone's own limit, a small climb) is the kiln's. A zone sagging faster than its peers, a frozen reading while the peers sag, and a zone that falls with peers that do not are all refused. */
     if (plateau_stalled_kiln(climb, peer_climb_c)) return true;
+    if (plateau_worn_kiln(climb, peer_climb_c, peer_best_c)) return true; /* G4WORN */
     for (unsigned k = 0; k < 4u; k++) {
         if (climb[k] > PLATEAU_PEER_OWN_MAX_CLIMB_C) return false; /* M1: not near the ceiling: the peers' sag is no excuse */
     }
@@ -135,7 +150,7 @@ static inline bool plateau_shape_ok_floor(const plateau_hist_t *h, float meas_c,
 
 static inline bool plateau_shape_ok_peers(const plateau_hist_t *h, float meas_c, const float *peer_climb_c)
 {
-    return plateau_shape_ok_floor(h, meas_c, peer_climb_c, PLATEAU_DECAY_FLOOR_C);
+    return plateau_shape_ok_floor(h, meas_c, peer_climb_c, PLATEAU_DECAY_FLOOR_C, NAN);
 }
 
 static inline bool plateau_shape_ok(const plateau_hist_t *h, float meas_c)
