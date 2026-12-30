@@ -1,0 +1,16 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index 27140fde1..2749e110c 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2308,7 +2308,10 @@ void executor_task_entry(void *arg)
+                 bool ramp_reached = false;
+                 float ramp_rate_c_per_s = 0.0f;
+                 /* PID_EXPANSION_PLAN.md sec 7.2: while stretched_this_tick the target advances at the achievable rate instead of the commanded one; the 'reached' clamp to seg->target_c and the dwelling handoff below are identical either way. */
+-                float new_target = exec_ramp_step_target_c(s_exec.target_c, seg->target_c, seg->ramp_c_per_hr, stretched_this_tick, stretch_rate_c_per_s, stretch_cap_c, dt_s, &ramp_reached, &ramp_rate_c_per_s);
++                float cand_rate_hr = seg->ramp_c_per_hr; /* CANDLE_S_PROTO (study only): CAND_D = last D C of a rising segment with a hold and a target at or under 150 C run at 60 C/h at most */
++                { static float cand_d = -1.0f; if (cand_d < 0.0f) cand_d = getenv("CAND_D") ? (float)atof(getenv("CAND_D")) : 0.0f;
++                  if (cand_d > 0.0f && seg->dwell_min > 0 && seg->target_c <= 150.0f && cand_rate_hr > 60.0f && seg->target_c - s_exec.target_c <= cand_d) cand_rate_hr = 60.0f; }
++                float new_target = exec_ramp_step_target_c(s_exec.target_c, seg->target_c, cand_rate_hr, stretched_this_tick, stretch_rate_c_per_s, stretch_cap_c, dt_s, &ramp_reached, &ramp_rate_c_per_s);
+                 /* The rate actually driving target_c this tick, signed, in the units the feedforward term wants. Only claimed while the ramp still has distance left: the tick that arrives is already a partial one, and the ticks after it are a dwell. */
+                 if (!ramp_reached) s_exec.target_rate_c_per_s = ramp_rate_c_per_s;
+                 s_exec.target_c = new_target;

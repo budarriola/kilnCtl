@@ -1,0 +1,28 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index 21b87bca3..283bfef1e 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -238,7 +238,22 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+              * rate-capped) commanded setpoint, not s_exec.target_c
+              * unconditionally -- see zone_commanded_setpoint_c()'s own doc
+              * comment. Uncapped, bit-identical to before. */
+-            ff_rate = zone_taper_climb_rate(z, zi, zone_commanded_setpoint_c(z, zi), ff_rate, zone_taper_segment_target_c(z, seg));
++            float cand_seg_t = zone_taper_segment_target_c(z, seg);
++            { /* CANDLE_PROTO (study only): approach to a HOLD below CAND_T: the taper window times CAND_MULT (equal to the segment target pulled closer by that factor) */
++                static float cand_m = -1.0f, cand_t = 150.0f, cand_tc = 0.0f;
++                if (cand_m < 0.0f) { cand_m = getenv("CAND_MULT") ? (float)atof(getenv("CAND_MULT")) : 1.0f; if (getenv("CAND_T")) cand_t = (float)atof(getenv("CAND_T")); if (getenv("CAND_TC")) cand_tc = (float)atof(getenv("CAND_TC")); }
++                static float cand_rr = -1.0f, cand_prev[8], cand_rate[8], cand_acc[8];
++                if (cand_rr < 0.0f) { cand_rr = getenv("CAND_RR") ? (float)atof(getenv("CAND_RR")) : 0.0f; for (int q = 0; q < 8; q++) cand_prev[q] = -1000.0f; }
++                if (cand_rr > 0.0f && zi < 8) { cand_acc[zi] += dt_s; if (cand_acc[zi] >= 60.0f) { if (cand_prev[zi] > -999.0f) cand_rate[zi] = (z->actual_c - cand_prev[zi]) / cand_acc[zi]; cand_prev[zi] = z->actual_c; cand_acc[zi] = 0.0f; } }
++                const bool cand_fast = cand_rr <= 0.0f || (zi < 8 && cand_rate[zi] > cand_rr * ff_rate);
++                if (cand_m > 1.0f && cand_fast && seg->dwell_min > 0 && cand_seg_t <= cand_t) {
++                    const float sp = zone_commanded_setpoint_c(z, zi);
++                    float m = cand_m;
++                    if (cand_tc > 0.0f) { float x = (sp - 20.0f) / cand_tc; if (x < 0.0f) x = 0.0f; if (x > 1.0f) x = 1.0f; m = 1.0f + (cand_m - 1.0f) * (1.0f - 0.5f * x); } /* CAND_TC: factor falls to the half of its excess over 1 at that temperature */
++                    cand_seg_t = sp + (cand_seg_t - sp) / m;
++                }
++            }
++            ff_rate = zone_taper_climb_rate(z, zi, zone_commanded_setpoint_c(z, zi), ff_rate, cand_seg_t);
+         }
+         z->duty_breakdown.ff_rate_posttaper_c_per_s = ff_rate;
+         /* Gains actually in force this tick -- cfg is z->pid_cfg unchanged

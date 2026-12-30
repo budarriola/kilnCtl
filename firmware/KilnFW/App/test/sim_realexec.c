@@ -814,7 +814,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     const float slide_cpm = getenv("RX_SLIDE_CPM") ? (float)atof(getenv("RX_SLIDE_CPM")) : 0.3f;
     for (int z = 0; z < NZ; z++) s_ts_first_s[z] = -1.0;
     const float step_c = getenv("RX_STEP_C") ? (float)atof(getenv("RX_STEP_C")) : -200.0f;
-    FILE *trace3 = getenv("RX_TRACE3") ? fopen(getenv("RX_TRACE3"), "wb") : NULL; if (trace3) fprintf(trace3, "t,z,rate_ch,reading,node,p,i,d,ff,pidduty,duty,sp\n");
+    FILE *trace3 = getenv("RX_TRACE3") ? fopen(getenv("RX_TRACE3"), "wb") : NULL; if (trace3) fprintf(trace3, "t,z,rate_ch,reading,node,p,i,d,ff,pidduty,duty,sp,elem,ware\n");
     FILE *trace = getenv("RX_TRACE") ? fopen(getenv("RX_TRACE"), "wb") : NULL; /* RX_TRACE=<file>: one CSV row per 10 s for offline detector studies (STEPFAULT_STUDY.md); off by default */
     double tr_on[NZ] = {0, 0, 0}, tr_ct[NZ] = {0, 0, 0}, tr_n = 0.0;
     if (trace) fprintf(trace, "t,sp,seg,dwell,lock,gate,state,stretch,arrwait,rt0,rt1,rt2,m0,m1,m2,s0,s1,s2,d0,d1,d2,ct0,ct1,ct2,bo0,bo1,bo2,inj\n");
@@ -1216,7 +1216,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         }
         if (nz == 1 && getenv("RX_J7SRC")) s_j7_c = isfinite(s_j7_read) ? s_j7_read : meas[0]; /* the Pico's J7 as the executor sees it next tick (RX_J7_SAME: it follows the zone's own reading, faults included) */
         if (trace3) { /* RX_TRACE3=<csv> (COLDDRIVE study, default off): one row per second and zone: ramp rate, reading, true node, p, i, d, ff, pid duty, relay state */
-            for (int z = 0; z < nz; z++) fprintf(trace3, "%.0f,%d,%.2f,%.2f,%.2f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f\n", t, z, (double)s_exec.zones[z].duty_breakdown.ff_rate_pretaper_c_per_s * 3600.0, (double)meas[z], (double)s_ps.zone[z].sensor_node_c, (double)s_exec.zones[z].last_pid_terms.p, (double)s_exec.zones[z].last_pid_terms.i, (double)s_exec.zones[z].last_pid_terms.d, (double)s_exec.zones[z].last_pid_terms.ff, (double)s_exec.zones[z].pid_duty, (double)duty[z], (double)s_exec.target_c);
+            for (int z = 0; z < nz; z++) fprintf(trace3, "%.0f,%d,%.2f,%.2f,%.2f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f,%.2f,%.2f\n", t, z, (double)s_exec.zones[z].duty_breakdown.ff_rate_pretaper_c_per_s * 3600.0, (double)meas[z], (double)s_ps.zone[z].sensor_node_c, (double)s_exec.zones[z].last_pid_terms.p, (double)s_exec.zones[z].last_pid_terms.i, (double)s_exec.zones[z].last_pid_terms.d, (double)s_exec.zones[z].last_pid_terms.ff, (double)s_exec.zones[z].pid_duty, (double)duty[z], (double)s_exec.target_c, (double)s_ps.zone[z].element_c, (double)s_ps.zone[z].load_c);
         }
         if (trace) {
             tr_n += 1.0;

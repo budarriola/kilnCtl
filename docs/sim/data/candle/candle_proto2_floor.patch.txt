@@ -1,0 +1,31 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index 21b87bca3..2dbd94c65 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -11,6 +11,7 @@
+ #include "profile_executor_at_boot_pi.h" /* E3i: bootstrap PI hooks, gated on s_exec.at_bp[zi].enabled */
+ 
+ #include <math.h>
++#include <stdlib.h> /* CANDLE_PROTO */
+ 
+ #include "esp_log.h"
+ #include "adaptive_tune.h" /* adaptive_tune_get_fuzzy_confidence_c()/_floor_now() -- sec 3 gate */
+@@ -238,7 +239,17 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+              * rate-capped) commanded setpoint, not s_exec.target_c
+              * unconditionally -- see zone_commanded_setpoint_c()'s own doc
+              * comment. Uncapped, bit-identical to before. */
+-            ff_rate = zone_taper_climb_rate(z, zi, zone_commanded_setpoint_c(z, zi), ff_rate, zone_taper_segment_target_c(z, seg));
++            float cand_seg_t = zone_taper_segment_target_c(z, seg); float cand_floor = 0.0f; const float cand_pre = ff_rate;
++            { /* CANDLE_PROTO (study only): approach to a HOLD at or under CAND_T: taper window times CAND_MULT; CAND_FLOOR = the feedforward is not tapered below that fraction of its climb rate */
++                static float cand_m = -1.0f, cand_t = 150.0f, cand_f = 0.0f;
++                if (cand_m < 0.0f) { cand_m = getenv("CAND_MULT") ? (float)atof(getenv("CAND_MULT")) : 1.0f; if (getenv("CAND_T")) cand_t = (float)atof(getenv("CAND_T")); if (getenv("CAND_FLOOR")) cand_f = (float)atof(getenv("CAND_FLOOR")); }
++                if (cand_m > 1.0f && seg->dwell_min > 0 && cand_seg_t <= cand_t) {
++                    const float sp = zone_commanded_setpoint_c(z, zi);
++                    cand_seg_t = sp + (cand_seg_t - sp) / cand_m; cand_floor = cand_f * cand_pre;
++                }
++            }
++            ff_rate = zone_taper_climb_rate(z, zi, zone_commanded_setpoint_c(z, zi), ff_rate, cand_seg_t);
++            if (ff_rate < cand_floor) ff_rate = cand_floor;
+         }
+         z->duty_breakdown.ff_rate_posttaper_c_per_s = ff_rate;
+         /* Gains actually in force this tick -- cfg is z->pid_cfg unchanged
