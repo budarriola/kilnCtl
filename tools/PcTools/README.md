@@ -246,8 +246,8 @@ all. Omit either and that section is reported as reference data, not written.
 optional.** It pins the kiln-wide "ramp assist" flag (`docs/PID_EXPANSION_
 PLAN.md` §7.5) to a known value rather than letting an experiment inherit
 whatever the board happens to already have. This is not a style preference:
-enabling ramp assist mid-run lets the executor silently stretch a ramp or
-shorten a dwell, which invalidates a PID tuning run or A/B controller
+enabling ramp assist mid-run lets the executor silently stretch a ramp,
+which invalidates a PID tuning run or A/B controller
 comparison's tracking-error numbers outright. Every preset shipped in
 `config_presets/` pins it `false`. `run_queue.py`'s HTTP-only apply path pins
 it the same way, so a queued campaign can never start a firing without an

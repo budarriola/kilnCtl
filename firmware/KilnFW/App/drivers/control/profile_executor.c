@@ -1018,19 +1018,6 @@ static bool exec_fuzzy_harvest_freeze(uint8_t zi)
     return s_exec.at_run || (s_exec.dwelling && adaptive_tune_get_enabled(zi));
 }
 
-/* Dwell-credit accrual for one zone. WP6b: "behind schedule" is measured against min(shared, own) (a positive trim never makes a zone
- * look more behind; a negative-trim zone sitting on its own setpoint is not behind). seg_target_c, not s_exec.target_c: the segment's own
- * final target, not the still-interpolating commanded value -- see ramp_assist_dwell_credit_tick()'s doc comment
- * (profile_executor_internal.h). Called with s_exec.lock held, zone active, not faulted, not monitor-only. */
-static void exec_credit_zone_tick(uint8_t zi, bool credit_ramping_now, float seg_target_c, float dt_s)
-{
-    bool behind_schedule_now = (s_exec.zones[zi].actual_c < exec_zone_arrival_ref_c(&s_exec.zones[zi], s_exec.target_c));
-    ramp_assist_dwell_credit_tick(&s_exec.zones[zi], credit_ramping_now, behind_schedule_now, seg_target_c, dt_s);
-}
-
-/* WP7a (docs/WITNESS_CONE.md sec 4.6): ramp-assist dwell credit is never spent on the witness segment (it would count approach heat
- * work twice, and a record-only "no change" says the scheduled hold is right). Banking is unaffected; only the SPEND is forced to 0.
- * Caller holds s_exec.lock. seg_idx is a segment index of the running profile. */
 /* weaktop: the segment the stepping works on. After a rule end lowered the shared target (s_exec.wzr_lowered), a later ZONE_RAMP segment runs with an effective target of
  * min(programmed, lowered) and its programmed dwell, until the first one whose programmed target is at or below the lowered target (the plan is then followed normally).
  * No segment is dropped and no rise is ever commanded. A file-scope copy keeps the executor task's frame (its stack budget is at the ceiling) unchanged. */
@@ -1065,23 +1052,6 @@ size_t profile_executor_get_run_kinds_json(char *buf, size_t cap)
     const size_t n = runk_json(&s_runk, buf, cap);
     xSemaphoreGive(s_exec.lock);
     return n;
-}
-
-/* HOLD60-COLD (docs/sim/HOLD60_STUDY.md): a firing never spends dwell credit. A healthy kiln reads 0.5 to 1.5 C under its setpoint for the whole hold, so the credit grew about one second per second
- * and cut every hold to about half: a 60 min peak hold ended after 33 min, 0.6 cone cold, a 60 min hold at a lower temperature after about 37 min. The peak hold ends by its own heat work (exec_hold_heat_tick) or its
- * time, every other hold by its time. True for the whole run, so a hold in progress can never jump to a credited end. Only an executor autotune run still passes (its holds are open-ended or below the
- * cone table, where no credit is banked). */
-static bool exec_credit_suppressed(uint8_t seg_idx)
-{
-    return !s_exec.at_run || exec_witness_segment(&s_exec, seg_idx);
-}
-
-/* The total credit spend against this dwell: ramp_assist_dwell_credit_total_spend_s(), or 0 in every firing (exec_credit_suppressed). Evaluated every tick, so a
- * credited end already in progress moves back to nominal the tick the segment is named (suppression can only lengthen a hold). */
-static float exec_dwell_credit_total_spend_s(uint8_t seg_idx)
-{
-    if (exec_credit_suppressed(seg_idx)) return 0.0f;
-    return ramp_assist_dwell_credit_total_spend_s(&s_exec, s_exec.dwell_credit_applied_s, s_exec.dwell_credit_cap_s);
 }
 
 /* WP7a (plan sec 3.6): a zone's first valid reading of the run can arrive after run start; re-evaluate the hot start with it (only ever
@@ -1334,8 +1304,6 @@ static void reload_live_profile_if_changed(void)
             s_exec.dwell_arrived_hot = false;
             s_exec.segment_elapsed_s = 0;
             s_exec.segment_elapsed_rem_ms = 0;
-            s_exec.dwell_credit_applied_s = 0.0f;
-            s_exec.dwell_credit_cap_s = 0.0f;
             ESP_LOGW(PE_TAG, "live edit changed dwelling segment %u target: dwell cleared, ramping to new target",
                      s_exec.segment_index);
         }
@@ -2322,42 +2290,6 @@ void executor_task_entry(void *arg)
                     s_exec.hh_wall_s = 0.0f;
                     s_exec.segment_elapsed_s = 0;
                 s_exec.segment_elapsed_rem_ms = 0;
-                    /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit spend, at
-                     * the single point this shared schedule actually enters
-                     * a dwell. Resets every active zone's banked dwell_
-                     * credit_s (see ramp_assist_dwell_credit_spend()'s own
-                     * doc comment for why that reset is unconditional even
-                     * with the flag off) and, ONLY when ramp_assist_cfg_
-                     * enabled() is true, records how much of dwell_min this
-                     * dwell's ready_to_advance check below will treat as
-                     * already satisfied. With the flag off this is always
-                     * 0.0f, so the check below is bit-identical to before
-                     * this feature existed. */
-                    s_exec.dwell_credit_applied_s = ramp_assist_dwell_credit_spend(
-                        &s_exec, (float)(seg->dwell_min * 60u), ramp_assist_cfg_enabled());
-                    /* PID_EXPANSION_PLAN.md sec 7.6, replacing the earlier
-                     * "circular-dwell hazard" freeze (2026-09-03): credit
-                     * banked AFTER this point (during this very dwell) is now
-                     * deliberately ALLOWED to shorten this same dwell -- the
-                     * owner's decision, because the freeze made the terminal
-                     * dwell's banked credit (the heavy-load motivating case)
-                     * permanently unspendable, there being no "next" dwell to
-                     * apply it to. What used to be an unconditional freeze is
-                     * now BOUNDED instead: dwell_credit_cap_s below fixes the
-                     * ceiling once, right here, so no amount of later top-up
-                     * can widen it, and the `else` branch's target_reached
-                     * check (ramp_assist_dwell_target_reached()) means no
-                     * amount of credit can end the dwell before the zone is
-                     * physically there. See EXEC_DWELL_CREDIT_MAX_FRACTION's
-                     * own doc comment (profile_executor_internal.h) for the
-                     * full two-bound argument. dwell_credit_applied_s itself
-                     * stays a one-time entry snapshot, exactly as before --
-                     * only what the `else` branch DOES with it changed. */
-                    s_exec.dwell_credit_cap_s = (float)(seg->dwell_min * 60u) * EXEC_DWELL_CREDIT_MAX_FRACTION;
-                    if (s_exec.dwell_credit_applied_s > s_exec.dwell_credit_cap_s) {
-                        s_exec.dwell_credit_applied_s = s_exec.dwell_credit_cap_s;
-                    }
-                    if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f; /* HOLD60-COLD: every firing; the status' remaining time then shows the programmed hold */
                 }
             } else {
                 bool resume_climbing = false; /* PAUSEFIX: the hold's setpoint is still climbing back after a resume */
@@ -2394,28 +2326,10 @@ void executor_task_entry(void *arg)
                     s_exec.segment_elapsed_s = 0;
                     s_exec.segment_elapsed_rem_ms = 0;
                 }
-                /* PID_EXPANSION_PLAN.md sec 7.6: bounded in-dwell credit.
-                 * nominal_s is the un-credited floor -- reaching it always
-                 * ends the dwell, credit or not, exactly as before sec 7.3
-                 * ever existed (this is what keeps a credit-less run, or any
-                 * run with ramp_assist_cfg_enabled() == false, bit-identical:
-                 * total_spend_s below is 0.0f in both those cases, since
-                 * dwell_credit_applied_s was never set above cap_s == 0 and
-                 * ramp_assist_dwell_credit_peek_min_s() only ever sees zones
-                 * whose dwell_credit_s ramp_assist_dwell_credit_tick() left
-                 * at 0 -- see that function's own gate). credited_threshold_s
-                 * is the EARLY-exit floor credit can buy, never used alone:
-                 * it only takes effect together with target_reached (Bound
-                 * 2), so a credited exit can happen before nominal_s, but
-                 * never before the zone is physically at target_c. */
+                /* The programmed hold time always ends the dwell (no credit shortens it, HOLD60-COLD). */
                 uint32_t nominal_s = seg->dwell_min * 60u;
-                float total_spend_s = exec_dwell_credit_total_spend_s(s_exec.segment_index); /* 0 in every firing (HOLD60-COLD) */
-                uint32_t credited_threshold_s = (total_spend_s >= (float)nominal_s)
-                    ? 0u : nominal_s - (uint32_t)total_spend_s;
-                bool target_reached = ramp_assist_dwell_target_reached(&s_exec);
-                bool dwell_done = exec_dwell_done(dwell_too_hot, timer_wait, s_exec.segment_elapsed_s, nominal_s,
-                                                  credited_threshold_s, target_reached);
-                const bool timed_end = dwell_done; /* ended by time / credit / arrival: not by heat work or the engine, which are not a miss */
+                bool dwell_done = exec_dwell_done(dwell_too_hot, timer_wait, s_exec.segment_elapsed_s, nominal_s);
+                const bool timed_end = dwell_done; /* ended by time / arrival: not by heat work or the engine, which are not a miss */
                 bool wzr_end = false; /* weaktop: this dwell ends because the weak-release heating end fired */
                 if (!dwell_done && exec_hold_heat_tick(&s_exec, dt_s)) dwell_done = true; /* peakfix part H: the coldest driving zone has the planned heat work (time end stays the upper bound) */
                 if (s_exec.at_end_hold_req) { /* E3h: the engine ends this hold */
@@ -2487,54 +2401,12 @@ void executor_task_entry(void *arg)
             exec_score_zone_tick(zi, dt_s); /* E3g (Q16): a no-op for an autotune run */
         }
 
-        /* --- Ramp assist (PID_EXPANSION_PLAN.md sec 7): sec 7.3's dwell-
-         * credit ACCRUAL, per zone, ALWAYS -- and auto-stretch time
-         * accounting, gated on the flag. Sustained-lag detection itself
-         * (ramp_assist_zone_lag_tick()) already ran earlier this tick, right
-         * after lock_ok/lagging were computed -- see that call site's own
-         * comment for why it had to move ahead of the segment-stepping
-         * block instead of living here alongside dwell-credit/stretch-
-         * accounting. Placed here for the same reason the firing-stats loop
-         * just above is: target_c/dwelling/segment_index and every zone's
-         * actual_c/lagging bit are already final for this tick. See
-         * profile_executor_ramp_assist.c's own doc comment for why neither
-         * call below (dwell-credit SPEND is the exception -- see the
-         * dwelling-transition code above) is new schedule-altering control
-         * behaviour. */
+        /* --- Ramp assist (PID_EXPANSION_PLAN.md sec 7): auto-stretch time accounting, gated on the flag. Sustained-lag detection
+         * itself (ramp_assist_zone_lag_tick()) already ran earlier this tick, right after lock_ok/lagging were computed. --- */
         {
-            /* ramp_assist_on: read once, further up this tick (before
-             * segment-stepping needed it too) -- not re-read here. */
-            /* stretch_ramping_now stays gated on !s_exec.dwelling -- sec 7.2's
-             * auto-stretch time accounting is explicitly "during an actual
-             * ramp, not a dwell" (see profile_executor_ramp_assist.c's own
-             * doc comment on ramp_assist_stretch_tick()) and that is
-             * untouched by the sec 7.3 extension below. */
+            /* stretch_ramping_now stays gated on !s_exec.dwelling: sec 7.2's auto-stretch time accounting is "during an actual ramp, not a dwell".
+             * ramp_assist_on: read once, further up this tick. */
             bool stretch_ramping_now = (seg->seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) && !s_exec.dwelling;
-            /* credit_ramping_now: PID_EXPANSION_PLAN.md sec 7.3 extension
-             * (2026-09-03) -- deliberately DOES NOT check !s_exec.dwelling.
-             * See ramp_assist_credit_should_accrue()'s own doc comment
-             * (profile_executor_internal.h) for the gap this closes (ramp-
-             * lock releases, ending the ramp step, at a much wider band than
-             * credit's own in_band test, so a heavily-lagging zone routinely
-             * starts dwelling before it ever enters the credit band) and the
-             * hazard it does NOT create (credit banked during this segment's
-             * OWN dwell cannot shorten that same dwell -- dwell_credit_
-             * applied_s below is captured exactly once, at dwell entry, and
-             * every subsequent tick's threshold check reuses that frozen
-             * value; it is never recomputed from a live dwell_credit_s). */
-            bool credit_ramping_now = ramp_assist_credit_should_accrue(seg->seg_kind);
-            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-                if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
-                /* NOT `lagging` (the 25C ramp-lock mask) -- that band decides
-                 * when the schedule freezes and dwell credit must not be
-                 * re-tied to it (it made credit and in_band mutually
-                 * exclusive; see ramp_assist_dwell_credit_tick()'s doc
-                 * comment, profile_executor_internal.h, and profile_executor_
-                 * ramp_assist.c). Credit's own gate is "behind schedule at
-                 * all", against the moving s_exec.target_c. */
-                if (s_exec.zones[zi].monitor_only) continue;
-                exec_credit_zone_tick(zi, credit_ramping_now, seg->target_c, dt_s); /* seg->target_c, not s_exec.target_c: see the helper */
-            }
             ramp_assist_stretch_tick(&s_exec, s_exec.segment_index, ramp_assist_on, stretch_ramping_now,
                                      s_exec.ramp_lock_held, dt_s);
         }

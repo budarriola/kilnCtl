@@ -27,7 +27,7 @@ No user control offsets heat work. Relevant pieces:
 | What | Where | Relevance |
 |---|---|---|
 | Per-zone heat-work estimate | `drivers/control/heatwork_estimator.c/.h` (`heatwork_accumulate()`, `heatwork_report()`), `heatwork_kinetics_table.h` (generated from `tools/PcTools/src/kilnctrl/data/orton_ss_rates.csv`) | One Arrhenius integral per Orton self-supporting cone (38 cones, Kissinger fit per cone to the 27/108/270 F/hr columns), every 1 s tick for every active non-faulted zone including monitor-only, through PAUSED and the natural cool to 150 C below peak. Shown as `/api/profile_exec` `zones[].heatwork` (`heatworkBarHtml()` in `main_page.html`). RAM only. Reused here. |
-| Ramp-assist dwell credit | `profile_executor_ramp_assist.c`, `cone_table.c` | Shortens a dwell by banked heat work, at most `EXEC_DWELL_CREDIT_MAX_FRACTION` (0.5). Not spent in any firing since HOLD60-COLD (sec 4.6). |
+| Ramp-assist dwell credit | deleted (CREDIT-DEL, 2026-12-30) | A hold runs its programmed time; the peak hold also ends by its heat work. |
 | Ramp stretch, arrival gate | same | Unchanged; the forecast ignores the extra heat work they add (sec 4.4). |
 | Stall finish-short latch (owner 2026-11-19) | `profile_executor_internal.h` `finish_short*` | Unchanged; corrections allowed while latched (sec 4.7). |
 | Live profile edit | `drivers/http/profiles_live_http.c`, `drivers/persist/live_profile.c`; LCD core `drivers/http/live_edit_apply.c` | The only manual route. The witness route reuses the LCD core (sec 4.5). |
@@ -465,15 +465,7 @@ shown from the live status (`has_refusal` for that generation), as the LCD page 
 
 ### 4.6 Dwell credit
 
-Since HOLD60-COLD (`docs/sim/HOLD60_STUDY.md`) no segment of any firing spends dwell credit; the rule below, for the
-witness segment alone, still stands and is now covered by the general one.
-
-Once sets are placed, ramp-assist dwell credit is not spent on `witness_seg` (it would count approach
-heat work twice, and a record-only "no change" says the scheduled hold is right).
-`s_exec.witness_seg` (0xFF = none) is set through an executor API under the lock at setup, stays set
-for the run, and is cleared at run start; for that segment `total_spend_s` is forced to 0 and a
-credited end already in progress moves back to nominal. Suppression can only lengthen a hold. Stretch
-is unaffected.
+Deleted (CREDIT-DEL, 2026-12-30; `docs/sim/HOLD60_STUDY.md`): no segment of a firing shortens a hold by banked heat work. `s_exec.witness_seg` (0xFF = none) is still set at setup, kept for the run and cleared at run start.
 
 ### 4.7 Stall finish-short
 
@@ -881,8 +873,7 @@ calling the code under test.
   hold timer on time without a finish-short latch or guard-1 trip.
 - **Link:** ESP frame test, each zone record carries its own setpoint; Pico
   `firmware/SaftyFW/test/test_safety_guards.c`: S2 with unequal setpoints and a +25 C trim.
-- **Credit suppression** (`test_profile_executor_prestart.c`, next to the dwell-credit pins): after
-  setup alone and after a record-only apply, `total_spend_s` is 0 and the dwell ends at nominal.
+- **Witness segment** (`test_profile_executor_prestart.c`): setup alone and a record-only apply name `witness_seg`.
 - **Route:** every sec 5.2 action and sec 4.2 refusal; goes through HARD; a refused apply leaves no
   pending working copy; record-only and anchoring applies never fork but log and update offsets;
   setup stales a preview; `learn_big=0` holds the step to the soft limit; no unit text in responses.
@@ -1455,7 +1446,7 @@ Owner decisions 2026-12-16 (study: `sim_tc_ridethrough.c`, results in the dispat
 
 **Guard gate seam:** the tick calls `thermal_guard_tick()` only behind `ridethru_guards_run()`; `test_d71_ridethru_guards_skipped` drives a dead and a frozen flat reading for 2000 ticks (ride-through zone trips nothing, a working zone trips) and pins the call shape in the tick source.
 
-**Review fixes (2026-12-16).** (HIGH-1) The arrival gate (`arrival_gate_tick`, finish-short latch loop) and `ramp_assist_dwell_target_reached` skip a ride-through zone; the NaN reading used to hold the dwell timer (stretch ON, default 100 %) for the whole stretch budget. Pinned by the firmware-level test `test_d71_review_fixes` (the gate sim leaves dead zones out of arrival on its own, so it cannot see this; the firmware test is the guard). (HIGH-2) Only heating zones (control mode not OFF, drives the run, not monitor-only, not ride-through) with a valid TC count as "a working TC" and as neighbours; a dead TC on an OFF zone rides through at duty 0; with `continue_on_zone_trip` ride-through zones count as faulted in `all_heaters_faulted` (LOW-8). (MED-3) The PID-required start applies to PID / PID_FUZZY only; `zones_config_pid_is_set` = finite kp > 0 (ki 0 allowed, kd alone no). (MED-4) A zone whose thermo_mask names the Pico's J7 channel never rides through: GLOBAL FAULTED at once, reason "safety thermocouple (J7) failed; the safety processor cannot watch that zone". This is the ONE exception to "never abort while one TC works" (the Pico's MED-1 rule kills the firing ~60 s after J7 dies; Pico not relaxed). (MED-5) A ride-through zone whose TC reads valid again is checked against its max temperature every tick (`ridethru_maxtemp_trip`), MAX_TEMP escalates GLOBAL. (MED-6) A dead TC on a monitor-only or on/off zone is marked invalid, logged, the firing continues; an on/off zone and an aux following a ride-through zone go to their fail-safe (relay off) because `temp_ok` is false while `rt_active`. (LOW-7) u_ff <= 0 on either zone: duty 0. (LOW-9) resume zeroes `rt_recover_s`.
+**Review fixes (2026-12-16).** (HIGH-1) The arrival gate (`arrival_gate_tick`, finish-short latch loop) skips a ride-through zone; the NaN reading used to hold the dwell timer (stretch ON, default 100 %) for the whole stretch budget. Pinned by the firmware-level test `test_d71_review_fixes` (the gate sim leaves dead zones out of arrival on its own, so it cannot see this; the firmware test is the guard). (HIGH-2) Only heating zones (control mode not OFF, drives the run, not monitor-only, not ride-through) with a valid TC count as "a working TC" and as neighbours; a dead TC on an OFF zone rides through at duty 0; with `continue_on_zone_trip` ride-through zones count as faulted in `all_heaters_faulted` (LOW-8). (MED-3) The PID-required start applies to PID / PID_FUZZY only; `zones_config_pid_is_set` = finite kp > 0 (ki 0 allowed, kd alone no). (MED-4) A zone whose thermo_mask names the Pico's J7 channel never rides through: GLOBAL FAULTED at once, reason "safety thermocouple (J7) failed; the safety processor cannot watch that zone". This is the ONE exception to "never abort while one TC works" (the Pico's MED-1 rule kills the firing ~60 s after J7 dies; Pico not relaxed). (MED-5) A ride-through zone whose TC reads valid again is checked against its max temperature every tick (`ridethru_maxtemp_trip`), MAX_TEMP escalates GLOBAL. (MED-6) A dead TC on a monitor-only or on/off zone is marked invalid, logged, the firing continues; an on/off zone and an aux following a ride-through zone go to their fail-safe (relay off) because `temp_ok` is false while `rt_active`. (LOW-7) u_ff <= 0 on either zone: duty 0. (LOW-9) resume zeroes `rt_recover_s`.
 
 **Negtests** (`tools\negtest.ps1`, all CAUGHT, baseline passed, real tree unchanged):
 - prestart exe (`-Only test_profile_executor_prestart`), 15 mutations: duty cap removed, tie to higher zone, no model copies 1:1, SENSOR_INVALID never rides through, last-TC-lost check removed, debounce 30->3 s, flap latch never, recovery without re-seed, ride-through zone holds the ramp lock, PID check dropped, PID check ignores decision-70 filter, PID check counts on/off zones, ride-through zone still runs its guards, tick no longer gates on the helper: CAUGHT. `RT_RATIO_MAX 1.5 -> 3.0` was MISSED first (the test compared with the macro); fixed with literal 1.5 / 0.5, then CAUGHT.

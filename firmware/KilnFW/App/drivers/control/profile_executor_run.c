@@ -1184,12 +1184,6 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { s_exec.zones[zi].weak_released = false; s_exec.zones[zi].lead_backoff_c = 0.0f; } /* the deferral state (wzr_defer_*) is zeroed by the zone memset below */
     arrival_finish_short_clear_all(&s_exec);
     s_exec.target_shortfall_c = 0.0f; /* EA C3: per-run, like the stretch budget it reports on */
-    /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit -- a previous run's last
-     * applied spend has no meaning against a freshly (re)started schedule,
-     * same "starts owing nothing" reasoning as stretch_total_s just above.
-     * Per-zone dwell_credit_s is zeroed by the
-     * memset(s_exec.zones, ...) a few lines down. */
-    s_exec.dwell_credit_applied_s = 0.0f;
     s_exec.fault_reason[0] = '\0';
     s_exec.fault_zone = -1;
     s_exec.pause_reason[0] = '\0';

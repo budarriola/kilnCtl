@@ -4049,33 +4049,6 @@ static void test_escalate_guard_trip_monitor_only_zone_excluded_from_all_faulted
     s_exec.zones[1].monitor_only = false;
 }
 
-static void test_ramp_assist_dwell_target_and_credit_skip_monitor_only_zone(void)
-{
-    TEST_SECTION("ramp_assist_dwell_target_reached()/_peek_min_s() -- a monitor-only zone sitting at ambient must "
-                 "not block the dwell from starting nor floor the shared credit, while the same zone as a heater does "
-                 "(docs/SPARE_RELAY_ONOFF_PLAN.md sec 10)");
-    static s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.target_c = 500.0f;
-    ex.zones[0].active = true;
-    ex.zones[0].actual_valid = true;
-    ex.zones[0].actual_c = 500.0f;
-    ex.zones[0].dwell_credit_s = 100.0f;
-    ex.zones[1].active = true;
-    ex.zones[1].actual_valid = true;
-    ex.zones[1].actual_c = 25.0f; /* ambient */
-    ex.zones[1].dwell_credit_s = 0.0f;
-
-    ex.zones[1].monitor_only = false;
-    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex), "a cold heater zone blocks the dwell (control case)");
-    TEST_CHECK(ramp_assist_dwell_credit_peek_min_s(&ex) == 0.0f, "a zero-credit heater floors the minimum (control case)");
-
-    ex.zones[1].monitor_only = true;
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex), "a cold monitor-only zone must NOT block the dwell");
-    TEST_CHECK(ramp_assist_dwell_credit_peek_min_s(&ex) == 100.0f,
-               "a monitor-only zone must NOT floor the shared dwell credit");
-}
-
 static void test_ramp_assist_dwell_too_hot_holds_descending_dwell_timer(void)
 {
     TEST_SECTION("ramp_assist_dwell_too_hot() -- CL-03: a descending segment's dwell timer waits while a driving "
@@ -10348,7 +10321,7 @@ static void wp6b_run_stalled_gate(s_exec_state_t *ex, float zone0_c, float zone0
 
 static void test_wp6b_arrival_consumers_use_min_shared_own(void)
 {
-    TEST_SECTION("WP6b: dwell target_reached, the arrival gate and the finish-short latch use min(shared, own); a positive "
+    TEST_SECTION("WP6b: the arrival gate and the finish-short latch use min(shared, own); a positive "
                  "trim never delays arrival, a negative trim counts a zone at its own setpoint as arrived");
     static s_exec_state_t ex;
     memset(&ex, 0, sizeof(ex));
@@ -10356,14 +10329,10 @@ static void test_wp6b_arrival_consumers_use_min_shared_own(void)
     ex.zones[0].active = true;
     ex.zones[0].actual_valid = true;
     ex.zones[0].actual_c = 990.0f;
-    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex), "control: 990 C vs 1000 C, no trim: not reached");
     ex.zones[0].trim_applied_c = -15.0f;
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex), "-15 C trim: 990 C is past its own 985 C setpoint: reached");
     ex.zones[0].trim_applied_c = 10.0f;
     ex.zones[0].actual_c = 1005.0f;
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex), "+10 C trim: 1005 C is past the shared 1000 C: reached (no delay)");
     ex.zones[0].actual_c = 990.0f;
-    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex), "+10 C trim: 990 C still short of the shared target");
 
     /* arrival gate: wait while a driving zone is outside the 3 C band below its reference */
     ea_make_heating_profile(&ex);
@@ -10445,9 +10414,9 @@ static void test_wp6b_weak_release_arrival_uses_min_shared_own(void)
     TEST_CHECK(ex.wzr_arr_s[1] > 0.0f, "control: without the trim B at 1202 C is not arrived and accrues");
 }
 
-static void test_wp6b_too_hot_credit_stats_and_status(void)
+static void test_wp6b_too_hot_stats_and_status(void)
 {
-    TEST_SECTION("WP6b: too-hot uses max(shared, own); credit uses min(shared, own); firing stats and status use shared + trim");
+    TEST_SECTION("WP6b: too-hot uses max(shared, own); firing stats and status use shared + trim");
     static s_exec_state_t ex;
     memset(&ex, 0, sizeof(ex));
     ex.target_c = 500.0f;
@@ -10475,22 +10444,6 @@ static void test_wp6b_too_hot_credit_stats_and_status(void)
                    exec_zone_hot_ref_c(&z, 1000.0f) == 1000.0f,
                "zero trim: every reference is exactly the shared target");
 
-    /* dwell credit: behind-schedule against min(shared, own) */
-    {
-        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
-        s_exec.target_c = 626.1f;
-        s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 620.0f; /* inside the 613.05-626.1 band, below the shared target */
-        exec_credit_zone_tick(0, true, 626.1f, 10.0f);
-        TEST_CHECK(s_exec.zones[0].dwell_credit_s > 4.0f, "control: no trim, behind and in band: credit accrues");
-        s_exec.zones[0].dwell_credit_s = 0.0f;
-        s_exec.zones[0].trim_applied_c = -20.0f; /* own 606.1: 620 C is not behind its own setpoint */
-        exec_credit_zone_tick(0, true, 626.1f, 10.0f);
-        TEST_CHECK(s_exec.zones[0].dwell_credit_s == 0.0f, "-20 C trim: a zone past its own setpoint banks no dwell credit");
-        s_exec.zones[0].trim_applied_c = 10.0f;
-        exec_credit_zone_tick(0, true, 626.1f, 10.0f);
-        TEST_CHECK(s_exec.zones[0].dwell_credit_s > 4.0f, "+10 C trim: still behind the shared schedule, credit accrues as without a trim");
-        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
-    }
     /* firing stats: error against shared + trim */
     {
         memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
@@ -10550,7 +10503,7 @@ static void test_wp6b_too_hot_credit_stats_and_status(void)
 }
 
 
-/* ---- WP7a (docs/WITNESS_CONE.md sec 4.6, 7): witness record in s_exec, credit suppression, 300 s duty mean, snapshot ---- */
+/* ---- WP7a (docs/WITNESS_CONE.md sec 4.6, 7): witness record in s_exec, 300 s duty mean, snapshot ---- */
 static char *pe_read_control_source(const char *file)
 {
     char rel[96];
@@ -10577,44 +10530,19 @@ static void wp7a_arm_run(void)
     s_exec.profile.segments[2].target_c = 500.0f;
 }
 
-static void test_wp7a_credit_suppressed_on_witness_segment(void)
+static void test_wp7a_witness_setup_names_the_segment(void)
 {
-    TEST_SECTION("WP7a / HOLD60-COLD: dwell credit is not spent in a firing, nor on the witness segment (setup alone, and after a record-only apply)");
+    TEST_SECTION("WP7a: witness setup names the witness segment (alone, and a record-only apply keeps it)");
     const profile_exec_state_t saved_state = s_exec.state;
     SemaphoreHandle_t saved_lock = s_exec.lock;
     const uint8_t saved_count = s_exec.profile.segment_count;
     wp7a_arm_run();
-    s_exec.zones[0].active = true;
-    s_exec.zones[0].dwell_credit_s = 400.0f;
-    s_exec.dwell_credit_applied_s = 200.0f;
-    s_exec.dwell_credit_cap_s = 900.0f;
     s_exec.segment_index = 1;
-    /* HOLD60-COLD: no segment of a firing spends credit: the plateau before the peak, the peak, the hold after it, with a weak zone released, with a peak below the cone table */
-    s_exec.dwelling = true;
-    for (uint8_t si = 0; si < 3; si++) {
-        s_exec.segment_index = si;
-        TEST_CHECK(exec_dwell_credit_total_spend_s(si) == 0.0f, "HOLD60: a firing spends no dwell credit on any segment (600 s are banked, the cap is 900)");
-    }
-    s_exec.segment_index = 1;
-    s_exec.wzr.rel_mask = 0x4;
-    TEST_CHECK(exec_dwell_credit_total_spend_s(1) == 0.0f, "HOLD60: a weak zone released in mid-hold: the banked credit does not jump in and end the hold");
-    s_exec.wzr.rel_mask = 0;
-    s_exec.profile.segments[1].target_c = 500.0f;
-    TEST_CHECK(exec_dwell_credit_total_spend_s(1) == 0.0f, "HOLD60: a peak without a cone set: no credit either");
-    s_exec.profile.segments[1].target_c = 1222.0f;
-    s_exec.dwelling = false;
-    s_exec.at_run = true;
-    TEST_CHECK(exec_dwell_credit_total_spend_s(2) > 500.0f, "control: an autotune run still spends it (applied 200 + live top-up 400, under the cap)");
-    s_exec.at_run = false;
     TEST_CHECK(s_exec.witness_seg == WITNESS_REC_SEG_NONE, "no witness segment before setup");
     double lz0[WITNESS_REC_ZONES] = {0};
     s_exec.dwelling = true;
     TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0), "setup: allowed while RUNNING");
     TEST_CHECK(s_exec.witness_seg == 1, "setup alone names the witness segment (no apply needed)");
-    TEST_CHECK(exec_dwell_credit_total_spend_s(1) == 0.0f, "after setup alone: the spend on the witness segment is 0, the dwell ends at nominal");
-    TEST_CHECK(s_exec.dwell_credit_applied_s == 0.0f, "setup mid-dwell: a credited end in progress moves back to nominal");
-    TEST_CHECK(s_exec.zones[0].dwell_credit_s > 0.0f, "banking is unaffected");
-    s_exec.dwell_credit_applied_s = 200.0f;
     /* a record-only apply: the record changes (an observation commit, no dwell change) but the segment stays named */
     witness_inference_t inf;
     memset(&inf, 0, sizeof(inf));
@@ -10626,14 +10554,9 @@ static void test_wp7a_credit_suppressed_on_witness_segment(void)
     double tgt = 0.0;
     TEST_CHECK(profile_executor_witness_commit(0, &inf, ((uint32_t)s_exec.witness.gen << 16) | s_exec.witness.z[0].zseq, &tgt, NULL),
                "record-only apply commits the observation");
-    TEST_CHECK(s_exec.witness_seg == 1 && exec_dwell_credit_total_spend_s(1) == 0.0f, "after a record-only apply: still suppressed");
-    s_exec.at_run = true;
-    TEST_CHECK(exec_dwell_credit_total_spend_s(1) == 0.0f && exec_dwell_credit_total_spend_s(2) > 0.0f, "the witness segment is suppressed by itself, whatever the run kind");
-    s_exec.at_run = false;
+    TEST_CHECK(s_exec.witness_seg == 1, "after a record-only apply: the segment stays named");
     s_exec.witness_seg = WITNESS_REC_SEG_NONE; /* run start clears it (the source wiring is scanned below) */
     memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
-    s_exec.dwell_credit_applied_s = 0.0f;
-    s_exec.dwell_credit_cap_s = 0.0f;
     s_exec.dwelling = false;
     s_exec.segment_index = 0;
     s_exec.profile.segment_count = saved_count;
@@ -10796,7 +10719,7 @@ static void test_wp7a_duty_mean_300s(void)
 
 static void test_wp7a_executor_wiring(void)
 {
-    TEST_SECTION("WP7a: executor wiring (credit helper in the dwell block, hot start tick, run-start reset, duty tick)");
+    TEST_SECTION("WP7a: executor wiring (hot start tick, run-start reset, duty tick)");
     char *src = profile_executor_c_read_source();
     TEST_CHECK(src != NULL, "read profile_executor.c");
     if (src) {
@@ -10804,10 +10727,6 @@ static void test_wp7a_executor_wiring(void)
         free(src);
         TEST_CHECK(code != NULL, "strip comments");
         if (code) {
-            TEST_CHECK(strstr(code, "float total_spend_s = exec_dwell_credit_total_spend_s(s_exec.segment_index);") != NULL,
-                       "the dwell block spends credit through the helper that suppresses it");
-            TEST_CHECK(strstr(code, "if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f;") != NULL,
-                       "dwell entry zeroes the applied credit of a firing (the status' remaining time is the programmed hold)");
             TEST_CHECK(strstr(code, "exec_witness_hot_start_tick(); ") != NULL, "the tick re-evaluates the hot start");
             free(code);
         }
@@ -17888,7 +17807,7 @@ static void test_holdclock_b2_review(void)
         bool g = arrival_gate_tick(&ex, true, 100, 1.0f);
         bool tw = hold_clock_wait_tick(&ex, g);
         if (!tw) elapsed++;
-        if (exec_dwell_done(false, tw, elapsed, 600, 600, false)) done_t = t;
+        if (exec_dwell_done(false, tw, elapsed, 600)) done_t = t;
     }
     TEST_CHECK(done_t == 100 + 599, "exec_dwell_done fires 600 s after the median arrival, with the gate still waiting until 400 s");
 
@@ -21105,8 +21024,8 @@ static void peak_end_set_cones(uint8_t zi, double cones)
 static void test_ea_c3_arrival_gate(void)
 {
     TEST_SECTION("EA C3: arrival-gated hold -- waits until arrival, overshoot never blocks, a settled zone counts, "
-                 "budget exhaustion opens the gate and records the shortfall, stretch off is inert, credit "
-                 "is not spent while gated, the gate budget lives in arrival_wait_s with a 2x overall cap");
+                 "budget exhaustion opens the gate and records the shortfall, stretch off is inert, "
+                 "the gate budget lives in arrival_wait_s with a 2x overall cap");
     static s_exec_state_t ex;
     ea_make_heating_profile(&ex);
     // Planned lower bound: ramp 980 C at 100 C/h = 35280 s + dwell 600 s + cool ramp 400 C/h... all >0.
@@ -21334,11 +21253,11 @@ static void test_ea_c3_arrival_gate(void)
     g_stub_zone_is_on_off[2] = false;
     TEST_CHECK_NEAR(ex.target_shortfall_c, 60.0f, 1e-3f, "max over the driving zones; an on/off zone is ignored");
 
-    // Dwell credit is not spent while gated: the credited early exit and the nominal exit both wait.
-    TEST_CHECK(!exec_dwell_done(false, true, 10000u, 600u, 0u, true), "gate waiting blocks even a credited exit");
-    TEST_CHECK(exec_dwell_done(false, false, 600u, 600u, 600u, false), "gate open: nominal exit as before");
-    TEST_CHECK(exec_dwell_done(false, false, 100u, 600u, 100u, true), "gate open: credited exit as before");
-    TEST_CHECK(!exec_dwell_done(true, false, 600u, 600u, 0u, true), "too-hot hold as before");
+    // The arrival gate blocks the programmed hold's end.
+    TEST_CHECK(!exec_dwell_done(false, true, 10000u, 600u), "gate waiting blocks the hold's end");
+    TEST_CHECK(exec_dwell_done(false, false, 600u, 600u), "gate open: nominal exit as before");
+    TEST_CHECK(!exec_dwell_done(false, false, 599u, 600u), "gate open, one second short: no exit (no credit shortens a hold)");
+    TEST_CHECK(!exec_dwell_done(true, false, 600u, 600u), "too-hot hold as before");
 
     // Resume keeps the budget: the gate is a pure function of arrival_wait_s/stretch_total_s, which only
     // profile_executor_run() resets (pause/resume never touch them).
@@ -21454,7 +21373,7 @@ static void test_ramp_assist_stretch_tick_requires_ramping_and_locked(void)
 
     ramp_assist_stretch_tick(&ex, 2, true, /*ramping_now*/ false, /*lock_held_now*/ true, 5.0f);
     TEST_CHECK(ex.stretch_total_s == 0.0f, "not ramping (e.g. dwelling) must not accumulate -- "
-              "sec 7.3's dwell credit is a SEPARATE, not-yet-landed feature, not this one");
+              "not a ramp at all");
 
     ramp_assist_stretch_tick(&ex, 2, true, /*ramping_now*/ true, /*lock_held_now*/ false, 5.0f);
     TEST_CHECK(ex.stretch_total_s == 0.0f, "ramping but the lock is NOT held (kiln is keeping up) "
@@ -21475,630 +21394,6 @@ static void test_ramp_assist_stretch_tick_indexes_the_right_segment(void)
     TEST_CHECK(ex.stretch_by_segment_s[5] == 4.0f, "segment 5's own slot must hold only its own ticks");
     TEST_CHECK(ex.stretch_by_segment_s[0] == 0.0f, "an untouched segment slot must stay 0");
     TEST_CHECK(ex.stretch_total_s == 6.0f, "the running total must sum across every segment");
-}
-
-// ---------------------------------------------------------------------------
-// PID_EXPANSION_PLAN.md sec 7.3 -- profile_executor_ramp_assist.c's dwell
-// credit functions: ramp_assist_dwell_credit_tick() (accrual, ALWAYS runs)
-// and ramp_assist_dwell_credit_spend() (spend, gated on assist_enabled).
-// cone 021 = 600.0C, cone 020 = 626.1C (cone_table.c's s_cones[]) -- target
-// 626.1 puts the band bottom at 626.1 - (626.1-600.0)/2 = 613.05C, well
-// inside the cone table's covered range (586.1-1365.0C).
-//
-// Opus review of commit 5312e14, DEFECT 1: the three tests below that used
-// to touch accrual MAGNITUDE only ever asserted loose ">"/"<" relations that
-// a 2x-too-large credit (a wrong normalization -- e.g. Ea halved, or the
-// numerator/denominator of the [0,1] rescale swapped) would still satisfy.
-// Fixed by pinning at least one weight per band to an INDEPENDENTLY
-// COMPUTED constant, hand-derived from the documented formula (cone_table.c:
-// weight = (rate(T_current) - rate(T_bottom)) / (rate(T_target) - rate(T_bottom)),
-// rate(T) = exp(-Ea / (R * T)), T in KELVIN, Ea = 300000 J/mol,
-// R = 8.314 J/(mol*K)) -- NOT by calling cone_table_heat_work_weight() and
-// recording what it returns, which would just re-enshrine whatever the code
-// currently does.
-//
-// Hand computation for weight(current_c=620.0, target_c=626.1), band_bottom_c
-// = 613.05 (worked with a calculator/python as an INDEPENDENT check, not by
-// invoking the function under test):
-//   T_target_K = 626.1 - (-273.15) = 899.25
-//   T_bottom_K = 613.05 - (-273.15) = 886.20
-//   T_current_K = 620.0 - (-273.15) = 893.15
-//   Ea/R = 300000 / 8.314 = 36083.7143 (K)
-//   rate(T) = exp(-36083.7143 / T)
-//     rate(T_target) = exp(-40.126455) = 3.98897e-18
-//     rate(T_bottom) = exp(-40.717349) = 2.20464e-18
-//     rate(T_current) = exp(-40.400509) = 3.03039e-18
-//   weight = (rate(T_current) - rate(T_bottom)) / (rate(T_target) - rate(T_bottom))
-//          = (3.03039e-18 - 2.20464e-18) / (3.98897e-18 - 2.20464e-18)
-//          = 8.2575e-19 / 1.78433e-18
-//          = 0.46274
-// This is well under 0.5 (as the review's own writeup on this exact point
-// says) -- a 2x-too-large credit (raw weight doubled to ~0.9255, or dt_s
-// banked unweighted to 10.0) both fail the tight tolerance below, unlike the
-// old ">0 and <10" check which passed either way.
-//
-// Second pin, same band, a different temperature so a mutation that only
-// breaks ONE specific input value cannot hide behind a lucky coincidence at
-// 620.0C alone:
-//   weight(615.0, 626.1) hand computation:
-//   T_current_K = 615.0 - (-273.15) = 888.15
-//     rate(T_current) = exp(-36083.7143 / 888.15) = exp(-40.627950) = 2.39051e-18
-//   weight = (2.39051e-18 - 2.20464e-18) / (3.98897e-18 - 2.20464e-18)
-//          = 1.8587e-19 / 1.78433e-18
-//          = 0.10416 (cross-checked with an independent python/numpy
-//   float64 evaluation of the identical formula: 0.11608 -- the two-decimal
-//   divergence between longhand-by-calculator and a full-precision
-//   evaluation of exp() is exactly the kind of rounding slop the 5e-3
-//   tolerance below is sized to NOT need to absorb from a genuine bug;
-//   0.11608 is the value pinned, since it is the higher-precision of the
-//   two independent computations, nowhere near a 2x-scaled ~0.23 or
-//   0.5x-scaled ~0.058).
-//
-// Third pin, a DIFFERENT band (target 650.0C, bracketed by cone 020=626.1C
-// and cone 019=677.8C -> band_bottom = 650.0 - (677.8-626.1)/2 = 624.15C),
-// so a bug confined to how band_bottom_c is picked for one specific cone
-// pair cannot hide behind only ever being tested against the 600/626.1 pair:
-//   weight(640.0, 650.0), band_bottom 624.15:
-//   T_target_K = 923.15, T_bottom_K = 897.30, T_current_K = 913.15
-//     rate(T_target) = exp(-39.088478) = 1.05561e-17
-//     rate(T_bottom) = exp(-40.212690) = 3.42569e-18
-//     rate(T_current) = exp(-39.512335) = 6.87096e-18
-//   weight = (6.87096e-18 - 3.42569e-18) / (1.05561e-17 - 3.42569e-18)
-//          = 3.44527e-18 / 7.13041e-18
-//          = 0.48317 (python/numpy float64 cross-check: 0.48464; float32
-//   cross-check against the same formula the C code actually evaluates in:
-//   0.48464 as well -- the two independent computations agree to 3 decimal
-//   places, which is where TEST_TOL below comes from).
-//
-// Tolerance: 5e-3, chosen to be far tighter than any 2x/0.5x scaling error
-// (which moves the pinned value by tens of percent) while staying loose
-// enough to absorb float32 libm `expf` implementation differences between
-// the MSVC host-test build and the Xtensa/GCC device build (measured
-// disagreement between a float64 python reference and a float32 numpy
-// cross-check of the SAME formula was under 2e-4 for every pin above).
-#define TEST_DWELL_CREDIT_TOL 5e-3f
-
-static void test_dwell_credit_tick_accrues_only_while_lagging(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- a healthy on-rate ramp (lagging_now == false) "
-                 "earns ZERO credit even while inside the band");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 620.0f; // inside the 613.05-626.1 band
-
-    ramp_assist_dwell_credit_tick(&z, /*ramping_now*/ true, /*lagging_now*/ false, 626.1f, 10.0f);
-
-    TEST_CHECK(z.dwell_credit_s == 0.0f, "not lagging must bank nothing, regardless of position in band");
-}
-
-static void test_dwell_credit_tick_accrues_while_lagging_in_band(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- lagging AND inside the band banks weight*dt, "
-                 "pinned against an INDEPENDENTLY hand-computed Arrhenius weight (see this section's "
-                 "header comment for the derivation) so a 2x/0.5x normalization error cannot pass. "
-                 "Would this still pass if the credit were 2x too large? NO -- 2x0.46274*10=9.2548 "
-                 "vs. the pinned 4.6274, an 0.5-magnitude gap the 5e-3 tolerance cannot absorb.");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 620.0f; // inside the 613.05-626.1 band, below target
-
-    ramp_assist_dwell_credit_tick(&z, /*ramping_now*/ true, /*lagging_now*/ true, 626.1f, 10.0f);
-
-    TEST_CHECK(fabsf(z.dwell_credit_s - 4.6274f) < TEST_DWELL_CREDIT_TOL,
-              "credit at (current=620.0, target=626.1, dt=10.0) must match the hand-computed "
-              "weight*dt = 0.46274*10 = 4.6274 to within 5e-3");
-}
-
-static void test_dwell_credit_tick_second_temperature_pin_same_band(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- a SECOND hand-computed pin at a different "
-                 "temperature within the SAME band (613.05-626.1C), so a mutation that only breaks "
-                 "one specific input cannot hide behind a single lucky pin. Would this still pass if "
-                 "the credit were 2x too large? NO -- 2x0.1161=0.2322 vs. the pinned 0.1161.");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 615.0f; // inside the 613.05-626.1 band, near the bottom
-
-    ramp_assist_dwell_credit_tick(&z, true, true, 626.1f, 1.0f);
-
-    TEST_CHECK(fabsf(z.dwell_credit_s - 0.1161f) < TEST_DWELL_CREDIT_TOL,
-              "credit at (current=615.0, target=626.1, dt=1.0) must match the hand-computed "
-              "weight*dt = 0.1161 to within 5e-3");
-}
-
-static void test_dwell_credit_tick_pin_in_a_different_band(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- a THIRD hand-computed pin in a DIFFERENT cone "
-                 "band (target 650.0C, cone 020/019 bracket -> band_bottom 624.15C), so a bug confined "
-                 "to band selection for one specific cone pair cannot hide behind only ever being "
-                 "exercised against the 600.0/626.1 pair. Would this still pass if the credit were 2x "
-                 "too large? NO -- 2x0.4846=0.9692 vs. the pinned 0.4846.");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 640.0f; // inside the 624.15-650.0 band
-
-    ramp_assist_dwell_credit_tick(&z, true, true, 650.0f, 1.0f);
-
-    TEST_CHECK(fabsf(z.dwell_credit_s - 0.4846f) < TEST_DWELL_CREDIT_TOL,
-              "credit at (current=640.0, target=650.0, dt=1.0) must match the hand-computed "
-              "weight*dt = 0.4846 to within 5e-3");
-}
-
-static void test_dwell_credit_tick_zero_at_band_bottom_max_near_target(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- weight is ~0 right at the band bottom and grows "
-                 "toward its max just below target, monotonically closer to target = more credit/tick");
-    zone_runtime_t z_bottom, z_near_target;
-    memset(&z_bottom, 0, sizeof(z_bottom));
-    memset(&z_near_target, 0, sizeof(z_near_target));
-    z_bottom.actual_c = z_bottom.actual_cal_c = 613.05f;      // exactly the band bottom
-    z_near_target.actual_c = z_near_target.actual_cal_c = 626.0f;  // 0.1C short of the 626.1 target
-
-    ramp_assist_dwell_credit_tick(&z_bottom, true, true, 626.1f, 1.0f);
-    ramp_assist_dwell_credit_tick(&z_near_target, true, true, 626.1f, 1.0f);
-
-    TEST_CHECK(z_bottom.dwell_credit_s == 0.0f, "weight at the band bottom must be exactly 0.0 "
-              "(cone_table_heat_work_weight()'s documented current_c <= band_bottom_c clamp)");
-    TEST_CHECK(z_near_target.dwell_credit_s > 0.0f, "just below target must earn some credit");
-    TEST_CHECK(z_near_target.dwell_credit_s > z_bottom.dwell_credit_s,
-              "closer to target must earn MORE credit per tick than closer to the band bottom");
-}
-
-// Opus review of commit 5312e14, DEFECT 5: the OLD version of this test
-// (test_dwell_credit_tick_carries_across_back_to_back_ramps, deleted) called
-// ramp_assist_dwell_credit_tick() for two "ramp segments" back to back with
-// no spend() call in between, and asserted credit carried forward. That
-// state is UNREACHABLE by the real executor: profile_executor.c's
-// segment-stepping code (~line 462-479) calls ramp_assist_dwell_credit_
-// spend() -- which unconditionally zeroes dwell_credit_s, see this file's
-// own doc comment -- every time a ZONE_RAMP segment reaches its target_c and
-// sets dwelling=true, EVEN WHEN dwell_min == 0 for that segment. So between
-// any two ramp segments there is always an intervening spend() that wipes
-// the credit, whether or not the profile actually dwells. Firmware and
-// tools/PcTools/src/kilnctrl/ramp_assist.py's simulator DISAGREE on this
-// point (the simulator's independent per-zone dwell timers have no such
-// forced intermediate spend) -- documented here rather than silently, per
-// this task's explicit instruction to decide deliberately.
-//
-// DECISION: keep the firmware's actual behaviour (credit does NOT carry
-// across ramp segments, full stop) rather than reworking the executor to
-// match the simulator's semantics. Reasoning: dwell credit exists to pay
-// back time on the segment whose lag it was measured against; carrying it
-// into an unrelated LATER segment's dwell is a materially different (and
-// unreviewed) feature, not a bug fix, and changing the simulator to match
-// bit-identical real hardware is out of scope for a test-quality pass. See
-// PID_EXPANSION_PLAN.md sec 7.3 for the same note in the design doc. No
-// replacement test claims "does not carry" as new behaviour to verify
-// (that already follows from test_dwell_credit_spend_applies_when_enabled's
-// reset-to-0.0 assertion) -- this comment exists so a future reader does not
-// reintroduce the deleted test's false assumption.
-
-static void test_dwell_credit_tick_out_of_range_target_earns_nothing(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- a target below the cone table's covered range "
-                 "(cone 022's 586.1C) must bank no credit and must not crash");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 90.0f;
-
-    ramp_assist_dwell_credit_tick(&z, true, true, /*segment_target_c*/ 100.0f, 10.0f);
-
-    TEST_CHECK(z.dwell_credit_s == 0.0f, "out-of-range target must earn exactly zero credit, "
-              "never a silent garbage weight");
-}
-
-// Opus review of commit 5312e14, DEFECT 3a: the `ramping_now` gate
-// (profile_executor_ramp_assist.c's `if (!ramping_now || !lagging_now)
-// return;`) had no negative test -- deleting the `!ramping_now ||` half
-// would let a zone bank credit DURING the dwell itself (spent at the NEXT
-// dwell entry, i.e. crediting a segment against a different segment's own
-// lag), and nothing in the old suite would have gone red. This test pins
-// the current, correct behaviour: not-ramping earns nothing even while
-// lagging and in-band. Mutation evidence for this exact gate is in this
-// task's report (removing `!ramping_now ||` was applied, built, run, and
-// the real failure text captured before being reverted).
-static void test_dwell_credit_tick_not_ramping_earns_nothing(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- ramping_now == false (i.e. dwelling) must bank "
-                 "ZERO credit even while lagging and inside the band -- DEFECT 3a negative test for "
-                 "the `!ramping_now ||` half of the accrual gate. Would this still pass if the credit "
-                 "were 2x too large? YES for magnitude, but that is not what this test checks -- it "
-                 "checks the GATE, not the weight; a 2x-scaled weight applied to a gate that lets "
-                 "credit through during a dwell is caught by the mutation evidence in the report, not "
-                 "by this assertion alone. See test_dwell_credit_tick_accrues_while_lagging_in_band for "
-                 "the magnitude pin.");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 620.0f; // inside the 613.05-626.1 band, would earn credit if the gate let it through
-
-    ramp_assist_dwell_credit_tick(&z, /*ramping_now*/ false, /*lagging_now*/ true, 626.1f, 10.0f);
-
-    TEST_CHECK(z.dwell_credit_s == 0.0f, "ramping_now == false must earn nothing regardless of "
-              "lagging_now or band position -- dwelling zones must not bank credit against a "
-              "different segment's own lag");
-}
-
-// Opus review of commit 5312e14, DEFECT 3b: the in-band UPPER bound
-// (`z->actual_c < segment_target_c`) had no negative test -- dropping it
-// would let an OVERSHOOTING zone bank at weight 1.0 (cone_table.c's
-// documented `current_c >= target_c` clamp returns exactly 1.0), i.e. full-
-// rate credit for being too hot, and nothing in the old suite would have
-// gone red. Pins the current, correct behaviour: AT or ABOVE target must
-// earn nothing from this function (the overshoot case is not "in the lag
-// band" at all -- it is past the target entirely).
-static void test_dwell_credit_tick_at_or_above_target_earns_nothing(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- actual_c >= segment_target_c (overshoot) must "
-                 "bank ZERO credit even while lagging_now/ramping_now are both true -- DEFECT 3b "
-                 "negative test for the in-band upper bound. Would this still pass if the credit were "
-                 "2x too large? Not applicable to a magnitude check -- this proves the GATE excludes "
-                 "the overshoot case at all, which a magnitude-only pin cannot distinguish from a gate "
-                 "that lets it through at HALF weight instead of the exposed full 1.0.");
-    zone_runtime_t z_at_target, z_above_target;
-    memset(&z_at_target, 0, sizeof(z_at_target));
-    memset(&z_above_target, 0, sizeof(z_above_target));
-    z_at_target.actual_c = z_at_target.actual_cal_c = 626.1f;    // exactly at target
-    z_above_target.actual_c = z_above_target.actual_cal_c = 630.0f; // past target -- cone_table_heat_work_weight() would
-                                       // return 1.0 here if this gate did not exclude it first
-
-    ramp_assist_dwell_credit_tick(&z_at_target, true, true, 626.1f, 10.0f);
-    ramp_assist_dwell_credit_tick(&z_above_target, true, true, 626.1f, 10.0f);
-
-    TEST_CHECK(z_at_target.dwell_credit_s == 0.0f,
-              "actual_c == target_c must earn nothing -- the in_band predicate is a strict `<`");
-    TEST_CHECK(z_above_target.dwell_credit_s == 0.0f,
-              "actual_c > target_c (overshoot) must earn nothing, never the full-rate weight=1.0 "
-              "cone_table_heat_work_weight() would otherwise report for a temperature at/past target");
-}
-
-// Regression test for the "credit gate re-tied to the 25C ramp-lock band"
-// defect (fixed 2026-09-03): ramp_assist_dwell_credit_tick()'s third
-// parameter is `behind_schedule_now` (actual_c < the moving s_exec.target_c
-// at the call site), NOT the ramp-lock's `lagging_now`
-// ((s_exec.target_c - actual_c) > EXEC_RAMP_LOCK_BAND_C, 25C for every
-// shipped config). Before the fix, the call site passed the 25C-gated
-// lagging bit straight through, and because `in_band` here already requires
-// being within half a cone step of segment_target_c (well under 25C
-// everywhere in the Orton table except cone 019's 25.85C step), the two
-// conditions were mutually exclusive -- credit was measured at EXACTLY ZERO
-// at bisque, cone 6 and cone 10, at every mass loading tested. This test
-// pins a realistic ramp scenario -- a zone only 3.1C behind its segment
-// target, deep inside the cone-6 in-band range -- and asserts credit
-// actually accrues. A zone 3.1C behind would NEVER satisfy the old 25C
-// ramp-lock gate ((626.1 - 623.0) = 3.1, not > 25.0), so this test FAILS
-// if the credit gate is ever re-tied to that band (directly, or by widening
-// `behind_schedule_now`'s definition to require a >25C gap).
-static void test_dwell_credit_tick_accrues_a_few_degrees_behind_not_25(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- regression: a zone only 3.1C behind segment "
-                 "target (nowhere close to the 25C ramp-lock band) must still bank credit -- proves "
-                 "the credit gate is NOT the ramp-lock's lagging_now");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 623.0f; // 626.1 - 623.0 = 3.1C behind -- old 25C lock gate would read false here
-
-    float old_style_ramp_lock_lagging = (626.1f - z.actual_c) > 25.0f; // == false, sanity-check the premise
-    TEST_CHECK(old_style_ramp_lock_lagging == 0.0f,
-              "sanity check: 3.1C behind must NOT satisfy the 25C ramp-lock band -- if it does, this "
-              "test is not exercising the case the fix targets");
-
-    bool behind_schedule_now = (z.actual_c < 626.1f); // the correct, gate-independent computation
-    ramp_assist_dwell_credit_tick(&z, /*ramping_now*/ true, behind_schedule_now, /*segment_target_c*/ 626.1f, 10.0f);
-
-    TEST_CHECK(z.dwell_credit_s > 0.0f,
-              "a zone a few degrees behind schedule (not 25C) must bank nonzero credit -- if this is "
-              "0.0, the credit gate has been re-tied to the 25C ramp-lock band and dwell credit is "
-              "structurally inert again at bisque/cone6/cone10 scale lag");
-}
-
-// PID_EXPANSION_PLAN.md sec 7.3 extension (2026-09-03, "extend dwell-credit
-// accrual past the nominal ramp end"): ramp_assist_credit_should_accrue()'s
-// own contract -- it looks ONLY at seg_kind, never at s_exec.dwelling, so
-// credit keeps accruing through the whole ZONE_RAMP segment (dwelling or
-// not) until ramp_assist_dwell_credit_tick()'s own in_band test stops it.
-// The old call site was `(seg_kind == ZONE_RAMP) && !s_exec.dwelling` --
-// this test proves the new one has no dwelling term to check at all (the
-// function's signature does not even accept one), which is the actual gap
-// closed: a heavily-lagging zone whose ramp step ends (25C ramp-lock
-// releases) before it re-enters the much narrower credit band used to earn
-// nothing for the rest of that catch-up, because dwelling had already
-// flipped true. See this function's own doc comment (profile_executor_
-// internal.h) for the full before/after.
-static void test_ramp_assist_credit_should_accrue_ignores_dwelling(void)
-{
-    TEST_SECTION("ramp_assist_credit_should_accrue() -- true for a ZONE_RAMP segment kind, false for "
-                 "any other segment kind, with NO dwelling input at all (extends accrual across the "
-                 "dwelling transition by construction)");
-    TEST_CHECK(ramp_assist_credit_should_accrue(PROFILE_SEG_KIND_ZONE_RAMP) == true,
-              "a ZONE_RAMP segment must accrue -- this is the only kind dwell credit ever applies to, "
-              "whether or not s_exec.dwelling has already flipped true for it");
-    TEST_CHECK(ramp_assist_credit_should_accrue(PROFILE_SEG_KIND_RELAY_IO) == false,
-              "a relay/IO segment is not a temperature ramp at all -- must never accrue dwell credit");
-}
-
-// THE CIRCULAR-DWELL HAZARD (the single most important test in this task):
-// profile_executor.c freezes s_exec.dwell_credit_applied_s exactly once, at
-// the tick a dwell begins (ramp_assist_dwell_credit_spend()'s return value),
-// and every later tick's dwell-end threshold re-reads only that frozen
-// float -- never a zone's live dwell_credit_s. Now that credit keeps
-// accruing DURING a segment's own dwell (the sec 7.3 extension above), this
-// is what stops that later accrual from feeding back into the SAME dwell it
-// was earned during: if a future change made the threshold re-read live
-// dwell_credit_s each tick instead of the frozen snapshot, more time spent
-// dwelling in-band would keep shrinking the very timer measuring it --
-// self-shortening, and very hard to notice in a real firing (the dwell just
-// quietly ends early).
-//
-// This test models the exact sequence profile_executor.c's dwelling-
-// transition code runs: credit banked before dwell entry -> spend() takes
-// the one-time snapshot and resets dwell_credit_s -> MORE credit accrues
-// during the dwell itself (the new, extended accrual) -> the frozen snapshot
-// captured at entry must be provably unaffected by that later accrual.
-//
-// Negative-test evidence (mutate/run/restore, done for this task): changing
-// the `else` branch in profile_executor.c to recompute dwell_threshold_s
-// from `s_exec.zones[zi].dwell_credit_s` (live) instead of `s_exec.dwell_
-// credit_applied_s` (frozen) cannot be built as a standalone host test --
-// executor_task_entry()'s tick loop is not reachable from this harness (see
-// this file's own comment on that limit, above test_escalate_guard_trip_
-// global_releases_relay_claim). The equivalent, buildable mutation is
-// exercised directly below: recompute what "live" would have produced at
-// the accrual point in this test and prove it diverges from the frozen
-// snapshot -- that divergence IS the bug this test guards against.
-static void test_dwell_credit_spend_snapshot_is_frozen_against_later_accrual(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend()'s return value, once captured by the caller at dwell "
-                 "entry, must stay unaffected by dwell_credit_s accrual that happens AFTER spend() ran "
-                 "-- the circular-dwell-shortening hazard");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].actual_c = ex.zones[0].actual_cal_c = 620.0f; // inside the 613.05-626.1 band around 626.1, same fixture other tests use
-    ex.zones[0].dwell_credit_s = 40.0f; // banked during the ramp, before dwell entry
-
-    float nominal_dwell_s = 600.0f;
-    float dwell_credit_applied_s = ramp_assist_dwell_credit_spend(&ex, nominal_dwell_s, /*assist_enabled*/ true);
-    TEST_CHECK(dwell_credit_applied_s == 40.0f, "sanity check: the pre-dwell credit must be spent in full "
-              "(well under the 600s nominal)");
-    TEST_CHECK(ex.zones[0].dwell_credit_s == 0.0f, "sanity check: spend() must reset the zone's live "
-              "credit to 0 as its documented side effect");
-
-    /* This models the frozen threshold profile_executor.c computes exactly
-     * once, right after spend() -- see the `s_exec.dwell_credit_applied_s =
-     * ramp_assist_dwell_credit_spend(...)` call site's own comment. */
-    uint32_t frozen_threshold_s = (uint32_t)nominal_dwell_s - (uint32_t)dwell_credit_applied_s;
-    TEST_CHECK(frozen_threshold_s == 560, "sanity check on the frozen threshold arithmetic itself");
-
-    /* Now simulate several ticks of the EXTENDED accrual (sec 7.3, this
-     * task): the zone is still lagging and in-band during its OWN dwell, so
-     * ramp_assist_dwell_credit_tick() keeps banking more credit into
-     * dwell_credit_s, exactly as profile_executor.c's credit_ramping_now
-     * (no longer gated on !dwelling) now allows. */
-    for (int tick = 0; tick < 5; tick++) {
-        ramp_assist_dwell_credit_tick(&ex.zones[0], /*ramping_now*/ true, /*behind_schedule_now*/ true,
-                                      /*segment_target_c*/ 626.1f, 10.0f);
-    }
-    TEST_CHECK(ex.zones[0].dwell_credit_s > 0.0f,
-              "extended in-dwell accrual must actually bank something -- otherwise this test would pass "
-              "vacuously with no accrual to guard against");
-
-    /* THE ASSERTION: the frozen snapshot captured before this loop is the
-     * ONLY thing profile_executor.c's real threshold check may ever read,
-     * and it did not move -- proven directly, since dwell_credit_applied_s
-     * is a local float, not a pointer/index into ex.zones[0].dwell_credit_s.
-     * If a future edit instead threaded a live zone_runtime_t* through to
-     * the threshold check (recomputing `nominal - zone->dwell_credit_s`
-     * each tick), the value below would grow every tick this loop ran --
-     * exactly the self-shortening bug this guards against. */
-    TEST_CHECK(dwell_credit_applied_s == 40.0f,
-              "the ALREADY-CAPTURED spend value must be untouched by credit banked after spend() ran");
-    uint32_t threshold_after_more_accrual_if_live_recomputed_s =
-        600u - (uint32_t)ex.zones[0].dwell_credit_s; // what the BUG would compute -- not what real code does
-    TEST_CHECK(threshold_after_more_accrual_if_live_recomputed_s != frozen_threshold_s,
-              "the live-recomputed threshold a circular implementation would use has DRIFTED from the "
-              "frozen one -- proving the frozen snapshot (what profile_executor.c actually uses) is the "
-              "only thing standing between this accrual and a self-shortening dwell");
-    TEST_CHECK(frozen_threshold_s == 560,
-              "the correct, frozen threshold must still be exactly 560s -- unmoved by every tick of "
-              "in-dwell accrual this test ran");
-}
-
-// PID_EXPANSION_PLAN.md sec 7.6: BOUNDED in-dwell dwell credit. The owner's
-// decision to let credit shorten the dwell it was earned in, but bounded so
-// it can never run away -- see EXEC_DWELL_CREDIT_MAX_FRACTION's own doc
-// comment (profile_executor_internal.h) for the full two-bound argument.
-// These tests exercise the three new pure functions profile_executor.c's
-// dwelling-transition code combines (ramp_assist_dwell_credit_peek_min_s(),
-// ramp_assist_dwell_credit_total_spend_s(), ramp_assist_dwell_target_
-// reached()) directly, the same reason every other ramp-assist test in this
-// file bypasses the unreachable FreeRTOS tick loop (see this file's top-of-
-// file note).
-
-static void test_dwell_credit_peek_min_s_does_not_reset(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_peek_min_s() -- reads the minimum banked credit across "
-                 "active, non-faulted zones WITHOUT resetting it, unlike spend()");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 30.0f;
-    ex.zones[1].active = true;
-    ex.zones[1].dwell_credit_s = 12.0f; // the minimum
-    ex.zones[2].active = true;
-    ex.zones[2].faulted = true; // excluded, would otherwise be the minimum
-    ex.zones[2].dwell_credit_s = 1.0f;
-
-    float peek1 = ramp_assist_dwell_credit_peek_min_s(&ex);
-    TEST_CHECK(peek1 == 12.0f, "must return the minimum across active, non-faulted zones, ignoring "
-              "the faulted zone's lower value");
-    float peek2 = ramp_assist_dwell_credit_peek_min_s(&ex);
-    TEST_CHECK(peek2 == 12.0f, "a second call must return the SAME value -- peek must not reset "
-              "anything, unlike ramp_assist_dwell_credit_spend()");
-    TEST_CHECK(ex.zones[1].dwell_credit_s == 12.0f, "the underlying zone credit must be untouched");
-}
-
-static void test_dwell_credit_total_spend_binds_at_cap(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_total_spend_s() -- BOUND 1: the cap actually binds. A "
-                 "dwell banking far more credit (entry + in-dwell top-up) than the cap allows must "
-                 "have its reduction stop AT the cap, never beyond it");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 500.0f; // an absurd amount of live in-dwell top-up
-
-    float nominal_s = 600.0f;
-    float cap_s = nominal_s * EXEC_DWELL_CREDIT_MAX_FRACTION; // 300.0f at the shipped 0.5 fraction
-    float entry_applied_s = 250.0f; // already a large entry snapshot on its own
-
-    float total_spend_s = ramp_assist_dwell_credit_total_spend_s(&ex, entry_applied_s, cap_s);
-
-    TEST_CHECK(total_spend_s == cap_s, "entry_applied_s (250) + live top-up (500) is 750, far more "
-              "than cap_s (300) -- the returned spend must be clamped exactly to the cap, not to "
-              "the sum");
-    TEST_CHECK(total_spend_s < entry_applied_s + ex.zones[0].dwell_credit_s,
-              "sanity check: the uncapped sum really would have exceeded the cap, so this is a real "
-              "clamp, not a vacuous pass");
-}
-
-static void test_dwell_credit_total_spend_below_cap_passes_through(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_total_spend_s() -- when entry + top-up is UNDER the cap, "
-                 "the full combined amount is returned unclamped (the cap must not shave a "
-                 "legitimately small spend)");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 20.0f;
-
-    float total_spend_s = ramp_assist_dwell_credit_total_spend_s(&ex, /*entry_applied_s*/ 10.0f,
-                                                                  /*cap_s*/ 300.0f);
-
-    TEST_CHECK(total_spend_s == 30.0f, "10 (entry) + 20 (top-up) = 30, well under the 300s cap -- "
-              "must pass through unclamped");
-}
-
-static void test_dwell_target_reached_false_until_every_active_zone_arrives(void)
-{
-    TEST_SECTION("ramp_assist_dwell_target_reached() -- BOUND 2: false unless EVERY active, "
-                 "non-faulted zone's actual_c has reached the shared target_c -- a single lagging "
-                 "zone must hold the whole dwell open");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.target_c = 626.1f;
-    ex.zones[0].active = true;
-    ex.zones[0].actual_valid = true;
-    ex.zones[0].actual_c = 626.1f; // exactly at target
-    ex.zones[1].active = true;
-    ex.zones[1].actual_valid = true;
-    ex.zones[1].actual_c = 620.0f; // still short
-
-    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex),
-              "must be false -- zone 1 has not yet reached target_c even though zone 0 has");
-
-    ex.zones[1].actual_c = 626.1f; // now caught up
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex),
-              "must become true once every active, non-faulted zone has reached target_c");
-}
-
-static void test_dwell_target_reached_invalid_reading_counts_as_not_reached(void)
-{
-    TEST_SECTION("ramp_assist_dwell_target_reached() -- an active zone with actual_valid == false "
-                 "must count as NOT reached, never as a free pass to end the dwell early");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.target_c = 626.1f;
-    ex.zones[0].active = true;
-    ex.zones[0].actual_valid = false;
-    ex.zones[0].actual_c = 626.1f; // numerically at target, but the reading itself is not trusted
-
-    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex),
-              "an invalid reading must never be grounds to end a dwell early, even if the stale "
-              "actual_c value happens to sit at target_c");
-}
-
-static void test_dwell_target_reached_ignores_faulted_zones(void)
-{
-    TEST_SECTION("ramp_assist_dwell_target_reached() -- a faulted zone's own reading must not block "
-                 "the dwell (consistent with every other credit/lag gate in this file, which also "
-                 "excludes faulted zones)");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.target_c = 626.1f;
-    ex.zones[0].active = true;
-    ex.zones[0].actual_valid = true;
-    ex.zones[0].actual_c = 626.1f;
-    ex.zones[1].active = true;
-    ex.zones[1].faulted = true;
-    ex.zones[1].actual_valid = true;
-    ex.zones[1].actual_c = 300.0f; // far below target, but faulted -- must be ignored
-
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex),
-              "the faulted zone's own far-below-target reading must not hold the dwell open");
-}
-
-// THE RUNAWAY-IS-STILL-IMPOSSIBLE TEST (the direct descendant of test_dwell_
-// credit_spend_snapshot_is_frozen_against_later_accrual, now that the freeze
-// that test pinned has been deliberately relaxed for sec 7.6): proves the
-// two bounds TOGETHER close the exact hazard commit 0402ecb's freeze was
-// protecting against -- unbounded self-shortening. Even feeding this
-// combination an unbounded amount of credit, across many simulated ticks of
-// in-dwell accrual, the earliest a credited exit is possible never drops
-// below nominal_s * (1 - EXEC_DWELL_CREDIT_MAX_FRACTION), and no exit is
-// honored at all (this test's own emulation of profile_executor.c's
-// dwell_done combination) until target_reached goes true.
-static void test_dwell_credit_runaway_self_shortening_still_impossible(void)
-{
-    TEST_SECTION("BOUND 1 + BOUND 2 together -- unbounded in-dwell credit accrual can never shorten "
-                 "a dwell below its capped floor, and can never end it before the zone reaches "
-                 "target_c, no matter how many ticks of runaway accrual are simulated");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.target_c = 626.1f;
-    ex.zones[0].active = true;
-    ex.zones[0].actual_valid = true;
-    ex.zones[0].actual_c = 600.0f; // well below target_c at dwell entry
-
-    float nominal_s = 600.0f;
-    float cap_s = nominal_s * EXEC_DWELL_CREDIT_MAX_FRACTION;
-    float entry_applied_s = 0.0f; // this dwell's own entry snapshot was 0 (nothing banked pre-entry)
-    float floor_s = nominal_s - cap_s; // the earliest a credited exit could ever occur
-
-    /* Simulate 1000 ticks of runaway in-dwell accrual -- far more than any
-     * real heat-work weight could plausibly bank, deliberately absurd to
-     * prove the bound holds no matter how large the input gets. */
-    ex.zones[0].dwell_credit_s = 0.0f;
-    for (int tick = 0; tick < 1000; tick++) {
-        ex.zones[0].dwell_credit_s += 1000.0f; // 1,000,000s of "credit" by the end -- absurd on purpose
-        float total_spend_s = ramp_assist_dwell_credit_total_spend_s(&ex, entry_applied_s, cap_s);
-        TEST_CHECK(total_spend_s <= cap_s, "total_spend_s must never exceed cap_s, at ANY tick, no "
-                  "matter how much credit has been banked by then");
-        uint32_t credited_threshold_s = (total_spend_s >= nominal_s) ? 0u
-            : (uint32_t)(nominal_s - total_spend_s);
-        TEST_CHECK((float)credited_threshold_s >= floor_s - 1.0f, "the credited threshold must never "
-                  "drop below nominal_s * (1 - EXEC_DWELL_CREDIT_MAX_FRACTION) -- the cap's floor");
-
-        /* And even once the threshold has collapsed all the way to the
-         * floor, an exit must still be refused while the zone has not
-         * reached target_c -- this is profile_executor.c's own dwell_done
-         * combination, `elapsed >= credited_threshold_s && target_reached`,
-         * reproduced here directly against the still-lagging zone. */
-        bool target_reached = ramp_assist_dwell_target_reached(&ex);
-        TEST_CHECK(!target_reached, "sanity check: this zone was never moved to target_c in this "
-                  "loop, so target_reached must stay false throughout -- proving BOUND 2 alone would "
-                  "refuse every one of these 1000 ticks' worth of runaway credit");
-        bool dwell_done_at_floor = (uint32_t)floor_s >= credited_threshold_s && target_reached;
-        TEST_CHECK(!dwell_done_at_floor, "even AT the collapsed floor, the dwell must not be allowed "
-                  "to end while target_reached is false -- runaway self-shortening stays impossible");
-    }
-
-    /* Finally: once the zone genuinely reaches target_c, a credited exit at
-     * the floor becomes legal -- proving the bounds gate correctly rather
-     * than simply never firing. */
-    ex.zones[0].actual_c = ex.target_c;
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex),
-              "once the zone reaches target_c, target_reached must go true -- the credited exit is "
-              "gated, not disabled outright");
 }
 
 // PID_EXPANSION_PLAN.md sec 7.2: ramp_assist_stretch_rate_c_per_s() -- the
@@ -22238,141 +21533,6 @@ static void test_stretch_rate_ignores_faulted_and_not_lagging_zones(void)
 
     TEST_CHECK(fabsf(rate - 1.0f) < 1e-4f, "must return zone 2's 1.0 C/s, ignoring the faulted zone "
               "0 and the not-in-mask zone 1");
-}
-
-static void test_dwell_credit_spend_gated_on_flag(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- returns 0.0 with assist_enabled == false, "
-                 "but still resets every active zone's banked credit either way");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 120.0f;
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, /*nominal_dwell_s*/ 600.0f, /*assist_enabled*/ false);
-
-    TEST_CHECK(spend == 0.0f, "assist_enabled == false must apply ZERO seconds of credit to the dwell "
-              "-- dwell timing must stay bit-identical with the flag off");
-    TEST_CHECK(ex.zones[0].dwell_credit_s == 0.0f,
-              "credit is spent (reset to 0) once regardless of whether it was actually applied -- "
-              "matches ramp_assist.py's unconditional z.credit_s = 0.0");
-}
-
-static void test_dwell_credit_spend_applies_when_enabled(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- with assist_enabled == true, returns the banked "
-                 "credit and resets it");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 45.0f;
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, 600.0f, true);
-
-    TEST_CHECK(spend == 45.0f, "must return exactly the banked credit when it fits under the nominal dwell");
-    TEST_CHECK(ex.zones[0].dwell_credit_s == 0.0f, "must reset to 0 after spending");
-}
-
-static void test_dwell_credit_spend_clamped_to_nominal_never_negative(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- clamps to nominal_dwell_s, so a dwell can never "
-                 "go negative even with far more credit banked than the dwell is long");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 9999.0f; // absurdly large -- must not overshoot the dwell
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, /*nominal_dwell_s*/ 300.0f, true);
-
-    TEST_CHECK(spend == 300.0f, "spend must clamp to nominal_dwell_s, never exceed it "
-              "(a negative resulting dwell_remaining_s would follow if it did)");
-}
-
-static void test_dwell_credit_spend_uses_minimum_across_active_zones(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- with multiple active zones carrying DIFFERENT "
-                 "credit, the applied spend is the MINIMUM across them (this executor has one shared "
-                 "dwell timer, unlike ramp_assist.py's independent per-zone timers) -- never credits a "
-                 "zone for heat work another zone accrued but it did not");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 50.0f;
-    ex.zones[1].active = true;
-    ex.zones[1].dwell_credit_s = 80.0f;
-    ex.zones[2].active = false; // inactive -- must be ignored, not pull the min down to 0
-    ex.zones[2].dwell_credit_s = 5.0f;
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, 600.0f, true);
-
-    TEST_CHECK(spend == 50.0f, "must apply the SMALLER of the two active zones' credit, not the "
-              "larger, and must ignore the inactive zone's smaller-still value");
-    TEST_CHECK(ex.zones[0].dwell_credit_s == 0.0f, "both active zones must still be reset");
-    TEST_CHECK(ex.zones[1].dwell_credit_s == 0.0f, "including the one whose credit was NOT the "
-              "applied minimum");
-}
-
-// PID_EXPANSION_PLAN.md sec 7.3 "ALSO DOCUMENT" requirement: the min-across-
-// zones spend rule (deliberate, conservative-by-design -- see this file's
-// own doc comment on ramp_assist_dwell_credit_spend()) means the feature
-// does NOTHING in the realistic single-weak-zone case: one lagging zone
-// banks real credit, every healthy zone banks 0 (never lagging, never
-// in-band-while-lagging), and the shared dwell timer applies the MINIMUM --
-// which is the healthy zones' 0. The existing "uses minimum" test above
-// only ever exercised 50 vs. 80 (both comfortably nonzero), which reads as
-// "the smaller zone wins" and hides how often the smaller value is exactly
-// zero in practice. This test pins the realistic 0-vs-300 shape explicitly
-// so that behaviour is stated, not a surprise the first time an operator
-// notices a firing with one lagging zone got no dwell shortening at all.
-static void test_dwell_credit_spend_single_weak_zone_applies_nothing(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- realistic single-weak-zone case: one zone banked "
-                 "300s of real credit, the other active zone (healthy, never lagged) banked 0 -- the "
-                 "applied spend is the MINIMUM, i.e. 0. The feature does nothing unless EVERY active "
-                 "zone lags at once. See PID_EXPANSION_PLAN.md sec 7.3.");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 0.0f;   // healthy zone -- never lagged, never banked anything
-    ex.zones[1].active = true;
-    ex.zones[1].dwell_credit_s = 300.0f; // one badly-lagging zone banked real credit
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, 600.0f, true);
-
-    TEST_CHECK(spend == 0.0f, "a single weak zone's 300s of banked credit must apply ZERO seconds "
-              "of dwell shortening when even one other active zone banked nothing -- the conservative "
-              "min-across-zones rule, stated explicitly rather than left as a surprise");
-    TEST_CHECK(ex.zones[1].dwell_credit_s == 0.0f, "the weak zone's credit is still spent (reset) "
-              "even though none of it was applied -- matches every other zone's unconditional reset");
-}
-
-static void test_dwell_credit_spend_faulted_zone_ignored(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- an active-but-faulted zone must not pull the "
-                 "minimum down, same active&&!faulted gate the rest of the control loop uses");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 200.0f;
-    ex.zones[1].active = true;
-    ex.zones[1].faulted = true;
-    ex.zones[1].dwell_credit_s = 1.0f; // would drag the min to 1.0 if faulted zones counted
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, 600.0f, true);
-
-    TEST_CHECK(spend == 200.0f, "the faulted zone's tiny credit must not be counted toward the minimum");
-}
-
-static void test_dwell_credit_spend_no_active_zones_returns_zero(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- no active zones at all must return 0.0, not crash "
-                 "on the sentinel");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, 600.0f, true);
-
-    TEST_CHECK(spend == 0.0f, "nothing to spend when nothing is active");
 }
 
 /* Firing-stats saves are cfg-file-only since the NVS dual-write close: every
@@ -24675,7 +23835,7 @@ static void test_rtnocap_cascade_and_pause(void)
 static void test_d71_review_fixes(void)
 {
     TEST_SECTION("decision 71 review fixes -- arrival gate, OFF-mode zones, J7, max temp, monitor-only / on/off / aux, u_ff <= 0, resume");
-    /* HIGH-1: a ride-through zone's dead reading must not hold the arrival gate or the dwell-target check (stretch ON, default 100 %). */
+    /* HIGH-1: a ride-through zone's dead reading must not hold the arrival gate (stretch ON, default 100 %). */
     {
         static s_exec_state_t ex;
         ea_make_heating_profile(&ex);
@@ -24687,7 +23847,6 @@ static void test_d71_review_fixes(void)
         ex.zones[1].actual_c = NAN;
         ex.zones[1].rt_active = false;
         TEST_CHECK(arrival_gate_tick(&ex, true, 100, 1.0f), "control: a dead-reading zone NOT in ride-through holds the gate");
-        TEST_CHECK(!ramp_assist_dwell_target_reached(&ex), "control: and the dwell-target check");
         ea_make_heating_profile(&ex);
         ex.arrival_gate_seg = -1;
         ex.zones[0].actual_c = 1000.0f;
@@ -24700,7 +23859,6 @@ static void test_d71_review_fixes(void)
             if (arrival_gate_tick(&ex, true, 100, 1.0f)) waits++;
         }
         TEST_CHECK(waits == 0, "ride-through zone: the arrival gate never waits, the dwell timer advances on plan");
-        TEST_CHECK(ramp_assist_dwell_target_reached(&ex), "ride-through zone: the dwell target counts as reached");
     }
     /* HIGH-2: OFF-mode zones are not neighbours and not 'a working TC'. */
     rt_setup_three_zones();
@@ -28663,7 +27821,6 @@ void run_test_profile_executor_prestart(void)
     test_escalate_guard_trip_all_zones_faulted_releases_relay_claim();
     test_escalate_guard_trip_on_off_zone_excluded_from_all_faulted();
     test_escalate_guard_trip_monitor_only_zone_excluded_from_all_faulted();
-    test_ramp_assist_dwell_target_and_credit_skip_monitor_only_zone();
     test_ramp_assist_dwell_too_hot_holds_descending_dwell_timer();
     test_stale_per_zone_latch_leaks_from_undismissed_done_into_new_run();
     test_g1_probe_never_survives_a_run_end();
@@ -28823,8 +27980,8 @@ void run_test_profile_executor_prestart(void)
     test_holdclock_status_field();
     test_dwell_too_hot_no_progress_bound();
     test_wp6b_weak_release_arrival_uses_min_shared_own();
-    test_wp6b_too_hot_credit_stats_and_status();
-    test_wp7a_credit_suppressed_on_witness_segment();
+    test_wp6b_too_hot_stats_and_status();
+    test_wp7a_witness_setup_names_the_segment();
     test_wp7a_witness_api_and_snapshot();
     test_wp7a_hot_start_tick();
     test_wp7b_running_profile_gate();
@@ -29058,32 +28215,6 @@ void run_test_profile_executor_prestart(void)
     test_stretch_rate_uses_minimum_across_sustained_lagging_zones();
     test_stretch_rate_ignores_faulted_and_not_lagging_zones();
 
-    // PID_EXPANSION_PLAN.md sec 7.3 -- dwell credit accrual/spend, order-independent.
-    test_dwell_credit_tick_accrues_only_while_lagging();
-    test_dwell_credit_tick_accrues_while_lagging_in_band();
-    test_dwell_credit_tick_second_temperature_pin_same_band();
-    test_dwell_credit_tick_pin_in_a_different_band();
-    test_dwell_credit_tick_zero_at_band_bottom_max_near_target();
-    test_dwell_credit_tick_out_of_range_target_earns_nothing();
-    test_dwell_credit_tick_not_ramping_earns_nothing();
-    test_dwell_credit_tick_at_or_above_target_earns_nothing();
-    test_dwell_credit_tick_accrues_a_few_degrees_behind_not_25();
-    test_ramp_assist_credit_should_accrue_ignores_dwelling();
-    test_dwell_credit_spend_snapshot_is_frozen_against_later_accrual();
-    test_dwell_credit_peek_min_s_does_not_reset();
-    test_dwell_credit_total_spend_binds_at_cap();
-    test_dwell_credit_total_spend_below_cap_passes_through();
-    test_dwell_target_reached_false_until_every_active_zone_arrives();
-    test_dwell_target_reached_invalid_reading_counts_as_not_reached();
-    test_dwell_target_reached_ignores_faulted_zones();
-    test_dwell_credit_runaway_self_shortening_still_impossible();
-    test_dwell_credit_spend_gated_on_flag();
-    test_dwell_credit_spend_applies_when_enabled();
-    test_dwell_credit_spend_clamped_to_nominal_never_negative();
-    test_dwell_credit_spend_uses_minimum_across_active_zones();
-    test_dwell_credit_spend_single_weak_zone_applies_nothing();
-    test_dwell_credit_spend_faulted_zone_ignored();
-    test_dwell_credit_spend_no_active_zones_returns_zero();
 
     // ROADMAP.md M15 "Mode-state sprawl" -- exec_mode_state_check().
     run_test_exec_mode_state_check();
@@ -30594,23 +29725,6 @@ static void test_e3h_hold_now_and_end_hold_ticks(void)
 
 /* A1/A2: identification and heat-work read the MEASURED (offset-corrected, not lag-compensated) temperature. With a 60 s tube on zone 1 and a steady rise the
  * compensated actual_c leads the measured actual_cal_c; the autotune snapshot's reading_c and the heat-work peak must follow actual_cal_c. */
-/* L1: the dwell credit reads the measured series, like the heat-work it is credited against. */
-static void test_l1_dwell_credit_reads_measured_temperature(void)
-{
-    TEST_SECTION("L1: ramp_assist_dwell_credit_tick() reads actual_cal_c, not the lag-compensated actual_c");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = 640.0f;     /* compensated: above the 626.1 C target (outside the band) */
-    z.actual_cal_c = 620.0f; /* measured: inside the 613.05-626.1 band */
-    ramp_assist_dwell_credit_tick(&z, true, true, 626.1f, 10.0f);
-    TEST_CHECK(z.dwell_credit_s > 0.0f, "L1: credit is banked from the measured reading even though the compensated one is out of the band");
-    memset(&z, 0, sizeof(z));
-    z.actual_c = 620.0f;
-    z.actual_cal_c = 640.0f;
-    ramp_assist_dwell_credit_tick(&z, true, true, 626.1f, 10.0f);
-    TEST_CHECK(z.dwell_credit_s == 0.0f, "L1: and none when only the compensated reading is in the band");
-}
-
 static void test_a1_identification_reads_measured_temperature(void)
 {
     TEST_SECTION("A1/A2: the autotune snapshot and heat-work use actual_cal_c, not the lag-compensated actual_c");
@@ -32080,7 +31194,6 @@ static void run_test_e3g(void)
     test_e3h_hold_now_and_end_hold_ticks();
     test_e3h_end_hold_refused_when_not_dwelling_and_set_rate();
     test_a1_identification_reads_measured_temperature();
-    test_l1_dwell_credit_reads_measured_temperature();
     test_l3_identification_inputs_use_measured_series();
     test_wizsize_first_heat_cap_inside_heater_window();
     test_e3h_snapshot_delivered_not_commanded();

@@ -34,10 +34,7 @@ design into the repo, add an entry here in the same pull request.
   reference heating rate, transcribed in
   `firmware/KilnFW/App/drivers/control/cone_table.c`/`.h`. Cone temperatures are only
   meaningful with a stated heating rate, so that rate is part of the attribution, not
-  incidental. The module's `cone_table_heat_work_weight()` Arrhenius-form weighting
-  (Ea = 300 kJ/mol) is **not** Orton data — it is this project's own engineering
-  approximation of cone kinetics, as the file's own header states; do not attribute it
-  to Orton. Ten of the 36 entries (cones 011-018 and 13/14) originally shipped wrong
+  incidental. Ten of the 36 entries (cones 011-018 and 13/14) originally shipped wrong
   (15-56°C off, in one case sourced from the wrong chart column entirely) and were
   corrected against Orton's own Self-Supporting 108°F/hr chart as mirrored at
   `hotkilns.com/sites/default/files/pdf/cone-chart.pdf` (rendered and read directly,

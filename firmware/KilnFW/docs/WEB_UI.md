@@ -312,8 +312,7 @@ The kiln-wide (not per-zone) on/off switch "Stretch heating to reach targets"
 (`ramp_assist_cfg.c`/`.h`, `docs/PID_EXPANSION_PLAN.md` §7.5): during a real
 firing, if the kiln cannot keep up with a commanded ramp rate, the executor
 warns and stretches the heating time so every target is still reached. It
-never shortens a hold: the dwell credit of §7.3 is not spent in a firing
-(HOLD60-COLD, `docs/sim/HOLD60_STUDY.md`). Same GET/POST-toggle shape as
+never shortens a hold (the dwell credit is deleted). Same GET/POST-toggle shape as
 `/api/watchdog_cfg` just above it in `diagnostics_http.c`.
 
 ```

@@ -1253,9 +1253,7 @@ try {
     $exe4 = Join-Path $outDir "kilnctl_host_tests_profile_executor.exe"
     $peObjDir = Join-Path $outDir "pe"
     New-Item -ItemType Directory -Force -Path $peObjDir | Out-Null
-    # PID_EXPANSION_PLAN.md sec 7.3: profile_executor_ramp_assist.c's
-    # ramp_assist_dwell_credit_tick() now calls cone_table_band_bottom_c()/
-    # cone_table_heat_work_weight() -- link the real module (already host-tested
+    # profile_executor_ramp_assist.c includes cone_table.h -- link the real module (already host-tested
     # by test_cone_table.c, own executable) into $cmd4 below rather than faking
     # it, same reasoning as pid.c/thermal_guard.c already linked there.
     $cmd4 = "cl @`"$hostTestsRsp`" /std:c11 " +

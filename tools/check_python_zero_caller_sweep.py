@@ -164,8 +164,7 @@ ZERO_CALLER_ALLOWLIST = {
     #
     # cone_table's own mirror-of-firmware shape (cone_table_cone_for_temp_c
     # in the C code) is exactly the kind of near-future-need reference
-    # implementation this repo keeps around even unwired -- see
-    # band_bottom_c/heat_work_weight, its actively-used siblings.
+    # implementation this repo keeps around even unwired.
     ("tools/PcTools/src/kilnctrl/cone_table.py", "cone_for_temp_c"),
     # A genuine "should probably be wired up" gap, not dead code: the GUI
     # hardcodes f"IO {io}" instead of calling this more descriptive label
@@ -194,11 +193,6 @@ ZERO_CALLER_ALLOWLIST = {
     # already have production callers.
     ("tools/PcTools/src/kilnctrl/plant_sim.py", "actuator_weight_sensitivity_sweep"),
     ("tools/PcTools/src/kilnctrl/plant_sim.py", "per_zone_gain_holdout_report"),
-    # Both are documented A/B comparison recipes referenced by
-    # ramp_assist.py's own test suite; kept as near-future analysis tools
-    # in the same family as the sweep functions above.
-    ("tools/PcTools/src/kilnctrl/ramp_assist.py", "compare_heat_work"),
-    ("tools/PcTools/src/kilnctrl/ramp_assist.py", "dwell_credit_parity"),
     # Documented recipe used by capture_stack_margin_baseline.py's own
     # workflow (test_bench_test_wave1d.py exercises the same path); kept as
     # a real recipe, not a leftover.

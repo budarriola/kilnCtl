@@ -724,7 +724,6 @@ void profile_executor_get_status(profile_exec_status_t *out)
         out->ramp_stretch_total_s = s_exec.stretch_total_s + s_exec.arrival_wait_s;
         out->target_shortfall_c = s_exec.target_shortfall_c;
         out->finish_short = pe_fs_pack(s_exec.finish_short_run, s_exec.finish_short_quiet, s_exec.finish_short_zones);
-        out->ramp_dwell_credit_applied_s = s_exec.dwell_credit_applied_s;
         { /* WP7a: straight from the record, no witness_rec_snap_t local (profile_exec_status_t callers are stack-tight) */
             const witness_record_t *wr = &s_exec.witness;
             out->witness_seg = s_exec.witness_seg;
@@ -778,13 +777,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
             const profile_segment_t *seg = &s_exec.profile.segments[s_exec.segment_index < s_exec.profile.segment_count
                                                                          ? s_exec.segment_index
                                                                          : s_exec.profile.segment_count - 1];
-            /* PID_EXPANSION_PLAN.md sec 7.3: mirror the same dwell_credit_
-             * applied_s subtraction the control tick's ready_to_advance
-             * check uses (profile_executor.c), so this reported remaining
-             * time agrees with when the schedule will actually advance --
-             * 0.0f (no change) whenever the flag was off at this dwell's
-             * entry, same bit-identical-with-flag-off guarantee. */
-            uint32_t dwell_total_s = seg->dwell_min * 60u - (uint32_t)s_exec.dwell_credit_applied_s;
+            uint32_t dwell_total_s = seg->dwell_min * 60u;
             out->dwell_remaining_s = s_exec.segment_elapsed_s >= dwell_total_s ? 0 : dwell_total_s - s_exec.segment_elapsed_s;
             if (seg->dwell_min == AT_HOLD_OPEN_DWELL_MIN) {
                 out->dwell_remaining_s = UINT32_MAX; /* E3h open-ended autotune hold: unknown (UI shows "--") */
@@ -891,9 +884,6 @@ void profile_executor_get_status(profile_exec_status_t *out)
                 }
             }
 
-            /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit, ALWAYS reported
-             * (same convention as ramp_lag_* just above). */
-            zo->ramp_dwell_credit_s = z->dwell_credit_s;
             zo->duty_mean_valid = zone_duty_mean_300s(z, &zo->duty_mean_300s); /* WP7a */
         }
 
@@ -971,8 +961,7 @@ bool profile_executor_witness_setup(uint8_t witness_seg, uint8_t placed_mask,
                                profile_peak_segment_index(&s_exec.profile) == (int)witness_seg, placed_mask, lz0);
     }
     if (ok) {
-        s_exec.witness_seg = witness_seg; /* sec 4.6: from now the dwell credit is not spent there */
-        if (s_exec.dwelling && s_exec.segment_index == witness_seg) s_exec.dwell_credit_applied_s = 0.0f; /* an in-progress credited end goes back to nominal */
+        s_exec.witness_seg = witness_seg;
         ok = true;
     }
     xSemaphoreGive(s_exec.lock);

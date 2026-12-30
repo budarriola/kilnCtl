@@ -19,7 +19,7 @@ WHY THIS MATTERS FOR TOOLING (the reason this module and its MCP tools exist
 at all, not just a raw curl an operator could run by hand): PID tuning runs
 and A/B controller comparisons in this project measure tracking error against
 a KNOWN, COMMANDED ramp/dwell shape. If ramp assist is enabled and silently
-stretches a ramp or shortens a dwell mid-run, the schedule the run THINKS it
+stretches a ramp mid-run, the schedule the run THINKS it
 executed no longer matches what actually happened, and every number the run
 produces is invalid. An experiment that does not explicitly PIN this flag
 (rather than inherit whatever the board happens to have from a previous

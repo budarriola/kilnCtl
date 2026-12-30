@@ -325,13 +325,6 @@ typedef struct {
     float    ramp_lag_commanded_rate_c_per_hr;
     float    ramp_lag_achieved_rate_c_per_hr;
 
-    /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit, reported REGARDLESS of
-     * ramp_assist_enabled (same "accumulate/report always, spend gated"
-     * split as the lag fields just above) -- live heat-work-seconds this
-     * zone has banked toward its next dwell, reset to 0 the instant that
-     * dwell is entered whether or not the flag was on to actually spend it.
-     * See zone_runtime_t.dwell_credit_s (profile_executor_internal.h). */
-    float    ramp_dwell_credit_s;
     /* WP7a: mean duty over the last (up to) 300 s (ten 30 s buckets); valid false until a bucket completes. */
     float    duty_mean_300s;
     bool     duty_mean_valid;
@@ -384,15 +377,7 @@ typedef struct {
     float    hot_stop_c;           /* CL-03 bound: the measured reading (C, stored unit) of the zone that stopped cooling when a too-hot dwell wait ended by the bound */
     int8_t   hot_stop_zone;        /* CL-03 bound: that zone's index; -1 = never this run */
 
-    /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit actually SPENT against
-     * the most recent dwell's timer, in seconds -- 0.0f for a run started
-     * with ramp_assist_cfg_enabled() false (load-bearing: dwell timing must
-     * stay bit-identical with the flag off, see ramp_assist_cfg.h). Mirrors
-     * ramp_stretch_total_s's "0 whole-run-life unless assist actually
-     * changed something" shape. See s_exec_state_t.dwell_credit_applied_s
-     * (profile_executor_internal.h) for the exact accumulation/reset rule. */
-    float    ramp_dwell_credit_applied_s;
-    /* WP7a (docs/WITNESS_CONE.md sec 7): the witness record's run-level fields. witness_seg 0xFF = no witness segment (credit not suppressed). */
+    /* WP7a (docs/WITNESS_CONE.md sec 7): the witness record's run-level fields. witness_seg 0xFF = no witness segment. */
     uint8_t  witness_seg;
     bool     witness_hot_start;
     bool     witness_pre_done;     /* the single learned-start solve of the firing has been taken */

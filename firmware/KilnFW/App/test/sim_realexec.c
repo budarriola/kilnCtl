@@ -23,7 +23,7 @@
 //   3. let ONE executor iteration run (vTaskDelay is the prestart test's longjmp hook, budget 1);
 //   4. read the post-gate relay state the executor wrote (s_exec.zones[z].relay_commanded_on, set by apply_relay at the same point it
 //      reports to sim_backend_note_zone_relay), apply the 0.5 s relay lag, step the plant.
-// Everything between steps 2 and 4 -- ride-through, weak-zone release, hold timer, dwell credit, arrival gate, guards, trip escalation,
+// Everything between steps 2 and 4 -- ride-through, weak-zone release, hold timer, arrival gate, guards, trip escalation,
 // relay rendering -- is the production code. Test-side only; no production file is edited.
 //
 // The executor and its helpers keep statics that no reset reaches (see the doc): the file-driven mode runs ONE firing per process; the default
@@ -1293,9 +1293,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             static double d0 = -1, d1 = -1;
             if (d0 < 0) sscanf(getenv("RX_DUMP"), "%lf,%lf", &d0, &d1);
             if (t >= d0 && t <= d1 && fmod(t, 30.0) < 0.5)
-                printf("DUMP t=%.0f sp %.1f seg %d dwell %d elapsed %u gate_waited %d lock %d / actual %.1f %.1f %.1f / S %.1f %.1f %.1f / credit %.0f %.0f %.0f applied %.0f bo %.1f %.1f %.1f cmd %.1f %.1f %.1f\n", t, (double)s_exec.target_c, (int)s_exec.segment_index, (int)s_exec.dwelling, (unsigned)s_exec.segment_elapsed_s,
+                printf("DUMP t=%.0f sp %.1f seg %d dwell %d elapsed %u gate_waited %d lock %d / actual %.1f %.1f %.1f / S %.1f %.1f %.1f / bo %.1f %.1f %.1f cmd %.1f %.1f %.1f\n", t, (double)s_exec.target_c, (int)s_exec.segment_index, (int)s_exec.dwelling, (unsigned)s_exec.segment_elapsed_s,
                        (int)s_exec.arrival_gate_waited, (int)s_exec.ramp_lock_held, (double)s_exec.zones[0].actual_c, (double)s_exec.zones[1].actual_c, (double)s_exec.zones[2].actual_c, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c,
-                       (double)s_ps.zone[2].sensor_node_c, (double)s_exec.zones[0].dwell_credit_s, (double)s_exec.zones[1].dwell_credit_s, (double)s_exec.zones[2].dwell_credit_s, (double)s_exec.dwell_credit_applied_s,
+                       (double)s_ps.zone[2].sensor_node_c,
                        (double)s_exec.zones[0].lead_backoff_c, (double)s_exec.zones[1].lead_backoff_c, (double)s_exec.zones[2].lead_backoff_c, (double)zone_commanded_setpoint_c(&s_exec.zones[0], 0), (double)zone_commanded_setpoint_c(&s_exec.zones[1], 1), (double)zone_commanded_setpoint_c(&s_exec.zones[2], 2));
         }
         if (getenv("TG_TR")) { /* TCGAP study (default off): TG_TR=<t0>,<t1> one TGTR line per zone per second: duty, PID duty, integral term, ride-through, back-off, commanded setpoint, reading */
