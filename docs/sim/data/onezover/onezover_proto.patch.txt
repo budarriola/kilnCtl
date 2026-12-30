@@ -1,0 +1,131 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor.c b/firmware/KilnFW/App/drivers/control/profile_executor.c
+index 94a44c4fd..a1ccd9c8e 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor.c
+@@ -2220,6 +2220,7 @@ void executor_task_entry(void *arg)
+         const uint32_t arrival_elapsed_pre_s = s_exec.segment_elapsed_s;
+         const uint16_t arrival_rem_pre_ms = s_exec.segment_elapsed_rem_ms;
+         bool arrival_waiting_this_tick = false; /* C3 gate waiting: counts as an active stretch for C7 */
++        if (!s_exec.dwelling && seg->seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && exec_peak_ramp_heat_end(&s_exec, dt_s)) s_exec.hh_ramp_end = true; /* ONEZONE-OVER: the dwell tick after the handoff ends the firing */
+         if (seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO) {
+             /* Owner's request, verbatim (profiles_http.h): a relay/IO segment
+              * is not a temperature step at all, so none of the ramp-lock
+@@ -2297,7 +2298,7 @@ void executor_task_entry(void *arg)
+                 }
+                 seg = exec_eff_seg();
+             }
+-        } else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling) ||
++        } else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling) || s_exec.hh_ramp_end ||
+                    exec_hold_over_under_lock(&s_exec, ramp_assist_on, ramp_assist_cfg_stretch_max_pct())) { /* the ramp lock must not hide the +0.20 cone end of the peak hold */
+             exec_elapsed_accumulate(&s_exec.segment_elapsed_s, &s_exec.segment_elapsed_rem_ms, dt_s);
+             if (!s_exec.dwelling) {
+@@ -2308,7 +2309,7 @@ void executor_task_entry(void *arg)
+                 /* The rate actually driving target_c this tick, signed, in the units the feedforward term wants. Only claimed while the ramp still has distance left: the tick that arrives is already a partial one, and the ticks after it are a dwell. */
+                 if (!ramp_reached) s_exec.target_rate_c_per_s = ramp_rate_c_per_s;
+                 s_exec.target_c = new_target;
+-                if (s_exec.target_c == seg->target_c) {
++                if (s_exec.target_c == seg->target_c || s_exec.hh_ramp_end) { /* ONEZONE-OVER: a heat-work end on the peak ramp takes the dwell handoff at once */
+                     s_exec.dwelling = true;
+                     /* CL-03: remember if the dwell starts with a zone still above target (descending
+                      * segment, free cool); the dwell timer then waits, see the dwelling branch. */
+@@ -2365,7 +2366,7 @@ void executor_task_entry(void *arg)
+                     s_exec.target_c = climb_c;
+                 } else {
+                     s_exec.resume_climb = false;
+-                    if (!s_exec.wzr_finish_req) s_exec.target_c = seg->target_c; /* weaktop: a heating end keeps the lowered shared setpoint, the cool starts from the lowered target (lowest reading, or before a rate-controlled cool the highest lead's commanded setpoint) */
++                    if (!s_exec.wzr_finish_req && !s_exec.hh_ramp_end) s_exec.target_c = seg->target_c; /* ONEZONE-OVER: the heat-work end keeps the ramp's setpoint, no jump to the peak; weaktop: a heating end keeps the lowered shared setpoint, the cool starts from the lowered target (lowest reading, or before a rate-controlled cool the highest lead's commanded setpoint) */
+                 }
+                 /* EA C3 (docs/ELEMENT_AGING_PLAN.md F2), stretch on, heating segment only: the
+                  * dwell timer counts only once every driving zone has arrived (one-sided band) or
+@@ -2411,16 +2412,18 @@ void executor_task_entry(void *arg)
+                 bool target_reached = ramp_assist_dwell_target_reached(&s_exec);
+                 bool dwell_done = exec_dwell_done(dwell_too_hot, timer_wait, s_exec.segment_elapsed_s, nominal_s,
+                                                   credited_threshold_s, target_reached);
++                const bool ramp_heat_end = s_exec.hh_ramp_end; /* ONEZONE-OVER */
+                 const bool timed_end = dwell_done; /* ended by time / credit / arrival: not by heat work or the engine, which are not a miss */
+                 bool wzr_end = false; /* weaktop: this dwell ends because the weak-release heating end fired */
+                 if (!dwell_done && exec_hold_heat_tick(&s_exec, dt_s)) dwell_done = true; /* peakfix part H: the coldest driving zone has the planned heat work (time end stays the upper bound) */
++                s_exec.hh_ramp_end = false; /* ONEZONE-OVER: consumed (exec_hold_heat_tick) or not needed (the dwell was done on time already) */
+                 if (s_exec.at_end_hold_req) { /* E3h: the engine ends this hold */
+                     wzr_end = weak_release_take_end(&s_exec);
+                     dwell_done = true;
+                 }
+                 if (dwell_done) {
+                     arrival_gate_peak_end(&s_exec, timed_end); /* M1: a miss at the end of the peak hold is told (web, LCD, boot notice); a peak with the planned heat work is told nothing */
+-                    weak_release_advance_segment(&s_exec, wzr_end, arrival_wait && !timer_wait); /* B2 median-rule short end, or the weaktop lead-rule end (own reason in weak_release); segment_index++ */
++                    weak_release_advance_segment(&s_exec, wzr_end, arrival_wait && !timer_wait && !ramp_heat_end); /* B2 median-rule short end, or the weaktop lead-rule end (own reason in weak_release); segment_index++ */
+                     if (s_exec.segment_index >= s_exec.profile.segment_count) {
+                         exec_enter_terminal_state(PROFILE_EXEC_DONE);
+                         force_all_relays_off();
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+index d2db3c7eb..0dd639fa3 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -1179,6 +1179,7 @@ typedef struct {
+     bool hh_arrived;           /* peakfix part H: every driving zone has arrived once in this dwell (latched; cleared at dwell entry, live edit, pause, run start) */
+     float hh_wall_s;           /* peakfix part H: seconds of this dwell since that first arrival */
+     uint16_t hh_end_s;         /* peakfix part H: this run's peak hold ended on heat work after this many seconds from the first arrival (0 = it did not; 65535 = ended by the median zone's heat work before the median zone had arrived: no length is told); per run */
++    bool hh_ramp_end;          /* ONEZONE-OVER: the one zone of a one-zone kiln reached the plan's heat work (to the end of the peak hold) on the peak ramp: the dwell tick that follows ends the firing as a normal peak end (cleared there and at run start) */
+     bool hh_median_end;        /* ARRGATE: the heat-work tick of THIS tick ended the peak hold through the median zone (read by arrival_gate_peak_end, cleared there and at run start) */
+     bool hold_clock_started;   /* witness peak segment: the median zone has arrived, so the hold timer runs although the arrival gate (and the guards) still wait for the laggards */
+     bool resume_step;          /* PAUSEFIX: a resume is pending its first tick: the shared setpoint is stepped back to the coldest driven zone once the readings are fresh */
+@@ -1969,6 +1970,7 @@ void arrival_gate_peak_end(s_exec_state_t *ex, bool timed_end);
+ void arrival_gate_record_short_end(s_exec_state_t *ex);                /* B2: the hold ended while the all-zones gate still waited: record the miss as the gate-open path does */
+ bool exec_hold_heat_end(s_exec_state_t *ex);                          /* peakfix part H: the heat-work test alone (see profile_executor_ramp_assist.c) */
+ bool exec_hold_over_under_lock(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct); /* ARRGATE: the median zone is HOLD_HEAT_OVER_CONE over the plan while the ramp lock keeps the dwell branch from running */
++bool exec_peak_ramp_heat_end(s_exec_state_t *ex, float dt_s);         /* ONEZONE-OVER: one-zone kiln only, on the peak ramp, every 10 s: the only zone has the plan's heat work to the end of the peak hold (hh_heat_end with the zone as its own median) */
+ bool exec_hold_heat_tick(s_exec_state_t *ex, float dt_s);             /* peakfix part H, once per dwelling tick: arrival latch, wall-time floor, then exec_hold_heat_end; true = this hold ends now */
+ #define HOLD_HEAT_FRAC 0.98     /* peakfix part H: fraction of the plan's heat work to the end of the peak hold that ends it */
+ #ifndef HOLD_HEAT_FLOOR_PCT
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+index 6dbd1c88f..2d02a7f22 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_ramp_assist.c
+@@ -1235,6 +1235,22 @@ static HH_INLINE bool hh_heat_end(s_exec_state_t *ex, bool median, bool over)
+ 
+ bool exec_hold_heat_end(s_exec_state_t *ex) { return hh_heat_end(ex, false, false); }
+ 
++/* ONEZONE-OVER: a one-zone kiln that climbs slower than the plan near the peak collects the plan's heat work on the ramp and then still does the whole hold (+0.4 to +2.2 cone in sim). The ARRGATE
++ * median rule already judges the median driving zone, and the only zone of a one-zone kiln is its own median: on the PEAK ramp, every 10 s, the same test (hh_heat_end(median) at HOLD_HEAT_FRAC of the
++ * plan's heat work to the end of the peak hold, equal miss, no weak-zone release) ends the firing as a normal peak end. Never for a kiln with another configured zone, a program without a cone
++ * schedule, an autotune (hh_peak_dwell), the dwell (the gate/floor paths own it) or before the last ramp to the highest target. A healthy kiln collects that heat work only at the end of its hold. */
++bool exec_peak_ramp_heat_end(s_exec_state_t *ex, float dt_s)
++{
++    if (ex->dwelling || ex->hh_ramp_end || ex->state != PROFILE_EXEC_RUNNING || profile_peak_segment_index(&ex->profile) != (int)ex->segment_index) return false;
++    uint8_t active = 0;
++    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { if (ex->zones[zi].active) active++; }
++    if (active != 1u) return false;
++    ex->hh_wall_s += dt_s; /* the dwell counter is idle on the ramp (zero at the dwell's start): the look period */
++    if (ex->hh_wall_s < 10.0f) return false;
++    ex->hh_wall_s = 0.0f;
++    return hh_heat_end(ex, true, false);
++}
++
+ /* ARRGATE: while the ramp lock holds a peak dwell (a zone more than the lock band low, typically for hours after a pause on a kiln at its limit) the dwelling branch does not run, so exec_hold_heat_tick
+  * never looks. True: the median zone is already HOLD_HEAT_OVER_CONE over the plan and the gate would wait: let this tick through, exec_hold_heat_tick ends the hold on it. */
+ bool exec_hold_over_under_lock(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct)
+@@ -1270,6 +1286,12 @@ bool exec_stall_heat_work(s_exec_state_t *ex, uint8_t zi, double *f_now, double
+ bool exec_hold_heat_tick(s_exec_state_t *ex, float dt_s)
+ {
+     ex->hh_median_end = false;
++    if (ex->hh_ramp_end) { /* ONEZONE-OVER: ended on the peak ramp: the arrival_gate_peak_end judges the miss (none: the heat work is there) */
++        ex->hh_ramp_end = false;
++        ex->hh_median_end = true;
++        ex->hh_end_s = 65535u;
++        return true;
++    }
+     if (!hh_peak_dwell(ex)) return false;
+     /* ARRGATE: the gate waits for a zone at the peak while every zone keeps collecting heat work: the wait is part of the hold. The hold ends when the MEDIAN zone has the plan's heat work to the end of
+      * the hold AND HOLD_HEAT_FLOOR_PCT of the programmed hold has passed since the median zone first arrived (owner ruling, PEAKWAIT_STUDY.md: a kiln slower than the plan arrives with the plan's heat
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_run.c b/firmware/KilnFW/App/drivers/control/profile_executor_run.c
+index 20441abb4..1e43ac731 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_run.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_run.c
+@@ -1142,6 +1142,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
+     s_exec.hh_wall_s = 0.0f;
+     s_exec.hh_end_s = 0;
+     s_exec.hh_median_end = false;
++    s_exec.hh_ramp_end = false;
+     s_exec.dwell_arrived_hot = false;
+     s_exec.hot_win_s = 0.0f;
+     s_exec.hot_ref_c = NAN;
