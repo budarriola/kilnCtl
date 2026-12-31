@@ -1445,6 +1445,7 @@ float zone_feedforward(const zone_runtime_t *z, uint8_t zi, float setpoint_c, fl
                        float *out_hold);
 void seed_bumpless_with_ff(zone_runtime_t *z, uint8_t zi, float u_desired);
 void exec_hot_start_seed(zone_runtime_t *z);
+float exec_hold_duty_curve(float temp_c); /* PAUSEKEEP: 0.4 x (T / 1000 C)^1.5, the duty that holds T on a kiln without a model */
 /* G1QUICK-M4: the duty a bumpless reseed must reproduce: the PID's own duty while a probe forces the rail AND on the first tick after it ended (z->duty still holds the forced value); z->duty otherwise (bit-identical to before). */
 static inline float exec_reseed_duty(const zone_runtime_t *z) { return (z->guard_state.g1_probe || z->duty_probe_forced) ? z->pid_duty : z->duty; }
 float zone_taper_climb_rate(const zone_runtime_t *z, uint8_t zi, float target_c, float rate_c_per_s,

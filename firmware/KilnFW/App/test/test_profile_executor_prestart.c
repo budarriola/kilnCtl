@@ -25863,11 +25863,11 @@ static void test_pauselim_second_resume_reference_in_band(void)
     profile_executor_halt();
 }
 
-/* PAUSELIM round 5: a kiln at its limit keeps each zone's PID integral over a pause (the bumpless seed and pid.c outside pid_range_c clear it); a kiln with reserve keeps the seed.
+/* PAUSELIM round 5: a kiln at its limit keeps each zone's PID integral over a pause (the bumpless seed and pid.c outside pid_range_c clear it); PAUSEKEEP: a kiln with reserve too.
  * Production order: the integral grows while the zone runs 20 C under its setpoint, the pause and the resume follow, the zone drops out of the PID range and comes back. */
 static void test_pauselim_keeps_integral_at_limit(void)
 {
-    TEST_SECTION("PAUSELIM: at its limit a zone gets its PID integral back when it is inside the PID range again, until it is 5 C inside; a kiln with reserve restarts from the seed");
+    TEST_SECTION("PAUSELIM: at its limit a zone gets its PID integral back when it is inside the PID range again, until it is 5 C inside; so does a kiln with reserve (its cap: next test)");
     profile_t p; memset(&p, 0, sizeof p);
     p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
     for (int pass = 0; pass < 2; pass++) {
@@ -25890,8 +25890,100 @@ static void test_pauselim_keeps_integral_at_limit(void)
         float rb[2] = { s_exec.target_c - range + 2.0f, s_exec.target_c - range + 2.0f }; /* back inside, 2 C from the edge */
         for (int i = 0; i < 3 && pf_run_ok(); i++) pf_tick1(rb, 2);
         if (pass == 0) TEST_CHECK(s_exec.zones[0].pid_state.integral >= i0, "at its limit: the integral of the pause is back");
-        else TEST_CHECK(s_exec.zones[0].pid_state.integral < 0.5f * i0, "with reserve: the integral restarts from the seed");
+        else {
+            /* PAUSEKEEP: a kiln with reserve also gets its integral back, but at most the duty that holds the setpoint on the hot-start curve */
+            const float cap_i = exec_hold_duty_curve(s_exec.target_c) / s_exec.zones[0].pid_cfg.ki;
+            TEST_CHECK(fabsf(s_exec.zones[0].pid_state.integral - fminf(i0, cap_i)) < 0.01f * fmaxf(cap_i, 1.0f), "with reserve (this test has no stored gains: ki 0, no cap): the integral is back");
+        }
         profile_executor_halt();
+    }
+}
+
+/* PAUSEKEEP: every pause arms the mask that gives the integral back, not only one at the limit; a kiln with reserve gets back no more than the curve's hold duty. Production order.
+ * The stored model and gains are stubs that the tests after this one rely on (without a model and with ki = kp = 0 the zone never heats, and readings that follow the setpoint then trip the weld guard at 151 s): saved and put back. */
+typedef struct { float k, tau, dead; } pk_model_t;
+static pk_model_t pk_model_stub_set(uint8_t nz)
+{
+    const pk_model_t old = { g_stub_model_k_dc[0], g_stub_model_tau_s[0], g_stub_model_dead_s[0] };
+    g_stub_pid_present = true;
+    g_stub_model_k_dc[0] = 1500.0f, g_stub_model_tau_s[0] = 15000.0f, g_stub_model_dead_s[0] = 80.0f; /* a zone WITH a stored model: the feedforward and the cap apply (a zone without one keeps its whole integral, INTBAND) */
+    for (int z = 0; z < nz; z++) { g_stub_pid_zone_on[z] = true; g_stub_pid_zone_gains[z][0] = z == 1 ? 0.05f : 0.002f; g_stub_pid_zone_gains[z][1] = 1.0e-5f; g_stub_pid_zone_gains[z][2] = 0.0f; }
+    return old;
+}
+static void pk_model_stub_restore(pk_model_t old)
+{
+    g_stub_pid_present = false; memset(g_stub_pid_zone_on, 0, sizeof(g_stub_pid_zone_on));
+    g_stub_model_k_dc[0] = old.k, g_stub_model_tau_s[0] = old.tau, g_stub_model_dead_s[0] = old.dead;
+}
+static void test_pausekeep_arms_after_resume_and_caps(void)
+{
+    TEST_SECTION("PAUSEKEEP: after a resume of a kiln with reserve the integral is given back (mask armed), capped at the hold duty of the curve");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 30);
+    for (int pass = 0; pass < 3; pass++) { /* 0, 1: one zone with reserve (8 and 10 C under); 2: a kiln at its limit (zone 1 at the rail beside zone 0) */
+        const int under = pass == 0 ? 8 : pass == 1 ? 10 : 18, grow_s = pass == 0 ? 2400 : pass == 1 ? 600 : 1200, nz = pass == 2 ? 2 : 1;
+        p.zone_mask = (uint8_t)(pass == 2 ? 0x03 : 0x01);
+        pf_setup(&p, (uint8_t)nz);
+        const pk_model_t old = pk_model_stub_set((uint8_t)nz);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+        TEST_CHECK(pf_reach(9000, (uint8_t)nz, false, 450.0f), "setup: the ramp is past 450 C");
+        for (int i = 0; i < grow_s && pf_run_ok(); i++) { float r[2] = { s_exec.target_c - (float)under, s_exec.target_c - (i < 900 ? 20.0f : 30.0f) }; pf_tick1(r, (uint8_t)nz); }
+        const float sp = s_exec.target_c, range = s_exec.zones[0].pid_cfg.pid_range_c, i0 = s_exec.zones[0].pid_state.integral;
+        TEST_CHECK(pf_run_ok() && i0 > 0.0f && s_exec.zones[0].duty < 0.99f && (pass != 2 || s_exec.zones[1].duty >= 0.99f), "setup: running, the integral has grown, zone 0 with reserve");
+        float rr[2] = { sp - range - 15.0f, sp - range - 15.0f };
+        TEST_CHECK(pf_pause_cool_resume(rr, (uint8_t)nz) && pf_run_ok(), "resumed");
+        TEST_CHECK(s_pause_keep_mask != 0u, "the mask is armed after the ordinary resume (a kiln with reserve)");
+        for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rr, (uint8_t)nz);
+        TEST_CHECK(s_pause_at_rail == (pass == 2), pass == 2 ? "setup: zone 1 at the limit" : "setup: no zone at the limit");
+        float rb[2] = { s_exec.target_c - range + 2.0f, s_exec.target_c - range + 2.0f };
+        for (int i = 0; i < 3 && pf_run_ok(); i++) pf_tick1(rb, (uint8_t)nz);
+        const float cap_i = exec_hold_duty_curve(s_exec.target_c) / s_exec.zones[0].pid_cfg.ki;
+        TEST_CHECK(i0 > cap_i * 1.05f, "setup: the integral of the pause is over the hold duty of the curve");
+        if (pass == 2) TEST_CHECK(s_exec.zones[0].pid_state.integral >= i0 * 0.99f, "at its limit the whole integral of the pause is back, not capped (as before PAUSEKEEP)");
+        else {
+            TEST_CHECK(s_exec.zones[0].pid_state.integral <= cap_i * 1.01f + 0.01f, "with reserve the integral given back is at most the hold duty of the curve");
+            TEST_CHECK(s_exec.zones[0].pid_state.integral >= cap_i * 0.99f - 0.01f, "and it is that duty, not the seed");
+        }
+        profile_executor_halt();
+        pk_model_stub_restore(old);
+    }
+}
+
+/* PAUSEKEEP review: a sole thermocouple that comes back after minutes takes the step back of a pause, but the zone has its own PID state: the integral of an earlier pause, of this firing or of the one before, must not
+ * be put over it (a kiln whose model gives too much power has learned a negative one; ok3_1z_sep, 300 s gap 60 C under the cone 6 peak: +0.45 cone instead of -0.06). Production order. */
+static void test_pausekeep_gap_return_keeps_own_integral(void)
+{
+    TEST_SECTION("PAUSEKEEP: the return after a thermocouple gap of minutes keeps the zone's own integral, not the one of the last pause");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x01; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 30);
+    for (int pass = 0; pass < 2; pass++) { /* 0: a pause earlier in this firing; 1: none, the last one was in the firing before */
+        pf_setup(&p, 1);
+        const pk_model_t old = pk_model_stub_set(1);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+        TEST_CHECK(s_pause_keep_mask == 0u, "a new firing waits for no integral of a pause of the firing before");
+        TEST_CHECK(pf_reach(9000, 1, false, 450.0f), "setup: the ramp is past 450 C");
+        if (pass == 0) {
+            for (int i = 0; i < 1200 && pf_run_ok(); i++) { float r = s_exec.target_c - 18.0f; pf_tick1(&r, 1); }
+            const float i0 = s_exec.zones[0].pid_state.integral;
+            float r = s_exec.target_c - 18.0f;
+            TEST_CHECK(i0 > 1000.0f && pf_pause_cool_resume(&r, 1) && pf_run_ok(), "setup: a pause with a grown integral");
+            for (int i = 0; i < 5 && pf_run_ok(); i++) { r = s_exec.target_c - 18.0f; pf_tick1(&r, 1); }
+            TEST_CHECK(s_pause_keep_mask == 0u && s_exec.zones[0].pid_state.integral > 1000.0f, "setup: given back, nothing waits any more");
+        }
+        for (int i = 0; i < 4000 && pf_run_ok() && s_exec.zones[0].pid_state.integral > -5000.0f; i++) { float r = s_exec.target_c + 8.0f; pf_tick1(&r, 1); } /* the model gives too much power: a negative integral */
+        const float own = s_exec.zones[0].pid_state.integral;
+        TEST_CHECK(pf_run_ok() && own < -4000.0f, "setup: the zone has learned a negative integral");
+        for (int i = 0; i < 200; i++) { float r = NAN; pf_tick1(&r, 1); }
+        TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[0].rt_active && s_exec.zones[0].rt_solo, "setup: 200 s without a reading, riding through");
+        const float back = s_exec.target_c - 14.0f, sp = s_exec.target_c;
+        for (int i = 0; i < 60 && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[0].rt_active; i++) { float r = back; pf_tick1(&r, 1); }
+        TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.zones[0].rt_active && !s_exec.resume_step && s_exec.target_c < sp - 2.0f, "back on its own thermocouple, the setpoint stepped back");
+        for (int i = 0; i < 5; i++) { float r = back; pf_tick1(&r, 1); }
+        TEST_CHECK(s_exec.zones[0].pid_state.integral < own + 1000.0f, pass == 0 ? "its own negative integral stands, not the one of the earlier pause" : "its own negative integral stands, not the one of the firing before");
+        profile_executor_halt();
+        pk_model_stub_restore(old);
     }
 }
 
@@ -25985,6 +26077,30 @@ static void test_pauselim_live_edit_down_after_earlier_pause(void)
     printf("  rev5: sp1 %.1f sp2 %.1f target %.1f reading %.1f integral %.1f (at the pause %.1f) state %d\n", (double)sp1, (double)sp2, (double)s_exec.target_c, (double)r, (double)s_exec.zones[0].pid_state.integral, (double)i2, (int)s_exec.state);
     TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.target_c <= tgt + 1.0f, "the setpoint jumped down");
     TEST_CHECK(s_exec.zones[0].pid_state.integral < 0.5f * i2, "second pause: 24 C above the lower setpoint, the old integral is not put back");
+    profile_executor_halt();
+    s_exec.live_edit_generation = live_profile_generation();
+}
+/* PAUSEKEEP review: the setpoint of the pause belongs to the zone's own kept integral. Zone 1 is 40 C hotter after the first pause and still waits when the second one comes, 100 C lower; zone 0 has recovered and
+ * must be judged against the setpoint of the second pause (a hold set there by a live edit is no jump down), not against the first one's. Production order. */
+static void test_pausekeep_second_pause_setpoint_per_zone(void)
+{
+    TEST_SECTION("PAUSEKEEP: a zone that has its integral back takes the setpoint of the second pause, also while another zone still waits from the first");
+    float i0 = 0.0f; rev4_setup(&i0);
+    const float sp1 = s_exec.target_c;
+    float r[2] = { sp1 - 110.0f, sp1 - 70.0f };
+    TEST_CHECK(pf_pause_cool_resume(r, 2) && pf_run_ok() && s_exec.target_c < sp1 - 90.0f, "first pause: the setpoint stepped back to zone 0");
+    for (int i = 0; i < 40 && pf_run_ok(); i++) { r[0] = s_exec.target_c - 3.0f; pf_tick1(r, 2); }
+    const float sp2 = s_exec.target_c, i2 = s_exec.zones[0].pid_state.integral;
+    TEST_CHECK(pf_run_ok() && s_pause_keep_mask == 0x02u && sp2 < sp1 - 90.0f && i2 > 1000.0f, "setup: zone 0 has its integral back, zone 1 (40 C hotter) still waits");
+    TEST_CHECK(profile_executor_pause(), "second pause");
+    static profile_t cand; cand = s_exec.profile; cand.segments[0] = zone_ramp_seg(sp2, 0.0f, 30);
+    arm_live_edit_pickup(&cand);
+    aux_test_run_task_ticks(2); g_test_stub_tick += (TickType_t)(600u * configTICK_RATE_HZ); /* a long pause: the fall is cooling, not a slip */
+    TEST_CHECK(profile_executor_resume(), "resume");
+    r[0] = sp2 - 28.0f; for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(r, 2);
+    for (int i = 0; i < 5 && pf_run_ok(); i++) { r[0] = s_exec.target_c - 15.0f; pf_tick1(r, 2); }
+    TEST_CHECK(pf_run_ok() && fabsf(s_exec.profile.segments[0].target_c - sp2) < 0.1f, "setup: the live edit is in force");
+    TEST_CHECK(s_exec.zones[0].pid_state.integral >= i2 * 0.99f, "zone 0 gets the integral of the second pause back");
     profile_executor_halt();
     s_exec.live_edit_generation = live_profile_generation();
 }
@@ -28450,6 +28566,9 @@ void run_test_profile_executor_prestart(void)
     test_pauselim_one_zone_odd_rule();
     test_pauselim_second_resume_reference_in_band();
     test_pauselim_keeps_integral_at_limit();
+    test_pausekeep_arms_after_resume_and_caps();
+    test_pausekeep_gap_return_keeps_own_integral();
+    test_pausekeep_second_pause_setpoint_per_zone();
     test_pauselim_live_edit_down_drops_integral();
     test_pauselim_live_edit_down_after_earlier_pause();
     test_pauselim_two_quick_pauses_keep_integral();

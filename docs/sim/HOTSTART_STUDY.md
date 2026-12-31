@@ -19,7 +19,7 @@ Plants: `large_1z`, `small_1z` (preset small, fast, strong), `ok3n_1z`, `nom_3z`
 
 20 of 48 faults on the base, 14 with A; no row that finished on the base is worse by 0.1 cone, no cone above +0.35. `large_1z` 1000 C power 1.0 (3 of 6 on the base) and 800 C (4 of 6) finish. The firing is also shorter: 28 rows finish on both, mean -0.05 h, -0.58 to +0.49 h.
 - **Gains `k01t900`** (24 rows: 4 plants, 800 / 1000 / 1100 C, power 1.0 / 0.85; `k01_*.csv`): 12 faults on the base, 11 with A, none worse. Stored gains are the plants' own files above.
-- **Models:** only `ok3_3z` has one. With the seed applied to model zones too (trial `HS_M`) nothing changed, because the feed-forward hold already holds; so a zone with a model is left alone.
+- **Models:** only `ok3_3z` has one. With the seed applied to model zones too (trial `HS_M`) nothing changed, because the feed-forward hold already holds; so a zone with a model is left alone. (2026-12-31: this holds for `ok3_3z` only; small and large one-zone kilns with a model can fault after a hot start, KNOWN_ISSUES HOTSTART-MODEL.)
 - **Strong kiln must not run hot:** `small_1z` at power 1.0 and 1.3, starts 400 / 800 / 1000 C (`strong_*.csv`): 0 faults, cone unchanged; largest reading over the plan in the first 3 h +10.4 C (base +5.3 C) at 800 C power 1.3, +4.8 C at 1000 C (base none). Under the 15 C limit.
 
 ## 2. What is left after A, and why a resumed firing does not have it

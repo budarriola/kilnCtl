@@ -728,12 +728,18 @@ void seed_bumpless_with_ff(zone_runtime_t *z, uint8_t zi, float u_desired)
  * faulted a healthy kiln (docs/sim/HOTSTART_STUDY.md). The first PID tick of a zone that reads above 400 C therefore starts its integral at the duty the kiln needs to hold that temperature:
  * 0.4 x (T / 1000 C)^1.5 (0.10 at 400 C, 0.29 at 800 C, 0.40 at 1000 C, 0.46 at 1100 C). Set directly, NOT through the bumpless seed: that solves P + I = duty, so a zone that starts 15 C above its setpoint
  * (a hotter neighbour of the coolest zone, a restart above the peak) got a full-scale integral and stayed hot, and a zone 15 C below got none. A zone with a stored model has its hold term, an autotune run its own start. */
+float exec_hold_duty_curve(float temp_c) /* PAUSEKEEP: the hot-start curve, shared with the integral a resume gives back */
+{
+    const float x = fmaxf(temp_c, 0.0f) / 1000.0f;
+    return 0.4f * x * sqrtf(x);
+}
+
 void exec_hot_start_seed(zone_runtime_t *z)
 {
     if (z->ff_enabled || s_exec.at_run || !(z->pid_cfg.ki > 0.0f) || !(z->actual_c > 400.0f)) return;
-    const float x = z->actual_c / 1000.0f;
-    z->pid_state.integral = 0.4f * x * sqrtf(x) / z->pid_cfg.ki;
+    const float duty = exec_hold_duty_curve(z->actual_c);
+    z->pid_state.integral = duty / z->pid_cfg.ki;
     z->pid_state.prev_measurement = z->actual_c;
     z->pid_state.initialized = true;
-    if (!(z->rt_duty_ema > 0.0f)) z->rt_duty_ema = 0.4f * x * sqrtf(x); /* the mean duty that a lost thermocouple is held at has no history yet: a gap in the first minutes held almost no heat (guard 1) */
+    if (!(z->rt_duty_ema > 0.0f)) z->rt_duty_ema = duty; /* the mean duty that a lost thermocouple is held at has no history yet: a gap in the first minutes held almost no heat (guard 1) */
 }
