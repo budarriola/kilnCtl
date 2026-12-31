@@ -153,8 +153,7 @@ GATE_FIELDS: "tuple[GateField, ...]" = (
     ),
     GateField(
         name="ramp_assist_enabled",
-        feature="ramp-stretch (slows a ramp so a lagging zone can keep up) and dwell-credit "
-                "spend (early dwell entry)",
+        feature="ramp-stretch (slows a ramp so a lagging zone can keep up)",
         reachable_when=lambda v: bool(v),
         reachable_value_desc="== true",
         tuning_fields=(),

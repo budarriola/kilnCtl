@@ -21,7 +21,7 @@ dependencies = [
     "pillow>=10.0",
     "pyyaml>=6.0",
     # A hard runtime dependency, not a test-only one: plant_sim.py,
-    # coupled_ident.py, load_estimator.py, ramp_assist.py, tuning_campaign.py
+    # coupled_ident.py, load_estimator.py, tuning_campaign.py
     # and friends import numpy at module scope, and mcp_server.py star-imports
     # the mcp_server_* wrappers around them, so the live MCP server drags numpy
     # in at import time. Four of those modules are also declared console

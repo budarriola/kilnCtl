@@ -1493,6 +1493,25 @@ static void test_reboot_verdict_survives_release_and_resume(void)
     TEST_CHECK(heat_enable_acquire(HEAT_ENABLE_CLAIMANT_PROFILE), "the second, deliberate resume proceeds");
 }
 
+/* WELD-REPORT: a finished firing keeps its claim for up to 12 s. A fatal Pico restart seen then becomes a hold; the idle tick that ends the claim is not an operator's answer to it. */
+static void test_reboot_hold_survives_an_idle_release(void)
+{
+    TEST_SECTION("heat_enable -- a fatal Pico restart seen while a finished firing still held the claim withholds the next start; an operator's stop still answers it");
+    for (int stop = 0; stop < 2; stop++) {
+        reset_all(true);
+        (void)heat_enable_acquire(HEAT_ENABLE_CLAIMANT_PROFILE);
+        heat_enable_note_pico_boot(1u, true, 0u, 1000u);
+        heat_enable_note_pico_boot(2u, true, SAFETY_LINK_DIAG_BOOT_WATCHDOG, 2000u);
+        TEST_CHECK(heat_enable_reboot_hold(), "setup: hold");
+        if (stop) heat_enable_release(HEAT_ENABLE_CLAIMANT_PROFILE); else heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE);
+        heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE); /* the idle ticks that follow */
+        TEST_CHECK(!heat_enable_reboot_hold(), "no claim, no hold");
+        const bool ok = heat_enable_acquire(HEAT_ENABLE_CLAIMANT_PROFILE);
+        if (stop) TEST_CHECK(ok && !heat_enable_reboot_hold(), "an operator's stop answered it: the next start proceeds");
+        else TEST_CHECK(!ok && heat_enable_reboot_hold(), "ended by the idle tick: the next start is held");
+    }
+}
+
 static void test_enable_in_flight_under_classify_pending_queues_release(void)
 {
     TEST_SECTION("heat_enable -- SL3-R2 A3: a reboot noticed (undecided) while an enable send is IN FLIGHT "
@@ -2019,6 +2038,7 @@ void run_test_heat_enable(void)
     test_reboot_fatal_latch_survives_newer_seq();
     test_enable_in_flight_under_classify_pending_queues_release();
     test_reboot_verdict_survives_release_and_resume();
+    test_reboot_hold_survives_an_idle_release();
     test_enable_in_flight_under_reboot_hold_queues_release();
     test_watchdog_loop_and_bounded_pause_wiring();
     test_executor_wires_k4_and_reboot_state();

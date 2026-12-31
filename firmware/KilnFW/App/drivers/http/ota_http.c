@@ -327,6 +327,9 @@ bool ota_http_update_try_begin(ota_http_context_t ctx)
         ESP_LOGW(OTA_HTTP_TAG, "OTA update claim(%s): refused, an update is already in progress",
                  ctx == OTA_HTTP_CONTEXT_ESP ? "esp" : "pico");
     }
+    if (won) {
+        (void)profile_executor_weld_end_cancel(); /* every update, rollback and recovery boot comes through here and may restart a processor within a second */
+    }
     return won;
 }
 

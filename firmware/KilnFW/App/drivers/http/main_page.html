@@ -3547,7 +3547,7 @@ function holdStartedHotHtml(st) {
 function renderExec(st) {
   lastExecStData = st;
   renderWitnessIcon(st);
-  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; rcCtNone = st ? (st.ct_none | 0) : 0; rcCtSilent = st ? (st.ct_silent | 0) : 0; rcTcStep = st && st.tc_step ? st.tc_step : null; rcTcNoise = st ? (st.tc_noise | 0) : 0; runCardRender();
+  rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; rcCtNone = st ? (st.ct_none | 0) : 0; rcWeld = st ? (st.weld | 0) : 0; rcCtSilent = st ? (st.ct_silent | 0) : 0; rcTcStep = st && st.tc_step ? st.tc_step : null; rcTcNoise = st ? (st.tc_noise | 0) : 0; runCardRender();
   const card = document.getElementById('execCard');
   const picker = document.getElementById('runPicker');
   // #kilnConfigIndicator is read-only (no action to invite refusal of, see
@@ -5228,7 +5228,7 @@ function rideThroughNoteHtml(z, runState) {
     ? "the safety board's thermocouple (J7) is lost; the firing continues on the other thermocouples; fix the connector before the next firing"
     : (z.rt === 1 && z.rtf >= 0)
     ? 'thermocouple failed; following ' + zoneName(z.rtf)
-    : 'thermocouple failed; heat off (no model)';
+    : 'thermocouple failed; this zone follows no other zone' + (z.relay_on ? '' : ' and is switched off now'); /* also a zone that is only measured, switched off or on an on/off rule */
   return '<div class="row fault kc-live-value">' + who + ': ' + txt + '</div>';
 }
 
@@ -6191,6 +6191,19 @@ function tcDropLine(counts, longest, names, fallMask) {
 // G12: /api/profile_exec "ct_none" (present only when non-zero): bit zi = zone zi's relay is on but its own CT shows no current; bit 7 = every zone with a usable CT
 // shows it (the main contactor or the supply). Advice only; kept after the run ends until the next start. Returns escaped HTML (zoneName() escapes).
 var rcCtNone = 0;
+// WELD-REPORT: /api/profile_exec "weld" (present only when non-zero): bit zi = zone zi's heater relay was found stuck on (its own current sensor read current with every zone relay switched off: at a start, which is then
+// refused, or at the end of a firing). Kept after the run until the next start check that finds none. Same words as the LCD (ui_page_home_weld_text; the LCD cuts a long name). Returns escaped HTML (zoneName() escapes).
+var rcWeld = 0;
+function weldLine(mask, zones) {
+  if (!mask) return '';
+  var parts = [];
+  for (var zi = 0; zi < 3; zi++) {
+    if (!(mask & (1 << zi))) continue;
+    var z = zones && zones[zi];
+    parts.push((z && z.name ? zoneName(zi) : 'Zone ' + String(zi + 1)) + ': relay stuck on. Breaker off, replace relay');
+  }
+  return parts.join('. ') + (parts.length ? '.' : '');
+}
 // SENSOR-SILENT: /api/profile_exec "ct_silent" (present only when non-zero): bit zi = zone zi has a configured current sensor that gave no usable reading for 5 minutes of relay-on time this firing
 // (while the safety link was up). Advice only, never a fault; a reading clears it, a new start clears it. Returns escaped HTML (zoneName() escapes).
 var rcCtSilent = 0;
@@ -6249,6 +6262,8 @@ function runCardRender() {
     if (ht) { m.show = true; m.text = ht; }
   }
   var ctn = ctNoneLine(rcCtNone, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
+  var wld = weldLine(rcWeld, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
+  if (wld) ctn = ctn ? wld + ' ' + ctn : wld;
   var cts = ctSilentLine(rcCtSilent, typeof zonesCache !== 'undefined' ? zonesCache.zones : null);
   if (cts) ctn = ctn ? ctn + ' ' + cts : cts;
   var cnel = document.getElementById('runCardCtNone');

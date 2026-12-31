@@ -227,22 +227,6 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
      * /api/control's buffer, so the next field added to either JSON shape
      * gets caught here instead of shipping silently truncated again.
      *
-     * PID_EXPANSION_PLAN.md sec 7.3, DEFECT 4 fix: added one more run-level
-     * field to the fixed part above, "ramp_dwell_credit_applied_s" -- the
-     * one number saying how many seconds THIS run's dwell(s) were shortened
-     * by ramp-assist dwell credit (s_exec_state_t.dwell_credit_applied_s,
-     * profile_executor_internal.h; mirrored onto profile_exec_status_t.
-     * ramp_dwell_credit_applied_s at profile_executor_status.c:257, which
-     * this handler was reading into `st` but never serializing -- Opus
-     * review of commit 5312e14, "the commit message claims it is reported
-     * run-wide on /api/profile_exec; it is not"). Key+punctuation
-     * (`"ramp_dwell_credit_applied_s":` then a trailing comma) is 32B
-     * (28-char key + 2 quotes + colon + comma); value is "%.2f" at up to 8B
-     * ("-1234.56", same worst-case width convention as every other float in
-     * this format string) = 40B more, bringing the fixed part's worst case
-     * to 567+40 = 607B, plus the "last_run" object at ITS worst case, per the
-     * paragraph above.
-     *
      * docs/audits/profile_executor_panic_2026-09-24.md: added two more run-
      * level fields, "mode_state_fault_latched" (bool, ~35B worst case) and
      * "mode_state_violation_count" (uint32, ~45B worst case at

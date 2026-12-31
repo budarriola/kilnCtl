@@ -45,7 +45,6 @@ min(shared, own) = shared + min(trim, 0); `exec_zone_hot_ref_c` = max(shared, ow
 
 | Site | Now uses |
 |---|---|
-| `ramp_assist_dwell_target_reached()` | min(shared, own): a +trim never delays dwell start; a -trim zone at its own setpoint counts as arrived |
 | `ramp_assist_zones_above_band()` (too-hot restart) | max(shared, own): a +trim zone held at its own setpoint is not too hot; a -trim never makes a zone look above band (the plan row says "own"; this applies the lock principle to both signs) |
 | `arrival_gate_tick()` wait, shortfall, both finish-short latch sites | min(shared, own) of the segment target; `arrival_finish_short_corroborated()` judges each peer against its own min(shared, own) |
 | `behind_schedule_now` (dwell credit) | min(shared, own): a -trim zone sitting at its own setpoint is not "behind schedule" |

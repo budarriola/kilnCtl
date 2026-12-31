@@ -687,6 +687,12 @@ void profile_executor_halt(void);
  * (leaves fault_reason as whatever a prior fault already set, or empty). */
 void profile_executor_fault_halt(const char *reason);
 
+/* WELD-REPORT: the end of a checked firing keeps K4 closed for up to 12 s to look for a stuck-on relay. Whatever is about
+ * to restart this board or the safety processor (reset, factory reset, update, rollback) ends that look first: K4 must
+ * not stay closed over a restart. Bookkeeping only (safety_poll_task sends the frame); touches nothing but a DONE run's
+ * own hold. Takes the executor lock (at most 1 s): never call it with that lock held. Returns true when K4 was held. */
+bool profile_executor_weld_end_cancel(void);
+
 /* Register a non-executor holder of SAFETY_FAULT_SRC_APP (boot safe-state latch). The executor
  * then never releases the bit. Sticky for the boot; call BEFORE asserting the bit. */
 void profile_executor_note_external_app_hold(void);

@@ -1,7 +1,7 @@
 /* Decision 71 (owner 2026-12-16): thermocouple RIDE-THROUGH. A zone TC that goes hard-faulted (OPEN, out of range, fault bit, SPI failure, NaN
  * or stale -- guard 6's three-read debounce) while at least one other zone TC still works no longer aborts the firing: the zone keeps firing
- * open loop at its nearest working neighbour's commanded duty scaled by the persisted-model feed-forward ratio (option B, ratio clamped
- * 0.5..1.5, duty capped at 1.0), or at duty 0 when either zone has no valid model (option C, never a 1:1 copy). With no zone TC left the
+ * open loop at the relay-on share of its working neighbours times the ratio of the shares both had before the loss (LOSTTC-HOLD, limited 0.5..2, duty capped at 1.0). A loss too early to learn from uses the nearest
+ * neighbour's share times the persisted-model feed-forward ratio (0.5..1.5), or times 1 when either zone has no valid model. With no zone TC left the
  * unchanged GLOBAL FAULTED path runs (escalate_guard_trip()).
  *
  * The ride-through zone's own guards (they need its TC) and its own PID are off; it leaves the ramp lock / lagging logic; the working zones
@@ -19,6 +19,12 @@
 
 #include <math.h>
 #include <stdio.h>
+
+#if defined(_MSC_VER)
+#define RT_NOINLINE
+#else
+#define RT_NOINLINE __attribute__((noinline))
+#endif
 
 int ridethru_pick_neighbor(uint8_t zi, uint8_t working_mask, uint8_t n_zones)
 {
@@ -66,6 +72,12 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->rt_solo_s = z->rt_solo_sp_c = z->rt_solo_duty = 0.0f;
     z->rt_solo_limit_s = RT_SOLO_HOLD_S;
     z->rt_ratio = 1.0f;
+    z->rt_lr = NAN;
+    z->rt_on_l = z->rt_on = z->rt_on_pk = z->rt_learn_s = z->rt_rate = z->rt_rate_loss = 0.0f;
+    z->rt_learn_sp = z->rt_sp_loss = NAN;
+    z->rt_acc_on_s = z->rt_acc_s = z->rt_owe_s = 0.0f;
+    z->rt_ref_mask = 0;
+    z->rt_own_rail = z->rt_limit = false;
     z->rt_ratio_sp_c = NAN;
     z->rt_ratio_nb = -1;
     z->ds_ema_c = NAN; z->ds_ref_c = NAN; z->ds_age_s = 0.0f; z->ds_slope_c_s = z->ds_rise_c_s = 0.0f; z->ds_pending = z->ds_marked = false; z->ds_mk_age_s = z->ds_mk_drop_c = 0.0f; /* G4SAG M4: the mark is per firing */
@@ -91,6 +103,87 @@ static uint8_t rt_working_mask(void)
         }
     }
     return m;
+}
+
+/* LOSTTC-HOLD: the reference of a lost zone: the nearest working zone on each side (both neighbours for a middle zone, the only measuring zone when two are lost). */
+static uint8_t rt_ref_mask(uint8_t zi, uint8_t working)
+{
+    uint8_t m = 0;
+    for (int j = (int)zi - 1; j >= 0; j--) if (working & (1u << j)) { m = (uint8_t)(m | (1u << j)); break; }
+    for (int j = (int)zi + 1; j < MAX31856_CHANNEL_COUNT && j < 8; j++) if (working & (1u << j)) { m = (uint8_t)(m | (1u << j)); break; }
+    return m;
+}
+/* mean over the mask of the relay-on share now (rt_on) or of the long mean the ratio is learned from (rt_on_l) */
+static float rt_ref_mean(uint8_t mask, bool learned)
+{
+    float s = 0.0f; uint8_t n = 0;
+    for (uint8_t j = 0; j < 8u; j++) {
+        if (!(mask & (1u << j))) continue;
+        const zone_runtime_t *r = &s_exec.zones[j];
+        s += learned ? r->rt_on_l : r->rt_on;
+        n++;
+    }
+    return n ? s / (float)n : 0.0f;
+}
+static float rt_lr_clamp(float r) { return r < RT_LR_MIN ? RT_LR_MIN : (r > RT_LR_MAX ? RT_LR_MAX : r); }
+
+/* LOSTTC-HOLD: the means the ratio is learned from, once per tick for every zone of a RUNNING firing: the relay's on share, not the PID duty. In the closed loop the two differ (the duty moves inside a relay window: a
+ * duty of 0.88 gave 0.50 in the simulation), an open-loop zone gives what it is told, so a copy of the PID duty overheats it. A probing zone counts with its PID duty, not its forced full power.
+ * Both on shares take whole heater windows: a mean fed every second swings with the pulse (0.04 at a share of 0.5 over 180 s), and the lost zone reads it at one fixed place of the window, so it copied 8 percent
+ * too little when the windows of the zones ran together (after a pause) and up to 6 percent too much otherwise.
+ * A true mean until the time constant has passed (a loss early in a firing), an exponential one after that. While the zone is lost its mean follows its own relay, so a zone that comes back for a moment and is
+ * lost again keeps the ratio it had. */
+static void rt_learn_tick(uint8_t zi, zone_runtime_t *z, bool sensor_ok, float dt_s)
+{
+    if (s_exec.state != PROFILE_EXEC_RUNNING || s_exec.at_run) { z->rt_learn_sp = NAN; return; }
+    if (!isfinite(dt_s) || !(dt_s > 0.0f) || (!z->rt_active && !sensor_ok)) return;
+    z->rt_learn_s = fminf(z->rt_learn_s + dt_s, RT_LEARN_TAU_S);
+    const float a = dt_s / (z->rt_learn_s + (z->rt_learn_s < RT_LEARN_TAU_S ? 0.0f : dt_s));
+    const float sp = zone_commanded_setpoint_c(z, zi), on = (!z->rt_active && z->guard_state.g1_probe && isfinite(z->pid_duty)) ? z->pid_duty : (z->relay_commanded_on ? 1.0f : 0.0f);
+    if (isfinite(z->rt_learn_sp) && isfinite(sp) && fabsf(sp - z->rt_learn_sp) < 5.0f) z->rt_rate += ((sp - z->rt_learn_sp) / dt_s - z->rt_rate) * a; /* a jump of the setpoint is not a rate */
+    z->rt_learn_sp = sp;
+    if (!z->rt_active && z->lead_backoff_c <= -1.0f) { z->rt_acc_on_s = z->rt_acc_s = 0.0f; return; } /* the lead back-off takes heat from a zone because another one is behind, not because it (or the lost zone beside it) needs less: both
+     * shares stay what they were. A lost zone that copied the lower share, or had learned its ratio from it, took its heat from the very zone the back-off waits for: that one fell and guard 4 ended a healthy firing */
+    z->rt_acc_on_s += on * dt_s;
+    z->rt_acc_s += dt_s;
+    if (z->rt_acc_s >= (float)z->heater_cfg.window_ms / 1000.0f - 0.5f * dt_s) { /* one whole window (0 = no window: every tick) */
+        const float w = z->rt_acc_s, share = z->rt_acc_on_s / w;
+        const float al = z->rt_learn_s < RT_LEARN_TAU_S ? fminf(w / z->rt_learn_s, 1.0f) : w / (RT_LEARN_TAU_S + w);
+        z->rt_on_l += (share - z->rt_on_l) * al;
+        z->rt_on += (share - z->rt_on) * fmaxf(al, w / (RT_ON_TAU_S + w));
+        z->rt_acc_on_s = z->rt_acc_s = 0.0f;
+    }
+    if (z->rt_learn_s >= RT_LEARN_TAU_S && z->rt_on_l > z->rt_on_pk) z->rt_on_pk = z->rt_on_l;
+    if (z->rt_active && z->rt_learn_s >= RT_LEARN_TAU_S && z->rt_on_l >= RT_LIMIT_DUTY) z->rt_own_rail = true; /* lost early, it came to full power on its copied share: from then on it is one of the zones that hold the kiln back */
+}
+
+/* The ratio for this tick. A ratio learned on a ramp (heat capacity and losses) does not hold in the hold (losses only), and what is left of it there cannot be known without a reading: it moves towards 1 as the
+ * setpoint slows down against its rate at the loss. In a kiln whose zones heat each other well the ratio hardly matters (the working zones take up the difference). */
+static float rt_lr_now(const zone_runtime_t *z)
+{
+    if (!(z->rt_rate_loss > RT_RATE_MIN_C_S)) return z->rt_lr;
+    float w = z->rt_rate / z->rt_rate_loss;
+    w = !(w > 0.0f) ? 0.0f : (w > 1.0f ? 1.0f : w);
+    return 1.0f + (z->rt_lr - 1.0f) * (1.0f - RT_LR_PULL * (1.0f - w));
+}
+
+static bool rt_zone_at_limit(uint8_t zj)
+{
+    const zone_runtime_t *r = &s_exec.zones[zj];
+    return r->rt_duty_ema >= RT_LIMIT_DUTY && s_exec.target_c - r->actual_c > RT_LIMIT_BEHIND_C; /* against the shared setpoint: the lead back-off lowers a zone's own one to the lagging zone's reading while the whole kiln is behind */
+}
+/* A kiln at its power limit: the reference's duty cannot rise any more, so a share of it says nothing about what the lost zone needs, and a lost zone that gives less than before holds the whole kiln back.
+ * True when every reference zone is at full power and behind its setpoint, or the lost zone itself was at full power at the loss and any working zone still is. */
+static bool rt_at_limit(const zone_runtime_t *z, uint8_t ref_mask, uint8_t working)
+{
+    bool refs = ref_mask != 0u, any = false;
+    for (uint8_t j = 0; j < 8u; j++) {
+        if (!(working & (1u << j))) continue;
+        const bool l = rt_zone_at_limit(j);
+        any = any || l;
+        if (ref_mask & (1u << j)) refs = refs && l;
+    }
+    return refs || (z->rt_own_rail && any);
 }
 
 uint8_t ridethru_mask(void)
@@ -199,6 +292,17 @@ bool ridethru_try_enter(uint8_t zi)
     z->rt_no_model = !heater || z->control_mode == ZONE_CONTROL_MODE_OFF;
     z->rt_ratio_sp_c = NAN;
     z->rt_ratio_nb = -1;
+    { /* LOSTTC-HOLD: the learned ratio, frozen now: own mean relay-on share over the reference's. Not for guard 4's hand-off: that zone ran at full power on a reading that is not trusted */
+        const uint8_t rm = rt_ref_mask(zi, rt_working_mask());
+        const float ref = rt_ref_mean(rm, true);
+        z->rt_ref_mask = rm;
+        z->rt_lr = (heater && !z->rt_g4 && z->rt_learn_s >= RT_LEARN_MIN_S && ref > RT_LR_REF_FLOOR && z->rt_on_l > 0.0f) ? rt_lr_clamp(z->rt_on_l / ref) : NAN;
+        z->rt_rate_loss = z->rt_rate;
+        z->rt_sp_loss = zone_commanded_setpoint_c(z, zi);
+        z->rt_own_rail = z->rt_duty_ema >= RT_LIMIT_DUTY;
+        z->rt_limit = false;
+        z->rt_owe_s = 0.0f;
+    }
     z->pid_sensor_outage = true; /* if the PID resumes without a re-seed, re-base its derivative */
     /* Keep the last commanded duty as the starting point of the bumpless return. */
     z->rt_last_duty = isfinite(z->duty) ? z->duty : 0.0f;
@@ -233,7 +337,7 @@ static bool rt_u_hold(uint8_t zi, float sp_c, float *out_u)
     const float amb = isfinite(s_exec.ambient_c) ? s_exec.ambient_c : 20.0f;
     float u = (sp_c - amb) / k;
     *out_u = (isfinite(u) && u > 0.0f) ? u : 0.0f;
-    return *out_u > 0.0f; /* u_ff <= 0: no basis for a ratio, treated as no model (duty 0, never a 1:1 copy) */
+    return *out_u > 0.0f; /* u_ff <= 0: no basis for a ratio, treated as no model */
 }
 
 /* The model pair ride-through needs to turn a neighbour's duty into this zone's duty: u_ff hold of the zone at its setpoint sp and of neighbour nb at its own. */
@@ -247,8 +351,25 @@ static void rt_log_follow(uint8_t zi, int nb, bool no_model)
     if (nb >= 0 && !no_model) {
         ESP_LOGW(PE_TAG, "zone %u thermocouple failed; following zone %u", (unsigned)zi + 1u, (unsigned)nb + 1u);
     } else {
-        ESP_LOGW(PE_TAG, "zone %u thermocouple failed; heat off (no model)", (unsigned)zi + 1u);
+        ESP_LOGW(PE_TAG, "zone %u thermocouple failed; heat off (no other zone to follow)", (unsigned)zi + 1u);
     }
+}
+
+/* A copied share under the heater's shortest pulse (10 s of a 60 s window) would never switch the relay: a zone lost in a drying hold or a slow cool got no heat at all. The time it owes adds up and is given as one
+ * shortest pulse when there is enough of it. */
+RT_NOINLINE static float rt_render_share(zone_runtime_t *z, float d, float dt_s)
+{
+    const float win_s = (float)z->heater_cfg.window_ms / 1000.0f;
+    const float min_s = (float)(z->heater_cfg.min_on_ms > HEATER_MIN_ON_MS_FLOOR ? z->heater_cfg.min_on_ms : HEATER_MIN_ON_MS_FLOOR) / 1000.0f;
+    const float cut_s = min_s + 0.05f; /* 0.05 s: the heater counts whole ms, rounded down */
+    const float pulse_s = win_s - cut_s < (float)z->heater_cfg.min_off_ms / 1000.0f ? win_s : cut_s; /* a rest of the window under the shortest off time is given too: the pulse is the whole window, and it waits until that much is owed */
+    if (!(d > 0.0f) || !(win_s > min_s) || d >= 1.0f || (d * win_s >= min_s && pulse_s < win_s)) { /* where the heater only knows whole windows, every share under 1 is owed: a share of 0.5 gave full power */
+        z->rt_owe_s = 0.0f;
+        return d;
+    }
+    z->rt_owe_s += (d - (z->relay_commanded_on ? 1.0f : 0.0f)) * dt_s;
+    z->rt_owe_s = z->rt_owe_s < 0.0f ? 0.0f : (z->rt_owe_s > 2.0f * pulse_s ? 2.0f * pulse_s : z->rt_owe_s);
+    return z->rt_owe_s >= pulse_s - 0.05f ? pulse_s / win_s : 0.0f;
 }
 
 void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
@@ -305,24 +426,44 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
         const int nb = ridethru_pick_neighbor(zi, working, MAX31856_CHANNEL_COUNT);
         const float sp = zone_commanded_setpoint_c(z, zi);
         bool changed = (nb != z->rt_follow);
+        float d = 0.0f;
+        if (nb >= 0 && isfinite(z->rt_lr)) { /* LOSTTC-HOLD: the learned ratio times the reference's relay-on share now */
+            const uint8_t rm = rt_ref_mask(zi, working);
+            if (rm != z->rt_ref_mask) { /* a reference zone was lost or came back: the same duty in terms of the new reference (long means of both, so a single tick's duty does not set it) */
+                const float was = rt_ref_mean(z->rt_ref_mask, true), is = rt_ref_mean(rm, true);
+                if (was > RT_LR_REF_FLOOR && is > RT_LR_REF_FLOOR) z->rt_lr = rt_lr_clamp(z->rt_lr * was / is);
+                z->rt_ref_mask = rm;
+            }
+            z->rt_no_model = false;
+            d = ridethru_duty(rt_ref_mean(rm, false), rt_lr_now(z));
+            z->rt_limit = rt_at_limit(z, rm, working);
+        } else {
         if (nb >= 0 && (nb != z->rt_ratio_nb || !(isfinite(z->rt_ratio_sp_c) && z->rt_ratio_sp_c == sp))) {
             /* the setpoint or the neighbour moved: recompute the ratio, once */
             float uf = 0.0f, un = 0.0f;
-            const bool have = rt_model_pair(zi, nb, sp, &uf, &un);
-            if (have != !z->rt_no_model) changed = true;
-            z->rt_no_model = !have;
-            z->rt_ratio = have ? ridethru_ratio_clamp(uf, un) : 1.0f;
+            z->rt_ratio = rt_model_pair(zi, nb, sp, &uf, &un) ? ridethru_ratio_clamp(uf, un) : 1.0f; /* no model either: the neighbour's own share. No heat at all left the zone more than 100 cones under and ended the firing in guard 4 */
+            z->rt_no_model = false;
             z->rt_ratio_sp_c = sp;
             z->rt_ratio_nb = (int8_t)nb;
         }
-        float d = 0.0f;
-        if (nb >= 0 && !z->rt_no_model) d = ridethru_duty(s_exec.zones[nb].guard_state.g1_probe ? s_exec.zones[nb].pid_duty : s_exec.zones[nb].duty, z->rt_ratio); /* round 5: a probing neighbour's forced full power is not copied: its PID duty is */
+        if (nb >= 0 && !z->rt_no_model) {
+            const zone_runtime_t *r = &s_exec.zones[nb];
+            const float now = r->rt_learn_s >= RT_ON_TAU_S ? r->rt_on : (r->guard_state.g1_probe ? r->pid_duty : r->duty); /* the first minutes of a firing have no mean yet. Round 5: a probing neighbour's forced full power is not copied: its PID duty is */
+            d = ridethru_duty(now, z->rt_ratio);
+        }
+        z->rt_limit = nb >= 0 && !z->rt_g4 && rt_at_limit(z, rt_ref_mask(zi, working), working); /* guard 4's hand-off is a weak element: it follows its neighbour and nothing waits for it */
+        }
+        if (z->rt_limit) { /* never above what the zone itself used in this firing. Lost before anything was learned, or at a much lower temperature, that says nothing about its need now: full power like its references. What it
+                              * had used in the first minutes or in a hold at 600 C held a middle zone, and with it the whole kiln, 4.5 cones low or for 60 hours */
+            const float most = (isfinite(z->rt_lr) && sp - z->rt_sp_loss <= RT_PK_FAR_C) ? z->rt_on_pk : 1.0f;
+            if (most > d) d = most;
+        }
         if (changed) rt_log_follow(zi, nb, nb < 0 || z->rt_no_model);
         z->rt_follow = (int8_t)nb;
         z->duty = d;
         z->rt_last_duty = d;
         z->duty_breakdown.final_commanded = d;
-        want_relay_on[zi] = heater_output_duty(&z->heater_state, &z->heater_cfg, ridethru_win_render_duty(&z->rt_win, d), dt_ms); /* rtct: payback on top of the copied duty */
+        want_relay_on[zi] = heater_output_duty(&z->heater_state, &z->heater_cfg, rt_render_share(z, ridethru_win_render_duty(&z->rt_win, d), (float)dt_ms / 1000.0f), dt_ms); /* rtct: payback on top of the copied duty */
     }
 }
 
@@ -347,11 +488,6 @@ static bool rt_near_neighbours(uint8_t zi)
     return fabsf(s_exec.zones[zi].actual_cal_c - med) <= TC_HOLD_RECOVER_BAND_C;
 }
 
-#if defined(_MSC_VER)
-#define RT_NOINLINE
-#else
-#define RT_NOINLINE __attribute__((noinline))
-#endif
 RT_NOINLINE void ridethru_tc_hold_tick(void)
 {
     const uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
@@ -744,6 +880,7 @@ void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
     if (s_rt_leave_shield > 0u) s_rt_leave_shield--;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
         zone_runtime_t *z = &s_exec.zones[zi];
+        if (z->active) rt_learn_tick(zi, z, sensor_ok[zi], dt_s);
         if (z->active && !z->rt_active) rt_normal_tick(z, sensor_ok[zi], dt_s);
         if (!z->active || !z->rt_active) continue;
         z->rt_gap_s += dt_s;
@@ -767,6 +904,28 @@ void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
         if (z->rt_recover_s < RT_RECOVER_DEBOUNCE_S) continue;
         rt_return(zi, z);
     }
+}
+
+/* LOSTTC-HOLD: a lost zone leaves the ramp lock (its reading is dead). When it was at full power at the loss, or is now, and the kiln is at its limit, it would be behind like the others: the setpoint waits while the
+ * working zones' mean is more than the lock's band under it, also when the only lagging one has been released as weak. Without this the setpoint walks away from the released zone and guard 4 ends the firing.
+ * Only while every working zone is at full power: one with power left gets it from a setpoint that moves on. Waiting then held a healthy kiln (one element at 0.8) 25 C under a setpoint that never moved again. */
+RT_NOINLINE void ridethru_lock_hold(bool *lock_ok)
+{
+    if (!*lock_ok || s_exec.state != PROFILE_EXEC_RUNNING || s_exec.at_run) return;
+    const uint8_t working = rt_working_mask();
+    float gap = 0.0f, band = 0.0f;
+    uint8_t n = 0;
+    bool lost = false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (z->active && !z->faulted && z->rt_active && z->rt_limit && (z->rt_own_rail || z->rt_last_duty >= RT_LIMIT_DUTY)) { lost = true; band = EXEC_RAMP_LOCK_BAND_C(zi); }
+        if (working & (1u << zi)) {
+            if (z->rt_duty_ema < RT_LIMIT_DUTY) return;
+            gap += s_exec.target_c - z->actual_c;
+            n++;
+        }
+    }
+    if (lost && n != 0u && gap > band * (float)n) *lock_ok = false;
 }
 
 void ridethru_filter_lock(bool *lock_ok, uint8_t *lagging)
@@ -862,7 +1021,7 @@ bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok)
  * for the rest of the firing, and clears its guard latch; the firing carries on. No peer with a working reading: false, the fault stays. noinline and a small frame: the executor task
  * stack has no headroom. */
 /* g4follow: true when ride-through can drive zone zi from a peer: a working neighbour exists (the one ridethru_pass1 would pick once zi is in ride-through) and the stored model gives
- * the ratio for both zones (rt_model_pair, the lookup ridethru_pass1 uses). Without it ride-through gives duty 0 (rt_no_model), so the zone must fault as before instead. */
+ * the ratio for both zones (rt_model_pair, the lookup ridethru_pass1 uses). Without it ride-through could only copy the peer 1:1, and a weak element is a real fault: the zone faults as before instead. */
 void g4f_win_reset(void)
 {
     memset(s_exec.g4f_win, 0, sizeof(s_exec.g4f_win));
@@ -964,7 +1123,7 @@ bool g4follow_try(uint8_t zi, thermal_guard_state_t *gs)
     if (g4follow_off != 2)
 #endif
     if (!g4follow_weak_element(zi)) return false; /* rule E: only a zone whose own element draws clearly less live current than its peers (the cause is then known); every other drift trip faults as today */
-    if (!g4follow_can_follow(zi)) return false; /* no stored model for the zone or its peer: ride-through would give it no heat, so the fault stays */
+    if (!g4follow_can_follow(zi)) return false; /* no stored model for the zone or its peer: the fault stays */
     zone_runtime_t *z = &s_exec.zones[zi];
     z->rt_g4 = true; /* before the entry, so it logs no thermocouple line */
     if (!ridethru_try_enter(zi)) { /* needs another heating zone with a working reading; a J7 zone needs the protocol 20 Pico */

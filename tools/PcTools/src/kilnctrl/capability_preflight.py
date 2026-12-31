@@ -185,7 +185,7 @@ _CAPABILITY_MANIFEST: "dict[str, tuple[Capability, Callable[[bool, bool], bool]]
             description=(
                 "kiln-wide ramp-assist on/off flag (ramp_assist_cfg.h, "
                 "POST /api/ramp_assist) -- lets the executor stretch a ramp "
-                "or shorten a dwell when the kiln can't keep up with the "
+                "when the kiln can't keep up with the "
                 "commanded rate"
             ),
             benign_when=lambda preset_value: preset_value is False,

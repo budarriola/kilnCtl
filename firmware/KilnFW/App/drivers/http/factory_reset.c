@@ -158,6 +158,7 @@ static const reset_scope_t kScopes[] = {
 static void reboot_task(void *arg)
 {
     (void)arg;
+    (void)profile_executor_weld_end_cancel(); /* K4 of a firing that just ended: safety_poll_task sends the release during the delay */
     vTaskDelay(pdMS_TO_TICKS(500));
     ESP_LOGW(TAG, "rebooting now to bring every module up clean against the erased partition(s)");
     hal_wdt_reboot(); /* esp_restart() under the hood on this backend; never returns -- see hal_wdt.h */
@@ -465,6 +466,7 @@ void factory_reset_reboot_fallback(void)
 {
     /* Same short delay reboot_task() uses, so a reply the caller already queued has a chance to leave
      * first. Called on the caller's own task: no allocation, nothing touches flash. */
+    (void)profile_executor_weld_end_cancel(); /* as reboot_task() does */
     vTaskDelay(pdMS_TO_TICKS(500));
     ESP_LOGE(TAG, "factory_reset: rebooting inline (the reboot task could not be created)");
     hal_wdt_reboot(); /* never returns on the real backend; the host fake returns (fake_wdt.c) */

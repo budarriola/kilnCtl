@@ -107,6 +107,7 @@ size_t cooling_text_lead(cooling_text_lead_t lead, unsigned guard, char *out, si
     case COOLING_LEAD_SHORT: n = snprintf(out, cap, "Firing ended short. "); break;
     case COOLING_LEAD_TARGET: n = snprintf(out, cap, "Target not reached. "); break;
     case COOLING_LEAD_CONE: n = snprintf(out, cap, "Cone reached. "); break;
+    case COOLING_LEAD_WELD: n = snprintf(out, cap, "Heater relay stuck. "); break;
     case COOLING_LEAD_FAULT:
         n = snprintf(out, cap, "%s", cooling_text_fault_words(guard));
         break;

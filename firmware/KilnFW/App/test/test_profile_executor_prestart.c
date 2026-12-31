@@ -1115,6 +1115,7 @@ static zone_control_mode_t g_stub_control_mode[MAX31856_CHANNEL_COUNT];
  * any existing test's ground: see test_mode_state_check_rule2_no_false_
  * positive_on_faulted_zone_mode_switch(). */
 static bool g_stub_control_mode_read_ok = false;
+static int g_stub_control_mode_reads_left = -1; /* >= 0: that many reads succeed, then every read fails (thermo_count shrank meanwhile); -1: no limit */
 
 bool zones_config_get_control_mode(uint8_t zone_index, zone_control_mode_t *out_mode)
 {
@@ -1122,6 +1123,8 @@ bool zones_config_get_control_mode(uint8_t zone_index, zone_control_mode_t *out_
         *out_mode = (zone_index < MAX31856_CHANNEL_COUNT) ? g_stub_control_mode[zone_index]
                                                             : ZONE_CONTROL_MODE_OFF;
     }
+    if (g_stub_control_mode_reads_left == 0) return false;
+    if (g_stub_control_mode_reads_left > 0) g_stub_control_mode_reads_left--;
     return g_stub_control_mode_read_ok;
 }
 
@@ -2948,8 +2951,25 @@ static void test_stallend_exec_tick(void)
     TEST_CHECK(!se_exec_run(22000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "a held ramp at full duty with flat readings and no heat-work figure is still running at 3 h and 6 h less a few minutes");
     TEST_CHECK(se_exec_run(1500.0f, ok) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && s_exec.wzr.reason == WZR_PLATEAU_END && s_exec.wzr.last_mask == 0x02u && !s_exec.zones[1].faulted,
                "then it ends finished short, no fault, naming the lowest zone");
+    se_exec_setup(&gs); s_exec.dwelling = true; s_exec.ramp_lock_held = false;
+    TEST_CHECK(!se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "a hold that runs (the lock not held) never ends this way");
     se_exec_setup(&gs); s_exec.dwelling = true;
-    TEST_CHECK(!se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "a hold never ends this way");
+    TEST_CHECK(!se_exec_run(22000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "HOLDSTAND: a hold the lock keeps from starting is a stall like a ramp: still running a little before 6 h");
+    TEST_CHECK(se_exec_run(1500.0f, ok) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && s_exec.wzr.reason == WZR_PLATEAU_END && !s_exec.zones[1].faulted,
+               "then it ends finished short, no fault (without this it stood there for days)");
+    se_exec_setup(&gs); s_exec.dwelling = true; s_exec.at_run = true;
+    TEST_CHECK(!se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "not in an autotune run");
+    for (int k = 0; k < 2; k++) { /* k 0: the lock is released for 1 minute in every 10 (a reading on the edge of its band); k 1: for 6 of every 10, a hold that runs */
+        se_exec_setup(&gs); s_exec.dwelling = true; bool ended = false;
+        for (int b = 0; b < 40 && !ended; b++) {
+            s_exec.ramp_lock_held = false; ended = se_exec_run(k == 0 ? 60.0f : 360.0f, ok);
+            s_exec.ramp_lock_held = true; ended = ended || se_exec_run(k == 0 ? 540.0f : 240.0f, ok);
+        }
+        TEST_CHECK(ended == (k == 0), k == 0 ? "HOLDSTAND: short releases of the lock do not restart the window: it ends" : "a hold whose clock runs for more than half of the time does not end this way");
+    }
+    { se_exec_setup(&gs); s_exec.dwelling = true; bool ended = false;
+      for (int m = 0; m < 720 && !ended; m++) { for (int z = 0; z < 3; z++) s_exec.zones[z].actual_c += 1.0f / 60.0f; ended = se_exec_run(60.0f, ok); }
+      TEST_CHECK(!ended && s_exec.state == PROFILE_EXEC_RUNNING, "nor while the kiln still climbs (1 C an hour for 12 h)"); }
     se_exec_setup(&gs); s_exec.ramp_lock_held = false;
     TEST_CHECK(!se_exec_run(24000.0f, ok), "a ramp the lock does not hold never ends this way");
     se_exec_setup(&gs); s_exec.at_run = true;
@@ -2965,6 +2985,8 @@ static void test_stallend_exec_tick(void)
     TEST_CHECK(!se_exec_run(24000.0f, ok), "a zone holding its last value over a thermocouple drop: no end");
     se_exec_setup(&gs); s_exec.zones[2].rt_active = true; s_exec.zones[2].actual_c = NAN; s_exec.zones[2].duty = 0.0f; ok[2] = false;
     TEST_CHECK(se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_DONE, "a lost thermocouple riding through on a neighbour is no evidence and no obstacle: the driving zones decide, no fault");
+    se_exec_setup(&gs); s_exec.dwelling = true; s_exec.zones[2].rt_active = true; s_exec.zones[2].actual_c = NAN; s_exec.zones[2].duty = 0.0f;
+    TEST_CHECK(se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && !s_exec.zones[0].faulted, "the same in a hold that the lock keeps from starting: it ends finished short (without this it stood there for ever)");
     ok[2] = true;
     /* a momentary drop or a segment change in the middle restarts the window (a pause and resume: test_stallend_pause_resume, through the real calls) */
     se_exec_setup(&gs);
@@ -3096,9 +3118,16 @@ static void test_c10g4_executor(void)
     G4C_ENDS(true, "own climbs all under 2.5 (2.49) with sharing peers: finished short");
     g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
     g4c_set_climbs(0, 2.51f, 1.5f, -1.2f, -1.2f); g4c_set_climbs(1, 2.4f, 1.4f, -1.3f, -1.2f); g4c_set_climbs(2, 2.4f, 1.4f, -1.1f, -1.1f);
-    G4C_FAULT(true, "one own climb 2.51 (a sudden loss on a kiln that was still climbing): a fault");
+    G4C_ENDS(true, "G4WORN: one own climb 2.51 then a sag every zone shares (best peer -1.1): the whole kiln reversed at its limit, finished short (was a fault before G4WORN)");
+    /* G4WORN review: the executor hands the BEST peer's last climb to the shape test, not the mean or the worst: with one peer still climbing 0.2 C the kiln has not turned over, although the zone is inside every bound against the mean (-0.98) and the worst peer (-2.15) */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 2.6f, 1.5f, 0.9f, -1.2f); g4c_set_climbs(1, 2.6f, 1.5f, 0.9f, -2.15f); g4c_set_climbs(2, 2.6f, 1.5f, 0.9f, 0.2f);
+    G4C_FAULT(true, "G4WORN: one peer sags 2.15 C, the other still climbs 0.2 C: not the whole kiln, a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    g4c_set_climbs(0, 2.6f, 1.5f, 0.9f, -1.2f); g4c_set_climbs(1, 2.6f, 1.5f, 0.9f, -2.15f); g4c_set_climbs(2, 2.6f, 1.5f, 0.9f, -0.3f);
+    G4C_ENDS(true, "G4WORN: the same with that peer sagging 0.3 C: every zone turned over, finished short");
     /* M2: the neighbour choice. The excluded neighbour (zone 1) is flat, the remaining one (zone 2) sags with the zone: each exclusion is what makes this end finished short
-     * (a flat neighbour that counted would pull the mean up and refuse it). A neighbour in ride-through (rt_active) cannot be tested here: plateau_peers_ok already refuses the whole trip for it. */
+     * (a flat neighbour that counted would pull the mean up and refuse it). */
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); g_stub_zone_is_on_off[1] = true;
     g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 0.0f, 0.0f, 0.0f, 0.0f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
     G4C_ENDS(false, "an on/off neighbour (a vent zone, flat) is not evidence: the other neighbour's sag decides, finished short");
@@ -3115,6 +3144,26 @@ static void test_c10g4_executor(void)
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[0].faulted = true;
     g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
     G4C_FAULT(false, "the tripping zone is itself faulted: no peer-relative acceptance, today's test only, a fault");
+    /* LOSTTC-HOLD: a zone whose thermocouple is lost says nothing about the kiln: the end is judged with the zones that still measure (it used to turn every such trip into a fault) */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_active = true; s_exec.zones[1].actual_valid = false; s_exec.zones[1].actual_c = NAN;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 0.0f, 0.0f, 0.0f, 0.0f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_ENDS(true, "zone 1 lost its thermocouple, zone 2 sags with the tripping zone: finished short, not a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_active = true; s_exec.zones[1].actual_valid = false; s_exec.zones[1].actual_c = NAN;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 1.0f, 1.0f, 1.0f, 1.0f);
+    G4C_FAULT(true, "zone 1 lost, zone 2 climbs while the tripping zone sags: the odd one out, a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_active = true; s_exec.zones[1].actual_valid = false; s_exec.zones[1].actual_c = NAN; s_exec.g4_oncur_age_s[0] = 8.0f;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_FAULT(true, "zone 1 lost, the tripping zone's element shows no current: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_active = true; s_exec.zones[1].actual_valid = false; s_exec.zones[1].actual_c = NAN; s_exec.zones[2].actual_c = 860.0f;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_FAULT(true, "zone 1 lost, zone 2 reads 160 C lower: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_active = s_exec.zones[1].rt_g4 = true;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_FAULT(true, "zone 1 is guard 4's own hand-off (a weak element), not a lost thermocouple: a fault, as before");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_g4 = false; s_exec.zones[1].rt_active = true; s_exec.zones[1].actual_valid = false; s_exec.zones[1].actual_c = NAN; s_exec.zones[2].faulted = true;
+    g4c_fill(0, g4c_reading);
+    G4C_FAULT(true, "zone 1 lost and zone 2 faulted: nobody measures beside the tripping zone, a fault");
+    s_exec.zones[1].rt_active = false; s_exec.zones[2].faulted = false;
 }
 /* TCTWO-ALONE: the last zone with a working thermocouple. The lost thermocouples come from the production calls (escalate_guard_trip -> ride-through, g4follow_try, ridethru_zone_reset), the plateau history from plateau_hist_tick. */
 static float tctwo_ramp(float t) { return 650.0f + 0.1f * t; } /* still climbing at 6 C/min: not a plateau */
@@ -3429,7 +3478,9 @@ static void test_g4climb_executor(void)
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.zones[1].actual_c = 850.0f;
     G4C_FAULT(false, "guard 1 without a sensor and a valid peer 170 C below: a fault");
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.zones[2].rt_active = true;
-    G4C_FAULT(false, "guard 1 without a sensor and a peer in thermocouple ride-through: a fault");
+    G4C_ENDS(false, "guard 1 without a sensor, one peer lost its thermocouple and the other has the same plateau: finished short, as in a kiln of two zones");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.zones[2].rt_active = true; g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.0f, 1.0f, 1.0f, 1.0f);
+    G4C_FAULT(false, "the same, the zone that still measures climbs and the tripping one does not: a fault");
     g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_HEATING_FAILED); g4c_fill(0, g4c_frozen);
     G4C_FAULT(false, "guard 1 without a sensor and a reading that stopped abruptly: a fault");
     g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_HEATING_FAILED); j7w_feed(1198.0f, 0.0f, 300);
@@ -3459,7 +3510,7 @@ static void test_g4climb_executor(void)
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].actual_c = NAN;
     G4C_ENDS(false, "a peer with no valid reading is not far below");
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[2].rt_active = true;
-    G4C_FAULT(false, "a peer in thermocouple ride-through: a fault");
+    G4C_ENDS(false, "one peer lost its thermocouple, the other has the same plateau: finished short");
     /* a fitted sensor that delivered samples but never showed current (dead element from the start, or dead before a resume) is not 'no sensor' */
     g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.g4_sample_mask = 0x01u;
     G4C_FAULT(true, "guard 4, a fresh sensor that read 0 A all run (element dead from the start / before a resume): a fault");
@@ -4037,33 +4088,6 @@ static void test_escalate_guard_trip_monitor_only_zone_excluded_from_all_faulted
     TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED, "state must be FAULTED once every real heater has faulted");
 
     s_exec.zones[1].monitor_only = false;
-}
-
-static void test_ramp_assist_dwell_target_and_credit_skip_monitor_only_zone(void)
-{
-    TEST_SECTION("ramp_assist_dwell_target_reached()/_peek_min_s() -- a monitor-only zone sitting at ambient must "
-                 "not block the dwell from starting nor floor the shared credit, while the same zone as a heater does "
-                 "(docs/SPARE_RELAY_ONOFF_PLAN.md sec 10)");
-    static s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.target_c = 500.0f;
-    ex.zones[0].active = true;
-    ex.zones[0].actual_valid = true;
-    ex.zones[0].actual_c = 500.0f;
-    ex.zones[0].dwell_credit_s = 100.0f;
-    ex.zones[1].active = true;
-    ex.zones[1].actual_valid = true;
-    ex.zones[1].actual_c = 25.0f; /* ambient */
-    ex.zones[1].dwell_credit_s = 0.0f;
-
-    ex.zones[1].monitor_only = false;
-    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex), "a cold heater zone blocks the dwell (control case)");
-    TEST_CHECK(ramp_assist_dwell_credit_peek_min_s(&ex) == 0.0f, "a zero-credit heater floors the minimum (control case)");
-
-    ex.zones[1].monitor_only = true;
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex), "a cold monitor-only zone must NOT block the dwell");
-    TEST_CHECK(ramp_assist_dwell_credit_peek_min_s(&ex) == 100.0f,
-               "a monitor-only zone must NOT floor the shared dwell credit");
 }
 
 static void test_ramp_assist_dwell_too_hot_holds_descending_dwell_timer(void)
@@ -7059,6 +7083,305 @@ static void rt_setup_three_zones(void)
     s_exec.zones[1].actual_c = NAN;
 }
 
+static float s_ltc_debt[3];
+static char *weld_read_stripped(const char *rel); /* defined with the weld report tests */
+static void ltc_relay(uint8_t zi, float share) /* the relay after a tick, on for that share of the time, spread evenly */
+{
+    s_ltc_debt[zi] += share;
+    s_exec.zones[zi].relay_commanded_on = s_ltc_debt[zi] >= 0.999f;
+    if (s_exec.zones[zi].relay_commanded_on) s_ltc_debt[zi] -= 1.0f;
+}
+/* LOSTTC-HOLD: n ticks of 1 s in the tick's own order (recovery tick, then the duties, then ridethru_pass1, then the relays): the relay of every zone still measuring is on for the share d[zi], the setpoint moves at
+ * rate C per hour. */
+#define LTC_PID_X 1.2f
+static void ltc_run(unsigned n, const float d[3], float rate_c_h)
+{
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    for (unsigned k = 0; k < n; k++) {
+        bool ok[MAX31856_CHANNEL_COUNT] = {0};
+        for (uint8_t zi = 0; zi < 3; zi++) ok[zi] = s_exec.zones[zi].actual_valid;
+        ridethru_recovery_tick(ok, 1.0f);
+        s_exec.target_c += rate_c_h / 3600.0f;
+        for (uint8_t zi = 0; zi < 3; zi++) {
+            zone_runtime_t *z = &s_exec.zones[zi];
+            z->effective_target_c = s_exec.target_c;
+            if (z->rt_active) { z->duty = 0.0f; continue; } /* as the tick does before ridethru_pass1 */
+            z->duty = z->pid_duty = LTC_PID_X * d[zi]; /* the PID duty differs from the relay's on share d: only the relay counts */
+        }
+        ridethru_pass1(want, 1000u);
+        for (uint8_t zi = 0; zi < 3; zi++) ltc_relay(zi, s_exec.zones[zi].rt_active ? s_exec.zones[zi].duty : d[zi]);
+    }
+}
+static void ltc_start(float behind_c) /* three measuring zones, each behind_c under the setpoint */
+{
+    rt_setup_three_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].actual_valid = true; s_exec.zones[zi].actual_c = s_exec.zones[zi].actual_cal_c = s_exec.target_c - behind_c; }
+}
+static void ltc_lose(uint8_t zi)
+{
+    s_exec.zones[zi].actual_valid = false;
+    s_exec.zones[zi].actual_c = NAN;
+    TEST_CHECK(escalate_guard_trip(zi, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") == false && s_exec.zones[zi].rt_active, "the loss rides through");
+}
+
+static void test_losttc_learned_ratio(void)
+{
+    TEST_SECTION("LOSTTC-HOLD -- a lost zone copies its reference's relay-on share times the ratio of the two mean shares before the loss (not the model ratio); a middle zone takes both neighbours; the reference set may change");
+    const float d[3] = {0.50f, 0.66f, 0.70f}; /* own 0.66 over the mean 0.60 of both neighbours = 1.1; the model ratio would be 1.25 */
+    ltc_start(0.0f);
+    ltc_run(300, d, 0.0f); /* before the means are full they are true means: the ratio is right early in a firing too */
+    TEST_CHECK_NEAR(s_exec.zones[1].rt_on_l, 0.66, 0.012, "the relay's on share, not the PID duty, and a true mean while it fills");
+    ltc_run(1200, d, 0.0f);
+    ltc_lose(1);
+    TEST_CHECK(s_exec.zones[1].rt_ref_mask == 0x05u && fabsf(s_exec.zones[1].rt_lr - 1.1f) < 0.01f, "reference = both neighbours, ratio 0.66 / 0.60");
+    const float d2[3] = {0.40f, 0.0f, 0.60f};
+    ltc_run(1200, d2, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.55, 0.01, "duty = what both neighbours give now (0.50) x 1.1, not 0.40 x 1.25");
+    const float d3[3] = {0.50f, 0.0f, 0.70f};
+    ltc_run(3600, d3, 0.0f);
+    ltc_lose(2); /* the upper reference is lost too */
+    ltc_run(1, d3, 0.0f);
+    TEST_CHECK(s_exec.zones[1].rt_ref_mask == 0x01u && fabsf(s_exec.zones[1].rt_lr - 1.32f) < 0.02f, "only zone 0 measures: the ratio is re-scaled by the means of the two reference sets");
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.66, 0.015, "the duty did not jump");
+    TEST_CHECK_NEAR(s_exec.zones[2].duty, 0.70, 0.015, "the second lost zone keeps its own duty too");
+    /* one odd tick of the reference when a set changes does not set the ratio (a return re-seeds a PID, a kick shows in its duty) */
+    s_exec.zones[2].actual_valid = true; s_exec.zones[2].actual_c = s_exec.zones[2].actual_cal_c = 600.0f;
+    s_exec.zones[2].rt_active = false;
+    const float d4[3] = {0.50f, 0.0f, 0.10f};
+    ltc_run(1, d4, 0.0f);
+    TEST_CHECK(s_exec.zones[1].rt_ref_mask == 0x05u && fabsf(s_exec.zones[1].rt_lr - 1.1f) < 0.02f, "back to both references: the ratio of the long means again");
+    /* the ratio is limited, and a zone at duty 0 or a reference under the floor teaches nothing: the model ratio */
+    const float dl[3] = {0.20f, 0.90f, 0.20f};
+    ltc_start(0.0f); ltc_run(1000, dl, 0.0f); ltc_lose(1);
+    TEST_CHECK_NEAR(s_exec.zones[1].rt_lr, 2.0, 1e-6, "at most 2");
+    const float df[3] = {0.05f, 0.30f, 0.05f};
+    ltc_start(0.0f); ltc_run(1000, df, 0.0f); ltc_lose(1);
+    TEST_CHECK(!isfinite(s_exec.zones[1].rt_lr), "reference mean duty under 0.1: no learned ratio");
+    ltc_run(1200, d2, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.40 * 1.25, 0.012, "falls back to the model ratio");
+    /* a zone guard 4 handed off ran at full power on a reading nobody trusts: no ratio is learned from it */
+    ltc_start(0.0f); ltc_run(1000, d, 0.0f);
+    s_exec.zones[1].rt_g4 = true;
+    TEST_CHECK(ridethru_try_enter(1) && !isfinite(s_exec.zones[1].rt_lr), "guard 4's hand-off uses the model ratio");
+    ridethru_zone_reset(&s_exec.zones[1]);
+    TEST_CHECK(!isfinite(s_exec.zones[1].rt_lr) && s_exec.zones[1].rt_on_l == 0.0f && s_exec.zones[1].rt_on == 0.0f && s_exec.zones[1].rt_on_pk == 0.0f && s_exec.zones[1].rt_learn_s == 0.0f && s_exec.zones[1].rt_rate == 0.0f, "a run start forgets all of it");
+}
+
+static void test_losttc_ratio_in_the_hold(void)
+{
+    TEST_SECTION("LOSTTC-HOLD -- a ratio learned on a ramp moves towards 1 as the setpoint slows down; one learned in a hold stays");
+    const float d[3] = {0.90f, 0.60f, 0.60f}; /* zone 0 needs 1.5 times zone 1 on the ramp */
+    ltc_start(0.0f);
+    ltc_run(3600, d, 150.0f);
+    ltc_lose(0);
+    TEST_CHECK_NEAR(s_exec.zones[0].rt_rate_loss * 3600.0f, 150.0, 0.5, "the setpoint's rate at the loss");
+    ltc_run(600, d, 150.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.90, 0.012, "the same ramp: the whole ratio");
+    ltc_run(7200, d, 75.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.75, 0.012, "half the rate: half of the ratio is left (1.25)");
+    ltc_run(7200, d, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.60, 0.012, "the hold: ratio 1");
+    ltc_start(0.0f);
+    ltc_run(3600, d, 0.0f);
+    ltc_lose(0);
+    ltc_run(3600, d, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.90, 0.012, "lost in a hold: the whole ratio");
+    /* the setpoint does not move while the firing is paused, and a step of it is not a rate */
+    ltc_start(0.0f);
+    ltc_run(3600, d, 100.0f);
+    s_exec.state = PROFILE_EXEC_PAUSED;
+    ltc_run(3600, d, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].rt_rate * 3600.0f, 100.0, 0.5, "a pause teaches nothing");
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.target_c -= 40.0f;
+    ltc_run(2, d, 100.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].rt_rate * 3600.0f, 100.0, 0.5, "nor does the step back after it");
+    s_exec.target_c += 40.0f;
+    ltc_run(2, d, 100.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].rt_rate * 3600.0f, 100.0, 0.5, "nor a step in a running firing");
+}
+
+/* Real heater windows of 60 s: the reference relays are on for the first share d of each window, every window phase_s after zone 0's; the lost zone renders its own through ridethru_pass1. Returns zone 1's on seconds. */
+static float ltc_windows(unsigned n, float d, unsigned phase_s, unsigned *pulses, unsigned *shortest_s)
+{
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    float on1 = 0.0f; unsigned run = 0u;
+    for (unsigned k = 0; k < n; k++) {
+        bool ok[MAX31856_CHANNEL_COUNT] = {0};
+        for (uint8_t zi = 0; zi < 3; zi++) ok[zi] = s_exec.zones[zi].actual_valid;
+        ridethru_recovery_tick(ok, 1.0f);
+        ridethru_pass1(want, 1000u);
+        for (uint8_t zi = 0; zi < 3; zi++) {
+            zone_runtime_t *z = &s_exec.zones[zi];
+            z->effective_target_c = s_exec.target_c;
+            z->relay_commanded_on = z->rt_active ? want[zi] : ((float)((k + (zi == 1u ? 0u : phase_s)) % 60u) < 60.0f * d);
+        }
+        const bool on = s_exec.zones[1].relay_commanded_on;
+        if (on) { on1 += 1.0f; run++; }
+        if (!on && run > 0u) { if (pulses) (*pulses)++; if (shortest_s && run < *shortest_s) *shortest_s = run; run = 0u; }
+    }
+    return on1;
+}
+static void test_losttc_whole_windows(void)
+{
+    TEST_SECTION("LOSTTC-HOLD -- the shares take whole heater windows: the lost zone gets the reference's share wherever its own window starts, and a share under the shortest pulse is given as pulses, not dropped");
+    static const unsigned ph[4] = {0u, 20u, 31u, 45u};
+    for (unsigned p = 0; p < 4u; p++) {
+        ltc_start(0.0f);
+        for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].heater_cfg.window_ms = 60000u;
+        (void)ltc_windows(1800u, 0.5f, ph[p], NULL, NULL);
+        ltc_lose(1);
+        (void)ltc_windows(600u, 0.5f, ph[p], NULL, NULL);
+        const float on = ltc_windows(3600u, 0.5f, ph[p], NULL, NULL);
+        TEST_CHECK_NEAR(on / 3600.0f, 0.50, 0.018 /* one tick in a window */, "the lost zone's relay is on for the share of its references (a mean fed every second gave 0.46 to 0.54, by the place of its window)");
+    }
+    ltc_start(0.0f);
+    for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].heater_cfg.window_ms = 60000u;
+    (void)ltc_windows(1800u, 0.5f, 20u, NULL, NULL);
+    ltc_lose(1);
+    (void)ltc_windows(3600u, 0.08f, 20u, NULL, NULL);
+    unsigned pulses = 0u, shortest = 9999u;
+    const float on = ltc_windows(7200u, 0.08f, 20u, &pulses, &shortest);
+    TEST_CHECK_NEAR(on / 7200.0f, 5.0 / 60.0, 0.006, "references on 5 s in every 60 s: the lost zone gets the same heat");
+    TEST_CHECK(shortest >= 10u && pulses >= 50u && pulses <= 62u, "in pulses of at least 10 s");
+    /* a shortest off time that does not fit beside the shortest pulse (30 s window, 25 s off): the heater gives the whole window */
+    ltc_start(0.0f);
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].heater_cfg.window_ms = 30000u; s_exec.zones[zi].heater_cfg.min_off_ms = 25000u; }
+    (void)ltc_windows(1800u, 0.5f, 20u, NULL, NULL);
+    ltc_lose(1);
+    (void)ltc_windows(3600u, 0.08f, 20u, NULL, NULL);
+    const float on_w = ltc_windows(14400u, 0.08f, 20u, NULL, NULL);
+    TEST_CHECK_NEAR(on_w / 14400.0f, 5.0 / 60.0, 0.008, "the same heat in whole windows (three times as much when the owed time was counted as one shortest pulse)");
+    (void)ltc_windows(3600u, 0.5f, 20u, NULL, NULL);
+    const float on_h = ltc_windows(14400u, 0.5f, 20u, NULL, NULL);
+    TEST_CHECK_NEAR(on_h / 14400.0f, 0.50, 0.02, "a share of a half too: every second window (full power for good when only the short shares were owed)");
+}
+
+/* The lead back-off (weak_release_lead_tick) lowers a zone's heat because another zone is behind. */
+static void test_losttc_lead_backoff(void)
+{
+    TEST_SECTION("LOSTTC-HOLD -- the share a zone gives while the lead back-off holds it back teaches nothing: not as the reference of a lost zone, not as the lost zone's own share");
+    const float free3[3] = {1.0f, 0.80f, 1.0f}, ref_held[3] = {0.40f, 0.0f, 1.0f}, own_held[3] = {1.0f, 0.40f, 1.0f};
+    ltc_start(0.0f); ltc_run(2000, free3, 0.0f); ltc_lose(1);
+    ltc_run(10, free3, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.80, 0.012, "setup: the learned ratio 0.80");
+    s_exec.zones[0].lead_backoff_c = -17.0f;
+    ltc_run(3600, ref_held, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.80, 0.012, "zone 0 is held back for zone 2: the lost zone keeps its heat");
+    s_exec.zones[0].lead_backoff_c = 0.0f;
+    ltc_run(3600, ref_held, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.80 * 0.70, 0.012, "the same share without a back-off is a lower need: it is copied");
+    ltc_start(0.0f); ltc_run(2000, free3, 0.0f);
+    s_exec.zones[1].lead_backoff_c = -17.0f;
+    ltc_run(3600, own_held, 0.0f);
+    ltc_lose(1);
+    TEST_CHECK_NEAR(s_exec.zones[1].rt_lr, 0.80, 0.012, "lost while it was held back itself: the ratio from before the back-off");
+    /* on time owed by an earlier loss is not paid in the next one */
+    ltc_start(0.0f); ltc_run(2000, free3, 0.0f);
+    s_exec.zones[1].rt_owe_s = 19.0f;
+    ltc_lose(1);
+    TEST_CHECK(s_exec.zones[1].rt_owe_s == 0.0f, "a new loss owes nothing");
+}
+
+static void test_losttc_kiln_at_its_limit(void)
+{
+    TEST_SECTION("LOSTTC-HOLD -- with the references at full power and behind the setpoint a lost zone gives the most it gave in this firing, not a share of a duty that cannot rise; the ramp waits for it as for a measured zone");
+    const float hi[3] = {1.0f, 0.90f, 1.0f}, lo[3] = {1.0f, 0.60f, 1.0f};
+    ltc_start(0.0f); ltc_run(2000, hi, 0.0f); ltc_run(7200, lo, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].rt_on_pk, 0.90, 1e-2, "the highest long mean of the firing");
+    ltc_lose(1);
+    ltc_run(10, lo, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.60, 0.012, "references at full power but on the setpoint: the learned ratio");
+    s_exec.zones[0].actual_c = s_exec.target_c - 20.0f;
+    ltc_run(1, lo, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.60, 0.012, "one reference behind, the other not: the learned ratio");
+    s_exec.zones[2].actual_c = s_exec.target_c - 20.0f;
+    ltc_run(1, lo, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.90, 0.012, "both behind at full power: the most it gave before");
+    bool w[MAX31856_CHANNEL_COUNT] = {0};
+    s_exec.zones[0].lead_backoff_c = s_exec.zones[2].lead_backoff_c = -20.0f; /* the lead back-off lowered their own setpoints to the lagging reading */
+    ridethru_pass1(w, 1000u);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.90, 0.012, "the kiln is still behind the shared setpoint: still the most it gave");
+    s_exec.zones[0].lead_backoff_c = s_exec.zones[2].lead_backoff_c = 0.0f;
+    for (int up = 150; up <= 250; up += 100) { /* the same kiln that much hotter */
+        const float t0 = s_exec.target_c;
+        s_exec.target_c += (float)up;
+        for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].effective_target_c = s_exec.target_c;
+        ridethru_pass1(w, 1000u);
+        TEST_CHECK_NEAR(s_exec.zones[1].duty, up == 150 ? 0.90 : 1.0, 0.012, "150 C above the loss: the most it gave; 250 C above: that says nothing about its need there, full power like its references");
+        s_exec.target_c = t0;
+        for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].effective_target_c = t0;
+    }
+    ridethru_pass1(w, 1000u);
+    bool lock_ok = true;
+    s_exec.zones[0].actual_c = s_exec.zones[2].actual_c = s_exec.target_c - EXEC_RAMP_LOCK_BAND_C(1) - 10.0f;
+    ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok, "the lost zone had power left at the loss: it is not taken for a zone that is behind");
+    /* the lost zone at full power, its reference not, another zone still at its limit */
+    const float o[3] = {1.0f, 0.60f, 1.0f};
+    ltc_start(20.0f); s_exec.zones[1].actual_c = s_exec.target_c;
+    ltc_run(2000, o, 0.0f); ltc_lose(0);
+    ltc_run(10, (const float[3]){0.0f, 0.40f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 1.0, 1e-3, "zone 2 is still at full power and behind: the lost zone stays at the power it had");
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok, "the working zones' mean is 10 C behind, inside the band: the ramp runs");
+    s_exec.zones[1].actual_c = s_exec.target_c - 20.0f; s_exec.zones[2].actual_c = s_exec.target_c - 40.0f;
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok, "their mean is 30 C behind, but zone 1 has power left: the ramp runs, only a higher setpoint makes it use that power (held, the setpoint never moved again and the kiln stayed 25 C under it for 60 hours)");
+    const float ema1 = s_exec.zones[1].rt_duty_ema;
+    s_exec.zones[1].rt_duty_ema = 1.0f;
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(!lock_ok, "every working zone at full power and 30 C behind: the ramp waits");
+    s_exec.state = PROFILE_EXEC_PAUSED; lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok, "only in a running firing");
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.zones[1].rt_duty_ema = ema1;
+    s_exec.zones[2].actual_c = s_exec.target_c - 2.0f;
+    ltc_run(1200, (const float[3]){0.0f, 0.40f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.40 * 1.0 / 0.60, 0.012, "no working zone behind any more: the learned ratio");
+    /* lost before a ratio could be learned: it copies its neighbour, and both at full power and behind is the kiln's limit too */
+    ltc_start(20.0f); ltc_run(290, o, 0.0f); ltc_lose(0);
+    TEST_CHECK(!s_exec.zones[0].rt_own_rail && !isfinite(s_exec.zones[0].rt_lr), "under 5 minutes: nothing known about its own need");
+    g_stub_model_k_dc[0] = g_stub_model_k_dc[1]; /* the model ratio is 1 */
+    s_exec.zones[2].actual_c = s_exec.target_c - 40.0f;
+    ltc_run(2000, (const float[3]){0.0f, 0.60f, 1.0f}, 0.0f);
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok && s_exec.zones[0].duty < 0.9f, "its neighbour has power left: the ramp does not wait for the lost zone");
+    ltc_run(900, (const float[3]){0.0f, 1.0f, 1.0f}, 0.0f);
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(!lock_ok && !s_exec.zones[0].rt_own_rail, "at full power now: the ramp waits, before a quarter of an hour of it counts as its need");
+    ltc_run(4000, (const float[3]){0.0f, 1.0f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 1.0, 0.012, "at full power like its neighbour");
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(!lock_ok, "the working zones' mean is 30 C behind: the ramp waits");
+    TEST_CHECK(s_exec.zones[0].rt_own_rail, "a lost zone that needed full power for a quarter of an hour");
+    ltc_run(2000, (const float[3]){0.0f, 0.60f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 1.0, 0.03, "its neighbour has power left again, zone 2 is still at its limit: it stays at the most it gave");
+    s_exec.zones[2].actual_c = s_exec.target_c;
+    ltc_run(2000, (const float[3]){0.0f, 0.60f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.60, 0.012, "no zone behind: the copy again");
+    /* guard 4's hand-off (a weak element at full power): it only follows, and the ramp does not wait for it */
+    s_exec.zones[2].actual_c = s_exec.target_c - 40.0f; s_exec.zones[0].rt_g4 = true;
+    ltc_run(2000, (const float[3]){0.0f, 0.60f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.60, 0.012, "a handed-off zone keeps the copy");
+    ltc_run(2000, (const float[3]){0.0f, 1.0f, 1.0f}, 0.0f);
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok, "and does not hold the ramp");
+    /* nothing learned and a stored model that says half of the neighbour's share: the most it gave (nothing yet) says nothing, so at the kiln's limit it gives full power like its references */
+    ltc_start(20.0f); ltc_run(200, o, 0.0f); ltc_lose(0);
+    g_stub_model_k_dc[0] = 2.0f * g_stub_model_k_dc[1];
+    s_exec.zones[1].actual_c = s_exec.target_c;
+    ltc_run(1500, (const float[3]){0.0f, 1.0f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.50, 0.012, "on the setpoint: the model's half");
+    s_exec.zones[1].actual_c = s_exec.zones[2].actual_c = s_exec.target_c - 40.0f;
+    ltc_run(5, (const float[3]){0.0f, 1.0f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 1.0, 1e-3, "both behind at full power: full power, not half (the whole kiln ended 4.5 cones low)");
+    char *ex = weld_read_stripped("profile_executor.c"); /* the tick has no host seam: its place in it is read */
+    const char *wr = ex ? strstr(ex, "weak_release_exec_tick(&s_exec") : NULL, *lh = wr ? strstr(wr, "ridethru_lock_hold(&lock_ok);") : NULL, *st = wr ? strstr(wr, "s_exec.ramp_lock_held = !lock_ok;") : NULL;
+    TEST_CHECK(lh && st && lh < st, "the tick calls it after the weak-zone release and before the lock's result is stored");
+    free(ex);
+}
+
 static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
 {
     TEST_SECTION("decision 71 -- a dead zone TC with another zone TC working rides through (no GLOBAL, no safety-link fault); the last TC lost keeps FAULTED + the fault");
@@ -7085,18 +7408,18 @@ static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
                    ridethru_pick_neighbor(1, 0x00, 3) < 0, "neighbour pick: nearest working, lower index on a tie, none when nothing works");
     TEST_CHECK((ridethru_mask() & 0x02) != 0, "the status mask names the zone");
 
-    // no valid model on the faulted zone (and, separately, on the neighbour): option C, heat off, never a 1:1 copy
+    // no valid model on the faulted zone (and, separately, on the neighbour) and no learned ratio: the neighbour's own duty, not no heat (LOSTTC-HOLD: a zone without heat ends more than 100 cones under)
     g_stub_model_k_dc[1] = 0.0f;
     g_stub_model_tau_s[1] = 0.0f;
     s_exec.zones[1].rt_ratio_nb = -1;
     s_exec.zones[0].duty = 0.40f;
     ridethru_pass1(want, 1000u);
-    TEST_CHECK(s_exec.zones[1].duty == 0.0f && s_exec.zones[1].rt_no_model && !want[1], "no model on the faulted zone: duty 0");
+    TEST_CHECK(fabsf(s_exec.zones[1].duty - 0.40f) < 1e-6f && !s_exec.zones[1].rt_no_model, "no model on the faulted zone: the neighbour's duty");
     g_stub_model_k_dc[1] = 800.0f; g_stub_model_tau_s[1] = 600.0f;
     g_stub_model_dead_s[0] = 0.0f; /* the neighbour's dead time is missing */
     s_exec.zones[1].rt_ratio_nb = -1;
     ridethru_pass1(want, 1000u);
-    TEST_CHECK(s_exec.zones[1].duty == 0.0f && s_exec.zones[1].rt_no_model, "no valid model on the neighbour: duty 0");
+    TEST_CHECK(fabsf(s_exec.zones[1].duty - 0.40f) < 1e-6f && !s_exec.zones[1].rt_no_model, "no valid model on the neighbour: the neighbour's duty");
 
     // the last working TC lost: the unchanged GLOBAL path
     rt_setup_three_zones();
@@ -9279,6 +9602,14 @@ static void test_fuzzy_prepare_gains_matches_pid_fuzzy_adjust_directly(void)
     TEST_CHECK(out.kp > 1.0f, "POS/large error at STEADY rate must nudge Kp UP, per the rule table");
     TEST_CHECK(out.ki == 0.02f, "POS/large error at STEADY rate must leave Ki UNCHANGED, per the rule table");
     TEST_CHECK(out.kd == 2.0f, "POS/large error at STEADY rate must leave Kd UNCHANGED, per the rule table");
+
+    /* RULEHDR: the same with a rate that is not 0, so the wiring rate = pid_state.d_filtered is judged too. */
+    z.pid_state.d_filtered = model_rate_band;
+    pid_fuzzy_prepare_gains(&z, 0, false, 1.0f, &out);
+    const float steady_kp = expect_kp, steady_ki = expect_ki, steady_kd = expect_kd;
+    pid_fuzzy_adjust(300.0f, model_rate_band, model_error_band, model_rate_band, 1.0f, 0.02f, 2.0f, PID_FUZZY_CONFIDENCE_S_MAX_PCT, &expect_kp, &expect_ki, &expect_kd);
+    TEST_CHECK(expect_kp != steady_kp || expect_ki != steady_ki || expect_kd != steady_kd, "precondition: this rate gives other gains than a steady one");
+    TEST_CHECK(out.kp == expect_kp && out.ki == expect_ki && out.kd == expect_kd, "with a rate, the gains equal a direct pid_fuzzy_adjust() call with that rate");
 }
 
 static void test_fuzzy_prepare_gains_nan_strength_falls_back_to_base_not_large(void)
@@ -10330,7 +10661,7 @@ static void wp6b_run_stalled_gate(s_exec_state_t *ex, float zone0_c, float zone0
 
 static void test_wp6b_arrival_consumers_use_min_shared_own(void)
 {
-    TEST_SECTION("WP6b: dwell target_reached, the arrival gate and the finish-short latch use min(shared, own); a positive "
+    TEST_SECTION("WP6b: the arrival gate and the finish-short latch use min(shared, own); a positive "
                  "trim never delays arrival, a negative trim counts a zone at its own setpoint as arrived");
     static s_exec_state_t ex;
     memset(&ex, 0, sizeof(ex));
@@ -10338,14 +10669,10 @@ static void test_wp6b_arrival_consumers_use_min_shared_own(void)
     ex.zones[0].active = true;
     ex.zones[0].actual_valid = true;
     ex.zones[0].actual_c = 990.0f;
-    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex), "control: 990 C vs 1000 C, no trim: not reached");
     ex.zones[0].trim_applied_c = -15.0f;
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex), "-15 C trim: 990 C is past its own 985 C setpoint: reached");
     ex.zones[0].trim_applied_c = 10.0f;
     ex.zones[0].actual_c = 1005.0f;
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex), "+10 C trim: 1005 C is past the shared 1000 C: reached (no delay)");
     ex.zones[0].actual_c = 990.0f;
-    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex), "+10 C trim: 990 C still short of the shared target");
 
     /* arrival gate: wait while a driving zone is outside the 3 C band below its reference */
     ea_make_heating_profile(&ex);
@@ -10427,9 +10754,9 @@ static void test_wp6b_weak_release_arrival_uses_min_shared_own(void)
     TEST_CHECK(ex.wzr_arr_s[1] > 0.0f, "control: without the trim B at 1202 C is not arrived and accrues");
 }
 
-static void test_wp6b_too_hot_credit_stats_and_status(void)
+static void test_wp6b_too_hot_stats_and_status(void)
 {
-    TEST_SECTION("WP6b: too-hot uses max(shared, own); credit uses min(shared, own); firing stats and status use shared + trim");
+    TEST_SECTION("WP6b: too-hot uses max(shared, own); firing stats and status use shared + trim");
     static s_exec_state_t ex;
     memset(&ex, 0, sizeof(ex));
     ex.target_c = 500.0f;
@@ -10457,22 +10784,6 @@ static void test_wp6b_too_hot_credit_stats_and_status(void)
                    exec_zone_hot_ref_c(&z, 1000.0f) == 1000.0f,
                "zero trim: every reference is exactly the shared target");
 
-    /* dwell credit: behind-schedule against min(shared, own) */
-    {
-        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
-        s_exec.target_c = 626.1f;
-        s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 620.0f; /* inside the 613.05-626.1 band, below the shared target */
-        exec_credit_zone_tick(0, true, 626.1f, 10.0f);
-        TEST_CHECK(s_exec.zones[0].dwell_credit_s > 4.0f, "control: no trim, behind and in band: credit accrues");
-        s_exec.zones[0].dwell_credit_s = 0.0f;
-        s_exec.zones[0].trim_applied_c = -20.0f; /* own 606.1: 620 C is not behind its own setpoint */
-        exec_credit_zone_tick(0, true, 626.1f, 10.0f);
-        TEST_CHECK(s_exec.zones[0].dwell_credit_s == 0.0f, "-20 C trim: a zone past its own setpoint banks no dwell credit");
-        s_exec.zones[0].trim_applied_c = 10.0f;
-        exec_credit_zone_tick(0, true, 626.1f, 10.0f);
-        TEST_CHECK(s_exec.zones[0].dwell_credit_s > 4.0f, "+10 C trim: still behind the shared schedule, credit accrues as without a trim");
-        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
-    }
     /* firing stats: error against shared + trim */
     {
         memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
@@ -10532,7 +10843,7 @@ static void test_wp6b_too_hot_credit_stats_and_status(void)
 }
 
 
-/* ---- WP7a (docs/WITNESS_CONE.md sec 4.6, 7): witness record in s_exec, credit suppression, 300 s duty mean, snapshot ---- */
+/* ---- WP7a (docs/WITNESS_CONE.md sec 4.6, 7): witness record in s_exec, 300 s duty mean, snapshot ---- */
 static char *pe_read_control_source(const char *file)
 {
     char rel[96];
@@ -10559,29 +10870,19 @@ static void wp7a_arm_run(void)
     s_exec.profile.segments[2].target_c = 500.0f;
 }
 
-static void test_wp7a_credit_suppressed_on_witness_segment(void)
+static void test_wp7a_witness_setup_names_the_segment(void)
 {
-    TEST_SECTION("WP7a: dwell credit is not spent on the witness segment (setup alone, and after a record-only apply)");
+    TEST_SECTION("WP7a: witness setup names the witness segment (alone, and a record-only apply keeps it)");
     const profile_exec_state_t saved_state = s_exec.state;
     SemaphoreHandle_t saved_lock = s_exec.lock;
     const uint8_t saved_count = s_exec.profile.segment_count;
     wp7a_arm_run();
-    s_exec.zones[0].active = true;
-    s_exec.zones[0].dwell_credit_s = 400.0f;
-    s_exec.dwell_credit_applied_s = 200.0f;
-    s_exec.dwell_credit_cap_s = 900.0f;
     s_exec.segment_index = 1;
-    TEST_CHECK(exec_dwell_credit_total_spend_s(1) > 500.0f, "control: no witness segment: credit is spent (applied 200 + live top-up 400, under the cap)");
     TEST_CHECK(s_exec.witness_seg == WITNESS_REC_SEG_NONE, "no witness segment before setup");
     double lz0[WITNESS_REC_ZONES] = {0};
     s_exec.dwelling = true;
     TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0), "setup: allowed while RUNNING");
     TEST_CHECK(s_exec.witness_seg == 1, "setup alone names the witness segment (no apply needed)");
-    TEST_CHECK(exec_dwell_credit_total_spend_s(1) == 0.0f, "after setup alone: the spend on the witness segment is 0, the dwell ends at nominal");
-    TEST_CHECK(s_exec.dwell_credit_applied_s == 0.0f, "setup mid-dwell: a credited end in progress moves back to nominal");
-    TEST_CHECK(exec_dwell_credit_total_spend_s(2) > 0.0f || s_exec.zones[0].dwell_credit_s > 0.0f, "other segments still bank credit");
-    s_exec.dwell_credit_applied_s = 200.0f;
-    TEST_CHECK(exec_dwell_credit_total_spend_s(2) > 0.0f, "another segment still spends credit");
     /* a record-only apply: the record changes (an observation commit, no dwell change) but the segment stays named */
     witness_inference_t inf;
     memset(&inf, 0, sizeof(inf));
@@ -10593,13 +10894,9 @@ static void test_wp7a_credit_suppressed_on_witness_segment(void)
     double tgt = 0.0;
     TEST_CHECK(profile_executor_witness_commit(0, &inf, ((uint32_t)s_exec.witness.gen << 16) | s_exec.witness.z[0].zseq, &tgt, NULL),
                "record-only apply commits the observation");
-    TEST_CHECK(s_exec.witness_seg == 1 && exec_dwell_credit_total_spend_s(1) == 0.0f, "after a record-only apply: still suppressed");
-    /* run start clears it (the source wiring is scanned below); a reset record means no suppression */
-    s_exec.witness_seg = WITNESS_REC_SEG_NONE;
-    TEST_CHECK(exec_dwell_credit_total_spend_s(1) > 0.0f, "witness_seg cleared (run start): credit is spent again");
+    TEST_CHECK(s_exec.witness_seg == 1, "after a record-only apply: the segment stays named");
+    s_exec.witness_seg = WITNESS_REC_SEG_NONE; /* run start clears it (the source wiring is scanned below) */
     memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
-    s_exec.dwell_credit_applied_s = 0.0f;
-    s_exec.dwell_credit_cap_s = 0.0f;
     s_exec.dwelling = false;
     s_exec.segment_index = 0;
     s_exec.profile.segment_count = saved_count;
@@ -10762,7 +11059,7 @@ static void test_wp7a_duty_mean_300s(void)
 
 static void test_wp7a_executor_wiring(void)
 {
-    TEST_SECTION("WP7a: executor wiring (credit helper in the dwell block, hot start tick, run-start reset, duty tick)");
+    TEST_SECTION("WP7a: executor wiring (hot start tick, run-start reset, duty tick)");
     char *src = profile_executor_c_read_source();
     TEST_CHECK(src != NULL, "read profile_executor.c");
     if (src) {
@@ -10770,10 +11067,6 @@ static void test_wp7a_executor_wiring(void)
         free(src);
         TEST_CHECK(code != NULL, "strip comments");
         if (code) {
-            TEST_CHECK(strstr(code, "float total_spend_s = exec_dwell_credit_total_spend_s(s_exec.segment_index);") != NULL,
-                       "the dwell block spends credit through the witness-aware helper");
-            TEST_CHECK(strstr(code, "if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f;") != NULL,
-                       "dwell entry zeroes the applied credit on the witness segment");
             TEST_CHECK(strstr(code, "exec_witness_hot_start_tick(); ") != NULL, "the tick re-evaluates the hot start");
             free(code);
         }
@@ -10993,10 +11286,17 @@ static void test_wp6a_executor_wires_trim_tick_before_control_pass(void)
     free(src);
     TEST_CHECK(code != NULL, "strip comments");
     if (code == NULL) return;
-    const char *cap = strstr(code, "z->effective_target_c += delta_c;");
+    const char *cap = strstr(code, "exec_approach_cap_next_target_c(z->effective_target_c");
     const char *trim = strstr(code, "zone_trim_applied_tick(dt_s);");
     const char *ff = strstr(code, "zone_refresh_ff_model_at(zi, zone_commanded_setpoint_c(&s_exec.zones[zi], zi));");
     TEST_CHECK(cap && trim && ff && cap < trim && trim < ff, "zone_trim_applied_tick(dt_s) sits between the two");
+    /* RULEHDR: the shared rules are only as good as what the tick hands them, and their own tests cannot see that. */
+    TEST_CHECK(strstr(code, "if (exec_ramp_lock_zone_held(sensor_ok[zi], s_exec.target_c, s_exec.zones[zi].trim_applied_c, s_exec.zones[zi].actual_c, EXEC_RAMP_LOCK_BAND_C(zi))) {") != NULL,
+               "the ramp lock decides on the zone's own sensor, applied trim, reading and band");
+    TEST_CHECK(strstr(code, "} else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling) ||") != NULL,
+               "the schedule advances while the lock is open or the ramp is stretched");
+    TEST_CHECK(strstr(code, "exec_ramp_step_target_c(s_exec.target_c, seg->target_c, seg->ramp_c_per_hr, stretched_this_tick, stretch_rate_c_per_s, stretch_cap_c, dt_s, &ramp_reached, &ramp_rate_c_per_s)") != NULL,
+               "the ramp step gets this tick's stretch decision, rate and cap");
     free(code);
 }
 
@@ -13992,6 +14292,404 @@ static void test_g4ct_mask_clears(void)
     TEST_CHECK(s_exec.g4_stretch_mask == 0x05 && s_exec.g4_prevon_mask == 0x05 && s_exec.g4_seen_mask == 0x05, "a fresh session clears only its zone's bits");
 }
 
+/* ---- WELD-REPORT: the stuck-on relay check (profile_executor_weld.h, docs/sim/WELD_REPORT_STUDY.md). Driven in production order: arm, then one weld_exec_tick() a second after
+ * guard3_ct_refresh(), then apply_relay() as the zone loop does. ---- */
+enum { WM_HEALTHY = 0, WM_STUCK0, WM_NOISE, WM_NOISE_AT_FLOOR, WM_FALLING, WM_STUCK1, WM_STUCK_ALL };
+static float weld_cur(int mode, int sec, int zone)
+{
+    static const float noise[4] = { 0.0f, 0.5f, 0.2f, 0.4f }, noise_hi[4] = { 1.2f, 1.9f, 1.4f, 2.0f };
+    switch (mode) {
+    case WM_STUCK0: return zone == 0 ? 12.0f : 0.0f;
+    case WM_STUCK1: return zone == 1 ? 12.0f : 0.0f;
+    case WM_STUCK_ALL: return 12.0f;
+    case WM_NOISE: return noise[(sec + zone) & 3];
+    case WM_NOISE_AT_FLOOR: return noise_hi[(sec + zone) & 3];
+    case WM_FALLING: return 20.0f * expf(-(float)sec / 10.0f); /* the tail of the last firing's current */
+    default: return 0.0f;
+    }
+}
+typedef struct { int end_s; int verdict; bool verified; bool gate_ok; uint8_t stuck_mask; } weld_play_t;
+/* nzones sensors (zone i has own CT i), all zones active; K4 known closed from second k4_at on (k4_closed_s counts from there) */
+static weld_play_t weld_play(int mode, int nzones, int k4_at, uint32_t age_ms, int max_s)
+{
+    weld_play_t r = { 0, WELD_PENDING, false, true, 0 };
+    g3_wiring_reset();
+    for (int z = 0; z < nzones; z++) { g_stub_g3_ct_mask[z] = (uint8_t)(1u << z); s_exec.zones[z].active = true; }
+    g_stub_relay_mask[0] = 0x01u;
+    exec_weld_arm_start();
+    for (int sec = 1; sec <= max_s; sec++) {
+        g3_link(true, age_ms, weld_cur(mode, sec, 0), weld_cur(mode, sec, 1), weld_cur(mode, sec, 2));
+        s_exec.k4_closed_s = sec >= k4_at ? (float)(sec - k4_at) : 0.0f;
+        if (s_exec.weld.phase == WELD_START) {
+            guard3_ct_refresh();
+            const int v = weld_exec_tick(1.0f, s_exec.k4_closed_s);
+            if (v != WELD_PENDING) { r.verdict = v; r.end_s = sec; r.verified = s_exec.weld.verified; r.stuck_mask = s_exec.weld.stuck_mask; }
+        }
+        s_exec.zones[0].relay_commanded_on = false;
+        apply_relay(0, true);
+        if (s_exec.zones[0].relay_commanded_on == weld_holding(&s_exec.weld)) r.gate_ok = false; /* on exactly when not holding */
+        if (r.verdict != WELD_PENDING) break;
+    }
+    g_stub_relay_mask[0] = 0;
+    return r;
+}
+static void test_weld_start_check(void)
+{
+    TEST_SECTION("WELD-REPORT: the start check (every zone relay held off, own sensors read, a stuck-on relay refuses the start, nothing else ever does)");
+    weld_play_t r;
+    r = weld_play(WM_HEALTHY, 1, 3, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_CLEAR && r.verified && r.end_s >= 5 && r.end_s <= 8 && r.gate_ok, "healthy start with a sensor: the relays wait for K4 (closed at 3 s) and two settled looks, then go; verified, no refusal");
+    r = weld_play(WM_HEALTHY, 1, 8, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_CLEAR && r.verified && r.end_s >= 10 && r.end_s <= 13 && r.gate_ok, "K4 slow by 5 s: the check starts when K4 is known closed, the start waits that long and is never refused");
+    r = weld_play(WM_STUCK0, 1, 3, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_STUCK && r.stuck_mask == 0x01 && r.end_s >= 14 && r.end_s <= 17 && r.gate_ok, "12 A with every relay off for 10 s after K4 closed: stuck on, zone 1 named, the relays were held off the whole time");
+    r = weld_play(WM_STUCK0, 1, 8, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_STUCK && r.stuck_mask == 0x01 && r.end_s <= 20, "stuck relay, K4 slow by 5 s: still found inside the 20 s the check may take");
+    r = weld_play(WM_STUCK1, 3, 3, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_STUCK && r.stuck_mask == 0x02, "three zones with sensors, only zone 2 stuck: only zone 2 is named");
+    r = weld_play(WM_STUCK_ALL, 3, 3, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_STUCK && r.stuck_mask == 0x07, "all three stuck: all three named in the same verdict");
+    r = weld_play(WM_NOISE, 3, 3, 500u, 40);
+    TEST_CHECK(r.verdict == WELD_CLEAR && r.verified && r.gate_ok, "a noisy sensor (0.5 A of noise, nothing at the floor): cleared at once, never refused");
+    r = weld_play(WM_NOISE_AT_FLOOR, 1, 3, 500u, 60);
+    TEST_CHECK(r.verdict == WELD_CLEAR && !r.verified && r.stuck_mask == 0 && r.end_s <= 20 && r.gate_ok, "a sensor that flickers across the floor (1.2 to 2.0 A): never steady for 10 s: the check ends unverified inside 20 s, no refusal");
+    r = weld_play(WM_STUCK0, 1, 3, 60000u, 60);
+    TEST_CHECK(r.verdict == WELD_CLEAR && !r.verified && r.stuck_mask == 0 && r.end_s <= 20 && r.gate_ok, "stale link data (12 A shown, 60 s old): no evidence either way: unverified, inside 20 s, never refused");
+    r = weld_play(WM_FALLING, 1, 3, 500u, 60);
+    TEST_CHECK(r.verdict == WELD_CLEAR && r.stuck_mask == 0 && r.end_s <= 20, "a start right after a stop: the reading falls from 20 A with a 10 s time constant: never judged stuck");
+    r = weld_play(WM_STUCK0, 1, 100, 500u, 60);
+    TEST_CHECK(r.verdict == WELD_CLEAR && !r.verified && r.end_s == 20 && r.gate_ok, "K4 never known closed: the zone relays wait 20 s at most, then the start goes on unchecked (heat is blocked anyway while K4 is open), never refused");
+    /* a kiln without any usable sensor: nothing is armed, nothing waits */
+    g3_wiring_reset();
+    g3_stub_params(false, 0, 0.0f, false, false);
+    s_exec.zones[0].active = true;
+    s_exec.weld_notice_mask = 0x01;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_OFF && !s_exec.weld_end_pending && s_exec.weld_notice_mask == 0, "no current sensor installed: no check, no wait, no end check; an old notice is not carried on");
+    /* a sensor that belongs to two zones (shared) is no evidence for either; an unassigned zone has none */
+    g3_wiring_reset();
+    g_stub_g3_ct_mask[0] = 0x01u; g_stub_g3_ct_mask[1] = 0x01u; g_stub_g3_ct_mask[2] = 0x00u;
+    s_exec.zones[0].active = s_exec.zones[1].active = s_exec.zones[2].active = true;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_OFF, "two zones share sensor 1, the third has none: nothing is looked at, nothing waits");
+    g_stub_g3_ct_mask[2] = 0x04u;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_START, "the third zone has its own sensor: only that zone is looked at");
+    g3_link(true, 500u, 12.0f, 12.0f, 0.0f); /* the shared sensor shows current; the zone with its own sensor does not */
+    s_exec.k4_closed_s = 5.0f;
+    guard3_ct_refresh();
+    int v = WELD_PENDING;
+    for (int i = 0; i < 6 && v == WELD_PENDING; i++) v = weld_exec_tick(1.0f, 5.0f);
+    TEST_CHECK(v == WELD_CLEAR && s_exec.weld.stuck_mask == 0, "current on the shared sensor is never read as a stuck relay of either zone");
+    /* an autotune start is checked like a firing start but has no end check (the engine owns its end) */
+    g3_wiring_reset();
+    s_exec.zones[0].active = true;
+    s_exec.at_run = true;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_START && !s_exec.weld_end_pending, "autotune start: checked at the start, no end check");
+    s_exec.at_run = false;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_START && s_exec.weld_end_pending && s_exec.k4_closed_s == 0.0f && !s_exec.k4_seen, "firing start: checked, end check pending, the K4 timer counts again from this start");
+    g3_wiring_done();
+}
+/* The decision uses the absolute floor only: a stored normal current of any size changes nothing (BRIEF: no decision uses a stored normal as a ratio). */
+static void test_weld_never_reads_a_stored_normal(void)
+{
+    TEST_SECTION("WELD-REPORT: the verdict does not read the stored normal current or the Pico's i_present");
+    for (int v = 0; v < 3; v++) {
+        g3_wiring_reset();
+        g3_stub_params(true, 1, v == 0 ? 0.0f : (v == 1 ? 20.0f : 0.5f), true, false); /* i_present: none / 20 A / 0.5 A */
+        g_stub_ctn_norm[0] = v == 2 ? 0.0f : 18.0f; g_stub_ctn_measured[0] = v != 2;
+        s_exec.zones[0].active = true;
+        exec_weld_arm_start();
+        g3_link(true, 500u, 6.0f, 0.0f, 0.0f); /* 6 A: far above the 1.5 A floor, far under half of a 20 A normal */
+        int verdict = WELD_PENDING;
+        for (int sec = 1; sec <= 20 && verdict == WELD_PENDING; sec++) { s_exec.k4_closed_s = (float)sec; guard3_ct_refresh(); verdict = weld_exec_tick(1.0f, (float)sec); }
+        TEST_CHECK(verdict == WELD_STUCK && s_exec.weld.stuck_mask == 0x01, "6 A with every relay off is stuck whatever the stored normal and i_present say");
+    }
+    memset(g_stub_ctn_norm, 0, sizeof(g_stub_ctn_norm)); memset(g_stub_ctn_measured, 0, sizeof(g_stub_ctn_measured));
+    g3_wiring_done();
+}
+/* The first pulse after the start check: the minimum on-time counts from when the contacts close, as after a load-cap denial, whatever part of the window the check used up. Order as in the RUNNING tick: the pulse
+ * decision, the check's tick, exec_weld_hold_pulses(), apply_relay(). */
+static void test_weld_first_pulse_is_whole(void)
+{
+    TEST_SECTION("WELD-REPORT: the first pulse after the start check is never shorter than the 10 s minimum on-time, and no relay switch is counted while the check holds");
+    const heater_output_cfg_t cfg = { .window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 2000u };
+    for (int hold_s = 3; hold_s <= 14; hold_s++) {
+        g3_wiring_reset();
+        g_stub_relay_mask[0] = 0x01u;
+        s_exec.zones[0].active = true;
+        exec_weld_arm_start();
+        zone_runtime_t *z = &s_exec.zones[0];
+        memset(&z->heater_state, 0, sizeof(z->heater_state));
+        int first_on = 0, on_s = 0, first_run = 0;
+        for (int sec = 1; sec <= 58; sec++) { /* one window: duty 0.2 = 12 s */
+            bool want[MAX31856_CHANNEL_COUNT] = { false }, before[MAX31856_CHANNEL_COUNT] = { false };
+            uint32_t cycles[MAX31856_CHANNEL_COUNT] = { 0 };
+            before[0] = z->heater_state.relay_on;
+            cycles[0] = z->heater_state.cycle_count;
+            want[0] = heater_output_duty(&z->heater_state, &cfg, 0.2f, 1000u);
+            if (sec >= hold_s) s_exec.weld.phase = WELD_OFF; /* the check ends in this tick */
+            exec_weld_hold_pulses(want, before, cycles);
+            apply_relay(0, want[0]);
+            TEST_CHECK(z->heater_state.relay_on == z->relay_commanded_on, "the pulse state and the contact agree on every tick");
+            if (z->relay_commanded_on) { on_s++; if (!first_on) first_on = sec; }
+            else if (first_on && !first_run) first_run = on_s;
+        }
+        if (hold_s <= 12) {
+            TEST_CHECK(first_on == hold_s && first_run >= 10 && first_run <= 12, "the check ends inside the pulse: the contacts close in that same tick and stay closed for at least 10 s");
+            TEST_CHECK(z->heater_state.cycle_count == 2u, "one switch on, one off");
+        } else {
+            TEST_CHECK(first_on == 0 && z->heater_state.cycle_count == 0u, "the pulse was over before the check: nothing this window");
+        }
+    }
+    g_stub_relay_mask[0] = 0;
+    memset(&s_exec.zones[0].heater_state, 0, sizeof(s_exec.zones[0].heater_state));
+    g3_wiring_done();
+}
+/* The refused start: FAULTED with every relay off and K4 given back, the notice kept, the plain-words text; and a later start that looks and finds nothing clears it. */
+static void test_weld_refusal_and_notice(void)
+{
+    TEST_SECTION("WELD-REPORT: a refused start ends FAULTED, relays off, K4 given back; the notice (status weld_mask) stays until a start check finds nothing");
+    reset_relay_claim_test_state();
+    arm_heat_enable_as_if_running();
+    g3_wiring_reset();
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.zones[1].active = true;
+    g_stub_g3_ct_mask[1] = 0x02u;
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.claimed_relay_mask = 0x01;
+    snprintf(g_stub_zone_name[1], sizeof g_stub_zone_name[1], "Bottom");
+    TEST_CHECK(heat_enable_is_granted(), "setup: K4 granted");
+    exec_weld_refuse(0x02);
+    heat_enable_service_pending_release();
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_FAULTED && s_exec.fault_zone == 1 && s_exec.fault_guard == THERMAL_GUARD_TRIP_NONE, "FAULTED, zone 2 named, no guard number");
+    TEST_CHECK(strcmp(s_exec.fault_reason, "Bottom: relay stuck on. Breaker off, replace relay. Not started") == 0, "fault text: the shared sentence, then 'Not started'");
+    TEST_CHECK(!heat_enable_is_granted(), "K4 is given back (the claim is released)");
+    TEST_CHECK(s_exec.weld_notice_mask == 0x02, "the notice names zone 2");
+    s_exec.paused_run = true; /* as profile_executor_resume() leaves it */
+    exec_weld_refuse(0x02);
+    TEST_CHECK(strcmp(s_exec.fault_reason, "Bottom: relay stuck on. Breaker off, replace relay. Not resumed") == 0, "after a pause the text says 'Not resumed': the firing had started");
+    s_exec.paused_run = false;
+    profile_exec_status_t st;
+    memset(&st, 0, sizeof(st));
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.weld_mask == 0x02, "status weld_mask carries it");
+    /* it stays over the idle state and over a start that cannot check (no sensor)... no: an unchecked start drops it (see the first test); a checked start keeps it until it looks */
+    s_exec.state = PROFILE_EXEC_IDLE;
+    memset(&st, 0, sizeof(st));
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.weld_mask == 0x02, "idle after the refusal: still told");
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld_notice_mask == 0x02 && s_exec.weld.phase == WELD_START, "a new start arms the check and keeps the notice until the check has looked");
+    g3_link(true, 500u, 0.0f, 0.0f, 0.0f);
+    int v = WELD_PENDING;
+    for (int sec = 1; sec <= 12 && v == WELD_PENDING; sec++) { guard3_ct_refresh(); v = weld_exec_tick(1.0f, (float)sec); if (v == WELD_CLEAR) s_exec.weld_notice_mask &= (uint8_t)~s_exec.weld.clear_mask; } /* as the RUNNING tick does */
+    TEST_CHECK(v == WELD_CLEAR && s_exec.weld_notice_mask == 0, "the next start check looks, reads nothing, and the notice is gone");
+    /* a run that does not use the stuck zone says nothing about it: the notice stays, with and without sensors on the zones it does use */
+    s_exec.weld_notice_mask = 0x02;
+    g_stub_relay_mask[1] = 0x02u; /* the kiln still has zone 2 and its relay */
+    s_exec.zones[1].active = false;
+    s_exec.zones[0].active = true;
+    g_stub_g3_ct_mask[0] = 0x01u;
+    exec_weld_arm_start();
+    v = WELD_PENDING;
+    for (int sec = 1; sec <= 12 && v == WELD_PENDING; sec++) { guard3_ct_refresh(); v = weld_exec_tick(1.0f, (float)sec); if (v == WELD_CLEAR) s_exec.weld_notice_mask &= (uint8_t)~s_exec.weld.clear_mask; }
+    TEST_CHECK(v == WELD_CLEAR && s_exec.weld.verified && s_exec.weld_notice_mask == 0x02, "a firing of zone 1 only, checked and clean: zone 2's notice stays");
+    g_stub_g3_ct_mask[0] = 0x00u;
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld.phase == WELD_OFF && s_exec.weld_notice_mask == 0x02, "a firing of zone 1 only, no sensor there: zone 2's notice stays");
+    g_stub_relay_mask[1] = 0u; /* zone 2 was removed, turned into a monitor or an extra output, or another kiln was selected */
+    exec_weld_arm_start();
+    TEST_CHECK(s_exec.weld_notice_mask == 0, "the kiln has no zone 2 heater relay any more: nothing could ever look at it, the next start drops the notice");
+    g3_wiring_done();
+}
+/* The end of a firing: K4 is kept for the end check; healthy zones with nothing indicating current open K4 at once, a falling tail within the window, a stuck relay is told. */
+enum { WE_NONE = 0, WE_PICO_TRIP, WE_FAULT_SRC, WE_OFF_FAILED, WE_RELAY_ON, WE_OTHER_OWNER, WE_SLOW_TICKS, WE_PICO_REBOOT, WE_PICO_REBOOT_UNKNOWN };
+static int weld_end_play_ex(int mode, int nzones, int max_s, bool *k4_held_at_start, int event, int event_s)
+{
+    reset_relay_claim_test_state();
+    arm_heat_enable_as_if_running();
+    g3_wiring_reset();
+    s_exec.lock = xSemaphoreCreateMutex();
+    for (int z = 0; z < nzones; z++) { g_stub_g3_ct_mask[z] = (uint8_t)(1u << z); s_exec.zones[z].active = true; }
+    s_exec.claimed_relay_mask = 0x01;
+    s_exec.state = PROFILE_EXEC_DONE;
+    s_exec.weld_end_pending = true;
+    release_profile_relay_claim(); /* the DONE transition's own release */
+    *k4_held_at_start = heat_enable_is_granted();
+    int open_s = -1;
+    static int dummy_io;
+    s_exec.io = (kiln_io_t *)&dummy_io;
+    s_exec.zones[0].relay_mask = 0x01u;
+    const int step = event == WE_SLOW_TICKS ? event_s : 1;
+    for (int sec = step; sec <= max_s; sec += step) {
+        g_test_stub_tick += pdMS_TO_TICKS(1000u * (unsigned)step);
+        const bool ev = sec >= event_s;
+        if (ev && event == WE_FAULT_SRC) s_test_relay_authority_blocked = true;
+        if (ev && event == WE_OFF_FAILED) s_exec.zone_off_pending_mask = 0x01u;
+        if (ev && event == WE_RELAY_ON) g_stub_relay_shadow = 0x01u;
+        if (ev && event == WE_OTHER_OWNER) (void)heat_enable_acquire(HEAT_ENABLE_CLAIMANT_SWEEP);
+        if (sec == 1 && event >= WE_PICO_REBOOT) heat_enable_note_pico_boot(1u, true, 0u, 1000u);
+        if (ev && event == WE_PICO_REBOOT) heat_enable_note_pico_boot(2u, true, SAFETY_LINK_DIAG_BOOT_WATCHDOG, 5000u);
+        if (ev && event == WE_PICO_REBOOT_UNKNOWN) heat_enable_note_pico_boot(2u, false, 0u, 5000u);
+        g3_link(true, 500u, weld_cur(mode, sec, 0), weld_cur(mode, sec, 1), weld_cur(mode, sec, 2));
+        if (!exec_weld_end_tick(ev && event == WE_PICO_TRIP)) heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE); /* as exec_not_running_tick_tail() does */
+        heat_enable_service_pending_release(); /* the deferred release send */
+        if (!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE)) { open_s = sec; break; }
+    }
+    s_test_relay_authority_blocked = false;
+    g_stub_relay_shadow = 0;
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_SWEEP);
+    heat_enable_service_pending_release();
+    s_exec.io = NULL;
+    return open_s;
+}
+static int weld_end_play(int mode, int nzones, int max_s, bool *k4_held_at_start)
+{
+    return weld_end_play_ex(mode, nzones, max_s, k4_held_at_start, WE_NONE, 0);
+}
+/* What ends the hold at once: a trip or a fault, a relay whose OFF failed or that is on, another owner; and it is bounded in real time, also when the control task has stopped (the watchdog's way out). */
+static void test_weld_end_hold_is_cut_short(void)
+{
+    TEST_SECTION("WELD-REPORT: the end hold of K4 ends at once on a trip, a fault or a lost link, a failed OFF write, a zone relay switched on, another heat owner; and it is bounded in real time");
+    static const struct { int ev; const char *what; } c[7] = {
+        { WE_PICO_TRIP, "a Pico trip (emergency stop) in second 4 opens K4 in second 4, no notice" },
+        { WE_FAULT_SRC, "a fault source or a lost link in second 4 opens K4 in second 4, no notice" },
+        { WE_OFF_FAILED, "a zone relay whose OFF write failed: K4 opens at once, and the current is not called a stuck relay" },
+        { WE_RELAY_ON, "a zone relay switched on after the end: K4 opens at once, no notice" },
+        { WE_OTHER_OWNER, "a current sweep that starts in the window: the firing gives its claim back at once, no notice" },
+        { WE_PICO_REBOOT_UNKNOWN, "a safety processor that restarted in the window and has not said why: the claim is given back at once, no notice" },
+        { WE_PICO_REBOOT, "a safety processor that restarts in the window: the claim is given back at once, no notice" } };
+    bool held = false;
+    for (int k = 0; k < 7; k++) {
+        const int open_s = weld_end_play_ex(WM_STUCK0, 1, 30, &held, c[k].ev, 4);
+        TEST_CHECK(held && open_s == 4 && s_exec.weld_notice_mask == 0 && !s_exec.weld_end_pending, c[k].what);
+    }
+    (void)heat_enable_acquire(HEAT_ENABLE_CLAIMANT_PROFILE);
+    TEST_CHECK(heat_enable_reboot_hold(), "and the next start still sees that the safety processor restarted");
+    /* a reset or an update that starts in the window */
+    (void)weld_end_play_ex(WM_STUCK0, 1, 2, &held, WE_NONE, 0);
+    TEST_CHECK(held && heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE) && s_exec.weld_end_pending, "setup: K4 held, 2 s into the window");
+    g_test_stub_semaphore_take_default = pdTRUE; /* the stub's mutex is taken, not timed out */
+    TEST_CHECK(profile_executor_weld_end_cancel(), "a restart of the board: the look is ended");
+    TEST_CHECK(!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE) && !s_exec.weld_end_pending, "and K4 is given back at once");
+    TEST_CHECK(!profile_executor_weld_end_cancel(), "nothing held any more");
+    (void)weld_end_play_ex(WM_STUCK0, 1, 2, &held, WE_NONE, 0);
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    TEST_CHECK(!profile_executor_weld_end_cancel() && heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE), "it never takes a running firing's K4");
+    s_exec.state = PROFILE_EXEC_DONE;
+    (void)profile_executor_weld_end_cancel();
+    g_test_stub_semaphore_take_default = pdFALSE;
+    const int slow = weld_end_play_ex(WM_STUCK0, 1, 90, &held, WE_SLOW_TICKS, 5);
+    TEST_CHECK(held && slow > 0 && slow <= 15, "ticks that take 5 s each: the 12 s are real seconds, not 12 ticks");
+    /* the control task stopped: only the watchdog runs */
+    (void)weld_end_play_ex(WM_STUCK0, 1, 2, &held, WE_NONE, 0);
+    TEST_CHECK(heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE) && s_exec.weld_end_pending, "setup: K4 held, 2 s into the window");
+    exec_weld_end_backstop(false);
+    TEST_CHECK(heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE), "the watchdog leaves a running check alone");
+    g_test_stub_tick += pdMS_TO_TICKS(14000u);
+    exec_weld_end_backstop(false);
+    TEST_CHECK(!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE) && !s_exec.weld_end_pending, "no control tick for 14 s more: the watchdog gives K4 back");
+    (void)weld_end_play_ex(WM_STUCK0, 1, 2, &held, WE_NONE, 0);
+    exec_weld_end_backstop(true);
+    TEST_CHECK(!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE), "a stale control tick or a Pico trip seen by the watchdog: at once");
+    (void)weld_end_play_ex(WM_STUCK0, 1, 2, &held, WE_NONE, 0);
+    s_exec.state = PROFILE_EXEC_RUNNING; /* a new firing started in the window: the claim is its own now */
+    g_test_stub_tick += pdMS_TO_TICKS(60000u);
+    exec_weld_end_backstop(true);
+    TEST_CHECK(heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE), "a new firing's K4 is never taken by the old end check");
+    s_exec.state = PROFILE_EXEC_DONE;
+    exec_weld_end_backstop(true);
+    heat_enable_service_pending_release();
+    g3_wiring_done();
+}
+static void test_weld_end_check(void)
+{
+    TEST_SECTION("WELD-REPORT: the end of a firing (K4 kept for the end check, at most the window; nothing at the first look = no delay; a stuck relay is told)");
+    bool held = false;
+    int open_s = weld_end_play(WM_HEALTHY, 1, 30, &held);
+    TEST_CHECK(held && open_s == 1 && s_exec.weld_notice_mask == 0, "healthy zone reading 0 A at the first look: K4 stays held through the end transition and opens on the first tick: no delay");
+    open_s = weld_end_play(WM_NOISE, 3, 30, &held);
+    TEST_CHECK(held && open_s == 1 && s_exec.weld_notice_mask == 0, "noise under the floor on three zones: no delay either");
+    open_s = weld_end_play(WM_FALLING, 1, 30, &held);
+    TEST_CHECK(held && open_s >= 2 && open_s <= 13 && s_exec.weld_notice_mask == 0, "the last pulse's current falling with a 10 s time constant: K4 opens when the window ends (12 s at most), no notice");
+    open_s = weld_end_play(WM_STUCK0, 1, 30, &held);
+    TEST_CHECK(held && open_s >= 10 && open_s <= 13 && s_exec.weld_notice_mask == 0x01, "a relay stuck on after the firing: K4 opens after the window, the notice names zone 1");
+    open_s = weld_end_play(WM_STUCK_ALL, 3, 30, &held);
+    TEST_CHECK(open_s <= 13 && s_exec.weld_notice_mask == 0x07, "three stuck zones: all named");
+    /* no sensor: no end check armed at the start, K4 released by the transition itself */
+    reset_relay_claim_test_state();
+    arm_heat_enable_as_if_running();
+    g3_wiring_reset();
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.state = PROFILE_EXEC_DONE;
+    s_exec.weld_end_pending = false;
+    release_profile_relay_claim();
+    heat_enable_service_pending_release();
+    TEST_CHECK(!heat_enable_is_granted(), "a firing that was not checked: the DONE transition releases K4 as before");
+    /* a halt or a fault during the hold does not wait, and a pause gave K4 back already */
+    reset_relay_claim_test_state();
+    arm_heat_enable_as_if_running();
+    g3_wiring_reset();
+    s_exec.state = PROFILE_EXEC_FAULTED; /* not DONE: the transition releases at once */
+    s_exec.weld_end_pending = true;
+    release_profile_relay_claim();
+    heat_enable_service_pending_release();
+    TEST_CHECK(!heat_enable_is_granted(), "a FAULTED end releases K4 at once, whatever the end check says");
+    g3_wiring_done();
+}
+
+/* WELD-REPORT: the executor task loop is not host-drivable, so its wiring is pinned by a scan of the comment-stripped sources: the start check ticks right after the per-tick CT refresh and before the zone loop,
+ * apply_relay() holds the relays while it runs, a run start and a resume arm it, the end tick sits in the not-running tail before the K4 backstop, and the DONE end keeps K4 only for a checked firing. */
+static char *weld_read_stripped(const char *rel)
+{
+    char c1[160], c2[160], c3[160];
+    snprintf(c1, sizeof c1, "../drivers/control/%s", rel);
+    snprintf(c2, sizeof c2, "App/drivers/control/%s", rel);
+    snprintf(c3, sizeof c3, "firmware/KilnFW/App/drivers/control/%s", rel);
+    const char *cand[3] = { c1, c2, c3 };
+    char *t = test_read_source_anchored(__FILE__, c1, cand, 3);
+    if (!t) return NULL;
+    char *code = pe_strip_c_comments(t);
+    free(t);
+    return code;
+}
+static void test_weld_call_sites(void)
+{
+    TEST_SECTION("WELD-REPORT: call sites (tick after the CT refresh and before the zone loop; relay hold in apply_relay; arm at run start and resume; end tick before the K4 backstop)");
+    char *ex = weld_read_stripped("profile_executor.c");
+    char *run = weld_read_stripped("profile_executor_run.c");
+    char *stat = weld_read_stripped("profile_executor_status.c");
+    char *rio = weld_read_stripped("profile_executor_relay_io.c");
+    TEST_CHECK(ex && run && stat && rio, "sources readable");
+    if (ex && run && stat && rio) {
+        const char *tick = strstr(ex, "weld_exec_tick(dt_s, s_exec.k4_closed_s)");
+        const char *refresh = tick ? strstr((tick - ex > 200) ? tick - 200 : ex, "guard3_ct_refresh();") : NULL;
+        const char *loop = tick ? strstr(tick, "for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && !run_faulted_this_tick; zi++)") : NULL;
+        TEST_CHECK(refresh && tick && loop && refresh < tick && tick < loop, "the start check ticks once per RUNNING tick right after guard3_ct_refresh(), before the zone loop");
+        const char *hold = tick ? strstr(tick, "exec_weld_hold_pulses(want_relay_on, relay_on_before_tick, cycles_before_tick);") : NULL;
+        TEST_CHECK(hold && loop && hold < loop, "the held pulses are rewound after the check's tick and before the zone loop");
+        TEST_CHECK(strstr(ex, "exec_weld_refuse(s_exec.weld.stuck_mask);") != NULL, "a stuck verdict refuses the start through exec_weld_refuse()");
+        const char *endt = strstr(ex, "if (!exec_weld_end_tick(pre_lock_pico_tripped)) heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE);");
+        TEST_CHECK(strstr(ex, "exec_weld_end_backstop(tick_stale || safety_processor_tripped || safety_link_silent_30s);") != NULL, "the watchdog task runs the second way out of the end hold");
+        TEST_CHECK(strstr(ex, "s_exec.weld_notice_mask &= (uint8_t)~s_exec.weld.clear_mask;") != NULL, "a start check clears only the notices of the zones it looked at");
+        TEST_CHECK(endt != NULL, "the not-running tail runs the end tick before the K4 backstop");
+        TEST_CHECK(strstr(run, "exec_weld_arm_start();") != NULL, "profile_executor_run() arms the start check (firing, power-loss resume and autotune start all come through it)");
+        TEST_CHECK(strstr(stat, "exec_weld_arm_start();") != NULL, "profile_executor_resume() arms the start check (the pause gave K4 back)");
+        TEST_CHECK(strstr(rio, "if (want_on && weld_holding(&s_exec.weld))") != NULL, "apply_relay() holds a zone relay off while the start check runs");
+        TEST_CHECK(strstr(rio, "if (s_exec.state == PROFILE_EXEC_DONE && s_exec.weld_end_pending) {") != NULL, "release_profile_relay_claim() keeps K4 only at the DONE end of a checked firing");
+    }
+    free(ex); free(run); free(stat); free(rio);
+    char *tl = weld_read_stripped("../persist/telemetry_log.c");
+    TEST_CHECK(tl != NULL, "telemetry_log.c readable");
+    if (tl) {
+        TEST_CHECK(strstr(tl, "if ((fst->weld_mask & wb) && !(weld_prev & wb)) {") != NULL && strstr(tl, "EVENT_CODE_FIRING_WELD") != NULL, "telemetry_log emits one history event when a zone bit of the weld notice appears");
+    }
+    free(tl);
+}
+
 /* ctnormdrift: the stored-normal drift notice, driven through guard3_fill_input() exactly as the executor tick does (1 s per call). */
 static void ctn_setup(float stored_a, float live_a)
 {
@@ -15018,6 +15716,7 @@ static void test_nocur_never_gates(void)
         "out->ct_none_mask = (uint8_t)(s_exec.ncn_mask & 0x07u);",
         "if (s_exec.ncn_acc_s[zi] >= NOCUR_SET_S) {", "s_exec.ncn_mask |= bit;", "s_exec.ncn_mask = 0;", "s_exec.ncn_seen_mask = 0;", "s_exec.ncn_ok_mask = 0;",
         "void profile_executor_ncn_run_start(void)", "profile_executor_ncn_run_start();",
+        "s_exec.k4_closed_s = 0.0f;", "const int wv = weld_exec_tick(dt_s, s_exec.k4_closed_s);", /* WELD-REPORT: the stuck-on relay check reads the K4 timer (when to start looking) and restarts it at a start; it is no input to a guard */
         "if (ct_none_zones != 0u && (ct_none_zones & (uint8_t)(ct_none_zones - 1u)) != 0u && (uint8_t)(s_exec.ncn_ok_mask & 0x07u) == ct_none_zones) {",
         "if (s_exec.ncn_estop) out->ct_none_mask |= 0x40u;",
         "const uint8_t ct_none_zones = out->ct_none_mask;",
@@ -15975,6 +16674,7 @@ static void j7d_tick(j7d_t *d, bool j7_ok)
         if (escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid for 3 consecutive reads")) d->escalated_true = true;
     }
     if (s_exec.state != PROFILE_EXEC_RUNNING || z->faulted || g_set_fault_source_calls != 0 || s_exec.global_fault_source != 0) d->fault_seen = true;
+    for (uint8_t k = 0; k < 3; k++) ltc_relay(k, s_exec.zones[k].duty); /* what the relays do with the duties */
 }
 
 static void j7d_run(j7d_t *d, unsigned secs, bool j7_ok)
@@ -17448,7 +18148,7 @@ static void test_holdclock_b2_review(void)
         bool g = arrival_gate_tick(&ex, true, 100, 1.0f);
         bool tw = hold_clock_wait_tick(&ex, g);
         if (!tw) elapsed++;
-        if (exec_dwell_done(false, tw, elapsed, 600, 600, false)) done_t = t;
+        if (exec_dwell_done(false, tw, elapsed, 600)) done_t = t;
     }
     TEST_CHECK(done_t == 100 + 599, "exec_dwell_done fires 600 s after the median arrival, with the gate still waiting until 400 s");
 
@@ -20665,8 +21365,8 @@ static void peak_end_set_cones(uint8_t zi, double cones)
 static void test_ea_c3_arrival_gate(void)
 {
     TEST_SECTION("EA C3: arrival-gated hold -- waits until arrival, overshoot never blocks, a settled zone counts, "
-                 "budget exhaustion opens the gate and records the shortfall, stretch off is inert, credit "
-                 "is not spent while gated, the gate budget lives in arrival_wait_s with a 2x overall cap");
+                 "budget exhaustion opens the gate and records the shortfall, stretch off is inert, "
+                 "the gate budget lives in arrival_wait_s with a 2x overall cap");
     static s_exec_state_t ex;
     ea_make_heating_profile(&ex);
     // Planned lower bound: ramp 980 C at 100 C/h = 35280 s + dwell 600 s + cool ramp 400 C/h... all >0.
@@ -20894,11 +21594,11 @@ static void test_ea_c3_arrival_gate(void)
     g_stub_zone_is_on_off[2] = false;
     TEST_CHECK_NEAR(ex.target_shortfall_c, 60.0f, 1e-3f, "max over the driving zones; an on/off zone is ignored");
 
-    // Dwell credit is not spent while gated: the credited early exit and the nominal exit both wait.
-    TEST_CHECK(!exec_dwell_done(false, true, 10000u, 600u, 0u, true), "gate waiting blocks even a credited exit");
-    TEST_CHECK(exec_dwell_done(false, false, 600u, 600u, 600u, false), "gate open: nominal exit as before");
-    TEST_CHECK(exec_dwell_done(false, false, 100u, 600u, 100u, true), "gate open: credited exit as before");
-    TEST_CHECK(!exec_dwell_done(true, false, 600u, 600u, 0u, true), "too-hot hold as before");
+    // The arrival gate blocks the programmed hold's end.
+    TEST_CHECK(!exec_dwell_done(false, true, 10000u, 600u), "gate waiting blocks the hold's end");
+    TEST_CHECK(exec_dwell_done(false, false, 600u, 600u), "gate open: nominal exit as before");
+    TEST_CHECK(!exec_dwell_done(false, false, 599u, 600u), "gate open, one second short: no exit (no credit shortens a hold)");
+    TEST_CHECK(!exec_dwell_done(true, false, 600u, 600u), "too-hot hold as before");
 
     // Resume keeps the budget: the gate is a pure function of arrival_wait_s/stretch_total_s, which only
     // profile_executor_run() resets (pause/resume never touch them).
@@ -21014,7 +21714,7 @@ static void test_ramp_assist_stretch_tick_requires_ramping_and_locked(void)
 
     ramp_assist_stretch_tick(&ex, 2, true, /*ramping_now*/ false, /*lock_held_now*/ true, 5.0f);
     TEST_CHECK(ex.stretch_total_s == 0.0f, "not ramping (e.g. dwelling) must not accumulate -- "
-              "sec 7.3's dwell credit is a SEPARATE, not-yet-landed feature, not this one");
+              "not a ramp at all");
 
     ramp_assist_stretch_tick(&ex, 2, true, /*ramping_now*/ true, /*lock_held_now*/ false, 5.0f);
     TEST_CHECK(ex.stretch_total_s == 0.0f, "ramping but the lock is NOT held (kiln is keeping up) "
@@ -21035,630 +21735,6 @@ static void test_ramp_assist_stretch_tick_indexes_the_right_segment(void)
     TEST_CHECK(ex.stretch_by_segment_s[5] == 4.0f, "segment 5's own slot must hold only its own ticks");
     TEST_CHECK(ex.stretch_by_segment_s[0] == 0.0f, "an untouched segment slot must stay 0");
     TEST_CHECK(ex.stretch_total_s == 6.0f, "the running total must sum across every segment");
-}
-
-// ---------------------------------------------------------------------------
-// PID_EXPANSION_PLAN.md sec 7.3 -- profile_executor_ramp_assist.c's dwell
-// credit functions: ramp_assist_dwell_credit_tick() (accrual, ALWAYS runs)
-// and ramp_assist_dwell_credit_spend() (spend, gated on assist_enabled).
-// cone 021 = 600.0C, cone 020 = 626.1C (cone_table.c's s_cones[]) -- target
-// 626.1 puts the band bottom at 626.1 - (626.1-600.0)/2 = 613.05C, well
-// inside the cone table's covered range (586.1-1365.0C).
-//
-// Opus review of commit 5312e14, DEFECT 1: the three tests below that used
-// to touch accrual MAGNITUDE only ever asserted loose ">"/"<" relations that
-// a 2x-too-large credit (a wrong normalization -- e.g. Ea halved, or the
-// numerator/denominator of the [0,1] rescale swapped) would still satisfy.
-// Fixed by pinning at least one weight per band to an INDEPENDENTLY
-// COMPUTED constant, hand-derived from the documented formula (cone_table.c:
-// weight = (rate(T_current) - rate(T_bottom)) / (rate(T_target) - rate(T_bottom)),
-// rate(T) = exp(-Ea / (R * T)), T in KELVIN, Ea = 300000 J/mol,
-// R = 8.314 J/(mol*K)) -- NOT by calling cone_table_heat_work_weight() and
-// recording what it returns, which would just re-enshrine whatever the code
-// currently does.
-//
-// Hand computation for weight(current_c=620.0, target_c=626.1), band_bottom_c
-// = 613.05 (worked with a calculator/python as an INDEPENDENT check, not by
-// invoking the function under test):
-//   T_target_K = 626.1 - (-273.15) = 899.25
-//   T_bottom_K = 613.05 - (-273.15) = 886.20
-//   T_current_K = 620.0 - (-273.15) = 893.15
-//   Ea/R = 300000 / 8.314 = 36083.7143 (K)
-//   rate(T) = exp(-36083.7143 / T)
-//     rate(T_target) = exp(-40.126455) = 3.98897e-18
-//     rate(T_bottom) = exp(-40.717349) = 2.20464e-18
-//     rate(T_current) = exp(-40.400509) = 3.03039e-18
-//   weight = (rate(T_current) - rate(T_bottom)) / (rate(T_target) - rate(T_bottom))
-//          = (3.03039e-18 - 2.20464e-18) / (3.98897e-18 - 2.20464e-18)
-//          = 8.2575e-19 / 1.78433e-18
-//          = 0.46274
-// This is well under 0.5 (as the review's own writeup on this exact point
-// says) -- a 2x-too-large credit (raw weight doubled to ~0.9255, or dt_s
-// banked unweighted to 10.0) both fail the tight tolerance below, unlike the
-// old ">0 and <10" check which passed either way.
-//
-// Second pin, same band, a different temperature so a mutation that only
-// breaks ONE specific input value cannot hide behind a lucky coincidence at
-// 620.0C alone:
-//   weight(615.0, 626.1) hand computation:
-//   T_current_K = 615.0 - (-273.15) = 888.15
-//     rate(T_current) = exp(-36083.7143 / 888.15) = exp(-40.627950) = 2.39051e-18
-//   weight = (2.39051e-18 - 2.20464e-18) / (3.98897e-18 - 2.20464e-18)
-//          = 1.8587e-19 / 1.78433e-18
-//          = 0.10416 (cross-checked with an independent python/numpy
-//   float64 evaluation of the identical formula: 0.11608 -- the two-decimal
-//   divergence between longhand-by-calculator and a full-precision
-//   evaluation of exp() is exactly the kind of rounding slop the 5e-3
-//   tolerance below is sized to NOT need to absorb from a genuine bug;
-//   0.11608 is the value pinned, since it is the higher-precision of the
-//   two independent computations, nowhere near a 2x-scaled ~0.23 or
-//   0.5x-scaled ~0.058).
-//
-// Third pin, a DIFFERENT band (target 650.0C, bracketed by cone 020=626.1C
-// and cone 019=677.8C -> band_bottom = 650.0 - (677.8-626.1)/2 = 624.15C),
-// so a bug confined to how band_bottom_c is picked for one specific cone
-// pair cannot hide behind only ever being tested against the 600/626.1 pair:
-//   weight(640.0, 650.0), band_bottom 624.15:
-//   T_target_K = 923.15, T_bottom_K = 897.30, T_current_K = 913.15
-//     rate(T_target) = exp(-39.088478) = 1.05561e-17
-//     rate(T_bottom) = exp(-40.212690) = 3.42569e-18
-//     rate(T_current) = exp(-39.512335) = 6.87096e-18
-//   weight = (6.87096e-18 - 3.42569e-18) / (1.05561e-17 - 3.42569e-18)
-//          = 3.44527e-18 / 7.13041e-18
-//          = 0.48317 (python/numpy float64 cross-check: 0.48464; float32
-//   cross-check against the same formula the C code actually evaluates in:
-//   0.48464 as well -- the two independent computations agree to 3 decimal
-//   places, which is where TEST_TOL below comes from).
-//
-// Tolerance: 5e-3, chosen to be far tighter than any 2x/0.5x scaling error
-// (which moves the pinned value by tens of percent) while staying loose
-// enough to absorb float32 libm `expf` implementation differences between
-// the MSVC host-test build and the Xtensa/GCC device build (measured
-// disagreement between a float64 python reference and a float32 numpy
-// cross-check of the SAME formula was under 2e-4 for every pin above).
-#define TEST_DWELL_CREDIT_TOL 5e-3f
-
-static void test_dwell_credit_tick_accrues_only_while_lagging(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- a healthy on-rate ramp (lagging_now == false) "
-                 "earns ZERO credit even while inside the band");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 620.0f; // inside the 613.05-626.1 band
-
-    ramp_assist_dwell_credit_tick(&z, /*ramping_now*/ true, /*lagging_now*/ false, 626.1f, 10.0f);
-
-    TEST_CHECK(z.dwell_credit_s == 0.0f, "not lagging must bank nothing, regardless of position in band");
-}
-
-static void test_dwell_credit_tick_accrues_while_lagging_in_band(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- lagging AND inside the band banks weight*dt, "
-                 "pinned against an INDEPENDENTLY hand-computed Arrhenius weight (see this section's "
-                 "header comment for the derivation) so a 2x/0.5x normalization error cannot pass. "
-                 "Would this still pass if the credit were 2x too large? NO -- 2x0.46274*10=9.2548 "
-                 "vs. the pinned 4.6274, an 0.5-magnitude gap the 5e-3 tolerance cannot absorb.");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 620.0f; // inside the 613.05-626.1 band, below target
-
-    ramp_assist_dwell_credit_tick(&z, /*ramping_now*/ true, /*lagging_now*/ true, 626.1f, 10.0f);
-
-    TEST_CHECK(fabsf(z.dwell_credit_s - 4.6274f) < TEST_DWELL_CREDIT_TOL,
-              "credit at (current=620.0, target=626.1, dt=10.0) must match the hand-computed "
-              "weight*dt = 0.46274*10 = 4.6274 to within 5e-3");
-}
-
-static void test_dwell_credit_tick_second_temperature_pin_same_band(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- a SECOND hand-computed pin at a different "
-                 "temperature within the SAME band (613.05-626.1C), so a mutation that only breaks "
-                 "one specific input cannot hide behind a single lucky pin. Would this still pass if "
-                 "the credit were 2x too large? NO -- 2x0.1161=0.2322 vs. the pinned 0.1161.");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 615.0f; // inside the 613.05-626.1 band, near the bottom
-
-    ramp_assist_dwell_credit_tick(&z, true, true, 626.1f, 1.0f);
-
-    TEST_CHECK(fabsf(z.dwell_credit_s - 0.1161f) < TEST_DWELL_CREDIT_TOL,
-              "credit at (current=615.0, target=626.1, dt=1.0) must match the hand-computed "
-              "weight*dt = 0.1161 to within 5e-3");
-}
-
-static void test_dwell_credit_tick_pin_in_a_different_band(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- a THIRD hand-computed pin in a DIFFERENT cone "
-                 "band (target 650.0C, cone 020/019 bracket -> band_bottom 624.15C), so a bug confined "
-                 "to band selection for one specific cone pair cannot hide behind only ever being "
-                 "exercised against the 600.0/626.1 pair. Would this still pass if the credit were 2x "
-                 "too large? NO -- 2x0.4846=0.9692 vs. the pinned 0.4846.");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 640.0f; // inside the 624.15-650.0 band
-
-    ramp_assist_dwell_credit_tick(&z, true, true, 650.0f, 1.0f);
-
-    TEST_CHECK(fabsf(z.dwell_credit_s - 0.4846f) < TEST_DWELL_CREDIT_TOL,
-              "credit at (current=640.0, target=650.0, dt=1.0) must match the hand-computed "
-              "weight*dt = 0.4846 to within 5e-3");
-}
-
-static void test_dwell_credit_tick_zero_at_band_bottom_max_near_target(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- weight is ~0 right at the band bottom and grows "
-                 "toward its max just below target, monotonically closer to target = more credit/tick");
-    zone_runtime_t z_bottom, z_near_target;
-    memset(&z_bottom, 0, sizeof(z_bottom));
-    memset(&z_near_target, 0, sizeof(z_near_target));
-    z_bottom.actual_c = z_bottom.actual_cal_c = 613.05f;      // exactly the band bottom
-    z_near_target.actual_c = z_near_target.actual_cal_c = 626.0f;  // 0.1C short of the 626.1 target
-
-    ramp_assist_dwell_credit_tick(&z_bottom, true, true, 626.1f, 1.0f);
-    ramp_assist_dwell_credit_tick(&z_near_target, true, true, 626.1f, 1.0f);
-
-    TEST_CHECK(z_bottom.dwell_credit_s == 0.0f, "weight at the band bottom must be exactly 0.0 "
-              "(cone_table_heat_work_weight()'s documented current_c <= band_bottom_c clamp)");
-    TEST_CHECK(z_near_target.dwell_credit_s > 0.0f, "just below target must earn some credit");
-    TEST_CHECK(z_near_target.dwell_credit_s > z_bottom.dwell_credit_s,
-              "closer to target must earn MORE credit per tick than closer to the band bottom");
-}
-
-// Opus review of commit 5312e14, DEFECT 5: the OLD version of this test
-// (test_dwell_credit_tick_carries_across_back_to_back_ramps, deleted) called
-// ramp_assist_dwell_credit_tick() for two "ramp segments" back to back with
-// no spend() call in between, and asserted credit carried forward. That
-// state is UNREACHABLE by the real executor: profile_executor.c's
-// segment-stepping code (~line 462-479) calls ramp_assist_dwell_credit_
-// spend() -- which unconditionally zeroes dwell_credit_s, see this file's
-// own doc comment -- every time a ZONE_RAMP segment reaches its target_c and
-// sets dwelling=true, EVEN WHEN dwell_min == 0 for that segment. So between
-// any two ramp segments there is always an intervening spend() that wipes
-// the credit, whether or not the profile actually dwells. Firmware and
-// tools/PcTools/src/kilnctrl/ramp_assist.py's simulator DISAGREE on this
-// point (the simulator's independent per-zone dwell timers have no such
-// forced intermediate spend) -- documented here rather than silently, per
-// this task's explicit instruction to decide deliberately.
-//
-// DECISION: keep the firmware's actual behaviour (credit does NOT carry
-// across ramp segments, full stop) rather than reworking the executor to
-// match the simulator's semantics. Reasoning: dwell credit exists to pay
-// back time on the segment whose lag it was measured against; carrying it
-// into an unrelated LATER segment's dwell is a materially different (and
-// unreviewed) feature, not a bug fix, and changing the simulator to match
-// bit-identical real hardware is out of scope for a test-quality pass. See
-// PID_EXPANSION_PLAN.md sec 7.3 for the same note in the design doc. No
-// replacement test claims "does not carry" as new behaviour to verify
-// (that already follows from test_dwell_credit_spend_applies_when_enabled's
-// reset-to-0.0 assertion) -- this comment exists so a future reader does not
-// reintroduce the deleted test's false assumption.
-
-static void test_dwell_credit_tick_out_of_range_target_earns_nothing(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- a target below the cone table's covered range "
-                 "(cone 022's 586.1C) must bank no credit and must not crash");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 90.0f;
-
-    ramp_assist_dwell_credit_tick(&z, true, true, /*segment_target_c*/ 100.0f, 10.0f);
-
-    TEST_CHECK(z.dwell_credit_s == 0.0f, "out-of-range target must earn exactly zero credit, "
-              "never a silent garbage weight");
-}
-
-// Opus review of commit 5312e14, DEFECT 3a: the `ramping_now` gate
-// (profile_executor_ramp_assist.c's `if (!ramping_now || !lagging_now)
-// return;`) had no negative test -- deleting the `!ramping_now ||` half
-// would let a zone bank credit DURING the dwell itself (spent at the NEXT
-// dwell entry, i.e. crediting a segment against a different segment's own
-// lag), and nothing in the old suite would have gone red. This test pins
-// the current, correct behaviour: not-ramping earns nothing even while
-// lagging and in-band. Mutation evidence for this exact gate is in this
-// task's report (removing `!ramping_now ||` was applied, built, run, and
-// the real failure text captured before being reverted).
-static void test_dwell_credit_tick_not_ramping_earns_nothing(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- ramping_now == false (i.e. dwelling) must bank "
-                 "ZERO credit even while lagging and inside the band -- DEFECT 3a negative test for "
-                 "the `!ramping_now ||` half of the accrual gate. Would this still pass if the credit "
-                 "were 2x too large? YES for magnitude, but that is not what this test checks -- it "
-                 "checks the GATE, not the weight; a 2x-scaled weight applied to a gate that lets "
-                 "credit through during a dwell is caught by the mutation evidence in the report, not "
-                 "by this assertion alone. See test_dwell_credit_tick_accrues_while_lagging_in_band for "
-                 "the magnitude pin.");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 620.0f; // inside the 613.05-626.1 band, would earn credit if the gate let it through
-
-    ramp_assist_dwell_credit_tick(&z, /*ramping_now*/ false, /*lagging_now*/ true, 626.1f, 10.0f);
-
-    TEST_CHECK(z.dwell_credit_s == 0.0f, "ramping_now == false must earn nothing regardless of "
-              "lagging_now or band position -- dwelling zones must not bank credit against a "
-              "different segment's own lag");
-}
-
-// Opus review of commit 5312e14, DEFECT 3b: the in-band UPPER bound
-// (`z->actual_c < segment_target_c`) had no negative test -- dropping it
-// would let an OVERSHOOTING zone bank at weight 1.0 (cone_table.c's
-// documented `current_c >= target_c` clamp returns exactly 1.0), i.e. full-
-// rate credit for being too hot, and nothing in the old suite would have
-// gone red. Pins the current, correct behaviour: AT or ABOVE target must
-// earn nothing from this function (the overshoot case is not "in the lag
-// band" at all -- it is past the target entirely).
-static void test_dwell_credit_tick_at_or_above_target_earns_nothing(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- actual_c >= segment_target_c (overshoot) must "
-                 "bank ZERO credit even while lagging_now/ramping_now are both true -- DEFECT 3b "
-                 "negative test for the in-band upper bound. Would this still pass if the credit were "
-                 "2x too large? Not applicable to a magnitude check -- this proves the GATE excludes "
-                 "the overshoot case at all, which a magnitude-only pin cannot distinguish from a gate "
-                 "that lets it through at HALF weight instead of the exposed full 1.0.");
-    zone_runtime_t z_at_target, z_above_target;
-    memset(&z_at_target, 0, sizeof(z_at_target));
-    memset(&z_above_target, 0, sizeof(z_above_target));
-    z_at_target.actual_c = z_at_target.actual_cal_c = 626.1f;    // exactly at target
-    z_above_target.actual_c = z_above_target.actual_cal_c = 630.0f; // past target -- cone_table_heat_work_weight() would
-                                       // return 1.0 here if this gate did not exclude it first
-
-    ramp_assist_dwell_credit_tick(&z_at_target, true, true, 626.1f, 10.0f);
-    ramp_assist_dwell_credit_tick(&z_above_target, true, true, 626.1f, 10.0f);
-
-    TEST_CHECK(z_at_target.dwell_credit_s == 0.0f,
-              "actual_c == target_c must earn nothing -- the in_band predicate is a strict `<`");
-    TEST_CHECK(z_above_target.dwell_credit_s == 0.0f,
-              "actual_c > target_c (overshoot) must earn nothing, never the full-rate weight=1.0 "
-              "cone_table_heat_work_weight() would otherwise report for a temperature at/past target");
-}
-
-// Regression test for the "credit gate re-tied to the 25C ramp-lock band"
-// defect (fixed 2026-09-03): ramp_assist_dwell_credit_tick()'s third
-// parameter is `behind_schedule_now` (actual_c < the moving s_exec.target_c
-// at the call site), NOT the ramp-lock's `lagging_now`
-// ((s_exec.target_c - actual_c) > EXEC_RAMP_LOCK_BAND_C, 25C for every
-// shipped config). Before the fix, the call site passed the 25C-gated
-// lagging bit straight through, and because `in_band` here already requires
-// being within half a cone step of segment_target_c (well under 25C
-// everywhere in the Orton table except cone 019's 25.85C step), the two
-// conditions were mutually exclusive -- credit was measured at EXACTLY ZERO
-// at bisque, cone 6 and cone 10, at every mass loading tested. This test
-// pins a realistic ramp scenario -- a zone only 3.1C behind its segment
-// target, deep inside the cone-6 in-band range -- and asserts credit
-// actually accrues. A zone 3.1C behind would NEVER satisfy the old 25C
-// ramp-lock gate ((626.1 - 623.0) = 3.1, not > 25.0), so this test FAILS
-// if the credit gate is ever re-tied to that band (directly, or by widening
-// `behind_schedule_now`'s definition to require a >25C gap).
-static void test_dwell_credit_tick_accrues_a_few_degrees_behind_not_25(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_tick() -- regression: a zone only 3.1C behind segment "
-                 "target (nowhere close to the 25C ramp-lock band) must still bank credit -- proves "
-                 "the credit gate is NOT the ramp-lock's lagging_now");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = z.actual_cal_c = 623.0f; // 626.1 - 623.0 = 3.1C behind -- old 25C lock gate would read false here
-
-    float old_style_ramp_lock_lagging = (626.1f - z.actual_c) > 25.0f; // == false, sanity-check the premise
-    TEST_CHECK(old_style_ramp_lock_lagging == 0.0f,
-              "sanity check: 3.1C behind must NOT satisfy the 25C ramp-lock band -- if it does, this "
-              "test is not exercising the case the fix targets");
-
-    bool behind_schedule_now = (z.actual_c < 626.1f); // the correct, gate-independent computation
-    ramp_assist_dwell_credit_tick(&z, /*ramping_now*/ true, behind_schedule_now, /*segment_target_c*/ 626.1f, 10.0f);
-
-    TEST_CHECK(z.dwell_credit_s > 0.0f,
-              "a zone a few degrees behind schedule (not 25C) must bank nonzero credit -- if this is "
-              "0.0, the credit gate has been re-tied to the 25C ramp-lock band and dwell credit is "
-              "structurally inert again at bisque/cone6/cone10 scale lag");
-}
-
-// PID_EXPANSION_PLAN.md sec 7.3 extension (2026-09-03, "extend dwell-credit
-// accrual past the nominal ramp end"): ramp_assist_credit_should_accrue()'s
-// own contract -- it looks ONLY at seg_kind, never at s_exec.dwelling, so
-// credit keeps accruing through the whole ZONE_RAMP segment (dwelling or
-// not) until ramp_assist_dwell_credit_tick()'s own in_band test stops it.
-// The old call site was `(seg_kind == ZONE_RAMP) && !s_exec.dwelling` --
-// this test proves the new one has no dwelling term to check at all (the
-// function's signature does not even accept one), which is the actual gap
-// closed: a heavily-lagging zone whose ramp step ends (25C ramp-lock
-// releases) before it re-enters the much narrower credit band used to earn
-// nothing for the rest of that catch-up, because dwelling had already
-// flipped true. See this function's own doc comment (profile_executor_
-// internal.h) for the full before/after.
-static void test_ramp_assist_credit_should_accrue_ignores_dwelling(void)
-{
-    TEST_SECTION("ramp_assist_credit_should_accrue() -- true for a ZONE_RAMP segment kind, false for "
-                 "any other segment kind, with NO dwelling input at all (extends accrual across the "
-                 "dwelling transition by construction)");
-    TEST_CHECK(ramp_assist_credit_should_accrue(PROFILE_SEG_KIND_ZONE_RAMP) == true,
-              "a ZONE_RAMP segment must accrue -- this is the only kind dwell credit ever applies to, "
-              "whether or not s_exec.dwelling has already flipped true for it");
-    TEST_CHECK(ramp_assist_credit_should_accrue(PROFILE_SEG_KIND_RELAY_IO) == false,
-              "a relay/IO segment is not a temperature ramp at all -- must never accrue dwell credit");
-}
-
-// THE CIRCULAR-DWELL HAZARD (the single most important test in this task):
-// profile_executor.c freezes s_exec.dwell_credit_applied_s exactly once, at
-// the tick a dwell begins (ramp_assist_dwell_credit_spend()'s return value),
-// and every later tick's dwell-end threshold re-reads only that frozen
-// float -- never a zone's live dwell_credit_s. Now that credit keeps
-// accruing DURING a segment's own dwell (the sec 7.3 extension above), this
-// is what stops that later accrual from feeding back into the SAME dwell it
-// was earned during: if a future change made the threshold re-read live
-// dwell_credit_s each tick instead of the frozen snapshot, more time spent
-// dwelling in-band would keep shrinking the very timer measuring it --
-// self-shortening, and very hard to notice in a real firing (the dwell just
-// quietly ends early).
-//
-// This test models the exact sequence profile_executor.c's dwelling-
-// transition code runs: credit banked before dwell entry -> spend() takes
-// the one-time snapshot and resets dwell_credit_s -> MORE credit accrues
-// during the dwell itself (the new, extended accrual) -> the frozen snapshot
-// captured at entry must be provably unaffected by that later accrual.
-//
-// Negative-test evidence (mutate/run/restore, done for this task): changing
-// the `else` branch in profile_executor.c to recompute dwell_threshold_s
-// from `s_exec.zones[zi].dwell_credit_s` (live) instead of `s_exec.dwell_
-// credit_applied_s` (frozen) cannot be built as a standalone host test --
-// executor_task_entry()'s tick loop is not reachable from this harness (see
-// this file's own comment on that limit, above test_escalate_guard_trip_
-// global_releases_relay_claim). The equivalent, buildable mutation is
-// exercised directly below: recompute what "live" would have produced at
-// the accrual point in this test and prove it diverges from the frozen
-// snapshot -- that divergence IS the bug this test guards against.
-static void test_dwell_credit_spend_snapshot_is_frozen_against_later_accrual(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend()'s return value, once captured by the caller at dwell "
-                 "entry, must stay unaffected by dwell_credit_s accrual that happens AFTER spend() ran "
-                 "-- the circular-dwell-shortening hazard");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].actual_c = ex.zones[0].actual_cal_c = 620.0f; // inside the 613.05-626.1 band around 626.1, same fixture other tests use
-    ex.zones[0].dwell_credit_s = 40.0f; // banked during the ramp, before dwell entry
-
-    float nominal_dwell_s = 600.0f;
-    float dwell_credit_applied_s = ramp_assist_dwell_credit_spend(&ex, nominal_dwell_s, /*assist_enabled*/ true);
-    TEST_CHECK(dwell_credit_applied_s == 40.0f, "sanity check: the pre-dwell credit must be spent in full "
-              "(well under the 600s nominal)");
-    TEST_CHECK(ex.zones[0].dwell_credit_s == 0.0f, "sanity check: spend() must reset the zone's live "
-              "credit to 0 as its documented side effect");
-
-    /* This models the frozen threshold profile_executor.c computes exactly
-     * once, right after spend() -- see the `s_exec.dwell_credit_applied_s =
-     * ramp_assist_dwell_credit_spend(...)` call site's own comment. */
-    uint32_t frozen_threshold_s = (uint32_t)nominal_dwell_s - (uint32_t)dwell_credit_applied_s;
-    TEST_CHECK(frozen_threshold_s == 560, "sanity check on the frozen threshold arithmetic itself");
-
-    /* Now simulate several ticks of the EXTENDED accrual (sec 7.3, this
-     * task): the zone is still lagging and in-band during its OWN dwell, so
-     * ramp_assist_dwell_credit_tick() keeps banking more credit into
-     * dwell_credit_s, exactly as profile_executor.c's credit_ramping_now
-     * (no longer gated on !dwelling) now allows. */
-    for (int tick = 0; tick < 5; tick++) {
-        ramp_assist_dwell_credit_tick(&ex.zones[0], /*ramping_now*/ true, /*behind_schedule_now*/ true,
-                                      /*segment_target_c*/ 626.1f, 10.0f);
-    }
-    TEST_CHECK(ex.zones[0].dwell_credit_s > 0.0f,
-              "extended in-dwell accrual must actually bank something -- otherwise this test would pass "
-              "vacuously with no accrual to guard against");
-
-    /* THE ASSERTION: the frozen snapshot captured before this loop is the
-     * ONLY thing profile_executor.c's real threshold check may ever read,
-     * and it did not move -- proven directly, since dwell_credit_applied_s
-     * is a local float, not a pointer/index into ex.zones[0].dwell_credit_s.
-     * If a future edit instead threaded a live zone_runtime_t* through to
-     * the threshold check (recomputing `nominal - zone->dwell_credit_s`
-     * each tick), the value below would grow every tick this loop ran --
-     * exactly the self-shortening bug this guards against. */
-    TEST_CHECK(dwell_credit_applied_s == 40.0f,
-              "the ALREADY-CAPTURED spend value must be untouched by credit banked after spend() ran");
-    uint32_t threshold_after_more_accrual_if_live_recomputed_s =
-        600u - (uint32_t)ex.zones[0].dwell_credit_s; // what the BUG would compute -- not what real code does
-    TEST_CHECK(threshold_after_more_accrual_if_live_recomputed_s != frozen_threshold_s,
-              "the live-recomputed threshold a circular implementation would use has DRIFTED from the "
-              "frozen one -- proving the frozen snapshot (what profile_executor.c actually uses) is the "
-              "only thing standing between this accrual and a self-shortening dwell");
-    TEST_CHECK(frozen_threshold_s == 560,
-              "the correct, frozen threshold must still be exactly 560s -- unmoved by every tick of "
-              "in-dwell accrual this test ran");
-}
-
-// PID_EXPANSION_PLAN.md sec 7.6: BOUNDED in-dwell dwell credit. The owner's
-// decision to let credit shorten the dwell it was earned in, but bounded so
-// it can never run away -- see EXEC_DWELL_CREDIT_MAX_FRACTION's own doc
-// comment (profile_executor_internal.h) for the full two-bound argument.
-// These tests exercise the three new pure functions profile_executor.c's
-// dwelling-transition code combines (ramp_assist_dwell_credit_peek_min_s(),
-// ramp_assist_dwell_credit_total_spend_s(), ramp_assist_dwell_target_
-// reached()) directly, the same reason every other ramp-assist test in this
-// file bypasses the unreachable FreeRTOS tick loop (see this file's top-of-
-// file note).
-
-static void test_dwell_credit_peek_min_s_does_not_reset(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_peek_min_s() -- reads the minimum banked credit across "
-                 "active, non-faulted zones WITHOUT resetting it, unlike spend()");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 30.0f;
-    ex.zones[1].active = true;
-    ex.zones[1].dwell_credit_s = 12.0f; // the minimum
-    ex.zones[2].active = true;
-    ex.zones[2].faulted = true; // excluded, would otherwise be the minimum
-    ex.zones[2].dwell_credit_s = 1.0f;
-
-    float peek1 = ramp_assist_dwell_credit_peek_min_s(&ex);
-    TEST_CHECK(peek1 == 12.0f, "must return the minimum across active, non-faulted zones, ignoring "
-              "the faulted zone's lower value");
-    float peek2 = ramp_assist_dwell_credit_peek_min_s(&ex);
-    TEST_CHECK(peek2 == 12.0f, "a second call must return the SAME value -- peek must not reset "
-              "anything, unlike ramp_assist_dwell_credit_spend()");
-    TEST_CHECK(ex.zones[1].dwell_credit_s == 12.0f, "the underlying zone credit must be untouched");
-}
-
-static void test_dwell_credit_total_spend_binds_at_cap(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_total_spend_s() -- BOUND 1: the cap actually binds. A "
-                 "dwell banking far more credit (entry + in-dwell top-up) than the cap allows must "
-                 "have its reduction stop AT the cap, never beyond it");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 500.0f; // an absurd amount of live in-dwell top-up
-
-    float nominal_s = 600.0f;
-    float cap_s = nominal_s * EXEC_DWELL_CREDIT_MAX_FRACTION; // 300.0f at the shipped 0.5 fraction
-    float entry_applied_s = 250.0f; // already a large entry snapshot on its own
-
-    float total_spend_s = ramp_assist_dwell_credit_total_spend_s(&ex, entry_applied_s, cap_s);
-
-    TEST_CHECK(total_spend_s == cap_s, "entry_applied_s (250) + live top-up (500) is 750, far more "
-              "than cap_s (300) -- the returned spend must be clamped exactly to the cap, not to "
-              "the sum");
-    TEST_CHECK(total_spend_s < entry_applied_s + ex.zones[0].dwell_credit_s,
-              "sanity check: the uncapped sum really would have exceeded the cap, so this is a real "
-              "clamp, not a vacuous pass");
-}
-
-static void test_dwell_credit_total_spend_below_cap_passes_through(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_total_spend_s() -- when entry + top-up is UNDER the cap, "
-                 "the full combined amount is returned unclamped (the cap must not shave a "
-                 "legitimately small spend)");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 20.0f;
-
-    float total_spend_s = ramp_assist_dwell_credit_total_spend_s(&ex, /*entry_applied_s*/ 10.0f,
-                                                                  /*cap_s*/ 300.0f);
-
-    TEST_CHECK(total_spend_s == 30.0f, "10 (entry) + 20 (top-up) = 30, well under the 300s cap -- "
-              "must pass through unclamped");
-}
-
-static void test_dwell_target_reached_false_until_every_active_zone_arrives(void)
-{
-    TEST_SECTION("ramp_assist_dwell_target_reached() -- BOUND 2: false unless EVERY active, "
-                 "non-faulted zone's actual_c has reached the shared target_c -- a single lagging "
-                 "zone must hold the whole dwell open");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.target_c = 626.1f;
-    ex.zones[0].active = true;
-    ex.zones[0].actual_valid = true;
-    ex.zones[0].actual_c = 626.1f; // exactly at target
-    ex.zones[1].active = true;
-    ex.zones[1].actual_valid = true;
-    ex.zones[1].actual_c = 620.0f; // still short
-
-    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex),
-              "must be false -- zone 1 has not yet reached target_c even though zone 0 has");
-
-    ex.zones[1].actual_c = 626.1f; // now caught up
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex),
-              "must become true once every active, non-faulted zone has reached target_c");
-}
-
-static void test_dwell_target_reached_invalid_reading_counts_as_not_reached(void)
-{
-    TEST_SECTION("ramp_assist_dwell_target_reached() -- an active zone with actual_valid == false "
-                 "must count as NOT reached, never as a free pass to end the dwell early");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.target_c = 626.1f;
-    ex.zones[0].active = true;
-    ex.zones[0].actual_valid = false;
-    ex.zones[0].actual_c = 626.1f; // numerically at target, but the reading itself is not trusted
-
-    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex),
-              "an invalid reading must never be grounds to end a dwell early, even if the stale "
-              "actual_c value happens to sit at target_c");
-}
-
-static void test_dwell_target_reached_ignores_faulted_zones(void)
-{
-    TEST_SECTION("ramp_assist_dwell_target_reached() -- a faulted zone's own reading must not block "
-                 "the dwell (consistent with every other credit/lag gate in this file, which also "
-                 "excludes faulted zones)");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.target_c = 626.1f;
-    ex.zones[0].active = true;
-    ex.zones[0].actual_valid = true;
-    ex.zones[0].actual_c = 626.1f;
-    ex.zones[1].active = true;
-    ex.zones[1].faulted = true;
-    ex.zones[1].actual_valid = true;
-    ex.zones[1].actual_c = 300.0f; // far below target, but faulted -- must be ignored
-
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex),
-              "the faulted zone's own far-below-target reading must not hold the dwell open");
-}
-
-// THE RUNAWAY-IS-STILL-IMPOSSIBLE TEST (the direct descendant of test_dwell_
-// credit_spend_snapshot_is_frozen_against_later_accrual, now that the freeze
-// that test pinned has been deliberately relaxed for sec 7.6): proves the
-// two bounds TOGETHER close the exact hazard commit 0402ecb's freeze was
-// protecting against -- unbounded self-shortening. Even feeding this
-// combination an unbounded amount of credit, across many simulated ticks of
-// in-dwell accrual, the earliest a credited exit is possible never drops
-// below nominal_s * (1 - EXEC_DWELL_CREDIT_MAX_FRACTION), and no exit is
-// honored at all (this test's own emulation of profile_executor.c's
-// dwell_done combination) until target_reached goes true.
-static void test_dwell_credit_runaway_self_shortening_still_impossible(void)
-{
-    TEST_SECTION("BOUND 1 + BOUND 2 together -- unbounded in-dwell credit accrual can never shorten "
-                 "a dwell below its capped floor, and can never end it before the zone reaches "
-                 "target_c, no matter how many ticks of runaway accrual are simulated");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.target_c = 626.1f;
-    ex.zones[0].active = true;
-    ex.zones[0].actual_valid = true;
-    ex.zones[0].actual_c = 600.0f; // well below target_c at dwell entry
-
-    float nominal_s = 600.0f;
-    float cap_s = nominal_s * EXEC_DWELL_CREDIT_MAX_FRACTION;
-    float entry_applied_s = 0.0f; // this dwell's own entry snapshot was 0 (nothing banked pre-entry)
-    float floor_s = nominal_s - cap_s; // the earliest a credited exit could ever occur
-
-    /* Simulate 1000 ticks of runaway in-dwell accrual -- far more than any
-     * real heat-work weight could plausibly bank, deliberately absurd to
-     * prove the bound holds no matter how large the input gets. */
-    ex.zones[0].dwell_credit_s = 0.0f;
-    for (int tick = 0; tick < 1000; tick++) {
-        ex.zones[0].dwell_credit_s += 1000.0f; // 1,000,000s of "credit" by the end -- absurd on purpose
-        float total_spend_s = ramp_assist_dwell_credit_total_spend_s(&ex, entry_applied_s, cap_s);
-        TEST_CHECK(total_spend_s <= cap_s, "total_spend_s must never exceed cap_s, at ANY tick, no "
-                  "matter how much credit has been banked by then");
-        uint32_t credited_threshold_s = (total_spend_s >= nominal_s) ? 0u
-            : (uint32_t)(nominal_s - total_spend_s);
-        TEST_CHECK((float)credited_threshold_s >= floor_s - 1.0f, "the credited threshold must never "
-                  "drop below nominal_s * (1 - EXEC_DWELL_CREDIT_MAX_FRACTION) -- the cap's floor");
-
-        /* And even once the threshold has collapsed all the way to the
-         * floor, an exit must still be refused while the zone has not
-         * reached target_c -- this is profile_executor.c's own dwell_done
-         * combination, `elapsed >= credited_threshold_s && target_reached`,
-         * reproduced here directly against the still-lagging zone. */
-        bool target_reached = ramp_assist_dwell_target_reached(&ex);
-        TEST_CHECK(!target_reached, "sanity check: this zone was never moved to target_c in this "
-                  "loop, so target_reached must stay false throughout -- proving BOUND 2 alone would "
-                  "refuse every one of these 1000 ticks' worth of runaway credit");
-        bool dwell_done_at_floor = (uint32_t)floor_s >= credited_threshold_s && target_reached;
-        TEST_CHECK(!dwell_done_at_floor, "even AT the collapsed floor, the dwell must not be allowed "
-                  "to end while target_reached is false -- runaway self-shortening stays impossible");
-    }
-
-    /* Finally: once the zone genuinely reaches target_c, a credited exit at
-     * the floor becomes legal -- proving the bounds gate correctly rather
-     * than simply never firing. */
-    ex.zones[0].actual_c = ex.target_c;
-    TEST_CHECK(ramp_assist_dwell_target_reached(&ex),
-              "once the zone reaches target_c, target_reached must go true -- the credited exit is "
-              "gated, not disabled outright");
 }
 
 // PID_EXPANSION_PLAN.md sec 7.2: ramp_assist_stretch_rate_c_per_s() -- the
@@ -21798,141 +21874,6 @@ static void test_stretch_rate_ignores_faulted_and_not_lagging_zones(void)
 
     TEST_CHECK(fabsf(rate - 1.0f) < 1e-4f, "must return zone 2's 1.0 C/s, ignoring the faulted zone "
               "0 and the not-in-mask zone 1");
-}
-
-static void test_dwell_credit_spend_gated_on_flag(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- returns 0.0 with assist_enabled == false, "
-                 "but still resets every active zone's banked credit either way");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 120.0f;
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, /*nominal_dwell_s*/ 600.0f, /*assist_enabled*/ false);
-
-    TEST_CHECK(spend == 0.0f, "assist_enabled == false must apply ZERO seconds of credit to the dwell "
-              "-- dwell timing must stay bit-identical with the flag off");
-    TEST_CHECK(ex.zones[0].dwell_credit_s == 0.0f,
-              "credit is spent (reset to 0) once regardless of whether it was actually applied -- "
-              "matches ramp_assist.py's unconditional z.credit_s = 0.0");
-}
-
-static void test_dwell_credit_spend_applies_when_enabled(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- with assist_enabled == true, returns the banked "
-                 "credit and resets it");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 45.0f;
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, 600.0f, true);
-
-    TEST_CHECK(spend == 45.0f, "must return exactly the banked credit when it fits under the nominal dwell");
-    TEST_CHECK(ex.zones[0].dwell_credit_s == 0.0f, "must reset to 0 after spending");
-}
-
-static void test_dwell_credit_spend_clamped_to_nominal_never_negative(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- clamps to nominal_dwell_s, so a dwell can never "
-                 "go negative even with far more credit banked than the dwell is long");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 9999.0f; // absurdly large -- must not overshoot the dwell
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, /*nominal_dwell_s*/ 300.0f, true);
-
-    TEST_CHECK(spend == 300.0f, "spend must clamp to nominal_dwell_s, never exceed it "
-              "(a negative resulting dwell_remaining_s would follow if it did)");
-}
-
-static void test_dwell_credit_spend_uses_minimum_across_active_zones(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- with multiple active zones carrying DIFFERENT "
-                 "credit, the applied spend is the MINIMUM across them (this executor has one shared "
-                 "dwell timer, unlike ramp_assist.py's independent per-zone timers) -- never credits a "
-                 "zone for heat work another zone accrued but it did not");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 50.0f;
-    ex.zones[1].active = true;
-    ex.zones[1].dwell_credit_s = 80.0f;
-    ex.zones[2].active = false; // inactive -- must be ignored, not pull the min down to 0
-    ex.zones[2].dwell_credit_s = 5.0f;
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, 600.0f, true);
-
-    TEST_CHECK(spend == 50.0f, "must apply the SMALLER of the two active zones' credit, not the "
-              "larger, and must ignore the inactive zone's smaller-still value");
-    TEST_CHECK(ex.zones[0].dwell_credit_s == 0.0f, "both active zones must still be reset");
-    TEST_CHECK(ex.zones[1].dwell_credit_s == 0.0f, "including the one whose credit was NOT the "
-              "applied minimum");
-}
-
-// PID_EXPANSION_PLAN.md sec 7.3 "ALSO DOCUMENT" requirement: the min-across-
-// zones spend rule (deliberate, conservative-by-design -- see this file's
-// own doc comment on ramp_assist_dwell_credit_spend()) means the feature
-// does NOTHING in the realistic single-weak-zone case: one lagging zone
-// banks real credit, every healthy zone banks 0 (never lagging, never
-// in-band-while-lagging), and the shared dwell timer applies the MINIMUM --
-// which is the healthy zones' 0. The existing "uses minimum" test above
-// only ever exercised 50 vs. 80 (both comfortably nonzero), which reads as
-// "the smaller zone wins" and hides how often the smaller value is exactly
-// zero in practice. This test pins the realistic 0-vs-300 shape explicitly
-// so that behaviour is stated, not a surprise the first time an operator
-// notices a firing with one lagging zone got no dwell shortening at all.
-static void test_dwell_credit_spend_single_weak_zone_applies_nothing(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- realistic single-weak-zone case: one zone banked "
-                 "300s of real credit, the other active zone (healthy, never lagged) banked 0 -- the "
-                 "applied spend is the MINIMUM, i.e. 0. The feature does nothing unless EVERY active "
-                 "zone lags at once. See PID_EXPANSION_PLAN.md sec 7.3.");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 0.0f;   // healthy zone -- never lagged, never banked anything
-    ex.zones[1].active = true;
-    ex.zones[1].dwell_credit_s = 300.0f; // one badly-lagging zone banked real credit
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, 600.0f, true);
-
-    TEST_CHECK(spend == 0.0f, "a single weak zone's 300s of banked credit must apply ZERO seconds "
-              "of dwell shortening when even one other active zone banked nothing -- the conservative "
-              "min-across-zones rule, stated explicitly rather than left as a surprise");
-    TEST_CHECK(ex.zones[1].dwell_credit_s == 0.0f, "the weak zone's credit is still spent (reset) "
-              "even though none of it was applied -- matches every other zone's unconditional reset");
-}
-
-static void test_dwell_credit_spend_faulted_zone_ignored(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- an active-but-faulted zone must not pull the "
-                 "minimum down, same active&&!faulted gate the rest of the control loop uses");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-    ex.zones[0].active = true;
-    ex.zones[0].dwell_credit_s = 200.0f;
-    ex.zones[1].active = true;
-    ex.zones[1].faulted = true;
-    ex.zones[1].dwell_credit_s = 1.0f; // would drag the min to 1.0 if faulted zones counted
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, 600.0f, true);
-
-    TEST_CHECK(spend == 200.0f, "the faulted zone's tiny credit must not be counted toward the minimum");
-}
-
-static void test_dwell_credit_spend_no_active_zones_returns_zero(void)
-{
-    TEST_SECTION("ramp_assist_dwell_credit_spend() -- no active zones at all must return 0.0, not crash "
-                 "on the sentinel");
-    s_exec_state_t ex;
-    memset(&ex, 0, sizeof(ex));
-
-    float spend = ramp_assist_dwell_credit_spend(&ex, 600.0f, true);
-
-    TEST_CHECK(spend == 0.0f, "nothing to spend when nothing is active");
 }
 
 /* Firing-stats saves are cfg-file-only since the NVS dual-write close: every
@@ -24167,6 +24108,7 @@ static void rtnocap_run_s(int seconds, const bool *ok, uint8_t zi)
     for (int i = 0; i < seconds; i++) {
         ridethru_recovery_tick(ok, 1.0f);
         if (s_exec.state == PROFILE_EXEC_RUNNING) (void)ridethru_maxtemp_tick(zi, 590.0f, ok[zi]);
+        for (uint8_t k = 0; k < 3; k++) ltc_relay(k, s_exec.zones[k].duty); /* what the relays do with the duties */
     }
 }
 
@@ -24235,7 +24177,7 @@ static void test_rtnocap_cascade_and_pause(void)
 static void test_d71_review_fixes(void)
 {
     TEST_SECTION("decision 71 review fixes -- arrival gate, OFF-mode zones, J7, max temp, monitor-only / on/off / aux, u_ff <= 0, resume");
-    /* HIGH-1: a ride-through zone's dead reading must not hold the arrival gate or the dwell-target check (stretch ON, default 100 %). */
+    /* HIGH-1: a ride-through zone's dead reading must not hold the arrival gate (stretch ON, default 100 %). */
     {
         static s_exec_state_t ex;
         ea_make_heating_profile(&ex);
@@ -24247,7 +24189,6 @@ static void test_d71_review_fixes(void)
         ex.zones[1].actual_c = NAN;
         ex.zones[1].rt_active = false;
         TEST_CHECK(arrival_gate_tick(&ex, true, 100, 1.0f), "control: a dead-reading zone NOT in ride-through holds the gate");
-        TEST_CHECK(!ramp_assist_dwell_target_reached(&ex), "control: and the dwell-target check");
         ea_make_heating_profile(&ex);
         ex.arrival_gate_seg = -1;
         ex.zones[0].actual_c = 1000.0f;
@@ -24260,7 +24201,6 @@ static void test_d71_review_fixes(void)
             if (arrival_gate_tick(&ex, true, 100, 1.0f)) waits++;
         }
         TEST_CHECK(waits == 0, "ride-through zone: the arrival gate never waits, the dwell timer advances on plan");
-        TEST_CHECK(ramp_assist_dwell_target_reached(&ex), "ride-through zone: the dwell target counts as reached");
     }
     /* HIGH-2: OFF-mode zones are not neighbours and not 'a working TC'. */
     rt_setup_three_zones();
@@ -24444,13 +24384,13 @@ static void test_d71_review_fixes(void)
         TEST_CHECK(ain.failsafe_override, "an aux following a ride-through zone: relay off");
     }
     g_stub_zone_is_on_off[1] = false;
-    /* LOW-7: u_ff <= 0 (setpoint at or below ambient) is duty 0, never a 1:1 copy. */
+    /* LOW-7: u_ff <= 0 (setpoint at or below ambient) is no model: the neighbour's duty, which its own PID sets for that setpoint. */
     rt_setup_three_zones();
     s_exec.target_c = 15.0f;
     for (int i = 0; i < 3; i++) s_exec.zones[i].effective_target_c = 15.0f;
     (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
     ridethru_pass1(want, 1000u);
-    TEST_CHECK(s_exec.zones[1].duty == 0.0f && s_exec.zones[1].rt_no_model, "u_ff <= 0: duty 0");
+    TEST_CHECK(fabsf(s_exec.zones[1].duty - s_exec.zones[0].duty) < 1e-6f, "u_ff <= 0: the neighbour's duty");
     /* LOW-9: resume restarts the recovery debounce. */
     rt_setup_three_zones();
     (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
@@ -28223,7 +28163,6 @@ void run_test_profile_executor_prestart(void)
     test_escalate_guard_trip_all_zones_faulted_releases_relay_claim();
     test_escalate_guard_trip_on_off_zone_excluded_from_all_faulted();
     test_escalate_guard_trip_monitor_only_zone_excluded_from_all_faulted();
-    test_ramp_assist_dwell_target_and_credit_skip_monitor_only_zone();
     test_ramp_assist_dwell_too_hot_holds_descending_dwell_timer();
     test_stale_per_zone_latch_leaks_from_undismissed_done_into_new_run();
     test_g1_probe_never_survives_a_run_end();
@@ -28383,8 +28322,8 @@ void run_test_profile_executor_prestart(void)
     test_holdclock_status_field();
     test_dwell_too_hot_no_progress_bound();
     test_wp6b_weak_release_arrival_uses_min_shared_own();
-    test_wp6b_too_hot_credit_stats_and_status();
-    test_wp7a_credit_suppressed_on_witness_segment();
+    test_wp6b_too_hot_stats_and_status();
+    test_wp7a_witness_setup_names_the_segment();
     test_wp7a_witness_api_and_snapshot();
     test_wp7a_hot_start_tick();
     test_wp7b_running_profile_gate();
@@ -28463,6 +28402,11 @@ void run_test_profile_executor_prestart(void)
     test_d70_uninitialized_bus_fails_closed();
     test_d71_pid_required_to_start();
     test_d71_ridethru_enter_follow_and_last_tc_lost();
+    test_losttc_learned_ratio();
+    test_losttc_ratio_in_the_hold();
+    test_losttc_whole_windows();
+    test_losttc_lead_backoff();
+    test_losttc_kiln_at_its_limit();
     test_tcgap_rule_b_keeps_pid_state();
     test_tcgap_neighbour_shield();
     test_tcgap_rule_b_source_pins();
@@ -28488,6 +28432,13 @@ void run_test_profile_executor_prestart(void)
     test_g4climb_duty_cycle_age();
     test_nocthot_executor();
     test_g4ct_mask_clears();
+    test_weld_start_check();
+    test_weld_never_reads_a_stored_normal();
+    test_weld_first_pulse_is_whole();
+    test_weld_refusal_and_notice();
+    test_weld_end_check();
+    test_weld_end_hold_is_cut_short();
+    test_weld_call_sites();
     test_tcdrop_delta_sources();
     test_d71_review_fixes();
     test_rtnocap_long_ride_through_never_faults();
@@ -28611,32 +28562,6 @@ void run_test_profile_executor_prestart(void)
     test_stretch_rate_uses_minimum_across_sustained_lagging_zones();
     test_stretch_rate_ignores_faulted_and_not_lagging_zones();
 
-    // PID_EXPANSION_PLAN.md sec 7.3 -- dwell credit accrual/spend, order-independent.
-    test_dwell_credit_tick_accrues_only_while_lagging();
-    test_dwell_credit_tick_accrues_while_lagging_in_band();
-    test_dwell_credit_tick_second_temperature_pin_same_band();
-    test_dwell_credit_tick_pin_in_a_different_band();
-    test_dwell_credit_tick_zero_at_band_bottom_max_near_target();
-    test_dwell_credit_tick_out_of_range_target_earns_nothing();
-    test_dwell_credit_tick_not_ramping_earns_nothing();
-    test_dwell_credit_tick_at_or_above_target_earns_nothing();
-    test_dwell_credit_tick_accrues_a_few_degrees_behind_not_25();
-    test_ramp_assist_credit_should_accrue_ignores_dwelling();
-    test_dwell_credit_spend_snapshot_is_frozen_against_later_accrual();
-    test_dwell_credit_peek_min_s_does_not_reset();
-    test_dwell_credit_total_spend_binds_at_cap();
-    test_dwell_credit_total_spend_below_cap_passes_through();
-    test_dwell_target_reached_false_until_every_active_zone_arrives();
-    test_dwell_target_reached_invalid_reading_counts_as_not_reached();
-    test_dwell_target_reached_ignores_faulted_zones();
-    test_dwell_credit_runaway_self_shortening_still_impossible();
-    test_dwell_credit_spend_gated_on_flag();
-    test_dwell_credit_spend_applies_when_enabled();
-    test_dwell_credit_spend_clamped_to_nominal_never_negative();
-    test_dwell_credit_spend_uses_minimum_across_active_zones();
-    test_dwell_credit_spend_single_weak_zone_applies_nothing();
-    test_dwell_credit_spend_faulted_zone_ignored();
-    test_dwell_credit_spend_no_active_zones_returns_zero();
 
     // ROADMAP.md M15 "Mode-state sprawl" -- exec_mode_state_check().
     run_test_exec_mode_state_check();
@@ -30147,23 +30072,6 @@ static void test_e3h_hold_now_and_end_hold_ticks(void)
 
 /* A1/A2: identification and heat-work read the MEASURED (offset-corrected, not lag-compensated) temperature. With a 60 s tube on zone 1 and a steady rise the
  * compensated actual_c leads the measured actual_cal_c; the autotune snapshot's reading_c and the heat-work peak must follow actual_cal_c. */
-/* L1: the dwell credit reads the measured series, like the heat-work it is credited against. */
-static void test_l1_dwell_credit_reads_measured_temperature(void)
-{
-    TEST_SECTION("L1: ramp_assist_dwell_credit_tick() reads actual_cal_c, not the lag-compensated actual_c");
-    zone_runtime_t z;
-    memset(&z, 0, sizeof(z));
-    z.actual_c = 640.0f;     /* compensated: above the 626.1 C target (outside the band) */
-    z.actual_cal_c = 620.0f; /* measured: inside the 613.05-626.1 band */
-    ramp_assist_dwell_credit_tick(&z, true, true, 626.1f, 10.0f);
-    TEST_CHECK(z.dwell_credit_s > 0.0f, "L1: credit is banked from the measured reading even though the compensated one is out of the band");
-    memset(&z, 0, sizeof(z));
-    z.actual_c = 620.0f;
-    z.actual_cal_c = 640.0f;
-    ramp_assist_dwell_credit_tick(&z, true, true, 626.1f, 10.0f);
-    TEST_CHECK(z.dwell_credit_s == 0.0f, "L1: and none when only the compensated reading is in the band");
-}
-
 static void test_a1_identification_reads_measured_temperature(void)
 {
     TEST_SECTION("A1/A2: the autotune snapshot and heat-work use actual_cal_c, not the lag-compensated actual_c");
@@ -31307,6 +31215,107 @@ static void test_onesetup_every_field_start_and_reload(void)
     s_test_zones_config_valid = false;
 }
 
+/* RULEHDR: for the same stored settings a start and a reload give the same guard settings, field by field (every field zone_guard_cfg_for_zone() fills, including the limits,
+ * the sanity rate, guard 8's neighbour difference and the arrival band the reload used to leave alone). Order as production runs it: start under settings A, change the store to B,
+ * reload, then compare with a fresh start under B. */
+static void onesetup_guard_fields_equal(const char *when, const thermal_guard_cfg_t *a, const thermal_guard_cfg_t *b)
+{
+    char why[160];
+#define RULEHDR_SAME(f) \
+    do { \
+        snprintf(why, sizeof why, "%s: %s is the same after a reload as after a start (%.4f vs %.4f)", when, #f, (double)a->f, (double)b->f); \
+        TEST_CHECK(a->f == b->f, why); \
+    } while (0)
+    RULEHDR_SAME(max_temp_c);
+    RULEHDR_SAME(min_temp_c);
+    RULEHDR_SAME(sanity_rate_c_per_min);
+    RULEHDR_SAME(wrong_dir_window_s);
+    RULEHDR_SAME(wrong_dir_rate_c_per_min);
+    RULEHDR_SAME(off_settle_s);
+    RULEHDR_SAME(runaway_rate_c_per_min);
+    RULEHDR_SAME(runaway_margin_c);
+    RULEHDR_SAME(drift_period_s);
+    RULEHDR_SAME(sensor_fault_debounce_ticks);
+    RULEHDR_SAME(frozen_window_s);
+    RULEHDR_SAME(cross_zone_max_delta_c);
+    RULEHDR_SAME(cross_zone_period_s);
+    RULEHDR_SAME(progress_duty_min);
+    RULEHDR_SAME(progress_window_s);
+    RULEHDR_SAME(drift_hysteresis_c);
+    RULEHDR_SAME(frozen_eps_c);
+    RULEHDR_SAME(progress_band_c);
+#undef RULEHDR_SAME
+    /* 18 fields above + the 2 the executor computes per tick (climb_window_floor_s, drift_below_hysteresis_c). A new guard setting changes the size: add it to the reload, to the list above and to
+     * onesetup_store(), then to this count. */
+    TEST_CHECK(sizeof(thermal_guard_cfg_t) == 20u * sizeof(float), "every field of thermal_guard_cfg_t is compared (a new field must be added here)");
+    TEST_CHECK(memcmp(a, b, sizeof *a) == 0, "the whole guard configuration is the same after a reload as after a start");
+}
+
+static void test_rulehdr_start_and_reload_give_the_same_guard_settings(void)
+{
+    TEST_SECTION("RULEHDR: a start and a reload give the same guard settings for the same stored settings, field by field; a narrower arrival band restarts guard 1/2's window, a wider one does not");
+    monitor_only_tick_setup(false);
+    const uint8_t mask_save0 = g_stub_thermo_mask[0], mask_save1 = g_stub_thermo_mask[1];
+    const bool mode_ok_save = g_stub_control_mode_read_ok;
+    set_test_thermo_reading(0, 100.0f);
+    set_test_thermo_reading(1, 100.0f);
+    char err[300] = {0};
+    for (int pass = 0; pass < 2; pass++) { /* pass 0: the band narrows 9 -> 4.5; pass 1: it widens 4.5 -> 9 */
+        const float band_a = (pass == 0) ? 9.0f : 4.5f, band_b = (pass == 0) ? 4.5f : 9.0f;
+        onesetup_store(0.0f);
+        g_stub_max_temp_c[0] = 1300.0f;
+        g_stub_progress_band_c[0] = band_a;
+        s_exec.state = PROFILE_EXEC_IDLE;
+        bool ok = profile_executor_run(0, err, sizeof err);
+        TEST_CHECK(ok && s_exec.state == PROFILE_EXEC_RUNNING, ok ? "started under settings A" : err);
+        onesetup_store(1.0f); /* every other field differs too */
+        g_stub_max_temp_c[0] = 1310.0f;
+        g_stub_progress_band_c[0] = band_b;
+        s_exec.zones[0].guard_state.progress_window_active = true;
+        s_exec.zones[0].guard_state.progress_window_elapsed_s = 123.0f;
+        g_stub_control_mode_read_ok = true; /* the read must SUCCEED, or reload_zone_config() early-returns */
+        (void)reload_zone_config(0);
+        thermal_guard_cfg_t reloaded = s_exec.zones[0].guard_cfg;
+        const bool window_active = s_exec.zones[0].guard_state.progress_window_active;
+        const float window_elapsed = s_exec.zones[0].guard_state.progress_window_elapsed_s;
+        /* The same settings saved again change nothing: a repeated save never restarts the window. */
+        s_exec.zones[0].guard_state.progress_window_active = true;
+        TEST_CHECK(!reload_zone_config(0) && s_exec.zones[0].guard_state.progress_window_active, "saving the same settings again changes nothing and does not restart the window");
+        /* The zone's settings go away between the first read and the guard settings: the running limits stay, never "no limit". */
+        const float max_store = g_stub_max_temp_c[0], delta_store = g_stub_cross_delta_c[0];
+        g_stub_max_temp_c[0] = g_stub_cross_delta_c[0] = 0.0f;
+        g_stub_control_mode_reads_left = 1;
+        (void)reload_zone_config(0);
+        g_stub_control_mode_reads_left = -1;
+        TEST_CHECK(memcmp(&s_exec.zones[0].guard_cfg, &reloaded, sizeof reloaded) == 0 && reloaded.max_temp_c == 1310.0f, "a failed read during a reload leaves every running guard setting as it was");
+        g_stub_max_temp_c[0] = max_store;
+        g_stub_cross_delta_c[0] = delta_store;
+        if (pass == 0) {
+            TEST_CHECK(!window_active, "a narrower arrival band restarts guard 1/2's progress window (the next tick takes a fresh start reading)");
+        } else {
+            TEST_CHECK(window_active && window_elapsed == 123.0f, "a wider arrival band leaves the running progress window and its count alone");
+        }
+        profile_executor_halt();
+        s_exec.state = PROFILE_EXEC_IDLE;
+        ok = profile_executor_run(0, err, sizeof err);
+        TEST_CHECK(ok && s_exec.state == PROFILE_EXEC_RUNNING, ok ? "started under settings B" : err);
+        onesetup_guard_fields_equal(pass == 0 ? "narrower band" : "wider band", &reloaded, &s_exec.zones[0].guard_cfg);
+        profile_executor_halt();
+    }
+    g_stub_control_mode_read_ok = mode_ok_save;
+    memset(g_stub_guard_thr, 0, sizeof g_stub_guard_thr);
+    memset(g_stub_guard_extra, 0, sizeof g_stub_guard_extra);
+    g_stub_guard_extra_present = false;
+    g_stub_cross_delta_c[0] = g_stub_cross_delta_c[1] = 0.0f;
+    g_stub_sanity_rate = g_stub_progress_band_c[0] = 0.0f;
+    g_stub_max_temp_c[0] = 0.0f;
+    g_stub_heater_window_ms = g_stub_heater_min_on_ms = g_stub_heater_min_off_ms = 0.0f;
+    g_stub_thermo_mask[0] = mask_save0;
+    g_stub_thermo_mask[1] = mask_save1;
+    s_test_profiles_http_get_ok = false;
+    s_test_zones_config_valid = false;
+}
+
 static void test_e3i_start_refusal_and_nominal_dt(void)
 {
     TEST_SECTION("E3i: a bootstrap zone with no valid max temperature refuses the start; the module sees the nominal dt");
@@ -31532,7 +31541,6 @@ static void run_test_e3g(void)
     test_e3h_hold_now_and_end_hold_ticks();
     test_e3h_end_hold_refused_when_not_dwelling_and_set_rate();
     test_a1_identification_reads_measured_temperature();
-    test_l1_dwell_credit_reads_measured_temperature();
     test_l3_identification_inputs_use_measured_series();
     test_wizsize_first_heat_cap_inside_heater_window();
     test_e3h_snapshot_delivered_not_commanded();
@@ -31553,6 +31561,7 @@ static void run_test_e3g(void)
     test_atwin_cold_cap_renders_at_zone_timing();
     test_atwin_start_refused_when_zones_apart();
     test_onesetup_every_field_start_and_reload();
+    test_rulehdr_start_and_reload_give_the_same_guard_settings();
     test_e3i_bumpless_gain_change();
     test_e3i_cap_lift_without_gain_change();
     test_e3i_cold_cap_is_hard();

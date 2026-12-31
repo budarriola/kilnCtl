@@ -166,6 +166,13 @@ class Routes(unittest.TestCase):
             if key == "live": self.assertEqual(w["reason"], "glaze_end")
             else: self.assertEqual(w["boot_fs"]["reason"], "glaze_end")
 
+    def test_weld_found_scenario_reports_the_stuck_relay(self):
+        s = self.s
+        s.request("POST", "/preview/set", json.dumps({"scenario": "weld_found"}), {"Content-Type": "application/json"})
+        self.assertEqual(json.loads(s.request("GET", "/api/profile_exec")[2])["weld"], 2)
+        s.request("POST", "/preview/set", json.dumps({"scenario": "finished"}), {"Content-Type": "application/json"})
+        self.assertNotIn("weld", json.loads(s.request("GET", "/api/profile_exec")[2]))
+
     def test_deferred_creep_scenario_reports_the_plain_reason(self):
         s = self.s
         s.request("POST", "/preview/set", json.dumps({"scenario": "deferred_creep"}), {"Content-Type": "application/json"})
@@ -184,7 +191,7 @@ class Routes(unittest.TestCase):
 
     def test_scenarios_load_and_have_the_documented_keys(self):
         names = [x["name"] for x in serve.list_scenarios()]
-        self.assertEqual(len(names), 36)
+        self.assertEqual(len(names), 37)
         for n in names:
             with open(os.path.join(PREVIEW, "scenarios", n + ".json"), encoding="utf-8") as fh:
                 d = json.load(fh)

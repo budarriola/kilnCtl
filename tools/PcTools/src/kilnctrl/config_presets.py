@@ -576,7 +576,7 @@ def apply_preset(control: "ControlClient", preset: dict,
     POST /api/ramp_assist to exactly the value the preset names -- never
     left to inherit whatever the board happens to already have. This is the
     load-bearing reason the field is required rather than optional: ramp
-    assist can silently stretch a ramp or shorten a dwell, which would
+    assist can silently stretch a ramp, which would
     invalidate a PID tuning run or A/B comparison's tracking-error numbers
     if it were left to chance. See ``ramp_assist_result`` on the returned
     ``PresetApplyResult``. When ``zones_host`` is omitted, the field is

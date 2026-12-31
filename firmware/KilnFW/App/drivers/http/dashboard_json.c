@@ -300,7 +300,6 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
                         "\"ff_membership_change_count\":%lu,"
                         "\"ramp_lag_sustained\":%s,\"ramp_lag_held_s\":%.2f,"
                         "\"ramp_lag_commanded_rate_c_per_hr\":%.2f,\"ramp_lag_achieved_rate_c_per_hr\":%.2f,"
-                        "\"ramp_dwell_credit_s\":%.2f,"
                         "\"firing_stats\":{\"mean_error_c\":%.2f,\"max_overshoot_c\":%.2f,"
                         "\"max_overshoot_elapsed_s\":%lu,\"max_overshoot_segment\":%u,"
                         "\"max_undershoot_c\":%.2f,\"max_undershoot_elapsed_s\":%lu,"
@@ -319,7 +318,6 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
                         (unsigned long)z->ff_membership_change_count,
                         z->ramp_lag_sustained ? "true" : "false", (double)z->ramp_lag_held_s,
                         (double)z->ramp_lag_commanded_rate_c_per_hr, (double)z->ramp_lag_achieved_rate_c_per_hr,
-                        (double)z->ramp_dwell_credit_s,
                         (double)fs->mean_error_c, (double)fs->max_overshoot_c,
                         (unsigned long)fs->max_overshoot_elapsed_s, fs->max_overshoot_segment,
                         (double)fs->max_undershoot_c, (unsigned long)fs->max_undershoot_elapsed_s,
@@ -420,6 +418,7 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
         }
     }
     if (st->ct_none_mask) o = json_append_clamped(json, cap, o, "\"ct_none\":%u,", (unsigned)st->ct_none_mask); /* G12: zones whose relay is on but no current flows (bit 7: every measured zone, the contactor); emitted only when non-zero */
+    if (st->weld_mask) o = json_append_clamped(json, cap, o, "\"weld\":%u,", (unsigned)(st->weld_mask & 0x07u)); /* WELD-REPORT: zone bits of a heater relay found stuck on; only when non-zero (<= 10 B) */
     if (st->at_warmup_hold) o = json_append_clamped(json, cap, o, "\"at_warmup_hold\":true,"); /* ATCANDLE-L5: the autotune's candle warm-up hold may end early; only when set (<= 20 B) */
     if (st->ct_silent_mask) o = json_append_clamped(json, cap, o, "\"ct_silent\":%u,", (unsigned)st->ct_silent_mask); /* SENSOR-SILENT: zone bits of a configured current sensor with no usable sample for 300 relay-on seconds this firing; only when non-zero (<= 16 B) */
     return append_zone_status_json(json, cap, o, st, false);
@@ -525,7 +524,6 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
         "\"segment_index\":%u,\"segment_count\":%u,\"dwelling\":%s,\"target_c\":%.2f,"
         "\"segment_elapsed_s\":%lu,\"dwell_remaining_s\":%lu,\"ramp_lock_held\":%s,"
         "\"ramp_lock_lagging_mask\":%u,\"ramp_stretch_segment_s\":%.2f,\"ramp_stretch_total_s\":%.2f,"
-        "\"ramp_dwell_credit_applied_s\":%.2f,"
         "\"fault_reason\":\"%s\",\"pause_reason\":\"%s\",\"fault_guard\":%u,\"mode_state_fault_latched\":%s,"
         "\"mode_state_violation_count\":%lu,\"zone_blocked_mask\":%u,\"autotune_active\":%s,\"at_hold_max_left_s\":%lu,\"at_relay_need_s\":%lu,"
         "\"total_planned_s\":%s,\"elapsed_s\":%lu,\"remaining_s\":%s,\"remaining_is_estimate\":%s,\"plan_ahead\":%s,\"runs\":%s,\"at_test_c\":%s,",
@@ -534,7 +532,7 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
         (unsigned long)st->segment_elapsed_s, (unsigned long)st->dwell_remaining_s,
         st->ramp_lock_held ? "true" : "false", st->ramp_lock_lagging_mask,
         (double)st->ramp_stretch_segment_s, (double)st->ramp_stretch_total_s,
-        (double)st->ramp_dwell_credit_applied_s, reason_escaped, pause_escaped, st->fault_guard,
+        reason_escaped, pause_escaped, st->fault_guard,
         st->mode_state_fault_latched ? "true" : "false", (unsigned long)st->mode_state_violation_count,
         (unsigned)st->zone_blocked_mask, autotune_active ? "true" : "false", (unsigned long)at_hold_max_left_s, (unsigned long)at_relay_need_s,
         total_planned, (unsigned long)elapsed_s, remaining, remaining_is_estimate ? "true" : "false",

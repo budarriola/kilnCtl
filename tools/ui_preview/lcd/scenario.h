@@ -32,6 +32,7 @@ typedef struct {
     double t_state;                    /* scenario clock when the state was entered */
     int held_back_zone;
     char short_reason[96];
+    int weld_mask; /* run.weld_mask: zone bits of a heater relay found stuck on (WELD-REPORT notice) */
     int release_reason, release_mask; bool after_reboot; bool deferred; /* run.deferred set: the firing is put off, the finish time is a measured guess (G4SAG-R2) */   /* weak-release reason code (WZR_*) and zone mask; after_reboot: the idle page after a restart shows the stored reason */
     double cost; bool has_cost;
     sc_temp_t temps[3];

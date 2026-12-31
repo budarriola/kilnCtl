@@ -63,6 +63,7 @@
 #include "profile_executor_weak_release.h" /* s_exec_state_t::wzr */
 #include "profile_executor_plateau.h" /* s_exec_state_t::plateau (G4CLIMB) */
 #include "profile_executor_stall_end.h" /* s_exec_state_t::stall_end (STALLEND) */
+#include "profile_executor_weld.h" /* s_exec_state_t::weld (WELD-REPORT) */
 #include "profile_executor_live_pickup.h" /* profile_live_pickup_result_t -- live_edit_last_refusal field below */
 #include "run_state.h"
 #include "run_kinds.h" /* s_exec_state_t::runk (COOLING M1) */
@@ -95,8 +96,7 @@ extern const char *PE_TAG;
  * collapsing dwelling into s_exec.state would either lose that information or
  * multiply the state count instead of shrinking it). Two bug classes have
  * already come from illegal-but-representable combinations of these fields
- * slipping past review (project_autotune_feeds_fake_setpoint.md,
- * project_dwell_credit_unreachable.md) -- this table is the one place a
+ * slipping past review (project_autotune_feeds_fake_setpoint.md) -- this table is the one place a
  * future feature that adds another mode flag has to read and update before
  * shipping. exec_mode_state_check() below is a runtime assertion of the
  * ILLEGAL rows; nothing checks the LEGAL rows are reachable (a table entry
@@ -121,9 +121,9 @@ extern const char *PE_TAG;
  *      held is recomputed every tick off the CURRENT lock_ok, independent of
  *      dwelling; nothing in profile_executor.c clears it on the dwelling
  *      transition. Cosmetically odd (the schedule isn't advancing either
- *      way during a dwell) but not double-counted: sec 7.2 auto-stretch and
- *      sec 7.3 dwell-credit's "ramping_now"/"credit_ramping_now" gates both
- *      key off dwelling/seg_kind, never off ramp_lock_held directly, so this
+ *      way during a dwell) but not double-counted: sec 7.2 auto-stretch's
+ *      "ramping_now" gate
+ *      keys off dwelling/seg_kind, never off ramp_lock_held directly, so this
  *      combination changes nothing about what the tick actually does.
  *
  *  state=PAUSED, dwelling=true (or ramp_lock_held=true)
@@ -350,7 +350,7 @@ typedef struct {
     /* docs/SPARE_RELAY_ONOFF_PLAN.md sec 10: refreshed every tick from
      * zone_is_monitor_only() (the one rule). A monitor-only zone is read but
      * never driven, and is skipped by every heater-only decision (ramp lock,
-     * dwell reach/credit, lag, heating-failed guards). Never set anywhere
+     * dwell reach, lag, heating-failed guards). Never set anywhere
      * else. */
     bool     monitor_only;
 
@@ -737,43 +737,6 @@ typedef struct {
     bool     ds_marked;  /* the fall did not come back within DS_BACK_S: no put-off ending for this zone in this run (never a fault, a stop or a duty change) */
     float    lead_backoff_c;    /* weaktop lead back-off (profile_executor_weak_release.h WZR_LEAD_BACKOFF_C): <= 0, added to this zone's commanded setpoint while a lagging zone holds the schedule and this zone reads far above the lowest; 0 otherwise (zone_commanded_setpoint_c) */
 
-    /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit. Heat-work-weighted
-     * accumulator -- banked ONLY while this zone is lagging (the same
-     * instantaneous s_exec.ramp_lock_lagging_mask bit lag_held_s above
-     * watches) AND actual_c has already entered the half-cone-step band
-     * below the CURRENT ramp segment's own target_c (cone_table_band_
-     * bottom_c()), mirroring tools/PcTools/src/kilnctrl/ramp_assist.py's
-     * z.credit_s accrual (~line 301) exactly: `credit += weight * dt`.
-     * ALWAYS updated regardless of ramp_assist_cfg_enabled() -- see this
-     * zone's lag_held_s comment just above for why (owner wants visibility
-     * with assist off); see profile_executor.c's dwelling-transition code
-     * for why SPENDING this is gated even though banking it is not.
-     * Reset to 0.0f every time a dwell is entered (spent once, whether or
-     * not the spend was actually applied to the dwell timer -- same
-     * "z.credit_s = 0.0" unconditional reset ramp_assist.py's DwellStep
-     * branch uses regardless of its own apply_dwell_credit flag). */
-    float    dwell_credit_s;
-    /* REMOVED (2026-09-03, opus review of commit 5312e14, "DEFECT 2"): this
-     * field used to be a second "audit" accumulator, computed at the same
-     * gate as dwell_credit_s above via its own separate cone_table_heat_
-     * work_weight() call and its own separate `+=`. It was deleted rather
-     * than kept, deliberately: both `+=` statements shared the same weight
-     * function, the same band, the same target and the same accrual gate,
-     * so it could only ever catch a copy-paste slip confined to ONE of the
-     * two duplicate lines -- it was blind by construction to a wrong Ea, a
-     * wrong band width, a wrong weight function, a wrong dt or a wrong
-     * in-band predicate, i.e. every real shape DEFECT 1 (the 2x-too-large
-     * credit) could take. PID_EXPANSION_PLAN.md sec 7.3.3 had described it
-     * as "the audit-catches-a-scaled-regression property" for exactly one
-     * mutation (an unweighted accrual line) that happened to touch only the
-     * non-audit `+=` -- true of that one mutation, not of the property in
-     * general, and indistinguishable from real protection without reading
-     * this comment. Real protection against DEFECT 1 now comes from
-     * test_profile_executor_prestart.c's independently hand-computed
-     * weight pins (Arrhenius formula worked out by hand against the
-     * documented Ea/R constants, NOT by calling cone_table_heat_work_
-     * weight() and recording what it returns) -- see
-     * test_dwell_credit_tick_accrues_while_lagging_in_band()'s comment. */
     /* Decision 71 (owner 2026-12-16): thermocouple RIDE-THROUGH, profile_executor_ridethru.c. A zone whose TC went hard-faulted while at
      * least one other zone TC still works keeps firing open loop at a neighbour-scaled duty instead of faulting the whole run. */
     bool     rt_active;       /* in ride-through: its own PID and guards are off, duty follows rt_follow */
@@ -783,7 +746,7 @@ typedef struct {
     bool     tc_held;         /* tcdrop: this tick's reading of the zone is a held (last trusted) value; set by the control tick, read by guards 7/3 and the autotune snapshot */
     uint8_t  rt_faults;       /* ride-through entries this firing */
     int8_t   rt_follow;       /* zone followed last tick, -1 = none (heat off) */
-    bool     rt_no_model;     /* this zone or its neighbour has no valid persisted model: heat off (option C) */
+    bool     rt_no_model;     /* no heat to drive from a neighbour (monitor-only, on/off or OFF zone, or nothing to follow) */
     float    rt_recover_s;    /* continuous valid-reading time toward the 30 s recovery debounce */
     float    rt_lat_ref_c;    /* latched zone: reading when its plausible streak began (a reading that never moves is not taken back) */
     bool     rt_lat_moved;    /* latched zone: the reading changed during the streak */
@@ -796,6 +759,21 @@ typedef struct {
     float    rt_gap_s;        /* age of the frozen PID state: grows while in ride-through, repaid 1 s per s of normal running (floor 0), so repeated gaps add up unless the zone ran normally in between */
     bool     rt_gap_forget;   /* something re-based or reset this zone's PID during the gap (a pause, a gain/model/mode reload): the return re-seeds as before */
     float    rt_ref_c;        /* last live calibrated reading while the zone ran normally: the plausibility reference of a return with no working neighbour */
+    /* LOSTTC-HOLD (docs/sim/LOSTTC_HOLD_STUDY.md): owner ridethru_*(), rt_learn_tick() writes the means and the peak, ridethru_try_enter() the values frozen at the loss (rt_own_rail can still be set by rt_learn_tick()), ridethru_pass1() the rest. */
+    float    rt_lr;           /* learned ratio of this zone's mean relay-on share to that of its reference zones before the loss (NaN = none: the model ratio is used) */
+    float    rt_on_l;         /* the relay's on share (the heat the zone really got; a PID duty of 0.60 can deliver 0.50), mean over RT_LEARN_TAU_S */
+    float    rt_on;           /* the same over RT_ON_TAU_S: what a reference zone gives now */
+    float    rt_on_pk;        /* the highest rt_on_l of this firing (after one full RT_LEARN_TAU_S) */
+    float    rt_learn_s;      /* how long the means have been filling (stops at RT_LEARN_TAU_S) */
+    float    rt_rate;         /* mean of the commanded setpoint's rate over the same time, C per second */
+    float    rt_rate_loss;    /* rt_rate at the loss */
+    float    rt_sp_loss;      /* the setpoint at the loss */
+    float    rt_learn_sp;     /* the setpoint of the last tick (NaN = none) */
+    float    rt_acc_on_s, rt_acc_s; /* the relay's on time and the time of the heater window being counted: the two on shares take whole windows only (rt_learn_tick) */
+    float    rt_owe_s;        /* on time a copied share under the shortest pulse still owes (rt_render_share) */
+    uint8_t  rt_ref_mask;     /* the measuring zones the copied duty comes from (the nearest one on each side); a change re-scales rt_lr */
+    bool     rt_own_rail;     /* the zone was at full power at the loss, or for a mean of RT_LEARN_TAU_S since */
+    bool     rt_limit;        /* this tick the lost zone stands in for a kiln at its power limit (rt_at_limit) */
     /* TCGAP rule F: a zone with no other working thermocouple holds its own mean PID duty for a limited time before the guard 6/7 fault. */
     float    rt_duty_ema;     /* mean of the zone's PID duty over the last few minutes (RT_DUTY_EMA_TAU_S), updated only while it runs normally */
     bool     rt_solo;         /* in the own-duty hold */
@@ -1051,6 +1029,12 @@ typedef struct {
     stallend_t stall_end; /* STALLEND: the 3 h stall window (about 2.5 KB, PSRAM with the rest of s_exec); reset at run start, resume and a live edit of the plan, and by stallend_tick on every restart condition */
     float k4_closed_s;
     bool k4_seen;
+    /* WELD-REPORT (profile_executor_weld.h): the stuck-on relay check at a start and at a firing end. weld_notice_mask = the zones found stuck on, kept after the run until the next start check that finds none (PSRAM, no stored key). */
+    weld_check_t weld;
+    uint8_t weld_notice_mask;
+    bool weld_end_pending; /* a checked firing: its DONE end keeps K4 until exec_weld_end_tick() has looked (or the window ran out) */
+    TickType_t weld_end_since; /* when the DONE end kept K4 (release_profile_relay_claim()): the hold is bounded on this clock, not on a count of ticks */
+    TickType_t weld_end_prev;  /* the last end look (weld_end_since before the first one) */
     TickType_t k4_prev_tick;
     /* E3h: per-zone delivered on-ticks (relay actually commanded on after min-on, load cap and authority) and the
      * RUNNING tick count since the last profile_executor_at_snapshot(); stretch flag of the last tick. */
@@ -1178,46 +1162,6 @@ typedef struct {
     bool resume_climb;         /* PAUSEFIX: the hold's setpoint is climbing back from the stepped-back value to the hold target; the hold timer waits meanwhile */
     bool arrival_budget_out;   /* M1: the arrival gate opened because the stretch budget was spent while a zone was still outside its band (this run); a PEAK hold ending low is told as finish_short only then */
     bool arrival_gate_waited;  /* last arrival_gate_tick result (the arrival-path release clock counts only while the gate really waits) */
-
-    /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit -- last spend actually
-     * applied to a dwell's timer, in seconds. 0.0f for the whole life of a
-     * run that never lagged near a target, AND (load-bearing) 0.0f for the
-     * whole life of a run started with ramp_assist_cfg_enabled() false --
-     * per-zone dwell_credit_s (zone_runtime_t) still banks and is still
-     * reset at every dwell entry with the flag off (reporting stays live),
-     * this field specifically only reflects what was actually SPENT against
-     * segment_elapsed_s/dwell_min, which is the one piece gated on the flag.
-     * See profile_executor.c's dwelling-transition code (the "if
-     * (s_exec.target_c == seg->target_c)" branch) for where this is set,
-     * and ramp_assist_dwell_credit_spend() (profile_executor_ramp_assist.c)
-     * for the arithmetic -- min() across every active, non-faulted zone's
-     * own dwell_credit_s, because unlike ramp_assist.py's per-zone
-     * simulated dwell timers, this executor has exactly ONE shared
-     * segment_elapsed_s/dwelling pair across every zone (see this struct's
-     * doc comment further up): applying the smallest zone's earned credit
-     * is the conservative choice -- no zone is ever credited for heat work
-     * it did not itself accrue. Zeroed by profile_executor_run() like the
-     * rest of this struct's per-run state.
-     *
-     * EXTENDED (2026-09-03, sec 7.6, bounded in-dwell credit): this field is
-     * now specifically the ENTRY portion of a dwell's total spend -- the
-     * one-time snapshot taken exactly as before. It no longer alone decides
-     * how long the dwell is shortened by; profile_executor.c's dwelling-
-     * transition code combines it with live in-dwell top-up (ramp_assist_
-     * dwell_credit_peek_min_s()) via ramp_assist_dwell_credit_total_spend_s(),
-     * bounded by dwell_credit_cap_s below. This field itself is still only
-     * ever written once per dwell, at entry -- do not start writing it every
-     * tick, or the "last spend actually applied" reporting semantics this
-     * comment describes break. */
-    float dwell_credit_applied_s;
-    /* PID_EXPANSION_PLAN.md sec 7.6: fixed cap on THIS dwell's total credit
-     * spend (entry + in-dwell top-up combined), computed once at dwell entry
-     * as nominal_dwell_s * EXEC_DWELL_CREDIT_MAX_FRACTION and never changed
-     * again until the next dwell entry recomputes it. See EXEC_DWELL_CREDIT_
-     * MAX_FRACTION's own doc comment for why that fraction is safe. Zeroed
-     * by profile_executor_run() like the rest of this struct's per-run
-     * state. */
-    float dwell_credit_cap_s;
 
     /* zones_config_generation() as of the last time this run read zone
      * settings (TODO.md 6A.7, "config reload while running"). Comparing one
@@ -1369,8 +1313,8 @@ typedef struct {
     uint8_t trim_drop_why;
     uint8_t trim_drop_zone;
     /* WP7a (docs/WITNESS_CONE.md sec 4.6, 7): the witness record of this firing (pure module witness_record.c; PSRAM like the rest of
-     * s_exec) and the credit-suppression segment. witness_seg is 0xFF (WITNESS_REC_SEG_NONE) until witness_setup names the peak
-     * segment, is cleared at run start and kept for the run; on that segment the dwell-credit spend is forced to 0. Both are written
+     * s_exec) and the peak segment. witness_seg is 0xFF (WITNESS_REC_SEG_NONE) until witness_setup names the peak
+     * segment, is cleared at run start and kept for the run. Both are written
      * under s_exec.lock. Never initialise to a non-zero value in the definition (.data is full): profile_executor_start() sets 0xFF. */
     uint8_t witness_seg;
     witness_record_t witness;
@@ -1537,6 +1481,8 @@ void firing_stats_cache_store(uint8_t profile_id, uint32_t started_unix_s);
 void apply_relay(uint8_t zi, bool want_on);
 float profile_executor_guard_commanded_duty(bool heat_blocked, float intended_duty);
 void profile_executor_ncn_run_start(void); /* L3: run start clears the no-current notice for every zone */
+void exec_weld_arm_start(void); /* WELD-REPORT: arm the start check (run start and resume); a kiln without an own current sensor on an active zone is not checked */
+size_t exec_weld_text(char *out, size_t cap, const char *name); /* WELD-REPORT: "<name>: relay stuck on. Breaker off, replace relay" */
 float profile_executor_guard_duty_rail(uint8_t zi); /* G12: this zone's upper duty limit this tick (guards 1/2 judge at 0.85 of it) */
 float profile_executor_guard_sanity_rate(float configured_rate_c_per_min, float target_rate_c_per_s);
 float profile_executor_guard_sanity_rate_ex(float configured_rate_c_per_min, float target_rate_c_per_s,
@@ -1954,7 +1900,7 @@ float arrival_planned_lower_bound_s(const profile_segment_t *segs, uint8_t count
 float arrival_budget_s(float planned_total_s, uint16_t stretch_max_pct);
 bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct, float dt_s);
 bool arrival_gate_median_arrived(const s_exec_state_t *ex);
-bool exec_witness_segment(const s_exec_state_t *ex, uint8_t seg_idx); /* the witness (cone) peak segment: also the dwell-credit suppression predicate (WP7a sec 4.6) */
+bool exec_witness_segment(const s_exec_state_t *ex, uint8_t seg_idx); /* the witness (cone) peak segment */
 uint8_t exec_hold_clock_state(const s_exec_state_t *ex);               /* status: 0 none / not RUNNING, 1 witness hold timer stopped (stretched), 2 timer running while the gate waits for a zone */
 void arrival_gate_peak_end(s_exec_state_t *ex, bool timed_end);                        /* M1: the PEAK step's dwell ends with a driving zone outside its band: flag the run finish_short (target_shortfall_c) */
 void arrival_gate_record_short_end(s_exec_state_t *ex);                /* B2: the hold ended while the all-zones gate still waited: record the miss as the gate-open path does */
@@ -1998,8 +1944,7 @@ float exec_guard_climb_floor_s(const s_exec_state_t *ex, uint8_t zi);
 void exec_guard_wire(const s_exec_state_t *ex, uint8_t zi, bool ramp_assist_on, bool arrival_waiting, bool stretched,
                      float lock_band_c, float actual_c, float raw_c, exec_guard_wire_t *out);
 uint8_t weak_release_candidates(s_exec_state_t *ex, const bool *sensor_ok, uint8_t lagging, bool stretch_on, float dt_s);
-bool exec_dwell_done(bool too_hot, bool arrival_wait, uint32_t elapsed_s, uint32_t nominal_s,
-                     uint32_t credited_threshold_s, bool target_reached);
+bool exec_dwell_done(bool too_hot, bool arrival_wait, uint32_t elapsed_s, uint32_t nominal_s);
 bool arrival_gate_waits(bool stretch_on, bool heating_seg, bool all_zones_ok, float arrival_wait_s,
                         float stretch_total_s, float budget_s);
 /* EA C3 budget accessor: the real one is in ramp_assist_cfg.c; host tests that link the executor
@@ -2025,171 +1970,6 @@ void ramp_assist_stretch_tick(s_exec_state_t *ex, uint8_t segment_index, bool as
  * guarantee needs no check here. */
 float ramp_assist_stretch_rate_c_per_s(s_exec_state_t *ex, uint8_t lagging_mask, bool assist_enabled);
 
-/* PID_EXPANSION_PLAN.md sec 7.3: dwell credit. ALWAYS accrues (not gated on
- * assist_enabled -- see zone_runtime_t.dwell_credit_s's own doc comment);
- * `segment_target_c` is the CURRENT ramp segment's own final target (i.e.
- * profile_segment_t.target_c, NOT the moving s_exec.target_c a ramp is
- * still interpolating toward -- mirrors ramp_assist.py's zone_active_
- * target_c() using step.target_c, not z.commanded_c). No-ops (banks
- * nothing) when `ramping_now` or `behind_schedule_now` is false, or when
- * cone_table reports segment_target_c out of its covered range.
- *
- * `behind_schedule_now` is DELIBERATELY NOT the ramp-lock's `lagging_now`
- * (sec 7.1's `(target_c - actual_c) > EXEC_RAMP_LOCK_BAND_C`, i.e.
- * s_exec.ramp_lock_lagging_mask) -- pass a separate "actual_c < the moving
- * s_exec.target_c" boolean instead, computed at the call site. The two must
- * stay distinguishable: the lock's wide band decides when the schedule
- * freezes (and still must, unconditionally -- auto-stretch, the warning
- * surfaces and the event log all correctly key off the 25C lock and are
- * untouched by this parameter). This credit gate answers a narrower
- * question -- "is the zone behind at all" -- and is already scoped tight by
- * `in_band` (half a cone step below segment_target_c) plus heat-work
- * weighting, so it does not need the lock's wide band on top. Reusing
- * lagging_now here made credit and in_band mutually exclusive (a
- * lock-lagging zone during a ramp is always >25C below segment_target_c,
- * while in_band requires within half a cone step, under 25C almost
- * everywhere in the Orton table) -- credit was measured at exactly zero at
- * bisque/cone 6/cone 10 at every mass loading before this was split out.
- * See profile_executor_ramp_assist.c's own doc comment above this
- * function's definition for the full rationale. */
-void ramp_assist_dwell_credit_tick(zone_runtime_t *z, bool ramping_now, bool behind_schedule_now,
-                                   float segment_target_c, float dt_s);
-
-/* PID_EXPANSION_PLAN.md sec 7.3 extension (2026-09-03, "extend dwell-credit
- * accrual past the nominal ramp end"): the boolean the caller passes to
- * ramp_assist_dwell_credit_tick() as `ramping_now` above. Deliberately takes
- * ONLY `seg_kind` -- no dwelling flag -- because the owner's decision was to
- * keep banking credit for as long as the CURRENT segment is a ZONE_RAMP,
- * whether or not the shared schedule has already flipped s_exec.dwelling to
- * true for it. The gap this closes: the ramp step ends (dwelling begins) the
- * moment a lagging zone is back within the WIDE 25C ramp-lock band
- * (EXEC_RAMP_LOCK_BAND_C), but credit itself only accrues within the much
- * NARROWER half-cone-step in_band test inside ramp_assist_dwell_credit_tick()
- * -- so under heavy thermal mass a zone routinely un-locks (ending the ramp)
- * while still outside the credit band, and only crosses into it after
- * dwelling has already started. Gating credit on `!dwelling` made that
- * catch-up window uncreditable; measured result was exactly 0.0s of credit
- * at 2x/4x mass for bisque/cone 6 and at 4x for cone 10. Once actual_c
- * reaches segment_target_c, ramp_assist_dwell_credit_tick()'s own in_band
- * test (`actual_c < segment_target_c`) stops accrual on its own -- no
- * dwelling check is needed here to bound it.
- *
- * THE HAZARD (do not remove this gate without re-reading it): credit banked
- * while s_exec.dwelling is already true for THIS segment must never be
- * allowed to shorten THIS SAME dwell -- that would let time spent dwelling
- * (while still in-band) shrink the very timer it is being measured against,
- * a circular, self-shortening loop. This function does not create that risk
- * by itself (it only decides whether to accrue, never what a dwell's
- * threshold is), but the caller's invariant it depends on is: dwell_credit_
- * applied_s is captured EXACTLY ONCE, at the tick a dwell is entered (via
- * ramp_assist_dwell_credit_spend()'s return value), and every later tick's
- * threshold check reuses that same frozen float -- never a live re-read of
- * any zone's dwell_credit_s. See profile_executor.c's dwelling-transition
- * comment (the `s_exec.dwell_credit_applied_s = ramp_assist_dwell_credit_
- * spend(...)` call) and test_dwell_credit_spend_snapshot_is_frozen_against_
- * later_accrual (test_profile_executor_prestart.c) for the pinned proof:
- * credit accrued after spend() runs is visible in dwell_credit_s but the
- * ALREADY-RETURNED spend value never changes. */
-static inline bool ramp_assist_credit_should_accrue(profile_seg_kind_t seg_kind)
-{
-    return seg_kind == PROFILE_SEG_KIND_ZONE_RAMP;
-}
-
-/* Computes the seconds to actually shorten a fresh dwell's timer by, given
- * every active/non-faulted zone's currently-banked dwell_credit_s, and
- * resets EVERY active zone's dwell_credit_s to
- * 0.0f as a side effect -- "spent once", whether or not the spend this call
- * returns is ever applied (ramp_assist.py's DwellStep branch does the same
- * unconditional `z.credit_s = 0.0` regardless of apply_dwell_credit). When
- * `assist_enabled` is false the return value is always 0.0f (nothing is
- * ever subtracted from segment_elapsed_s/dwell_min with the flag off --
- * this is the one gated half of dwell credit, see ramp_assist_cfg.h), but
- * the reset-to-0 side effect still happens either way, matching the
- * reference implementation exactly. The return value is the MINIMUM of
- * every active, non-faulted zone's own banked credit (never a zone's own
- * value alone) because this executor has exactly one shared segment_
- * elapsed_s/dwelling pair across all zones, unlike ramp_assist.py's
- * independent per-zone dwell timers -- see s_exec_state_t.dwell_credit_
- * applied_s's doc comment for why min() is the conservative choice. Always
- * clamped to [0, nominal_dwell_s] -- never a negative dwell. A run with no
- * active zones returns 0.0f. */
-float ramp_assist_dwell_credit_spend(s_exec_state_t *ex, float nominal_dwell_s,
-                                     bool assist_enabled);
-
-/* PID_EXPANSION_PLAN.md sec 7.6: BOUNDED in-dwell dwell credit. The owner's
- * decision (2026-09-03) is to let credit accrued DURING a dwell shorten that
- * SAME dwell -- previously impossible, because profile_executor.c froze the
- * spend snapshot at dwell entry (commit 0402ecb) specifically so a dwell
- * could not shorten itself; that freeze is what made the terminal dwell's
- * banked credit (424s at bisque 4x mass) unspendable, since a terminal dwell
- * has no "next" dwell to apply it to. Relaxing the freeze reintroduces
- * exactly the hazard 0402ecb existed to prevent (unbounded self-shortening),
- * so two bounds are mandatory and are the deliverable, not the feature:
- *
- *   1. EXEC_DWELL_CREDIT_MAX_FRACTION (below) caps the TOTAL reduction (entry
- *      snapshot + in-dwell top-up combined) at a fixed fraction of the
- *      nominal dwell -- no amount of banked heat-work credit, however large,
- *      can cut a dwell by more than that fraction. This is what keeps "N
- *      minutes of timer, not a soak" true even with the freeze relaxed: at
- *      least (1 - EXEC_DWELL_CREDIT_MAX_FRACTION) of the nominal dwell is
- *      always honored on the wall clock, so a dwell can never degrade into
- *      "leave the instant actual_c arrives".
- *   2. ramp_assist_dwell_target_reached() (below) must be true before ANY
- *      credit-shortened exit -- a dwell can end early only once the zone has
- *      actually reached target_c, never before, regardless of how much
- *      credit is banked. Combined with the cap, self-shortening cannot run
- *      away: the earliest a credited exit can happen is bounded below by
- *      nominal_dwell_s * (1 - EXEC_DWELL_CREDIT_MAX_FRACTION), and it can
- *      NEVER happen before the physical target is reached no matter how that
- *      floor is computed.
- *
- * profile_executor.c's dwelling-transition code combines these as:
- *   ready = (elapsed >= nominal_dwell_s) ||
- *           (elapsed >= credited_threshold_s && target_reached)
- * so the pre-existing unconditional-nominal-elapsed fallback is untouched --
- * a dwell with no credit (assist off, or a run that never lagged) is exactly
- * as bit-identical as before; credit only ever gives an EARLY exit option,
- * never removes the guaranteed one. */
-
-/* Fraction of nominal_dwell_s the TOTAL bounded-credit reduction may never
- * exceed, for any dwell, at any mass loading, however much credit is banked.
- * 0.5f (50%): chosen so a dwell always keeps at least half its planned
- * wall-clock length -- generous enough to matter at the load levels measured
- * (424s banked against a 600s bisque terminal dwell, i.e. ~70% of nominal,
- * is a case this cap is deliberately expected to bind on, per the "cap
- * actually binds" test), while small enough that "N minutes of timer" still
- * reads as a timed hold and not a bare "wait for temperature" soak -- the
- * owner's explicit "must not turn it into a soak" requirement. A named
- * constant, not a magic number, so a future change to the fraction is a
- * one-line, reviewable decision. */
-#define EXEC_DWELL_CREDIT_MAX_FRACTION 0.5f
-
-/* Read-only peek at the minimum currently-banked dwell_credit_s across every
- * active, non-faulted zone -- same conservative min() direction ramp_assist_
- * dwell_credit_spend() uses, but WITHOUT resetting anything (unlike spend(),
- * this may be called every tick of a dwell to see how much MORE credit has
- * accrued since entry). Returns 0.0f if no zone is active. */
-float ramp_assist_dwell_credit_peek_min_s(const s_exec_state_t *ex);
-
-/* Total seconds this dwell's timer should be considered shortened by, right
- * now: entry_applied_s (the frozen snapshot ramp_assist_dwell_credit_spend()
- * returned at dwell entry) plus however much MORE credit has accrued live
- * since then (ramp_assist_dwell_credit_peek_min_s()), clamped to cap_s
- * (EXEC_DWELL_CREDIT_MAX_FRACTION * nominal_dwell_s, computed once by the
- * caller at dwell entry) -- bound 1 above. Never negative, never exceeds
- * cap_s regardless of how large entry_applied_s or the live peek are. */
-float ramp_assist_dwell_credit_total_spend_s(const s_exec_state_t *ex, float entry_applied_s,
-                                             float cap_s);
-
-/* Bound 2 above: true only when every active, non-faulted zone's actual_c
- * has reached (>=) the shared s_exec.target_c (which already equals seg->
- * target_c throughout a dwell -- profile_executor.c sets it once at dwell
- * entry and never moves it again until the segment advances). A zone whose
- * actual_valid is false counts as NOT reached (an invalid reading is never
- * grounds to end a dwell early) -- same conservative direction as the credit
- * accrual and lag-detection gates elsewhere in this file. A run with no
- * active zones returns true (nothing to wait on). */
-bool ramp_assist_dwell_target_reached(const s_exec_state_t *ex);
 /* WP6b (plan 4.8): per-zone references. Arrival-type checks use min(shared, own); too-hot checks max(shared, own); error and status use shared + trim.
  * Both equal `shared_c` exactly for a zero trim. */
 float exec_zone_arrival_ref_c(const zone_runtime_t *z, float shared_c);
@@ -2344,6 +2124,17 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
 #define RT_MAX_FAULTS 3u            /* more than this many entries in one firing latches ride-through */
 #define RT_RATIO_MIN 0.5f
 #define RT_RATIO_MAX 1.5f
+#define RT_LR_MIN 0.5f /* LOSTTC-HOLD: limits of the learned ratio */
+#define RT_LR_MAX 2.0f
+#define RT_LR_REF_FLOOR 0.1f /* the reference's mean duty must be above this for a ratio to mean anything */
+#define RT_LEARN_TAU_S 900.0f /* the means behind the learned ratio: long enough that the corner between two segments or a zone catching up does not set it */
+#define RT_LEARN_MIN_S 300.0f /* a loss earlier than this in a firing (or after a restart in mid-firing) teaches nothing: a few relay windows say nothing about a ratio */
+#define RT_ON_TAU_S 180.0f /* what a reference zone gives now: several relay windows */
+#define RT_LR_PULL 1.0f /* the part of (ratio - 1) that goes away when the setpoint stands still after a loss on a ramp */
+#define RT_RATE_MIN_C_S (5.0f / 3600.0f) /* a loss under this rate was a loss in a hold: the ratio is a hold ratio already */
+#define RT_PK_FAR_C 200.0f /* the most a lost zone used says nothing about its need more than this above the temperature of the loss */
+#define RT_LIMIT_DUTY 0.97f /* a zone at full power: the mean rt_duty_ema */
+#define RT_LIMIT_BEHIND_C 5.0f /* and this far under its setpoint */
 #define RT_GAP_KEEP_MAX_S 3600.0f  /* TCGAP rule B: a return after a gap this long or shorter keeps the PID state; a longer gap re-seeds at the copied duty */
 #define RT_SOLO_HOLD_S 100.0f       /* TCGAP rule F: own-duty hold of a zone with no other working thermocouple */
 #define RT_SOLO_HOLD_J7_S 30.0f     /* the same when the zone reads the safety board's own thermocouple (its processor trips S5 after 60 s blind) */
@@ -2367,6 +2158,8 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms);
 void ridethru_recovery_tick(const bool *sensor_ok, float dt_s);
 /* Drops ride-through zones from the ramp-lock result (their dead reading must not hold the schedule). */
 void ridethru_filter_lock(bool *lock_ok, uint8_t *lagging);
+/* LOSTTC-HOLD: the ramp still waits when a lost zone at full power stands in a kiln at its power limit. After weak_release_exec_tick. */
+void ridethru_lock_hold(bool *lock_ok);
 uint8_t ridethru_mask(void);
 /* The tick's per-zone guard gate: false (no guard runs) for a TC-less on/off zone or a ride-through zone (its guards 1-4, 6-8 need the dead TC).
  * The tick calls thermal_guard_tick() only when this is true. Seam for the host test. */

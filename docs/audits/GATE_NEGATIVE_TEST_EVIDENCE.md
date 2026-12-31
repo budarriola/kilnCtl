@@ -27,11 +27,11 @@ Not exercisable via a plain local mutation, by design: `check_01_kilnfw_pushed_b
 
 ## Counts
 
-Gate rows: 228.
+Gate rows: 224.
 
 | Status | Rows |
 |---|---|
-| NEGATIVE-TESTED | 217 |
+| NEGATIVE-TESTED | 213 |
 | PARTIAL | 0 |
 | REVIEWED, NOT MUTATED | 11 |
 | NOT AUDITED | 0 |
@@ -53,7 +53,6 @@ Maintenance: when `tools/check_gate_negative_test_table.ps1` fails, a discovered
 | `firmware/KilnFW/App/test/check_00_kilnfw_target_build.ps1` | REVIEWED, NOT MUTATED | rest-10-08 | heavy target build; compile failure is the check | see audit |
 | `firmware/KilnFW/App/test/check_01_kilnfw_pushed_build.ps1` | NEGATIVE-TESTED | 2026-10-09 (this file) | driven locally by pointing `origin` at a scratch bare repo via env-only `GIT_CONFIG_COUNT/KEY_0/VALUE_0` `url.<bare>.insteadOf https://github.com/budarriola/kilnCtl.git` (no repo config touched) whose `main` was origin/dev 6076535a plus a commit prepending `#error "NEGTEST deliberate compile break"` to `firmware/KilnFW/App/drivers/bridge/uart_bridge_ext.c`; ran the check directly (a real idf.py build in `C:\wt\checkbuild_origin_kilnfw`, no negtest.ps1 since the check builds a fetched ref, not the working tree) | exit 1, `error: #error "NEGTEST deliberate compile break"` then `FAILED: origin/main does not build -- idf.py build failed (exit 2) against origin/main commit 61e7c2ed`; also 09-16e genuine -Werror=format-truncation FAIL. The RED run had no same-session baseline: its baseline PASS comes from the existing stamp/earlier runs. Baseline since re-run for real (2026-10-09, review 10 LOW-3): the check itself reset `checkbuild_origin_kilnfw` to origin/main and printed `PASS: origin/main (commit 129586d4fd82f4fb34e9960b9f329855f292520c) builds KilnFW target cleanly. [built]`, exit 0. Side effect: shared `checkbuild_origin_kilnfw` was left at the broken commit until the next real run's `reset --hard`; `refs/remotes/origin/main` was briefly the scratch sha and was re-fetched |
 | `firmware/KilnFW/App/test/check_all_task_stack_budgets.ps1` | NEGATIVE-TESTED | 2026-10-09 (this file) | `tools\negtest.ps1 -Command "powershell -File ...check_all_task_stack_budgets.ps1 -ElfPath <fresh KilnCtrl.elf built by build_kilnfw_start at origin/dev 6076535a>"`, mutation `uart_bridge_ext.c`: `#define BX_WORKER_STACK 10240` -> `2048` (ELF not rebuilt; the check reads the declared size from source and the walk from the ELF) | baseline PASS (exit 0, 33 INDETERMINATE, none over budget); mutation CAUGHT (exit 1): `FAIL: honest free is negative (-2060 B)` ... `1 of 33 tasks over budget: bx_flash_worker`; real tree unchanged |
-| `firmware/KilnFW/App/test/check_approach_rate_cap_mirror_drift.ps1` | NEGATIVE-TESTED | 09-16 | production divisor 3600.0f changed to 1800.0f in the real cap loop | RED, both fragments shown; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_backup_field_coverage.ps1` | NEGATIVE-TESTED | negtest 2026-12-28 (`-Preset check`) | backup_export.c: exported key `coil_power_w` renamed to `coil_power_x` | CAUGHT (exit 1, BACKUP FIELD COVERAGE CHECK: FAILED); baseline PASS; real tree unchanged |
 | `tools/check_web_json_keys.ps1` | NEGATIVE-TESTED | 12-28 (`tools\negtest.ps1 -Preset check`) | (1) the key `finish_short` that `main_page.html` reads renamed to `finish_shortx` in `dashboard_json.c` and `profiles_live_witness_http.c`; (2) the ALLOW entry `assumed_load` removed from the check | (1) CAUGHT (`FAIL: page reads 'finish_short' (main_page.html): no C source writes this name`); (2) CAUGHT (`FAIL: page reads 'assumed_load' (zones_page.html): no C source writes this name`); baseline PASS; real tree unchanged |
 | `firmware/KilnFW/App/test/check_boot_guard_reset_reachability.ps1` | NEGATIVE-TESTED | rest-10-08 | added a boot_guard_reset_counter() call in boot_guard.c | RED; hand-restored; PASS |
@@ -65,7 +64,6 @@ Maintenance: when `tools/check_gate_negative_test_table.ps1` fails, a discovered
 | `firmware/KilnFW/App/test/check_flash_partition_map.ps1` | NEGATIVE-TESTED | rest-10-08 | stage overlap, cfg overrun, app misalignment | RED; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_flash_worker_lint.ps1` | NEGATIVE-TESTED | rest-10-08 | nvs_commit added in backup_export.c | RED; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_frame_a_offset_drift.ps1` | NEGATIVE-TESTED | rest-10-08 | literal out[5] in link_frame.c | RED; hand-restored; PASS |
-| `firmware/KilnFW/App/test/check_fuzzy_gain_mirror_drift.ps1` | NEGATIVE-TESTED | 09-16b | kp/ki argument order swapped in the real pid_fuzzy_adjust call | RED, first divergent line shown; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_heater_output_pwm_drift.ps1` | NEGATIVE-TESTED | rest-10-08 | on_ms + 1u | RED; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_httpd_task_stack_budget.ps1` | NEGATIVE-TESTED | 09-16c | 1024 B volatile local in profile_decode_blob, real rebuild | +1024 B exactly, RED 5328 B > 4832 B; fullclean rebuild back to 4304 B |
 | `firmware/KilnFW/App/test/check_kilnfw_ccache_no_stale.ps1` | NEGATIVE-TESTED | docs/audits/release_gate_vacuity_audit_hwfw_2026-10-08.md | lib_kilnfw_ccache.ps1: CCACHE_NODIRECT removed (direct mode on), via tools/negtest.ps1 | CAUGHT: stale hit(direct) at the shadowing-header step and direct_mode 'true'; baseline PASS; real tree unchanged |
@@ -81,8 +79,6 @@ Maintenance: when `tools/check_gate_negative_test_table.ps1` fails, a discovered
 | `firmware/KilnFW/App/test/check_pid_fuzzy_drift.ps1` | NEGATIVE-TESTED | - | absolute 1e-4 tolerance replaced by per-gain relative 1e-5; tools/negtest.ps1 changed fuzzy_band_probe.py rate-STEADY cell (1.0,0.0,0.0)->(1.0,0.5,0.0) (ki delta 7.5e-5, previously MISSED), RED; baseline PASS (worst rel diff 1.4e-7) | NEGATIVE-TESTED |
 | `firmware/KilnFW/App/test/check_power_diag_flag_mirror_drift.ps1` | NEGATIVE-TESTED | 09-16b | safety_link.h POWER_FLAG_ANY_CHANNEL_CLIPPED 0x02 changed to 0x04 | RED, names both values; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_profile_executor_wd_input_producers.ps1` | NEGATIVE-TESTED | rest-10-08 | new field added to the struct | RED; hand-restored; PASS |
-| `firmware/KilnFW/App/test/check_ramp_lock_decision_mirror_drift.ps1` | NEGATIVE-TESTED | 09-16b | fabsf() wrapped around the ramp-lock subtraction; also > changed to >= | RED (fail-closed extraction error, not a semantic diff); hand-restored; PASS |
-| `firmware/KilnFW/App/test/check_ramp_stepping_gate_mirror_drift.ps1` | NEGATIVE-TESTED | 09-16b | ramp step sign + flipped to - in profile_executor.c | RED, semantic diff shown; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_readiness_ct_channel_map_mirror_drift.ps1` | NEGATIVE-TESTED | 09-16b | readiness_http.h ct_topology test == 0u flipped to != 0u | RED, two disagreeing truth-table rows named; hand-restored; PASS |
 | `firmware/KilnFW/App/test/check_readiness_gate_display_agreement.ps1` | REVIEWED, NOT MUTATED | 09-18 | screen A: Python check signals failure as return 1 with sys.exit(main()) | failure path present; no mutation |
 | `firmware/KilnFW/App/test/check_safety_cfg_param_table_mirror_drift.ps1` | NEGATIVE-TESTED | 09-16b | abs_max_temp_c declared type F32 changed to U16 in safety_cfg_store.c | RED, type mismatch named; hand-restored; PASS |

@@ -246,7 +246,7 @@ void run_test_cooling_text(void)
         int worst_lines = 0, worst_px = 0, count = 0;
         const cooling_text_clock_t cl[3] = {clk(true, false, 12, 59, 3, 26, 11), clk(false, false, 12, 59, 3, 27, 11), clk(false, true, 12, 59, 3, 31, 11)};
         const uint32_t etas[9] = {20u, 450u, 3599u, 4u * 3600u + 10u * 60u, 23u * 3600u + 59u * 60u, 5u * 86400u, 143u * 3600u + 50u * 60u, 5u * 86400u + 1u, 7u * 24u * 3600u};
-        for (int fs = 0; fs < 5; fs++) for (int g = 0; g < (fs == 4 ? 11 : 1); g++) for (int f = 0; f < 2; f++) {
+        for (int fs = 0; fs <= (int)COOLING_LEAD_WELD; fs++) for (int g = 0; g < (fs == 4 ? 11 : 1); g++) for (int f = 0; f < 2; f++) {
             for (int st = 0; st <= 3; st++) {
                 for (int sensor = 0; sensor <= 2; sensor++) {
                     for (int e = 0; e < 9; e++) {
@@ -303,6 +303,9 @@ void run_test_cooling_text(void)
         i = info(COOLING_COOLING, 2, 5.0f, 600u, 90.6f, 93.3f);
         cooling_text_banner(&i, true, NULL, COOLING_LEAD_FAULT, THERMAL_GUARD_TRIP_MAX_TEMP, b, sizeof(b));
         TEST_CHECK(strncmp(b, "Fault: too hot. A thermocouple is not reading", 45) == 0, "FAULTED, sensor 2: the lead, then the sensor text");
+        i = info(COOLING_COOLING, 0, 58.0f, 22800u, 330.0f, 93.3f);
+        cooling_text_banner(&i, true, &today, COOLING_LEAD_WELD, 0, b, sizeof(b));
+        check_text(b, "Heater relay stuck. 104 F per hour. Hottest zone now 626 F. Below 200 F in about 6 h 20 min, around 4:20 PM." CHECK_LINE, "WELD-REPORT: a stuck heater relay is said by the banner that replaces its notice");
         /* the table: every enum value has its own words, in the plain order; no digit is ever printed */
         {
             static const struct { int g; const char *w; } want[] = {
@@ -390,6 +393,8 @@ void run_test_cooling_text(void)
             TEST_CHECK(call != NULL && strstr(call, "s_lag_pick == UI_HOME_NOTICE_DIVERGED") != NULL && strstr(call, "s_lag_pick == UI_HOME_NOTICE_FINISH_SHORT ? s_cool_lead") != NULL,
                        "a trip strip or a standing divergence hides the banner; the finish-short notice due becomes the banner's lead");
             TEST_CHECK(call != NULL && strstr(call, "st->state == PROFILE_EXEC_FAULTED ? COOLING_LEAD_FAULT") != NULL, "a FAULTED executor gives the banner the fault lead (review finding 1)");
+            const char *weld_lead = call ? strstr(call, "(st->weld_mask & 0x07u) != 0u ? COOLING_LEAD_WELD :") : NULL;
+            TEST_CHECK(weld_lead != NULL && weld_lead < strstr(call, "st->state == PROFILE_EXEC_FAULTED ? COOLING_LEAD_FAULT"), "WELD-REPORT: a stuck heater relay is the banner's lead, before the fault lead (a refused start is FAULTED too)");
             TEST_CHECK(strstr(h, "s_cool_lead = early_end ? COOLING_LEAD_SHORT : COOLING_LEAD_TARGET;") != NULL && strstr(h, "s_cool_lead = COOLING_LEAD_CONE;") != NULL,
                        "the finish-short reason picks the lead: short, target not reached, cone reached");
             TEST_CHECK(strstr(h, "if (st->state == PROFILE_EXEC_FAULTED) {") != NULL && strstr(h, "ui_page_home_fault_text(st->fault_guard, out, cap)") != NULL,

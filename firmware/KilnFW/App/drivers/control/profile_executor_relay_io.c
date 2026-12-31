@@ -11,6 +11,7 @@
  * task/lifecycle machinery that call into it. */
 
 #include "profile_executor_internal.h"
+#include "executor_guard_rates.h" /* RULEHDR: guard 1 sanity rate and guard 4 band rules, shared with the tests */
 
 #include <math.h>
 
@@ -229,6 +230,9 @@ void apply_relay(uint8_t zi, bool want_on)
     if (want_on && blocked) {
         want_on = false;
     }
+    if (want_on && weld_holding(&s_exec.weld)) { /* WELD-REPORT: no zone relay closes while the start check looks for a stuck-on one (a few seconds; no sensor, no wait) */
+        want_on = false;
+    }
 
     if (s_exec.io) {
         /* AUTHORIZED, not the manual gate -- see kiln_io_owner.h's top
@@ -374,18 +378,7 @@ float profile_executor_guard_zone_ramp_rate(float shared_rate_c_per_s, float cap
 float profile_executor_guard_sanity_rate_ex(float configured_rate_c_per_min, float target_rate_c_per_s,
                                             bool rate_is_stretch)
 {
-    float configured = (configured_rate_c_per_min > 0.0f) ? configured_rate_c_per_min : PROFILE_EXECUTOR_DEFAULT_SANITY_RATE_C_PER_MIN;
-    /* EA C4 (docs/ELEMENT_AGING_PLAN.md F5): a stretched rate is the lagging
-     * zone's own achieved rate, so narrowing guard 1 to it would let a
-     * near-stalled zone demand almost no rise. Keep the configured rate. */
-    if (rate_is_stretch) {
-        return configured;
-    }
-    float ramp_rate_c_per_min = fabsf(target_rate_c_per_s) * 60.0f;
-    if (ramp_rate_c_per_min > 0.0f && ramp_rate_c_per_min < configured) {
-        return ramp_rate_c_per_min;
-    }
-    return configured;
+    return exec_guard_sanity_rate_ex(configured_rate_c_per_min, target_rate_c_per_s, rate_is_stretch); /* the rule itself: executor_guard_rates.h */
 }
 
 float profile_executor_guard_sanity_rate(float configured_rate_c_per_min, float target_rate_c_per_s)
@@ -403,19 +396,7 @@ float profile_executor_guard_sanity_rate(float configured_rate_c_per_min, float 
 float profile_executor_guard_drift_band_c(float configured_drift_c, float lock_band_c, float actual_c,
                                           float raw_c, bool extend)
 {
-    float off = actual_c - raw_c;
-    if (!(off > 0.0f)) {
-        off = 0.0f;
-    }
-    if (off > THERMAL_GUARD_DRIFT_OFFSET_CAP_C) {
-        off = THERMAL_GUARD_DRIFT_OFFSET_CAP_C; /* a larger lead/offset must not widen guard 4 without bound */
-    }
-    /* EA-12 review: guard 4 reads raw_c while the ramp lock and setpoint use actual_c, so the
-     * calibration/lead offset aligns the two frames and is always added (it is not a loosening).
-     * The lock-band extension applies only while the lock holds this zone or the arrival gate
-     * waits. A lock band of 0 means the default 25 C (exec_threshold). */
-    float widened = ramp_assist_drift_band_base_c(configured_drift_c, lock_band_c, extend);
-    return widened + off;
+    return exec_guard_drift_band_c(configured_drift_c, lock_band_c, actual_c, raw_c, extend); /* the rule itself: executor_guard_rates.h */
 }
 
 bool profile_executor_on_off_actuation_gate(bool *actuated_on, float *held_s, bool decided_on,
@@ -1292,6 +1273,10 @@ void release_profile_relay_claim(void)
      * relay is never gated on, or delayed by, giving K4 back
      * (heat_enable.h's ordering rule). Idempotent, so calling it on a path
      * that never acquired costs nothing. */
+    if (s_exec.state == PROFILE_EXEC_DONE && s_exec.weld_end_pending) { /* WELD-REPORT: a DONE end of a checked firing keeps K4 for the end check (exec_weld_end_tick() gives it back within the window) */
+        s_exec.weld_end_since = s_exec.weld_end_prev = xTaskGetTickCount();
+        return;
+    }
     heat_enable_release(HEAT_ENABLE_CLAIMANT_PROFILE);
 }
 
@@ -2326,33 +2311,42 @@ bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, floa
     return true;
 }
 
-/* G4CLIMB: a peer that makes the tripping zone the odd one out. A peer in thermocouple ride-through (its reading is gone, the pulled zone may be the other one) or a valid peer reading
- * THERMAL_GUARD_G4F_PEER_FAR_BELOW_C under this zone (this zone's reading is too high or the peer is dead) keeps the fault. */
+/* G4CLIMB: a peer that makes the tripping zone the odd one out. Guard 4's own hand-off (a weak element) or a valid peer reading THERMAL_GUARD_G4F_PEER_FAR_BELOW_C under this zone (this zone's reading is too high or the
+ * peer is dead) keeps the fault. LOSTTC-HOLD: a peer whose thermocouple is lost says nothing either way: it is left out when at least one other peer still measures (the caller then compares the climbs with that one,
+ * as in a kiln of two zones); with none left it keeps the fault here (TCTWO-ALONE judges that case before this test). */
 static bool plateau_peers_ok(uint8_t zi)
 {
+    bool lost = false, measured = false;
     for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
         if (pi == zi || !s_exec.zones[pi].active) continue;
         if (exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only)) continue; /* the guard's own rule (g4f_peer_far_below): a cool vent / on-off or monitor-only zone is not a peer */
-        if (s_exec.zones[pi].rt_active) return false;
+        if (s_exec.zones[pi].rt_active) {
+            if (s_exec.zones[pi].rt_g4) return false;
+            lost = true;
+            continue;
+        }
         if (isfinite(s_exec.zones[pi].actual_c) && s_exec.zones[zi].actual_c - s_exec.zones[pi].actual_c > THERMAL_GUARD_G4F_PEER_FAR_BELOW_C) return false;
+        measured = measured || (s_exec.zones[pi].actual_valid && !s_exec.zones[pi].faulted && !s_exec.zones[pi].tc_held && isfinite(s_exec.zones[pi].actual_c));
     }
-    return true;
+    return measured || !lost;
 }
 
 /* C10G4: the peers' mean 10 minute climbs (index 3 = the last) for plateau_shape_ok_peers, over the zones that are evidence of the kiln: active, driving (not on/off or monitor-only), a usable reading (not
  * faulted, not held, not in ride-through or a g4follow hand-off: a held or open-loop zone's climb says nothing about the kiln) and a full history. False when there are none (then today's test only) or when the
  * tripping zone's own reading is held or faulted (a suspect thermocouple never gets the peer-relative acceptance). */
-static bool plateau_peer_climbs(uint8_t zi, float *out)
+static bool plateau_peer_climbs(uint8_t zi, float *out, float *best_last)
 {
     if (s_exec.zones[zi].tc_held || s_exec.zones[zi].faulted) return false;
     float sum[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     unsigned n = 0;
+    *best_last = -1.0e9f; /* G4WORN: the best peer's last 10 minute climb */
     for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
         const zone_runtime_t *pz = &s_exec.zones[pi];
         float pc[4];
         if (pi == zi || !pz->active || exec_zone_exempt(zone_is_on_off(pi), pz->monitor_only)) continue;
         if (pz->rt_active || pz->faulted || pz->tc_held || !pz->actual_valid || !isfinite(pz->actual_c) || !plateau_climbs(&s_exec.plateau[pi], pc)) continue;
         for (unsigned k = 0; k < 4u; k++) sum[k] += pc[k];
+        if (pc[3] > *best_last) *best_last = pc[3];
         n++;
     }
     if (n == 0u) return false;
@@ -2397,7 +2391,9 @@ bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s)
         if (sensor_ok[zi] && !sz->tc_held && isfinite(sz->actual_c)) valid |= (uint8_t)(1u << zi);
         if (!exempt[zi] && !sz->rt_active && !sz->faulted) drive |= (uint8_t)(1u << zi);
     }
-    const bool eligible = stallend_eligible(s_exec.state == PROFILE_EXEC_RUNNING, s_exec.at_run, s_exec.dwelling, s_exec.ramp_lock_held, exec_guard_sp_cooling(&s_exec, &s_exec.zones[0]));
+    /* HOLDSTAND: a hold that the ramp lock keeps from starting counts as a ramp: the kiln can come to rest just under the lock's band at the start of a hold, where the hold's clock stands and guard 4 (5 C wider) has nothing to
+     * judge. In a hold that runs the lock is not held. */
+    const bool eligible = stallend_eligible(s_exec.state == PROFILE_EXEC_RUNNING, s_exec.at_run, stallend_held(&s_exec.stall_end, s_exec.ramp_lock_held, dt_s), exec_guard_sp_cooling(&s_exec, &s_exec.zones[0]));
     double f_now[MAX31856_CHANNEL_COUNT], f_goal[MAX31856_CHANNEL_COUNT];
     bool have_hw = false;
     if (eligible && stallend_closing(&s_exec.stall_end, dt_s)) { /* the heat-work figures are read once per bucket (10 min), never per tick */
@@ -2689,8 +2685,8 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
 {
     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
     if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || zones_config_get_continue_on_zone_trip()) return false;
-    float peer_climb[4];
-    const bool have_peers = plateau_peer_climbs(zi, peer_climb);
+    float peer_climb[4], peer_best;
+    const bool have_peers = plateau_peer_climbs(zi, peer_climb, &peer_best);
     /* ONEZONE-G1 (A): on a kiln with no other driving zone the plateau may stop abruptly after a small climb (a ceiling kiln: climbs of 2 to 3 C per 10 minutes, then none): the abrupt-stop clause only judges
      * climbs above PLATEAU_ONEZONE_DECAY_FLOOR_C, a stop from a ramp stays a fault. Every other clause is unchanged. */
     const uint8_t alone_lost = alone_end_ok(zi, gs, ct_ev, meas_c); /* TCTWO-ALONE: the lost zones, 0 = not this case */
@@ -2702,7 +2698,7 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
     if (!alone) {
         if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_peers_ok(zi)) return false;
         if (!((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c))
-              || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c))) {
+              || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c, have_peers ? peer_best : NAN))) {
             const defer_sag_t sag = have_peers ? DEFER_SAG_FAULT : defer_sag_verdict(zi, gs, ct_ev, meas_c); /* G4SAG-R2 H2: with peers the peer-relative test above is the evidence (a zone that falls alone while they climb is a sliding thermocouple) */
             if (sag != DEFER_SAG_FAULT && !leadback_verdict_valid(zi) && j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* the test below, asked before the heat is left on for a wait of an unqualified zone: a usable safety thermocouple that says the zone reads false-low keeps the fault at once. A qualified zone keeps its one put-off (DEFER_SAG_WAIT) without it, as before: a door that cools the safety thermocouple 35 C more than the zone for some minutes is no fault */
             if (sag == DEFER_SAG_WAIT) { thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; }
@@ -2768,7 +2764,7 @@ bool finish_short_glaze_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, f
     if (!(meas_c >= 600.0f) || !plateau_current_ok((s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u, ct_ev, s_exec.g4_oncur_age_s[zi]) || !plateau_peers_ok(zi)) return false;
     for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
         if (pi == zi || !s_exec.zones[pi].active || exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only)) continue;
-        if (s_exec.zones[pi].faulted || !s_exec.zones[pi].actual_valid || ((s_exec.g4_sample_mask & (uint8_t)(1u << pi)) != 0u && !(s_exec.g4_oncur_age_s[pi] <= EXEC_J7W_ONCUR_MAX_AGE_S))) return false;
+        if (s_exec.zones[pi].faulted || s_exec.zones[pi].rt_active || !s_exec.zones[pi].actual_valid || ((s_exec.g4_sample_mask & (uint8_t)(1u << pi)) != 0u && !(s_exec.g4_oncur_age_s[pi] <= EXEC_J7W_ONCUR_MAX_AGE_S))) return false;
     }
     if (glaze_fault_evidence(zi, gs)) return false;
     if (gs->progress_window_elapsed_s > 0.0f && !(meas_c - gs->progress_window_start_c >= -GLAZE_FALL_MAX_C * (gs->progress_window_elapsed_s / 600.0f))) return false; /* falls faster than a tired kiln can: the thermocouple moved out or the kiln is open */

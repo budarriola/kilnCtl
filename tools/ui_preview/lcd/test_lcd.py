@@ -217,6 +217,11 @@ def run_tests(scn_dir, out_dir):
             check(hubnow == hub, "%s: back from %s returns to the hub" % (name, page))
         w.close()
 
+    # WELD-REPORT: the stuck-relay line takes the notice strip of the finished page (a different picture from the same page without it)
+    w = Walker(f("finished")); w.lcd.send("advance 3000"); w.shot(os.path.join(out_dir, "finished_home.png")); fin = sig(w.lcd.frame()); w.close()
+    w = Walker(f("weld_found")); w.lcd.send("advance 3000"); w.shot(os.path.join(out_dir, "weld_found_home.png")); wld = sig(w.lcd.frame()); w.close()
+    check(wld != fin, "home page: a heater relay found stuck on shows its line on the notice strip")
+
     # AGEFW-2: the Elements line on the Relay Life page (page 7 of the diagnostics pages): no line without a result, a different line for every state
     def relay_life(scn):
         w = Walker(f(scn))

@@ -185,6 +185,7 @@ bool profile_executor_run(uint8_t id, char *err, size_t cap)
     s_running = true; s_run_id = id; return true;
 }
 void profile_executor_halt(void) { s_running = false; }
+bool profile_executor_weld_end_cancel(void) { return false; } /* no firing just ended here */
 bool profile_executor_pause(void) { return s_running; }
 bool profile_executor_resume(void) { return s_running; }
 bool profile_executor_resume_refusal(char *o, size_t c) { if (c) o[0] = 0; return false; }

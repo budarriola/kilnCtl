@@ -132,13 +132,12 @@ static void test_stall_end_noise(void)
 
 static void test_stall_end_eligible(void)
 {
-    TEST_SECTION("STALLEND: only a held ramp is eligible");
-    TEST_CHECK(stallend_eligible(true, false, false, true, false), "running ramp with the lock held: eligible");
-    TEST_CHECK(!stallend_eligible(false, false, false, true, false), "not running (paused, done): not eligible");
-    TEST_CHECK(!stallend_eligible(true, true, false, true, false), "an autotune run: not eligible");
-    TEST_CHECK(!stallend_eligible(true, false, true, true, false), "a hold (dwelling): not eligible");
-    TEST_CHECK(!stallend_eligible(true, false, false, false, false), "the lock not held: not eligible");
-    TEST_CHECK(!stallend_eligible(true, false, false, true, true), "a cooling segment: not eligible");
+    TEST_SECTION("STALLEND: only a segment the lock holds is eligible");
+    TEST_CHECK(stallend_eligible(true, false, true, false), "running with the lock held: eligible");
+    TEST_CHECK(!stallend_eligible(false, false, true, false), "not running (paused, done): not eligible");
+    TEST_CHECK(!stallend_eligible(true, true, true, false), "an autotune run: not eligible");
+    TEST_CHECK(!stallend_eligible(true, false, false, false), "the lock not held (a hold that runs, too): not eligible");
+    TEST_CHECK(!stallend_eligible(true, false, true, true), "a cooling segment: not eligible");
 }
 
 /* the heat-work condition: run a flat, full-duty ramp for `secs`; each zone's heat work grows by rate[z] per second from f0, goals g[z]; returns the time (s) it fired or -1 */

@@ -672,8 +672,7 @@ instead, leaving this CONTROL-task wire-protocol pair unused),
 its own sibling's docstring), `run_queue.entry_to_dict` (asymmetric pair --
 `entry_from_dict` is called, this serializing half is not), `run_queue.
 load_preset_json`, `pico_image_freshness.read_file_identity`, `cone_table.
-cone_for_temp_c` (sibling functions `band_bottom_c`/`heat_work_weight` are
-both used by `ramp_assist.py`; this one is not), and `log_analysis.
+cone_for_temp_c` (its former siblings `band_bottom_c`/`heat_work_weight` were deleted with the dwell credit), and `log_analysis.
 parse_history_csv` (the module's own CLI/report functions never call it,
 unlike its CSV-parsing sibling `parse_trace_csv`). None matches the
 `web_auth_table_create_session` shape (a live, wired-in production entry

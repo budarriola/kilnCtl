@@ -50,6 +50,7 @@
 #include "sim_kiln_presets.h"
 #include "sim_autotune_fake_exec.h"
 #include "../drivers/control/thermal_guard.h"
+#include "../drivers/control/executor_guard_rates.h"
 #include "../drivers/control/autotune_az_result_ok.h"
 #include "../drivers/control/heatwork_estimator.h"
 #include "../drivers/control/cone_table.h"
@@ -109,16 +110,11 @@ static const double k_off_min[7] = {5, 10, 20, 30, 45, 60, 90};
 
 static float mirror_sanity_rate(float target_rate_c_per_s, bool stretch)
 {
-    if (stretch) return 0.5f;
-    float r = fabsf(target_rate_c_per_s) * 60.0f;
-    return (r > 0.0f && r < 0.5f) ? r : 0.5f;
+    return exec_guard_sanity_rate_ex(0.0f, target_rate_c_per_s, stretch); /* the firing's own rule (executor_guard_rates.h), default rate */
 }
 static float mirror_drift_band(float lock_band_c, bool extend, float lead_c)
 {
-    float ext = ((lock_band_c > 0.0f) ? lock_band_c : 25.0f) + 5.0f;
-    float off = lead_c > 0.0f ? lead_c : 0.0f; /* profile_executor_guard_drift_band_c(): guard 4 reads raw, the lock reads actual_c; the lead is added (capped 30 C) */
-    if (off > 30.0f) off = 30.0f;
-    return ((extend && ext > 25.0f) ? ext : 25.0f) + off;
+    return exec_guard_drift_band_c(0.0f, lock_band_c, lead_c, 0.0f, extend); /* the firing's own rule: guard 4 reads raw, the lock reads actual_c = raw + lead */
 }
 
 static void e3q_ctx_init(e3q_ctx_t *c, int nz, const sfe_zone_t z[SFE_MAX_ZONES], double max_temp_c, double peak)

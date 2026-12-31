@@ -22,13 +22,9 @@ against, `not verified this pass` where I did not re-run a break/fix cycle).
 
 | Check | Assertion | Expected-value source | Independent | Can-fail |
 |---|---|---|---|---|
-| check_approach_rate_cap_mirror_drift.ps1 (→ .py) | test mirror's arithmetic body matches profile_executor.c's real body | production .c file (profile_executor.c) | Yes | documented |
-| check_fuzzy_gain_mirror_drift.ps1 (→ .py) | test_closed_loop.c mirror matches pid_fuzzy_prepare_gains() | production .c file | Yes | documented |
 | check_heater_output_pwm_drift.ps1 (→ .py) | plant_sim.py's `_pwm_render()` numerically matches heater_output.c (MSVC harness) | real heater_output.c compiled and run | Yes | documented |
 | check_pid_fuzzy_drift.ps1 (→ .py) | fuzzy_band_probe.py numerically matches pid_fuzzy.c (MSVC harness) | real pid_fuzzy.c compiled and run | Yes | documented |
 | check_power_diag_flag_mirror_drift.ps1 (→ .py) | flag constants agree across 3 C headers | the other two headers, not each other's doc | Yes | documented |
-| check_ramp_lock_decision_mirror_drift.ps1 (→ .py) | test_ramp_lock_onesided.c mirrors profile_executor.c's lock_lagging_mask() | production .c file | Yes | documented |
-| check_ramp_stepping_gate_mirror_drift.ps1 (→ .py) | same mirror file vs. profile_executor.c's step_schedule() | production .c file | Yes | documented |
 | check_frame_a_offset_drift.ps1 (→ .py) | byte offsets agree across 3 files that encode Frame A | independent files, not a shared table | Yes | documented |
 | check_source_path_drift.ps1 (→ .py) | every path literal referenced by scanned .py/.ps1 resolves on disk | `git ls-files` / filesystem, not the literal's own file | Yes | documented (fail-closed floor on match count too) |
 | check_stub_signature_drift.ps1 (→ .py) | host stub signatures match real ESP-IDF headers | real installed ESP-IDF headers (skips gracefully only when IDF absent — a legitimate, documented non-failure state; missing Python still fails) | Yes | documented (audited 0 mismatches 2026-09-04, `--fatal-on-clean`) |

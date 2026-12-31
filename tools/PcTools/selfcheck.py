@@ -70,8 +70,7 @@ from selfcheck_zones_fields import (  # noqa: F401
     zones_per_zone_field_table_checks,
 )
 
-# Same cross-language-pin idiom as tests/test_ramp_assist.py's
-# RampAssistLagBandCrossLanguageTest: parse the firmware header's #define
+# Cross-language pin: parse the firmware header's #define
 # directly rather than hand-copying its value into a literal here. A
 # hardcoded literal is exactly what went stale before (this check sat at
 # "== 5" long after uart_task_ids.h moved to 10, silently failing ten

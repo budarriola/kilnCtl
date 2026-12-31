@@ -457,6 +457,19 @@ void profile_executor_get_status(profile_exec_status_t *out)
     }
 }
 
+// profile_executor.h / heat_enable.h -- WELD-REPORT: the K4 hold of a firing that just ended.
+static bool g_stub_weld_hold = false;
+static int g_weld_cancel_calls = 0;
+static int g_weld_release_sends = 0;
+bool profile_executor_weld_end_cancel(void)
+{
+    const bool held = g_stub_weld_hold;
+    g_weld_cancel_calls++;
+    g_stub_weld_hold = false;
+    return held;
+}
+void heat_enable_service_pending_release(void) { g_weld_release_sends++; }
+
 // autotune_engine.h -- settable so sw_reset's autotune-refusal test (this
 // pass) can report autotune active; defaults false, unaffected otherwise.
 static bool g_stub_autotune_active = false;
@@ -1900,6 +1913,47 @@ static void test_sw_reset_ok_when_idle(void)
 
     TEST_CHECK(err == ESP_OK, "sw_reset_post_handler must always return ESP_OK");
     TEST_CHECK(s_last_err_code == 0, "an idle kiln's reboot request must not be refused");
+}
+
+// WELD-REPORT: K4 may still be closed for up to 12 s after a firing (the stuck-relay look). DONE passes every gate, so
+// each way to a restart must end that look itself.
+static void test_restart_opens_k4_held_after_a_firing(void)
+{
+    TEST_SECTION("WELD-REPORT: software reset, factory reset and every update claim end the K4 hold of a firing that just ended; a refused one does not");
+    httpd_req_t req;
+    sw_reset_authenticate();
+    test_gate_relays_off();
+    g_stub_weld_hold = true;
+    g_weld_cancel_calls = g_weld_release_sends = 0;
+    g_stub_profile_state = PROFILE_EXEC_RUNNING;
+    memset(&req, 0, sizeof(req));
+    (void)sw_reset_post_handler(&req);
+    TEST_CHECK(g_weld_cancel_calls == 0 && g_stub_weld_hold, "a refused reset touches nothing");
+    g_stub_profile_state = PROFILE_EXEC_DONE;
+    s_last_err_code = 0;
+    s_last_resp_status[0] = '\0';
+    memset(&req, 0, sizeof(req));
+    (void)sw_reset_post_handler(&req);
+    TEST_CHECK(s_last_err_code == 0 && strstr(s_last_resp_status, "409") == NULL, "setup: a finished firing does not refuse the reset");
+    TEST_CHECK(!g_stub_weld_hold && g_weld_release_sends == 1, "software reset: the look is ended and the release is on the wire before the Pico is asked to restart");
+    memset(&req, 0, sizeof(req));
+    (void)sw_reset_post_handler(&req);
+    TEST_CHECK(g_weld_release_sends == 1, "nothing held: nothing extra is sent");
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    g_stub_weld_hold = true;
+    ota_http_update_end();
+    g_stub_restore_in_flight = true;
+    TEST_CHECK(!ota_http_update_try_begin(OTA_HTTP_CONTEXT_ESP) && g_stub_weld_hold, "a refused update claim touches nothing");
+    g_stub_restore_in_flight = false;
+    TEST_CHECK(ota_http_update_try_begin(OTA_HTTP_CONTEXT_PICO) && !g_stub_weld_hold, "an update claim (upload, rollback, recovery boot) ends the look");
+    ota_http_update_end();
+    g_stub_weld_hold = true;
+    reboot_task(NULL); /* the host hal_wdt_reboot() returns */
+    TEST_CHECK(!g_stub_weld_hold, "factory reset: its restart task ends the look");
+    g_stub_weld_hold = true;
+    factory_reset_reboot_fallback();
+    TEST_CHECK(!g_stub_weld_hold, "factory reset without a task: the inline restart ends it too");
+    test_gate_relays_restore();
 }
 
 // 2026-09-09 regression guard for da506105's confirmed defect: that commit
@@ -3881,6 +3935,7 @@ void run_test_ota_http(void)
     test_sw_reset_refuses_while_paused();
     test_sw_reset_refuses_during_autotune();
     test_sw_reset_ok_when_idle();
+    test_restart_opens_k4_held_after_a_firing();
     test_sw_reset_body_does_not_claim_trip_clearing();
     test_sw_reset_reports_task_creation_failure();
     test_sw_reset_does_not_touch_nvs();

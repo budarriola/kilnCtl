@@ -4701,8 +4701,7 @@ def _lcd_edit_base(zone_temp: float) -> float:
 
 def _lcd_edit_seg_duration_s(prev_target: float, seg: dict) -> float:
     """Nominal seconds a segment takes: the ramp from the previous target at
-    the segment's own rate plus its dwell. The executor's dwell credit can only
-    shorten it, so it is an upper bound on the nominal time."""
+    the segment's own rate plus its dwell."""
     ramp = float(seg["ramp_c_per_hr"])
     ramp_s = abs(float(seg["target_c"]) - float(prev_target)) / ramp * 3600.0 if ramp > 0 else 0.0
     return ramp_s + float(seg["dwell_min"]) * 60.0

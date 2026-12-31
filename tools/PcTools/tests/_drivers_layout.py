@@ -2,7 +2,7 @@
 file by name.
 
 Several of this suite's drift-guard tests (test_autotune_rules_drift_guard.py,
-test_autotune_wire_layout.py, test_cone_table.py, test_ramp_assist.py,
+test_autotune_wire_layout.py, test_cone_table.py,
 test_uart_version_independence.py, test_zones_page_relay_accept_enable.py)
 read one specific driver source/header by hand-built flat path
 (``.../App/drivers/<name>``) to regex or diff it against the Python side.

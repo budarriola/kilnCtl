@@ -63,12 +63,6 @@
  * to 8B each ("-1234.56") = 24B of values, plus ~115B of keys/punctuation =
  * ~144B more, bringing the worst case to 472+144 = 616B.
  *
- * PID_EXPANSION_PLAN.md sec 7.3 added one more field, "ramp_dwell_credit_s"
- * (1x "%.2f" at up to 8B, "-1234.56"): the key+colon+comma
- * (`"ramp_dwell_credit_s":`, then a trailing comma before the next field)
- * is 24B, plus the 8B value = 32B more, bringing the worst case to
- * 616+32 = 648B.
- *
  * 2026-12-05: a per-zone ,"heatwork":{...} object (heatwork_estimator.h) adds
  * ~110B worst case to this shape (701+110 = ~811B of the 1024 allowance); its next_cone/next_pct pair adds ~25B more (~836B).
  *

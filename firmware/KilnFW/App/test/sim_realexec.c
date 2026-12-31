@@ -23,7 +23,7 @@
 //   3. let ONE executor iteration run (vTaskDelay is the prestart test's longjmp hook, budget 1);
 //   4. read the post-gate relay state the executor wrote (s_exec.zones[z].relay_commanded_on, set by apply_relay at the same point it
 //      reports to sim_backend_note_zone_relay), apply the 0.5 s relay lag, step the plant.
-// Everything between steps 2 and 4 -- ride-through, weak-zone release, hold timer, dwell credit, arrival gate, guards, trip escalation,
+// Everything between steps 2 and 4 -- ride-through, weak-zone release, hold timer, arrival gate, guards, trip escalation,
 // relay rendering -- is the production code. Test-side only; no production file is edited.
 //
 // The executor and its helpers keep statics that no reset reaches (see the doc): the file-driven mode runs ONE firing per process; the default
@@ -284,7 +284,7 @@ static float rx_ct_noise(void)
     for (int i = 0; i < 2; i++) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; u[i] = ((double)s + 1.0) / 4294967297.0; }
     return (float)(s_ct_noise_a * sqrt(-2.0 * log(u[0])) * cos(6.283185307179586 * u[1]));
 }
-static void rx_apply_onezone_env(void) { if (getenv("RX_ONEZONE")) s_rx_nz = 1, s_j7 = false; } /* the ONE place RX_ONEZONE becomes the harness zone count: main() and the onezplant pin both call it */
+static void rx_apply_onezone_env(void) { if (getenv("RX_ONEZONE")) s_rx_nz = 1, s_j7 = false; else if (getenv("RX_NZ") && atoi(getenv("RX_NZ")) == 2) s_rx_nz = 2; /* G4WORN review (default off): RX_NZ=2 a two-zone kiln, with a two-zone RX_PRESET */ } /* the ONE place RX_ONEZONE becomes the harness zone count: main() and the onezplant pin both call it */
 static bool rx_use_pico(void) { return getenv("RX_NOPICO") == NULL; }
 static void rx_configure_ct(int nz, float kiln_max_c)
 {
@@ -452,7 +452,7 @@ static void rx_configure_zones(int nz, float kiln_max_c)
         g_stub_thermo_mask[z] = (uint8_t)((s_j7 && z == 1) ? (1u << THERMO_J7_CHANNEL) : (1u << z));
         g_stub_max_ramp_c_per_hr[z] = s_maxramp;
         g_stub_relay_mask[z] = (uint8_t)(1u << (z + 1));
-        g_stub_tc_sheath_tau_s[z] = 60.0f;
+        g_stub_tc_sheath_tau_s[z] = getenv("RX_SHEATH_S") ? (float)atof(getenv("RX_SHEATH_S")) : 60.0f; /* COLDDRIVE study switch: the declared sheath lag setting (default 60, the harness value; 0 = compensation off) */
         if (!g_stub_cfg_persist) g_stub_coupling_present[z] = false; /* an autotune accept stores no coupling row (ADAPTCMP: with the learner's writes persisted the row it wrote stays) */
     }
     g_stub_peek_max_c = kiln_max_c;
@@ -814,6 +814,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     const float slide_cpm = getenv("RX_SLIDE_CPM") ? (float)atof(getenv("RX_SLIDE_CPM")) : 0.3f;
     for (int z = 0; z < NZ; z++) s_ts_first_s[z] = -1.0;
     const float step_c = getenv("RX_STEP_C") ? (float)atof(getenv("RX_STEP_C")) : -200.0f;
+    FILE *trace3 = getenv("RX_TRACE3") ? fopen(getenv("RX_TRACE3"), "wb") : NULL; if (trace3) fprintf(trace3, "t,z,rate_ch,reading,node,p,i,d,ff,pidduty,duty,sp,elem,ware\n");
     FILE *trace = getenv("RX_TRACE") ? fopen(getenv("RX_TRACE"), "wb") : NULL; /* RX_TRACE=<file>: one CSV row per 10 s for offline detector studies (STEPFAULT_STUDY.md); off by default */
     double tr_on[NZ] = {0, 0, 0}, tr_ct[NZ] = {0, 0, 0}, tr_n = 0.0;
     if (trace) fprintf(trace, "t,sp,seg,dwell,lock,gate,state,stretch,arrwait,rt0,rt1,rt2,m0,m1,m2,s0,s1,s2,d0,d1,d2,ct0,ct1,ct2,bo0,bo1,bo2,inj\n");
@@ -1104,6 +1105,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             /* TCGAP-TWO (default off): RX_ALSO_ZONE=<z> puts the second fault on that zone (the working zone, while RX_OPEN_ZONES opens the others); RX_ALSO also takes frozen | detached */
             { const int az = getenv("RX_ALSO_ZONE") ? atoi(getenv("RX_ALSO_ZONE")) : fault_zone;
             if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "dead") == 0) { sim_kiln_inject_element_weak(&s_ps, &s_pc, az, 0.0f); s_elem_frac[az] = 0.0f; }
+            if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "weak") == 0) { const float af = getenv("RX_ALSO_FRAC") ? (float)atof(getenv("RX_ALSO_FRAC")) : 0.5f; sim_kiln_inject_element_weak(&s_ps, &s_pc, az, af); s_elem_frac[az] = af; } /* G4WORN review (default off): the second zone's element at RX_ALSO_FRAC (two zones on a lost mains leg) */
             if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "weld") == 0) { sim_kiln_inject_fault(&s_ps, &s_pc, az, SIM_ZONE_FAULT_RELAY_WELDED); s_weld_zone = az; }
             if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "frozen") == 0) sim_kiln_inject_fault(&s_ps, &s_pc, az, SIM_ZONE_FAULT_TC_FROZEN);
             if (getenv("RX_ALSO") && strcmp(getenv("RX_ALSO"), "detached") == 0) sim_kiln_inject_fault(&s_ps, &s_pc, az, SIM_ZONE_FAULT_TC_DETACHED); }
@@ -1113,6 +1115,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         float meas_pico[NZ];
         for (int z = 0; z < nz; z++) {
             meas[z] = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, z));
+            if (getenv("RX_TCLAG_S")) { static double lp[NZ]; const double nd = (double)s_ps.zone[z].sensor_node_c; if (t < 1.5) lp[z] = nd; lp[z] += (nd - lp[z]) / (atof(getenv("RX_TCLAG_S")) + 1.0); meas[z] = sim_max31856_quantize_tc((float)((double)meas[z] + lp[z] - nd)); } /* G4WORN review (default off): RX_TCLAG_S=<s> every thermocouple follows the plant with this extra first-order lag (a thick tube); the reading noise is kept unfiltered. Not with RX_FAULT=frozen */
             if (getenv("RX_TC_BIAS")) { int bz = -1; double bc = 0.0; if (sscanf(getenv("RX_TC_BIAS"), "%d,%lf", &bz, &bc) == 2 && bz == z) meas[z] += (float)bc; } /* ADAPTCMP (default off): RX_TC_BIAS=<zone>,<C> that zone's thermocouple reads <C> off (the executor and the Pico see the same reading) */
             if (fault == RXF_TC_STEP && injected && (z == fault_zone || s_step_all || (getenv("RX_STEP_ZONES") && ((atoi(getenv("RX_STEP_ZONES")) >> z) & 1)))) {
                 /* RX_STEP_C=<C> (default -200): the size of the reading step, sign included. Permanent by default. Tcstep switches (default off): RX_STEP_DUR=<s> the step ends after that many
@@ -1133,6 +1136,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                 meas[z] += off;
             }
             if (fault == RXF_TC_OPEN && injected && z == fault_zone && t - inj_t < s_flt_dur_s) meas[z] = NAN;
+            if (injected && z == fault_zone && getenv("RX_OPEN_AFTER_S") && t - inj_t >= atof(getenv("RX_OPEN_AFTER_S"))) meas[z] = NAN; /* LOSTTC-HOLD review (default off): the faulted reading (frozen, slide) opens for good that many seconds later */
             /* TCGAP study (default off): RX_OPEN_PERIOD_S=<s> repeats the RX_FAULT_DUR open every period (a flickering contact); RX_OPEN_ZONES=<mask> opens those zones together */
             if (fault == RXF_TC_OPEN && injected && getenv("RX_OPEN_ZONES") && ((atoi(getenv("RX_OPEN_ZONES")) >> z) & 1) && (getenv("RX_OPEN_PERIOD_S") ? fmod(t - inj_t, atof(getenv("RX_OPEN_PERIOD_S"))) < s_flt_dur_s : t - inj_t < s_flt_dur_s)) meas[z] = NAN; /* the zones in the mask open together for RX_FAULT_DUR (the cable to the thermocouple board); with RX_OPEN_PERIOD_S they open for that long every period */
             if (fault == RXF_TC_OPEN && injected && getenv("RX_OPEN2")) { /* TCGAP-TWO (default off): RX_OPEN2=<zone>,<offset_s>,<dur_s>: that zone also opens from offset_s after the injection for dur_s (two gaps that overlap only partly) */
@@ -1212,6 +1216,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             if (j7_t0 >= 0.0) s_j7_read += getenv("RX_J7_SLIDE_CPM") ? -(float)atof(getenv("RX_J7_SLIDE_CPM")) * (float)((t - j7_t0) / 60.0) : (float)atof(getenv("RX_J7_STEP_C"));
         }
         if (nz == 1 && getenv("RX_J7SRC")) s_j7_c = isfinite(s_j7_read) ? s_j7_read : meas[0]; /* the Pico's J7 as the executor sees it next tick (RX_J7_SAME: it follows the zone's own reading, faults included) */
+        if (trace3) { /* RX_TRACE3=<csv> (COLDDRIVE study, default off): one row per second and zone: ramp rate, reading, true node, p, i, d, ff, pid duty, relay state */
+            for (int z = 0; z < nz; z++) fprintf(trace3, "%.0f,%d,%.2f,%.2f,%.2f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f,%.2f,%.2f\n", t, z, (double)s_exec.zones[z].duty_breakdown.ff_rate_pretaper_c_per_s * 3600.0, (double)meas[z], (double)s_ps.zone[z].sensor_node_c, (double)s_exec.zones[z].last_pid_terms.p, (double)s_exec.zones[z].last_pid_terms.i, (double)s_exec.zones[z].last_pid_terms.d, (double)s_exec.zones[z].last_pid_terms.ff, (double)s_exec.zones[z].pid_duty, (double)duty[z], (double)s_exec.target_c, (double)s_ps.zone[z].element_c, (double)s_ps.zone[z].load_c);
+        }
         if (trace) {
             tr_n += 1.0;
             for (int z = 0; z < nz; z++) { tr_on[z] += duty[z]; tr_ct[z] += g_stub_ct_a[z]; }
@@ -1291,9 +1298,9 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             static double d0 = -1, d1 = -1;
             if (d0 < 0) sscanf(getenv("RX_DUMP"), "%lf,%lf", &d0, &d1);
             if (t >= d0 && t <= d1 && fmod(t, 30.0) < 0.5)
-                printf("DUMP t=%.0f sp %.1f seg %d dwell %d elapsed %u gate_waited %d lock %d / actual %.1f %.1f %.1f / S %.1f %.1f %.1f / credit %.0f %.0f %.0f applied %.0f bo %.1f %.1f %.1f cmd %.1f %.1f %.1f\n", t, (double)s_exec.target_c, (int)s_exec.segment_index, (int)s_exec.dwelling, (unsigned)s_exec.segment_elapsed_s,
+                printf("DUMP t=%.0f sp %.1f seg %d dwell %d elapsed %u gate_waited %d lock %d / actual %.1f %.1f %.1f / S %.1f %.1f %.1f / bo %.1f %.1f %.1f cmd %.1f %.1f %.1f\n", t, (double)s_exec.target_c, (int)s_exec.segment_index, (int)s_exec.dwelling, (unsigned)s_exec.segment_elapsed_s,
                        (int)s_exec.arrival_gate_waited, (int)s_exec.ramp_lock_held, (double)s_exec.zones[0].actual_c, (double)s_exec.zones[1].actual_c, (double)s_exec.zones[2].actual_c, (double)s_ps.zone[0].sensor_node_c, (double)s_ps.zone[1].sensor_node_c,
-                       (double)s_ps.zone[2].sensor_node_c, (double)s_exec.zones[0].dwell_credit_s, (double)s_exec.zones[1].dwell_credit_s, (double)s_exec.zones[2].dwell_credit_s, (double)s_exec.dwell_credit_applied_s,
+                       (double)s_ps.zone[2].sensor_node_c,
                        (double)s_exec.zones[0].lead_backoff_c, (double)s_exec.zones[1].lead_backoff_c, (double)s_exec.zones[2].lead_backoff_c, (double)zone_commanded_setpoint_c(&s_exec.zones[0], 0), (double)zone_commanded_setpoint_c(&s_exec.zones[1], 1), (double)zone_commanded_setpoint_c(&s_exec.zones[2], 2));
         }
         if (getenv("TG_TR")) { /* TCGAP study (default off): TG_TR=<t0>,<t1> one TGTR line per zone per second: duty, PID duty, integral term, ride-through, back-off, commanded setpoint, reading */
@@ -1324,6 +1331,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     if (!o->finished && !o->faulted) { o->t_end_s = t; if (!hold_noted) for (int z = 0; z < nz; z++) o->off_end[z] = rx_off(row, hw, z); rx_sec_note(row, o); }
     if (trace) fclose(trace);
     if (trace2) fclose(trace2);
+    if (trace3) fclose(trace3);
     if (s_mn.log) fclose(s_mn.log);
     o->wall_s = (double)(clock() - c0) / CLOCKS_PER_SEC;
     (void)inj_t; (void)peak;
@@ -1533,11 +1541,11 @@ static void rx_sc_g4sag_onezone(void)
     {
         static const char *const g1_z = "RXZ 0 kp 0.0092487523 ki 1.07020511e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2724.5625 tau 28806.7905 dead 223.75 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000247938674 beta 4.96155344e-14 tamb 23.8 tlo 717.2 thi 948.5\n";
         static const struct { const char *tag; int variant; const char *pwr; const char *ctot; const char *drop_t; const char *drop_x; const char *lid_t; double cone, tol; int reason; double end_s; rx_fault_t f; const char *ft; int guard; const char *step_c, *drop_len, *xenv; } g1r[] = { /* step_c: the size of an RXF_TC_STEP row (C); drop_len: seconds the mains drop lasts (NULL = 600) */
-            { "knife own2_1z 0.98", 4, "0.98", "", "", "", "", 0.04, 0.12, 7, 50781.0 },
+            { "knife own2_1z 0.98", 4, "0.98", "", "", "", "", 0.04, 0.12, 7, 50774.0 },
             { "weaker own2_1z 0.96", 4, "0.96", "", "", "", "", -0.06, 0.15, 6, 54980.0 },
-            { "weaker own2_1z 0.94", 4, "0.94", "", "", "", "", -1.50, 0.40, 6, 51991.0 },
+            { "weaker own2_1z 0.94", 4, "0.94", "", "", "", "", -1.50, 0.40, 6, 51998.0 },
             { "heavier own2_1z 0.98 mass x1.5", 4, "0.98", "1.5", "", "", "", -0.07, 0.15, 7, 61545.0 },
-            { "heavier own2_1z 0.98 mass x2", 4, "0.98", "2.0", "", "", "", -0.01, 0.15, 7, 74535.0 },
+            { "heavier own2_1z 0.98 mass x2", 4, "0.98", "2.0", "", "", "", -0.01, 0.15, 7, 74558.0 },
             { "mains -5 % for 10 min during the deferral (deferral from 44074 s), ok3_1z 0.95", 5, "0.95", "", "44000", "0.95", "", -1.43, 0.40, 6, 44975.0 },
             { "mains -15 % for 10 min during the deferral, ok3_1z 0.95", 5, "0.95", "", "44500", "0.85", "", -1.42, 0.40, 6, 44975.0 },
             { "door open 30 min during the deferral, own2_1z 0.96", 4, "0.96", "", "", "", "45500", -1.98, 0.40, 6, 45970.0 },
@@ -1745,7 +1753,7 @@ static void rx_sc_order(void)
 
 static int rx_selfcheck(void)
 {
-    if (getenv("RX_PAUSE_S") || getenv("RX_PWRDROP_AFTER_DEFER_S") || getenv("RX_PWRDROP_AFTER_RESUME_S") || getenv("RX_PAUSE_AFTER_FAULT_S") || getenv("RX_STEP_ZONES") || getenv("RX_STEP_STAG_S") || getenv("RX_STEP_FALLS") || getenv("RX_STEP_SIZES") || getenv("RX_SPIKE_C") || getenv("RX_HSTEP_C") || getenv("RX_DIP_C") || getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_PRESET") || getenv("RX_LID_AT_S") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
+    if (getenv("RX_PAUSE_S") || getenv("RX_PWRDROP_AFTER_DEFER_S") || getenv("RX_PWRDROP_AFTER_RESUME_S") || getenv("RX_PAUSE_AFTER_FAULT_S") || getenv("RX_STEP_ZONES") || getenv("RX_STEP_STAG_S") || getenv("RX_STEP_FALLS") || getenv("RX_STEP_SIZES") || getenv("RX_SPIKE_C") || getenv("RX_HSTEP_C") || getenv("RX_DIP_C") || getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_PRESET") || getenv("RX_LID_AT_S") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_TRACE3") || getenv("RX_SHEATH_S") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
     if (getenv("RX_SC_ORD_CHILD")) { /* G4SAG-R2: a fresh process for the order rows (first: the child inherits RX_SC_ONLY and must not start the subset again) */
         rx_ord_res_t r;
@@ -1883,7 +1891,7 @@ static int rx_selfcheck(void)
         rx_sc_true("g4follow weak element: the row started", started);
         rx_sc_true("g4follow weak element: rule E hands the weak zone to a peer (one hand-off, zone 2)", started && g4follow_hits == 1 && g4follow_zone == 2);
         rx_sc_true("g4follow weak element: the firing ends DONE, not faulted by guard 4", started && o.finished && !o.faulted);
-        rx_sc_check("g4follow weak element: end second (DONE)", o.t_end_s, 26513.0, 20.0);
+        rx_sc_check("g4follow weak element: end second (DONE)", o.t_end_s, 26506.0, 20.0); /* the handed-off zone copies the relay-on share of its peer, but not the lower share of a peer the lead back-off holds back (LOSTTC-HOLD review 3; 26550 s with that share copied, 26513 s with its PID duty) */
     }
     /* INTBAND (ruled): the same weak element (0.6 of its power) from 1000 C. Without a model the integral is kept, so the zone climbs on and the heating failure shows first: guard 1 at 17734 s, a real fault found 36 minutes
      * before dev's guard 4 drift trip (19915 s). The pin keeps the ruling visible. */
@@ -2016,11 +2024,11 @@ static int rx_selfcheck(void)
             rx_sc_check("onezone1a: the weak kiln ends finished short at -0.41 cone (all three rows: the J7 end, and the plateau end when J7 is vetoed)", (double)o.off_run[0], -0.41, 0.10);
             if (k == 0) {
                 rx_sc_true("onezone1a: a separate usable J7 ends the weak one-zone firing DONE, finished short (reason 5), no fault", started && o.finished && !o.faulted && (int)s_exec.wzr.reason == 5 && s_exec.finish_short_run);
-                rx_sc_check("onezone1a: the end comes later than the old guard 1 fault second (46215 s, 12.838 h): PLATEAU-KNIFE and the J7 deferral keep the climbing weak kiln going, 51621 s = 14.34 h", o.t_end_s, 51621.0, 3.0);
+                rx_sc_check("onezone1a: the end comes later than the old guard 1 fault second (46215 s, 12.838 h): PLATEAU-KNIFE and the J7 deferral keep the climbing weak kiln going, 51621 s = 14.34 h", o.t_end_s, 51628.0, 3.0);
             } else {
                 /* G4CLIMB: this row has a current sensor showing current, so the J7 veto leaves the plateau end (reason 6) to end the run finished short at the second dev faulted; the J7 end (reason 5) stays vetoed */
                 rx_sc_true("onezone1a: veto, the J7 end (reason 5) is refused when J7 is borrowed or placed outside the chamber; the plateau end (reason 6) ends the run, no fault", started && o.finished && !o.faulted && (int)s_exec.wzr.reason == 6);
-                rx_sc_check("onezone1a: veto, the plateau end (reason 6) comes later than dev: PLATEAU-KNIFE keeps the still-climbing weak kiln going (dev 46215 s = 12.838 h, now 51621 s = 14.34 h, finished short, no fault)", o.t_end_s, 51621.0, 3.0);
+                rx_sc_check("onezone1a: veto, the plateau end (reason 6) comes later than dev: PLATEAU-KNIFE keeps the still-climbing weak kiln going (dev 46215 s = 12.838 h, now 51621 s = 14.34 h, finished short, no fault)", o.t_end_s, 51628.0, 3.0);
             }
         }
         remove(fp);
@@ -2052,6 +2060,46 @@ static int rx_selfcheck(void)
         rx_sc_true("onezplant: one calibrated current channel committed, the zone power stored (10800 W)", g_stub_g3_ct_mask[0] == 1u && g_stub_g3_nrows == 3 && g_stub_coil_power_w[0] == 10800.0f);
         remove(fp);
         _putenv("RX_MAX_H="); _putenv("RX_ONEZONE=");
+        g_stub_coil_power_w[0] = 0.0f;
+        s_rx_nz = NZ, s_j7 = true;
+    }
+    /* HOLD60-COLD pin (docs/sim/HOLD60_STUDY.md): the one-zone ownerkiln (nominal bracket, autotuned gains with a stored model), cone 6 with a 60 min peak hold (peak 1190 C, the plan is the cone). Before the fix the dwell credit
+     * ended the hold after 1966 s of 3600 (cone -0.64, end 10.377 h); now the heat-work end owns the hold (floor 75 %, then 0.98 of the plan's heat work): cone -0.03, end 10.798 h, hold ran 3481 s. Pinned: cone within 0.15 of -0.03. */
+    {
+        const char *fp = "rx_selfcheck_hold60.tmp";
+        FILE *ff = fopen(fp, "w");
+        if (ff) {
+            fputs("RXPLANT variant 3 ctot 22000 ct 1 maxramp 300\n"
+                  "RXZ 0 kp 0.0159670822 ki 3.26236e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1445.62524 tau 16314.4492 dead 212.099884 fzon 1 fit_t 1222.19995 fit_a 8.5 lsrc 2 alpha 0.000641675142 beta 1.21685524e-14 tamb 8.5 tlo 918.774963 thi 1222.19995\n"
+                  "RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 1.000000000 n 2 | 150 1090.0000 0 60 1190.0000 3600 | h60 cone 6\n"
+                  "RXPROF 16 cone 29 xc 29 lpc 0.604096545 planf 1.000000000 n 3 | 150 1000.0000 3600 150 1090.0000 0 60 1190.0000 3600 | h60 cone 6, 60 min at 1000 C before it\n", ff);
+            fclose(ff);
+        }
+        rx_row_t row;
+        rx_out_t o;
+        rx_clear_zone_inputs();
+        s_plant_seen = false;
+        s_rx_nz = NZ, s_j7 = true;
+        s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+        _putenv("RX_MAX_H=60"); _putenv("RX_ONEZONE=1"); _putenv("RX_KILN_MAX=1355");
+        rx_apply_onezone_env();
+        const bool started = ff != NULL && rx_load_file(fp, 15, &row) && rx_fire(&row, RXF_NONE, 0, 0.0f, &o);
+        printf("selfcheck hold60 one-zone ownerkiln cone 6 hold 60: end %.0f s hold end %.3f h cone %+.2f finished %d faulted %d\n", o.t_end_s, o.t_hold_end_s / 3600.0, (double)o.off_end[0], (int)o.finished, (int)o.faulted);
+        rx_sc_true("hold60: the one-zone cone 6 firing with a 60 min peak hold finished, no fault", started && o.finished && !o.faulted);
+        rx_sc_check("hold60: the cone error is the measured one (-0.03; with the dwell credit it was -0.64)", (double)o.off_end[0], -0.03, 0.15);
+        /* the same program with a 60 min plateau at 1000 C before the peak: the plateau is held in full (3600 s; the credit used to end it after about 2200 s) and the peak hold still ends at the cone */
+        const double end_plain_s = o.t_hold_end_s;
+        rx_clear_zone_inputs();
+        s_plant_seen = false;
+        s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+        rx_apply_onezone_env();
+        const bool started2 = rx_load_file(fp, 16, &row) && rx_fire(&row, RXF_NONE, 0, 0.0f, &o);
+        printf("selfcheck hold60 with a 60 min plateau at 1000 C: hold end %.3f h (plain %.3f h) cone %+.2f finished %d faulted %d\n", o.t_hold_end_s / 3600.0, end_plain_s / 3600.0, (double)o.off_end[0], (int)o.finished, (int)o.faulted);
+        rx_sc_true("hold60 plateau: finished, no fault", started2 && o.finished && !o.faulted);
+        rx_sc_true("hold60 plateau: the 60 min plateau is held in full (the peak hold ends at least 55 min later than without it)", o.t_hold_end_s - end_plain_s >= 3300.0);
+        rx_sc_check("hold60 plateau: the cone error at the end", (double)o.off_end[0], 0.0, 0.15);
+        remove(fp);
+        _putenv("RX_MAX_H="); _putenv("RX_ONEZONE="); _putenv("RX_KILN_MAX=");
         g_stub_coil_power_w[0] = 0.0f;
         s_rx_nz = NZ, s_j7 = true;
     }
@@ -2118,6 +2166,38 @@ static int rx_selfcheck(void)
         remove(fp);
         _putenv("RX_SEED="); _putenv("RX_START_C="); _putenv("RX_KILN_MAX="); _putenv("RX_MAX_H=");
     }
+    /* G4WORN (docs/sim/G4FOLLOW_STUDY.md, G4WORN section): a worn but healthy kiln. The owner's kiln model (ownerkiln3, three zones) with the stored gains (no model) and its elements at 90 percent power, cone 6 hold 10
+     * (all zones at their rail turn over together after the lead back-off, every zone sags 3 to 5 C per 10 minutes), and the same kiln at full power on cone 10 (G4SAG-C10, every zone falls 4 C per 10 minutes at about 1150 C):
+     * on dev both ended in a guard 4 FAULT (10.5 h and 14.7 h, -7 and -9 cones); with the kiln-wide turn-over clause of the plateau shape they go on and finish (22.9 h / 27.2 h, cones -0.4 / +0.2 / -0.9 and -0.4 / +0.2 / -1.3). */
+    {
+        static const char *const g4w_plant = "RXPLANT variant 5 ctot 22000 ct 1 maxramp 300\n";
+        static const char *const g4w_z = "RXZ %d kp 0.0371 ki 0.0001 kd 0.7476 dtau 30 b 1 range 25 derive 1 ffon 0 k 0 tau 0 dead 0 fzon 0 fit_t 0 fit_a 0 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0\n";
+        static const struct { const char *pwr, *prof, *what; int idx; } g4w[2] = {
+            {"RX_PWR_X=0.9", "RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 0.997895115 n 2 | 150 1112.79333 0 60 1212.79333 600 | h10 cone 6\n", "elements at 90 percent, cone 6", 15},
+            {"RX_PWR_X=1.0", "RXPROF 16 cone 33 xc 33 lpc 0.516750028 planf 0.999995235 n 3 | 80 120 3600 100 1176.18384 0 60 1276.18384 600 | h10 cone 10\n", "full power, cone 10 (G4SAG-C10)", 16}};
+        const char *fp = "rx_selfcheck_g4worn.tmp";
+        for (int k = 0; k < 2; k++) {
+            FILE *ff = fopen(fp, "w");
+            if (ff) {
+                fputs(g4w_plant, ff);
+                for (int z = 0; z < 3; z++) fprintf(ff, g4w_z, z);
+                fputs(g4w[k].prof, ff);
+                fclose(ff);
+            }
+            _putenv("RX_SEED=1"); _putenv(g4w[k].pwr); _putenv("RX_KILN_MAX=1355"); _putenv("RX_MAX_H=40");
+            rx_row_t row;
+            rx_out_t o;
+            rx_clear_zone_inputs();
+            s_plant_seen = false;
+            s_ntrip = 0, s_refused = false, s_maxramp = 300.0f;
+            const bool started = ff != NULL && rx_load_file(fp, g4w[k].idx, &row) && rx_fire(&row, RXF_NONE, 0, 0.0f, &o);
+            printf("selfcheck g4worn ownerkiln3 stored gains %s: end %.0f s finished %d faulted %d trips %d cones %+.2f %+.2f %+.2f\n", g4w[k].what, o.t_end_s, (int)o.finished, (int)o.faulted, s_ntrip, o.off_end[0], o.off_end[1], o.off_end[2]);
+            rx_sc_true("g4worn: a worn healthy kiln whose zones all turn over at their rail finishes with no trip", started && o.finished && !o.faulted && s_ntrip == 0);
+            rx_sc_true("g4worn: the firing goes on to the plan, not a short end (every cone within 1.5 of the plan)", started && o.off_end[0] > -1.5 && o.off_end[1] > -1.5 && o.off_end[2] > -1.5 && o.off_end[0] < 0.5 && o.off_end[1] < 0.5 && o.off_end[2] < 0.5);
+        }
+        remove(fp);
+        _putenv("RX_SEED="); _putenv("RX_PWR_X="); _putenv("RX_KILN_MAX="); _putenv("RX_MAX_H=");
+    }
     /* onezone1a fix round 2: (HIGH) an element that dies 30 s before the guard 1 trip tick, on the weak row above (trip and end 46215 s): with a current sensor the end refuses (current on the latest relay-on
      * samples is required) and the firing faults; WITHOUT a current sensor the thermocouples cannot see so late a death (the zone and J7 lag about 35 s in the sim) and the firing still finishes short: the
      * DOCUMENTED RESIDUAL (SAFETY_CASE, KNOWN_ISSUES), pinned so a change to it is deliberate. K4 open (all elements dead) at the same second, with a sensor: a fault.
@@ -2126,18 +2206,18 @@ static int rx_selfcheck(void)
     {
         static const char *const rxz = "RXZ 0 kp 0.0251438227 ki 0.000102627848 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1615.99548 tau 15324.4854 dead 77.1879501 fzon 1 fit_t 1000 fit_a 19 lsrc 2 alpha 0.00043938632 beta 6.71807919e-14 tamb 19 tlo 754.75 thi 1000\n";
         static const struct { const char *tag; rx_fault_t f; int ct; const char *t; const char *cal; double pwr; int prof; int want_fault; const char *ea; double end_s; int guard; int reason; } lr[12] = {
-            {"dead 30 s before the trip, with a current sensor", RXF_DEAD_ELEMENT, 1, "46185", "", 0.8, 1, 1, "", 46215.0, 1, 5},
+            {"dead 30 s before the trip, with a current sensor", RXF_DEAD_ELEMENT, 1, "46192", "", 0.8, 1, 1, "", 46222.0, 1, 5},
             {"dead 30 s before the trip, NO current sensor (was the documented residual 'finishes short' at 46215 s; G4SAG-R1: the J7 end defers like the plateau end, the reading then falls and guard 4 FAULTS it 10 min later)", RXF_DEAD_ELEMENT, 0, "46185", "", 0.8, 1, 1, "", 46818.0, 4, 0},
-            {"K4 open 30 s before the trip, with a current sensor", RXF_K4, 1, "46185", "", 0.8, 1, 1, "", 46215.0, 1, 5},
-            {"weak row, calibration offset -8 C (the J7 end defers from 44664 s while the zone still climbs, then ends finished short, reason 5, at 50070 s)", RXF_NONE, 1, "", "-8", 0.8, 1, 0, "", 50070.0, 0, 5},
+            {"K4 open 30 s before the trip, with a current sensor", RXF_K4, 1, "46192", "", 0.8, 1, 1, "", 46222.0, 1, 5},
+            {"weak row, calibration offset -8 C (the J7 end defers from 44664 s while the zone still climbs, then ends finished short, reason 5, at 50070 s)", RXF_NONE, 1, "", "-8", 0.8, 1, 0, "", 50082.0, 0, 5},
             {"dead element row (v2 22000 dead at 1050 C), calibration offset +20 C: guard 4 faults it at 27657 s, it never reaches this rule", RXF_DEAD_ELEMENT, 1, "", "20", 0.85, 15, 1, "", 27657.0, 4, 5},
             {"weak row, calibration offset +20 C (baseline of the next row: deferred at 45618 s, then ends by the cone's heat work, reason 7, at 47420 s)", RXF_NONE, 1, "", "20", 0.8, 1, 0, "", 47420.0, 0, 7},
             {"dead 30 s before the +20 C weak row's guard 1 trip (45618 s): guard 1 (not guard 4) faults it", RXF_DEAD_ELEMENT, 1, "45588", "20", 0.8, 1, 1, "", 45618.0, 1, 5},
-            {"dead 10 s before the trip, 14 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46205", "", 0.8, 1, 1, "", 46215.0, 1, 5},
-            {"dead 9 s before the trip, 14 A element, current envelope: was the latest death that finished short (residual); now deferred and faulted by guard 4 at 46838 s", RXF_DEAD_ELEMENT, 1, "46206", "", 0.8, 1, 1, "", 46838.0, 4, 0},
-            {"dead 11 s before the trip, 48 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46204", "", 0.8, 1, 1, "48", 46215.0, 1, 5},
-            {"dead 10 s before the trip, 48 A element, current envelope: was the latest death that finished short (residual); now guard 4 fault at 46838 s", RXF_DEAD_ELEMENT, 1, "46205", "", 0.8, 1, 1, "48", 46838.0, 4, 0},
-            {"K4 open 5 s before the trip, 14 A, current envelope (was a residual: finishes short; now guard 4 fault at 46842 s)", RXF_K4, 1, "46210", "", 0.8, 1, 1, "", 46842.0, 4, 0}};
+            {"dead 10 s before the trip, 14 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46212", "", 0.8, 1, 1, "", 46222.0, 1, 5},
+            {"dead 9 s before the trip, 14 A element, current envelope: was the latest death that finished short (residual); now deferred and faulted by guard 4 at 46838 s", RXF_DEAD_ELEMENT, 1, "46213", "", 0.8, 1, 1, "", 46845.0, 4, 0},
+            {"dead 11 s before the trip, 48 A element, current envelope: the age limit refuses (guard 1 fault)", RXF_DEAD_ELEMENT, 1, "46211", "", 0.8, 1, 1, "48", 46222.0, 1, 5},
+            {"dead 10 s before the trip, 48 A element, current envelope: was the latest death that finished short (residual); now guard 4 fault at 46838 s", RXF_DEAD_ELEMENT, 1, "46212", "", 0.8, 1, 1, "48", 46845.0, 4, 0},
+            {"K4 open 5 s before the trip, 14 A, current envelope (was a residual: finishes short; now guard 4 fault at 46842 s)", RXF_K4, 1, "46217", "", 0.8, 1, 1, "", 46849.0, 4, 0}};
         const char *fp = "rx_selfcheck_onezone_late.tmp";
         for (int k = 0; k < 12; k++) {
             FILE *ff = fopen(fp, "w");
@@ -2210,12 +2290,12 @@ static int rx_selfcheck(void)
         s_rx_nz = NZ, s_j7 = true;
     }
     /* STALLEND (docs/sim/STALLEND_STUDY.md, review L5): one row on the ownerkiln2 plant (variant 4, nominal bracket, three zones with per-zone current sensors, the LOGTUNE2 gains), through the real executor.
-     * Dead top element from 120 s, standard cone 04 profile, seed 0: no guard acts, the lock holds the ramp for ever; the stall end finishes it short (reason plateau_end, no fault). Measured: end 27.447 h, cone -1.75 / -1.75 / -2.18.
+     * Dead top element from 120 s, standard cone 04 profile, seed 0: no guard acts, the lock holds the ramp for ever; the stall end finishes it short (reason plateau_end, no fault). Measured: end 27.568 h, cone -1.73 / -1.73 / -2.17 (27.447 h before HOLDSTAND: the 10 minute buckets start at another second).
      * The H1 row (cone 6 at 0.87 power, heatwork_end at 49.290 h) is NOT pinned here: together the two rows added 63 s to this 75 s self-check, too close to the 300 s per-exe timeout under load. The H1 end is pinned by the unit tests in test_stall_end.c and test_profile_executor_prestart.c. */
     {
         const char *fp = "rx_selfcheck_stallend.tmp";
         static const struct { const char *tag; int prof; const char *pwr; bool dead; int want_reason; double end_h; double cone[3]; } se[1] = {
-            {"dead top element, cone 04", 14, "", true, 6, 27.447, {-1.75, -1.75, -2.18}}};
+            {"dead top element, cone 04", 14, "", true, 6, 27.568, {-1.73, -1.73, -2.17}}};
         for (int k = 0; k < 1; k++) {
             FILE *ff = fopen(fp, "w");
             if (ff) {
@@ -2283,22 +2363,24 @@ static int rx_selfcheck(void)
         }
         remove(fp);
     }
+    static const char ok3_plant[] = "RXPLANT variant 5 ctot 22000 ct 1 maxramp 300\n"
+        "RXZ 0 kp 0.0188502053 ki 5.47402466e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1111.6612 tau 11478.5778 dead 217.5 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000888713397 beta 4.51660163e-15 tamb 23.8 tlo 717.2 thi 948.5\n"
+        "RXZ 1 kp 0.0092487523 ki 1.07020511e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2724.5625 tau 28806.7905 dead 223.75 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000247938674 beta 4.96155344e-14 tamb 23.8 tlo 717.2 thi 948.5\n"
+        "RXZ 2 kp 0.0187659103 ki 4.60982458e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1182.75581 tau 13569.5042 dead 210 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000698473275 beta 6.12461301e-14 tamb 23.8 tlo 717.2 thi 948.5\n";
     /* TCTWO-ALONE (docs/sim/TCGAP_STUDY.md section 9): ownerkiln3 (variant 5, nominal bracket), cone 6, thermocouples of zones 1 and 2 lost at peak - 100 C, the real executor and guards, current sensors. The healthy kiln must not fault:
-     * lost for good, and lost 20 s in every 60 s, ends finished short (reason tclost_end naming zones 1 and 2) or finishes; a real fault of the working zone (a dead element) with the others lost is still found; one lost thermocouple changes nothing. */
+     * lost for good, it collects the heat work of the cone and ends finished short under the peak (reason tclost_end naming zones 1 and 2); lost 20 s in every 60 s it runs to the end of its hold; at 0.9 of the power it climbs so slowly that the heat work itself ends the firing (reason heatwork_end); a real fault of the working zone (a dead element) with the others lost is still found; one lost thermocouple changes nothing. */
     {
         const char *fp = "rx_selfcheck_alone.tmp";
-        static const struct { const char *tag; const char *zones; const char *period; double dur_s; const char *also; int fz; bool want_fault; bool want_tclost; float at_c; } ar[5] = {
+        static const struct { const char *tag; const char *zones; const char *period; double dur_s; const char *also; int fz; bool want_fault; bool want_tclost; float at_c; } ar[6] = {
             {"lost for good", "6", NULL, 1.0e12, NULL, 1, false, true, 1112.79f}, {"20 s in every 60 s", "6", "60", 20.0, NULL, 1, false, false, 1112.79f},
             {"lost for good with a dead element in zone 0", "6", NULL, 1.0e12, "dead", 1, true, false, 1112.79f}, {"one lost for good, two work", "4", NULL, 1.0e12, NULL, 2, false, false, 1112.79f},
-            {"600 s early in the ramp (700 C), then back", "6", NULL, 600.0, NULL, 1, false, false, 700.0f}};
-        for (int k = 0; k < 5; k++) {
+            {"600 s early in the ramp (700 C), then back", "6", NULL, 600.0, NULL, 1, false, false, 700.0f},
+            {"lost for good at 0.9 of the power", "6", NULL, 1.0e12, NULL, 1, false, false, 1112.79f}};
+        for (int k = 0; k < 6; k++) {
             FILE *ff = fopen(fp, "w");
             if (ff) {
-                fputs("RXPLANT variant 5 ctot 22000 ct 1 maxramp 300\n"
-                      "RXZ 0 kp 0.0188502053 ki 5.47402466e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1111.6612 tau 11478.5778 dead 217.5 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000888713397 beta 4.51660163e-15 tamb 23.8 tlo 717.2 thi 948.5\n"
-                      "RXZ 1 kp 0.0092487523 ki 1.07020511e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2724.5625 tau 28806.7905 dead 223.75 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000247938674 beta 4.96155344e-14 tamb 23.8 tlo 717.2 thi 948.5\n"
-                      "RXZ 2 kp 0.0187659103 ki 4.60982458e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1182.75581 tau 13569.5042 dead 210 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000698473275 beta 6.12461301e-14 tamb 23.8 tlo 717.2 thi 948.5\n"
-                      "RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 0.997895115 n 2 | 150 1112.79333 0 60 1212.79333 600 | h10 cone 6\n", ff);
+                fputs(ok3_plant, ff);
+                fputs("RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 0.997895115 n 2 | 150 1112.79333 0 60 1212.79333 600 | h10 cone 6\n", ff);
                 fclose(ff);
             }
             rx_row_t row;
@@ -2314,23 +2396,79 @@ static int rx_selfcheck(void)
             _putenv(ar[k].zones[0] == '6' ? "RX_OPEN_ZONES=6" : "RX_OPEN_ZONES=4");
             if (ar[k].period) _putenv("RX_OPEN_PERIOD_S=60");
             if (ar[k].also) { _putenv("RX_ALSO=dead"); _putenv("RX_ALSO_ZONE=0"); }
+            if (k == 5) _putenv("RX_PWR_X=0.9"); /* a kiln that cannot reach the peak: the one working zone climbs very slowly */
             const bool started = ff != NULL && rx_load_file(fp, 15, &row) && rx_fire(&row, RXF_TC_OPEN, ar[k].fz, ar[k].at_c, &o);
-            _putenv("RX_OPEN_ZONES="); _putenv("RX_OPEN_PERIOD_S="); _putenv("RX_ALSO="); _putenv("RX_ALSO_ZONE="); _putenv("RX_KILN_MAX="); _putenv("RX_MAX_H="); _putenv("KILN_OWNERKILN_BRACKET=");
+            _putenv("RX_PWR_X="); _putenv("RX_OPEN_ZONES="); _putenv("RX_OPEN_PERIOD_S="); _putenv("RX_ALSO="); _putenv("RX_ALSO_ZONE="); _putenv("RX_KILN_MAX="); _putenv("RX_MAX_H="); _putenv("KILN_OWNERKILN_BRACKET=");
             s_flt_dur_s = dur0;
             printf("selfcheck alone (%s): end %.0f s = %.3f h finished %d faulted %d finish_short %d wzr reason %d mask %u cone %+.2f %+.2f %+.2f trips %d (alone memory at the run start: %.0f s, mask %u)\n", ar[k].tag, o.t_end_s, o.t_end_s / 3600.0, (int)o.finished, (int)o.faulted,
                    (int)s_exec.finish_short_run, (int)s_exec.wzr.reason, (unsigned)s_exec.wzr.last_mask, (double)o.off_end[0], (double)o.off_end[1], (double)o.off_end[2], s_ntrip, (double)s_rx_alone_at_start_left, (unsigned)s_rx_alone_at_start_lost);
             rx_sc_true("alone: a run start clears the memory of the last run (the rows run one after the other in this process)", started && s_rx_alone_at_start_left == 0.0f && s_rx_alone_at_start_lost == 0u);
-            if (k == 0 || k == 1) { /* measured on this build: finished short, every zone more than 4 cones low (the copied duty is clamped at 0.50: ROADMAP LOSTTC-DUTY) */
-                static const double hr[2] = {12.157, 12.076}, cn[2][3] = {{-4.42, -4.26, -4.87}, {-4.46, -4.30, -4.92}};
-                rx_sc_check("alone: the end hour", o.t_end_s / 3600.0, hr[k], 0.1);
-                for (int z = 0; z < NZ; z++) rx_sc_check("alone: cone error at the end (bot/mid/top)", (double)o.off_end[z], cn[k][z], 0.15);
+            if (k == 0 || k == 1 || k == 5) { /* measured on this build (LOSTTC-HOLD): two lost zones copy the working zone's relay-on share times the learned ratio, and give the most they gave before while it is at its limit. The healthy kiln needs 19.5 h; before the learned ratio the lost zones ran at the clamped 0.50 copy and the firing ended after 12 h more than 4 cones low */
+                static const double hr[3] = {16.235, 15.585, 27.483}, cn[3][3] = {{0.13, 0.51, -0.47}, {0.19, 0.64, -0.42}, {0.01, 0.62, -0.47}};
+                const int p = k == 5 ? 2 : k;
+                rx_sc_check("alone: the end hour", o.t_end_s / 3600.0, hr[p], 0.1);
+                for (int z = 0; z < NZ; z++) rx_sc_check("alone: cone error at the end (bot/mid/top)", (double)o.off_end[z], cn[p][z], 0.15);
             }
             if (k == 4) rx_sc_true("alone: the hour of memory is armed by the loss and has run out (counted down every tick) when the run ends long after the thermocouples came back", started && s_rx_alone_max_left > 3000.0f && s_exec.g1_alone_left_s <= 0.0f && s_exec.g1_alone_lost == 0u);
             if (ar[k].want_fault) rx_sc_true("alone: a dead element in the working zone is still found: faulted", started && o.faulted && !o.finished && (int)s_exec.wzr.reason != (int)WZR_TCLOST_END);
             else rx_sc_true("alone: a healthy kiln with lost thermocouples does not fault", started && o.finished && !o.faulted && s_exec.fault_reason[0] == '\0');
             if (ar[k].want_tclost) rx_sc_true("alone: lost for good ends finished short with reason tclost_end naming zones 1 and 2, heat off", started && s_exec.finish_short_run && s_exec.state == PROFILE_EXEC_DONE && (int)s_exec.wzr.reason == (int)WZR_TCLOST_END && s_exec.wzr.last_mask == 0x06u && s_ntrip == 0);
+            else if (k == 1) rx_sc_true("alone: 20 s lost in every 60 s: the firing runs to the end of its hold, no tclost_end", started && s_exec.state == PROFILE_EXEC_DONE && (int)s_exec.wzr.reason == (int)WZR_NONE);
+            else if (k == 5) rx_sc_true("alone: the weak kiln ends with the heat work of the cone (heatwork_end), heat off", started && s_exec.finish_short_run && s_exec.state == PROFILE_EXEC_DONE && (int)s_exec.wzr.reason == (int)WZR_HEATWORK_END && s_ntrip == 0);
             else if (!ar[k].want_fault && ar[k].zones[0] == '4') rx_sc_true("alone: one lost thermocouple and two working: no tclost_end", started && (int)s_exec.wzr.reason != (int)WZR_TCLOST_END);
         }
+        remove(fp);
+    }
+    /* LOSTTC-HOLD, second review (docs/sim/LOSTTC_HOLD_STUDY.md): the same kiln, cone 6. (0) The middle thermocouple is lost 200 s into the firing: nothing is learned, the stored model says half of its neighbours' share, and
+     * at that it held the whole kiln back (before: a guard 4 fault at 15.4 h). At the kiln's limit it now gives full power like its references. (1) At 0.9 of the power the bottom thermocouple is lost at 1000 C: guard 4
+     * trips on a kiln that only climbs slowly; a lost zone no longer blocks the "goes on or finishes short" rule, and the firing reaches its heat work (before: a guard 4 fault at 14.3 h, 6 cones low).
+     * (2) The middle thermocouple is lost for 20 minutes in every 90 from 890 C on: the share a zone gives while the lead back-off holds it back is neither learned nor copied (before: a guard 4 fault at 12.6 h, 3 cones low). */
+    for (int k = 0; k < 3; k++) {
+        static const double hr[3] = {12.43, 27.70, 17.63}, cn[3][3] = {{0.27, 0.78, -0.33}, {-0.33, 0.28, -0.80}, {0.29, 0.77, -0.21}};
+        const char *fp = "rx_selfcheck_losttc.tmp";
+        FILE *ff = fopen(fp, "w");
+        if (ff) {
+            fputs(ok3_plant, ff);
+            fputs(k != 1 ? "RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 1.0 n 2 | 150 1090.2 0 60 1190.2 3600 | x\n"
+                         : "RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 1.0 n 3 | 150 1101.29 0 60 1201.29 1800 150 1100 7200 | x\n", ff);
+            fclose(ff);
+        }
+        rx_row_t row;
+        rx_out_t o;
+        memset(s_zin, 0, sizeof(s_zin));
+        s_plant_seen = false;
+        s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+        const double dur0 = s_flt_dur_s;
+        s_flt_dur_s = k == 2 ? 1200.0 : 1.0e12;
+        _putenv("RX_KILN_MAX=1355"); _putenv("RX_MAX_H=60"); _putenv("KILN_OWNERKILN_BRACKET=nom");
+        _putenv(k == 0 ? "RX_FAULT_T=200" : k == 1 ? "RX_PWR_X=0.9" : "RX_OPEN_PERIOD_S=5400");
+        const bool started = ff != NULL && rx_load_file(fp, 15, &row) && rx_fire(&row, RXF_TC_OPEN, k == 1 ? 0 : 1, k == 2 ? 890.0f : 1000.0f, &o);
+        _putenv("RX_FAULT_T="); _putenv("RX_PWR_X="); _putenv("RX_OPEN_PERIOD_S="); _putenv("RX_KILN_MAX="); _putenv("RX_MAX_H="); _putenv("KILN_OWNERKILN_BRACKET=");
+        s_flt_dur_s = dur0;
+        printf("selfcheck losttc %d: end %.3f h finished %d faulted %d finish_short %d wzr reason %d cone %+.2f %+.2f %+.2f trips %d\n", k, o.t_end_s / 3600.0, (int)o.finished, (int)o.faulted, (int)s_exec.finish_short_run, (int)s_exec.wzr.reason, (double)o.off_end[0], (double)o.off_end[1], (double)o.off_end[2], s_ntrip);
+        rx_sc_true("losttc: one lost thermocouple of three does not fault a healthy or a weak kiln", started && o.finished && !o.faulted);
+        rx_sc_check("losttc: the end hour", o.t_end_s / 3600.0, hr[k], 0.3);
+        for (int z = 0; z < NZ; z++) rx_sc_check("losttc: cone error at the end (bot/mid/top)", (double)o.off_end[z], cn[k][z], 0.15);
+        remove(fp);
+    }
+    /* HOLDSTAND (docs/sim/STALLEND_STUDY.md): ownerkiln2 at 0.8096 of its power, cone 6, every thermocouple works. The kiln comes to rest at 1070..1075 C as the first ramp reaches its 1101 C target, 26 to 31 C under it: the ramp
+     * lock (25 C) keeps the hold from starting and guard 4 (30 C) has nothing to judge. Before, the firing stood there for 217 h; now the stall end finishes it short. */
+    {
+        const char *fp = "rx_selfcheck_holdstand.tmp";
+        FILE *ff = fopen(fp, "w");
+        if (ff) { fputs(ok3_plant, ff); fputs("RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 1.0 n 2 | 150 1101.29 0 60 1201.29 1800 | x\n", ff); fclose(ff); }
+        rx_row_t row; rx_out_t o;
+        memset(s_zin, 0, sizeof(s_zin));
+        s_plant_seen = false;
+        s_ntrip = 0, s_refused = false, s_maxramp = 400.0f;
+        _putenv("RX_KILN_MAX=1355"); _putenv("RX_MAX_H=60"); _putenv("KILN_OWNERKILN_BRACKET=nom"); _putenv("RX_PWR_X=0.80963");
+        const bool loaded = ff != NULL && rx_load_file(fp, 15, &row);
+        s_variant = (sim_owner_real_t)4;
+        const bool started = loaded && rx_fire(&row, RXF_NONE, 2, 600.0f, &o);
+        _putenv("RX_PWR_X="); _putenv("RX_KILN_MAX="); _putenv("RX_MAX_H="); _putenv("KILN_OWNERKILN_BRACKET=");
+        if (started) printf("selfcheck holdstand: end %.3f h finished %d faulted %d finish_short %d wzr reason %d setpoint %.1f C cone %+.2f %+.2f %+.2f trips %d\n", o.t_end_s / 3600.0, (int)o.finished, (int)o.faulted, (int)s_exec.finish_short_run, (int)s_exec.wzr.reason, (double)s_exec.target_c, o.off_end[0], o.off_end[1], o.off_end[2], s_ntrip);
+        rx_sc_true("holdstand: a kiln that rests under a hold the ramp lock keeps from starting ends finished short, no fault", started && o.finished && !o.faulted && s_exec.finish_short_run && (int)s_exec.wzr.reason == (int)WZR_PLATEAU_END && s_ntrip == 0);
+        if (started) rx_sc_check("holdstand: the end hour", o.t_end_s / 3600.0, 21.614, 0.5);
         remove(fp);
     }
     /* LINKSIL (H2, docs/LINK_PROTOCOL.md section 8): the Pico-to-ESP link goes quiet. Before the fix the isolated fault line followed the 1.5 s source, so a quiet of 1.8 s or more tripped S6a on the Pico and ended the

@@ -281,7 +281,7 @@ typedef struct {
      * cooling_limited (PID-only meaning, /api/control). */
     bool     cool_slow;
     /* Decision 71: thermocouple ride-through. 0 = off, 1 = riding through on a neighbour's duty (ridethru_follow = that zone), 2 = riding
-     * through with heat off (no model, or no neighbour this tick). Bit 2 (value 4) is OR-ed in when the zone's sensor is the safety
+     * through with heat off (an OFF zone, or no neighbour this tick). Bit 2 (value 4) is OR-ed in when the zone's sensor is the safety
      * board's J7 (j7ride): 5 and 6 are the J7 forms of 1 and 2. Bit 3 (value 8) is OR-ed in when the ride-through was entered by guard 4's hand-off (g4follow: the zone stopped
      * climbing at its rail; the cause is unknown, not a lost thermocouple): 9 and 10 are its forms of 1 and 2. */
     uint8_t  ridethru;
@@ -325,13 +325,6 @@ typedef struct {
     float    ramp_lag_commanded_rate_c_per_hr;
     float    ramp_lag_achieved_rate_c_per_hr;
 
-    /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit, reported REGARDLESS of
-     * ramp_assist_enabled (same "accumulate/report always, spend gated"
-     * split as the lag fields just above) -- live heat-work-seconds this
-     * zone has banked toward its next dwell, reset to 0 the instant that
-     * dwell is entered whether or not the flag was on to actually spend it.
-     * See zone_runtime_t.dwell_credit_s (profile_executor_internal.h). */
-    float    ramp_dwell_credit_s;
     /* WP7a: mean duty over the last (up to) 300 s (ten 30 s buckets); valid false until a bucket completes. */
     float    duty_mean_300s;
     bool     duty_mean_valid;
@@ -384,15 +377,7 @@ typedef struct {
     float    hot_stop_c;           /* CL-03 bound: the measured reading (C, stored unit) of the zone that stopped cooling when a too-hot dwell wait ended by the bound */
     int8_t   hot_stop_zone;        /* CL-03 bound: that zone's index; -1 = never this run */
 
-    /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit actually SPENT against
-     * the most recent dwell's timer, in seconds -- 0.0f for a run started
-     * with ramp_assist_cfg_enabled() false (load-bearing: dwell timing must
-     * stay bit-identical with the flag off, see ramp_assist_cfg.h). Mirrors
-     * ramp_stretch_total_s's "0 whole-run-life unless assist actually
-     * changed something" shape. See s_exec_state_t.dwell_credit_applied_s
-     * (profile_executor_internal.h) for the exact accumulation/reset rule. */
-    float    ramp_dwell_credit_applied_s;
-    /* WP7a (docs/WITNESS_CONE.md sec 7): the witness record's run-level fields. witness_seg 0xFF = no witness segment (credit not suppressed). */
+    /* WP7a (docs/WITNESS_CONE.md sec 7): the witness record's run-level fields. witness_seg 0xFF = no witness segment. */
     uint8_t  witness_seg;
     bool     witness_hot_start;
     bool     witness_pre_done;     /* the single learned-start solve of the firing has been taken */
@@ -411,6 +396,7 @@ typedef struct {
     uint8_t  tc_held_mask;   /* tcdrop L6: zones whose thermocouple reading is being held right now (RUNNING only) */
     uint8_t  tc_fall_mask;   /* tcdrop L6: zones that had a fast-fall episode this run (the notice says "reading dropped", else "dropped out"), bits 0 to 2. TCNOISE shares the byte: bits 4 to 6 (PE_TC_NOISE_BIT0 << zone) = the zone's reading jumped at its own heater's switching edges this firing (advice only, kept after the run until the next start); the byte is full, sizeof(profile_exec_status_t) is pinned at its ceiling, so use PE_TC_FALL_MASK / PE_TC_NOISE_MASK to read it */
     uint8_t  ct_none_mask;         /* G12: zones whose relay is on but whose CT shows no current (advice only; kept after the run ends, until the next start); bit 7 (0x80) = every zone with a usable CT shows it, at least two: name the main contactor */
+    uint8_t  weld_mask;            /* WELD-REPORT: zones whose heater relay was found stuck on (own current sensor reads current with every zone relay off: refused start, or the end of a firing); kept after the run until the next start check that looks and finds none */
     uint8_t  witness_observed_mask;
     uint8_t  at_warmup_hold;       /* ATCANDLE-L5: 1 = the all-zones autotune is in the candle warm-up hold that may end early (the time left is an upper bound); filled by the exec status handler (the LCD asks the engine itself), 0 from the executor getter. Fills the second padding byte before the int16 */
     uint8_t  ct_silent_mask;       /* SENSOR-SILENT: zones whose configured current sensor gave no usable sample for 300 relay-on seconds while the safety link was up (advice only, no fault, no gating); a usable sample clears the bit, a run start clears all. Fills the padding byte before the int16 */

@@ -1,0 +1,39 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index 21b87bca3..65b8bb5eb 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -11,6 +11,7 @@
+ #include "profile_executor_at_boot_pi.h" /* E3i: bootstrap PI hooks, gated on s_exec.at_bp[zi].enabled */
+ 
+ #include <math.h>
++#include <stdlib.h> /* COLDDRIVE_PROTO */
+ 
+ #include "esp_log.h"
+ #include "adaptive_tune.h" /* adaptive_tune_get_fuzzy_confidence_c()/_floor_now() -- sec 3 gate */
+@@ -253,6 +254,18 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+          * against THIS zone's own commanded setpoint, not the shared
+          * destination every zone used to share unconditionally. */
+         float u_ff = zone_feedforward(z, zi, zone_commanded_setpoint_c(z, zi), ff_rate, &ff_hold);
++        /* COLDDRIVE_PROTO (study only, never commit applied): CD_MODE bit 1 = climb term times a cold factor, bit 2 = P gain times a cold factor, bit 4 = I gain too */
++        pid_cfg_t cd_cfg; bool cd_hold = false; float cd_saved_i = 0.0f;
++        {
++            static int cd_mode = -1; static float cd_smin, cd_pmin, cd_t0, cd_t1;
++            if (cd_mode < 0) { const char *e = getenv("CD_MODE"); cd_mode = e ? atoi(e) : 0; cd_smin = getenv("CD_SMIN") ? (float)atof(getenv("CD_SMIN")) : 0.4f; cd_pmin = getenv("CD_PMIN") ? (float)atof(getenv("CD_PMIN")) : 0.5f; cd_t0 = getenv("CD_T0") ? (float)atof(getenv("CD_T0")) : 20.0f; cd_t1 = getenv("CD_T1") ? (float)atof(getenv("CD_T1")) : 200.0f; }
++            if (cd_mode & 15) {
++                float x = (z->actual_c - cd_t0) / (cd_t1 - cd_t0); if (x < 0.0f) x = 0.0f; if (x > 1.0f) x = 1.0f;
++                if (cd_mode & 1) { const float sc = cd_smin + (1.0f - cd_smin) * x; u_ff = ff_hold + sc * (u_ff - ff_hold); if (u_ff < 0.0f) u_ff = 0.0f; }
++                if ((cd_mode & 8) && x < 1.0f && z->pid_state.initialized && zone_commanded_setpoint_c(z, zi) > z->actual_c) { cd_hold = true; cd_saved_i = z->pid_state.integral; }
++                if (cd_mode & 14) { cd_cfg = *cfg; const float pc = cd_pmin + (1.0f - cd_pmin) * x; if (cd_mode & 2) cd_cfg.kp *= pc; if (cd_mode & 4) cd_cfg.ki *= pc; cfg = &cd_cfg; }
++            }
++        }
+         /* Opus review, blocker 2: the coupled system's MEMBERSHIP (which
+          * zones are in it, or whether this zone qualifies at all) can change
+          * every tick -- heat_blocked alone is refreshed unconditionally each
+@@ -308,6 +321,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+         duty = pid_update_terms_ex(&z->pid_state, cfg, zone_commanded_setpoint_c(z, zi), z->actual_c, dt_s,
+                                    u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held,
+                                    exec_hold_freeze_min_rate_c_per_min(z));
++        if (cd_hold) z->pid_state.integral = cd_saved_i; /* COLDDRIVE_PROTO mode 8: integral held while cold and below the setpoint */
+         z->pid_duty = duty;
+         /* G1QUICK-M4: below-rail probe: the zone is commanded at its rail while the guard asks for it. The PID above keeps computing from its own state (its anti-windup sees its own output, so the
+          * release hands back its undisturbed duty); the bootstrap cap, load-cap boost, first-heat limit, minimum on-time and heat-block rules below still apply after the override. */

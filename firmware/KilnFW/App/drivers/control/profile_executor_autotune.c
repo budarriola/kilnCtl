@@ -99,8 +99,6 @@ bool profile_executor_at_hold_now(float t_c)
         s_exec.dwelling = true;
         s_exec.hold_clock_started = false;
         s_exec.dwell_arrived_hot = ramp_assist_zones_above_band(&s_exec);
-        s_exec.dwell_credit_applied_s = 0.0f;
-        s_exec.dwell_credit_cap_s = 0.0f;
         s_exec.arrival_gate_seg = -1; /* the per-dwell arrival/stall windows restart */
         arrival_finish_short_clear_all(&s_exec); /* a finish_short latch of the old segment must not carry into the hold */
         s_exec.segment_elapsed_s = 0;

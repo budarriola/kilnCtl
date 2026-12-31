@@ -56,9 +56,8 @@ def ramp_assist_get_enabled(host: Optional[str] = None) -> str:
     kiln-wide ramp-assist flag (never an assumed default). Read-only, safe
     to call at any time, including during a live firing.
 
-    THIS FLAG IS THE ON/OFF SWITCH ONLY: ramp assist's actual ramp-stretch/
-    dwell-credit behaviour is a separate, not-yet-shipped feature that will
-    read this flag at decision time. A PID tuning run or an A/B controller
+    THIS FLAG IS THE ON/OFF SWITCH ONLY: the executor reads it at decision
+    time to stretch a ramp (it never shortens a hold). A PID tuning run or an A/B controller
     comparison should check this BEFORE trusting its own tracking-error
     numbers -- an unassisted run silently becoming assisted invalidates every
     measurement it produces.
@@ -78,8 +77,8 @@ def ramp_assist_get_enabled(host: Optional[str] = None) -> str:
 @_core._tool()
 def ramp_assist_set_enabled(enabled: bool, confirm: bool = False, host: Optional[str] = None) -> str:
     """POST /api/ramp_assist -- set the kiln-wide ramp-assist flag. WRITES
-    BOARD CONFIG that changes whether the executor may stretch a ramp or
-    shorten a dwell during a firing.
+    BOARD CONFIG that changes whether the executor may stretch a ramp
+    during a firing.
 
     USE THIS TO PIN THE FLAG FOR AN EXPERIMENT, not just to toggle it by
     hand: a PID tuning run or A/B controller comparison must PIN this to a
@@ -92,7 +91,7 @@ def ramp_assist_set_enabled(enabled: bool, confirm: bool = False, host: Optional
     adaptive_tune_set_enabled()/debug_program() use for a live-board write of
     this consequence; there is no default that becomes a write.
 
-    `enabled`: True to allow the executor to stretch ramps/shorten dwells,
+    `enabled`: True to allow the executor to stretch ramps,
     False (the shipped default) to keep the raw, unassisted schedule.
     `host`: board IP or hostname, same resolution as
     ramp_assist_get_enabled().
@@ -107,7 +106,7 @@ def ramp_assist_set_enabled(enabled: bool, confirm: bool = False, host: Optional
     if confirm is not True:
         return (
             "error: ramp_assist enable/disable refused without confirm=True -- this writes board "
-            "config that changes whether the executor may stretch ramps/shorten dwells during a "
+            "config that changes whether the executor may stretch ramps during a "
             "firing (see this tool's own docstring)"
         )
     resolved = _ramp_assist_resolve_host(host)

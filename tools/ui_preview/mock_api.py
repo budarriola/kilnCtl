@@ -238,7 +238,6 @@ def profile_exec(req):
              "relay_starved_s": 0.0, "relay_denied_reason": 0, "ff_hold_used_matrix": False, "ff_hold_infeasible": False,
              "ff_membership_change_count": 0, "ramp_lag_sustained": r["held_back_zone"] == i, "ramp_lag_held_s": 0.0,
              "ramp_lag_commanded_rate_c_per_hr": 150.0, "ramp_lag_achieved_rate_c_per_hr": 110.0 if r["held_back_zone"] == i else 150.0,
-             "ramp_dwell_credit_s": 0.0,
              "firing_stats": {"mean_error_c": 1.2, "max_overshoot_c": 3.1, "max_overshoot_elapsed_s": 5000, "max_overshoot_segment": 2,
                               "max_undershoot_c": -4.0, "max_undershoot_elapsed_s": 3000, "max_undershoot_segment": 1,
                               "iae_raw_c_s": 1200.0, "iae_normalized": 0.012, "ramp_err_mean_c": 1.5, "ramp_err_max_c": 6.0,
@@ -258,7 +257,6 @@ def profile_exec(req):
          "segment_elapsed_s": (el - int([0, 10800, 21600, 30600][min(seg_i, 3)])) if planrun else el, "dwell_remaining_s": dwell_rem,
          "ramp_lock_held": held is not None, "ramp_lock_lagging_mask": (1 << held) if held is not None else 0,
          "ramp_stretch_segment_s": 300.0 if held is not None else 0.0, "ramp_stretch_total_s": 300.0 if held is not None else 0.0,
-         "ramp_dwell_credit_applied_s": 0.0,
          "fault_reason": (P.scen.get("trip") or {}).get("text", "") if sname == "faulted" else "",
          "pause_reason": "Paused by you" if sname == "paused" else "",
          "fault_guard": 1 if sname == "faulted" else 0, "mode_state_fault_latched": False, "mode_state_violation_count": 0,
@@ -268,6 +266,9 @@ def profile_exec(req):
          "plan_ahead": plan_ahead, "runs": [], "at_test_c": None, "weak_release": False, "weak_release_mask": 0,
          "last_run": {"present": False},
          "ct_drift": 0, "ct_drift_a": [0.0] * 3, "zones": zones, "aux": []}
+    wm = int((P.scen.get("run") or {}).get("weld_mask") or 0) & 7   # WELD-REPORT: zone bits of a heater relay found stuck on, as the kiln sends them (only when non-zero)
+    if wm:
+        d["weld"] = wm
     if sname != "idle":
         d["witness"] = {"setup": False, "hot_start": False, "pre_done": False, "scheduled_dwell_min": 30, "added_min": 0, "headroom_min": 30,
                         "net_min": 0, "seq": 1, "cone_gen": 1, "placed_mask": 0, "observed_mask": 0, "anchored_mask": 0, "seg": None,

@@ -551,6 +551,8 @@ void run_test_ui_page_home_graph(void)
                        "the no-current line with a 6-letter zone name keeps 'breaker off, check element' inside 55 chars");
             TEST_CHECK(ui_page_home_no_current_text("A very long zone name", hb, sizeof(hb)) > 0 && strstr(hb, "check element") != NULL && strlen(hb) <= 55, "a long zone name is cut to 8 chars so the advice is never cut by the strip");
             TEST_CHECK(ui_page_home_no_current_text(NULL, hb, sizeof(hb)) > 0 && strstr(hb, "Zone") != NULL && ui_page_home_no_current_text("x", NULL, 0) == 0, "no name: 'Zone'; no buffer: nothing");
+            TEST_CHECK(ui_page_home_weld_text("Bottom", hb, sizeof(hb)) > 0 && strcmp(hb, "Bottom: relay stuck on. Breaker off, replace relay") == 0 && strlen(hb) <= 55, "WELD-REPORT: the LCD line is the web page's sentence (main_page.html weldLine()), at most 55 chars");
+            TEST_CHECK(ui_page_home_weld_text("A very long zone name", hb, sizeof(hb)) > 0 && strncmp(hb, "A very l: relay stuck on", 24) == 0 && strlen(hb) <= 55 && ui_page_home_weld_text(NULL, hb, sizeof(hb)) > 0 && strncmp(hb, "Zone: relay", 11) == 0 && ui_page_home_weld_text("x", NULL, 0) == 0, "WELD-REPORT: a long name is cut to 8 chars, no name reads 'Zone', no buffer: nothing");
         }
         {   /* FSNOTICE-REBOOT: the line after a reboot, from the stored reason and zone mask */
             char rb[96];

@@ -110,6 +110,10 @@ typedef enum {
      * note "lb off z2". Once per run. G4SAG-R1: the same event, note "creep z2", when the firing is put off because the zone still creeps toward its peak (PLATEAU-KNIFE). */
     EVENT_CODE_FIRING_LEADBACK_DEFER = 11,
 
+    /* WELD-REPORT: a heater relay found stuck on (its own current sensor read current with every zone relay off, at a start that was then refused or at the end of a firing). ERROR, `zone` = the zone, arg 0, note "weld z2".
+     * Written once per zone when the executor's weld notice gains the zone's bit; the notice and the event are reports only. */
+    EVENT_CODE_FIRING_WELD = 12,
+
     EVENT_CODE_TUNE_STARTED = 16,
     EVENT_CODE_TUNE_DONE = 17,
     EVENT_CODE_TUNE_ABORTED = 18,

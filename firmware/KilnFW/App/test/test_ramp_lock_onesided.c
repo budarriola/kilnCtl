@@ -1,9 +1,8 @@
 // Reproduction + regression test for the ramp-lock hot-start stall defect
 // (owner-confirmed, adversarial review) and its fix, both in profile_
 // executor.c's control tick:
-//   - the lock decision loop building lock_ok/lagging (anchored on the
-//     one-sided condition itself, not a line number -- see
-//     ramp_lock_decision_mirror_drift_check.py)
+//   - the lock decision (exec_ramp_lock_zone_held() in executor_ramp_lock.h,
+//     the one rule the firing and this test both call)
 //   - the ramp-stepping gate (`} else if (lock_ok || stretched_this_tick) {
 //     s_exec.segment_elapsed_s += ...; ... }` -- PID_EXPANSION_PLAN.md sec
 //     7.2's auto-stretch branch, added 2026-09-03)
@@ -16,18 +15,8 @@
 // one tick's worth of the control loop without restructuring the module,
 // which this task was not asked to do.
 //
-// This file therefore does what test_closed_loop.c already does for
-// pid_fuzzy_prepare_gains() (another `static`/inline-only piece of
-// profile_executor.c): a hand-written MIRROR of the two code fragments
-// above, textually identical to what profile_executor.c contains (checked
-// by ramp_lock_decision_mirror_drift_check.py and
-// ramp_stepping_gate_mirror_drift_check.py, both anchored on distinctive
-// text rather than line numbers) rather than a call into the production
-// functions themselves. A future edit to either fragment in
-// profile_executor.c that isn't mirrored here would silently diverge from
-// what this file tests -- same caveat test_closed_loop.c states for its own
-// mirror. This file's two mirrored helpers are named lock_lagging_mask()
-// and step_schedule().
+// The two rules are the firing's own: exec_ramp_lock_zone_held() (executor_ramp_lock.h) and exec_ramp_step_target_c() / exec_elapsed_accumulate() (executor_ramp_step.h),
+// called by executor_task_entry and by this file. What is left here is the loop around them (lock_lagging_mask()) and the freeze/advance choice (step_schedule()).
 //
 // step_schedule() covers only the ZONE_RAMP ramp sub-case of the gate
 // (`else if (lock_ok || stretched_this_tick) { ...; if (!s_exec.dwelling)
@@ -53,6 +42,8 @@
 #include <stdio.h>
 
 #include "test_common.h"
+#include "executor_ramp_lock.h"
+#include "executor_ramp_step.h"
 
 #define TEST_ZONE_COUNT 2
 #define TEST_RAMP_LOCK_BAND_C 25.0f /* EXEC_RAMP_LOCK_BAND_C's default, PROFILE_EXECUTOR_RAMP_LOCK_BAND_C
@@ -90,9 +81,7 @@ static bool profile_executor_zone_drives_run(uint8_t zi)
     return !zone_is_on_off(zi) && !s_mirror_zones[zi].monitor_only;
 }
 
-/* Mirrors profile_executor.c's per-tick lock_ok/lagging loop (anchored on
- * the one-sided condition itself, not a line number -- see
- * ramp_lock_decision_mirror_drift_check.py). old_fabsf selects the PRE-FIX formula
+/* The per-tick lock_ok/lagging loop's zone iteration around the firing's own decision rule exec_ramp_lock_zone_held() (executor_ramp_lock.h). old_fabsf selects the PRE-FIX formula
  * (bit-identical hot/cold via fabsf) vs the FIX (one-sided: only a zone
  * COLDER than target by more than the band holds the lock). */
 static uint8_t lock_lagging_mask(const mirror_zone_t zones[TEST_ZONE_COUNT], float target_c, bool old_fabsf)
@@ -106,69 +95,34 @@ static uint8_t lock_lagging_mask(const mirror_zone_t zones[TEST_ZONE_COUNT], flo
         if (old_fabsf) {
             held = !zones[zi].sensor_ok || fabsf(zones[zi].actual_c - target_c) > TEST_RAMP_LOCK_BAND_C;
         } else {
-            held = !zones[zi].sensor_ok || ((target_c + fminf(zones[zi].trim_applied_c, 0.0f)) - zones[zi].actual_c) > TEST_RAMP_LOCK_BAND_C;
+            held = exec_ramp_lock_zone_held(zones[zi].sensor_ok, target_c, zones[zi].trim_applied_c, zones[zi].actual_c, TEST_RAMP_LOCK_BAND_C); /* the firing's own rule */
         }
         if (held) lagging |= (uint8_t)(1u << zi);
     }
     return lagging;
 }
 
-/* Mirrors profile_executor.c's static exec_elapsed_accumulate() verbatim
- * (bound by ramp_stepping_gate_mirror_drift_check.py): whole seconds with the
- * sub-second remainder carried in *rem_ms, no per-tick rounding loss. */
-static void exec_elapsed_accumulate(uint32_t *seconds, uint16_t *rem_ms, float dt_s)
-{
-    if (!(dt_s > 0.0f) || dt_s > 3600.0f) return;
-    uint32_t ms = (uint32_t)(dt_s * 1000.0f + 0.5f) + (uint32_t)*rem_ms;
-    *seconds += ms / 1000u;
-    *rem_ms = (uint16_t)(ms % 1000u);
-}
-
-/* Mirrors profile_executor.c's ramp-stepping gate, ZONE_RAMP ramp sub-case
- * only (`} else if (lock_ok || stretched_this_tick) { s_exec.segment_
- * elapsed_s += ...; if (!s_exec.dwelling) { <ramp math> } }` --
- * PID_EXPANSION_PLAN.md sec 7.2). The io_blocking/relay-segment branch, the
- * already-dwelling branch, and the dwelling-entry bookkeeping are out of
- * scope -- see this file's header comment. Advances segment_elapsed_s and
- * steps target_c toward seg_target_c, but ONLY when lock_ok OR
- * stretched_this_tick (production's own disjunct); the rate used is
- * the stretched advance (ramp_assist_stretch_target_c, clamped to the commanded
- * rate and gap-capped; the rate reported is the advance actually made) while
- * stretched_this_tick, ramp_c_per_hr otherwise -- bit-identical to before
- * sec 7.2 whenever stretched_this_tick is false. No test in this file runs a
- * stretched tick (the stretch rule is covered by test_sim_firing_eval.c), and
- * the stand-in below is bound to the real rule by
- * ramp_stepping_gate_mirror_drift_check.py. */
-/* Stand-in for profile_executor_ramp_assist.c's rule of the same name (that file is not linked into this executable). */
+/* The ramp-stepping gate, ZONE_RAMP ramp sub-case: the schedule advances only while lock_ok or stretched_this_tick (the firing's own disjunct); the elapsed time and the step
+ * itself are the firing's own rules (executor_ramp_step.h). Out of scope: the io_blocking/relay-segment branch, the already-dwelling branch and the dwelling-entry bookkeeping. */
+/* The stretch rule is profile_executor_ramp_assist.c's (not linked here; tested by test_sim_firing_eval.c). No test here runs a stretched tick, so this is no copy of it: a call fails the test. */
 float ramp_assist_stretch_target_c(float target_c, float direction, float stretch_rate_c_per_s, float commanded_c_per_s, float dt_s, float cap_c)
 {
-    float rate = (stretch_rate_c_per_s < commanded_c_per_s) ? stretch_rate_c_per_s : commanded_c_per_s;
-    float nt = target_c + direction * rate * dt_s;
-    if (direction > 0.0f && nt > cap_c) {
-        nt = (cap_c > target_c) ? cap_c : target_c;
-    }
-    return nt;
+    (void)direction; (void)stretch_rate_c_per_s; (void)commanded_c_per_s; (void)dt_s; (void)cap_c;
+    TEST_CHECK(false, "a stretched ramp tick ran in a program that does not link the stretch rule");
+    return target_c;
 }
 static const float stretch_cap_c = INFINITY; /* no lagging-zone gap model in this mirror */
 static void step_schedule(float *target_c, uint32_t *segment_elapsed_s, uint16_t *segment_elapsed_rem_ms, float seg_target_c,
                           float ramp_c_per_hr, float dt_s, bool lock_ok,
                           bool stretched_this_tick, float stretch_rate_c_per_s)
 {
-    float new_target;
     if (!lock_ok && !stretched_this_tick) {
         return; /* the lock -- schedule frozen exactly as profile_executor.c freezes it */
     }
     exec_elapsed_accumulate(segment_elapsed_s, segment_elapsed_rem_ms, dt_s);
-    float direction = (seg_target_c >= *target_c) ? 1.0f : -1.0f;
-    float rate_c_per_hr = ramp_c_per_hr;
-    if (stretched_this_tick) {
-        new_target = ramp_assist_stretch_target_c(*target_c, direction, stretch_rate_c_per_s, ramp_c_per_hr / 3600.0f, dt_s, stretch_cap_c);
-        rate_c_per_hr = fabsf(new_target - *target_c) * 3600.0f / dt_s;
-    } else {
-        new_target = *target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
-    }
-    bool reached = (direction > 0.0f) ? (new_target >= seg_target_c) : (new_target <= seg_target_c);
-    *target_c = reached ? seg_target_c : new_target;
+    bool reached = false;
+    float rate_c_per_s = 0.0f;
+    *target_c = exec_ramp_step_target_c(*target_c, seg_target_c, ramp_c_per_hr, stretched_this_tick, stretch_rate_c_per_s, stretch_cap_c, dt_s, &reached, &rate_c_per_s);
 }
 
 void run_test_ramp_lock_onesided(void)
@@ -413,5 +367,18 @@ void run_test_ramp_lock_onesided(void)
         }
         TEST_CHECK(segment_elapsed_s == 2, "five 0.4 s ticks accumulate exactly 2 s (remainder carries)");
         TEST_CHECK(segment_elapsed_rem_ms == 0, "no residual after a whole number of seconds");
+    }
+
+    /* RULEHDR: the shared ramp step itself, in both directions (a cooling ramp steps DOWN at the signed rate) and as a step segment. */
+    {
+        bool reached = true;
+        float rate_c_per_s = 0.0f;
+        float nt = exec_ramp_step_target_c(200.0f, 100.0f, 600.0f, false, -1.0f, INFINITY, 10.0f, &reached, &rate_c_per_s);
+        TEST_CHECK(!reached && fabsf(nt - (200.0f - 600.0f * 10.0f / 3600.0f)) < 1e-4f, "a cooling ramp tick steps the target DOWN by the commanded rate");
+        TEST_CHECK(fabsf(rate_c_per_s - (-600.0f / 3600.0f)) < 1e-6f, "a cooling ramp tick reports the signed (negative) rate");
+        nt = exec_ramp_step_target_c(100.5f, 100.0f, 600.0f, false, -1.0f, INFINITY, 10.0f, &reached, &rate_c_per_s);
+        TEST_CHECK(reached && nt == 100.0f, "a ramp tick that would pass the segment target lands exactly on it");
+        nt = exec_ramp_step_target_c(20.0f, 500.0f, 0.0f, false, -1.0f, INFINITY, 10.0f, &reached, &rate_c_per_s);
+        TEST_CHECK(reached && nt == 500.0f, "a step segment (rate 0) arrives at its target at once");
     }
 }

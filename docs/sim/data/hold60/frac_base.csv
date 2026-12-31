@@ -1,0 +1,5 @@
+plant,model,cone,hold,pwr,noise,fault,cone_true,end_h,fin,flt,refused,trip,peak,arrwait,wzmask,wzreason,hhend,fshort,shortfall,finshort,stretch_h,held_frac,credit,timed
+okn_nom_L,1,6,30,1.0,0,none,-0.34,10.331,1,0,,,1201,1941,0,0,0,0,0.0,,1.47,0.59,900,1
+okn_nom_L,1,6,60,1.0,0,none,-0.64,10.377,1,0,,,1191,1699,0,0,0,0,0.0,,1.33,0.55,1635,1
+okn_nom_L,1,6,120,1.0,0,none,-0.39,11.127,1,0,,,1179,1640,0,0,0,0,0.0,,1.17,0.74,1906,1
+okn_nom_L,1,6,180,1.0,0,none,-0.23,12.034,1,0,,,1170,1588,0,0,0,0,0.0,,1.07,0.83,1828,1

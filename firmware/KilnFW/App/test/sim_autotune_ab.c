@@ -31,6 +31,7 @@
 #include "test_autotune_allzones_ident.c" /* statics: run_scenario, run_m2, truth_build, solve_hold, ct_of_t, hold_cfg ... */
 #include "sim_firing_eval.h"
 #include "../drivers/control/thermal_guard.h"
+#include "../drivers/control/executor_guard_rates.h"
 
 /* exec_guard_climb_floor_s() (profile_executor_ramp_assist.c) reads the declared thermocouple tube; this executable has no tube (bare thermocouple, tau 0), so no tube floor. */
 bool zones_config_get_tc_sheath_tau(uint8_t zone_index, float *out_tau_s)
@@ -348,21 +349,15 @@ typedef struct {
     double x_sspread, x_sover[2], x_rover[2], x_rspread[2], msum[2][AB_NZ]; long mn[2]; double x_pk_s, x_pk_r, x_pks[2]; bool rz[AB_NZ];
 } tctx_t;
 
-/* Mirrors of profile_executor_guard_sanity_rate_ex() and profile_executor_guard_drift_band_c() (profile_executor_relay_io.c, which drags the whole
- * executor with it, so it is not linked). Pinned to the same hand values as the firmware's own test (test_profile_executor_prestart.c, EA C1/C4) in
- * rule_checks() below; a change to the firmware rule has to change both. */
+/* Guard 1's sanity rate and guard 4's band are the firing's own rules (executor_guard_rates.h, called by profile_executor_relay_io.c): the names below keep the call sites short.
+ * The sim reading has no calibration offset and no sheath lead, so actual == raw and the frame offset is 0. */
 static float mirror_guard_sanity_rate_ex(float configured_c_per_min, float target_rate_c_per_s, bool rate_is_stretch)
 {
-    float configured = (configured_c_per_min > 0.0f) ? configured_c_per_min : 0.5f;
-    if (rate_is_stretch) return configured;
-    float r = fabsf(target_rate_c_per_s) * 60.0f;
-    return (r > 0.0f && r < configured) ? r : configured;
+    return exec_guard_sanity_rate_ex(configured_c_per_min, target_rate_c_per_s, rate_is_stretch);
 }
 static float mirror_guard_drift_band_c(float configured_drift_c, float lock_band_c, bool extend)
 {
-    float base = (configured_drift_c > 0.0f) ? configured_drift_c : THERMAL_GUARD_DRIFT_HYSTERESIS_C; /* actual - raw offset is 0 in the sim (no calibration offset, no sheath lead) */
-    float ext = ((lock_band_c > 0.0f) ? lock_band_c : 25.0f /* PROFILE_EXECUTOR_RAMP_LOCK_BAND_C */) + THERMAL_GUARD_DRIFT_LOCK_EXTEND_C;
-    return (extend && ext > base) ? ext : base;
+    return exec_guard_drift_band_c(configured_drift_c, lock_band_c, 0.0f, 0.0f, extend);
 }
 
 static void tctx_init(tctx_t *c, int nz, const sfe_zone_t z[SFE_MAX_ZONES], double max_temp_c, bool guards_on)

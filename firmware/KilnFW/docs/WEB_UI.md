@@ -308,14 +308,12 @@ render.
 
 ### `GET`/`POST /api/ramp_assist` (`diagnostics_http.c`)
 
-The kiln-wide (not per-zone) on/off switch for the forthcoming "ramp assist"
-feature (`ramp_assist_cfg.c`/`.h`, `docs/PID_EXPANSION_PLAN.md` §7.5): during
-a real firing, if the kiln cannot keep up with a commanded ramp rate, the
-executor will warn, auto-stretch the schedule so every target is still
-reached, and credit dwell time already spent near the target. **That
-behaviour is not built yet** — this endpoint is the on/off flag only, same
-GET/POST-toggle shape as `/api/watchdog_cfg` just above it in
-`diagnostics_http.c`.
+The kiln-wide (not per-zone) on/off switch "Stretch heating to reach targets"
+(`ramp_assist_cfg.c`/`.h`, `docs/PID_EXPANSION_PLAN.md` §7.5): during a real
+firing, if the kiln cannot keep up with a commanded ramp rate, the executor
+warns and stretches the heating time so every target is still reached. It
+never shortens a hold (the dwell credit is deleted). Same GET/POST-toggle shape as
+`/api/watchdog_cfg` just above it in `diagnostics_http.c`.
 
 ```
 GET /api/ramp_assist  ->  {"enabled":false}
@@ -334,8 +332,8 @@ POST /api/ramp_assist body="enabled=1"  ->  {"ok":true,"enabled":true}
   default, and shows an explicit error state (not a misleading "off") if the
   read fails.
 - **Testing hazard:** enabling this during a PID tuning run or an A/B
-  controller comparison lets the executor silently stretch a ramp or shorten
-  a dwell mid-run, which invalidates every tracking-error number the run
+  controller comparison lets the executor silently stretch a ramp mid-run,
+  which invalidates every tracking-error number the run
   produces — see `ramp_assist_cfg.h`'s header comment. `tools/PcTools`'
   `config_presets.py` makes `ramp_assist_enabled` a REQUIRED field on every
   preset for exactly this reason: an experiment must PIN the flag, never

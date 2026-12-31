@@ -4,6 +4,9 @@
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR (RAM-04, 2026-10-16: task-only data, no ISR/DMA/cache-off access) */
 #include "profile_executor.h"
 #include "profile_executor_internal.h"
+#include "executor_approach_cap.h" /* RULEHDR: the executor rules shared with the tests: approach-rate cap, ramp-lock decision, ramp stepping */
+#include "executor_ramp_lock.h"
+#include "executor_ramp_step.h"
 
 #include <assert.h>
 #include <math.h>
@@ -216,7 +219,7 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
  * threshold. The threshold deliberately ignores the stored normal_current_a (it goes stale when an element is
  * replaced): max(committed i_present_a, GUARD3_CT_MIN_ABS_A). Per-channel summed topology and CTs shared with
  * another zone are refused (a neighbour's current would read as a weld). */
-#define GUARD3_CT_MIN_ABS_A 1.5f
+#define GUARD3_CT_MIN_ABS_A WELD_FLOOR_A /* WELD-REPORT: the stuck-on relay check reads the same absolute floor (profile_executor_weld.h) */
 #define GUARD3_CT_MAX_AGE_MS 3000u
 #define GUARD3_VETO_EXPIRE_S 30.0f /* MED-1: relay-on time without on-current after which the CT plausibility latch is dropped */
 #if defined(__GNUC__)
@@ -544,6 +547,152 @@ void profile_executor_ncn_run_start(void)
     g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
 }
 
+/* WELD-REPORT (profile_executor_weld.h, docs/sim/WELD_REPORT_STUDY.md). One second of the stuck-on relay check: every active zone with its OWN usable current sensor (calibrated, unshared; a stale link
+ * counts as a sensor with no evidence) is looked at; the zone relays are held off by apply_relay() while the start check runs. `k4_s` = how long K4 has been closed (a huge value at the end of a firing: K4 is
+ * still held there). Executor task, s_exec.lock held, after guard3_ct_refresh(). Never reads a stored normal current. */
+static GUARD3_NOINLINE int weld_exec_tick(float dt_s, float k4_s)
+{
+    if (s_exec.weld.phase == WELD_OFF) return WELD_CLEAR;
+    uint8_t kind[WELD_ZONES] = { WELD_SENSOR_NONE, WELD_SENSOR_NONE, WELD_SENSOR_NONE };
+    float cur[WELD_ZONES] = { 0.0f, 0.0f, 0.0f };
+    uint8_t look = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WELD_ZONES; zi++) {
+        if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted || s_exec.zones[zi].monitor_only) continue;
+        float c = 0.0f, thr = 0.0f;
+        const g3ct_t ct = guard3_ct_probe_snap(&s_g3, zi, &c, &thr);
+        if (ct == G3CT_NONE) continue;
+        look |= (uint8_t)(1u << zi);
+        kind[zi] = (ct == G3CT_OK) ? WELD_SENSOR_OK : WELD_SENSOR_STALE;
+        cur[zi] = c;
+    }
+    return weld_step(&s_exec.weld, kind, cur, look, k4_s, dt_s);
+}
+
+/* WELD-REPORT: while the start check holds the zone relays off, the pulse is not running either: the same "decided OFF" rewind the load cap uses. Without it the 10 s minimum on-time counts from the start of the
+ * window, so a hold that ends inside the pulse would leave a first pulse of a second or two on the contacts. Called after the check's own tick: on the tick that ends the check nothing is denied. s_exec.lock held. */
+static GUARD3_NOINLINE void exec_weld_hold_pulses(bool want_relay_on[MAX31856_CHANNEL_COUNT], const bool relay_on_before[MAX31856_CHANNEL_COUNT], const uint32_t cycles_before[MAX31856_CHANNEL_COUNT])
+{
+    if (!weld_holding(&s_exec.weld)) return;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (!want_relay_on[zi]) continue;
+        want_relay_on[zi] = false;
+        heater_output_note_denied(&s_exec.zones[zi].heater_state, relay_on_before[zi], cycles_before[zi]);
+    }
+}
+
+/* WELD-REPORT: arm the start check at a run start and at a resume (K4 was released by the pause). Armed only when some active zone has its own current sensor: a kiln without one waits not at all. The K4
+ * timer restarts, so a start right after a stop cannot read the old firing's "K4 closed" as the new one's. s_exec.lock held. */
+void exec_weld_arm_start(void)
+{
+    s_exec.weld.phase = WELD_OFF;
+    s_exec.weld_end_pending = false;
+    guard3_ct_refresh();
+    bool any = false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WELD_ZONES; zi++) {
+        float c = 0.0f, thr = 0.0f;
+        if (!s_exec.zones[zi].active) { /* a zone this run does not use is not looked at: its notice stays (its relay would heat it as soon as K4 closes), unless the kiln has no such zone or relay any more: nothing could ever look at it again */
+            uint8_t rm = 0;
+            if (!zones_config_get_relay_mask(zi, &rm) || rm == 0u) s_exec.weld_notice_mask &= (uint8_t)~(1u << zi);
+            continue;
+        }
+        if (!s_exec.zones[zi].monitor_only && guard3_ct_probe_snap(&s_g3, zi, &c, &thr) != G3CT_NONE) any = true;
+        else s_exec.weld_notice_mask &= (uint8_t)~(1u << zi); /* used, but it cannot be checked any more: an old notice is not carried on */
+    }
+    if (!any) return;
+    weld_arm(&s_exec.weld, WELD_START);
+    s_exec.weld_end_pending = !s_exec.at_run; /* a firing (not an autotune) is checked again at its end */
+    s_exec.k4_closed_s = 0.0f;
+    s_exec.k4_seen = false;
+}
+
+/* WELD-REPORT: the plain-words text of the notice and of a refused start. ONE sentence shape for the web page, the LCD and the fault text. `name` = the zone's name (or NULL: "Zone n"). The LCD cuts a name to 8 characters. */
+size_t exec_weld_text(char *out, size_t cap, const char *name)
+{
+    if (out == NULL || cap == 0) return 0;
+    snprintf(out, cap, "%s: relay stuck on. Breaker off, replace relay", (name != NULL && name[0] != '\0') ? name : "Zone");
+    return strlen(out);
+}
+
+/* WELD-REPORT: a stuck-on relay was found at the start: the run ends FAULTED with every relay off and K4 given back (the start is refused). Same teardown as exec_handle_mode_state_violation(). s_exec.lock held. */
+static void exec_weld_refuse(uint8_t mask)
+{
+    s_exec.weld_notice_mask = (uint8_t)((s_exec.weld_notice_mask & (uint8_t)~s_exec.weld.clear_mask) | (mask & 0x07u)); /* a zone that was not looked at keeps its notice */
+    uint8_t first = 0;
+    while (first < WELD_ZONES && !(mask & (1u << first))) first++;
+    char nm[16];
+    char who[24];
+    if (!(zones_config_get_name(first, nm, sizeof(nm)) && nm[0])) snprintf(nm, sizeof(nm), "Zone %u", (unsigned)first + 1u);
+    snprintf(who, sizeof(who), "%.8s", nm);
+    exec_enter_terminal_state(PROFILE_EXEC_FAULTED);
+    char t[64];
+    (void)exec_weld_text(t, sizeof(t), who);
+    snprintf(s_exec.fault_reason, sizeof(s_exec.fault_reason), "%s. Not %s", t, s_exec.paused_run ? "resumed" : "started"); /* paused_run: set by a resume, cleared by a start */
+    s_exec.fault_zone = (int8_t)first;
+    s_exec.fault_guard = THERMAL_GUARD_TRIP_NONE;
+    ESP_LOGE(PE_TAG, "WELD: zone mask 0x%02X reads current with every zone relay off after K4 closed: start refused", (unsigned)mask);
+    force_all_relays_off();
+    io_segs_force_all_off(false);
+    release_profile_relay_claim();
+}
+
+/* WELD-REPORT: is there a reason to open K4 at once instead of finishing the end check? A Pico trip (the emergency stop is one), any fault source or a lost safety link; a zone relay whose OFF write failed or that is
+ * on (a manual command after the end): K4 is then the only thing that takes the heat away, and the current says nothing about a stuck contact; another owner of the heat (autotune, sweep, sensor calibration); a safety
+ * processor that restarted (its K4 is open, and the claim must not ask for it again or use up the "restarted" verdict that the next start has to see). */
+static GUARD3_NOINLINE bool weld_end_must_open(bool pico_tripped)
+{
+    if (pico_tripped || s_exec.zone_off_pending_mask != 0u || relay_authority_on_blocked(s_exec.safety, NULL)) return true;
+    if (heat_enable_test_claimant_held() || heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE)) return true;
+    if (heat_enable_reboot_undecided() || heat_enable_reboot_hold()) return true;
+    uint8_t zone_relays = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) if (s_exec.zones[zi].active) zone_relays |= s_exec.zones[zi].relay_mask;
+    return s_exec.io != NULL && (kiln_io_get_relay_shadow(s_exec.io) & zone_relays) != 0u;
+}
+
+static uint32_t ticks_to_ms(TickType_t ticks); /* defined below */
+/* WELD-REPORT: the second way out of the end hold, from the watchdog task (2 s, s_exec.lock held): a control task that stopped ticking must not leave K4 closed behind a finished firing. */
+#define WELD_END_BACKSTOP_MS 15000u /* over the 12 s window plus one slow tick */
+static void exec_weld_end_backstop(bool must_open)
+{
+    if (!s_exec.weld_end_pending || s_exec.state != PROFILE_EXEC_DONE) return;
+    if (!must_open && ticks_to_ms(xTaskGetTickCount() - s_exec.weld_end_since) < WELD_END_BACKSTOP_MS) return;
+    s_exec.weld_end_pending = false;
+    s_exec.weld.phase = WELD_OFF;
+    heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE);
+}
+
+/* WELD-REPORT: see profile_executor.h. Relays are off (DONE), so the ordering rule (relays before K4) holds. */
+bool profile_executor_weld_end_cancel(void)
+{
+    if (s_exec.lock == NULL || xSemaphoreTake(s_exec.lock, pdMS_TO_TICKS(1000)) != pdTRUE) return false;
+    const bool held = s_exec.weld_end_pending && s_exec.state == PROFILE_EXEC_DONE;
+    exec_weld_end_backstop(true);
+    xSemaphoreGive(s_exec.lock);
+    return held;
+}
+
+/* WELD-REPORT: the end of a firing. Called every not-RUNNING tick (1 s, s_exec.lock held). release_profile_relay_claim() leaves K4 held at a DONE end of a checked firing (weld_end_pending); here the zones, commanded
+ * off, are looked at for at most the window (real time: a slow tick counts for what it took), then K4 is given back. Nothing indicates current at the first look: no delay at all. Returns true while K4 is still being held. */
+static GUARD3_NOINLINE bool exec_weld_end_tick(bool pico_tripped)
+{
+    if (!s_exec.weld_end_pending) return false;
+    if (s_exec.state == PROFILE_EXEC_PAUSED) return false; /* a pause gave K4 back already */
+    if (s_exec.state != PROFILE_EXEC_DONE) { s_exec.weld_end_pending = false; s_exec.weld.phase = WELD_OFF; return false; }
+    if (weld_end_must_open(pico_tripped)) { s_exec.weld_end_pending = false; s_exec.weld.phase = WELD_OFF; return false; }
+    if (s_exec.weld.phase == WELD_OFF) weld_arm(&s_exec.weld, WELD_END);
+    guard3_ct_refresh();
+    const TickType_t weld_now = xTaskGetTickCount();
+    const float weld_dt_s = (float)ticks_to_ms(weld_now - s_exec.weld_end_prev) / 1000.0f;
+    s_exec.weld_end_prev = weld_now;
+    const int v = weld_exec_tick(weld_dt_s, 1.0e9f);
+    if (v == WELD_PENDING) return true;
+    s_exec.weld_end_pending = false;
+    if (v == WELD_STUCK) {
+        s_exec.weld_notice_mask |= (uint8_t)(s_exec.weld.stuck_mask & 0x07u);
+        ESP_LOGE(PE_TAG, "WELD: zone mask 0x%02X still reads current with every zone relay off at the end of the firing", (unsigned)s_exec.weld.stuck_mask);
+    }
+    return false; /* the caller's idle backstop gives the claim back in this same tick: K4 opens (relays are off, ordering rule) */
+}
+
 /* G12: when guard 1 trips a zone whose "no current" notice is set, say so in plain words (the trip decision is unchanged). */
 static GUARD3_NOINLINE void nocur_note_trip(uint8_t zi, thermal_guard_state_t *gs)
 {
@@ -869,19 +1018,6 @@ static bool exec_fuzzy_harvest_freeze(uint8_t zi)
     return s_exec.at_run || (s_exec.dwelling && adaptive_tune_get_enabled(zi));
 }
 
-/* Dwell-credit accrual for one zone. WP6b: "behind schedule" is measured against min(shared, own) (a positive trim never makes a zone
- * look more behind; a negative-trim zone sitting on its own setpoint is not behind). seg_target_c, not s_exec.target_c: the segment's own
- * final target, not the still-interpolating commanded value -- see ramp_assist_dwell_credit_tick()'s doc comment
- * (profile_executor_internal.h). Called with s_exec.lock held, zone active, not faulted, not monitor-only. */
-static void exec_credit_zone_tick(uint8_t zi, bool credit_ramping_now, float seg_target_c, float dt_s)
-{
-    bool behind_schedule_now = (s_exec.zones[zi].actual_c < exec_zone_arrival_ref_c(&s_exec.zones[zi], s_exec.target_c));
-    ramp_assist_dwell_credit_tick(&s_exec.zones[zi], credit_ramping_now, behind_schedule_now, seg_target_c, dt_s);
-}
-
-/* WP7a (docs/WITNESS_CONE.md sec 4.6): ramp-assist dwell credit is never spent on the witness segment (it would count approach heat
- * work twice, and a record-only "no change" says the scheduled hold is right). Banking is unaffected; only the SPEND is forced to 0.
- * Caller holds s_exec.lock. seg_idx is a segment index of the running profile. */
 /* weaktop: the segment the stepping works on. After a rule end lowered the shared target (s_exec.wzr_lowered), a later ZONE_RAMP segment runs with an effective target of
  * min(programmed, lowered) and its programmed dwell, until the first one whose programmed target is at or below the lowered target (the plan is then followed normally).
  * No segment is dropped and no rise is ever commanded. A file-scope copy keeps the executor task's frame (its stack budget is at the ceiling) unchanged. */
@@ -916,19 +1052,6 @@ size_t profile_executor_get_run_kinds_json(char *buf, size_t cap)
     const size_t n = runk_json(&s_runk, buf, cap);
     xSemaphoreGive(s_exec.lock);
     return n;
-}
-
-static bool exec_credit_suppressed(uint8_t seg_idx)
-{
-    return exec_witness_segment(&s_exec, seg_idx);
-}
-
-/* The total credit spend against this dwell: ramp_assist_dwell_credit_total_spend_s(), or 0 on the witness segment. Evaluated every tick, so a
- * credited end already in progress moves back to nominal the tick the segment is named (suppression can only lengthen a hold). */
-static float exec_dwell_credit_total_spend_s(uint8_t seg_idx)
-{
-    if (exec_credit_suppressed(seg_idx)) return 0.0f;
-    return ramp_assist_dwell_credit_total_spend_s(&s_exec, s_exec.dwell_credit_applied_s, s_exec.dwell_credit_cap_s);
 }
 
 /* WP7a (plan sec 3.6): a zone's first valid reading of the run can arrive after run start; re-evaluate the hot start with it (only ever
@@ -1181,8 +1304,6 @@ static void reload_live_profile_if_changed(void)
             s_exec.dwell_arrived_hot = false;
             s_exec.segment_elapsed_s = 0;
             s_exec.segment_elapsed_rem_ms = 0;
-            s_exec.dwell_credit_applied_s = 0.0f;
-            s_exec.dwell_credit_cap_s = 0.0f;
             ESP_LOGW(PE_TAG, "live edit changed dwelling segment %u target: dwell cleared, ramping to new target",
                      s_exec.segment_index);
         }
@@ -1269,19 +1390,6 @@ static void profile_executor_account_relay_starvation(zone_runtime_t *z, float d
 }
 
 /* ---- control task ----------------------------------------------------------- */
-
-/* Accumulate one tick's measured dt into a whole-second counter without
- * per-tick rounding loss: the sub-second remainder carries in *rem_ms
- * (firing review 2026-10-09 item 3; the old (uint32_t)(dt_s + 0.5f) per tick
- * let a 0.4 s tick add 0 and a 0.6 s tick add 1, drifting elapsed time and so
- * dwell/rule timing). NaN/negative/absurd dt adds nothing. */
-static void exec_elapsed_accumulate(uint32_t *seconds, uint16_t *rem_ms, float dt_s)
-{
-    if (!(dt_s > 0.0f) || dt_s > 3600.0f) return;
-    uint32_t ms = (uint32_t)(dt_s * 1000.0f + 0.5f) + (uint32_t)*rem_ms;
-    *seconds += ms / 1000u;
-    *rem_ms = (uint16_t)(ms % 1000u);
-}
 
 /* Not inlined into executor_task_entry(): its frame is at the stack budget ceiling (check_executor_task_stack_budget). */
 #if defined(__GNUC__)
@@ -1987,15 +2095,16 @@ void executor_task_entry(void *arg)
              * commanded duty). !sensor_ok[zi] still holds the lock exactly
              * as before -- an invalid reading says nothing about direction
              * and must still stop the ramp. */
-            if (!sensor_ok[zi] || ((s_exec.target_c + fminf(s_exec.zones[zi].trim_applied_c, 0.0f)) - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {
+            if (exec_ramp_lock_zone_held(sensor_ok[zi], s_exec.target_c, s_exec.zones[zi].trim_applied_c, s_exec.zones[zi].actual_c, EXEC_RAMP_LOCK_BAND_C(zi))) {
                 lock_ok = false;
                 lagging |= (uint8_t)(1u << zi);
             }
         }
-        /* WP-WZ: weak-zone equal-miss release (profile_executor_weak_release.h). Runs on the loop result (the loop itself is
-         * mirror-checked), drops released zones from the hold and may release more. */
+        /* WP-WZ: weak-zone equal-miss release (profile_executor_weak_release.h). Runs on the loop result (the zone decision is
+         * exec_ramp_lock_zone_held()), drops released zones from the hold and may release more. */
         ridethru_filter_lock(&lock_ok, &lagging); /* decision 71: a ride-through zone's dead reading must not hold the schedule */
         weak_release_exec_tick(&s_exec, sensor_ok, &lock_ok, &lagging, ramp_assist_cfg_enabled(), ramp_assist_cfg_stretch_max_pct(), dt_s);
+        ridethru_lock_hold(&lock_ok); /* LOSTTC-HOLD: a lost zone at full power still counts as behind */
         weak_release_lead_tick(&s_exec, sensor_ok, dt_s); /* weaktop: lead back-off while a lagging zone holds the schedule; ends the heating when the lead heat work meets the laggard's shortfall */
         s_exec.ramp_lock_held = !lock_ok;
         s_exec.ramp_lock_lagging_mask = lagging;
@@ -2165,43 +2274,12 @@ void executor_task_entry(void *arg)
                    exec_hold_over_under_lock(&s_exec, ramp_assist_on, ramp_assist_cfg_stretch_max_pct())) { /* the ramp lock must not hide the +0.20 cone end of the peak hold */
             exec_elapsed_accumulate(&s_exec.segment_elapsed_s, &s_exec.segment_elapsed_rem_ms, dt_s);
             if (!s_exec.dwelling) {
-                float new_target;
-                if (seg->ramp_c_per_hr <= 0.0f) {
-                    new_target = seg->target_c;
-                } else {
-                    /* PID_EXPANSION_PLAN.md sec 7.2: while stretched_this_tick,
-                     * advance at the achievable rate instead of the commanded
-                     * one -- everything else below (the "reached" clamp to
-                     * seg->target_c, the dwelling handoff) is identical either
-                     * way, so the next segment's own target/shape is read
-                     * fresh from s_exec.profile once this one arrives and is
-                     * untouched by which rate got it there. */
-                    /* Stretch cap (owner 2026-12-14): never faster than commanded. */
-                    float direction = (seg->target_c >= s_exec.target_c) ? 1.0f : -1.0f;
-                    float rate_c_per_hr = seg->ramp_c_per_hr;
-                    if (stretched_this_tick) {
-                        /* never faster than commanded; heating: gap-capped (see ramp_assist_stretch_target_c) */
-                        new_target = ramp_assist_stretch_target_c(s_exec.target_c, direction, stretch_rate_c_per_s,
-                                                                  seg->ramp_c_per_hr / 3600.0f, dt_s, stretch_cap_c);
-                        /* the advance actually made, so feedforward and guard 1 see the real rise (a capped tick is 0) */
-                        rate_c_per_hr = fabsf(new_target - s_exec.target_c) * 3600.0f / dt_s;
-                    } else {
-                        new_target = s_exec.target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
-                    }
-                    bool reached = (direction > 0.0f) ? (new_target >= seg->target_c) : (new_target <= seg->target_c);
-                    if (reached) {
-                        new_target = seg->target_c;
-                    } else {
-                        /* The rate actually driving target_c this tick,
-                         * signed and in the units the feedforward term
-                         * wants -- the stretched rate while stretched, same
-                         * as before otherwise. Only claimed while the ramp
-                         * still has distance left to run: the tick that
-                         * arrives at the segment target is already a partial
-                         * one, and the ticks after it are a dwell. */
-                        s_exec.target_rate_c_per_s = direction * rate_c_per_hr / 3600.0f;
-                    }
-                }
+                bool ramp_reached = false;
+                float ramp_rate_c_per_s = 0.0f;
+                /* PID_EXPANSION_PLAN.md sec 7.2: while stretched_this_tick the target advances at the achievable rate instead of the commanded one; the 'reached' clamp to seg->target_c and the dwelling handoff below are identical either way. */
+                float new_target = exec_ramp_step_target_c(s_exec.target_c, seg->target_c, seg->ramp_c_per_hr, stretched_this_tick, stretch_rate_c_per_s, stretch_cap_c, dt_s, &ramp_reached, &ramp_rate_c_per_s);
+                /* The rate actually driving target_c this tick, signed, in the units the feedforward term wants. Only claimed while the ramp still has distance left: the tick that arrives is already a partial one, and the ticks after it are a dwell. */
+                if (!ramp_reached) s_exec.target_rate_c_per_s = ramp_rate_c_per_s;
                 s_exec.target_c = new_target;
                 if (s_exec.target_c == seg->target_c) {
                     s_exec.dwelling = true;
@@ -2213,42 +2291,6 @@ void executor_task_entry(void *arg)
                     s_exec.hh_wall_s = 0.0f;
                     s_exec.segment_elapsed_s = 0;
                 s_exec.segment_elapsed_rem_ms = 0;
-                    /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit spend, at
-                     * the single point this shared schedule actually enters
-                     * a dwell. Resets every active zone's banked dwell_
-                     * credit_s (see ramp_assist_dwell_credit_spend()'s own
-                     * doc comment for why that reset is unconditional even
-                     * with the flag off) and, ONLY when ramp_assist_cfg_
-                     * enabled() is true, records how much of dwell_min this
-                     * dwell's ready_to_advance check below will treat as
-                     * already satisfied. With the flag off this is always
-                     * 0.0f, so the check below is bit-identical to before
-                     * this feature existed. */
-                    s_exec.dwell_credit_applied_s = ramp_assist_dwell_credit_spend(
-                        &s_exec, (float)(seg->dwell_min * 60u), ramp_assist_cfg_enabled());
-                    /* PID_EXPANSION_PLAN.md sec 7.6, replacing the earlier
-                     * "circular-dwell hazard" freeze (2026-09-03): credit
-                     * banked AFTER this point (during this very dwell) is now
-                     * deliberately ALLOWED to shorten this same dwell -- the
-                     * owner's decision, because the freeze made the terminal
-                     * dwell's banked credit (the heavy-load motivating case)
-                     * permanently unspendable, there being no "next" dwell to
-                     * apply it to. What used to be an unconditional freeze is
-                     * now BOUNDED instead: dwell_credit_cap_s below fixes the
-                     * ceiling once, right here, so no amount of later top-up
-                     * can widen it, and the `else` branch's target_reached
-                     * check (ramp_assist_dwell_target_reached()) means no
-                     * amount of credit can end the dwell before the zone is
-                     * physically there. See EXEC_DWELL_CREDIT_MAX_FRACTION's
-                     * own doc comment (profile_executor_internal.h) for the
-                     * full two-bound argument. dwell_credit_applied_s itself
-                     * stays a one-time entry snapshot, exactly as before --
-                     * only what the `else` branch DOES with it changed. */
-                    s_exec.dwell_credit_cap_s = (float)(seg->dwell_min * 60u) * EXEC_DWELL_CREDIT_MAX_FRACTION;
-                    if (s_exec.dwell_credit_applied_s > s_exec.dwell_credit_cap_s) {
-                        s_exec.dwell_credit_applied_s = s_exec.dwell_credit_cap_s;
-                    }
-                    if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f; /* WP7a sec 4.6: the witness segment */
                 }
             } else {
                 bool resume_climbing = false; /* PAUSEFIX: the hold's setpoint is still climbing back after a resume */
@@ -2285,28 +2327,10 @@ void executor_task_entry(void *arg)
                     s_exec.segment_elapsed_s = 0;
                     s_exec.segment_elapsed_rem_ms = 0;
                 }
-                /* PID_EXPANSION_PLAN.md sec 7.6: bounded in-dwell credit.
-                 * nominal_s is the un-credited floor -- reaching it always
-                 * ends the dwell, credit or not, exactly as before sec 7.3
-                 * ever existed (this is what keeps a credit-less run, or any
-                 * run with ramp_assist_cfg_enabled() == false, bit-identical:
-                 * total_spend_s below is 0.0f in both those cases, since
-                 * dwell_credit_applied_s was never set above cap_s == 0 and
-                 * ramp_assist_dwell_credit_peek_min_s() only ever sees zones
-                 * whose dwell_credit_s ramp_assist_dwell_credit_tick() left
-                 * at 0 -- see that function's own gate). credited_threshold_s
-                 * is the EARLY-exit floor credit can buy, never used alone:
-                 * it only takes effect together with target_reached (Bound
-                 * 2), so a credited exit can happen before nominal_s, but
-                 * never before the zone is physically at target_c. */
+                /* The programmed hold time always ends the dwell (no credit shortens it, HOLD60-COLD). */
                 uint32_t nominal_s = seg->dwell_min * 60u;
-                float total_spend_s = exec_dwell_credit_total_spend_s(s_exec.segment_index); /* WP7a: 0 on the witness segment */
-                uint32_t credited_threshold_s = (total_spend_s >= (float)nominal_s)
-                    ? 0u : nominal_s - (uint32_t)total_spend_s;
-                bool target_reached = ramp_assist_dwell_target_reached(&s_exec);
-                bool dwell_done = exec_dwell_done(dwell_too_hot, timer_wait, s_exec.segment_elapsed_s, nominal_s,
-                                                  credited_threshold_s, target_reached);
-                const bool timed_end = dwell_done; /* ended by time / credit / arrival: not by heat work or the engine, which are not a miss */
+                bool dwell_done = exec_dwell_done(dwell_too_hot, timer_wait, s_exec.segment_elapsed_s, nominal_s);
+                const bool timed_end = dwell_done; /* ended by time / arrival: not by heat work or the engine, which are not a miss */
                 bool wzr_end = false; /* weaktop: this dwell ends because the weak-release heating end fired */
                 if (!dwell_done && exec_hold_heat_tick(&s_exec, dt_s)) dwell_done = true; /* peakfix part H: the coldest driving zone has the planned heat work (time end stays the upper bound) */
                 if (s_exec.at_end_hold_req) { /* E3h: the engine ends this hold */
@@ -2378,54 +2402,12 @@ void executor_task_entry(void *arg)
             exec_score_zone_tick(zi, dt_s); /* E3g (Q16): a no-op for an autotune run */
         }
 
-        /* --- Ramp assist (PID_EXPANSION_PLAN.md sec 7): sec 7.3's dwell-
-         * credit ACCRUAL, per zone, ALWAYS -- and auto-stretch time
-         * accounting, gated on the flag. Sustained-lag detection itself
-         * (ramp_assist_zone_lag_tick()) already ran earlier this tick, right
-         * after lock_ok/lagging were computed -- see that call site's own
-         * comment for why it had to move ahead of the segment-stepping
-         * block instead of living here alongside dwell-credit/stretch-
-         * accounting. Placed here for the same reason the firing-stats loop
-         * just above is: target_c/dwelling/segment_index and every zone's
-         * actual_c/lagging bit are already final for this tick. See
-         * profile_executor_ramp_assist.c's own doc comment for why neither
-         * call below (dwell-credit SPEND is the exception -- see the
-         * dwelling-transition code above) is new schedule-altering control
-         * behaviour. */
+        /* --- Ramp assist (PID_EXPANSION_PLAN.md sec 7): auto-stretch time accounting, gated on the flag. Sustained-lag detection
+         * itself (ramp_assist_zone_lag_tick()) already ran earlier this tick, right after lock_ok/lagging were computed. --- */
         {
-            /* ramp_assist_on: read once, further up this tick (before
-             * segment-stepping needed it too) -- not re-read here. */
-            /* stretch_ramping_now stays gated on !s_exec.dwelling -- sec 7.2's
-             * auto-stretch time accounting is explicitly "during an actual
-             * ramp, not a dwell" (see profile_executor_ramp_assist.c's own
-             * doc comment on ramp_assist_stretch_tick()) and that is
-             * untouched by the sec 7.3 extension below. */
+            /* stretch_ramping_now stays gated on !s_exec.dwelling: sec 7.2's auto-stretch time accounting is "during an actual ramp, not a dwell".
+             * ramp_assist_on: read once, further up this tick. */
             bool stretch_ramping_now = (seg->seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) && !s_exec.dwelling;
-            /* credit_ramping_now: PID_EXPANSION_PLAN.md sec 7.3 extension
-             * (2026-09-03) -- deliberately DOES NOT check !s_exec.dwelling.
-             * See ramp_assist_credit_should_accrue()'s own doc comment
-             * (profile_executor_internal.h) for the gap this closes (ramp-
-             * lock releases, ending the ramp step, at a much wider band than
-             * credit's own in_band test, so a heavily-lagging zone routinely
-             * starts dwelling before it ever enters the credit band) and the
-             * hazard it does NOT create (credit banked during this segment's
-             * OWN dwell cannot shorten that same dwell -- dwell_credit_
-             * applied_s below is captured exactly once, at dwell entry, and
-             * every subsequent tick's threshold check reuses that frozen
-             * value; it is never recomputed from a live dwell_credit_s). */
-            bool credit_ramping_now = ramp_assist_credit_should_accrue(seg->seg_kind);
-            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-                if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
-                /* NOT `lagging` (the 25C ramp-lock mask) -- that band decides
-                 * when the schedule freezes and dwell credit must not be
-                 * re-tied to it (it made credit and in_band mutually
-                 * exclusive; see ramp_assist_dwell_credit_tick()'s doc
-                 * comment, profile_executor_internal.h, and profile_executor_
-                 * ramp_assist.c). Credit's own gate is "behind schedule at
-                 * all", against the moving s_exec.target_c. */
-                if (s_exec.zones[zi].monitor_only) continue;
-                exec_credit_zone_tick(zi, credit_ramping_now, seg->target_c, dt_s); /* seg->target_c, not s_exec.target_c: see the helper */
-            }
             ramp_assist_stretch_tick(&s_exec, s_exec.segment_index, ramp_assist_on, stretch_ramping_now,
                                      s_exec.ramp_lock_held, dt_s);
         }
@@ -2467,28 +2449,7 @@ void executor_task_entry(void *arg)
             zone_runtime_t *z = &s_exec.zones[zi];
             float cap_c_per_hr = 0.0f;
             (void)zones_config_get_approach_rate_cap_c_per_hr(zi, &cap_c_per_hr);
-            if (cap_c_per_hr <= 0.0f) {
-                z->effective_target_c = s_exec.target_c;
-                continue;
-            }
-            if (!isfinite(z->effective_target_c)) {
-                /* First tick this zone has ever been active under a cap
-                 * (freshly activated mid-run, or a stale NAN somehow
-                 * survived -- defensive) -- snap rather than climb from an
-                 * undefined starting point. profile_executor_run.c already
-                 * seeds this at run start for the normal case. */
-                z->effective_target_c = s_exec.target_c;
-                continue;
-            }
-            float max_step_c = cap_c_per_hr * (dt_s / 3600.0f);
-            float delta_c = s_exec.target_c - z->effective_target_c;
-            if (delta_c > max_step_c) {
-                delta_c = max_step_c;
-            } else if (delta_c < -max_step_c) {
-                delta_c = -max_step_c;
-            }
-            if (s_exec.wzr_lowered && delta_c > 0.0f) delta_c = 0.0f; /* after a rule end the cap never raises a base setpoint (no rise is commanded) */
-            z->effective_target_c += delta_c;
+            z->effective_target_c = exec_approach_cap_next_target_c(z->effective_target_c, s_exec.target_c, cap_c_per_hr, dt_s, s_exec.wzr_lowered);
         }
 
         zone_trim_applied_tick(dt_s); /* WP6a: slew each zone's applied peak trim (all zeros: no-op) */
@@ -2712,6 +2673,16 @@ void executor_task_entry(void *arg)
             }
         }
         guard3_ct_refresh(); /* H2/L6: one link status read and one param scan per tick */
+        if (s_exec.weld.phase == WELD_START) { /* WELD-REPORT: the start check; every zone relay is held off by apply_relay() until it ends */
+            const int wv = weld_exec_tick(dt_s, s_exec.k4_closed_s);
+            if (wv == WELD_STUCK) {
+                exec_weld_refuse(s_exec.weld.stuck_mask);
+                run_faulted_this_tick = true;
+            } else if (wv == WELD_CLEAR) {
+                s_exec.weld_notice_mask &= (uint8_t)~s_exec.weld.clear_mask; /* looked at and found nothing: that zone's old notice goes; a zone not looked at keeps it */
+            }
+            exec_weld_hold_pulses(want_relay_on, relay_on_before_tick, cycles_before_tick);
+        }
         tcstep_clock(dt_s); /* tcstep: one shared 10 s sample clock for every zone */
         /* G4CLIMB / C10G4 L2: every zone's plateau history is ticked here, in its own loop before any guard, so a trip in an early zone never leaves its neighbours' buckets one tick (up to one bucket) behind; the guard's own reading scale */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
@@ -3383,7 +3354,7 @@ static EXEC_NOINLINE void exec_wear_save_idle(void)
  * firing record is not part of executor_task_entry()'s frame (check_executor_task_stack_budget). Called with s_exec.lock held; releases it. */
 static EXEC_NOINLINE void exec_not_running_tick_tail(bool pre_lock_pico_tripped)
 {
-    heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE);
+    if (!exec_weld_end_tick(pre_lock_pico_tripped)) heat_enable_release_backstop(HEAT_ENABLE_CLAIMANT_PROFILE); /* WELD-REPORT: K4 is held up to the window at a DONE end of a checked firing */
     /* F1/F2: aux outputs drop on any safety fault even while paused
      * or idle; never assume K4 covers them (wiring varies). */
     profile_executor_aux_fault_drop(pre_lock_pico_tripped);
@@ -3829,6 +3800,7 @@ void watchdog_task_entry(void *arg)
         if (!safety_processor_tripped) {
             s_idle_trip_logged = false;
         }
+        exec_weld_end_backstop(tick_stale || safety_processor_tripped || safety_link_silent_30s); /* WELD-REPORT: K4 of a finished firing never waits on a control task that stopped */
         run_snapshot_buf_t wdt_snap;
         if (wdt_faulted) {
             capture_run_snapshot(&wdt_snap);
