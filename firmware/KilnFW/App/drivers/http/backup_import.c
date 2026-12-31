@@ -88,6 +88,7 @@
 #include "witness_offsets_store.h" /* top-level "witness_offsets" learned cone offsets */
 #include "aux_outputs_cfg.h" /* top-level "aux_outputs" (spare-relay on/off outputs) */
 #include "cooling_cfg.h" /* top-level "cooling_safe_open_dc" */
+#include "profile_executor_run_limit.h" /* TIMELIMIT: top-level "firing_limit_h" */
 #include "display_power_cfg.h" /* top-level "display_power" */
 #include "profiles_builtin.h" /* top-level "hidden_builtin_profiles" */
 #include "profiles_favorites.h" /* top-level "favorite_profiles" */
@@ -4432,6 +4433,8 @@ typedef struct {
     bool has_unit, has_ramp, has_display, has_hidden, has_tz, has_names;
     bool has_safe_open;
     int16_t safe_open_dc;
+    bool has_limit;   /* TIMELIMIT */
+    uint8_t limit_h;
     unit_pref_t unit;
     bool ramp;
     bool has_ramp_pct;
@@ -4532,6 +4535,15 @@ static BACKUP_IMPORT_NOINLINE bool backup_prefs_parse(const char *body, backup_p
         }
         p->has_safe_open = true;
         p->safe_open_dc = (int16_t)(int)d;
+    }
+    v = backup_json_obj_find(body, "firing_limit_h");
+    if (v != NULL) {
+        if (!backup_prefs_int(v, (int)RUN_LIMIT_MIN_H, (int)RUN_LIMIT_MAX_H, &d)) {
+            snprintf(err_msg, err_cap, "the longest firing must be a whole number of hours from %u to %u", (unsigned)RUN_LIMIT_MIN_H, (unsigned)RUN_LIMIT_MAX_H);
+            return false;
+        }
+        p->has_limit = true;
+        p->limit_h = (uint8_t)(int)d;
     }
     v = backup_json_obj_find(body, "hidden_builtin_profiles");
     if (v != NULL) {
@@ -4674,7 +4686,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_prefs(const char *body, bool co
     }
     if (!commit) {
         if (plan != NULL && (p.has_unit || p.has_ramp || p.has_ramp_pct || p.has_display || p.has_hidden || p.has_tz || p.has_names ||
-                         p.has_safe_open)) {
+                         p.has_safe_open || p.has_limit)) {
             kiln_cfg_plan_add(plan, "preferences in this backup (unit/ramp_assist/display_power/hidden profiles/tz/"
                                     "relay names) are restored; keys absent from it are kept");
         }
@@ -4695,6 +4707,9 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_prefs(const char *body, bool co
         ok = false;
     }
     if (p.has_safe_open && cooling_cfg_set_safe_open_dc(p.safe_open_dc) != ESP_OK) {
+        ok = false;
+    }
+    if (p.has_limit && cooling_cfg_set_firing_limit_h(p.limit_h) != ESP_OK) {
         ok = false;
     }
     if (p.has_hidden) {

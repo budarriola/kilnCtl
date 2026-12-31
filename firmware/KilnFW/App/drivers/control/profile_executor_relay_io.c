@@ -2408,6 +2408,65 @@ bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s)
                          STALLEND_NEED_MAX_H * 3600.0f, &stall_zone, &goal_reached) && finish_short_stall_end(stall_zone, goal_reached);
 }
 
+/* TIMELIMIT: the longest-firing limit in whole hours. Zero (.bss, nothing in .data) reads as the default; the settings page and the boot load set it. One byte, a plain read from any task. */
+static volatile uint8_t s_run_limit_h;
+uint8_t profile_executor_run_limit_h(void) { const uint8_t h = s_run_limit_h; return h != 0u ? h : (uint8_t)RUN_LIMIT_DEFAULT_H; }
+void profile_executor_set_run_limit_h(uint8_t h) { if (run_limit_valid_h(h)) s_run_limit_h = h; }
+/* The value a settings change must not take while a firing runs: true when `h` hours would already be over for the running firing (an autotune has its own cap and is never refused). */
+bool profile_executor_run_limit_refuses(uint8_t h)
+{
+    if (s_exec.at_run || (s_exec.state != PROFILE_EXEC_RUNNING && s_exec.state != PROFILE_EXEC_PAUSED)) return false;
+    return run_limit_refuses(s_exec.total_elapsed_s, h);
+}
+/* TIMELIMIT: STALLEND keeps its fixed bound (STALLEND_NEED_MAX_H, 100 h). A bound of "what is left of the limit" was measured on the study's own rows and ends healthy firings that finish inside 36 h (docs/sim/STALLEND_STUDY.md, section "TIMELIMIT"): the limit itself ends a stalled firing at 36 h at the latest. */
+/* True when the program's highest peak lies behind the present segment (no segment from here on is as hot); *peak_c = that peak. */
+static bool exec_peak_behind(float *peak_c)
+{
+    const profile_segment_t *segs = s_exec.profile.segments;
+    float before_c = -1.0e9f; /* the highest target before this segment; a later or equal peak means the peak is not behind us */
+    for (uint8_t i = 0; i < s_exec.profile.segment_count; i++) {
+        if (segs[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
+        if (i < s_exec.segment_index) before_c = fmaxf(before_c, segs[i].target_c);
+        else if (segs[i].target_c >= before_c - 0.5f) return false;
+    }
+    *peak_c = before_c;
+    return before_c > 0.0f;
+}
+/* TIMELIMIT: the limit fell in the cooling after a peak that was really fired: the plan's peak is behind, every driving zone read within RUN_LIMIT_PEAK_NEAR_C of it in this firing (a peak that was skipped by hand
+ * does not count) and no zone missed its target. Then "may be under-fired" would be untrue. */
+#define RUN_LIMIT_PEAK_NEAR_C 30.0f
+static bool run_limit_in_cooling(void)
+{
+    float peak_c = 0.0f;
+    bool any = false;
+    if (!exec_peak_behind(&peak_c) || (s_exec.finish_short_run && !s_exec.finish_short_quiet)) return false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || exec_zone_exempt(zone_is_on_off(zi), z->monitor_only)) continue;
+        if (!(z->hw.peak_c >= peak_c - RUN_LIMIT_PEAK_NEAR_C)) return false;
+        any = true;
+    }
+    return any;
+}
+/* TIMELIMIT: one executor tick. The firing's own elapsed time (tick based, frozen while paused, a cooling segment counts) reached the limit: finished short through the normal end path, not a fault. */
+bool run_limit_exec_tick(void)
+{
+    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || !run_limit_reached(s_exec.total_elapsed_s, profile_executor_run_limit_h())) return false;
+    const bool cooling = run_limit_in_cooling(); /* before finish_short_run is set below */
+    s_exec.wzr.reason = cooling ? WZR_LIMIT_COOL_END : WZR_LIMIT_END;
+    s_exec.wzr.released = true;
+    s_exec.wzr.last_mask = 0u;
+    s_exec.wzr.end_z1 = 0u;
+    s_exec.wzr.rel_e = NAN;
+    s_exec.finish_short_run = true; s_exec.finish_short_quiet = false;
+    exec_enter_terminal_state(PROFILE_EXEC_DONE);
+    force_all_relays_off();
+    io_segs_force_all_off(false);
+    release_profile_relay_claim();
+    ESP_LOGW(PE_TAG, "the firing reached its limit of %u h%s: ended, finished short, not a fault", (unsigned)profile_executor_run_limit_h(), cooling ? " in the cooling after the peak" : "");
+    return true;
+}
+
 /* NOCTHOT M3 (also the stall end, L3): a zone that never delivered a current sample is only the first to reach its limit, so the elements of every driving zone are to be checked: the notice (status mask) names them all. The tripping zone itself is end_z1. */
 static void plateau_end_widen_mask(uint8_t zi)
 {
@@ -2765,12 +2824,8 @@ bool finish_short_glaze_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, f
     const profile_segment_t *segs = s_exec.profile.segments;
     const uint8_t n = s_exec.profile.segment_count, cur = s_exec.segment_index;
     if (cur >= n || segs[cur].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP || !s_exec.dwelling) return false; /* the hold only: a trip while the program still falls (or climbs) to it stays a fault */
-    float before_c = -1.0e9f; /* the highest target before this segment; a later or equal peak means the peak is not behind us */
-    for (uint8_t i = 0; i < n; i++) {
-        if (segs[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
-        if (i < cur) before_c = fmaxf(before_c, segs[i].target_c);
-        else if (segs[i].target_c >= before_c - 0.5f) return false;
-    }
+    float before_c;
+    if (!exec_peak_behind(&before_c)) return false;
     if (!(meas_c >= 600.0f) || !plateau_current_ok((s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u, ct_ev, s_exec.g4_oncur_age_s[zi]) || !plateau_peers_ok(zi)) return false;
     for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
         if (pi == zi || !s_exec.zones[pi].active || exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only)) continue;

@@ -236,6 +236,15 @@
   .progress-label { display: flex; justify-content: space-between; font-size: 0.8em;
                       color: var(--muted); margin-top: 0.3em; }
   .progress-label .estimate-tag { font-style: italic; }
+  /* TIMELIMIT: the longest-firing line under the progress bar, its warning and its change control */
+  .limit-row { font-size: 0.85em; margin: 0.4em 0 0.6em; }
+  #limitCtl { white-space: nowrap; }
+  .limit-row [hidden] { display: none; }
+  .limit-row input { width: 4.5em; }
+  .limit-row button { min-height: 2.2em; }
+  .limit-warn { border-left: 4px solid var(--cb-hold); padding-left: 0.5em; font-weight: 600; margin-bottom: 0.3em; } /* the page's own text colour: readable in the dark theme too */
+  #limitText { margin-right: 0.8em; }
+  .limit-msg { color: var(--muted); }
   /* COOLING (owner 2026-12-26): banner over the graph, whole-firing bar: red heating, yellow holds, blue cooling. Solid = done, pale = still to come. */
   :root { --cb-heat: #c62828; --cb-hold: #e8b800; --cb-cool: #1f5fbf; --cb-heat-pale: rgba(198,40,40,.25); --cb-hold-pale: rgba(232,184,0,.4); --cb-cool-pale: rgba(31,95,191,.25); --cb-unk: #777; --cb-unk-pale: rgba(119,119,119,.25); }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --cb-heat: #ef6b64; --cb-hold: #ffd23f; --cb-cool: #5aa2f0; --cb-heat-pale: rgba(239,107,100,.3); --cb-hold-pale: rgba(255,210,63,.4); --cb-cool-pale: rgba(90,162,240,.3); --cb-unk: #aaa; --cb-unk-pale: rgba(170,170,170,.3); } }
@@ -535,6 +544,14 @@
   <button id="relayLifeIcon" type="button" hidden aria-label="Relay contact-life warning" title=""></button>
   <button id="runBtn" type="button" class="run-btn primary">Start</button>
   <div id="elementsStartNote" role="status" hidden></div><!-- AGEFW-3: display only, filled by updateElementsStartNote() -->
+</div>
+<!-- TIMELIMIT: under the progress bar while a firing runs (the picker above it is hidden then), under the Start button while the kiln is idle, so the limit can be set before a start too. -->
+<div id="limitRow" class="limit-row" hidden>
+  <div id="limitWarn" class="limit-warn kc-live-value" role="status" hidden></div>
+  <span id="limitText" class="kc-live-value"></span>
+  <span id="limitCtl" hidden><label for="limitInput">Change to</label> <input id="limitInput" type="number" min="1" max="168" step="1" inputmode="numeric"> h
+    <button type="button" id="limitSetBtn">Set</button> <button type="button" id="limitRaiseBtn" hidden></button></span>
+  <div id="limitMsg" class="limit-msg" role="status"></div>
 </div>
 <!-- Kiln config: a named saved snapshot of the WHOLE zones configuration
      (relay wiring, thermocouple assignment, PID gains, guard thresholds,
@@ -3544,8 +3561,160 @@ function holdStartedHotHtml(st) {
   var nm = zoneName(w.hot_stop_zone); /* already escaped */
   return '<div class="row kc-live-value">' + (/^Zone\b/.test(nm) ? '' : 'Zone ') + nm + ' stopped cooling at ' + window.kcUnit.fmt(w.hot_stop_c) + '; the hold was started there.</div>';
 }
+// TIMELIMIT_UI_BEGIN
+// TIMELIMIT (owner 2026-12-31: "four days is truly excessive"): the longest firing, whole hours 1 to 168, shown to everyone next to the run's time information
+// (status limit_h), changed only after login (POST /api/settings/display_power, field firing_limit_h). The firing counts its own running time (a pause does not
+// count); at the limit it ends finished short. Pure helpers here, the page wiring below.
+var LIMIT_WARN_S = 3600; // the hour before the limit: say when it will stop, offer to raise it
+var LIMIT_RAISE_STEP_H = 12; // the one-tap raise
+var LIMIT_MIN_H = 1, LIMIT_MAX_H = 168;
+function limitRunning(st) { return !!st && (st.state === 'running' || st.state === 'paused') && st.profile_id !== 255; } // an autotune keeps its own 16 hour cap
+function limitHours(st) { var h = st ? Number(st.limit_h) : NaN; return (isFinite(h) && h >= LIMIT_MIN_H && h <= LIMIT_MAX_H) ? Math.round(h) : null; }
+function limitHText(h) { return h + ' h'; }
+// No firing and no autotune: the line shows the limit alone, so it can be set before a start.
+function limitIdle(st) { return !!st && st.state === 'idle' && st.autotune_active !== true; }
+// The next value of the one-tap raise: 12 h more, at most 168; null when already at the top.
+function limitRaiseTo(h) { if (h === null || h >= LIMIT_MAX_H) return null; return Math.min(LIMIT_MAX_H, h + LIMIT_RAISE_STEP_H); }
+// What the run needs to reach the limit: seconds of its own time left (0 at the limit), the finish estimate against it. null when not a firing that runs or the limit is not known.
+function limitModel(st) {
+  var h = limitHours(st);
+  if (!limitRunning(st) || h === null) return null;
+  var el = Number(st.elapsed_s);
+  if (!isFinite(el) || el < 0) el = 0;
+  var left = Math.max(0, h * 3600 - el);
+  var rem = (st.remaining_s === null || st.remaining_s === undefined || st.remaining_s === '') ? NaN : Number(st.remaining_s);
+  return { h: h, leftS: left, soon: left <= LIMIT_WARN_S, past: isFinite(rem) && el + rem > h * 3600, inside: isFinite(rem) && el + rem <= h * 3600, paused: st.state === 'paused' };
+}
+// The warning line, '' when there is none: in the last hour with the clock time of the stop, or as soon as the finish estimate is past the limit.
+function limitWarnText(st, nowMs) {
+  var m = limitModel(st);
+  if (!m) return '';
+  var when = window.kcDoneAround(m.leftS, nowMs);
+  if (m.paused) return m.soon || m.past ? 'The ' + limitHText(m.h) + ' limit counts only while the firing runs. It has ' + window.kcDur(m.leftS) + ' of running time left.' : '';
+  if (m.soon && m.inside) return 'This firing should finish before the ' + limitHText(m.h) + ' limit. If it is still running at ' + when + ', it will stop then.';
+  if (m.soon) return 'This firing will stop at ' + when + ', at the ' + limitHText(m.h) + ' limit. Raise the limit to let it go on.';
+  if (m.past) return 'At the current estimate this firing will not finish before the ' + limitHText(m.h) + ' limit. It will stop at ' + when + ' if it is still running then.';
+  return '';
+}
+// The line next to the time information.
+function limitLineText(st) {
+  var m = limitModel(st);
+  if (m) return 'Longest firing: ' + limitHText(m.h) + ' (' + window.kcDur(m.leftS) + ' of running time left)';
+  var h = limitIdle(st) ? limitHours(st) : null;
+  return h !== null ? 'Longest firing: ' + limitHText(h) : '';
+}
+// After the end: state done, the firing reached the limit. `cooling`: it fell in the cooling after the peak, so only the cooling part was cut short.
+function limitEndText(h, cooling) {
+  if (cooling) return 'Stopped at ' + (h !== null ? 'the ' + limitHText(h) : 'the longest-firing') + ' limit during the cooling after the peak. The rest of the controlled cooling was cut short, this was not a fault. Heat is off and the kiln cools on its own. The peak was fired, so the ware is probably at its cone: check the witness cones.';
+  return 'Stopped at ' + (h !== null ? 'the ' + limitHText(h) : 'the longest-firing') + ' limit. The firing ended as finished short, this was not a fault. Heat is off. The ware may be under-fired: check the witness cones.';
+}
+function limitEndNoticeHtml(st) {
+  var w = st && st.weak_release;
+  if (!w || (w.reason !== 'limit_end' && w.reason !== 'limit_cool_end') || st.state !== 'done') return '';
+  var ran = Math.floor(Number(st.elapsed_s) / 3600); // the hours this firing really had: the setting may have been changed since
+  return '<div class="row kc-live-value">' + window.kcEscapeHtml(limitEndText(ran >= LIMIT_MIN_H && ran <= LIMIT_MAX_H ? ran : limitHours(st), w.reason === 'limit_cool_end')) + '</div>';
+}
+// The start check: a program planned for longer than the limit gets a warning (never a refusal). plannedS null/unknown: no warning.
+function limitStartWarnText(plannedS, h) {
+  var p = (plannedS === null || plannedS === undefined || plannedS === '') ? NaN : Number(plannedS);
+  if (!isFinite(p) || h === null || p <= h * 3600) return '';
+  return 'This program is planned for ' + window.kcDur(p) + ', which is longer than the ' + limitHText(h) + ' limit for a firing. It would be stopped at the limit.';
+}
+// The limit that lets a program of plannedS seconds finish (one whole hour of slack), at most 168; null when even 168 h is not enough.
+function limitFitHours(plannedS) {
+  var p = Number(plannedS);
+  if (!isFinite(p) || p <= 0) return null;
+  var need = Math.ceil(p / 3600) + 1;
+  return need <= LIMIT_MAX_H ? Math.max(need, LIMIT_MIN_H) : (Math.ceil(p / 3600) <= LIMIT_MAX_H ? LIMIT_MAX_H : null);
+}
+// The refusal texts the page shows when a typed value is not usable (the board checks again).
+function limitInputError(text, elapsedS) {
+  var s = String(text === null || text === undefined ? '' : text).trim();
+  if (!/^\d+$/.test(s)) return 'Enter a whole number of hours from ' + LIMIT_MIN_H + ' to ' + LIMIT_MAX_H + '.';
+  var v = Number(s);
+  if (v < LIMIT_MIN_H || v > LIMIT_MAX_H) return 'Enter a whole number of hours from ' + LIMIT_MIN_H + ' to ' + LIMIT_MAX_H + '.';
+  if (isFinite(Number(elapsedS)) && v * 3600 <= Number(elapsedS)) return 'The firing has already run ' + window.kcDur(Number(elapsedS)) + '. Choose a longer time.';
+  return '';
+}
+function limitPost(h) {
+  return fetch('/api/settings/display_power', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'firing_limit_h=' + encodeURIComponent(h) })
+    .then(function (r) { return r.text().then(function (t) { if (!r.ok) { var e = new Error(t || 'refused'); e.refused = true; throw e; } return t; }); });
+}
+// The page wiring: one static row under the progress bar (so a typed value survives the status polls). Everyone sees the line and the warning; the controls only an admin.
+var limitLastSt = null;
+function renderLimitRow(st) {
+  limitLastSt = st;
+  var row = document.getElementById('limitRow');
+  if (!row) return;
+  var m = limitModel(st);
+  var line = limitLineText(st);
+  if (!line) { row.hidden = true; return; }
+  row.hidden = false;
+  document.getElementById('limitText').textContent = line;
+  var h = limitHours(st);
+  var warn = limitWarnText(st, Date.now());
+  var we = document.getElementById('limitWarn');
+  we.textContent = warn; we.hidden = warn === '';
+  var admin = window.kcSessionRole === 'admin';
+  document.getElementById('limitCtl').hidden = !admin;
+  var rb = document.getElementById('limitRaiseBtn');
+  var to = limitRaiseTo(h);
+  rb.hidden = !(admin && to !== null && m && (m.soon || m.past));
+  if (to !== null) rb.textContent = 'Raise to ' + limitHText(to);
+  var inp = document.getElementById('limitInput');
+  if (inp && document.activeElement !== inp && !inp.dataset.dirty) inp.value = String(h);
+}
+var limitMsgTimer = null;
+function limitSet(h) {
+  var msg = document.getElementById('limitMsg');
+  var err = limitInputError(h, limitLastSt ? limitLastSt.elapsed_s : 0);
+  if (err) { msg.textContent = err; return Promise.resolve(false); }
+  if (limitMsgTimer) { clearTimeout(limitMsgTimer); limitMsgTimer = null; }
+  msg.textContent = 'Saving...';
+  return limitPost(Number(h)).then(function () {
+    msg.textContent = 'The longest firing is now ' + limitHText(Number(h)) + '.';
+    if (limitMsgTimer) clearTimeout(limitMsgTimer);
+    limitMsgTimer = setTimeout(function () { msg.textContent = ''; }, 10000); // the line above says it from then on (another browser may have changed it since)
+    var inp = document.getElementById('limitInput'); if (inp) delete inp.dataset.dirty;
+    if (limitLastSt) { limitLastSt.limit_h = Number(h); renderLimitRow(limitLastSt); }
+    return true;
+  }).catch(function (e) {
+    if (e && e.name === 'AuthCancelled') { msg.textContent = ''; return false; }
+    msg.textContent = e && e.refused ? String(e.message) : 'Could not save the limit. Try again.';
+    return false;
+  });
+}
+// TIMELIMIT_UI_END
+(function () { // TIMELIMIT wiring (the elements are static markup under the progress bar)
+  var inp = document.getElementById('limitInput'), set = document.getElementById('limitSetBtn'), raise = document.getElementById('limitRaiseBtn');
+  if (inp) inp.addEventListener('input', function () { inp.dataset.dirty = '1'; });
+  if (set) set.addEventListener('click', function () { limitSet(inp ? inp.value : ''); });
+  if (raise) raise.addEventListener('click', function () { var m = limitModel(limitLastSt); var to = m ? limitRaiseTo(m.h) : null; if (to !== null) limitSet(String(to)); });
+})();
+// The start check (never a refusal): warns when the program is planned for longer than the limit; an admin may raise the limit for it in one tap. Resolves { text, raise }: the raise is only
+// saved when the start itself is confirmed (limitRaiseForStart), so a cancelled start leaves the limit as it was.
+function limitStartCheck(plannedS) {
+  var h = limitHours(lastExecStatus);
+  var warn = limitStartWarnText(plannedS, h);
+  if (!warn) return Promise.resolve({ text: '', raise: null });
+  var fit = limitFitHours(plannedS);
+  if (window.kcSessionRole !== 'admin' || fit === null || fit <= h) return Promise.resolve({ text: warn, raise: null });
+  return window.kcConfirm(warn + ' Raise the limit to ' + limitHText(fit) + ' for it? Cancel keeps the ' + limitHText(h) + ' limit; you can still decide about starting in the next step.', { title: 'Longer than the limit', okLabel: 'Raise to ' + limitHText(fit) })
+    .then(function (ok) {
+      return ok ? { text: 'The longest firing will be raised from ' + limitHText(h) + ' to ' + limitHText(fit) + '.', raise: fit } : { text: warn, raise: null };
+    });
+}
+// After the start was confirmed: save the raise first. Resolves true to go on; when it cannot be saved the user decides again.
+function limitRaiseForStart(chk) {
+  if (!chk || chk.raise === null) return Promise.resolve(true);
+  return limitPost(chk.raise).then(function () { if (lastExecStatus) lastExecStatus.limit_h = chk.raise; return true; }, function (e) {
+    if (e && e.name === 'AuthCancelled') return false;
+    return window.kcConfirm('The limit could not be raised' + (e && e.refused ? ': ' + String(e.message) : '.') + ' The firing would be stopped at the present limit. Start it anyway?', { title: 'Limit not raised', okLabel: 'Start anyway' });
+  });
+}
 function renderExec(st) {
   lastExecStData = st;
+  renderLimitRow(st); // TIMELIMIT
   renderWitnessIcon(st);
   rcCtMask = st ? (st.ct_drift | 0) : 0; rcCtMeans = st && st.ct_drift_a ? st.ct_drift_a : null; rcTcdN = st && st.tc_drops ? st.tc_drops : null; rcTcdS = st && st.tc_drop_s ? st.tc_drop_s : null; rcTcdF = st ? (st.tc_fall | 0) : 0; rcCtNone = st ? (st.ct_none | 0) : 0; rcWeld = st ? (st.weld | 0) : 0; rcCtSilent = st ? (st.ct_silent | 0) : 0; rcTcStep = st && st.tc_step ? st.tc_step : null; rcTcNoise = st ? (st.tc_noise | 0) : 0; runCardRender();
   const card = document.getElementById('execCard');
@@ -3599,6 +3768,7 @@ function renderExec(st) {
   }
   html += coolingNoticeHtml(st);
   html += holdStartedHotHtml(st);
+  html += limitEndNoticeHtml(st); // TIMELIMIT
   html += holdClockNoticeHtml(st);
   html += leadEndNoticeHtml(st);
   html += driftEndNoticeHtml(st);
@@ -3864,6 +4034,8 @@ function bootFinishShortNoticeHtml(st) {
   var b = st && st.weak_release && st.weak_release.boot_fs;
   if (!b || st.state !== 'idle') return '';
   if (b.reason === 'tclost_end') return tclostEndNoticeHtml(b, false);
+  if (b.reason === 'limit_cool_end') return '<div class="row kc-live-value">The last firing was stopped at the longest-firing limit during the cooling after the peak. The rest of the controlled cooling was cut short. This was not a fault. The peak was fired, so the ware is probably at its cone: check the witness cones.</div>';
+  if (b.reason === 'limit_end') return '<div class="row kc-live-value">The last firing was stopped at the longest-firing limit and finished short. This was not a fault. The ware may be under-fired: check the witness cones.</div>'; // TIMELIMIT
   if (b.reason === 'heatwork_end') return '<div class="row kc-live-value">The last firing finished short: the kiln stopped climbing with the heaters at full power, or climbed only very slowly, but it had already collected the heat work of its cone. The ware is probably at its cone: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples. This was not a fault.</div>';
   if (b.reason === 'overfire_end') return '<div class="row kc-live-value">The last firing finished short: it was ended because one zone already had enough heat work while the kiln was still waiting for another zone. The ware in the hotter zone is probably at its cone: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples. This was not a fault.</div>';
   if (b.reason === 'glaze_end') return '<div class="row kc-live-value">The last firing finished short: the hold after the peak was cut short because a zone could no longer hold the temperature at full power. The peak was fired, so the ware is probably at its cone: check the witness cones. Check the heating elements and the relays (a stuck relay and a worn element look the same here) and the thermocouple of that zone. This was not a fault.</div>';
@@ -5255,11 +5427,17 @@ function offZoneStartLine(zones, profileData) {
   return who + (nums.length === 1 ? ' is' : ' are') + ' switched off and will not heat.';
 }
 
+var startConfirmPending = false; // TIMELIMIT: the reads below can take 3 s; a second tap on Start in that time must not queue a second start question
 function proceedToStart(id, startName) {
+  if (startConfirmPending) return;
+  startConfirmPending = true;
   var offLinePromise = (typeof fetchProfileFeas === 'function' ? startWithin(fetchProfileFeas(id), null, START_ADVICE_TIMEOUT_MS) : Promise.resolve(null))
     .then(function (d) { return offZoneStartLine(zonesCache.zones || [], d); }, function () { return ''; });
+  var plannedPromise = startAdviceJson('/api/profile_plan?id=' + id)
+    .then(function (p) { return p && typeof p.total_planned_s === 'number' ? p.total_planned_s : null; }, function () { return null; }); // TIMELIMIT
   offLinePromise.then(function (offLine) {
-  return window.kcConfirm('Start firing "' + startName + '" now? This energises the heaters and will run for hours.' + (offLine ? ' ' + offLine : '')); }).then(function (ok) {
+  return plannedPromise.then(limitStartCheck).then(function (chk) {
+  return window.kcConfirm('Start firing "' + startName + '" now? This energises the heaters and will run for hours.' + (offLine ? ' ' + offLine : '') + (chk.text ? '\n\n' + chk.text : '')).then(function (ok) { return ok ? limitRaiseForStart(chk) : false; }); }); }).then(function (ok) { startConfirmPending = false; return ok; }, function () { startConfirmPending = false; return false; }).then(function (ok) {
     if (!ok) return;
     // Extra confirmation on top of the normal one above, only when the task-
     // watchdog panic is currently disabled (dev/bench mode).

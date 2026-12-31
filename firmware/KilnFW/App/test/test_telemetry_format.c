@@ -469,6 +469,9 @@ static void test_heatwork_end_note(void)
     TEST_CHECK(strcmp(n, "hwcap z3") == 0, "LEADBACK: the 0.30 cone end note is hwcap z3");
     (void)telemetry_format_end_note(big, sizeof(big), "dwc=9s", "slow", 1);
     TEST_CHECK(strcmp(big, "dwc=9s slow z1") == 0, "LEADBACK: the 12 h end note is slow z1, an existing note kept");
+    TEST_CHECK(telemetry_format_limit_end_note(n, sizeof(n), 36, false) == 9 && strcmp(n, "limit 36h") == 0, "TIMELIMIT: the event says the limit ended the firing, with its hours");
+    char ln[EVENT_LOG_NOTE_LEN];
+    TEST_CHECK(telemetry_format_limit_end_note(ln, sizeof(ln), 168, true) == 15 && strcmp(ln, "limit 168h cool") == 0, "TIMELIMIT: in the cooling, the longest form fits the note field whole");
 }
 
 // G4CLIMB: the event note of a plateau end ("plateau z<n>"), an existing dwc= note kept only when both fit.

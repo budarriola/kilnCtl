@@ -349,6 +349,7 @@ static BACKUP_EXPORT_NOINLINE void backup_export_prefs(backup_stream_t *s)
                          display_power_cfg_display_on_error() ? "true" : "false");
     /* COOLING: the safe opening temperature, tenths of a degree C (the unit-free stored value). */
     backup_stream_printf(s, ",\"cooling_safe_open_dc\":%d", (int)cooling_cfg_safe_open_dc());
+    backup_stream_printf(s, ",\"firing_limit_h\":%u", (unsigned)cooling_cfg_firing_limit_h()); /* TIMELIMIT: the longest firing, whole hours */
     backup_stream_printf(s, ",\"hidden_builtin_profiles\":[");
     bool first = true;
     for (size_t i = 0; i < g_builtin_profile_count; i++) {

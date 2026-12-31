@@ -1814,27 +1814,27 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     }
     size_t n = dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
                                                  "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
-                                                 runs, -1234.5f);
-    TEST_CHECK(strstr(json, "\"runs\":[0,4294967295,1,4294967295,") != NULL && strstr(json, "\"at_test_c\":-1234.5,") != NULL, "COOLING M1/M3: runs and at_test_c are in the fixed part, at full width");
+                                                 runs, -1234.5f, 168u);
+    TEST_CHECK(strstr(json, "\"runs\":[0,4294967295,1,4294967295,") != NULL && strstr(json, "\"at_test_c\":-1234.5,\"limit_h\":168,") != NULL, "COOLING M1/M3, TIMELIMIT: runs, at_test_c and the longest-firing limit are in the fixed part, at full width");
     TEST_CHECK(strstr(json, "\"boot_fs\":{\"reason\":\"heatwork_end\",\"mask\":255}") != NULL, "FSNOTICE-REBOOT: the stored finished-short reason and mask are in the weak_release object");
     wr.boot_reason = 200;
     dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
                                       "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
-                                      runs, -1234.5f);
+                                      runs, -1234.5f, 168u);
     TEST_CHECK(strstr(json, "\"boot_fs\":{\"reason\":\"other\",\"mask\":255}") != NULL, "FSNOTICE-REBOOT: a stored reason this build does not know is named other");
-    static const char *const lb_name[4] = {"overfire_end", "slow_end", "tclost_end", "glaze_end"};
-    for (unsigned lb = 0; lb < 4u; lb++) {
+    static const char *const lb_name[6] = {"overfire_end", "slow_end", "tclost_end", "glaze_end", "limit_end", "limit_cool_end"};
+    for (unsigned lb = 0; lb < 6u; lb++) {
         wr.boot_reason = (uint8_t)(8u + lb);
         char want[64], wj[900];
         snprintf(want, sizeof(want), "\"boot_fs\":{\"reason\":\"%s\",", lb_name[lb]);
         size_t wo = dashboard_exec_append_weak_release_json(wj, sizeof(wj), 0, &wr);
         wj[wo] = '\0';
-        TEST_CHECK(strstr(wj, want) != NULL, "FSNOTICE-REBOOT: the two LEADBACK end reasons keep their names after a reboot");
+        TEST_CHECK(strstr(wj, want) != NULL, "FSNOTICE-REBOOT: the early-end reasons keep their names after a reboot");
     }
     wr.boot_reason = 7;
     dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
                                       "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
-                                      runs, -1234.5f);
+                                      runs, -1234.5f, 168u);
     dashboard_json_set_witness_extra(NULL);
     TEST_CHECK(strstr(json, "\"zone_blocked_mask\":") != NULL && strstr(json, ",\"at_hold_max_left_s\":4294967295,\"at_relay_need_s\":4294967290,") != NULL, "ATDWELL-A: the public exec document carries the hold's latest end and testing time (the worst case, 10 digits each, still fits the measured budget)");
     size_t zc = 0;
@@ -1905,18 +1905,18 @@ static void test_exec_whole_document_worst_case_fits_buffer(void)
             TEST_CHECK(pa && pt && pa < pt && strstr(pa + 1, "\"autotune_active\"") == NULL, "autotune_active is a top-level key, once");
             static profile_exec_status_t idle; static char one[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
             memset(&idle, 0, sizeof idle);
-            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "idle", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "idle", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN, 36u);
             TEST_CHECK(strstr(one, "\"autotune_active\":false,") != NULL && json_looks_complete(one), "no autotune: autotune_active is false and the document is complete");
             TEST_CHECK(strstr(one, "finish_short") == NULL, "no missed target: the key is absent");
             idle.finish_short = true; idle.target_shortfall_c = 12.34f;
-            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN, 36u);
             TEST_CHECK(strstr(one, "\"finish_short\":true,\"target_shortfall_c\":12.3,") != NULL && json_looks_complete(one), "a missed target is in the status document");
             TEST_CHECK(strstr(one, "finish_short_zones") == NULL, "all zones missed or not known: no zone key");
             idle.finish_short = pe_fs_pack(true, false, 0x05u);
-            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN, 36u);
             TEST_CHECK(strstr(one, "\"finish_short\":true,\"target_shortfall_c\":12.3,\"finish_short_zones\":5,") != NULL && json_looks_complete(one), "only some zones missed: they are named by mask");
             idle.finish_short = pe_fs_pack(true, true, 0x01u);
-            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN);
+            (void)dashboard_json_format_exec_status(one, sizeof one, &idle, "done", "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN, 36u);
             TEST_CHECK(strstr(one, "finish_short") == NULL && json_looks_complete(one), "the run flag is set but the planned heat work was reached: nothing is told");
         }
         { /* the page reads st.witness.hold_clock: the key must sit INSIDE the witness object of the whole document, once, before its zones[] */

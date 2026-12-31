@@ -263,7 +263,7 @@ def profile_exec(req):
          "zone_blocked_mask": 0, "autotune_active": st == "autotune", "at_hold_max_left_s": 0, "at_relay_need_s": 0,
          "total_planned_s": (ps.PLAN_TOTAL_S if planrun else el + rem) if (active or sname == "done") else None, "elapsed_s": el,
          "remaining_s": (max(0, ps.PLAN_TOTAL_S - el) if planrun else rem) if active else None, "remaining_is_estimate": False,
-         "plan_ahead": plan_ahead, "runs": [], "at_test_c": None, "weak_release": False, "weak_release_mask": 0,
+         "plan_ahead": plan_ahead, "runs": [], "at_test_c": None, "limit_h": settings_display(req)["firing_limit_h"], "weak_release": False, "weak_release_mask": 0,
          "last_run": {"present": False},
          "ct_drift": 0, "ct_drift_a": [0.0] * 3, "zones": zones, "aux": []}
     wm = int((P.scen.get("run") or {}).get("weld_mask") or 0) & 7   # WELD-REPORT: zone bits of a heater relay found stuck on, as the kiln sends them (only when non-zero)
@@ -279,7 +279,7 @@ def profile_exec(req):
         d["profile_name"] = "Autotune"
     rr = int((P.scen.get("run") or {}).get("release_reason") or 0)
     rm = int((P.scen.get("run") or {}).get("release_mask") or 1)
-    names = ["none", "equal_miss", "backstop", "cap", "drift_end", "j7_end", "plateau_end", "heatwork_end", "overfire_end", "slow_end", "tclost_end", "glaze_end"]
+    names = ["none", "equal_miss", "backstop", "cap", "drift_end", "j7_end", "plateau_end", "heatwork_end", "overfire_end", "slow_end", "tclost_end", "glaze_end", "limit_end", "limit_cool_end"]
     if st == "finished_short" and rr > 0:
         d["weak_release"] = {"reason": names[rr], "zone": 0, "e": 1140.0, "mask": rm}   # live: what the executor reports after the end
     elif st == "idle" and rr > 0 and (P.scen.get("run") or {}).get("after_reboot"):
@@ -575,7 +575,8 @@ def aux_outputs(req):
 
 def settings_display(req):
     return _store("display", lambda: {"ok": True, "timeout_setting": 0, "keep_on_while_firing": True, "brightness_percent": 80, "display_on_error": False,
-                                     "brightness_inert": False, "safe_open_c": 100})
+                                     "brightness_inert": False, "safe_open_c": 100,
+                                     "firing_limit_h": int((P.scen.get("run") or {}).get("limit_h") or 36)})
 
 
 def settings_display_post(req):

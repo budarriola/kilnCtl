@@ -375,11 +375,11 @@ bool ui_page_home_lowlevel_gap(float fit_c, float peak_c);
 /* The Start dialog's advice line (display-unit whole numbers, suffix "C" or "F"). At most ~125 chars. Returns the length. */
 size_t ui_page_home_lowlevel_text(int fit_disp, int peak_disp, const char *unit_suffix, char *out, size_t out_cap);
 
-/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7, WZR_OVERFIRE_END 8, WZR_SLOW_END 9, WZR_TCLOST_END 10, WZR_GLAZE_END 11. */
+/* The release reasons (profile_executor_weak_release.h) that end a run early: WZR_DRIFT_END 4, WZR_J7_END 5, WZR_PLATEAU_END 6, WZR_HEATWORK_END 7, WZR_OVERFIRE_END 8, WZR_SLOW_END 9, WZR_TCLOST_END 10, WZR_GLAZE_END 11, WZR_LIMIT_END 12, WZR_LIMIT_COOL_END 13. */
 bool ui_page_home_release_reason_is_early_end(uint8_t reason);
 /* STALLEND: the finished-short line for release reason 7 (WZR_HEATWORK_END: the ramp stalled but the cone's heat work was reached; "check elements" would be untrue). At most 55 chars, no scrolling. Returns the length. */
 size_t ui_page_home_heatwork_end_text(char *out, size_t out_cap);
-/* LEADBACK M2: the finished-short line for release reason 8 (WZR_OVERFIRE_END: one zone already had enough heat work) 9 (WZR_SLOW_END: the kiln climbs too slowly to finish within a day) and 11 (WZR_GLAZE_END: the hold after the peak was cut short). At most 55 chars. 0 (out empty) for any other reason. */
+/* LEADBACK M2: the finished-short line for release reason 8 (WZR_OVERFIRE_END: one zone already had enough heat work) 9 (WZR_SLOW_END: the kiln climbs too slowly to finish within a day) 11 (WZR_GLAZE_END: the hold after the peak was cut short) 12 (WZR_LIMIT_END, TIMELIMIT: the longest-firing limit was reached) and 13 (WZR_LIMIT_COOL_END: the same in the cooling after the peak). At most 55 chars. 0 (out empty) for any other reason. */
 size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap);
 
 /* ONEZONE-G1 M5: the line for a one-zone kiln that stopped getting hotter at full power (release reason J7 end, or plateau end on one zone). One short sentence: the kiln stopped getting hotter and the elements, the relay and the thermocouple are to be checked
@@ -485,6 +485,9 @@ size_t ui_page_home_finish_clock_text(const struct tm *now, const struct tm *fin
 
 /* L9: a plan length for a small label: "45:00" under an hour, "7 h 32 min" from an hour (never "452:00"). Rounded to the minute from an hour. */
 void ui_page_home_format_plan_time(uint32_t seconds, char *out, size_t out_cap);
+
+/* TIMELIMIT: the start dialog's line for a program planned for longer than the longest-firing limit (a warning, never a refusal; the dialog does not scroll). planned_s < 0 = unknown: nothing. At most 95 chars. Returns the length. */
+size_t ui_page_home_limit_start_text(int64_t planned_s, uint8_t limit_h, char *out, size_t out_cap);
 
 /* Progress line: "3 h 43 min elapsed, 8 h 08 min left" plus ", done about <finish_clock>" when finish_clock is a non-empty string (see ui_page_home_finish_clock_text).
  * remaining_s < 0 = unknown (line ends after "elapsed"). Returns the length written.

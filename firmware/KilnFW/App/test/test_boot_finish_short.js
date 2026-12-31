@@ -29,6 +29,8 @@ check(f(st('idle', 'other', 1)).indexOf('ended early') >= 0 && f(st('idle', 'oth
 check(f(st('idle', 'backstop', 0)).indexOf('every zone already had the heat work') >= 0 && f(st('idle', 'backstop', 4)).indexOf('did not reach') >= 0, 'HOLDCAP: after a reboot a lead-cap end with no zone short says the heat work was there');
 check(f(st('idle', 'glaze_end', 1)).indexOf('the hold after the peak was cut short') >= 0 && f(st('idle', 'glaze_end', 1)).indexOf('elements and the relays') >= 0 && f(st('idle', 'glaze_end', 1)).indexOf('not a fault') >= 0, 'GLAZEHOLD-G1: after a reboot the glaze end says the hold after the peak was cut short and what to check');
 check(f(st('idle', 'drift_end', 1)).indexOf('not a fault') >= 0, 'it says it is not a fault');
+check(/during the cooling after the peak/.test(f(st('idle', 'limit_cool_end', 0))) && /not a fault/.test(f(st('idle', 'limit_cool_end', 0))) && !/under-fired/.test(f(st('idle', 'limit_cool_end', 0))), 'TIMELIMIT: after a reboot a limit end in the cooling says so, not "under-fired"');
+check(/stopped at the longest-firing limit and finished short/.test(f(st('idle', 'limit_end', 0))) && /not a fault/.test(f(st('idle', 'limit_end', 0))) && !/elements/.test(f(st('idle', 'limit_end', 0))), 'TIMELIMIT: after a reboot a limit end says it stopped at the limit, no element advice');
 { /* TCTWO-ALONE: the lost thermocouples are named, after a reboot and live */
   const boot = f(st('idle', 'tclost_end', 6));
   check(boot.indexOf('The Middle and Top thermocouples stopped working') >= 0 && boot.indexOf('in the last firing') >= 0 && boot.indexOf('not a fault') >= 0 && !/Heat is off/.test(boot) && !/\d/.test(boot.replace(/<[^>]*>/g, '')), 'tclost_end after a reboot names the lost thermocouples, says last firing, no heat off, no temperature');
@@ -46,7 +48,7 @@ check(['leadCapEndNoticeHtml', 'leadbackDeferNoticeHtml'].every((n) => SRC.index
 /* The real renderExec on an idle board: the card is empty but for this line (it returned before the line was added once, so the web page never showed it). */
 const r0 = SRC.indexOf('function renderExec(st) {');
 const els = { execCard: { innerHTML: 'x' }, runPicker: { style: {} } };
-Object.assign(ctx, { document: { getElementById: (id) => els[id] }, renderWitnessIcon: () => {}, runCardRender: () => {} });
+Object.assign(ctx, { document: { getElementById: (id) => els[id] }, renderWitnessIcon: () => {}, renderLimitRow: () => {}, runCardRender: () => {} });
 vm.runInContext('var lastExecStData, rcCtMask, rcCtMeans, rcTcdN, rcTcdS, rcTcdF, rcCtNone, rcCtSilent, rcTcStep, rcTcNoise;' + SRC.slice(r0, SRC.indexOf('\n}\n', r0) + 2), ctx);
 ctx.renderExec(st('idle', 'overfire_end', 1));
 check(els.execCard.innerHTML.indexOf('The last firing finished short') >= 0 && els.runPicker.style.display === '', 'renderExec, idle after a reboot: the line is on the page and the profile picker stays');

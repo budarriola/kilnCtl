@@ -78,6 +78,8 @@ typedef enum {
     WZR_SLOW_END = 9,     // LEADBACK M2: after a deferred verdict the slowest zone still needed more than 24 h from the 12 h point on: the kiln climbs too slowly to finish within a day, finished short, not a fault; rel_e = zone C
     WZR_TCLOST_END = 10,  // TCTWO-ALONE: all other driving zones lost their thermocouple and the zone that works could not reach the peak: finished short, not a fault; last_mask = the lost zones, rel_e = the working zone's reading C
     WZR_GLAZE_END = 11,   // GLAZEHOLD-G1: past the program's highest peak, in a programmed fall or hold below it, guard 1 or 2 stopped a zone that provably carried current (no stuck relay, no frozen reading seen): the hold after the peak was cut short, finished short, not a fault; rel_e = zone C
+    WZR_LIMIT_END = 12,   // TIMELIMIT: the firing reached the longest-firing limit (profile_executor_run_limit.h), finished short, not a fault; names no zone, no element
+    WZR_LIMIT_COOL_END = 13, // TIMELIMIT review: the same limit, reached in the programmed cooling after the peak: every driving zone had been at the peak and missed no target, only the cooling part was cut short
     WZR_DRIFT_END = 4,    // finshort: guard 4's below-band drift check ended the firing (not a fault) on a zone the schedule had outrun after a release
 } wzr_reason_t;
 

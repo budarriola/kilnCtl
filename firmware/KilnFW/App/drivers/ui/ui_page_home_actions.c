@@ -11,6 +11,7 @@
 #include "ui_lcd_lock.h"
 #include "readiness_gate.h" /* READINESS_GATE_MSG_CAP */
 #include "cal_offset_warn.h" /* OFFSETWARN: a calibration offset over 25 C is named in the start dialog */
+#include "profile_feasibility.h" /* TIMELIMIT: the planned time of the program, for the start dialog */
 #include "readiness_http.h" /* readiness_off_zones_text(): one wording for a heater zone that is switched off */
 #include "ui_page_edit_firing.h" /* owner request 2026-09-28 -- Edit-firing button */
 #include "ui_page_live_decide.h" /* "Keep?" -- end-of-run Discard/Save as/Overwrite */
@@ -322,6 +323,12 @@ static bool ui_page_home_cal_offset_line(const profile_t *prof, char *out, size_
     return cal_offset_warn_line(out, cap, large, offs, unit_pref_get() == UNIT_PREF_FAHRENHEIT) > 0u;
 }
 
+/* TIMELIMIT: "Planned time 42 h. The kiln stops at the 36 h limit; ..." when `prof` is planned for longer than the longest firing; false when not, or when the planned time is not known. */
+static bool ui_page_home_limit_line(const profile_t *prof, char *out, size_t cap)
+{
+    return prof && ui_page_home_limit_start_text(profile_feasibility_plan_curve(prof->segments, prof->segment_count, 20.0f, NULL, 0, NULL), profile_executor_run_limit_h(), out, cap) > 0u;
+}
+
 bool ui_page_home_start_advice_body(const profile_t *prof, const char *zones, char *body, size_t cap)
 {
     float ll_fit = 0, ll_peak = 0;
@@ -386,6 +393,9 @@ static void ui_home_show_start_confirm(void)
             /* advice shown: no room for another line; the web start popup carries the offset warning then */
         } else if (ui_page_home_cal_offset_line(&prof, cal_line, sizeof(cal_line))) {
             /* OFFSETWARN: a warning, never a refusal; it takes the place of the "can be hours" sentence (and of the switched-off line, which the web popup and the readiness item carry) */
+            snprintf(body, sizeof(body), "Start \"%s\" now? This will energise %s.\n%s", prof.name, zones_buf[0] ? zones_buf : "no zones", cal_line);
+        } else if (ui_page_home_limit_line(&prof, cal_line, sizeof(cal_line))) {
+            /* TIMELIMIT: a warning, never a refusal, in the same place */
             snprintf(body, sizeof(body), "Start \"%s\" now? This will energise %s.\n%s", prof.name, zones_buf[0] ? zones_buf : "no zones", cal_line);
         } else if (ui_page_home_off_zone_line(&prof, off_line, sizeof(off_line))) {
             snprintf(body, sizeof(body), "Start \"%s\" now? This will energise %s.\n%s", prof.name, zones_buf[0] ? zones_buf : "no zones", off_line);

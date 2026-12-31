@@ -63,6 +63,7 @@
 #include "profile_executor_weak_release.h" /* s_exec_state_t::wzr */
 #include "profile_executor_plateau.h" /* s_exec_state_t::plateau (G4CLIMB) */
 #include "profile_executor_stall_end.h" /* s_exec_state_t::stall_end (STALLEND) */
+#include "profile_executor_run_limit.h" /* TIMELIMIT: the longest-firing limit */
 #include "profile_executor_sagct.h" /* s_exec_state_t::sagct (SAGCT) */
 #include "profile_executor_weld.h" /* s_exec_state_t::weld (WELD-REPORT) */
 #include "profile_executor_live_pickup.h" /* profile_live_pickup_result_t -- live_edit_last_refusal field below */
@@ -1741,6 +1742,7 @@ bool exec_sagw_active(void); /* G4SAG-WAIT: the firing waits for the kiln to rec
 bool leadback_waiting(void); /* L5: the firing waits for the kiln (ramp lock, or a hold at the arrival gate; not a programmed cool) */
 bool finish_short_stall_end_why(uint8_t zi, bool goal_reached, const char *why); /* the same end, the log line names `why` (NULL: the 3 h of full duty under the ramp lock) */ /* goal_reached: every driving zone already has the heat work of its goal (reason WZR_HEATWORK_END: the cone was reached, the peak was not) */
 bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s); /* one executor tick of the stall window; true = it ended the run */
+bool run_limit_exec_tick(void); /* TIMELIMIT: true = the firing reached the longest-firing limit and ended finished short */
 bool exec_stall_heat_work(s_exec_state_t *ex, uint8_t zi, double *f_now, double *f_goal); /* STALLEND: a zone's heat work now and the goal of the heat-work end; false: not counted */
 /* G12: advance the K4-closed timer (the watchdog task calls it each period; a host sim calls it each simulated second). */
 void exec_k4_timer_tick(bool k4_closed, TickType_t now);

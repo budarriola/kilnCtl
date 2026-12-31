@@ -10,6 +10,8 @@
 // log_level -- unwired safety link 500, level 0..4 only, peer fails closed
 // (an overlong or empty peer must NOT fall through to the wire), peer=relay
 // is local only (no wire send), a failed wire send answers ok:false.
+// Also App/drivers/http/settings_http.c's POST /api/settings/display_power (TIMELIMIT): the longest firing alone or
+// with the display fields, nothing applied when any field is bad or the running firing is past the value.
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -27,6 +29,41 @@ const char *DASH_TAG = "dash";
 struct dashboard_board_objects s_dash;
 
 #include "../drivers/http/dashboard_settings_http.c"
+
+/* settings_http.c embeds its pages with asm() labels (no MSVC C equivalent) */
+#define asm(x)
+#include "../drivers/http/settings_http.c"
+#undef asm
+#include "profile_executor_run_limit.h"
+const uint8_t settings_page_html_gz_start[1], settings_page_html_gz_end[1], settings_display_page_html_gz_start[1], settings_display_page_html_gz_end[1], rates_page_html_gz_start[1], rates_page_html_gz_end[1];
+bool web_client_accepts_gzip(httpd_req_t *req) { (void)req; return true; }
+esp_err_t web_send_gzip_not_acceptable(httpd_req_t *req, const char *tag, const char *page_name) { (void)req; (void)tag; (void)page_name; return ESP_OK; }
+void web_set_asset_cache_headers(httpd_req_t *req) { (void)req; }
+bool time_sync_tz_is_valid(const char *tz) { (void)tz; return true; }
+esp_err_t time_sync_set_tz(const char *tz) { (void)tz; return ESP_OK; }
+httpd_handle_t wifi_provision_http_get_server(void) { return NULL; } /* a board whose web server did not start */
+esp_err_t kiln_http_register(httpd_handle_t server, const httpd_uri_t *u) { (void)server; (void)u; return ESP_OK; }
+static int s_disp_calls, s_safe_calls, s_limit_calls, s_cool_starts;
+static unsigned s_limit_val, s_elapsed_s;
+static bool s_firing;
+static esp_err_t s_disp_result, s_limit_result;
+static void (*s_listener)(uint8_t);
+esp_err_t display_power_cfg_start(void) { return ESP_OK; }
+uint8_t display_power_cfg_brightness_percent(void) { return 80; }
+display_timeout_setting_t display_power_cfg_timeout_setting(void) { return (display_timeout_setting_t)5; }
+bool display_power_cfg_keep_on_while_firing(void) { return true; }
+bool display_power_cfg_display_on_error(void) { return false; }
+esp_err_t display_power_cfg_set(uint8_t b, display_timeout_setting_t t, bool k, bool e) { (void)b; (void)t; (void)k; (void)e; s_disp_calls++; return s_disp_result; }
+esp_err_t cooling_cfg_start(void) { s_cool_starts++; return ESP_OK; }
+void cooling_cfg_set_limit_listener(void (*fn)(uint8_t)) { s_listener = fn; }
+int16_t cooling_cfg_safe_open_dc(void) { return 933; }
+esp_err_t cooling_cfg_set_safe_open_dc(int16_t dc) { (void)dc; s_safe_calls++; return ESP_OK; }
+bool cooling_cfg_parse_safe_open_c(const char *t, int16_t *o) { *o = (int16_t)(atof(t) * 10.0); return atof(t) > 37.0 && atof(t) < 149.0; }
+uint8_t cooling_cfg_firing_limit_h(void) { return 168; }
+esp_err_t cooling_cfg_set_firing_limit_h(uint8_t h) { s_limit_calls++; s_limit_val = h; return s_limit_result; }
+bool cooling_cfg_parse_firing_limit_h(const char *t, uint8_t *o) { char *e; long v = strtol(t, &e, 10); if (*e || v < 1 || v > 168) return false; *o = (uint8_t)v; return true; } /* the real one: test_cooling_cfg.c */
+void profile_executor_set_run_limit_h(uint8_t h) { (void)h; }
+bool profile_executor_run_limit_refuses(uint8_t h) { return s_firing && run_limit_refuses(s_elapsed_s, h); }
 
 /* cfg_fs */
 static bool s_cfg_available = true;
@@ -101,6 +138,9 @@ esp_err_t httpd_resp_send_err(httpd_req_t *r, httpd_err_code_t e, const char *m)
     snprintf(s_out, sizeof(s_out), "%s", m ? m : "");
     return ESP_OK;
 }
+
+esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *k, const char *v) { (void)r; (void)k; (void)v; return ESP_OK; }
+esp_err_t httpd_resp_send(httpd_req_t *r, const char *b, long long n) { (void)r; (void)b; (void)n; return ESP_OK; }
 
 static void reset(void)
 {
@@ -246,8 +286,60 @@ static void test_send_failure(void)
     TEST_CHECK(s_status_code == 500 && strstr(s_out, "\"ok\":false") && !strstr(s_out, "\"ok\":true"), "500 ok:false");
 }
 
+static void disp(const char *body)
+{
+    reset();
+    s_disp_calls = s_safe_calls = s_limit_calls = 0; s_limit_val = 0;
+    call(settings_display_power_post_handler, body, -1);
+}
+static bool nothing_applied(void) { return s_err_calls == 1 && s_err_code == HTTPD_400_BAD_REQUEST && s_disp_calls == 0 && s_safe_calls == 0 && s_limit_calls == 0; }
+#define DISP_OK "brightness=80&timeout=5&keep_on_while_firing=1&display_on_error=0"
+
+static void test_firing_limit_route(void)
+{
+    TEST_SECTION("display_power -- TIMELIMIT: the longest firing, alone and with the display fields");
+    disp("firing_limit_h=48");
+    TEST_CHECK(s_limit_calls == 1 && s_limit_val == 48 && s_disp_calls == 0 && s_safe_calls == 0 && strcmp(s_out, "{\"ok\":true}") == 0, "alone: only the limit is saved");
+    disp(DISP_OK "&safe_open_c=93.3&firing_limit_h=168");
+    TEST_CHECK(s_limit_calls == 1 && s_limit_val == 168 && s_disp_calls == 1 && s_safe_calls == 1, "with every display field: all are saved");
+    disp(DISP_OK);
+    TEST_CHECK(s_limit_calls == 0 && s_disp_calls == 1, "the display page does not send it: the limit is left alone");
+    static const char *const bad[] = { "0", "169", "-1", "36.5", "36h", "x", "", "00000000036", "99999999999" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char b[160];
+        snprintf(b, sizeof(b), "firing_limit_h=%s", bad[i]);
+        disp(b);
+        TEST_CHECK(nothing_applied() && strstr(s_out, "whole number of hours from 1 to 168") != NULL, "a bad value alone: refused with the reason, nothing saved");
+        snprintf(b, sizeof(b), DISP_OK "&firing_limit_h=%s", bad[i]);
+        disp(b);
+        TEST_CHECK(nothing_applied(), "a bad value with good display fields: refused, never ignored, the display fields are not applied either");
+    }
+    disp("brightness=300&timeout=5&keep_on_while_firing=1&display_on_error=0&firing_limit_h=48");
+    TEST_CHECK(nothing_applied(), "a good limit with a bad display field: nothing applied");
+    disp(DISP_OK "&safe_open_c=500&firing_limit_h=48");
+    TEST_CHECK(nothing_applied(), "a good limit with a bad safe temperature: nothing applied");
+    s_firing = true; s_elapsed_s = 10u * 3600u;
+    disp("firing_limit_h=10");
+    TEST_CHECK(nothing_applied() && strcmp(s_out, "The firing has already run that long. Choose a longer time.") == 0, "a firing is past the value: refused in plain words, the firing goes on");
+    disp(DISP_OK "&firing_limit_h=9");
+    TEST_CHECK(nothing_applied(), "the same with the display fields: nothing applied");
+    disp("firing_limit_h=11");
+    TEST_CHECK(s_limit_calls == 1 && s_limit_val == 11, "a firing runs: a longer time is saved");
+    s_firing = false;
+    s_limit_result = ESP_FAIL;
+    disp("firing_limit_h=48");
+    TEST_CHECK(strstr(s_out, "\"ok\":true") == NULL, "a failed save never answers ok");
+    s_limit_result = ESP_OK;
+    reset();
+    call(settings_display_power_get_handler, "", 0);
+    TEST_CHECK(strstr(s_out, "\"firing_limit_h\":168}") != NULL && strstr(s_out, "\"safe_open_c\":93.3") != NULL, "GET carries the limit, the answer is whole");
+    s_cool_starts = 0; s_listener = NULL;
+    TEST_CHECK(settings_http_start() != ESP_OK && s_cool_starts == 1 && s_listener == profile_executor_set_run_limit_h, "no web server: the stored limit still reaches the executor (a firing can be started on the LCD)");
+}
+
 int main(void)
 {
+    test_firing_limit_route();
     test_unit_gates();
     test_unit_values();
     test_unit_save_failure();

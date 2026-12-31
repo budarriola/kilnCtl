@@ -3224,6 +3224,7 @@ void executor_task_entry(void *arg)
         if (!run_faulted_this_tick && leadback_exec_tick(sensor_ok, zone_guard_exempt, dt_s)) {
             run_faulted_this_tick = true; /* LEADBACK review: the released kiln did not answer, or runs on too long: finished short */
         }
+        if (!run_faulted_this_tick && run_limit_exec_tick()) run_faulted_this_tick = true; /* TIMELIMIT: the longest firing is over */
         if (!run_faulted_this_tick && stallend_exec_tick(sensor_ok, zone_guard_exempt, dt_s)) {
             run_faulted_this_tick = true; /* STALLEND: ends the tick like a finished-short guard end does (breadcrumb below) */
         }

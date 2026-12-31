@@ -426,8 +426,8 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
 
 size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp)
 {
-    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap", "drift_end", "j7_end", "plateau_end", "heatwork_end", "overfire_end", "slow_end", "tclost_end", "glaze_end"};
-    const unsigned r = wrp->reason < 12u ? wrp->reason : 0u; /* j7_end (onezone1a): e = the zone's reading and s = the safety thermocouple's, both in C, at the end; plateau_end (G4CLIMB) and heatwork_end (STALLEND): e = the zone's reading (C) at the end */
+    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap", "drift_end", "j7_end", "plateau_end", "heatwork_end", "overfire_end", "slow_end", "tclost_end", "glaze_end", "limit_end", "limit_cool_end"};
+    const unsigned r = wrp->reason < 14u ? wrp->reason : 0u; /* j7_end (onezone1a): e = the zone's reading and s = the safety thermocouple's, both in C, at the end; plateau_end (G4CLIMB) and heatwork_end (STALLEND): e = the zone's reading (C) at the end */
     const size_t o0 = o; /* all or nothing: an object that does not fit is left out whole */
     o = json_append_clamped(json, cap, o, "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f",
                             (int)wrp->zone, (unsigned)wrp->mask, reason_name[r], (double)wrp->held_s / 60.0,
@@ -442,7 +442,7 @@ size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o,
         o = json_append_clamped(json, cap, o, ",\"short_c\":[%d,%d,%d]", (wrp->mask & 1u) ? (int)wrp->short_c[0] : 0, (wrp->mask & 2u) ? (int)wrp->short_c[1] : 0, (wrp->mask & 4u) ? (int)wrp->short_c[2] : 0);
         o = json_append_clamped(json, cap, o, ",\"held_min_z\":[%u,%u,%u]", (wrp->mask & 1u) ? (unsigned)wrp->held_min_z[0] : 0u, (wrp->mask & 2u) ? (unsigned)wrp->held_min_z[1] : 0u, (wrp->mask & 4u) ? (unsigned)wrp->held_min_z[2] : 0u);
     }
-    if (wrp->boot_fs) o = json_append_clamped(json, cap, o, ",\"boot_fs\":{\"reason\":\"%s\",\"mask\":%u}", (wrp->boot_reason < 12u ? reason_name[wrp->boot_reason] : "other"), (unsigned)wrp->boot_mask); /* FSNOTICE-REBOOT: only while IDLE after a reboot, <= 50 B */
+    if (wrp->boot_fs) o = json_append_clamped(json, cap, o, ",\"boot_fs\":{\"reason\":\"%s\",\"mask\":%u}", (wrp->boot_reason < 14u ? reason_name[wrp->boot_reason] : "other"), (unsigned)wrp->boot_mask); /* FSNOTICE-REBOOT: only while IDLE after a reboot, <= 50 B */
     o = json_append_clamped(json, cap, o, "},");
     return (o >= cap - 1) ? o0 : o;
 }
@@ -509,7 +509,7 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
                                          const char *plan_ahead, const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
                                          const char *rec_phase, uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone,
                                          const char *(*cone_label)(int cone_index), bool autotune_active, uint32_t at_hold_max_left_s, uint32_t at_relay_need_s,
-                                         const char *runs_json, float at_test_c)
+                                         const char *runs_json, float at_test_c, uint8_t limit_h)
 {
     char at_test_text[16];
     if (isfinite(at_test_c)) snprintf(at_test_text, sizeof(at_test_text), "%.1f", (double)at_test_c); else snprintf(at_test_text, sizeof(at_test_text), "null");
@@ -526,7 +526,7 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
         "\"ramp_lock_lagging_mask\":%u,\"ramp_stretch_segment_s\":%.2f,\"ramp_stretch_total_s\":%.2f,"
         "\"fault_reason\":\"%s\",\"pause_reason\":\"%s\",\"fault_guard\":%u,\"mode_state_fault_latched\":%s,"
         "\"mode_state_violation_count\":%lu,\"zone_blocked_mask\":%u,\"autotune_active\":%s,\"at_hold_max_left_s\":%lu,\"at_relay_need_s\":%lu,"
-        "\"total_planned_s\":%s,\"elapsed_s\":%lu,\"remaining_s\":%s,\"remaining_is_estimate\":%s,\"plan_ahead\":%s,\"runs\":%s,\"at_test_c\":%s,",
+        "\"total_planned_s\":%s,\"elapsed_s\":%lu,\"remaining_s\":%s,\"remaining_is_estimate\":%s,\"plan_ahead\":%s,\"runs\":%s,\"at_test_c\":%s,\"limit_h\":%u,",
         state_name, st->profile_id, name_escaped, st->zone_mask, st->segment_index,
         st->segment_count, st->dwelling ? "true" : "false", (double)st->target_c,
         (unsigned long)st->segment_elapsed_s, (unsigned long)st->dwell_remaining_s,
@@ -536,7 +536,7 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
         st->mode_state_fault_latched ? "true" : "false", (unsigned long)st->mode_state_violation_count,
         (unsigned)st->zone_blocked_mask, autotune_active ? "true" : "false", (unsigned long)at_hold_max_left_s, (unsigned long)at_relay_need_s,
         total_planned, (unsigned long)elapsed_s, remaining, remaining_is_estimate ? "true" : "false",
-        plan_ahead != NULL ? plan_ahead : "null", runs_json != NULL && runs_json[0] != '\0' ? runs_json : "[]", at_test_text);
+        plan_ahead != NULL ? plan_ahead : "null", runs_json != NULL && runs_json[0] != '\0' ? runs_json : "[]", at_test_text, (unsigned)limit_h);
     size_t o = (n < 0 || (size_t)n >= cap) ? cap - 1 : (size_t)n;
     /* last_run BEFORE the zones array on purpose: the zones array is the unbounded-ish one, so a verbose fault can never be what drops it. */
     if (o < cap - 1) o = dashboard_exec_append_weak_release_json(json, cap, o, wrp);

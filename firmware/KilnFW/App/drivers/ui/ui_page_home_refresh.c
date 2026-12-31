@@ -553,7 +553,7 @@ void ui_home_refresh_cb(lv_timer_t *timer)
                     fs_names[zi] = (zones_config_get_name(zi, fs_names_store[zi], sizeof(fs_names_store[zi])) && fs_names_store[zi][0]) ? fs_names_store[zi] : NULL;
                 }
                 if (ui_page_home_target_miss_text(pe_fs_zones(st->finish_short), fs_names, MAX31856_CHANNEL_COUNT, fs_buf, sizeof(fs_buf)) == 0) fs_text = false; /* only some zones missed: the line names them */
-            } else if (fs_text && (wr.reason == (uint8_t)WZR_OVERFIRE_END || wr.reason == (uint8_t)WZR_SLOW_END || wr.reason == (uint8_t)WZR_GLAZE_END)) {
+            } else if (fs_text && (wr.reason == (uint8_t)WZR_OVERFIRE_END || wr.reason == (uint8_t)WZR_SLOW_END || wr.reason == (uint8_t)WZR_GLAZE_END || wr.reason == (uint8_t)WZR_LIMIT_END || wr.reason == (uint8_t)WZR_LIMIT_COOL_END)) {
                 fs_text = ui_page_home_lead_end_text(wr.reason, fs_buf, sizeof(fs_buf)) > 0; /* LEADBACK M2: not "check elements" */
             } else if (fs_text && wr.reason == (uint8_t)WZR_TCLOST_END) {
                 fs_text = tclost_notice_text(false, wr.mask, fs_buf, sizeof(fs_buf)) > 0; /* TCTWO-ALONE: names the zones whose thermocouples stopped working */

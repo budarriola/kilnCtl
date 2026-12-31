@@ -95,6 +95,7 @@ bool profile_executor_run(uint8_t id, char *err, size_t cap)
     return f_run_result;
 }
 void profile_executor_halt(void) { f_halt_calls++; }
+uint8_t profile_executor_run_limit_h(void) { return 36u; }
 static bool f_faulted, f_az_active, f_at_single;
 bool autotune_engine_is_active_unlocked(void) { return f_at_single; }
 static int f_op_abort_calls;
@@ -618,7 +619,15 @@ static void test_weak_release_json(void)
     wr.reason = 12;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';
-    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "STALLEND: the first unknown code after glaze_end maps to none");
+    TEST_CHECK(strstr(buf, "\"reason\":\"limit_end\"") != NULL, "TIMELIMIT: reason 12 is named limit_end");
+    wr.reason = 13;
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"reason\":\"limit_cool_end\"") != NULL, "TIMELIMIT: reason 13 is named limit_cool_end");
+    wr.reason = 14;
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "the first unknown code after limit_cool_end maps to none");
     wr.reason = 99;
     o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
     buf[o] = '\0';

@@ -8,6 +8,7 @@
 #include "esp_log.h"
 
 #include "cooling_cfg.h"
+#include "profile_executor.h" /* TIMELIMIT: the executor holds the copy of the longest-firing limit */
 #include "display_power_cfg.h"
 #include "display_power_policy.h"
 #include "http_form.h"
@@ -157,15 +158,15 @@ static esp_err_t settings_tz_post_handler(httpd_req_t *req)
 #endif
 static esp_err_t settings_display_power_get_handler(httpd_req_t *req)
 {
-    char json[192]; /* COOLING: +32 B for safe_open_c */
+    char json[224]; /* COOLING: +32 B for safe_open_c; TIMELIMIT: +24 B */
     int n = snprintf(json, sizeof(json),
                      "{\"brightness_percent\":%u,\"timeout_setting\":%u,\"keep_on_while_firing\":%s,"
-                     "\"display_on_error\":%s,\"brightness_inert\":" SETTINGS_HTTP_BRIGHTNESS_INERT_JSON ",\"safe_open_c\":%.1f}",
+                     "\"display_on_error\":%s,\"brightness_inert\":" SETTINGS_HTTP_BRIGHTNESS_INERT_JSON ",\"safe_open_c\":%.1f,\"firing_limit_h\":%u}",
                      (unsigned)display_power_cfg_brightness_percent(),
                      (unsigned)display_power_cfg_timeout_setting(),
                      display_power_cfg_keep_on_while_firing() ? "true" : "false",
                      display_power_cfg_display_on_error() ? "true" : "false",
-                     (double)cooling_cfg_safe_open_dc() / 10.0);
+                     (double)cooling_cfg_safe_open_dc() / 10.0, (unsigned)cooling_cfg_firing_limit_h());
     if (n < 0 || (size_t)n >= sizeof(json)) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "response too large");
         return ESP_OK;
@@ -210,6 +211,31 @@ static esp_err_t settings_display_power_post_handler(httpd_req_t *req)
     body[received] = '\0';
 
     char field[16];
+    /* TIMELIMIT (owner 2026-12-31): the longest firing in whole hours, 1..168. May come alone (the dashboard's change) or with the display fields. Refused with a plain text when it is not
+     * a whole number in range, or when a firing runs and already has that many hours behind it (the firing is never ended by a settings change). Checked before anything is applied. */
+    uint8_t limit_h = 0;
+    bool have_limit = false;
+    {
+        char lf[8];
+        const int ll = http_form_find_field(body, "firing_limit_h", lf, sizeof(lf));
+        if (ll != -1) { /* -1 = not sent; an empty (0) or too long (-2) value is refused like any other bad one, never ignored */
+            if (ll <= 0 || !cooling_cfg_parse_firing_limit_h(lf, &limit_h)) {
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The longest firing must be a whole number of hours from 1 to 168.");
+                return ESP_OK;
+            }
+            if (profile_executor_run_limit_refuses(limit_h)) {
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The firing has already run that long. Choose a longer time.");
+                return ESP_OK;
+            }
+            have_limit = true;
+        }
+    }
+    if (have_limit && http_form_find_field(body, "brightness", field, sizeof(field)) <= 0) { /* the limit alone */
+        esp_err_t lerr = cooling_cfg_set_firing_limit_h(limit_h);
+        if (lerr != ESP_OK) return cfg_fs_http_persist_failed_for(req, COOLING_CFG_FILE_PATH, lerr);
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"ok\":true}");
+    }
     int br_len = http_form_find_field(body, "brightness", field, sizeof(field));
     long brightness_raw = 0;
     if (br_len <= 0 || !http_form_parse_long(field, br_len, -2147483647L, 2147483647L, &brightness_raw)) {
@@ -281,6 +307,10 @@ static esp_err_t settings_display_power_post_handler(httpd_req_t *req)
             return cfg_fs_http_persist_failed_for(req, COOLING_CFG_FILE_PATH, err);
         }
     }
+    if (have_limit) {
+        err = cooling_cfg_set_firing_limit_h(limit_h);
+        if (err != ESP_OK) return cfg_fs_http_persist_failed_for(req, COOLING_CFG_FILE_PATH, err);
+    }
 
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"ok\":true}");
@@ -288,6 +318,9 @@ static esp_err_t settings_display_power_post_handler(httpd_req_t *req)
 
 esp_err_t settings_http_start(void)
 {
+    cooling_cfg_set_limit_listener(profile_executor_set_run_limit_h); /* TIMELIMIT: the longest firing lives in cooling.dat too; the executor reads its copy every tick (set at start and at every change) */
+    (void)cooling_cfg_start(); /* COOLING: the safe opening temperature lives in cooling.dat. Before the server check: a firing started on the LCD of a board without its web server keeps the user's limit */
+
     httpd_handle_t server = wifi_provision_http_get_server();
     if (!server) {
         ESP_LOGE(TAG, "no HTTP server -- wifi_provision_http_start() must run first");
@@ -306,7 +339,6 @@ esp_err_t settings_http_start(void)
      * other *_cfg_start() in this codebase -- logs internally and leaves the
      * safe defaults in place. */
     display_power_cfg_start();
-    (void)cooling_cfg_start(); /* COOLING: the safe opening temperature lives in cooling.dat */
 
     static const httpd_uri_t settings_uri = {
         .uri = "/settings", .method = HTTP_GET, .handler = settings_page_get_handler,

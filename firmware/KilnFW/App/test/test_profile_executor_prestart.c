@@ -3002,6 +3002,48 @@ static void test_stallend_exec_tick(void)
 /* STALLEND (review M1): the window restarts on a pause and resume. The executor loop never ticks the rule while PAUSED, so the restart has to be done by profile_executor_resume() itself:
  * this goes through the real pause and resume calls (no tick in the PAUSED state). With no heat-work figure the rule needs 6 h flat, so 5 h before the pause and 1.4 h after it would end the
  * firing if the buckets from before the pause were kept. */
+/* TIMELIMIT (owner 2026-12-31): the longest firing. run_limit_exec_tick() ends a RUNNING firing (not an autotune) finished short once its own elapsed time reaches the limit; the clock is the executor's tick-built
+ * total_elapsed_s (no wall clock), frozen while paused; raising counts at once; a value below the elapsed time is refused (the firing is not ended by the settings change). */
+static void test_run_limit_end(void)
+{
+    TEST_SECTION("TIMELIMIT: the firing ends finished short at the longest-firing limit");
+    thermal_guard_state_t gs;
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    profile_executor_set_run_limit_h(36);
+    TEST_CHECK(profile_executor_run_limit_h() == 36, "the limit is 36 h");
+    s_exec.total_elapsed_s = 36u * 3600u - 1u;
+    TEST_CHECK(!run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_RUNNING, "one second before the limit: still running");
+    s_exec.total_elapsed_s = 36u * 3600u;
+    const int rel0 = g_relay_release_calls;
+    TEST_CHECK(run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && !s_exec.finish_short_quiet && s_exec.wzr.reason == WZR_LIMIT_END && s_exec.wzr.end_z1 == 0u &&
+                   !s_exec.zones[0].faulted && !s_exec.zones[1].faulted && !s_exec.zones[2].faulted && g_relay_release_calls == rel0 + 1, "at the limit: done, finished short, no fault, the heat off through the end path");
+    TEST_CHECK(!run_limit_exec_tick(), "an ended firing is not ended again");
+    /* an autotune run keeps its own cap */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    s_exec.at_run = true; s_exec.total_elapsed_s = 40u * 3600u;
+    TEST_CHECK(!run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_RUNNING, "an autotune run is never ended by the limit (it keeps its own 16 h cap)");
+    /* a paused firing does not count the pause: the tick does not run while paused, the elapsed time is frozen across pause and resume */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    s_exec.lock = xSemaphoreCreateMutex(); /* the real pause and resume take it (the terminal-state helpers above run without one, as in the other finish-short tests) */
+    s_exec.total_elapsed_s = 35u * 3600u;
+    TEST_CHECK(profile_executor_pause() && s_exec.state == PROFILE_EXEC_PAUSED && !run_limit_exec_tick() && s_exec.total_elapsed_s == 35u * 3600u, "paused: the elapsed time stands and the limit does not end it");
+    TEST_CHECK(profile_executor_resume() && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.total_elapsed_s == 35u * 3600u && !run_limit_exec_tick(), "resumed: the pause cost no time");
+    exec_tick_account(1000u, 1.0f); /* the executor's own accounting: one tick builds the elapsed time from the tick period */
+    TEST_CHECK(s_exec.total_elapsed_s == 35u * 3600u + 1u, "the elapsed time grows by the tick period (no wall clock)");
+    /* raising and lowering while it runs */
+    s_exec.total_elapsed_s = 30u * 3600u;
+    TEST_CHECK(!profile_executor_run_limit_refuses(36) && !profile_executor_run_limit_refuses(31) && profile_executor_run_limit_refuses(30) && profile_executor_run_limit_refuses(1) && profile_executor_run_limit_refuses(29),
+               "a value at or under the elapsed hours is refused while it runs, a longer one is not");
+    profile_executor_set_run_limit_h(48);
+    s_exec.total_elapsed_s = 40u * 3600u;
+    TEST_CHECK(!run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_RUNNING, "raised to 48 h while it runs: counts at once, no end at 40 h");
+    s_exec.total_elapsed_s = 48u * 3600u;
+    TEST_CHECK(run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == WZR_LIMIT_END, "and it ends at the new limit");
+    TEST_CHECK(!profile_executor_run_limit_refuses(1), "nothing is refused when no firing runs");
+    profile_executor_set_run_limit_h(0); profile_executor_set_run_limit_h(169);
+    TEST_CHECK(profile_executor_run_limit_h() == 48, "a value outside 1..168 never reaches the executor's copy");
+    profile_executor_set_run_limit_h(36);
+}
 static void test_stallend_pause_resume(void)
 {
     TEST_SECTION("STALLEND: pause and resume restart the window (through the real calls)");
@@ -3576,6 +3618,38 @@ static void lb3_hold_back(void)
 }
 /* GLAZEHOLD-G1 with a lead back-off that still holds a zone back in the hold after the peak (rev2ag): the end stands at once. Heat is not withheld from the peak any more, so there is nothing to wait for; before the fix
  * the deferral latched the back-off off, kept the guard's trip and the firing ended in a FAULT. */
+/* TIMELIMIT review: the limit in the programmed cooling after a peak that was fired is told as "the cooling was cut short"; every doubt keeps the plain limit end ("may be under-fired"). */
+static void test_run_limit_cooling_end(void)
+{
+    TEST_SECTION("TIMELIMIT: the limit in the cooling after the peak");
+    thermal_guard_state_t gs;
+    static const struct { int zones; uint8_t cur; bool dwell, second_peak, short_told; float peak_c[3]; wzr_reason_t want; const char *msg; } c[] = {
+        { 3, 2, true, false, false, { 1200, 1195, 1188 }, WZR_LIMIT_COOL_END, "the hold after the peak: the cooling was cut short" },
+        { 3, 2, false, false, false, { 1200, 1195, 1188 }, WZR_LIMIT_COOL_END, "the programmed fall itself" },
+        { 1, 2, false, false, false, { 1199, 0, 0 }, WZR_LIMIT_COOL_END, "a one-zone kiln" },
+        { 3, 1, true, false, false, { 1200, 1195, 1188 }, WZR_LIMIT_END, "still in the hold at the peak: the plain end" },
+        { 3, 0, false, false, false, { 590, 590, 590 }, WZR_LIMIT_END, "still climbing" },
+        { 3, 2, true, true, false, { 1200, 1195, 1188 }, WZR_LIMIT_END, "a second peak still to come" },
+        { 3, 2, false, false, false, { 800, 795, 790 }, WZR_LIMIT_END, "the peak was skipped by hand: it was never fired" },
+        { 3, 2, false, false, false, { 1200, 1195, 1169 }, WZR_LIMIT_END, "one zone stayed 31 C under the peak" },
+        { 3, 2, false, false, true, { 1200, 1195, 1188 }, WZR_LIMIT_END, "a zone missed its target at the peak" },
+    };
+    profile_executor_set_run_limit_h(36);
+    for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+        g4c_setup(&gs, c[i].zones, true, THERMAL_GUARD_TRIP_DRIFT);
+        glaze_profile(c[i].cur, c[i].second_peak);
+        s_exec.dwelling = c[i].dwell;
+        s_exec.finish_short_run = c[i].short_told; s_exec.finish_short_quiet = false;
+        for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].hw.peak_c = c[i].peak_c[zi];
+        s_exec.total_elapsed_s = 36u * 3600u;
+        TEST_CHECK(run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == c[i].want && s_exec.finish_short_run && !s_exec.finish_short_quiet, c[i].msg);
+        profile_exec_weak_release_t wq;
+        profile_executor_get_weak_release(&wq);
+        TEST_CHECK(wq.reason == (uint8_t)c[i].want && wq.zone == -1, "the status names the reason and no zone");
+    }
+    for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].hw.peak_c = 0.0f;
+    s_exec.finish_short_run = false;
+}
 static void test_glaze_end_with_backoff(void)
 {
     TEST_SECTION("GLAZEHOLD-G1: a lead back-off in the hold after the peak does not turn the glaze end into a fault");
@@ -29045,6 +29119,8 @@ void run_test_profile_executor_prestart(void)
     test_stallend_executor();
     test_stallend_exec_tick();
     test_stallend_pause_resume();
+    test_run_limit_end();
+    test_run_limit_cooling_end();
     test_g4follow_try();
     test_escalate_guard_trip_all_zones_faulted_releases_relay_claim();
     test_escalate_guard_trip_on_off_zone_excluded_from_all_faulted();

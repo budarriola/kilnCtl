@@ -293,7 +293,8 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
                                          const char *plan_ahead, const profile_exec_weak_release_t *wrp, const run_state_record_t *rec, bool rec_interrupted,
                                          const char *rec_phase, uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone,
                                          const char *(*cone_label)(int cone_index), bool autotune_active, uint32_t at_hold_max_left_s, uint32_t at_relay_need_s,
-                                         const char *runs_json, float at_test_c);
+                                         const char *runs_json, float at_test_c, uint8_t limit_h);
+/* TIMELIMIT: limit_h = the longest-firing limit in whole hours (public, ~14 B), after at_test_c. Weak-release reason 12 is "limit_end" (the firing reached it: finished short), 13 "limit_cool_end" (the same, in the cooling after the peak). */
 /* COOLING M1/M3 (public, ~430 B and ~20 B worst case): runs_json = "[kind,seconds,...]" what the firing did (profile_executor_get_run_kinds_json(); NULL = "[]"),
  * at_test_c = the all-zones autotune's test temperature in C (NaN = none: null). Both follow plan_ahead in the fixed part (fixed part raised 4672 -> 5184 B). */
 /* autotune_active (public, ~24 B): an all-zones autotune is active in ANY phase (bring-up, relay phase with the executor IDLE, hand-over, firing). The handler passes
