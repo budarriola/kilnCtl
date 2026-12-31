@@ -2311,17 +2311,24 @@ bool finish_short_g1_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, floa
     return true;
 }
 
-/* G4CLIMB: a peer that makes the tripping zone the odd one out. A peer in thermocouple ride-through (its reading is gone, the pulled zone may be the other one) or a valid peer reading
- * THERMAL_GUARD_G4F_PEER_FAR_BELOW_C under this zone (this zone's reading is too high or the peer is dead) keeps the fault. */
+/* G4CLIMB: a peer that makes the tripping zone the odd one out. Guard 4's own hand-off (a weak element) or a valid peer reading THERMAL_GUARD_G4F_PEER_FAR_BELOW_C under this zone (this zone's reading is too high or the
+ * peer is dead) keeps the fault. LOSTTC-HOLD: a peer whose thermocouple is lost says nothing either way: it is left out when at least one other peer still measures (the caller then compares the climbs with that one,
+ * as in a kiln of two zones); with none left it keeps the fault here (TCTWO-ALONE judges that case before this test). */
 static bool plateau_peers_ok(uint8_t zi)
 {
+    bool lost = false, measured = false;
     for (uint8_t pi = 0; pi < (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0])); pi++) {
         if (pi == zi || !s_exec.zones[pi].active) continue;
         if (exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only)) continue; /* the guard's own rule (g4f_peer_far_below): a cool vent / on-off or monitor-only zone is not a peer */
-        if (s_exec.zones[pi].rt_active) return false;
+        if (s_exec.zones[pi].rt_active) {
+            if (s_exec.zones[pi].rt_g4) return false;
+            lost = true;
+            continue;
+        }
         if (isfinite(s_exec.zones[pi].actual_c) && s_exec.zones[zi].actual_c - s_exec.zones[pi].actual_c > THERMAL_GUARD_G4F_PEER_FAR_BELOW_C) return false;
+        measured = measured || (s_exec.zones[pi].actual_valid && !s_exec.zones[pi].faulted && !s_exec.zones[pi].tc_held && isfinite(s_exec.zones[pi].actual_c));
     }
-    return true;
+    return measured || !lost;
 }
 
 /* C10G4: the peers' mean 10 minute climbs (index 3 = the last) for plateau_shape_ok_peers, over the zones that are evidence of the kiln: active, driving (not on/off or monitor-only), a usable reading (not
@@ -2384,7 +2391,9 @@ bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s)
         if (sensor_ok[zi] && !sz->tc_held && isfinite(sz->actual_c)) valid |= (uint8_t)(1u << zi);
         if (!exempt[zi] && !sz->rt_active && !sz->faulted) drive |= (uint8_t)(1u << zi);
     }
-    const bool eligible = stallend_eligible(s_exec.state == PROFILE_EXEC_RUNNING, s_exec.at_run, s_exec.dwelling, s_exec.ramp_lock_held, exec_guard_sp_cooling(&s_exec, &s_exec.zones[0]));
+    /* HOLDSTAND: a hold that the ramp lock keeps from starting counts as a ramp: the kiln can come to rest just under the lock's band at the start of a hold, where the hold's clock stands and guard 4 (5 C wider) has nothing to
+     * judge. In a hold that runs the lock is not held. */
+    const bool eligible = stallend_eligible(s_exec.state == PROFILE_EXEC_RUNNING, s_exec.at_run, stallend_held(&s_exec.stall_end, s_exec.ramp_lock_held, dt_s), exec_guard_sp_cooling(&s_exec, &s_exec.zones[0]));
     double f_now[MAX31856_CHANNEL_COUNT], f_goal[MAX31856_CHANNEL_COUNT];
     bool have_hw = false;
     if (eligible && stallend_closing(&s_exec.stall_end, dt_s)) { /* the heat-work figures are read once per bucket (10 min), never per tick */
@@ -2755,7 +2764,7 @@ bool finish_short_glaze_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, f
     if (!(meas_c >= 600.0f) || !plateau_current_ok((s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u, ct_ev, s_exec.g4_oncur_age_s[zi]) || !plateau_peers_ok(zi)) return false;
     for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
         if (pi == zi || !s_exec.zones[pi].active || exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only)) continue;
-        if (s_exec.zones[pi].faulted || !s_exec.zones[pi].actual_valid || ((s_exec.g4_sample_mask & (uint8_t)(1u << pi)) != 0u && !(s_exec.g4_oncur_age_s[pi] <= EXEC_J7W_ONCUR_MAX_AGE_S))) return false;
+        if (s_exec.zones[pi].faulted || s_exec.zones[pi].rt_active || !s_exec.zones[pi].actual_valid || ((s_exec.g4_sample_mask & (uint8_t)(1u << pi)) != 0u && !(s_exec.g4_oncur_age_s[pi] <= EXEC_J7W_ONCUR_MAX_AGE_S))) return false;
     }
     if (glaze_fault_evidence(zi, gs)) return false;
     if (gs->progress_window_elapsed_s > 0.0f && !(meas_c - gs->progress_window_start_c >= -GLAZE_FALL_MAX_C * (gs->progress_window_elapsed_s / 600.0f))) return false; /* falls faster than a tired kiln can: the thermocouple moved out or the kiln is open */

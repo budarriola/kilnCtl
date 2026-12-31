@@ -2104,6 +2104,7 @@ void executor_task_entry(void *arg)
          * exec_ramp_lock_zone_held()), drops released zones from the hold and may release more. */
         ridethru_filter_lock(&lock_ok, &lagging); /* decision 71: a ride-through zone's dead reading must not hold the schedule */
         weak_release_exec_tick(&s_exec, sensor_ok, &lock_ok, &lagging, ramp_assist_cfg_enabled(), ramp_assist_cfg_stretch_max_pct(), dt_s);
+        ridethru_lock_hold(&lock_ok); /* LOSTTC-HOLD: a lost zone at full power still counts as behind */
         weak_release_lead_tick(&s_exec, sensor_ok, dt_s); /* weaktop: lead back-off while a lagging zone holds the schedule; ends the heating when the lead heat work meets the laggard's shortfall */
         s_exec.ramp_lock_held = !lock_ok;
         s_exec.ramp_lock_lagging_mask = lagging;

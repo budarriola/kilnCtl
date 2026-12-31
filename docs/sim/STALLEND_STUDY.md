@@ -6,7 +6,7 @@ Scripts, row lists and result tables: `docs/sim/data/stallend/` (section "Data a
 
 ## The rule (code: `profile_executor_stall_end.h`, `stallend_exec_tick()` in `profile_executor_relay_io.c`)
 
-While running, in a ramp (not a hold, not a cooling segment, not an autotune run) that the ramp lock holds on every tick of a 3 h window:
+While running, in a ramp or in a hold that the ramp lock keeps from starting (not in a cooling segment, not in an autotune run), with the lock held for more than half of every 10 minutes of a 3 h window (holds and short releases since HOLDSTAND, section below):
 
 - every driving zone's duty averaged at least 0.90 over the window (driving = active, heater, not on/off, not monitor-only, not riding through on a neighbour). It was 0.95; gentle gains put a zone at 0.91 to 0.94 at the rail (section "Duty 0.90");
 - no driving zone's reading rose by 2 C: the mean of the last 10 minutes against the mean of the 10 minutes 3 h earlier (means, so a thermocouple that jumps by several degrees at its heater's edges is judged by whole 10 minute buckets, not single readings);
@@ -133,9 +133,43 @@ Dead and weak rows, tip rule against the final rule (end hour and cone score at 
 
 Speed: with 6 simulation workers the 78 weak rows (up to 100 h each) take about 2 minutes, the 104 healthy rows about 2.5 minutes.
 
+## HOLDSTAND: a kiln at rest just under a hold (2026-12-30, host simulation)
+
+The ramp lock (25 C) stops a hold's clock. Guard 4 judges a zone from 30 C under the setpoint (lock band plus 5 C). A kiln that comes to rest between the two, with every thermocouple working, stood there: the rule looked at ramps only. The gap is about 5 C, that is 0.3 to 0.6 percent of the element power, so the rows were found by bisecting the power and then scanning it in steps of 0.002 (`docs/sim/data/stallend/holdstand/stand_rows.csv`). Cone 6, hold 30:
+
+| kiln, element power | at rest | before | now |
+|---|---|---|---|
+| ownerkiln2, 0.8096, plain program (first ramp to 1101 C, no hold there) | 1070..1075 C under 1101 C | stood 217 h, end after 238 h, cone -0.08/+0.17/0.00 | finished short after 21.7 h, -5.8/-5.5/-5.7 |
+| ownerkiln2, 0.8116, same | 1071..1076 C | end after 25.8 h, -4.9/-4.7/-4.9 | 21.7 h, -5.7/-5.4/-5.6 |
+| ownerkiln2, 0.6811, 2 h hold at 1001 C | 971..976 C | stood 180 h, still there when the run was cut at 200 h | 22.4 h, finished short |
+| ownerkiln2, 0.6831, same | 971..976 C | 137.6 h | 22.5 h, finished short |
+| ownerkiln2, 0.6844, same | 971..976 C, on the edge of the band | 97.9 h: the noise of one reading releases the lock for single ticks, the 2 h hold took about 80 h | 21.5 h, finished short |
+| large three-zone and two-zone kiln (`size_6h`), 0.4711, same | 974..977 C | stood 6.4 h, end after 55.7 h | 45.1 h, finished short |
+| ownerkiln2, 0.8703, 2 h hold at 1145 C | 1114..1119 C | stood 24 h, collected the heat work of the cone, 45.5 h, -0.08/+0.13/-0.04 | the same (it needs less than 100 h) |
+
+Change: a hold counts while the lock holds it, and the lock may be released for up to 5 minutes in a 10 minute bucket (`stallend_held()`). A hold that runs closes the window within 5 minutes. Without the second part the row at 0.6844 stayed at 97.9 h.
+
+**Where else it was looked for** (`stand_rows.csv`; the column `code` says whether a row ran with the change, rows that end as before were not all repeated): nine powers in steps of 0.002 around the one at which the kiln just reaches the hold; a 2 h hold 50 C or 200 C under the peak, and plain programs with a peak hold of 0, 30 or 120 minutes.
+
+| kilns | longest time a hold was blocked | how those firings end |
+|---|---|---|
+| one-zone (ok3, ownerkiln2, large; also without a current sensor and with the safety thermocouple as the zone), cone 6 | 0.7 h | guard 1's plateau end, finished short |
+| nom_3z, cone 6 | 0.2 h | finished short |
+| ownerkiln2 and large three-zone, cone 6 hold 0 / 30 / 120, no hold before the peak | 2.3 h | by themselves |
+| ok3 three-zone, cone 6, hold at 1145 C | 4.6 h | existing ends, unchanged |
+| ownerkiln2 and large two-zone, cone 04, hold at 998 C | 3.4 h | finished short |
+| large two- and three-zone, cone 6, hold at 1145 C | 17 h | heat work of the cone, 58 h, 0.00 cone |
+| ownerkiln2 and large two-zone, cone 10, hold at 1210 C | 26 h and 20 h | heat work of the cone, 56 h and 65 h, -0.07 to +0.19 cone |
+
+So every hold that still stands longer than 6 h is one within about 60 C of the peak in which the kiln collects the heat work of its cone, needs less than 100 h for it, and ends at its cone.
+
+**Healthy firings.** The 36 firings of the hold study are the same to the second. Rows that end through this window can move by up to one bucket (10 minutes), because the window now opens at another second: the dead-top pin ends 9 minutes later.
+
+Left as it is: with a lock band set under 15 C a kiln can rest nearer to its setpoint than this rule asks for (15 C) and still have its hold blocked. The standard band is 25 C; not simulated.
+
 ## Pins (review L5)
 
-`sim_realexec.c` self-check (the host-test tier runs it), one row through the real executor: the dead-top cone 04 seed 0 row (end 27.447 h, cone -1.75 / -1.75 / -2.18, reason plateau_end, finished short, no fault, no trip, heat off). A second row, an H1 row (cone 6 at 0.87 of the element power: end 49.290 h, cone +0.11 / +0.33 / +0.15, reason heatwork_end), was measured but is **not pinned**: the two rows together added 63 s to the 75 s self-check, over the 60 s budget and too close to the 300 s per-exe timeout under load. The H1 end is pinned by the unit tests instead. (The H1 rows the review named, 0.90 power, finish by themselves in this harness, and the 0.88 and 0.89 rows that stall in a fresh process finish by themselves in the self-check's process because executor statics are not reset between firings.) The unit tests: `test_stall_end.c` (the rule, goal reached, 90 h and 110 h against the 100 h limit), `test_profile_executor_prestart.c` (`test_stallend_pause_resume` through the real pause and resume calls, `test_stallend_goal_reached_wiring` through `stallend_exec_tick()` with the real heat-work figures, `finish_short_stall_end` with both reasons), `test_live_profile.c` (`profile_live_pickup_plan_changed`), `test_ui_page_home_graph.c` (the two LCD lines, reason 7 an early end), `test_telemetry_format.c`, `test_dashboard_exec_http_handlers.c`, `test_lead_end_notice.js`.
+`sim_realexec.c` self-check (the host-test tier runs it), one row through the real executor: the dead-top cone 04 seed 0 row (end 27.568 h, cone -1.73 / -1.73 / -2.17, reason plateau_end, finished short, no fault, no trip, heat off; 27.41 h before HOLDSTAND). HOLDSTAND added the 0.80963 power row of its table (end 21.6 h, plateau_end, no trip). A second row, an H1 row (cone 6 at 0.87 of the element power: end 49.290 h, cone +0.11 / +0.33 / +0.15, reason heatwork_end), was measured but is **not pinned**: the two rows together added 63 s to the 75 s self-check, over the 60 s budget and too close to the 300 s per-exe timeout under load. The H1 end is pinned by the unit tests instead. (The H1 rows the review named, 0.90 power, finish by themselves in this harness, and the 0.88 and 0.89 rows that stall in a fresh process finish by themselves in the self-check's process because executor statics are not reset between firings.) The unit tests: `test_stall_end.c` (the rule, goal reached, 90 h and 110 h against the 100 h limit), `test_profile_executor_prestart.c` (`test_stallend_pause_resume` through the real pause and resume calls, `test_stallend_goal_reached_wiring` through `stallend_exec_tick()` with the real heat-work figures, `finish_short_stall_end` with both reasons), `test_live_profile.c` (`profile_live_pickup_plan_changed`), `test_ui_page_home_graph.c` (the two LCD lines, reason 7 an early end), `test_telemetry_format.c`, `test_dashboard_exec_http_handlers.c`, `test_lead_end_notice.js`.
 
 ## Data and scripts
 

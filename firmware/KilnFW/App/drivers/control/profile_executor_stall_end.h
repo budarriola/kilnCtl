@@ -1,10 +1,10 @@
 // profile_executor_stall_end -- STALLEND (docs/sim/DEADCOLD_STUDY.md section 6, coordinator decision 2026-12-26).
 // Pure and header-only: no FreeRTOS, no I/O, no globals. The executor keeps one stallend_t in s_exec (PSRAM) and calls stallend_tick() once per executor tick.
 //
-// The question it answers: "has the kiln stopped climbing in a ramp that the ramp lock has been holding, with every element working flat out?" A dead element, or a kiln too weak for
+// The question it answers: "has the kiln stopped climbing in a ramp or at the start of a hold that the ramp lock has been holding, with every element working flat out?" A dead element, or a kiln too weak for
 // the profile, ends up there with working current sensors: no guard trips (current flows, or the dead zone is released as a weak zone) and the lock holds the ramp for ever. Answer: end the firing
 // finished short through the plateau end (not a fault). The rule, over a window of 3 h:
-//   - the whole window is a ramp (not a hold, not a cooling segment, not an autotune) with the ramp lock held on every tick;
+//   - the ramp lock held for more than half of every 10 minutes of the window (stallend_held()), in one heating segment (not a cooling segment, not an autotune). A hold counts only while the lock keeps its clock from running (HOLDSTAND);
 //   - every driving zone's duty averaged at least STALLEND_DUTY_MIN (full duty);
 //   - no driving zone's reading rose by STALLEND_RISE_MIN_C: the mean of the last 10 minutes against the mean of 10 minutes three hours earlier (means, so a disturbed thermocouple
 //     that jumps by several degrees cannot fake a climb or a stall with a single reading);
@@ -31,6 +31,7 @@ extern "C" {
 #define STALLEND_MAX_ZONES 8
 #define STALLEND_BUCKET_S 600.0f         /* one bucket: 10 minutes */
 #define STALLEND_BUCKETS 19              /* 19 buckets: the first and the last are 3 h apart (centre to centre) */
+#define STALLEND_FREE_MAX_S 300.0f       /* HOLDSTAND: the lock may be released for this long in one bucket: at rest on the edge of its band the noise of one reading (0.3 C) releases it now and then */
 #define STALLEND_DUTY_MIN 0.90f          /* window mean duty of every driving zone (a zone with gentle gains averages 0.91 to 0.94 at the rail) */
 #define STALLEND_RISE_MIN_C 2.0f         /* a driving zone that rose this much in 3 h is climbing */
 #define STALLEND_GAP_MIN_C 15.0f         /* the setpoint must be this far above the mean reading */
@@ -41,6 +42,7 @@ typedef struct {
     float acc_c_s[STALLEND_MAX_ZONES];                       /* open bucket: integral of the reading (C s) */
     float acc_d_s[STALLEND_MAX_ZONES];                       /* open bucket: integral of the duty (s) */
     float acc_s;                                             /* seconds in the open bucket */
+    float free_s;                                            /* of those, seconds in which the ramp lock was not held */
     float mean_c[STALLEND_MAX_ZONES][STALLEND_BUCKETS];      /* closed buckets, oldest first */
     float mean_d[STALLEND_MAX_ZONES][STALLEND_BUCKETS];
     double f_b[STALLEND_MAX_ZONES][STALLEND_BUCKETS];        /* heat work of each zone at the close of each bucket (NaN: not counted) */
@@ -74,10 +76,20 @@ static inline void stallend_note_offsets(stallend_t *s, uint8_t drive_mask, cons
     s->off_known = true;
 }
 
-/* The window only runs in a RUNNING ramp (not a hold, not a cooling segment, not an autotune run) that the ramp lock holds on this tick. */
-static inline bool stallend_eligible(bool running, bool autotune_run, bool dwelling, bool lock_held, bool cooling)
+/* HOLDSTAND: is the segment held by the ramp lock? A kiln that comes to rest exactly on the edge of the lock's band has it released for single ticks: the hold's clock then moves a few minutes an hour (a 2 h hold took 80 h),
+ * and a window that restarts on every such tick never fills. Call once per tick, before stallend_tick(). A segment that really runs closes the window after STALLEND_FREE_MAX_S. */
+static inline bool stallend_held(stallend_t *s, bool lock_held, float dt_s)
 {
-    return running && !autotune_run && !dwelling && lock_held && !cooling;
+    if (!(s->acc_s > 0.0f)) s->free_s = 0.0f; /* a new bucket */
+    if (lock_held) return true;
+    s->free_s += dt_s;
+    return s->open && s->free_s <= STALLEND_FREE_MAX_S;
+}
+
+/* The window only runs in a RUNNING heating segment (not a cooling one, not an autotune run) that the ramp lock holds on this tick: a ramp, or a hold whose clock stands because the kiln is too far under it. */
+static inline bool stallend_eligible(bool running, bool autotune_run, bool lock_held, bool cooling)
+{
+    return running && !autotune_run && lock_held && !cooling;
 }
 
 /* True when this tick closes the open bucket: the caller then supplies the heat-work figures (they are only needed here). */
@@ -94,7 +106,7 @@ static inline double stallend_need_s(double f_first, double f_last, double goal)
     return remaining / rate; /* finite over finite: a huge quotient overflows to +INFINITY, which is "never" and compares as longer than any limit */
 }
 
-/* One tick. `eligible`: running, a ramp, not a cooling segment, not an autotune run, ramp lock held this tick. `drive_mask`: zones whose heater is driven by their own
+/* One tick. `eligible`: stallend_eligible(). `drive_mask`: zones whose heater is driven by their own
  * reading (active, heater, not on/off, not monitor-only, not riding through). `valid_mask`: zones whose reading is valid this tick (a held last value counts as invalid).
  * `reading_c`/`duty` per zone, `setpoint_c` the shared setpoint. `f_now`/`f_goal`: per zone, the heat work now and the heat work at which the heat-work end finishes the firing
  * (read only when stallend_closing() is true; NULL or NaN = not counted). `need_max_s`: the longest the firing may still need. Returns true when the firing should end finished short; `*zone_out` is the lowest driving zone;

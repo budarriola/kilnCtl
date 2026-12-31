@@ -2951,8 +2951,25 @@ static void test_stallend_exec_tick(void)
     TEST_CHECK(!se_exec_run(22000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "a held ramp at full duty with flat readings and no heat-work figure is still running at 3 h and 6 h less a few minutes");
     TEST_CHECK(se_exec_run(1500.0f, ok) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && s_exec.wzr.reason == WZR_PLATEAU_END && s_exec.wzr.last_mask == 0x02u && !s_exec.zones[1].faulted,
                "then it ends finished short, no fault, naming the lowest zone");
+    se_exec_setup(&gs); s_exec.dwelling = true; s_exec.ramp_lock_held = false;
+    TEST_CHECK(!se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "a hold that runs (the lock not held) never ends this way");
     se_exec_setup(&gs); s_exec.dwelling = true;
-    TEST_CHECK(!se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "a hold never ends this way");
+    TEST_CHECK(!se_exec_run(22000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "HOLDSTAND: a hold the lock keeps from starting is a stall like a ramp: still running a little before 6 h");
+    TEST_CHECK(se_exec_run(1500.0f, ok) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && s_exec.wzr.reason == WZR_PLATEAU_END && !s_exec.zones[1].faulted,
+               "then it ends finished short, no fault (without this it stood there for days)");
+    se_exec_setup(&gs); s_exec.dwelling = true; s_exec.at_run = true;
+    TEST_CHECK(!se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_RUNNING, "not in an autotune run");
+    for (int k = 0; k < 2; k++) { /* k 0: the lock is released for 1 minute in every 10 (a reading on the edge of its band); k 1: for 6 of every 10, a hold that runs */
+        se_exec_setup(&gs); s_exec.dwelling = true; bool ended = false;
+        for (int b = 0; b < 40 && !ended; b++) {
+            s_exec.ramp_lock_held = false; ended = se_exec_run(k == 0 ? 60.0f : 360.0f, ok);
+            s_exec.ramp_lock_held = true; ended = ended || se_exec_run(k == 0 ? 540.0f : 240.0f, ok);
+        }
+        TEST_CHECK(ended == (k == 0), k == 0 ? "HOLDSTAND: short releases of the lock do not restart the window: it ends" : "a hold whose clock runs for more than half of the time does not end this way");
+    }
+    { se_exec_setup(&gs); s_exec.dwelling = true; bool ended = false;
+      for (int m = 0; m < 720 && !ended; m++) { for (int z = 0; z < 3; z++) s_exec.zones[z].actual_c += 1.0f / 60.0f; ended = se_exec_run(60.0f, ok); }
+      TEST_CHECK(!ended && s_exec.state == PROFILE_EXEC_RUNNING, "nor while the kiln still climbs (1 C an hour for 12 h)"); }
     se_exec_setup(&gs); s_exec.ramp_lock_held = false;
     TEST_CHECK(!se_exec_run(24000.0f, ok), "a ramp the lock does not hold never ends this way");
     se_exec_setup(&gs); s_exec.at_run = true;
@@ -2968,6 +2985,8 @@ static void test_stallend_exec_tick(void)
     TEST_CHECK(!se_exec_run(24000.0f, ok), "a zone holding its last value over a thermocouple drop: no end");
     se_exec_setup(&gs); s_exec.zones[2].rt_active = true; s_exec.zones[2].actual_c = NAN; s_exec.zones[2].duty = 0.0f; ok[2] = false;
     TEST_CHECK(se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_DONE, "a lost thermocouple riding through on a neighbour is no evidence and no obstacle: the driving zones decide, no fault");
+    se_exec_setup(&gs); s_exec.dwelling = true; s_exec.zones[2].rt_active = true; s_exec.zones[2].actual_c = NAN; s_exec.zones[2].duty = 0.0f;
+    TEST_CHECK(se_exec_run(24000.0f, ok) && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && !s_exec.zones[0].faulted, "the same in a hold that the lock keeps from starting: it ends finished short (without this it stood there for ever)");
     ok[2] = true;
     /* a momentary drop or a segment change in the middle restarts the window (a pause and resume: test_stallend_pause_resume, through the real calls) */
     se_exec_setup(&gs);
@@ -3108,7 +3127,7 @@ static void test_c10g4_executor(void)
     g4c_set_climbs(0, 2.6f, 1.5f, 0.9f, -1.2f); g4c_set_climbs(1, 2.6f, 1.5f, 0.9f, -2.15f); g4c_set_climbs(2, 2.6f, 1.5f, 0.9f, -0.3f);
     G4C_ENDS(true, "G4WORN: the same with that peer sagging 0.3 C: every zone turned over, finished short");
     /* M2: the neighbour choice. The excluded neighbour (zone 1) is flat, the remaining one (zone 2) sags with the zone: each exclusion is what makes this end finished short
-     * (a flat neighbour that counted would pull the mean up and refuse it). A neighbour in ride-through (rt_active) cannot be tested here: plateau_peers_ok already refuses the whole trip for it. */
+     * (a flat neighbour that counted would pull the mean up and refuse it). */
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); g_stub_zone_is_on_off[1] = true;
     g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 0.0f, 0.0f, 0.0f, 0.0f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
     G4C_ENDS(false, "an on/off neighbour (a vent zone, flat) is not evidence: the other neighbour's sag decides, finished short");
@@ -3125,6 +3144,26 @@ static void test_c10g4_executor(void)
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[0].faulted = true;
     g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
     G4C_FAULT(false, "the tripping zone is itself faulted: no peer-relative acceptance, today's test only, a fault");
+    /* LOSTTC-HOLD: a zone whose thermocouple is lost says nothing about the kiln: the end is judged with the zones that still measure (it used to turn every such trip into a fault) */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_active = true; s_exec.zones[1].actual_valid = false; s_exec.zones[1].actual_c = NAN;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 0.0f, 0.0f, 0.0f, 0.0f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_ENDS(true, "zone 1 lost its thermocouple, zone 2 sags with the tripping zone: finished short, not a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_active = true; s_exec.zones[1].actual_valid = false; s_exec.zones[1].actual_c = NAN;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.6f, 0.4f, -1.3f, -1.2f); g4c_set_climbs(2, 1.0f, 1.0f, 1.0f, 1.0f);
+    G4C_FAULT(true, "zone 1 lost, zone 2 climbs while the tripping zone sags: the odd one out, a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_active = true; s_exec.zones[1].actual_valid = false; s_exec.zones[1].actual_c = NAN; s_exec.g4_oncur_age_s[0] = 8.0f;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_FAULT(true, "zone 1 lost, the tripping zone's element shows no current: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_active = true; s_exec.zones[1].actual_valid = false; s_exec.zones[1].actual_c = NAN; s_exec.zones[2].actual_c = 860.0f;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_FAULT(true, "zone 1 lost, zone 2 reads 160 C lower: a fault");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_active = s_exec.zones[1].rt_g4 = true;
+    g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(2, 1.7f, 0.5f, -1.1f, -1.1f);
+    G4C_FAULT(true, "zone 1 is guard 4's own hand-off (a weak element), not a lost thermocouple: a fault, as before");
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].rt_g4 = false; s_exec.zones[1].rt_active = true; s_exec.zones[1].actual_valid = false; s_exec.zones[1].actual_c = NAN; s_exec.zones[2].faulted = true;
+    g4c_fill(0, g4c_reading);
+    G4C_FAULT(true, "zone 1 lost and zone 2 faulted: nobody measures beside the tripping zone, a fault");
+    s_exec.zones[1].rt_active = false; s_exec.zones[2].faulted = false;
 }
 /* TCTWO-ALONE: the last zone with a working thermocouple. The lost thermocouples come from the production calls (escalate_guard_trip -> ride-through, g4follow_try, ridethru_zone_reset), the plateau history from plateau_hist_tick. */
 static float tctwo_ramp(float t) { return 650.0f + 0.1f * t; } /* still climbing at 6 C/min: not a plateau */
@@ -3439,7 +3478,9 @@ static void test_g4climb_executor(void)
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.zones[1].actual_c = 850.0f;
     G4C_FAULT(false, "guard 1 without a sensor and a valid peer 170 C below: a fault");
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.zones[2].rt_active = true;
-    G4C_FAULT(false, "guard 1 without a sensor and a peer in thermocouple ride-through: a fault");
+    G4C_ENDS(false, "guard 1 without a sensor, one peer lost its thermocouple and the other has the same plateau: finished short, as in a kiln of two zones");
+    g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_HEATING_FAILED); s_exec.zones[2].rt_active = true; g4c_set_climbs(0, 1.8f, 0.6f, -1.2f, -1.2f); g4c_set_climbs(1, 1.0f, 1.0f, 1.0f, 1.0f);
+    G4C_FAULT(false, "the same, the zone that still measures climbs and the tripping one does not: a fault");
     g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_HEATING_FAILED); g4c_fill(0, g4c_frozen);
     G4C_FAULT(false, "guard 1 without a sensor and a reading that stopped abruptly: a fault");
     g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_HEATING_FAILED); j7w_feed(1198.0f, 0.0f, 300);
@@ -3469,7 +3510,7 @@ static void test_g4climb_executor(void)
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[1].actual_c = NAN;
     G4C_ENDS(false, "a peer with no valid reading is not far below");
     g4c_setup(&gs, 3, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.zones[2].rt_active = true;
-    G4C_FAULT(false, "a peer in thermocouple ride-through: a fault");
+    G4C_ENDS(false, "one peer lost its thermocouple, the other has the same plateau: finished short");
     /* a fitted sensor that delivered samples but never showed current (dead element from the start, or dead before a resume) is not 'no sensor' */
     g4c_setup(&gs, 1, false, THERMAL_GUARD_TRIP_DRIFT); s_exec.g4_sample_mask = 0x01u;
     G4C_FAULT(true, "guard 4, a fresh sensor that read 0 A all run (element dead from the start / before a resume): a fault");
@@ -7042,6 +7083,305 @@ static void rt_setup_three_zones(void)
     s_exec.zones[1].actual_c = NAN;
 }
 
+static float s_ltc_debt[3];
+static char *weld_read_stripped(const char *rel); /* defined with the weld report tests */
+static void ltc_relay(uint8_t zi, float share) /* the relay after a tick, on for that share of the time, spread evenly */
+{
+    s_ltc_debt[zi] += share;
+    s_exec.zones[zi].relay_commanded_on = s_ltc_debt[zi] >= 0.999f;
+    if (s_exec.zones[zi].relay_commanded_on) s_ltc_debt[zi] -= 1.0f;
+}
+/* LOSTTC-HOLD: n ticks of 1 s in the tick's own order (recovery tick, then the duties, then ridethru_pass1, then the relays): the relay of every zone still measuring is on for the share d[zi], the setpoint moves at
+ * rate C per hour. */
+#define LTC_PID_X 1.2f
+static void ltc_run(unsigned n, const float d[3], float rate_c_h)
+{
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    for (unsigned k = 0; k < n; k++) {
+        bool ok[MAX31856_CHANNEL_COUNT] = {0};
+        for (uint8_t zi = 0; zi < 3; zi++) ok[zi] = s_exec.zones[zi].actual_valid;
+        ridethru_recovery_tick(ok, 1.0f);
+        s_exec.target_c += rate_c_h / 3600.0f;
+        for (uint8_t zi = 0; zi < 3; zi++) {
+            zone_runtime_t *z = &s_exec.zones[zi];
+            z->effective_target_c = s_exec.target_c;
+            if (z->rt_active) { z->duty = 0.0f; continue; } /* as the tick does before ridethru_pass1 */
+            z->duty = z->pid_duty = LTC_PID_X * d[zi]; /* the PID duty differs from the relay's on share d: only the relay counts */
+        }
+        ridethru_pass1(want, 1000u);
+        for (uint8_t zi = 0; zi < 3; zi++) ltc_relay(zi, s_exec.zones[zi].rt_active ? s_exec.zones[zi].duty : d[zi]);
+    }
+}
+static void ltc_start(float behind_c) /* three measuring zones, each behind_c under the setpoint */
+{
+    rt_setup_three_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].actual_valid = true; s_exec.zones[zi].actual_c = s_exec.zones[zi].actual_cal_c = s_exec.target_c - behind_c; }
+}
+static void ltc_lose(uint8_t zi)
+{
+    s_exec.zones[zi].actual_valid = false;
+    s_exec.zones[zi].actual_c = NAN;
+    TEST_CHECK(escalate_guard_trip(zi, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") == false && s_exec.zones[zi].rt_active, "the loss rides through");
+}
+
+static void test_losttc_learned_ratio(void)
+{
+    TEST_SECTION("LOSTTC-HOLD -- a lost zone copies its reference's relay-on share times the ratio of the two mean shares before the loss (not the model ratio); a middle zone takes both neighbours; the reference set may change");
+    const float d[3] = {0.50f, 0.66f, 0.70f}; /* own 0.66 over the mean 0.60 of both neighbours = 1.1; the model ratio would be 1.25 */
+    ltc_start(0.0f);
+    ltc_run(300, d, 0.0f); /* before the means are full they are true means: the ratio is right early in a firing too */
+    TEST_CHECK_NEAR(s_exec.zones[1].rt_on_l, 0.66, 0.012, "the relay's on share, not the PID duty, and a true mean while it fills");
+    ltc_run(1200, d, 0.0f);
+    ltc_lose(1);
+    TEST_CHECK(s_exec.zones[1].rt_ref_mask == 0x05u && fabsf(s_exec.zones[1].rt_lr - 1.1f) < 0.01f, "reference = both neighbours, ratio 0.66 / 0.60");
+    const float d2[3] = {0.40f, 0.0f, 0.60f};
+    ltc_run(1200, d2, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.55, 0.01, "duty = what both neighbours give now (0.50) x 1.1, not 0.40 x 1.25");
+    const float d3[3] = {0.50f, 0.0f, 0.70f};
+    ltc_run(3600, d3, 0.0f);
+    ltc_lose(2); /* the upper reference is lost too */
+    ltc_run(1, d3, 0.0f);
+    TEST_CHECK(s_exec.zones[1].rt_ref_mask == 0x01u && fabsf(s_exec.zones[1].rt_lr - 1.32f) < 0.02f, "only zone 0 measures: the ratio is re-scaled by the means of the two reference sets");
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.66, 0.015, "the duty did not jump");
+    TEST_CHECK_NEAR(s_exec.zones[2].duty, 0.70, 0.015, "the second lost zone keeps its own duty too");
+    /* one odd tick of the reference when a set changes does not set the ratio (a return re-seeds a PID, a kick shows in its duty) */
+    s_exec.zones[2].actual_valid = true; s_exec.zones[2].actual_c = s_exec.zones[2].actual_cal_c = 600.0f;
+    s_exec.zones[2].rt_active = false;
+    const float d4[3] = {0.50f, 0.0f, 0.10f};
+    ltc_run(1, d4, 0.0f);
+    TEST_CHECK(s_exec.zones[1].rt_ref_mask == 0x05u && fabsf(s_exec.zones[1].rt_lr - 1.1f) < 0.02f, "back to both references: the ratio of the long means again");
+    /* the ratio is limited, and a zone at duty 0 or a reference under the floor teaches nothing: the model ratio */
+    const float dl[3] = {0.20f, 0.90f, 0.20f};
+    ltc_start(0.0f); ltc_run(1000, dl, 0.0f); ltc_lose(1);
+    TEST_CHECK_NEAR(s_exec.zones[1].rt_lr, 2.0, 1e-6, "at most 2");
+    const float df[3] = {0.05f, 0.30f, 0.05f};
+    ltc_start(0.0f); ltc_run(1000, df, 0.0f); ltc_lose(1);
+    TEST_CHECK(!isfinite(s_exec.zones[1].rt_lr), "reference mean duty under 0.1: no learned ratio");
+    ltc_run(1200, d2, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.40 * 1.25, 0.012, "falls back to the model ratio");
+    /* a zone guard 4 handed off ran at full power on a reading nobody trusts: no ratio is learned from it */
+    ltc_start(0.0f); ltc_run(1000, d, 0.0f);
+    s_exec.zones[1].rt_g4 = true;
+    TEST_CHECK(ridethru_try_enter(1) && !isfinite(s_exec.zones[1].rt_lr), "guard 4's hand-off uses the model ratio");
+    ridethru_zone_reset(&s_exec.zones[1]);
+    TEST_CHECK(!isfinite(s_exec.zones[1].rt_lr) && s_exec.zones[1].rt_on_l == 0.0f && s_exec.zones[1].rt_on == 0.0f && s_exec.zones[1].rt_on_pk == 0.0f && s_exec.zones[1].rt_learn_s == 0.0f && s_exec.zones[1].rt_rate == 0.0f, "a run start forgets all of it");
+}
+
+static void test_losttc_ratio_in_the_hold(void)
+{
+    TEST_SECTION("LOSTTC-HOLD -- a ratio learned on a ramp moves towards 1 as the setpoint slows down; one learned in a hold stays");
+    const float d[3] = {0.90f, 0.60f, 0.60f}; /* zone 0 needs 1.5 times zone 1 on the ramp */
+    ltc_start(0.0f);
+    ltc_run(3600, d, 150.0f);
+    ltc_lose(0);
+    TEST_CHECK_NEAR(s_exec.zones[0].rt_rate_loss * 3600.0f, 150.0, 0.5, "the setpoint's rate at the loss");
+    ltc_run(600, d, 150.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.90, 0.012, "the same ramp: the whole ratio");
+    ltc_run(7200, d, 75.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.75, 0.012, "half the rate: half of the ratio is left (1.25)");
+    ltc_run(7200, d, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.60, 0.012, "the hold: ratio 1");
+    ltc_start(0.0f);
+    ltc_run(3600, d, 0.0f);
+    ltc_lose(0);
+    ltc_run(3600, d, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.90, 0.012, "lost in a hold: the whole ratio");
+    /* the setpoint does not move while the firing is paused, and a step of it is not a rate */
+    ltc_start(0.0f);
+    ltc_run(3600, d, 100.0f);
+    s_exec.state = PROFILE_EXEC_PAUSED;
+    ltc_run(3600, d, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].rt_rate * 3600.0f, 100.0, 0.5, "a pause teaches nothing");
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.target_c -= 40.0f;
+    ltc_run(2, d, 100.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].rt_rate * 3600.0f, 100.0, 0.5, "nor does the step back after it");
+    s_exec.target_c += 40.0f;
+    ltc_run(2, d, 100.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].rt_rate * 3600.0f, 100.0, 0.5, "nor a step in a running firing");
+}
+
+/* Real heater windows of 60 s: the reference relays are on for the first share d of each window, every window phase_s after zone 0's; the lost zone renders its own through ridethru_pass1. Returns zone 1's on seconds. */
+static float ltc_windows(unsigned n, float d, unsigned phase_s, unsigned *pulses, unsigned *shortest_s)
+{
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    float on1 = 0.0f; unsigned run = 0u;
+    for (unsigned k = 0; k < n; k++) {
+        bool ok[MAX31856_CHANNEL_COUNT] = {0};
+        for (uint8_t zi = 0; zi < 3; zi++) ok[zi] = s_exec.zones[zi].actual_valid;
+        ridethru_recovery_tick(ok, 1.0f);
+        ridethru_pass1(want, 1000u);
+        for (uint8_t zi = 0; zi < 3; zi++) {
+            zone_runtime_t *z = &s_exec.zones[zi];
+            z->effective_target_c = s_exec.target_c;
+            z->relay_commanded_on = z->rt_active ? want[zi] : ((float)((k + (zi == 1u ? 0u : phase_s)) % 60u) < 60.0f * d);
+        }
+        const bool on = s_exec.zones[1].relay_commanded_on;
+        if (on) { on1 += 1.0f; run++; }
+        if (!on && run > 0u) { if (pulses) (*pulses)++; if (shortest_s && run < *shortest_s) *shortest_s = run; run = 0u; }
+    }
+    return on1;
+}
+static void test_losttc_whole_windows(void)
+{
+    TEST_SECTION("LOSTTC-HOLD -- the shares take whole heater windows: the lost zone gets the reference's share wherever its own window starts, and a share under the shortest pulse is given as pulses, not dropped");
+    static const unsigned ph[4] = {0u, 20u, 31u, 45u};
+    for (unsigned p = 0; p < 4u; p++) {
+        ltc_start(0.0f);
+        for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].heater_cfg.window_ms = 60000u;
+        (void)ltc_windows(1800u, 0.5f, ph[p], NULL, NULL);
+        ltc_lose(1);
+        (void)ltc_windows(600u, 0.5f, ph[p], NULL, NULL);
+        const float on = ltc_windows(3600u, 0.5f, ph[p], NULL, NULL);
+        TEST_CHECK_NEAR(on / 3600.0f, 0.50, 0.018 /* one tick in a window */, "the lost zone's relay is on for the share of its references (a mean fed every second gave 0.46 to 0.54, by the place of its window)");
+    }
+    ltc_start(0.0f);
+    for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].heater_cfg.window_ms = 60000u;
+    (void)ltc_windows(1800u, 0.5f, 20u, NULL, NULL);
+    ltc_lose(1);
+    (void)ltc_windows(3600u, 0.08f, 20u, NULL, NULL);
+    unsigned pulses = 0u, shortest = 9999u;
+    const float on = ltc_windows(7200u, 0.08f, 20u, &pulses, &shortest);
+    TEST_CHECK_NEAR(on / 7200.0f, 5.0 / 60.0, 0.006, "references on 5 s in every 60 s: the lost zone gets the same heat");
+    TEST_CHECK(shortest >= 10u && pulses >= 50u && pulses <= 62u, "in pulses of at least 10 s");
+    /* a shortest off time that does not fit beside the shortest pulse (30 s window, 25 s off): the heater gives the whole window */
+    ltc_start(0.0f);
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].heater_cfg.window_ms = 30000u; s_exec.zones[zi].heater_cfg.min_off_ms = 25000u; }
+    (void)ltc_windows(1800u, 0.5f, 20u, NULL, NULL);
+    ltc_lose(1);
+    (void)ltc_windows(3600u, 0.08f, 20u, NULL, NULL);
+    const float on_w = ltc_windows(14400u, 0.08f, 20u, NULL, NULL);
+    TEST_CHECK_NEAR(on_w / 14400.0f, 5.0 / 60.0, 0.008, "the same heat in whole windows (three times as much when the owed time was counted as one shortest pulse)");
+    (void)ltc_windows(3600u, 0.5f, 20u, NULL, NULL);
+    const float on_h = ltc_windows(14400u, 0.5f, 20u, NULL, NULL);
+    TEST_CHECK_NEAR(on_h / 14400.0f, 0.50, 0.02, "a share of a half too: every second window (full power for good when only the short shares were owed)");
+}
+
+/* The lead back-off (weak_release_lead_tick) lowers a zone's heat because another zone is behind. */
+static void test_losttc_lead_backoff(void)
+{
+    TEST_SECTION("LOSTTC-HOLD -- the share a zone gives while the lead back-off holds it back teaches nothing: not as the reference of a lost zone, not as the lost zone's own share");
+    const float free3[3] = {1.0f, 0.80f, 1.0f}, ref_held[3] = {0.40f, 0.0f, 1.0f}, own_held[3] = {1.0f, 0.40f, 1.0f};
+    ltc_start(0.0f); ltc_run(2000, free3, 0.0f); ltc_lose(1);
+    ltc_run(10, free3, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.80, 0.012, "setup: the learned ratio 0.80");
+    s_exec.zones[0].lead_backoff_c = -17.0f;
+    ltc_run(3600, ref_held, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.80, 0.012, "zone 0 is held back for zone 2: the lost zone keeps its heat");
+    s_exec.zones[0].lead_backoff_c = 0.0f;
+    ltc_run(3600, ref_held, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.80 * 0.70, 0.012, "the same share without a back-off is a lower need: it is copied");
+    ltc_start(0.0f); ltc_run(2000, free3, 0.0f);
+    s_exec.zones[1].lead_backoff_c = -17.0f;
+    ltc_run(3600, own_held, 0.0f);
+    ltc_lose(1);
+    TEST_CHECK_NEAR(s_exec.zones[1].rt_lr, 0.80, 0.012, "lost while it was held back itself: the ratio from before the back-off");
+    /* on time owed by an earlier loss is not paid in the next one */
+    ltc_start(0.0f); ltc_run(2000, free3, 0.0f);
+    s_exec.zones[1].rt_owe_s = 19.0f;
+    ltc_lose(1);
+    TEST_CHECK(s_exec.zones[1].rt_owe_s == 0.0f, "a new loss owes nothing");
+}
+
+static void test_losttc_kiln_at_its_limit(void)
+{
+    TEST_SECTION("LOSTTC-HOLD -- with the references at full power and behind the setpoint a lost zone gives the most it gave in this firing, not a share of a duty that cannot rise; the ramp waits for it as for a measured zone");
+    const float hi[3] = {1.0f, 0.90f, 1.0f}, lo[3] = {1.0f, 0.60f, 1.0f};
+    ltc_start(0.0f); ltc_run(2000, hi, 0.0f); ltc_run(7200, lo, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].rt_on_pk, 0.90, 1e-2, "the highest long mean of the firing");
+    ltc_lose(1);
+    ltc_run(10, lo, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.60, 0.012, "references at full power but on the setpoint: the learned ratio");
+    s_exec.zones[0].actual_c = s_exec.target_c - 20.0f;
+    ltc_run(1, lo, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.60, 0.012, "one reference behind, the other not: the learned ratio");
+    s_exec.zones[2].actual_c = s_exec.target_c - 20.0f;
+    ltc_run(1, lo, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.90, 0.012, "both behind at full power: the most it gave before");
+    bool w[MAX31856_CHANNEL_COUNT] = {0};
+    s_exec.zones[0].lead_backoff_c = s_exec.zones[2].lead_backoff_c = -20.0f; /* the lead back-off lowered their own setpoints to the lagging reading */
+    ridethru_pass1(w, 1000u);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.90, 0.012, "the kiln is still behind the shared setpoint: still the most it gave");
+    s_exec.zones[0].lead_backoff_c = s_exec.zones[2].lead_backoff_c = 0.0f;
+    for (int up = 150; up <= 250; up += 100) { /* the same kiln that much hotter */
+        const float t0 = s_exec.target_c;
+        s_exec.target_c += (float)up;
+        for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].effective_target_c = s_exec.target_c;
+        ridethru_pass1(w, 1000u);
+        TEST_CHECK_NEAR(s_exec.zones[1].duty, up == 150 ? 0.90 : 1.0, 0.012, "150 C above the loss: the most it gave; 250 C above: that says nothing about its need there, full power like its references");
+        s_exec.target_c = t0;
+        for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].effective_target_c = t0;
+    }
+    ridethru_pass1(w, 1000u);
+    bool lock_ok = true;
+    s_exec.zones[0].actual_c = s_exec.zones[2].actual_c = s_exec.target_c - EXEC_RAMP_LOCK_BAND_C(1) - 10.0f;
+    ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok, "the lost zone had power left at the loss: it is not taken for a zone that is behind");
+    /* the lost zone at full power, its reference not, another zone still at its limit */
+    const float o[3] = {1.0f, 0.60f, 1.0f};
+    ltc_start(20.0f); s_exec.zones[1].actual_c = s_exec.target_c;
+    ltc_run(2000, o, 0.0f); ltc_lose(0);
+    ltc_run(10, (const float[3]){0.0f, 0.40f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 1.0, 1e-3, "zone 2 is still at full power and behind: the lost zone stays at the power it had");
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok, "the working zones' mean is 10 C behind, inside the band: the ramp runs");
+    s_exec.zones[1].actual_c = s_exec.target_c - 20.0f; s_exec.zones[2].actual_c = s_exec.target_c - 40.0f;
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok, "their mean is 30 C behind, but zone 1 has power left: the ramp runs, only a higher setpoint makes it use that power (held, the setpoint never moved again and the kiln stayed 25 C under it for 60 hours)");
+    const float ema1 = s_exec.zones[1].rt_duty_ema;
+    s_exec.zones[1].rt_duty_ema = 1.0f;
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(!lock_ok, "every working zone at full power and 30 C behind: the ramp waits");
+    s_exec.state = PROFILE_EXEC_PAUSED; lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok, "only in a running firing");
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.zones[1].rt_duty_ema = ema1;
+    s_exec.zones[2].actual_c = s_exec.target_c - 2.0f;
+    ltc_run(1200, (const float[3]){0.0f, 0.40f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.40 * 1.0 / 0.60, 0.012, "no working zone behind any more: the learned ratio");
+    /* lost before a ratio could be learned: it copies its neighbour, and both at full power and behind is the kiln's limit too */
+    ltc_start(20.0f); ltc_run(290, o, 0.0f); ltc_lose(0);
+    TEST_CHECK(!s_exec.zones[0].rt_own_rail && !isfinite(s_exec.zones[0].rt_lr), "under 5 minutes: nothing known about its own need");
+    g_stub_model_k_dc[0] = g_stub_model_k_dc[1]; /* the model ratio is 1 */
+    s_exec.zones[2].actual_c = s_exec.target_c - 40.0f;
+    ltc_run(2000, (const float[3]){0.0f, 0.60f, 1.0f}, 0.0f);
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok && s_exec.zones[0].duty < 0.9f, "its neighbour has power left: the ramp does not wait for the lost zone");
+    ltc_run(900, (const float[3]){0.0f, 1.0f, 1.0f}, 0.0f);
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(!lock_ok && !s_exec.zones[0].rt_own_rail, "at full power now: the ramp waits, before a quarter of an hour of it counts as its need");
+    ltc_run(4000, (const float[3]){0.0f, 1.0f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 1.0, 0.012, "at full power like its neighbour");
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(!lock_ok, "the working zones' mean is 30 C behind: the ramp waits");
+    TEST_CHECK(s_exec.zones[0].rt_own_rail, "a lost zone that needed full power for a quarter of an hour");
+    ltc_run(2000, (const float[3]){0.0f, 0.60f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 1.0, 0.03, "its neighbour has power left again, zone 2 is still at its limit: it stays at the most it gave");
+    s_exec.zones[2].actual_c = s_exec.target_c;
+    ltc_run(2000, (const float[3]){0.0f, 0.60f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.60, 0.012, "no zone behind: the copy again");
+    /* guard 4's hand-off (a weak element at full power): it only follows, and the ramp does not wait for it */
+    s_exec.zones[2].actual_c = s_exec.target_c - 40.0f; s_exec.zones[0].rt_g4 = true;
+    ltc_run(2000, (const float[3]){0.0f, 0.60f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.60, 0.012, "a handed-off zone keeps the copy");
+    ltc_run(2000, (const float[3]){0.0f, 1.0f, 1.0f}, 0.0f);
+    lock_ok = true; ridethru_lock_hold(&lock_ok);
+    TEST_CHECK(lock_ok, "and does not hold the ramp");
+    /* nothing learned and a stored model that says half of the neighbour's share: the most it gave (nothing yet) says nothing, so at the kiln's limit it gives full power like its references */
+    ltc_start(20.0f); ltc_run(200, o, 0.0f); ltc_lose(0);
+    g_stub_model_k_dc[0] = 2.0f * g_stub_model_k_dc[1];
+    s_exec.zones[1].actual_c = s_exec.target_c;
+    ltc_run(1500, (const float[3]){0.0f, 1.0f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 0.50, 0.012, "on the setpoint: the model's half");
+    s_exec.zones[1].actual_c = s_exec.zones[2].actual_c = s_exec.target_c - 40.0f;
+    ltc_run(5, (const float[3]){0.0f, 1.0f, 1.0f}, 0.0f);
+    TEST_CHECK_NEAR(s_exec.zones[0].duty, 1.0, 1e-3, "both behind at full power: full power, not half (the whole kiln ended 4.5 cones low)");
+    char *ex = weld_read_stripped("profile_executor.c"); /* the tick has no host seam: its place in it is read */
+    const char *wr = ex ? strstr(ex, "weak_release_exec_tick(&s_exec") : NULL, *lh = wr ? strstr(wr, "ridethru_lock_hold(&lock_ok);") : NULL, *st = wr ? strstr(wr, "s_exec.ramp_lock_held = !lock_ok;") : NULL;
+    TEST_CHECK(lh && st && lh < st, "the tick calls it after the weak-zone release and before the lock's result is stored");
+    free(ex);
+}
+
 static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
 {
     TEST_SECTION("decision 71 -- a dead zone TC with another zone TC working rides through (no GLOBAL, no safety-link fault); the last TC lost keeps FAULTED + the fault");
@@ -7068,18 +7408,18 @@ static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
                    ridethru_pick_neighbor(1, 0x00, 3) < 0, "neighbour pick: nearest working, lower index on a tie, none when nothing works");
     TEST_CHECK((ridethru_mask() & 0x02) != 0, "the status mask names the zone");
 
-    // no valid model on the faulted zone (and, separately, on the neighbour): option C, heat off, never a 1:1 copy
+    // no valid model on the faulted zone (and, separately, on the neighbour) and no learned ratio: the neighbour's own duty, not no heat (LOSTTC-HOLD: a zone without heat ends more than 100 cones under)
     g_stub_model_k_dc[1] = 0.0f;
     g_stub_model_tau_s[1] = 0.0f;
     s_exec.zones[1].rt_ratio_nb = -1;
     s_exec.zones[0].duty = 0.40f;
     ridethru_pass1(want, 1000u);
-    TEST_CHECK(s_exec.zones[1].duty == 0.0f && s_exec.zones[1].rt_no_model && !want[1], "no model on the faulted zone: duty 0");
+    TEST_CHECK(fabsf(s_exec.zones[1].duty - 0.40f) < 1e-6f && !s_exec.zones[1].rt_no_model, "no model on the faulted zone: the neighbour's duty");
     g_stub_model_k_dc[1] = 800.0f; g_stub_model_tau_s[1] = 600.0f;
     g_stub_model_dead_s[0] = 0.0f; /* the neighbour's dead time is missing */
     s_exec.zones[1].rt_ratio_nb = -1;
     ridethru_pass1(want, 1000u);
-    TEST_CHECK(s_exec.zones[1].duty == 0.0f && s_exec.zones[1].rt_no_model, "no valid model on the neighbour: duty 0");
+    TEST_CHECK(fabsf(s_exec.zones[1].duty - 0.40f) < 1e-6f && !s_exec.zones[1].rt_no_model, "no valid model on the neighbour: the neighbour's duty");
 
     // the last working TC lost: the unchanged GLOBAL path
     rt_setup_three_zones();
@@ -16334,6 +16674,7 @@ static void j7d_tick(j7d_t *d, bool j7_ok)
         if (escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid for 3 consecutive reads")) d->escalated_true = true;
     }
     if (s_exec.state != PROFILE_EXEC_RUNNING || z->faulted || g_set_fault_source_calls != 0 || s_exec.global_fault_source != 0) d->fault_seen = true;
+    for (uint8_t k = 0; k < 3; k++) ltc_relay(k, s_exec.zones[k].duty); /* what the relays do with the duties */
 }
 
 static void j7d_run(j7d_t *d, unsigned secs, bool j7_ok)
@@ -23767,6 +24108,7 @@ static void rtnocap_run_s(int seconds, const bool *ok, uint8_t zi)
     for (int i = 0; i < seconds; i++) {
         ridethru_recovery_tick(ok, 1.0f);
         if (s_exec.state == PROFILE_EXEC_RUNNING) (void)ridethru_maxtemp_tick(zi, 590.0f, ok[zi]);
+        for (uint8_t k = 0; k < 3; k++) ltc_relay(k, s_exec.zones[k].duty); /* what the relays do with the duties */
     }
 }
 
@@ -24042,13 +24384,13 @@ static void test_d71_review_fixes(void)
         TEST_CHECK(ain.failsafe_override, "an aux following a ride-through zone: relay off");
     }
     g_stub_zone_is_on_off[1] = false;
-    /* LOW-7: u_ff <= 0 (setpoint at or below ambient) is duty 0, never a 1:1 copy. */
+    /* LOW-7: u_ff <= 0 (setpoint at or below ambient) is no model: the neighbour's duty, which its own PID sets for that setpoint. */
     rt_setup_three_zones();
     s_exec.target_c = 15.0f;
     for (int i = 0; i < 3; i++) s_exec.zones[i].effective_target_c = 15.0f;
     (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
     ridethru_pass1(want, 1000u);
-    TEST_CHECK(s_exec.zones[1].duty == 0.0f && s_exec.zones[1].rt_no_model, "u_ff <= 0: duty 0");
+    TEST_CHECK(fabsf(s_exec.zones[1].duty - s_exec.zones[0].duty) < 1e-6f, "u_ff <= 0: the neighbour's duty");
     /* LOW-9: resume restarts the recovery debounce. */
     rt_setup_three_zones();
     (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
@@ -28060,6 +28402,11 @@ void run_test_profile_executor_prestart(void)
     test_d70_uninitialized_bus_fails_closed();
     test_d71_pid_required_to_start();
     test_d71_ridethru_enter_follow_and_last_tc_lost();
+    test_losttc_learned_ratio();
+    test_losttc_ratio_in_the_hold();
+    test_losttc_whole_windows();
+    test_losttc_lead_backoff();
+    test_losttc_kiln_at_its_limit();
     test_tcgap_rule_b_keeps_pid_state();
     test_tcgap_neighbour_shield();
     test_tcgap_rule_b_source_pins();

@@ -5228,7 +5228,7 @@ function rideThroughNoteHtml(z, runState) {
     ? "the safety board's thermocouple (J7) is lost; the firing continues on the other thermocouples; fix the connector before the next firing"
     : (z.rt === 1 && z.rtf >= 0)
     ? 'thermocouple failed; following ' + zoneName(z.rtf)
-    : 'thermocouple failed; heat off (no model)';
+    : 'thermocouple failed; this zone follows no other zone' + (z.relay_on ? '' : ' and is switched off now'); /* also a zone that is only measured, switched off or on an on/off rule */
   return '<div class="row fault kc-live-value">' + who + ': ' + txt + '</div>';
 }
 

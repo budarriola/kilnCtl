@@ -746,7 +746,7 @@ typedef struct {
     bool     tc_held;         /* tcdrop: this tick's reading of the zone is a held (last trusted) value; set by the control tick, read by guards 7/3 and the autotune snapshot */
     uint8_t  rt_faults;       /* ride-through entries this firing */
     int8_t   rt_follow;       /* zone followed last tick, -1 = none (heat off) */
-    bool     rt_no_model;     /* this zone or its neighbour has no valid persisted model: heat off (option C) */
+    bool     rt_no_model;     /* no heat to drive from a neighbour (monitor-only, on/off or OFF zone, or nothing to follow) */
     float    rt_recover_s;    /* continuous valid-reading time toward the 30 s recovery debounce */
     float    rt_lat_ref_c;    /* latched zone: reading when its plausible streak began (a reading that never moves is not taken back) */
     bool     rt_lat_moved;    /* latched zone: the reading changed during the streak */
@@ -759,6 +759,21 @@ typedef struct {
     float    rt_gap_s;        /* age of the frozen PID state: grows while in ride-through, repaid 1 s per s of normal running (floor 0), so repeated gaps add up unless the zone ran normally in between */
     bool     rt_gap_forget;   /* something re-based or reset this zone's PID during the gap (a pause, a gain/model/mode reload): the return re-seeds as before */
     float    rt_ref_c;        /* last live calibrated reading while the zone ran normally: the plausibility reference of a return with no working neighbour */
+    /* LOSTTC-HOLD (docs/sim/LOSTTC_HOLD_STUDY.md): owner ridethru_*(), rt_learn_tick() writes the means and the peak, ridethru_try_enter() the values frozen at the loss (rt_own_rail can still be set by rt_learn_tick()), ridethru_pass1() the rest. */
+    float    rt_lr;           /* learned ratio of this zone's mean relay-on share to that of its reference zones before the loss (NaN = none: the model ratio is used) */
+    float    rt_on_l;         /* the relay's on share (the heat the zone really got; a PID duty of 0.60 can deliver 0.50), mean over RT_LEARN_TAU_S */
+    float    rt_on;           /* the same over RT_ON_TAU_S: what a reference zone gives now */
+    float    rt_on_pk;        /* the highest rt_on_l of this firing (after one full RT_LEARN_TAU_S) */
+    float    rt_learn_s;      /* how long the means have been filling (stops at RT_LEARN_TAU_S) */
+    float    rt_rate;         /* mean of the commanded setpoint's rate over the same time, C per second */
+    float    rt_rate_loss;    /* rt_rate at the loss */
+    float    rt_sp_loss;      /* the setpoint at the loss */
+    float    rt_learn_sp;     /* the setpoint of the last tick (NaN = none) */
+    float    rt_acc_on_s, rt_acc_s; /* the relay's on time and the time of the heater window being counted: the two on shares take whole windows only (rt_learn_tick) */
+    float    rt_owe_s;        /* on time a copied share under the shortest pulse still owes (rt_render_share) */
+    uint8_t  rt_ref_mask;     /* the measuring zones the copied duty comes from (the nearest one on each side); a change re-scales rt_lr */
+    bool     rt_own_rail;     /* the zone was at full power at the loss, or for a mean of RT_LEARN_TAU_S since */
+    bool     rt_limit;        /* this tick the lost zone stands in for a kiln at its power limit (rt_at_limit) */
     /* TCGAP rule F: a zone with no other working thermocouple holds its own mean PID duty for a limited time before the guard 6/7 fault. */
     float    rt_duty_ema;     /* mean of the zone's PID duty over the last few minutes (RT_DUTY_EMA_TAU_S), updated only while it runs normally */
     bool     rt_solo;         /* in the own-duty hold */
@@ -2109,6 +2124,17 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
 #define RT_MAX_FAULTS 3u            /* more than this many entries in one firing latches ride-through */
 #define RT_RATIO_MIN 0.5f
 #define RT_RATIO_MAX 1.5f
+#define RT_LR_MIN 0.5f /* LOSTTC-HOLD: limits of the learned ratio */
+#define RT_LR_MAX 2.0f
+#define RT_LR_REF_FLOOR 0.1f /* the reference's mean duty must be above this for a ratio to mean anything */
+#define RT_LEARN_TAU_S 900.0f /* the means behind the learned ratio: long enough that the corner between two segments or a zone catching up does not set it */
+#define RT_LEARN_MIN_S 300.0f /* a loss earlier than this in a firing (or after a restart in mid-firing) teaches nothing: a few relay windows say nothing about a ratio */
+#define RT_ON_TAU_S 180.0f /* what a reference zone gives now: several relay windows */
+#define RT_LR_PULL 1.0f /* the part of (ratio - 1) that goes away when the setpoint stands still after a loss on a ramp */
+#define RT_RATE_MIN_C_S (5.0f / 3600.0f) /* a loss under this rate was a loss in a hold: the ratio is a hold ratio already */
+#define RT_PK_FAR_C 200.0f /* the most a lost zone used says nothing about its need more than this above the temperature of the loss */
+#define RT_LIMIT_DUTY 0.97f /* a zone at full power: the mean rt_duty_ema */
+#define RT_LIMIT_BEHIND_C 5.0f /* and this far under its setpoint */
 #define RT_GAP_KEEP_MAX_S 3600.0f  /* TCGAP rule B: a return after a gap this long or shorter keeps the PID state; a longer gap re-seeds at the copied duty */
 #define RT_SOLO_HOLD_S 100.0f       /* TCGAP rule F: own-duty hold of a zone with no other working thermocouple */
 #define RT_SOLO_HOLD_J7_S 30.0f     /* the same when the zone reads the safety board's own thermocouple (its processor trips S5 after 60 s blind) */
@@ -2132,6 +2158,8 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms);
 void ridethru_recovery_tick(const bool *sensor_ok, float dt_s);
 /* Drops ride-through zones from the ramp-lock result (their dead reading must not hold the schedule). */
 void ridethru_filter_lock(bool *lock_ok, uint8_t *lagging);
+/* LOSTTC-HOLD: the ramp still waits when a lost zone at full power stands in a kiln at its power limit. After weak_release_exec_tick. */
+void ridethru_lock_hold(bool *lock_ok);
 uint8_t ridethru_mask(void);
 /* The tick's per-zone guard gate: false (no guard runs) for a TC-less on/off zone or a ride-through zone (its guards 1-4, 6-8 need the dead TC).
  * The tick calls thermal_guard_tick() only when this is true. Seam for the host test. */

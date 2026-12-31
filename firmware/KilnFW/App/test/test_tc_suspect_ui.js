@@ -91,7 +91,8 @@ vm.runInContext([fn(ZONES, 'tcSuspectBannerHtml'), fn(ZONES, 'tcSuspectChecked')
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, faulted: true }) === '', 'no ride-through note next to a FAULTED zone');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('following Top &lt;b&gt;') !== -1, 'decision 71: the note names the followed zone, escaped');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('Own &lt;i&gt;:') !== -1, 'decision 71: the failed zone name is escaped too');
-  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1 }).indexOf('heat off (no model)') !== -1, 'decision 71: heat off note');
+  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1 }).indexOf('thermocouple failed; this zone follows no other zone and is switched off now') !== -1, 'decision 71: heat off note');
+  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 2, rtf: -1, relay_on: true }).indexOf('switched off') === -1, 'LOSTTC-HOLD: an on/off zone whose relay is on is not said to be off');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1 }).indexOf("the safety board's thermocouple (J7) is lost") !== -1, 'j7ride: a J7 zone ride-through note says so in plain words');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1 }).indexOf('fix the connector before the next firing') !== -1, 'j7ride: the J7 note tells the operator what to do');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('J7') === -1, 'j7ride: an ordinary zone note never mentions J7');
