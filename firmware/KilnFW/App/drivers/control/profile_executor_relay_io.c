@@ -2750,6 +2750,18 @@ J7W_NOINLINE bool exec_zone_reading_doubted(uint8_t zi, float meas_c)
     return s_exec.zones[zi].ds_marked || s_exec.zones[zi].guard_state.frozen_elapsed_s >= 300.0f || (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true));
 }
 
+/* G4WORN-STEEP (docs/sim/G4STEEP_STUDY.md): a kiln with peers whose zones all fall together within what lost power explains: a worn kiln, finished short.
+ * While SAGCT waits out a mains sag all zones fall together too: the rule leaves the trip to sagct_put_off (asked after this end), which carries a healthy firing through. The first test below is that function's own
+ * condition, so the rule speaks only for a trip that is not put off (the kiln fell further than the sag explains, or the zone has no reference).
+ * Guard 4 only: a guard 1 trip of a thermocouple that slides 1 C per minute on a strong kiln with held-back peers looks the same, and the end put off by the lead back-off heated on (true +3.8 became +4.8 cones).
+ * peer_mean_c / peer_best_c = the peers' mean and best last 10 minute climb. noinline: off the executor's deep path. */
+J7W_NOINLINE static bool steep_kiln_end(uint8_t zi, const thermal_guard_state_t *gs, float peer_mean_c, float peer_best_c, float meas_c)
+{
+    float climb[4];
+    if (gs->reason != THERMAL_GUARD_TRIP_DRIFT || (s_exec.sagct.hold && s_exec.sagct.z[zi].ref > 0.0f && !exec_zone_reading_doubted(zi, meas_c)) || !plateau_climbs(&s_exec.plateau[zi], climb)) return false;
+    return plateau_steep_kiln(climb, peer_mean_c, peer_best_c, exec_zone_natural_cool_rate(&s_exec.zones[zi], meas_c, s_exec.ambient_c));
+}
+
 bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c)
 {
     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
@@ -2768,11 +2780,11 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
         if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_peers_ok(zi)) return false;
         if (!((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c))
               || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c, have_peers ? peer_best : NAN))) {
-            const defer_sag_t sag = have_peers ? DEFER_SAG_FAULT : defer_sag_verdict(zi, gs, ct_ev, meas_c); /* G4SAG-R2 H2: with peers the peer-relative test above is the evidence (a zone that falls alone while they climb is a sliding thermocouple) */
+            const defer_sag_t sag = !have_peers ? defer_sag_verdict(zi, gs, ct_ev, meas_c) : steep_kiln_end(zi, gs, peer_climb[3], peer_best, meas_c) ? DEFER_SAG_END : DEFER_SAG_FAULT; /* G4SAG-R2 H2: with peers the peer-relative tests are the evidence (a zone that falls alone while they climb is a sliding thermocouple) */
             if (sag != DEFER_SAG_FAULT && !leadback_verdict_valid(zi) && j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* the test below, asked before the heat is left on for a wait of an unqualified zone: a usable safety thermocouple that says the zone reads false-low keeps the fault at once. A qualified zone keeps its one put-off (DEFER_SAG_WAIT) without it, as before: a door that cools the safety thermocouple 35 C more than the zone for some minutes is no fault */
             if (sag == DEFER_SAG_WAIT) { thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; }
             if (sag != DEFER_SAG_END) return false;
-            if (!leadback_verdict_valid(zi) && sagw_hold(zi, gs, meas_c)) return false; /* G4SAG-WAIT: the dip may be over soon: the ending is put off, heat on */
+            if (!have_peers && !leadback_verdict_valid(zi) && sagw_hold(zi, gs, meas_c)) return false; /* G4SAG-WAIT: the dip may be over soon: the ending is put off, heat on */
             unq_sag = !leadback_verdict_valid(zi);
         }
     }

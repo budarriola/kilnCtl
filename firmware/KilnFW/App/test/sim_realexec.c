@@ -750,6 +750,17 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         prof.segments[k] = zone_ramp_seg(row->target[k], row->rate[k], (uint32_t)(row->hold_s[k] / 60.0f + 0.5f));
         if (row->target[k] > peak) peak = row->target[k], peak_seg = k;
     }
+    for (const char *q = getenv("RX_VENT"); q != NULL && *q != '\0';) { /* default off: RX_VENT=<before segment>:<1 on, 0 off>:<minutes>:<1 = the profile waits>[,...]: vent or fan steps on relay 1 (no zone uses it), put in one after the other, so a later number counts the steps before it */
+        int at = -1, on = 0, mins = 0, wait = 0;
+        if (sscanf(q, "%d:%d:%d:%d", &at, &on, &mins, &wait) != 4 || at < 0 || at > prof.segment_count || prof.segment_count >= PROFILE_MAX_SEGMENTS) { printf("RX_VENT: cannot read %s\n", q); return false; }
+        memmove(&prof.segments[at + 1], &prof.segments[at], (size_t)(prof.segment_count - at) * sizeof(prof.segments[0]));
+        memset(&prof.segments[at], 0, sizeof(prof.segments[0]));
+        prof.segments[at].seg_kind = PROFILE_SEG_KIND_RELAY_IO, prof.segments[at].io_target = 1, prof.segments[at].io_state = (uint8_t)on, prof.segments[at].io_blocking = (uint8_t)wait, prof.segments[at].dwell_min = (uint32_t)mins;
+        prof.segment_count++;
+        if (at <= peak_seg) peak_seg++;
+        q = strchr(q, ',');
+        if (q != NULL) q++;
+    }
     snprintf(prof.name, sizeof(prof.name), "%.20s", row->name);
 
     warm_start_test_setup(&prof, p.ambient_c);
@@ -2209,14 +2220,16 @@ static int rx_selfcheck(void)
     {
         static const char *const g4w_plant = "RXPLANT variant 5 ctot 22000 ct 1 maxramp 300\n";
         static const char *const g4w_z = "RXZ %d kp 0.0371 ki 0.0001 kd 0.7476 dtau 30 b 1 range 25 derive 1 ffon 0 k 0 tau 0 dead 0 fzon 0 fit_t 0 fit_a 0 lsrc 0 alpha 0 beta 0 tamb 0 tlo 0 thi 0\n";
-        static const struct { const char *pwr, *prof, *what; int idx; } g4w[2] = {
+        static const struct { const char *pwr, *prof, *what; int idx; const char *plant; } g4w[3] = {
             {"RX_PWR_X=0.9", "RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 0.997895115 n 2 | 150 1112.79333 0 60 1212.79333 600 | h10 cone 6\n", "elements at 90 percent, cone 6", 15},
-            {"RX_PWR_X=1.0", "RXPROF 16 cone 33 xc 33 lpc 0.516750028 planf 0.999995235 n 3 | 80 120 3600 100 1176.18384 0 60 1276.18384 600 | h10 cone 10\n", "full power, cone 10 (G4SAG-C10)", 16}};
+            {"RX_PWR_X=1.0", "RXPROF 16 cone 33 xc 33 lpc 0.516750028 planf 0.999995235 n 3 | 80 120 3600 100 1176.18384 0 60 1276.18384 600 | h10 cone 10\n", "full power, cone 10 (G4SAG-C10)", 16, NULL},
+            /* G4WORN-STEEP (docs/sim/G4STEEP_STUDY.md): the weaker ok_3z kiln (variant 3) at 88 percent, cone 6 hold 10: the zones fall together at their rail (top zone -2.3, peers -3.5 to -4.1 per 10 minutes, better than the best peer by 1.2 C), guard 4 faulted it at 10.7 h; every zone sagging within the natural cooling it ends finished, -0.4 / +0.2 / -1.2 */
+            {"RX_PWR_X=0.88", "RXPROF 15 cone 29 xc 29 lpc 0.604096545 planf 0.997895115 n 2 | 150 1112.79333 0 60 1212.79333 600 | h10 cone 6\n", "ok_3z at 88 percent, cone 6 (G4WORN-STEEP)", 15, "RXPLANT variant 3 ctot 22000 ct 1 maxramp 300\n"}};
         const char *fp = "rx_selfcheck_g4worn.tmp";
-        for (int k = 0; k < 2; k++) {
+        for (int k = 0; k < 3; k++) {
             FILE *ff = fopen(fp, "w");
             if (ff) {
-                fputs(g4w_plant, ff);
+                fputs(g4w[k].plant != NULL ? g4w[k].plant : g4w_plant, ff);
                 for (int z = 0; z < 3; z++) fprintf(ff, g4w_z, z);
                 fputs(g4w[k].prof, ff);
                 fclose(ff);

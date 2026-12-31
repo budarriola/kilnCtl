@@ -2924,6 +2924,55 @@ static void test_pauselim_plateau_end_waits(void)
     s_exec.paused_run = false;
 }
 
+/* G4WORN-STEEP, the executor's side: a worn kiln that heated, slowed down and now falls as a whole. s_steep_c = what a zone climbs in each of its last four 10 minute windows. */
+static float s_steep_c[4];
+static float g4c_steep(float t)
+{
+    float v = 650.0f + 0.1f * fminf(t, 4800.0f);
+    for (int k = 0; k < 4; k++) v += s_steep_c[k] * fmaxf(0.0f, fminf(1.0f, (t - 4800.0f - 600.0f * (float)k) / 600.0f));
+    return v;
+}
+static void g4c_steep_setup_for(thermal_guard_state_t *gs, bool sensor, thermal_guard_trip_t reason, float own_c, float best_c, float other_c)
+{
+    const float last[3] = {own_c, best_c, other_c};
+    g4c_setup(gs, 3, sensor, reason);
+    s_exec.paused_run = false; s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u; s_exec.lb_defer_tick = false; memset(&s_exec.sagct, 0, sizeof(s_exec.sagct)); s_exec.ambient_c = 25.0f;
+    for (uint8_t zi = 0; zi < 3; zi++) { s_steep_c[0] = 4.0f; s_steep_c[1] = 4.0f; s_steep_c[2] = 2.0f; s_steep_c[3] = last[zi]; s_exec.zones[zi].tc_held = false; g4c_fill(zi, g4c_steep); }
+}
+static void g4c_steep_setup(thermal_guard_state_t *gs, bool sensor, float own_c, float best_c, float other_c) { g4c_steep_setup_for(gs, sensor, THERMAL_GUARD_TRIP_DRIFT, own_c, best_c, other_c); }
+static void test_steep_kiln_end(void)
+{
+    TEST_SECTION("G4WORN-STEEP: finish_short_plateau_end() ends a kiln whose zones all fall together finished short; not during a mains sag, not when a zone falls alone");
+    thermal_guard_state_t gs;
+    g4c_steep_setup(&gs, true, -6.0f, -9.0f, -12.0f);
+    G4C_ENDS(true, "every zone falls, the zone at its rail least: finished short, not a fault");
+    g4c_steep_setup(&gs, false, -6.0f, -9.0f, -12.0f);
+    G4C_ENDS(false, "the same kiln without current sensors");
+    g4c_steep_setup_for(&gs, true, THERMAL_GUARD_TRIP_HEATING_FAILED, -6.0f, -9.0f, -12.0f);
+    G4C_FAULT(true, "the same fall on a guard 1 trip (a sliding thermocouple on a strong kiln looks like this): a fault");
+    g4c_steep_setup(&gs, true, -6.0f, -9.0f, -12.0f); s_exec.sagct.hold = true; s_exec.sagct.z[0].ref = 10.0f; s_exec.sagct.low = 0.5f; s_exec.sagct.sag_s = 7200.0f;
+    TEST_CHECK(!exec_zone_reading_doubted(0, 1020.0f), "precondition: the sag explains the fall");
+    G4C_FAULT(true, "the zones' own current shows a mains sag: the trip is kept, sagct_put_off() puts it off and the firing goes on");
+    s_exec.sagct.low = 1.0f;
+    TEST_CHECK(exec_zone_reading_doubted(0, 1020.0f), "precondition: a sag this small does not explain the fall");
+    G4C_ENDS(true, "the kiln fell further than the sag explains, sagct_put_off() would not wait: finished short");
+    g4c_steep_setup(&gs, true, -6.0f, -9.0f, -12.0f); s_exec.sagct.hold = true; s_exec.sagct.low = 0.5f; s_exec.sagct.sag_s = 7200.0f;
+    G4C_ENDS(true, "a zone without a current reference is not waited for: finished short");
+    g4c_steep_setup(&gs, true, -7.5f, -3.0f, -15.0f);
+    G4C_ENDS(true, "slower than its best peer but not than the peers' mean: finished short");
+    g4c_steep_setup(&gs, true, -6.0f, 3.0f, -12.0f);
+    G4C_FAULT(true, "one of the peers still climbs: a fault");
+    g4c_steep_setup(&gs, true, -12.0f, -6.0f, -9.0f);
+    G4C_FAULT(true, "the zone falls faster than its peers: a fault");
+    g4c_steep_setup(&gs, true, -60.0f, -63.0f, -66.0f);
+    G4C_FAULT(true, "a fall of 6 C per minute, as with the heat off: a fault");
+    g4c_steep_setup(&gs, true, -6.0f, -9.0f, -12.0f); s_exec.g4_oncur_age_s[0] = 30.0f;
+    G4C_FAULT(true, "no current for 30 relay-on seconds (a lost supply, a dead element): a fault");
+    g4c_steep_setup(&gs, true, -6.0f, -9.0f, 0.0f); s_exec.zones[2].rt_active = true;
+    G4C_ENDS(true, "a peer whose thermocouple is lost is no evidence: the other peer decides");
+    s_exec.zones[2].rt_active = false;
+}
+
 /* STALLEND: finish_short_stall_end() ends the run DONE through the plateau end's own record (same dashboard and LCD text), not a fault. */
 /* STALLEND wiring: stallend_exec_tick() builds the driving / valid zone sets from the executor state and ends the run through finish_short_stall_end(). One call = one second. */
 static void se_exec_setup(thermal_guard_state_t *gs)
@@ -29156,6 +29205,7 @@ void run_test_profile_executor_prestart(void)
     test_pauselim_second_pause_keeps_reference();
     test_pauselim_recovering_and_peers();
     test_pauselim_wait_start_and_climb_rule();
+    test_steep_kiln_end();
     test_pauselim_plateau_end_waits();
     test_pausefix_step_back_hold_and_timer();
     test_pausefix_cooling_segment_and_zones_differ();

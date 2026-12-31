@@ -135,6 +135,28 @@ static void test_shape_worn_kiln(void)
     TEST_CHECK(!plateau_shape_ok_floor(&h, 1141.8f, pc, PLATEAU_DECAY_FLOOR_C, best), "a flat zone (-0.1) beside peers that fall 4 C: not a sag (a frozen reading), refused");
 }
 
+/* G4WORN-STEEP: every zone falls together within what lost power explains (plateau_steep_kiln). Numbers: ok_3z stored gains 0.88 power cone 10 hold 10 (own -4.1 after +2.7, best peer -6.1), natural cooling 1.5 C per minute. */
+static void test_shape_steep_kiln(void)
+{
+    TEST_SECTION("G4WORN-STEEP: all zones fall together within the model's explained fall (plateau_steep_kiln)");
+    const float c[4] = {4.4f, 4.2f, 2.7f, -4.1f};
+    TEST_CHECK(plateau_steep_kiln(c, -8.2f, -6.1f, 1.5f), "own fall 4.1 within 0.42 x 1.5 x 10 = 6.3, every peer sags: accepted");
+    TEST_CHECK(!plateau_steep_kiln(c, -8.2f, 0.1f, 1.5f), "the best peer still holds (+0.1): guard 4 stands");
+    TEST_CHECK(!plateau_steep_kiln(c, -8.2f, -0.1f, 1.5f), "the best peer is flat (-0.1, inside noise): guard 4 stands");
+    TEST_CHECK(!plateau_steep_kiln(c, -8.2f, -6.1f, 0.9f), "own fall 4.1 over 0.42 x 0.9 x 10 = 3.8: guard 4 stands");
+    TEST_CHECK(!plateau_steep_kiln(c, -8.2f, NAN, 1.5f), "no peers (one-zone kiln): not offered");
+    TEST_CHECK(!plateau_steep_kiln(c, -8.2f, -6.1f, NAN), "no natural cooling figure: refused");
+    TEST_CHECK(!plateau_steep_kiln(c, -8.2f, -6.1f, 0.0f), "natural cooling 0: refused");
+    TEST_CHECK(!plateau_steep_kiln(c, -3.0f, -2.5f, 1.5f), "the zone falls 1.1 more than the peers' mean (-4.1 against -3.0): a sliding thermocouple falls alone, refused");
+    TEST_CHECK(plateau_steep_kiln(c, -4.2f, -4.1f, 1.5f), "within 0.25 of the peers' mean: accepted");
+    const float c2[4] = {4.4f, 4.2f, 3.5f, -4.1f};
+    TEST_CHECK(!plateau_steep_kiln(c2, -8.2f, -6.1f, 1.5f), "the window before still climbed 3.5: it has not turned over, refused");
+    const float c3[4] = {4.4f, 4.2f, 2.7f, -0.1f};
+    TEST_CHECK(!plateau_steep_kiln(c3, -8.2f, -6.1f, 1.5f), "the zone itself is flat (-0.1): not a sag, refused");
+    const float c4[4] = {4.4f, 4.2f, 2.7f, 1.0f};
+    TEST_CHECK(!plateau_steep_kiln(c4, -8.2f, -6.1f, 1.5f), "the zone itself climbs: refused");
+}
+
 static void test_sag_above_noise_and_stuck(void)
 {
     TEST_SECTION("G4SAG-R1 L3: the sag of the stalled clause must exceed the zone's noise; M3: a flat reading beside moving peers is stuck");
@@ -323,6 +345,7 @@ void run_test_plateau_shape(void)
     test_shape_peers();
     test_shape_stalled_kiln();
     test_shape_worn_kiln();
+    test_shape_steep_kiln();
     test_sag_above_noise_and_stuck();
     test_goes_on();
     test_hist_edges();
