@@ -1187,7 +1187,7 @@ function fieldInputHtml(f, paramsById) {
   var rangeAttr = (f.min !== undefined ? ' min="' + f.min + '"' : '') +
     ((f.max !== undefined && tcMax === undefined) ? ' max="' + f.max + '"' : '');
   var placeholder = isSet ? '' : (' placeholder="' + window.kcEscapeHtml(tPlaceholder(f, tcMax)) + '"');
-  return '<input type="number" step="' + step + '" data-id="' + f.id + '" data-type="' + f.type + '"' +
+  return '<input type="number"' + (f.id === 266 ? ' data-caloff="1"' : '') + ' step="' + step + '" data-id="' + f.id + '" data-type="' + f.type + '"' +
     valueAttr + maxAttr + rangeAttr + placeholder + '>';
 }
 

@@ -68,6 +68,7 @@ bool zones_config_get_thermo_mask(uint8_t z, uint8_t *m) { if (z >= g_sc.zones) 
 bool zones_config_get_relay_name(uint8_t n, char *out, size_t cap) { (void)n; if (cap) out[0] = 0; return true; }
 bool zones_config_get_zone_type(uint8_t z, zone_type_t *t) { if (z >= g_sc.zones) return false; *t = ZONE_TYPE_HEATER; return true; }
 bool zones_config_get_control_mode(uint8_t z, zone_control_mode_t *m) { if (z >= g_sc.zones) return false; *m = ZONE_CONTROL_MODE_PID; return true; }
+bool zones_config_get_cal_offset(uint8_t z, float *c) { if (z >= g_sc.zones) return false; *c = 0.0f; return true; } /* OFFSETWARN: the example kiln has no offset */
 bool zones_config_get_load_fault(zones_cfg_load_fault_t *out) { memset(out, 0, sizeof(*out)); return false; } /* false = nothing latched */
 bool zones_config_get_migration_persist_fault(zones_cfg_migration_persist_fault_t *out) { memset(out, 0, sizeof(*out)); return false; }
 bool zones_config_get_max_ramp(uint8_t z, float *r) { (void)z; *r = 600.0f; return true; }

@@ -2098,6 +2098,79 @@
       updateFromStatus: updateFromStatus,
     };
   })();
+  // OFFSETWARN: a thermocouple calibration offset is accepted from -50 to +50 C, but beyond about 25 C healthy firings end with a fault. Nothing is refused;
+  // an offset over 25 C (absolute value, always judged in C: 25.0 is fine, 25.1 warns) gets a plain note beside the field and a line in the start check.
+  // An offset is a temperature DIFFERENCE: it shows in the selected unit as a difference (25 C = 45 F, never 77 F). The note sits beside any input marked
+  // data-caloff="1". Pure apart from the selected unit; test_cal_offset_warn.js pins the texts.
+  window.kcCalOffset = (function () {
+    var LIMIT_C = 25;
+    function big(c) { return typeof c === 'number' && isFinite(c) && Math.abs(c) > LIMIT_C; }
+    function why() {
+      return 'A correction this large usually means a wrong thermocouple type, a bad connection or a thermocouple not fully in the kiln, and the firing may stop by itself.';
+    }
+    function lim() { return window.kcUnit.fmt(LIMIT_C, 0, 'delta'); }
+    // '' when c (the offset in C) is not over the limit, else the note for the field.
+    function note(c) {
+      if (!big(c)) return '';
+      return 'An offset of ' + window.kcUnit.fmt(c, 1, 'delta') + ' is more than ' + lim() + '. ' + why() + ' You can still save it.';
+    }
+    // The start check: zones (a /api/zones list, or the public list whose cal_over_c is the absolute value, present only over the limit), the profile's zone mask
+    // and the thermocouple count. A zone with no thermocouple of its own (thermo_mask 0) or the safety board's one (8, its offset is another setting) is not judged.
+    // Returns [{zone, c}] for the zones over the limit, c the largest absolute value kept as stored.
+    function startList(zones, zoneMask, thermoCount) {
+      var out = [];
+      for (var zi = 0; zi < 8; zi++) {
+        var z = zones && zones[zi];
+        if (!z || !((zoneMask | 0) & (1 << zi))) continue;
+        if (thermoCount !== undefined && thermoCount !== null && zi >= (thermoCount | 0)) continue;
+        var tm = z.thermo_mask | 0;
+        if (tm === 0 || tm === 8) continue;
+        var c = typeof z.cal_offset_c === 'number' ? z.cal_offset_c : z.cal_over_c;
+        if (big(c)) out.push({ zone: zi, c: c });
+      }
+      return out;
+    }
+    // One sentence per zone for the start popup; nameOf(zone) gives the zone's name.
+    function startLines(list, nameOf) {
+      return (list || []).map(function (w) {
+        return nameOf(w.zone) + ': the calibration offset of ' + window.kcUnit.fmt(w.c, 1, 'delta') + ' is more than ' + lim() + '. ' + why();
+      });
+    }
+    // Keeps the note beside every marked input current (input, unit change, and inputs added later).
+    function sync(el) {
+      var c = window.kcUnit.readInput(el, 'delta');
+      var text = note(c);
+      var n = el.nextElementSibling;
+      var has = n && n.className === 'kc-caloff-note';
+      if (!text) { if (has) n.parentNode.removeChild(n); return; }
+      if (!has) {
+        n = document.createElement('div');
+        n.className = 'kc-caloff-note';
+        n.setAttribute('role', 'status');
+        n.style.cssText = 'color:#b45309;font-size:0.9em;margin:2px 0;max-width:42em';
+        el.parentNode.insertBefore(n, el.nextSibling);
+      }
+      if (n.textContent !== text) n.textContent = text;
+    }
+    function syncAll() {
+      var els = document.querySelectorAll('input[data-caloff]');
+      for (var i = 0; i < els.length; i++) sync(els[i]);
+    }
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('input', function (e) { if (e.target && e.target.getAttribute && e.target.getAttribute('data-caloff')) sync(e.target); });
+      document.addEventListener('change', function (e) { if (e.target && e.target.getAttribute && e.target.getAttribute('data-caloff')) sync(e.target); });
+      window.addEventListener('kcunitchange', function () { setTimeout(syncAll, 0); });
+      if (typeof MutationObserver !== 'undefined') {
+        var pend = false;
+        new MutationObserver(function () {
+          if (pend) return;
+          pend = true;
+          setTimeout(function () { pend = false; syncAll(); }, 0);
+        }).observe(document.documentElement, { childList: true, subtree: true });
+      }
+    }
+    return { LIMIT_C: LIMIT_C, big: big, note: note, startList: startList, startLines: startLines, sync: sync, syncAll: syncAll };
+  })();
   // Kiln size (setup wizard step 2, zones page): lengths follow the selected temperature unit the way temperatures do (F: inches and
   // cubic feet, C: centimeters and liters). The board stores and speaks liters only (kiln_volume_l, 0 = not entered); these helpers are
   // pure apart from reading the selected unit, and test_kiln_size.js pins them.

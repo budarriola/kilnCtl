@@ -11,6 +11,7 @@
  *                      the relay chips and the current readings). Only the zones that exist (thermo_count).
  *                      low_fit_c (only on a zone the start popup's low-level warning judges): the temperature its
  *                      heating settings were measured at, for a login that cannot read /api/zones_diag.
+ *                      cal_over_c (only on a zone whose calibration offset is over 25 C): that offset's absolute value, for the start popup's warning.
  *   thermo_count       how many zones exist
  *   relay_names[]      the four relay labels
  *   aux_relays[]       relay numbers (1-based) that are enabled aux outputs: shown read-only, state from /api/status
@@ -30,6 +31,7 @@
 #include "persist_scratch.h" // persist_scratch_alloc(): PSRAM-first scratch
 #include "dashboard_http_internal.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -39,6 +41,7 @@
 #include "esp_log.h"
 #include "autotune_engine.h"
 #include "aux_outputs_cfg.h"
+#include "cal_offset_warn.h"
 #include "dashboard_json.h"
 #include "element_watch_state.h"
 #include "element_watch_text.h"
@@ -84,7 +87,7 @@ static bool ct_off_but_calibrated(uint8_t zone_count)
 }
 
 /* 3 zones * (~140 B) + 4 names * 34 B + kiln name 50 B + fixed text: well under 1 KiB. */
-#define DASH_PUBLIC_JSON_CAP 1696u /* + the elements object (at most EW_TEXT_JSON_MAX + 12) */
+#define DASH_PUBLIC_JSON_CAP 1792u /* + the elements object (at most EW_TEXT_JSON_MAX + 12) */
 
 esp_err_t dashboard_public_get_handler(httpd_req_t *req)
 {
@@ -126,6 +129,9 @@ esp_err_t dashboard_public_get_handler(httpd_req_t *req)
                i == 0 ? "" : ",", (unsigned)i, name_escaped, (unsigned)type, (unsigned)thermo, (unsigned)relay,
                (unsigned)ct);
         if (has_low_fit) APPEND(",\"low_fit_c\":%.1f", (double)low_fit);
+        /* OFFSETWARN: only when the zone's calibration offset is over 25 C (the start popup warns a login that cannot read /api/zones): its absolute value, nothing else about the setting. */
+        float cal = 0.0f;
+        if (thermo != 0u && thermo != 8u && zones_config_get_cal_offset(i, &cal) && cal_offset_is_large(cal)) APPEND(",\"cal_over_c\":%.1f", (double)fabsf(cal));
         APPEND("}");
     }
     APPEND("],\"relay_names\":[");

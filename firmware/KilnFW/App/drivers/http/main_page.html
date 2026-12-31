@@ -341,7 +341,7 @@
                       z-index: 1000; padding: 1em; box-sizing: border-box; }
   #pidPopupOverlay[hidden] { display: none; }
   .pid-popup { background: var(--card-bg); color: var(--fg); border: 1px solid var(--border);
-               border-radius: var(--ui-radius); padding: 1em; max-width: 420px; width: 100%;
+               border-radius: var(--ui-radius); padding: 1em; box-sizing: border-box; max-width: calc(420px + 2em + 2px); width: 100%; /* border-box: width 100% plus padding was wider than a narrow screen; the max keeps the wide-screen size */
                max-height: 90vh; overflow-y: auto; }
   .pid-popup h3 { margin: 0 0 0.4em 0; }
   .pid-popup .warn { color: var(--bad); font-weight: bold; }
@@ -5369,6 +5369,11 @@ function startButtonFlow() {
       }
     } catch (e) { segNotes = null; }
     try { noModel += lowLevelBodyHtml(computeLowLevelWarn(zonesCache.zones || [], res[1] && Array.isArray(res[1].zones) ? res[1].zones : null, data, zonesCache.thermo_count)); } catch (e) { /* no low-level line */ }
+    // OFFSETWARN: a calibration offset over 25 C on a zone of this firing is a warning (never a refusal); the zones list is the full one for an admin, the public one (cal_over_c) otherwise.
+    try {
+      var cow = window.kcCalOffset.startLines(window.kcCalOffset.startList(zonesCache.zones || [], data ? data.zone_mask : 0, zonesCache.thermo_count), function (zi) { return (zonesCache.zones[zi] && zonesCache.zones[zi].name) ? zoneName(zi) : ('Zone ' + (zi + 1)); });
+      cow.forEach(function (t) { noModel += '<p class="warn">' + window.kcEscapeHtml(t) + '</p>'; });
+    } catch (e) { /* no offset line */ }
     startFlowPending = false;
     if (summary || noModel) {
       openFeasStartPopup(startName, summary, function () { proceedToStart(id, startName); }, noModel, segNotes);

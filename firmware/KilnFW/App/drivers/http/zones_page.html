@@ -1551,7 +1551,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     /* Calibration offset is per SENSOR and belongs to NO inheritance group
        (saveAll()'s own comment: "tc_type yes, cal offset no"), so it sits
        outside every frame and stays visible whatever the selects say. */
-    '<label>Calibration offset (' + kgU() + ')</label><input type="number" class="cal"' + kgT(z.cal_offset_c, 'delta', null, null, 0.1) + '>' +
+    '<label>Calibration offset (' + kgU() + ')</label><input type="number" class="cal" data-caloff="1"' + kgT(z.cal_offset_c, 'delta', null, null, 0.1) + '>' +
     /* Protection-tube lag tau: per SENSOR like the offset (applied after it,
        ESP control reading only), never mirrored. 0 = bare TC, off. min/max
        must match ZONE_TC_SHEATH_TAU_MIN_S/MAX_S (test_sheath_tau_client_bounds.py). */
