@@ -386,6 +386,7 @@ bool profile_zones_have_ceiling(const profile_t *p, uint8_t *out_missing_zone)
  *   unmodified -- if a cooling leg follows, it runs normally once the dwell
  *   finishes, same as any other run that reaches that point the ordinary
  *   way. */
+#define WARM_LEAD_COLD_REL_C 40.0f /* within this of room temperature the kiln is cold (as AZG_COLD_REL_C) */
 profile_warm_start_plan_t profile_executor_plan_warm_start(const profile_t *p, float current_c)
 {
     profile_warm_start_plan_t plan;
@@ -441,6 +442,7 @@ profile_warm_start_plan_t profile_executor_plan_warm_start(const profile_t *p, f
      * played its one role (picking the ascent boundary above) and must not
      * also masquerade as an earlier segment's target here. */
     float prev_level = current_c;
+    bool first_ramp = true;
     for (uint8_t i = 0; i < ascent_end; i++) {
         const profile_segment_t *seg = &p->segments[i];
         if (seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO) {
@@ -452,6 +454,13 @@ profile_warm_start_plan_t profile_executor_plan_warm_start(const profile_t *p, f
              * current_c -- this is where the run enters. */
             plan.entry_segment_index = i;
             plan.entry_dwelling = false;
+            if (first_ramp && current_c < FALLBACK_AMBIENT_C + WARM_LEAD_COLD_REL_C) {
+                /* STEPCLOCK: a cold kiln in front of the first ramp skips nothing, also not the relay/IO steps before it (a
+                 * fan that runs 10 min first, or a vent that opens with the first ramp). */
+                plan.entry_segment_index = 0;
+                plan.entry_target_c = current_c;
+                return plan;
+            }
             if (current_c <= prev_level) {
                 /* Kiln is at/above where this segment's own ramp starts --
                  * i==0 always lands here (prev_level == current_c), which is
@@ -488,6 +497,7 @@ profile_warm_start_plan_t profile_executor_plan_warm_start(const profile_t *p, f
          * ascent, and remember this as the fallback "hotter than the whole
          * ascent" landing spot (see this function's header comment). */
         prev_level = seg->target_c;
+        first_ramp = false;
         plan.entry_segment_index = i;
         plan.entry_target_c = seg->target_c;
         plan.entry_dwelling = true;
@@ -497,3 +507,71 @@ profile_warm_start_plan_t profile_executor_plan_warm_start(const profile_t *p, f
     return plan;
 }
 
+/* STEPCLOCK: seconds the plan gives a ramp from from_c to to_c on this step; a rate of 0 (as fast as it goes) counts 0 s, as the plan graph draws it. */
+static uint64_t warm_ramp_s(const profile_segment_t *seg, float from_c, float to_c)
+{
+    return seg->ramp_c_per_hr > 0.0f ? (uint64_t)(fabsf(to_c - from_c) / seg->ramp_c_per_hr * 3600.0f + 0.5f) : 0u;
+}
+
+/* STEPCLOCK: planned clock of the skipped relay/IO steps at the warm-start entry point (docs/PROFILES.md, warm start, hazard 1).
+ * The clock is the plan's own: ramps at their programmed rate from room temperature, holds and blocking steps their
+ * minutes. It lands in the state a cold firing has there: a step runs from its start to its end (an entry exactly on the
+ * end counts as ended; a blocking step before the entry is always over), and a later OFF step on the same output cancels
+ * every earlier ON step. */
+uint8_t profile_executor_plan_warm_relays(const profile_t *p, const profile_warm_start_plan_t *plan,
+                                          profile_warm_relay_t out[PROFILE_MAX_SEGMENTS])
+{
+    if (p == NULL || plan == NULL || !plan->warm_started || plan->entry_segment_index >= p->segment_count ||
+        plan->entry_segment_index >= PROFILE_MAX_SEGMENTS) {
+        return 0;
+    }
+    const uint8_t entry = plan->entry_segment_index; /* always a ramp/hold step */
+    uint64_t end_s[PROFILE_MAX_SEGMENTS] = {0};
+    uint64_t t = 0;
+    float cur_c = FALLBACK_AMBIENT_C;
+    for (uint8_t i = 0; i < entry; i++) {
+        const profile_segment_t *seg = &p->segments[i];
+        if (seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO) {
+            end_s[i] = t + (uint64_t)seg->dwell_min * 60u;
+            if (seg->io_blocking) {
+                t = end_s[i]; /* the profile waits here */
+            }
+            continue;
+        }
+        t += warm_ramp_s(seg, cur_c, seg->target_c) + (uint64_t)seg->dwell_min * 60u;
+        cur_c = seg->target_c;
+    }
+    /* What is already behind of the entry step: its whole ramp when entered as a hold, else the ramp up to the kiln's
+     * temperature (also on the first ramp, where the plan's own elapsed figure is 0 because that ramp starts at the kiln). */
+    const profile_segment_t *es = &p->segments[entry];
+    t += warm_ramp_s(es, cur_c, plan->entry_dwelling ? es->target_c : fmaxf(plan->entry_target_c, cur_c));
+
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < entry; i++) {
+        const profile_segment_t *seg = &p->segments[i];
+        if (seg->seg_kind != PROFILE_SEG_KIND_RELAY_IO) {
+            continue;
+        }
+        bool last = true, off_later = false;
+        for (uint8_t j = (uint8_t)(i + 1u); j < entry; j++) {
+            if (p->segments[j].seg_kind == PROFILE_SEG_KIND_RELAY_IO && p->segments[j].io_target == seg->io_target) {
+                last = false;
+                off_later = off_later || p->segments[j].io_state == 0;
+            }
+        }
+        if (end_s[i] > t && !(seg->io_state != 0 && off_later)) {
+            out[n].seg = i;
+            out[n++].remaining_s = (uint32_t)(end_s[i] - t);
+            continue;
+        }
+        bool held = !last;
+        for (uint8_t k = 0; k < n && !held; k++) {
+            held = p->segments[out[k].seg].io_target == seg->io_target;
+        }
+        if (!held) { /* the last step on an output that no step runs on any more */
+            out[n].seg = i;
+            out[n++].remaining_s = 0u;
+        }
+    }
+    return n;
+}

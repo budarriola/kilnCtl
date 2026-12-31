@@ -1315,7 +1315,7 @@ static void io_segs_clear_wants_on_others(uint8_t except_idx, uint8_t target)
 {
     for (uint8_t j = 0; j < PROFILE_MAX_SEGMENTS; j++) {
         io_seg_runtime_t *o = &s_exec.io_segs[j];
-        if (j != except_idx && o->active && o->is_relay && o->target == target) {
+        if (j != except_idx && o->active && o->target == target) {
             o->wants_on = false;
         }
     }
@@ -1353,12 +1353,10 @@ void io_seg_start_since_pico(uint8_t idx, const profile_segment_t *seg, uint32_t
     r->active = true;
     r->is_relay = (seg->io_target >= PROFILE_IO_TARGET_RELAY_BASE) &&
                   (seg->io_target < PROFILE_IO_TARGET_RELAY_BASE + KILN_IO_RELAY_COUNT);
-    if (r->is_relay) {
-        /* F5HOLDERFX MED-1: newest request wins -- an earlier still-active segment on this relay must
-         * not retry its gate-dropped ON over this segment's command (non-blocking segments, warm replay). */
-        if (seg->io_state == 0) {
-            io_segs_clear_wants_on_others(idx, seg->io_target);
-        }
+    /* F5HOLDERFX MED-1: newest request wins -- an earlier still-active segment on this output must
+     * not retry its gate-dropped ON over this segment's command, nor switch it on again after a pause. */
+    if (seg->io_state == 0) {
+        io_segs_clear_wants_on_others(idx, seg->io_target);
     }
     r->target = seg->io_target;
     r->blocking = seg->io_blocking != 0;
@@ -1448,23 +1446,21 @@ void io_seg_finish(uint8_t idx, bool honor_leave_on)
     }
     bool leave_on = honor_leave_on && r->leave_on_at_end && r->state_on;
 
-    /* RELAYSTEP L4: another still-active step on this relay that wants it ON (and holds it ON) keeps it
+    /* RELAYSTEP L4 (IO lines too, STEPCLOCK review): another still-active step on this relay that wants it ON (and holds it ON) keeps it
      * closed: the relay opens when the LAST step that wants it ON ends. An explicit OFF step that starts later
      * has already cleared the older steps' wants_on (io_seg_start), so a later OFF wins.
      * other_wants: such a step whose ON is still held back by the gate. The relay is opened below, but the claim
      * and that step's request stay, so io_segs_retry_on() closes it once the gate allows (also across a pause). */
     bool other_wants = false;
-    if (r->is_relay) {
-        for (uint8_t j = 0; j < PROFILE_MAX_SEGMENTS; j++) {
-            const io_seg_runtime_t *o = &s_exec.io_segs[j];
-            if (j != idx && o->active && o->is_relay && o->target == r->target && o->wants_on) {
-                if (o->state_on) {
-                    r->active = false;
-                    exec_publish_step_relay_mask();
-                    return;
-                }
-                other_wants = true;
+    for (uint8_t j = 0; j < PROFILE_MAX_SEGMENTS; j++) {
+        const io_seg_runtime_t *o = &s_exec.io_segs[j];
+        if (j != idx && o->active && o->target == r->target && o->wants_on) {
+            if (o->state_on) {
+                r->active = false;
+                exec_publish_step_relay_mask();
+                return;
             }
+            other_wants = true;
         }
     }
     if (other_wants) {

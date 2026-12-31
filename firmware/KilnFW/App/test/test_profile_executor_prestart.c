@@ -410,11 +410,13 @@ uint8_t aux_outputs_cfg_enabled_mask(void)
 static int g_io_write_calls = 0;
 static uint8_t g_last_io_write_index = 0;
 static bool g_last_io_write_level = false;
+static bool g_io_level[32]; /* the last level written to every IO line, by index */
 esp_err_t kiln_io_owner_command_set_io(uint8_t index, bool level)
 {
     g_io_write_calls++;
     g_last_io_write_index = index;
     g_last_io_write_level = level;
+    if (index < 32u) g_io_level[index] = level;
     return ESP_OK;
 }
 
@@ -9475,7 +9477,7 @@ static void test_med_a_refused_warm_start_leaves_relay_off_and_unclaimed(void)
         memset(&p, 0, sizeof(p));
         p.zone_mask = 0x01;
         p.segment_count = 3;
-        p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 1, 5);
+        p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 0, 300);
         p.segments[1] = zone_ramp_seg(200.0f, 100.0f, 0);
         p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
         warm_start_test_setup(&p, 300.0f);
@@ -9499,13 +9501,15 @@ static void test_med_a_refused_warm_start_leaves_relay_off_and_unclaimed(void)
 // 1; segments 1-2 are the same ramp as test 2, entered warm at segment 2.
 static void test_warm_start_replays_skipped_relay_io_and_registers_it(void)
 {
-    TEST_SECTION("warm-start -- skipped RELAY_IO segments are replayed, in order, and swept off at run end (Q1)");
+    TEST_SECTION("warm-start -- a skipped timed RELAY_IO step still running at the entry point stays on for its remaining time only (STEPCLOCK)");
 
     profile_t p;
     memset(&p, 0, sizeof(p));
     p.zone_mask = 0x01;
     p.segment_count = 3;
-    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1 /* ON */, 1 /* blocking */, 5);
+    /* Relay 1 ON for 300 min alongside; the plan: segment 1 ramps 20->200 at 100 C/h (6480 s), segment 2 is entered
+     * at 300 C, 3600 s into its ramp: the entry point is 10080 s (168 min) into the plan, 132 min = 7920 s remain. */
+    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1 /* ON */, 0 /* non-blocking */, 300);
     p.segments[1] = zone_ramp_seg(200.0f, 100.0f, 0);
     p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
 
@@ -9517,24 +9521,220 @@ static void test_warm_start_replays_skipped_relay_io_and_registers_it(void)
     TEST_CHECK(ok, "a well-formed run must succeed");
     TEST_CHECK(s_exec.warm_started, "must be reported as warm-started");
     TEST_CHECK(s_exec.segment_index == 2, "must enter segment 2 (mirrors test 2, just with an IO segment ahead of it)");
-    TEST_CHECK(s_exec.warm_start_replayed_count == 1, "exactly one RELAY_IO segment was skipped");
+    TEST_CHECK(s_exec.warm_start_replayed_count == 1, "exactly one RELAY_IO segment is continued");
     TEST_CHECK(s_exec.warm_start_replayed_segments[0] == 0, "it must name segment 0 (0-based)");
-    TEST_CHECK(g_relay_write_calls >= 1, "the skipped segment's ON command must actually have been written to hardware");
-    TEST_CHECK(g_last_relay_write_value == 0x01, "relay 1's bit must have been commanded ON (replayed, not skipped)");
-    TEST_CHECK(s_exec.io_segs[0].active, "the replayed segment must be registered active -- io_seg_finish()'s "
-                                        "end-of-run sweep is the only thing that may still turn it off");
-    TEST_CHECK(s_exec.io_segs[0].blocking,
-              "the replayed segment's own hold/dwell_min must NOT be restarted (Q1) -- forcing it to look "
-              "blocking to io_segs_tick() is what keeps that timer from ever touching it again this run");
+    TEST_CHECK(g_relay_write_calls >= 1, "the step's ON command must actually have been written to hardware");
+    TEST_CHECK(g_last_relay_write_value == 0x01, "relay 1's bit must be ON: the step is still running at the entry point");
+    TEST_CHECK(s_exec.io_segs[0].active, "the step must be registered active (the sweep is what ends it at run end)");
+    TEST_CHECK(!s_exec.io_segs[0].blocking, "a timed step keeps counting its own time down (not forced to blocking)");
+    TEST_CHECK(fabsf(s_exec.io_segs[0].remaining_s - 7920.0f) < 1.5f,
+              "it is on for its REMAINING planned time (132 min = 7920 s), not its full 300 min");
 
-    // The end-of-run sweep must still retire it -- prove a relay this warm
-    // start energized is not left owned by nothing once the run ends.
+    // The end-of-run sweep must still retire it.
     g_relay_write_calls = 0;
     g_last_relay_write_value = 0xFF; /* poison -- must be overwritten by a real off-write below */
     profile_executor_halt();
     TEST_CHECK(g_relay_write_calls >= 1, "halt()'s end-of-run sweep must still touch this relay");
     TEST_CHECK((g_last_relay_write_value & 0x01) == 0, "and must force it OFF -- nothing may hold it energized "
                                                         "with the run gone");
+}
+
+/* STEPCLOCK: a skipped step the profile would already have ended is never switched on by the hot start. */
+static void test_warm_start_ended_relay_step_stays_off(void)
+{
+    TEST_SECTION("warm-start -- a skipped timed step that would have ended before the entry point stays OFF (STEPCLOCK)");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 3;
+    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 0, 10); /* on for 10 min, alongside */
+    p.segments[1] = zone_ramp_seg(200.0f, 100.0f, 0);
+    p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
+    warm_start_test_setup(&p, 300.0f);
+    g_relay_write_calls = 0;
+    g_last_relay_write_value = 0;
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "the run starts");
+    TEST_CHECK(s_exec.warm_started && s_exec.segment_index == 2, "warm start at segment 2");
+    TEST_CHECK(s_exec.warm_start_replayed_count == 0, "nothing to continue");
+    TEST_CHECK(g_relay_write_calls == 1 && g_last_relay_write_mask == 0x01 && g_last_relay_write_value == 0,
+               "one OFF: the relay may still be on from 'leave it on' of the firing before");
+    TEST_CHECK(!s_exec.io_segs[0].state_on && !s_exec.io_segs[0].wants_on, "the ended step asks for nothing");
+    profile_executor_halt();
+}
+
+static profile_warm_start_plan_t stepclock_plan(uint8_t entry)
+{
+    profile_warm_start_plan_t pl;
+    memset(&pl, 0, sizeof(pl));
+    pl.warm_started = true;
+    pl.entry_segment_index = entry;
+    return pl;
+}
+
+/* A rate-0 zone step with a hold: exactly `min` minutes on the plan clock. */
+static profile_segment_t stepclock_wait(uint32_t min)
+{
+    return zone_ramp_seg(20.0f, 0.0f, min);
+}
+
+/* The only entry of a plan is step `seg` with `rem_s` seconds left (0: switched off once). */
+static bool stepclock_only(const profile_t *p, const profile_warm_start_plan_t *pl, uint8_t seg, uint32_t rem_s)
+{
+    profile_warm_relay_t out[PROFILE_MAX_SEGMENTS];
+    return profile_executor_plan_warm_relays(p, pl, out) == 1 && out[0].seg == seg && out[0].remaining_s == rem_s;
+}
+
+static void test_stepclock_plan_warm_relays(void)
+{
+    TEST_SECTION("warm-start relay clock -- ended, running, override, blocking, exact end, leave-on overlap (STEPCLOCK)");
+    profile_warm_relay_t out[PROFILE_MAX_SEGMENTS];
+    profile_t p;
+    const uint8_t R1 = PROFILE_IO_TARGET_RELAY_BASE, R2 = PROFILE_IO_TARGET_RELAY_BASE + 1u;
+
+    memset(&p, 0, sizeof(p));
+    p.segment_count = 3;
+    p.segments[0] = relay_io_seg(R1, 1, 0, 30);
+    p.segments[1] = stepclock_wait(60);
+    p.segments[2] = stepclock_wait(5);
+    profile_warm_start_plan_t pl = stepclock_plan(2);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 0u), "a timed step that ended (30 of 60 min) is off");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 100);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 40u * 60u), "running step: 100 min step, entry at 60 min, 40 min remain");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 60);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 0u), "entry exactly on the step's end: off");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 61);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 60u), "one minute before the end: on for 60 s");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 1440);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 1380u * 60u), "the longest hold the editor takes (24 h) counts down like any other");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 0);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 0u), "hold 0: off again at once");
+
+    /* A later step for the same relay: a later OFF cancels the ON; the OFF step itself is over (off once) or still runs. */
+    memset(&p, 0, sizeof(p));
+    p.segment_count = 5;
+    p.segments[0] = relay_io_seg(R1, 1, 0, 1440);
+    p.segments[1] = stepclock_wait(10);
+    p.segments[2] = relay_io_seg(R1, 0, 0, 1);
+    p.segments[3] = stepclock_wait(10);
+    p.segments[4] = stepclock_wait(1);
+    pl = stepclock_plan(4);
+    TEST_CHECK(stepclock_only(&p, &pl, 2, 0u), "a later OFF step cancels the 24 h ON");
+    p.segments[2] = relay_io_seg(R1, 0, 0, 25);
+    TEST_CHECK(stepclock_only(&p, &pl, 2, 15u * 60u), "an OFF step that still runs keeps the relay for its 15 min");
+    p.segments[0] = relay_io_seg(R1, 0, 0, 1);
+    p.segments[2] = relay_io_seg(R1, 1, 0, 100);
+    TEST_CHECK(stepclock_only(&p, &pl, 2, 90u * 60u), "a later ON step overrides the earlier OFF");
+    pl = stepclock_plan(3);
+    TEST_CHECK(stepclock_only(&p, &pl, 2, 100u * 60u), "a step that starts exactly at the entry point: on for its full time");
+
+    /* A blocking step before the entry point is over, whatever its command; it also moves the plan clock. */
+    memset(&p, 0, sizeof(p));
+    p.segment_count = 3;
+    p.segments[0] = relay_io_seg(R1, 1, 1, 5);
+    p.segments[1] = relay_io_seg(R2, 1, 0, 8); /* starts at 5 min (after the blocking wait), ends at 13 min */
+    p.segments[2] = stepclock_wait(1);
+    pl = stepclock_plan(2);
+    TEST_CHECK(profile_executor_plan_warm_relays(&p, &pl, out) == 2 && out[0].seg == 0 && out[0].remaining_s == 0u &&
+                   out[1].seg == 1 && out[1].remaining_s == 8u * 60u,
+               "the blocking step (R1, 5 min) is over; the alongside step R2 started after it, at 5 min = the entry point: 8 min left");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 60);
+    p.segments[1] = relay_io_seg(R1, 1, 1, 5);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 55u * 60u), "a blocking ON step that ends inside a longer ON step does not end it");
+}
+
+static void test_stepclock_plan_warm_relays_two_relays(void)
+{
+    TEST_SECTION("warm-start relay clock -- two relays with overlapping steps, same relay overlap, rate 0 ramp (STEPCLOCK)");
+    profile_warm_relay_t out[PROFILE_MAX_SEGMENTS];
+    profile_t p;
+    const uint8_t R1 = PROFILE_IO_TARGET_RELAY_BASE, R2 = PROFILE_IO_TARGET_RELAY_BASE + 1u;
+    memset(&p, 0, sizeof(p));
+    p.segment_count = 6;
+    p.segments[0] = relay_io_seg(R1, 1, 0, 100);  /* R1 on 0..100 min */
+    p.segments[1] = stepclock_wait(20);
+    p.segments[2] = relay_io_seg(R2, 1, 0, 30);   /* R2 on 20..50 min */
+    p.segments[3] = relay_io_seg(R1, 1, 0, 10);   /* R1 again 20..30 min (inside the first) */
+    p.segments[4] = stepclock_wait(40);           /* entry point at 60 min */
+    p.segments[5] = stepclock_wait(1);
+    profile_warm_start_plan_t pl = stepclock_plan(5);
+    uint8_t n = profile_executor_plan_warm_relays(&p, &pl, out);
+    TEST_CHECK(n == 2 && out[0].seg == 0 && out[0].remaining_s == 40u * 60u && out[1].seg == 2 && out[1].remaining_s == 0u,
+               "at 60 min only R1 is on (first step, 40 min left); R2 ended at 50; the short R1 step ended at 30");
+    pl = stepclock_plan(4); /* entry at 20 min */
+    n = profile_executor_plan_warm_relays(&p, &pl, out);
+    TEST_CHECK(n == 3 && out[0].remaining_s == 80u * 60u && out[1].seg == 2 && out[1].remaining_s == 30u * 60u && out[2].seg == 3 &&
+                   out[2].remaining_s == 10u * 60u,
+               "entry at 20 min: both R1 steps are registered as in a cold firing, R2 starts exactly there");
+    pl = stepclock_plan(5);
+    p.segments[4] = stepclock_wait(15); /* entry at 35 min */
+    n = profile_executor_plan_warm_relays(&p, &pl, out);
+    TEST_CHECK(n == 2 && out[0].remaining_s == 65u * 60u && out[1].remaining_s == 15u * 60u, "at 35 min R1 has 65 min, R2 has 15 min left");
+
+    /* A ramp at rate 0 counts as 0 s on the plan clock (as the plan graph draws it); a real ramp counts at its rate. */
+    memset(&p, 0, sizeof(p));
+    p.segment_count = 3;
+    p.segments[0] = relay_io_seg(R1, 1, 0, 120);
+    p.segments[1] = zone_ramp_seg(200.0f, 0.0f, 0);   /* rate 0: 0 s */
+    p.segments[2] = zone_ramp_seg(300.0f, 100.0f, 0);
+    pl = stepclock_plan(2);
+    pl.entry_dwelling = true; /* entered as a dwell: segment 2's whole ramp (100 C at 100 C/h = 60 min) is behind us */
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 60u * 60u), "rate 0 counts 0 s; the dwell entry counts the whole ramp (60 min of 120)");
+
+    pl.warm_started = false;
+    TEST_CHECK(profile_executor_plan_warm_relays(&p, &pl, out) == 0, "a cold start plans no relay");
+}
+
+/* STEPCLOCK review: relay steps in front of the first ramp. A cold kiln runs them (a blocking one was skipped on every
+ * cold start); a hot kiln is as far into the first ramp as its temperature says. */
+static void test_stepclock_leading_step_cold_and_hot(void)
+{
+    TEST_SECTION("warm-start -- relay steps in front of the first ramp: run in full on a cold kiln, by the plan clock on a hot one (STEPCLOCK)");
+    for (int blocking = 0; blocking < 2; blocking++) {
+        profile_t p;
+        memset(&p, 0, sizeof(p));
+        p.zone_mask = 0x01;
+        p.segment_count = 2;
+        p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE + 1u, 1, (uint8_t)blocking, 30);
+        p.segments[1] = zone_ramp_seg(600.0f, 100.0f, 10);
+        warm_start_test_setup(&p, 25.0f);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)), err[0] ? err : "the run starts");
+        TEST_CHECK(!s_exec.warm_started && s_exec.segment_index == 0 && fabsf(s_exec.target_c - 25.0f) < 0.1f,
+                   "cold kiln: the firing begins with its first step and is no hot start");
+        profile_executor_halt();
+
+        warm_start_test_setup(&p, 59.0f);
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)) && !s_exec.warm_started && s_exec.segment_index == 0, "59 C: still cold");
+        profile_executor_halt();
+
+        warm_start_test_setup(&p, 61.0f); /* 41 C over room at 100 C/h = 1476 s behind; blocking: + its 30 min */
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)) && s_exec.warm_started && s_exec.segment_index == 1, "61 C: joins the first ramp");
+        if (blocking) {
+            TEST_CHECK(!s_exec.io_segs[0].wants_on && s_exec.warm_start_replayed_count == 0, "the blocking step is over");
+        } else {
+            TEST_CHECK(s_exec.io_segs[0].wants_on && fabsf(s_exec.io_segs[0].remaining_s - 324.0f) < 1.5f, "30 min less 24.6 min of ramp: 324 s left");
+        }
+        profile_executor_halt();
+
+        warm_start_test_setup(&p, 300.0f); /* 2 h 48 min into the ramp */
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)) && s_exec.warm_started && s_exec.segment_index == 1 && !s_exec.io_segs[0].wants_on,
+                   "300 C: a 30 min step in front of the ramp is long over");
+        profile_executor_halt();
+    }
+    /* a kiln below 60 C that is already past the first temperature step joins the second one, as ever */
+    profile_t q;
+    memset(&q, 0, sizeof(q));
+    q.zone_mask = 0x01;
+    q.segment_count = 3;
+    q.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE + 1u, 1, 0, 30);
+    q.segments[1] = zone_ramp_seg(40.0f, 100.0f, 0); /* 12 min */
+    q.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
+    warm_start_test_setup(&q, 50.0f);
+    char qerr[128] = {0};
+    TEST_CHECK(profile_executor_run(0, qerr, sizeof(qerr)) && s_exec.warm_started && s_exec.segment_index == 2, "50 C, past the 40 C step: joins the second ramp");
+    TEST_CHECK(fabsf(s_exec.io_segs[0].remaining_s - 720.0f) < 1.5f, "18 min behind: 12 min of the 30 are left");
+    profile_executor_halt();
 }
 
 // Test 4 (mandatory coverage item 4): a dwell segment matched by warm-start
@@ -24226,7 +24426,7 @@ static void test_warm_replay_samples_epoch_before_ld01_recheck(void)
     memset(&p, 0, sizeof(p));
     p.zone_mask = 0x01;
     p.segment_count = 3;
-    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 1, 5);
+    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 0, 300);
     p.segments[1] = zone_ramp_seg(200.0f, 100.0f, 0);
     p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
     warm_start_test_setup(&p, 300.0f);
@@ -26852,6 +27052,147 @@ static void test_pausefix_blocking_io_segment_climbs_back(void)
     g_test_stub_tick = pf_tick0;
 }
 
+/* ===== STEPCLOCK: hot start against cold firing, on the real executor ticks ===== */
+#define SCD_MAX_S 12000
+typedef struct { uint8_t bits[SCD_MAX_S]; int n; bool done; } scd_trace_t;
+static uint32_t s_scd_rng;
+static uint32_t scd_rand(uint32_t n) { s_scd_rng = s_scd_rng * 1664525u + 1013904223u; return (s_scd_rng >> 10) % n; }
+static uint8_t scd_outputs(void) /* bit 0/1 = relay 2/3, bit 2/3 = IO 1/2 */
+{
+    return (uint8_t)(((g_stub_relay_shadow >> 1) & 0x03u) | (g_io_level[1] ? 0x04u : 0u) | (g_io_level[2] ? 0x08u : 0u));
+}
+static profile_t scd_profile(void)
+{
+    static const uint8_t tgt[4] = { PROFILE_IO_TARGET_RELAY_BASE + 1u, PROFILE_IO_TARGET_RELAY_BASE + 2u, PROFILE_IO_TARGET_IO_BASE, PROFILE_IO_TARGET_IO_BASE + 1u };
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    float c = 60.0f;
+    while (p.segment_count < 9u) {
+        const uint8_t steps = (uint8_t)scd_rand(4);
+        for (uint8_t k = 0; k < steps && p.segment_count < 9u; k++) {
+            profile_segment_t sg = relay_io_seg(tgt[scd_rand(4)], (uint8_t)(scd_rand(4) != 0), (uint8_t)(scd_rand(4) == 0), scd_rand(5) == 0 ? 0 : 1 + scd_rand(16));
+            if (sg.io_state && !sg.io_blocking && scd_rand(3) == 0) sg.io_leave_on_at_end = 1;
+            p.segments[p.segment_count++] = sg;
+        }
+        c += 40.0f + (float)scd_rand(80);
+        p.segments[p.segment_count++] = zone_ramp_seg(c, 900.0f + (float)scd_rand(900), scd_rand(4));
+    }
+    return p;
+}
+/* one firing from start_c; the trace begins when the program is past `from_c` (NAN: at the start) and runs to the end */
+static bool scd_run(const profile_t *p, float start_c, float from_c, uint8_t entry, bool entry_dwelling, scd_trace_t *t)
+{
+    pf_setup(p, 1);
+    g_stub_max_ramp_c_per_hr[0] = 5000.0f;
+    g_stub_ramp_assist_enabled = false;
+    g_stub_pid_present = true;
+    g_stub_pid_gains[0] = 0.05f;
+    g_stub_pid_gains[1] = g_stub_pid_gains[2] = 0.0f;
+    set_test_thermo_reading(0, start_c);
+    g_shadow_follows_writes = true;
+    g_stub_relay_shadow = 0x06; /* every step output was left on by the firing before */
+    g_io_level[1] = g_io_level[2] = true;
+    t->n = 0;
+    t->done = false;
+    char err[128] = {0};
+    if (!profile_executor_run(0, err, sizeof err)) { printf("  refused: %s\n", err); g_shadow_follows_writes = false; return false; }
+    bool on = isnan(from_c);
+    for (int i = 0; i < 3 * SCD_MAX_S && t->n < SCD_MAX_S && s_exec.state == PROFILE_EXEC_RUNNING; i++) {
+        if (!on) on = s_exec.segment_index == entry && (entry_dwelling ? s_exec.dwelling : s_exec.target_c >= from_c);
+        if (on) t->bits[t->n++] = scd_outputs();
+        /* a kiln that follows (12 C behind on a ramp, 1 C in a hold), under heat and never frozen: no guard has a say here */
+        const float r = s_exec.target_c - (s_exec.target_rate_c_per_s != 0.0f ? 12.0f : 1.0f) + ((i / 60) & 1 ? 0.5f : 0.0f);
+        pf_tick1(&r, 1);
+    }
+    t->done = s_exec.state == PROFILE_EXEC_DONE;
+    if (t->n < SCD_MAX_S) t->bits[t->n++] = scd_outputs();
+    if (!t->done) {
+        printf("  not done: state %d segment %u of %u target %.1f read %.1f guard %d reason %s\n", (int)s_exec.state, s_exec.segment_index, s_exec.profile.segment_count,
+               (double)s_exec.target_c, (double)s_exec.zones[0].actual_c, (int)s_exec.fault_guard, s_exec.fault_reason);
+        profile_executor_halt();
+    }
+    g_shadow_follows_writes = false;
+    return on;
+}
+static void test_stepclock_hot_start_equals_cold_firing(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("STEPCLOCK: random profiles, the outputs of a hot start follow those of a cold firing from the same point of the program to the end");
+    static scd_trace_t cold, hot;
+    int bad = 0, ran = 0, on_s = 0, dwell_n = 0, first_n = 0;
+    s_scd_rng = 20261231u;
+    for (int c = 0; c < 60; c++) {
+        const profile_t p = scd_profile();
+        float top = 0.0f, first = 0.0f;
+        for (uint8_t i = 0; i < p.segment_count; i++) if (p.segments[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) { top = p.segments[i].target_c; if (first == 0.0f) first = top; }
+        const float x = (c % 6 == 0) ? top + 10.0f : (c % 6 == 1) ? 62.0f + (float)scd_rand((uint32_t)(first - 63.0f)) : 62.0f + (float)scd_rand((uint32_t)(top - 63.0f));
+        const profile_warm_start_plan_t pl = profile_executor_plan_warm_start(&p, x);
+        const bool ok = scd_run(&p, 20.0f, x, pl.entry_segment_index, pl.entry_dwelling, &cold) &&
+                        scd_run(&p, x, NAN, 0, false, &hot);
+        TEST_CHECK(ok && cold.done && hot.done, "both firings run to their clean end");
+        if (!ok) continue;
+        ran++;
+        dwell_n += pl.entry_dwelling;
+        first_n += x < first;
+        /* a boundary may be a few ticks off (a step change costs a tick): only a difference longer than 10 s counts */
+        const int n = cold.n < hot.n ? cold.n : hot.n;
+        int run = 0, at = -1;
+        for (int i = 0; i < n; i++) {
+            on_s += hot.bits[i] != 0;
+            run = cold.bits[i] != hot.bits[i] ? run + 1 : 0;
+            if (run > 10 && at < 0) at = i;
+        }
+        if (at >= 0 || abs(cold.n - hot.n) > 20 || cold.bits[cold.n - 1] != hot.bits[hot.n - 1]) {
+            bad++;
+            printf("  case %d x %.0f entry %u: cold %d s hot %d s, differ at %d (cold %X hot %X), end cold %X hot %X\n", c, (double)x, pl.entry_segment_index,
+                   cold.n, hot.n, at, at >= 0 ? cold.bits[at] : 0, at >= 0 ? hot.bits[at] : 0, cold.bits[cold.n - 1], hot.bits[hot.n - 1]);
+        }
+    }
+    printf("  %d cases, %d entered in a hold, %d on the first ramp, %d s with an output on\n", ran, dwell_n, first_n, on_s);
+    TEST_CHECK(ran == 60 && dwell_n >= 5 && first_n >= 5 && on_s > 3600, "the cases cover holds, the first ramp and outputs that are on");
+    TEST_CHECK(bad == 0, "no hot start differs from its cold firing");
+    g_stub_ramp_assist_enabled = true;
+    g_stub_pid_present = false;
+    g_stub_pid_gains[0] = 0.0f;
+    memset(g_io_level, 0, sizeof(g_io_level));
+    g_test_stub_tick = pf_tick0;
+}
+
+/* The IO lines follow the relays' rule: on until the last ON step ends, and a later OFF step is not undone by a pause. */
+static void test_stepclock_io_line_overlap_and_pause(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("STEPCLOCK: two steps on one IO line overlap as two steps on one relay do");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 3;
+    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_IO_BASE, 1, 0, 60);
+    p.segments[1] = relay_io_seg(PROFILE_IO_TARGET_IO_BASE, 1, 0, 1);
+    p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
+    char err[128] = {0};
+    pf_setup(&p, 1);
+    set_test_thermo_reading(0, 20.0f);
+    g_io_level[1] = false;
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    pf_follow(120, 1);
+    TEST_CHECK(pf_run_ok() && !s_exec.io_segs[1].active && g_io_level[1], "the 1 min step ended, the 60 min step keeps the line on");
+    profile_executor_halt();
+    TEST_CHECK(!g_io_level[1], "halt switches it off");
+
+    p.segments[1] = relay_io_seg(PROFILE_IO_TARGET_IO_BASE, 0, 0, 1);
+    pf_setup(&p, 1);
+    set_test_thermo_reading(0, 20.0f);
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    pf_follow(120, 1);
+    TEST_CHECK(pf_run_ok() && s_exec.io_segs[0].active && !g_io_level[1], "a later OFF step switched the line off");
+    float r[1] = { s_exec.target_c - PF_LAG_C };
+    TEST_CHECK(pf_pause_cool_resume(r, 1) && !g_io_level[1], "a pause and resume does not switch it on again");
+    profile_executor_halt();
+    g_test_stub_tick = pf_tick0;
+}
+
 static void test_pausefix_step_stays_pending_without_a_reading(void)
 {
     const TickType_t pf_tick0 = g_test_stub_tick;
@@ -28684,6 +29025,8 @@ void run_test_profile_executor_prestart(void)
     test_pausefix_zero_rate_hold_climbs_at_fallback();
     test_pausefix_hold_time_kept_when_arrived_hot();
     test_pausefix_blocking_io_segment_climbs_back();
+    test_stepclock_hot_start_equals_cold_firing();
+    test_stepclock_io_line_overlap_and_pause();
     test_pausefix_step_stays_pending_without_a_reading();
     test_pausefix_one_second_sampling();
     test_pausefix_dip_across_the_resume_tick();
@@ -28931,6 +29274,10 @@ void run_test_profile_executor_prestart(void)
     test_configured_progress_band_c_reaches_zone_guard_cfg();
     test_warm_start_mid_ramp_entry_never_below_current();
     test_warm_start_replays_skipped_relay_io_and_registers_it();
+    test_warm_start_ended_relay_step_stays_off();
+    test_stepclock_plan_warm_relays();
+    test_stepclock_plan_warm_relays_two_relays();
+    test_stepclock_leading_step_cold_and_hot();
     test_warm_start_reached_dwell_is_not_shortened();
     test_run_refuses_cone10_profile_on_80c_zone();
     test_run_accepts_in_range_profile_on_80c_zone();
@@ -29629,7 +29976,7 @@ static void test_f5holderfx3_start_gate_pico_tripped(void)
     memset(&p, 0, sizeof(p));
     p.zone_mask = 0x01;
     p.segment_count = 3;
-    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 1, 5);
+    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 0, 300);
     p.segments[1] = zone_ramp_seg(200.0f, 100.0f, 0);
     p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
 

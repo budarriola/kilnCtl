@@ -2052,6 +2052,18 @@ typedef struct {
 
 profile_warm_start_plan_t profile_executor_plan_warm_start(const profile_t *p, float current_c);
 
+/* STEPCLOCK (owner 2026-12-31): a relay/IO step skipped by a warm start continues where the profile would be.
+ * One entry per skipped step that is still running at the entry point (an ON step a later OFF step on the same output
+ * cancelled is left out), in profile order, remaining_s = the seconds it still has. An output the skipped steps switched
+ * and that no step still runs on gets one entry with remaining_s 0: it is off there, so it is switched off once (it may
+ * still be on from "leave it on" of the firing before). Pure: no I/O. */
+typedef struct {
+    uint8_t  seg;
+    uint32_t remaining_s;
+} profile_warm_relay_t;
+uint8_t profile_executor_plan_warm_relays(const profile_t *p, const profile_warm_start_plan_t *plan,
+                                          profile_warm_relay_t out[PROFILE_MAX_SEGMENTS]);
+
 /* ---- control task entry points (profile_executor.c), needed by
  * profile_executor_start.c's xTaskCreatePinnedToCore() calls ------------- */
 void executor_task_entry(void *arg);

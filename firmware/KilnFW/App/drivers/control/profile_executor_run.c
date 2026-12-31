@@ -375,6 +375,36 @@ static STACK32_NOINLINE uint8_t run_apply_warm_start(const profile_t *pp, bool a
     return warm_replay_end;
 }
 
+/* STEPCLOCK: the relay/IO part of the warm start, out of line so its arrays are not part of the start frame.
+ * Called with s_exec.lock held, after the last refusal (see the call site's comment). */
+static STACK32_NOINLINE void run_apply_warm_relays(const profile_t *pp, float warm_start_coolest_c, uint32_t warm_off_epoch)
+{
+    const profile_warm_start_plan_t warm_plan = profile_executor_plan_warm_start(pp, warm_start_coolest_c);
+    profile_warm_relay_t wr[PROFILE_MAX_SEGMENTS];
+    const uint8_t wn = profile_executor_plan_warm_relays(pp, &warm_plan, wr);
+    for (uint8_t k = 0; k < wn; k++) {
+        const uint8_t i = wr[k].seg;
+        const bool running = wr[k].remaining_s > 0u;
+        profile_segment_t step = pp->segments[i];
+        if (!running) { /* the profile has this output off by now: one OFF, the next tick ends the step and frees the output */
+            step.io_state = 0;
+            step.io_blocking = 0;
+            step.io_leave_on_at_end = 0;
+        }
+        io_seg_start_since(i, &step, warm_off_epoch);
+        s_exec.io_segs[i].remaining_s = (float)wr[k].remaining_s;
+        if (running && s_exec.warm_start_replayed_count < PROFILE_MAX_SEGMENTS) {
+            s_exec.warm_start_replayed_segments[s_exec.warm_start_replayed_count++] = i;
+        }
+        ESP_LOGI(PE_TAG, "warm start: relay/IO segment %u (%s %u %s) continues where the profile would be, %lu s left",
+                 i + 1, s_exec.io_segs[i].is_relay ? "relay" : "IO_",
+                 s_exec.io_segs[i].is_relay
+                     ? s_exec.io_segs[i].target
+                     : (uint8_t)(s_exec.io_segs[i].target - PROFILE_IO_TARGET_IO_BASE + 1u),
+                 step.io_state != 0 ? "ON" : "OFF", (unsigned long)wr[k].remaining_s);
+    }
+}
+
 bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
 {
     s_start_refusal_item = NULL;
@@ -1849,39 +1879,12 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
 
     if (warm_replay_end > 0) {
         /* MED-A: runs after the LAST refusal so a refused start never leaves a replayed relay ON.
-         * Q1 owner decision: replay every skipped RELAY_IO segment's
-         * on/off command, in profile order, before the first ramp tick
-         * -- reusing io_seg_start() gets both the hardware write and the
-         * relay_authority claim/claimed_relay_mask registration this
-         * needs "for free", identical to how a segment reached normally
-         * would be started. The one deliberate difference: forcing
-         * `blocking = true` afterward makes io_segs_tick() (which skips
-         * any segment with blocking == true) leave this segment alone
-         * for the rest of the run -- its own hold/dwell_min timer is
-         * NOT replayed (that schedule position is already past), only
-         * the command is. It is retired the same way a real blocking
-         * segment's command is: by the end-of-run sweep
-         * (io_segs_force_all_off(), honoring leave_on_at_end only on the
-         * clean DONE path, same as always) -- exactly the registration
-         * this decision requires so a replayed relay is never left
-         * energized with nothing owning it. */
-        for (uint8_t i = 0; i < warm_replay_end && i < p.segment_count; i++) {
-            if (p.segments[i].seg_kind != PROFILE_SEG_KIND_RELAY_IO) {
-                continue;
-            }
-            io_seg_start_since(i, &p.segments[i], warm_off_epoch);
-            s_exec.io_segs[i].blocking = true;
-            if (s_exec.warm_start_replayed_count < PROFILE_MAX_SEGMENTS) {
-                s_exec.warm_start_replayed_segments[s_exec.warm_start_replayed_count++] = i;
-            }
-            ESP_LOGI(PE_TAG, "warm start: replayed relay/IO segment %u command (%s %u %s) -- its own hold "
-                          "was NOT restarted, it stays as commanded until the run ends",
-                     i + 1, s_exec.io_segs[i].is_relay ? "relay" : "IO_",
-                     s_exec.io_segs[i].is_relay
-                         ? s_exec.io_segs[i].target
-                         : (uint8_t)(s_exec.io_segs[i].target - PROFILE_IO_TARGET_IO_BASE + 1u),
-                     s_exec.io_segs[i].state_on ? "ON" : "OFF");
-        }
+         * STEPCLOCK (owner 2026-12-31): a relay/IO step skipped by the warm start continues where the profile would
+         * be (profile_executor_plan_warm_relays(), the plan's own clock): every step still running there is started
+         * through the same door as a step reached the normal way (io_seg_start_since: write, relay_authority claim,
+         * claimed_relay_mask) with ONLY its remaining time (non-blocking, so io_segs_tick() ends it at the planned
+         * second); an output the skipped steps switched and that is over by then is switched off once. */
+        run_apply_warm_relays(&p, warm_start_coolest_c, warm_off_epoch);
     }
 
     /* relay_authority's own per-zone latch is a SEPARATE module, not touched
