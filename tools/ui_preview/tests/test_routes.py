@@ -186,6 +186,13 @@ class Routes(unittest.TestCase):
         s.request("POST", "/preview/set", json.dumps({"scenario": "finished"}), {"Content-Type": "application/json"})
         self.assertNotIn("weld", json.loads(s.request("GET", "/api/profile_exec")[2]))
 
+    def test_heating_warm_scenario_reports_the_joined_step(self):
+        s = self.s
+        s.request("POST", "/preview/set", json.dumps({"scenario": "heating_warm"}), {"Content-Type": "application/json"})
+        self.assertEqual(json.loads(s.request("GET", "/api/profile_exec")[2])["warm"], {"c": 337.8, "e": 2, "r": [[4, 72]]})
+        s.request("POST", "/preview/set", json.dumps({"scenario": "heating"}), {"Content-Type": "application/json"})
+        self.assertNotIn("warm", json.loads(s.request("GET", "/api/profile_exec")[2]))
+
     def test_deferred_creep_scenario_reports_the_plain_reason(self):
         s = self.s
         s.request("POST", "/preview/set", json.dumps({"scenario": "deferred_creep"}), {"Content-Type": "application/json"})
@@ -204,7 +211,7 @@ class Routes(unittest.TestCase):
 
     def test_scenarios_load_and_have_the_documented_keys(self):
         names = [x["name"] for x in serve.list_scenarios()]
-        self.assertEqual(len(names), 40)
+        self.assertEqual(len(names), 42)
         for n in names:
             with open(os.path.join(PREVIEW, "scenarios", n + ".json"), encoding="utf-8") as fh:
                 d = json.load(fh)

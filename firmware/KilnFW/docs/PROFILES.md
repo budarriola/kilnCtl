@@ -731,8 +731,8 @@ warm start continues where the profile would be: off if it would be off, on unti
 The writes go through `io_seg_start_since()` (relay_authority claim, `claimed_relay_mask`, authority gate and all-off epoch
 as for a step reached normally), after the last start refusal; a step on a relay a zone or a spare output owns is refused
 at the start. Limit: a ramp with rate 0 counts 0 s, as the plan graph draws it, although the kiln needs hours for it, so a
-step before such a ramp ends later than in a cold firing. The user sees no planned time for such a profile either. Nothing
-in the UI shows the continued steps (`warm_start_replayed_segments[]` is in the status struct only, ROADMAP).
+step before such a ramp ends later than in a cold firing. The user sees no planned time for such a profile either. The
+dashboard run card says it (WARMNOTE, `warm` in `/api/profile_exec`, `docs/WEB_STATUS_KEYS.md`); the LCD does not (no free line without scrolling).
 Host tests: `test_stepclock_*` and `test_warm_start_*` in `test_profile_executor_prestart.c`;
 `test_stepclock_hot_start_equals_cold_firing` compares the outputs of 60 random profiles, hot start against cold firing, to
 the end of the run.

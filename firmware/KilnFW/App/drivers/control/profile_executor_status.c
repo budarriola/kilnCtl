@@ -758,6 +758,13 @@ void profile_executor_get_status(profile_exec_status_t *out)
             out->warm_start_replayed_count = s_exec.warm_start_replayed_count;
             memcpy(out->warm_start_replayed_segments, s_exec.warm_start_replayed_segments,
                    sizeof(out->warm_start_replayed_segments));
+            out->warm_start_entry_segment = s_exec.warm_start_entry_segment;
+            out->warm_start_c = s_exec.warm_start_c;
+            for (uint8_t wi = 0; wi < s_exec.warm_start_replayed_count && wi < PROFILE_MAX_SEGMENTS; wi++) { /* WARMNOTE: minutes left, read live */
+                const io_seg_runtime_t *ws = &s_exec.io_segs[s_exec.warm_start_replayed_segments[wi] % PROFILE_MAX_SEGMENTS];
+                const float left = (ws->active || ws->resume_pending) ? ws->remaining_s : 0.0f;
+                out->warm_start_left_min[wi] = left > 0.0f ? (uint16_t)fminf(ceilf(left / 60.0f), 65535.0f) : 0u;
+            }
         }
         size_t seg_n = s_exec.profile.segment_count;
         if (seg_n > PROFILE_MAX_SEGMENTS) seg_n = PROFILE_MAX_SEGMENTS;

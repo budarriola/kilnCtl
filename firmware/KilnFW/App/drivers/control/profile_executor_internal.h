@@ -1272,9 +1272,11 @@ typedef struct {
      * what they mean. Set once in profile_executor_run(), read only by
      * profile_executor_get_status(). */
     bool     warm_started;
-    char     warm_start_reason[128];
+    char     warm_start_reason[64];
     uint8_t  warm_start_replayed_segments[PROFILE_MAX_SEGMENTS];
     uint8_t  warm_start_replayed_count;
+    uint8_t  warm_start_entry_segment; /* WARMNOTE */
+    float    warm_start_c;
 
     /* History ring buffer (TODO.md section 0 / 6A.9), now multi-zone -- see
      * profile_executor.h's doc comment on profile_history_entry_t and

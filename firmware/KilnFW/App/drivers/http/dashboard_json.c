@@ -447,6 +447,25 @@ size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o,
     return (o >= cap - 1) ? o0 : o;
 }
 
+/* WARMNOTE (public, <= 130 B worst case with 12 steps, ~45 B typical): a firing that joined its program part way says so. "c" = the kiln reading it
+ * judged by (C), "e" = the entry step (0-based, as segment_index), "r" = [[io_target, minutes left], ...] of the relay/IO steps still running there
+ * (profile_segment_t::io_target encoding). All or nothing; only while RUNNING or PAUSED and only for a warm start (a cold start emits nothing). */
+static size_t append_warm_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st)
+{
+    if (!st->warm_started || (st->state != PROFILE_EXEC_RUNNING && st->state != PROFILE_EXEC_PAUSED) || !isfinite(st->warm_start_c)) return o;
+    const size_t o0 = o;
+    o = json_append_clamped(json, cap, o, "\"warm\":{\"c\":%.1f,\"e\":%u,\"r\":[", (double)st->warm_start_c, (unsigned)st->warm_start_entry_segment);
+    bool first = true;
+    for (uint8_t i = 0; i < st->warm_start_replayed_count && i < PROFILE_MAX_SEGMENTS; i++) {
+        const uint8_t seg = st->warm_start_replayed_segments[i];
+        if (st->warm_start_left_min[i] == 0u || seg >= PROFILE_MAX_SEGMENTS) continue;
+        o = json_append_clamped(json, cap, o, "%s[%u,%u]", first ? "" : ",", (unsigned)st->segments[seg].io_target, (unsigned)st->warm_start_left_min[i]);
+        first = false;
+    }
+    o = json_append_clamped(json, cap, o, "]},");
+    return (o + 1 >= cap) ? o0 : o;
+}
+
 /* TODO.md 6A.3's "no auto-resume" breadcrumb under its own "last_run" key -- deliberately NOT merged into the live status fields. "present"
  * is false whenever there is nothing to report (first boot, or acknowledged). uptime_at_write_s, not a timestamp (no RTC; see run_state.h). */
 static size_t append_last_run_json(char *json, size_t cap, size_t o, const run_state_record_t *rec, bool interrupted, const char *phase)
@@ -545,6 +564,7 @@ size_t dashboard_json_format_exec_status(char *json, size_t cap, const profile_e
         o = json_append_clamped(json, cap, o, "\"finish_short\":true,\"target_shortfall_c\":%.1f,", isfinite(st->target_shortfall_c) ? (double)st->target_shortfall_c : 0.0);
         if (pe_fs_zones(st->finish_short) != 0u && o < cap - 1) o = json_append_clamped(json, cap, o, "\"finish_short_zones\":%u,", (unsigned)pe_fs_zones(st->finish_short)); /* only when some zones missed and others did not */
     }
+    if (o < cap - 1) o = append_warm_json(json, cap, o, st); /* WARMNOTE */
     if (o < cap - 1) o = append_last_run_json(json, cap, o, rec, rec_interrupted, rec_phase);
     o = append_exec_witness_zones_json(json, cap, o, st, cone_label, trim_mask, trim_why, trim_zone);
     if (o + 1 < cap) json[o++] = '}';

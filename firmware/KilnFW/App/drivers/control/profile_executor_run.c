@@ -361,6 +361,8 @@ static STACK32_NOINLINE uint8_t run_apply_warm_start(const profile_t *pp, bool a
         *baseline_target_c = plan.entry_target_c;
 
         s_exec.warm_started = true;
+        s_exec.warm_start_entry_segment = plan.entry_segment_index;
+        s_exec.warm_start_c = warm_start_coolest_c;
         snprintf(s_exec.warm_start_reason, sizeof(s_exec.warm_start_reason),
                  "starting at segment %u -- kiln already at %.1f %s",
                  (unsigned)plan.entry_segment_index + 1,
@@ -1250,6 +1252,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * below if this run actually warm-starts. */
     s_exec.warm_started = false;
     s_exec.warm_start_reason[0] = '\0';
+    s_exec.warm_start_entry_segment = 0;
+    s_exec.warm_start_c = 0.0f;
     /* MEDIUM-3 (review): a refusal from a PREVIOUS firing must never be
      * reported against this one. */
     memset(&s_exec.live_edit_last_refusal, 0, sizeof(s_exec.live_edit_last_refusal));

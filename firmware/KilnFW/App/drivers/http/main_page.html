@@ -3768,6 +3768,7 @@ function renderExec(st) {
   }
   html += coolingNoticeHtml(st);
   html += holdStartedHotHtml(st);
+  html += warmStartNoticeHtml(st);
   html += limitEndNoticeHtml(st); // TIMELIMIT
   html += holdClockNoticeHtml(st);
   html += leadEndNoticeHtml(st);
@@ -4057,6 +4058,19 @@ function leadCapEndNoticeHtml(st) {
   if (w.reason === 'glaze_end') return '<div class="row kc-live-value">The hold after the peak was cut short' + at + ': ' + zoneName(w.zone) + ' could no longer hold the temperature at full power, so the firing was ended as finished short instead of a fault. Heat is off. The peak was fired, so the ware is probably at its cone: check the witness cones. Check the heating elements and the relays (a stuck relay and a worn element look the same here) and the thermocouple of ' + zoneName(w.zone) + '.</div>';
   if (w.reason === 'overfire_end') return '<div class="row kc-live-value">The firing was ended' + at + ' because one zone already had enough heat work while the kiln was still waiting for ' + zoneName(w.zone) + '. It ended early as finished short instead of a fault. Heat is off. The ware in the hotter zone is probably at its cone: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples.</div>';
   return '<div class="row kc-live-value">The kiln climbs too slowly to finish within a day, so the firing was ended' + at + ' as finished short instead of a fault. Heat is off. ' + zoneName(w.zone) + ' was the slowest zone. The ware is probably under-fired: check the witness cones. A thermocouple that reads low gives the same picture, and then the ware can be over-fired, so also check the thermocouples.</div>';
+}
+// WARMNOTE (STEPCLOCK): a firing started on a hot kiln joined the program part way. status.warm = {c: the kiln reading (C), e: the entry step (0-based; the page shows e + 1 of segment_count, as the editor does), r: [[io_target, minutes left], ...] relay/IO steps still running}. Public. Nothing for a cold start; the relay sentence only while that step runs.
+function warmStartNoticeHtml(st) {
+  var w = st && st.warm;
+  if (!w || (st.state !== 'running' && st.state !== 'paused') || typeof w.e !== 'number' || typeof w.c !== 'number' || !(st.segment_count > 0)) return '';
+  var names = (typeof zonesCache !== 'undefined' && zonesCache && zonesCache.relay_names) || [];
+  var t = 'The kiln was already at ' + window.kcUnit.fmt(w.c, 0, 'abs') + ', so the firing joined the program at step ' + (w.e + 1) + ' of ' + st.segment_count + '.';
+  (Array.isArray(w.r) ? w.r : []).forEach(function (r) {
+    if (!Array.isArray(r) || typeof r[0] !== 'number' || typeof r[1] !== 'number' || r[1] <= 0) return;
+    var nm = r[0] >= 11 ? 'IO ' + (r[0] - 10) : (names[r[0] - 1] ? String(names[r[0] - 1]) : 'Relay ' + r[0]);
+    t += ' ' + window.kcEscapeHtml(nm) + ' stays on for ' + window.kcDur(r[1] * 60) + ' more.';
+  });
+  return '<div class="row kc-live-value">' + t + '</div>';
 }
 // A zone missed its target at the end (status finish_short with no release reason: the whole program ran, or the stretch budget ran out on the peak step): every other finish-short notice needs a reason. The LCD line for it is "Target not reached, see web page".
 function targetMissNoticeHtml(st) {

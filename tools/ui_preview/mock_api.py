@@ -269,6 +269,10 @@ def profile_exec(req):
     wm = int((P.scen.get("run") or {}).get("weld_mask") or 0) & 7   # WELD-REPORT: zone bits of a heater relay found stuck on, as the kiln sends them (only when non-zero)
     if wm:
         d["weld"] = wm
+    wn = (P.scen.get("run") or {}).get("warm")   # WARMNOTE: a firing that joined its program part way (only for a running or paused firing); "relay" with "left_min" > 0 is a relay step still running there
+    if wn and active:
+        d["warm"] = {"c": wn.get("start_c", 0.0), "e": int(wn.get("entry", 1)) - 1,
+                     "r": [[int(wn["relay"]), int(wn["left_min"])]] if wn.get("relay") and int(wn.get("left_min") or 0) > 0 else []}
     if sname != "idle":
         d["witness"] = {"setup": False, "hot_start": False, "pre_done": False, "scheduled_dwell_min": 30, "added_min": 0, "headroom_min": 30,
                         "net_min": 0, "seq": 1, "cone_gen": 1, "placed_mask": 0, "observed_mask": 0, "anchored_mask": 0, "seg": None,

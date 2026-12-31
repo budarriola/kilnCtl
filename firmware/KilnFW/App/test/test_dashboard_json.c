@@ -1781,6 +1781,9 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     for (uint8_t tz = 0; tz < MAX31856_CHANNEL_COUNT; tz++) { st.tc_drop_n[tz] = 65535u; st.tc_drop_s[tz] = 65535u; } /* tcdrop: the widest values */
     st.tc_fall_mask = 255u; st.tc_held_mask = 255u; /* tcdrop LOW 6: the tags are part of the real worst case */
     for (uint8_t tz = 0; tz < MAX31856_CHANNEL_COUNT; tz++) st.tc_step_c[tz] = -999; /* tcstep: the widest values are part of the real worst case */
+    /* WARMNOTE: a warm start with every step a running relay/IO step, at full width */
+    st.warm_started = true; st.warm_start_c = -1234.5f; st.warm_start_entry_segment = 255; st.warm_start_replayed_count = PROFILE_MAX_SEGMENTS;
+    for (uint8_t wi = 0; wi < PROFILE_MAX_SEGMENTS; wi++) { st.warm_start_replayed_segments[wi] = wi; st.warm_start_left_min[wi] = 65535u; st.segments[wi].io_target = 17; }
     st.ct_none_mask = 0x87; /* G12: present in the worst-case document */ st.ct_silent_mask = 7; st.at_warmup_hold = 1; /* NOTICES: the two new conditional keys too */
     for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         st.zones[z].duty_mean_valid = true; st.zones[z].duty_mean_300s = 0.999f;
@@ -1815,6 +1818,7 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     size_t n = dashboard_json_format_exec_status(json, cap, &st, faulted ? "faulted" : "running", "-9223372036854775808", 0xFFFFFFFFu,
                                                  "-9223372036854775808", true, plan_ahead, &wr, &rec, true, "interrupted", 255, 255, 255, fake_cone_label, true, 4294967295u, 4294967290u,
                                                  runs, -1234.5f, 168u);
+    TEST_CHECK(faulted ? strstr(json, "\"warm\"") == NULL : (strstr(json, "\"warm\":{\"c\":-1234.5,\"e\":255,\"r\":[[17,65535],[17,65535],") != NULL && strstr(json, "[17,65535]]},") != NULL), "WARMNOTE: the worst-case warm object is in a running document (12 steps), absent when faulted");
     TEST_CHECK(strstr(json, "\"runs\":[0,4294967295,1,4294967295,") != NULL && strstr(json, "\"at_test_c\":-1234.5,\"limit_h\":168,") != NULL, "COOLING M1/M3, TIMELIMIT: runs, at_test_c and the longest-firing limit are in the fixed part, at full width");
     TEST_CHECK(strstr(json, "\"boot_fs\":{\"reason\":\"heatwork_end\",\"mask\":255}") != NULL, "FSNOTICE-REBOOT: the stored finished-short reason and mask are in the weak_release object");
     wr.boot_reason = 200;
@@ -1844,6 +1848,29 @@ static size_t whole_doc_render(char *json, size_t cap, bool faulted, size_t *out
     *out_zone_count = zc;
     *out_has_aux = strstr(json, "\"aux\":[") != NULL;
     return n;
+}
+
+/* WARMNOTE: the "warm" object: absent for a cold start and when not RUNNING/PAUSED; only the relay steps still running; entry step 0-based. */
+static void test_warm_json(void)
+{
+    static profile_exec_status_t st; static char j[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+    memset(&st, 0, sizeof st);
+    st.state = PROFILE_EXEC_RUNNING; st.segment_count = 6;
+    #define WJ(state_) dashboard_json_format_exec_status(j, sizeof j, &st, state_, "null", 0, "null", false, NULL, &(profile_exec_weak_release_t){0}, NULL, false, NULL, 0, 0, 0, fake_cone_label, false, 0u, 0u, NULL, NAN, 36u)
+    WJ("running");
+    TEST_CHECK(strstr(j, "\"warm\"") == NULL && json_looks_complete(j), "WARMNOTE: a cold start has no warm object");
+    st.warm_started = true; st.warm_start_c = 337.8f; st.warm_start_entry_segment = 2; st.warm_start_replayed_count = 2;
+    st.warm_start_replayed_segments[0] = 1; st.warm_start_replayed_segments[1] = 3;
+    st.segments[1].io_target = 2; st.segments[3].io_target = 11; st.warm_start_left_min[0] = 12; st.warm_start_left_min[1] = 0;
+    WJ("running");
+    TEST_CHECK(strstr(j, "\"warm\":{\"c\":337.8,\"e\":2,\"r\":[[2,12]]},") != NULL && json_looks_complete(j), "WARMNOTE: entry step 0-based and only the step still running (relay 2, 12 min)");
+    st.warm_start_left_min[0] = 0;
+    WJ("running");
+    TEST_CHECK(strstr(j, "\"warm\":{\"c\":337.8,\"e\":2,\"r\":[]},") != NULL, "WARMNOTE: all relay steps over: the entry stays, the list is empty");
+    st.state = PROFILE_EXEC_DONE;
+    WJ("done");
+    TEST_CHECK(strstr(j, "\"warm\"") == NULL, "WARMNOTE: nothing once the run is over");
+    #undef WJ
 }
 
 static void test_plan_ahead_render(void)
@@ -2103,6 +2130,7 @@ static void run_test_dashboard_json(void)
     test_witness_json_worst_case_fits_budget();
     test_trim_drop_json();
     test_exec_tail_order_and_full_document();
+    test_warm_json();
     test_plan_ahead_render();
     test_exec_whole_document_worst_case_fits_buffer();
     test_json_escape_doubles_every_quote_and_backslash();
