@@ -2327,12 +2327,12 @@ static int rx_selfcheck(void)
         s_rx_nz = NZ, s_j7 = true;
     }
     /* STALLEND (docs/sim/STALLEND_STUDY.md, review L5): one row on the ownerkiln2 plant (variant 4, nominal bracket, three zones with per-zone current sensors, the LOGTUNE2 gains), through the real executor.
-     * Dead top element from 120 s, standard cone 04 profile, seed 0: no guard acts, the lock holds the ramp for ever; the stall end finishes it short (reason plateau_end, no fault). Measured: end 27.568 h, cone -1.73 / -1.73 / -2.17 (27.447 h before HOLDSTAND: the 10 minute buckets start at another second).
+     * Dead top element from 120 s, standard cone 04 profile, seed 0: no guard acts, the lock holds the ramp for ever; the stall end finishes it short (reason plateau_end, no fault). Measured: end 27.447 h, cone -1.75 / -1.75 / -2.18 (HOTSTART-MODEL 2026-12-31: the zones start with their hold feedforward, as in a firing after an earlier one; 27.568 h, -1.73 / -1.73 / -2.17 with the first tick of the row cancelling it; 27.447 h before HOLDSTAND: the 10 minute buckets start at another second).
      * The H1 row (cone 6 at 0.87 power, heatwork_end at 49.290 h) is NOT pinned here: together the two rows added 63 s to this 75 s self-check, too close to the 300 s per-exe timeout under load. The H1 end is pinned by the unit tests in test_stall_end.c and test_profile_executor_prestart.c. */
     {
         const char *fp = "rx_selfcheck_stallend.tmp";
         static const struct { const char *tag; int prof; const char *pwr; bool dead; int want_reason; double end_h; double cone[3]; } se[1] = {
-            {"dead top element, cone 04", 14, "", true, 6, 27.568, {-1.73, -1.73, -2.17}}};
+            {"dead top element, cone 04", 14, "", true, 6, 27.447, {-1.75, -1.75, -2.18}}};
         for (int k = 0; k < 1; k++) {
             FILE *ff = fopen(fp, "w");
             if (ff) {
@@ -2405,7 +2405,7 @@ static int rx_selfcheck(void)
         "RXZ 1 kp 0.0092487523 ki 1.07020511e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 2724.5625 tau 28806.7905 dead 223.75 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000247938674 beta 4.96155344e-14 tamb 23.8 tlo 717.2 thi 948.5\n"
         "RXZ 2 kp 0.0187659103 ki 4.60982458e-06 kd 0 dtau 30 b 1 range 25 derive 1 ffon 1 k 1182.75581 tau 13569.5042 dead 210 fzon 1 fit_t 948.5 fit_a 23.8 lsrc 2 alpha 0.000698473275 beta 6.12461301e-14 tamb 23.8 tlo 717.2 thi 948.5\n";
     /* TCTWO-ALONE (docs/sim/TCGAP_STUDY.md section 9): ownerkiln3 (variant 5, nominal bracket), cone 6, thermocouples of zones 1 and 2 lost at peak - 100 C, the real executor and guards, current sensors. The healthy kiln must not fault:
-     * lost for good, it collects the heat work of the cone and ends finished short under the peak (reason tclost_end naming zones 1 and 2); lost 20 s in every 60 s it runs to the end of its hold; at 0.9 of the power it climbs so slowly that the heat work itself ends the firing (reason heatwork_end); a real fault of the working zone (a dead element) with the others lost is still found; one lost thermocouple changes nothing. */
+     * lost for good, it collects the heat work of the cone and ends finished short under the peak (reason tclost_end naming zones 1 and 2); lost 20 s in every 60 s the 4th drop latches both in ride-through for the rest of the firing (RT_MAX_FAULTS), so it ends by the same rule; at 0.9 of the power it climbs so slowly that the heat work itself ends the firing (reason heatwork_end); a real fault of the working zone (a dead element) with the others lost is still found; one lost thermocouple changes nothing. */
     {
         const char *fp = "rx_selfcheck_alone.tmp";
         static const struct { const char *tag; const char *zones; const char *period; double dur_s; const char *also; int fz; bool want_fault; bool want_tclost; float at_c; } ar[6] = {
@@ -2441,7 +2441,7 @@ static int rx_selfcheck(void)
                    (int)s_exec.finish_short_run, (int)s_exec.wzr.reason, (unsigned)s_exec.wzr.last_mask, (double)o.off_end[0], (double)o.off_end[1], (double)o.off_end[2], s_ntrip, (double)s_rx_alone_at_start_left, (unsigned)s_rx_alone_at_start_lost);
             rx_sc_true("alone: a run start clears the memory of the last run (the rows run one after the other in this process)", started && s_rx_alone_at_start_left == 0.0f && s_rx_alone_at_start_lost == 0u);
             if (k == 0 || k == 1 || k == 5) { /* measured on this build (LOSTTC-HOLD): two lost zones copy the working zone's relay-on share times the learned ratio, and give the most they gave before while it is at its limit. The healthy kiln needs 19.5 h; before the learned ratio the lost zones ran at the clamped 0.50 copy and the firing ended after 12 h more than 4 cones low */
-                static const double hr[3] = {16.235, 15.585, 27.483}, cn[3][3] = {{0.13, 0.51, -0.47}, {0.19, 0.64, -0.42}, {0.01, 0.62, -0.47}};
+                static const double hr[3] = {16.235, 15.485, 27.483}, cn[3][3] = {{0.13, 0.51, -0.47}, {0.14, 0.58, -0.47}, {0.01, 0.62, -0.47}};
                 const int p = k == 5 ? 2 : k;
                 rx_sc_check("alone: the end hour", o.t_end_s / 3600.0, hr[p], 0.1);
                 for (int z = 0; z < NZ; z++) rx_sc_check("alone: cone error at the end (bot/mid/top)", (double)o.off_end[z], cn[p][z], 0.15);
@@ -2450,7 +2450,7 @@ static int rx_selfcheck(void)
             if (ar[k].want_fault) rx_sc_true("alone: a dead element in the working zone is still found: faulted", started && o.faulted && !o.finished && (int)s_exec.wzr.reason != (int)WZR_TCLOST_END);
             else rx_sc_true("alone: a healthy kiln with lost thermocouples does not fault", started && o.finished && !o.faulted && s_exec.fault_reason[0] == '\0');
             if (ar[k].want_tclost) rx_sc_true("alone: lost for good ends finished short with reason tclost_end naming zones 1 and 2, heat off", started && s_exec.finish_short_run && s_exec.state == PROFILE_EXEC_DONE && (int)s_exec.wzr.reason == (int)WZR_TCLOST_END && s_exec.wzr.last_mask == 0x06u && s_ntrip == 0);
-            else if (k == 1) rx_sc_true("alone: 20 s lost in every 60 s: the firing runs to the end of its hold, no tclost_end", started && s_exec.state == PROFILE_EXEC_DONE && (int)s_exec.wzr.reason == (int)WZR_NONE);
+            else if (k == 1) rx_sc_true("alone: 20 s lost in every 60 s: both zones are latched as lost after the 4th drop, so the firing ends like lost for good: finished short by tclost_end once the working zone has the heat work (5 min before the end of the hold), no fault", started && s_exec.zones[1].rt_latched && s_exec.zones[2].rt_latched && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && (int)s_exec.wzr.reason == (int)WZR_TCLOST_END && s_ntrip == 0);
             else if (k == 5) rx_sc_true("alone: the weak kiln ends with the heat work of the cone (heatwork_end), heat off", started && s_exec.finish_short_run && s_exec.state == PROFILE_EXEC_DONE && (int)s_exec.wzr.reason == (int)WZR_HEATWORK_END && s_ntrip == 0);
             else if (!ar[k].want_fault && ar[k].zones[0] == '4') rx_sc_true("alone: one lost thermocouple and two working: no tclost_end", started && (int)s_exec.wzr.reason != (int)WZR_TCLOST_END);
         }

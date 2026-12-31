@@ -8011,6 +8011,58 @@ static void tcg_drain_shield(void) /* the 3-tick shield of an earlier kept retur
     for (int di = 0; di < 5; di++) ridethru_recovery_tick(okd, 1.0f);
 }
 
+static void reset_coupling_test_state(void); /* defined with the coupling tests below */
+// HOTSTART-MODEL: the first PID tick of a zone with a stored model takes the present zone set over. The remembered set is empty after a power-up and old after a zone-set or model change; before the fix that read as "a zone joined"
+// and re-seeded the integral with minus the hold duty, so the first firing after a power-up started without its hold feedforward and the second did not.
+static float hsm_first_tick_integral(uint16_t remembered_sig, bool *reseeded)
+{
+    tcg_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        z->actual_valid = true; z->actual_c = 590.0f; z->actual_cal_c = 590.0f;
+        z->ff_enabled = (zi == 0); z->ff_k_dc = 1000.0f; z->ff_tau_s = 600.0f;
+        z->control_mode = ZONE_CONTROL_MODE_PID;
+        pid_reset(&z->pid_state); /* a PID that has not run yet: a start */
+        z->rt_ref_c = 590.0f;
+    }
+    s_coupling_prev_membership_sig[0] = remembered_sig;
+    s_coupling_climb_prev_membership_sig[0] = remembered_sig;
+    zone_runtime_t *z0 = &s_exec.zones[0];
+    bool want_on = false;
+    z0->fuzzy_prev_effective_ki = -1.0f;
+    (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 1000u, &want_on);
+    *reseeded = (z0->fuzzy_prev_effective_ki == z0->pid_cfg.ki);
+    return z0->pid_state.integral;
+}
+
+static void test_hotstart_model_first_tick_takes_zone_set_over(void)
+{
+    TEST_SECTION("hotstart-model -- the first PID tick of a zone with a stored model does not read the old zone set as a join; a zone that joins a running PID later still re-seeds");
+    bool r_empty = true, r_old = true, r_same = true;
+    const float i_empty = hsm_first_tick_integral(0u, &r_empty);               /* first firing after a power-up */
+    const float i_old = hsm_first_tick_integral(0x0107u, &r_old);              /* a zone set of an older run: three zones qualified */
+    const float i_same = hsm_first_tick_integral(0x0100u, &r_same);            /* second firing: the remembered set equals the present one */
+    TEST_CHECK(!r_empty && !r_old && !r_same, "no re-seed on the first tick, with an empty, an old and an equal remembered set");
+    TEST_CHECK(i_empty == i_same && i_old == i_same, "the first firing's first tick equals the second firing's (same integral)");
+    TEST_CHECK(i_same > -1.0f, "the hold feedforward is not cancelled (integral not seeded to minus the hold duty / ki)");
+
+    // a zone that joins later, with a running PID: the re-seed happens as before
+    (void)hsm_first_tick_integral(0x0100u, &r_same);
+    zone_runtime_t *z0 = &s_exec.zones[0];
+    zone_runtime_t *z1 = &s_exec.zones[1];
+    bool want_on = false;
+    z1->actual_valid = true; z1->actual_c = 590.0f; z1->ff_enabled = true; z1->ff_k_dc = 800.0f; z1->ff_tau_s = 600.0f; /* zone 1 comes back / starts later */
+    z0->fuzzy_prev_effective_ki = -1.0f;
+    (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 2000u, &want_on);
+    TEST_CHECK(z0->pid_state.initialized && z0->fuzzy_prev_effective_ki == z0->pid_cfg.ki, "a zone that joins later: the running PID re-seeds as before");
+    // a PID that was reset (a mode change) while the set also changed: the new PID starts without the seed too
+    pid_reset(&z0->pid_state);
+    z1->ff_enabled = false;
+    z0->fuzzy_prev_effective_ki = -1.0f;
+    (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 3000u, &want_on);
+    TEST_CHECK(z0->fuzzy_prev_effective_ki < 0.0f, "a new PID (after a reset) takes the changed set over without a re-seed");
+}
+
 static void test_tcgap_bf_review_fixes(void)
 {
     TEST_SECTION("tcgap-bf -- guard 4's clock after a hold, rule F's 75 C check, the 3-tick shield, a segment change in a gap, the membership edge in a gap, the web text");
@@ -8100,6 +8152,7 @@ static void test_tcgap_bf_review_fixes(void)
     tcg_drain_shield();
     z = &s_exec.zones[1];
     zone_runtime_t *n0 = &s_exec.zones[0];
+    n0->pid_state.initialized = true; /* a running PID (HOTSTART-MODEL: the first tick of a new PID takes the zone set over without a re-seed) */
     s_exec.dwelling = true;
     TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered");
     n0->ff_membership_changed = true; n0->fuzzy_prev_effective_ki = -1.0f;
@@ -26225,7 +26278,7 @@ static void test_pausekeep_arms_after_resume_and_caps(void)
     profile_t p; memset(&p, 0, sizeof p);
     p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 30);
     for (int pass = 0; pass < 3; pass++) { /* 0, 1: one zone with reserve (8 and 10 C under); 2: a kiln at its limit (zone 1 at the rail beside zone 0) */
-        const int under = pass == 0 ? 8 : pass == 1 ? 10 : 18, grow_s = pass == 0 ? 2400 : pass == 1 ? 600 : 1200, nz = pass == 2 ? 2 : 1;
+        const int under = pass == 0 ? 8 : pass == 1 ? 10 : 18, grow_s = pass == 0 ? 700 : pass == 1 ? 600 : 1200, nz = pass == 2 ? 2 : 1;
         p.zone_mask = (uint8_t)(pass == 2 ? 0x03 : 0x01);
         pf_setup(&p, (uint8_t)nz);
         const pk_model_t old = pk_model_stub_set((uint8_t)nz);
@@ -26269,7 +26322,7 @@ static void test_pausekeep_gap_return_keeps_own_integral(void)
         TEST_CHECK(s_pause_keep_mask == 0u, "a new firing waits for no integral of a pause of the firing before");
         TEST_CHECK(pf_reach(9000, 1, false, 450.0f), "setup: the ramp is past 450 C");
         if (pass == 0) {
-            for (int i = 0; i < 1200 && pf_run_ok(); i++) { float r = s_exec.target_c - 18.0f; pf_tick1(&r, 1); }
+            for (int i = 0; i < 300 && pf_run_ok(); i++) { float r = s_exec.target_c - 18.0f; pf_tick1(&r, 1); }
             const float i0 = s_exec.zones[0].pid_state.integral;
             float r = s_exec.target_c - 18.0f;
             TEST_CHECK(i0 > 1000.0f && pf_pause_cool_resume(&r, 1) && pf_run_ok(), "setup: a pause with a grown integral");
@@ -29252,6 +29305,7 @@ void run_test_profile_executor_prestart(void)
     test_tcgap_rule_f_solo_hold();
     test_tcgap_rule_f_mean_duty_and_clear();
     test_tcgap_bf_review_fixes();
+    test_hotstart_model_first_tick_takes_zone_set_over();
     test_ff_membership_diff_written_by_zone_feedforward();
     test_d71_ridethru_lock_recovery_flap();
     test_tclatch_taken_back();
