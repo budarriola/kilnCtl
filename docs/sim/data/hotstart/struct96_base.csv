@@ -1,0 +1,97 @@
+plant,prof,seed,start,extra,end_s,fin,flt,trip_s,trip_zone,trip_guard,trip_msg,hours,cone,peakS
+large_1z,15,1,600,TAG=large_1z-m1-L20-ct1,58923,1,0,,,,,16.367,+0.07/+0.00/+0.00,1178/0/0
+large_1z,15,1,600,TAG=large_1z-m1-L20-ct0,58923,1,0,,,,,16.367,+0.07/+0.00/+0.00,1178/0/0
+large_1z,15,1,600,TAG=large_1z-m1-L50-ct1,284,0,1,284,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 283s but temperature rose 20.0 C -- possible welded relay [true sensor ,0.079,-65.93/+0.00/+0.00,623/0/0
+large_1z,15,1,600,TAG=large_1z-m1-L50-ct0,284,0,1,284,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 283s but temperature rose 20.0 C -- possible welded relay [true sensor ,0.079,-65.93/+0.00/+0.00,623/0/0
+large_1z,15,1,600,TAG=large_1z-m1-L100-ct1,177,0,1,177,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 176s but temperature rose 20.1 C -- possible welded relay [true sensor ,0.049,-63.15/+0.00/+0.00,653/0/0
+large_1z,15,1,600,TAG=large_1z-m1-L100-ct0,177,0,1,177,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 176s but temperature rose 20.1 C -- possible welded relay [true sensor ,0.049,-63.15/+0.00/+0.00,653/0/0
+large_1z,15,1,600,TAG=large_1z-m1-L-50-ct1,752,0,1,752,0,guard 1,(G1 heating failed) zone latch: heating but rose only -9.95 C in 10.0min (need >=5.00 C) [true sensor node 583 37 20 C],0.209,-71.11/+0.00/+0.00,600/0/0
+large_1z,15,1,600,TAG=large_1z-m1-L-50-ct0,752,0,1,752,0,guard 1,(G1 heating failed) zone latch: heating but rose only -9.95 C in 10.0min (need >=5.00 C) [true sensor node 583 37 20 C],0.209,-71.11/+0.00/+0.00,600/0/0
+large_1z,15,1,1000,TAG=large_1z-m1-L20-ct1,44421,1,0,,,,,12.339,+0.10/+0.00/+0.00,1175/0/0
+large_1z,15,1,1000,TAG=large_1z-m1-L20-ct0,44421,1,0,,,,,12.339,+0.10/+0.00/+0.00,1175/0/0
+large_1z,15,1,1000,TAG=large_1z-m1-L50-ct1,1844,0,1,1844,0,guard 1,(G1 heating failed) zone latch: heating but rose only 1.19 C in 10.0min (need >=1.50 C) [true sensor node 1026 72 22 C],0.512,-14.57/+0.00/+0.00,1026/0/0
+large_1z,15,1,1000,TAG=large_1z-m1-L50-ct0,1844,0,1,1844,0,guard 1,(G1 heating failed) zone latch: heating but rose only 1.19 C in 10.0min (need >=1.50 C) [true sensor node 1026 72 22 C],0.512,-14.57/+0.00/+0.00,1026/0/0
+large_1z,15,1,1000,TAG=large_1z-m1-L100-ct1,186,0,1,186,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 185s but temperature rose 20.4 C -- possible welded relay [true sensor ,0.052,-17.24/+0.00/+0.00,1043/0/0
+large_1z,15,1,1000,TAG=large_1z-m1-L100-ct0,186,0,1,186,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 185s but temperature rose 20.4 C -- possible welded relay [true sensor ,0.052,-17.24/+0.00/+0.00,1043/0/0
+large_1z,15,1,1000,TAG=large_1z-m1-L-50-ct1,753,0,1,753,0,guard 1,(G1 heating failed) zone latch: heating but rose only -27.30 C in 10.0min (need >=1.50 C) [true sensor node 966 49 21 C],0.209,-20.36/+0.00/+0.00,1000/0/0
+large_1z,15,1,1000,TAG=large_1z-m1-L-50-ct0,753,0,1,753,0,guard 1,(G1 heating failed) zone latch: heating but rose only -27.30 C in 10.0min (need >=1.50 C) [true sensor node 966 49 21 C],0.209,-20.36/+0.00/+0.00,1000/0/0
+small_1z,15,1,600,TAG=small_1z-m1-L20-ct1,24203,1,0,,,,,6.723,+0.23/+0.00/+0.00,1203/0/0
+small_1z,15,1,600,TAG=small_1z-m1-L20-ct0,661,0,1,661,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 26.5 C -- possible welded relay [true sensor ,0.184,-67.43/+0.00/+0.00,618/0/0
+small_1z,15,1,600,TAG=small_1z-m1-L50-ct1,24134,1,0,,,,,6.704,+0.23/+0.00/+0.00,1203/0/0
+small_1z,15,1,600,TAG=small_1z-m1-L50-ct0,781,0,1,781,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 26.5 C -- possible welded relay [true sensor ,0.217,-64.84/+0.00/+0.00,630/0/0
+small_1z,15,1,600,TAG=small_1z-m1-L100-ct1,156,0,1,156,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 155s but temperature rose 20.2 C -- possible welded relay [true sensor ,0.043,-62.10/+0.00/+0.00,656/0/0
+small_1z,15,1,600,TAG=small_1z-m1-L100-ct0,156,0,1,156,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 155s but temperature rose 20.2 C -- possible welded relay [true sensor ,0.043,-62.10/+0.00/+0.00,656/0/0
+small_1z,15,1,600,TAG=small_1z-m1-L-50-ct1,24452,1,0,,,,,6.792,+0.23/+0.00/+0.00,1203/0/0
+small_1z,15,1,600,TAG=small_1z-m1-L-50-ct0,24452,1,0,,,,,6.792,+0.23/+0.00/+0.00,1203/0/0
+small_1z,15,1,1000,TAG=small_1z-m1-L20-ct1,1229,0,1,1229,0,guard 1,(G1 heating failed) zone latch: heating but rose only -5.87 C in 10.0min (need >=1.50 C) [true sensor node 989 120 28 C],0.341,-18.22/+0.00/+0.00,1000/0/0
+small_1z,15,1,1000,TAG=small_1z-m1-L20-ct0,1229,0,1,1229,0,guard 1,(G1 heating failed) zone latch: heating but rose only -5.87 C in 10.0min (need >=1.50 C) [true sensor node 989 120 28 C],0.341,-18.22/+0.00/+0.00,1000/0/0
+small_1z,15,1,1000,TAG=small_1z-m1-L50-ct1,1347,0,1,1347,0,guard 1,(G1 heating failed) zone latch: heating but rose only -6.11 C in 10.0min (need >=1.50 C) [true sensor node 993 127 29 C],0.374,-17.51/+0.00/+0.00,1007/0/0
+small_1z,15,1,1000,TAG=small_1z-m1-L50-ct0,1347,0,1,1347,0,guard 1,(G1 heating failed) zone latch: heating but rose only -6.11 C in 10.0min (need >=1.50 C) [true sensor node 993 127 29 C],0.374,-17.51/+0.00/+0.00,1007/0/0
+small_1z,15,1,1000,TAG=small_1z-m1-L100-ct1,163,0,1,163,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 162s but temperature rose 20.4 C -- possible welded relay [true sensor ,0.045,-17.32/+0.00/+0.00,1039/0/0
+small_1z,15,1,1000,TAG=small_1z-m1-L100-ct0,163,0,1,163,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 162s but temperature rose 20.4 C -- possible welded relay [true sensor ,0.045,-17.32/+0.00/+0.00,1039/0/0
+small_1z,15,1,1000,TAG=small_1z-m1-L-50-ct1,743,0,1,743,0,guard 1,(G1 heating failed) zone latch: heating but rose only -36.79 C in 10.0min (need >=1.50 C) [true sensor node 958 85 24 C],0.206,-21.40/+0.00/+0.00,1000/0/0
+small_1z,15,1,1000,TAG=small_1z-m1-L-50-ct0,743,0,1,743,0,guard 1,(G1 heating failed) zone latch: heating but rose only -36.79 C in 10.0min (need >=1.50 C) [true sensor node 958 85 24 C],0.206,-21.40/+0.00/+0.00,1000/0/0
+ok3n_1z,15,1,600,TAG=ok3n_1z-m1-L20-ct1,32248,1,0,,,,,8.958,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,600,TAG=ok3n_1z-m1-L20-ct0,32248,1,0,,,,,8.958,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,600,TAG=ok3n_1z-m1-L50-ct1,32114,1,0,,,,,8.921,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,600,TAG=ok3n_1z-m1-L50-ct0,32114,1,0,,,,,8.921,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,600,TAG=ok3n_1z-m1-L100-ct1,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 20.5 C -- possible welded relay [true sensor ,0.034,-65.39/+0.00/+0.00,637/0/0
+ok3n_1z,15,1,600,TAG=ok3n_1z-m1-L100-ct0,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 20.5 C -- possible welded relay [true sensor ,0.034,-65.39/+0.00/+0.00,637/0/0
+ok3n_1z,15,1,600,TAG=ok3n_1z-m1-L-50-ct1,31898,1,0,,,,,8.861,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,600,TAG=ok3n_1z-m1-L-50-ct0,31898,1,0,,,,,8.861,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,1000,TAG=ok3n_1z-m1-L20-ct1,20141,1,0,,,,,5.595,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,1000,TAG=ok3n_1z-m1-L20-ct0,20141,1,0,,,,,5.595,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,1000,TAG=ok3n_1z-m1-L50-ct1,19661,1,0,,,,,5.461,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,1000,TAG=ok3n_1z-m1-L50-ct0,19661,1,0,,,,,5.461,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,1000,TAG=ok3n_1z-m1-L100-ct1,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 41.1 C -- possible welded relay [true sensor ,0.034,-17.24/+0.00/+0.00,1042/0/0
+ok3n_1z,15,1,1000,TAG=ok3n_1z-m1-L100-ct0,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 41.1 C -- possible welded relay [true sensor ,0.034,-17.24/+0.00/+0.00,1042/0/0
+ok3n_1z,15,1,1000,TAG=ok3n_1z-m1-L-50-ct1,20120,1,0,,,,,5.589,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,1000,TAG=ok3n_1z-m1-L-50-ct0,20120,1,0,,,,,5.589,+0.11/+0.00/+0.00,1192/0/0
+nom_3z,15,1,600,TAG=nom_3z-m1-L20-ct1,20020,1,0,,,,,5.561,+0.15/-0.47/-0.01,1219/1215/1219
+nom_3z,15,1,600,TAG=nom_3z-m1-L20-ct0,20020,1,0,,,,,5.561,+0.15/-0.47/-0.01,1219/1215/1219
+nom_3z,15,1,600,TAG=nom_3z-m1-L50-ct1,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 29.4 C -- possible welded relay [true sensor ,0.034,-64.35/-64.88/-65.56,639/637/635
+nom_3z,15,1,600,TAG=nom_3z-m1-L50-ct0,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 29.4 C -- possible welded relay [true sensor ,0.034,-64.35/-64.88/-65.56,639/637/635
+nom_3z,15,1,600,TAG=nom_3z-m1-L100-ct1,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 62.5 C -- possible welded relay [true sensor ,0.034,-58.16/-58.58/-59.55,680/679/676
+nom_3z,15,1,600,TAG=nom_3z-m1-L100-ct0,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 62.5 C -- possible welded relay [true sensor ,0.034,-58.16/-58.58/-59.55,680/679/676
+nom_3z,15,1,600,TAG=nom_3z-m1-L-50-ct1,20916,1,0,,,,,5.810,+0.15/-0.47/-0.01,1219/1215/1219
+nom_3z,15,1,600,TAG=nom_3z-m1-L-50-ct0,20916,1,0,,,,,5.810,+0.15/-0.47/-0.01,1219/1215/1219
+nom_3z,15,1,1000,TAG=nom_3z-m1-L20-ct1,12817,1,0,,,,,3.560,+0.15/-0.18/+0.05,1218/1216/1217
+nom_3z,15,1,1000,TAG=nom_3z-m1-L20-ct0,12817,1,0,,,,,3.560,+0.15/-0.18/+0.05,1218/1216/1217
+nom_3z,15,1,1000,TAG=nom_3z-m1-L50-ct1,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 34.8 C -- possible welded relay [true sensor ,0.034,-17.64/-18.20/-18.65,1035/1030/1026
+nom_3z,15,1,1000,TAG=nom_3z-m1-L50-ct0,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 34.8 C -- possible welded relay [true sensor ,0.034,-17.64/-18.20/-18.65,1035/1030/1026
+nom_3z,15,1,1000,TAG=nom_3z-m1-L100-ct1,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 74.2 C -- possible welded relay [true sensor ,0.034,-14.69/-15.28/-15.97,1077/1071/1067
+nom_3z,15,1,1000,TAG=nom_3z-m1-L100-ct0,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 74.2 C -- possible welded relay [true sensor ,0.034,-14.69/-15.28/-15.97,1077/1071/1067
+nom_3z,15,1,1000,TAG=nom_3z-m1-L-50-ct1,12404,1,0,,,,,3.446,+0.15/-0.18/+0.04,1218/1216/1217
+nom_3z,15,1,1000,TAG=nom_3z-m1-L-50-ct0,12404,1,0,,,,,3.446,+0.15/-0.18/+0.04,1218/1216/1217
+ok3_3z,15,1,600,TAG=ok3_3z-m1-L20-ct1,37402,1,0,,,,,10.389,-0.29/+0.19/-0.90,1185/1192/1175
+ok3_3z,15,1,600,TAG=ok3_3z-m1-L20-ct0,37364,1,0,,,,,10.379,-0.29/+0.19/-0.90,1185/1192/1175
+ok3_3z,15,1,600,TAG=ok3_3z-m1-L50-ct1,37492,1,0,,,,,10.414,-0.29/+0.19/-0.90,1185/1192/1175
+ok3_3z,15,1,600,TAG=ok3_3z-m1-L50-ct0,37597,1,0,,,,,10.444,-0.29/+0.19/-0.90,1185/1192/1175
+ok3_3z,15,1,600,TAG=ok3_3z-m1-L100-ct1,37849,1,0,,,,,10.514,-0.29/+0.19/-0.89,1185/1192/1175
+ok3_3z,15,1,600,TAG=ok3_3z-m1-L100-ct0,200,0,1,200,0,guard 3,(G3 runaway/weld) zone latch (abort copy): heat commanded off 120s but temperature rose 23.3 C -- possible welded relay ,0.056,-65.13/-62.92/-63.47,629/644/640
+ok3_3z,15,1,600,TAG=ok3_3z-m1-L-50-ct1,37554,1,0,,,,,10.432,-0.29/+0.19/-0.90,1185/1192/1175
+ok3_3z,15,1,600,TAG=ok3_3z-m1-L-50-ct0,37863,1,0,,,,,10.518,-0.29/+0.19/-0.89,1185/1192/1175
+ok3_3z,15,1,1000,TAG=ok3_3z-m1-L20-ct1,21667,1,0,,,,,6.019,-1.52/-1.03/-2.10,1173/1181/1164
+ok3_3z,15,1,1000,TAG=ok3_3z-m1-L20-ct0,21667,0,1,21667,0,guard 4,(G4 drift) zone latch (abort copy): drifted >45 C from setpoint for 600s after settling [true sensor node 1173 1180 1164,6.019,-1.54/-1.05/-2.12,1173/1180/1164
+ok3_3z,15,1,1000,TAG=ok3_3z-m1-L50-ct1,21889,1,0,,,,,6.080,-1.57/-1.08/-2.15,1172/1180/1163
+ok3_3z,15,1,1000,TAG=ok3_3z-m1-L50-ct0,22234,0,1,22234,0,guard 4,(G4 drift) zone latch (abort copy): drifted >45 C from setpoint for 600s after settling [true sensor node 1174 1181 1164,6.176,-1.45/-0.96/-2.03,1174/1181/1164
+ok3_3z,15,1,1000,TAG=ok3_3z-m1-L100-ct1,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch (abort copy): heat commanded off 120s but temperature rose 41.9 C -- possible welded relay ,0.034,-17.89/-17.20/-17.31,1034/1043/1042
+ok3_3z,15,1,1000,TAG=ok3_3z-m1-L100-ct0,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch (abort copy): heat commanded off 120s but temperature rose 42.0 C -- possible welded relay ,0.034,-17.85/-17.19/-17.31,1034/1043/1042
+ok3_3z,15,1,1000,TAG=ok3_3z-m1-L-50-ct1,23193,1,0,,,,,6.442,-1.59/-1.10/-2.17,1172/1180/1163
+ok3_3z,15,1,1000,TAG=ok3_3z-m1-L-50-ct0,901,0,1,901,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -14.70 C in 15.0min (need >=2.25 C) [true sensor node,0.250,-18.63/-18.48/-18.80,999/999/999
+ok3_3z,15,1,600,TAG=ok3_3z-m0-L20-ct1,39099,1,0,,,,,10.861,-0.33/+0.16/-0.93,1185/1192/1175
+ok3_3z,15,1,600,TAG=ok3_3z-m0-L20-ct0,39099,1,0,,,,,10.861,-0.33/+0.16/-0.93,1185/1192/1175
+ok3_3z,15,1,600,TAG=ok3_3z-m0-L50-ct1,38297,1,0,,,,,10.638,-0.33/+0.16/-0.94,1185/1192/1175
+ok3_3z,15,1,600,TAG=ok3_3z-m0-L50-ct0,38297,1,0,,,,,10.638,-0.33/+0.16/-0.94,1185/1192/1175
+ok3_3z,15,1,600,TAG=ok3_3z-m0-L100-ct1,151,0,1,151,0,guard 3,(G3 runaway/weld) zone latch (abort copy): heat commanded off 150s but temperature rose 26.3 C -- possible welded relay ,0.042,-66.72/-64.63/-64.92,624/638/636
+ok3_3z,15,1,600,TAG=ok3_3z-m0-L100-ct0,151,0,1,151,0,guard 3,(G3 runaway/weld) zone latch (abort copy): heat commanded off 150s but temperature rose 26.3 C -- possible welded relay ,0.042,-66.72/-64.63/-64.92,624/638/636
+ok3_3z,15,1,600,TAG=ok3_3z-m0-L-50-ct1,39125,1,0,,,,,10.868,-0.33/+0.16/-0.93,1185/1192/1175
+ok3_3z,15,1,600,TAG=ok3_3z-m0-L-50-ct0,39125,1,0,,,,,10.868,-0.33/+0.16/-0.93,1185/1192/1175
+ok3_3z,15,1,1000,TAG=ok3_3z-m0-L20-ct1,23997,1,0,,,,,6.666,-4.97/-4.53/-5.43,1133/1141/1125
+ok3_3z,15,1,1000,TAG=ok3_3z-m0-L20-ct0,927,0,1,927,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only 0.26 C in 10.0min (need >=5.00 C) [true sensor node 9,0.258,-17.88/-17.52/-17.70,1002/1006/1004
+ok3_3z,15,1,1000,TAG=ok3_3z-m0-L50-ct1,24064,1,0,,,,,6.684,-4.88/-4.44/-5.35,1134/1143/1127
+ok3_3z,15,1,1000,TAG=ok3_3z-m0-L50-ct0,1085,0,1,1085,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only 0.75 C in 10.0min (need >=1.50 C) [true sensor node 9,0.301,-17.01/-16.49/-16.76,1012/1019/1016
+ok3_3z,15,1,1000,TAG=ok3_3z-m0-L100-ct1,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 29.8 C -- possible welded relay [true sensor ,0.034,-18.10/-17.24/-17.48,1031/1042/1039
+ok3_3z,15,1,1000,TAG=ok3_3z-m0-L100-ct0,121,0,1,121,0,guard 3,(G3 runaway/weld) zone latch: heat commanded off 120s but temperature rose 29.8 C -- possible welded relay [true sensor ,0.034,-18.10/-17.24/-17.48,1031/1042/1039
+ok3_3z,15,1,1000,TAG=ok3_3z-m0-L-50-ct1,23867,1,0,,,,,6.630,-4.85/-4.44/-5.32,1133/1141/1125
+ok3_3z,15,1,1000,TAG=ok3_3z-m0-L-50-ct0,648,0,1,648,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -9.87 C in 10.0min (need >=1.50 C) [true sensor node ,0.180,-19.64/-19.54/-19.77,999/999/999

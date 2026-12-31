@@ -1,0 +1,497 @@
+set,build,plant,gain,prof,extra,state,trip,end_s,cones,over
+rs_hold,no_seed,small_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,69562,-1.40/+0.00/+0.00,32.4
+rs_hold,seed,small_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,68413,-1.37/+0.00/+0.00,32.4
+rs_cool1,no_seed,small_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,70518,-1.53/+0.00/+0.00,32.4
+rs_cool1,seed,small_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,69192,-1.49/+0.00/+0.00,32.4
+rs_cool2,no_seed,small_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,68181,-1.37/+0.00/+0.00,32.4
+rs_cool2,seed,small_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,67463,-1.37/+0.00/+0.00,32.4
+rs_soak,no_seed,small_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,67880,-1.37/+0.00/+0.00,32.4
+rs_soak,seed,small_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,67464,-1.37/+0.00/+0.00,32.4
+rs_climb,no_seed,small_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,68367,-1.37/+0.00/+0.00,32.4
+rs_climb,seed,small_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,67754,-1.37/+0.00/+0.00,32.4
+rs_hold,no_seed,small_1z,own,26,PWR_X=2 RESET_AT_S=25000,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_hold,seed,small_1z,own,26,PWR_X=2 RESET_AT_S=25000,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_cool1,no_seed,small_1z,own,26,PWR_X=2 RESET_AT_S=27500,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_cool1,seed,small_1z,own,26,PWR_X=2 RESET_AT_S=27500,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_cool2,no_seed,small_1z,own,26,PWR_X=2 RESET_AT_S=36000,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_cool2,seed,small_1z,own,26,PWR_X=2 RESET_AT_S=36000,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_soak,no_seed,small_1z,own,26,PWR_X=2 RESET_AT_S=45500,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_soak,seed,small_1z,own,26,PWR_X=2 RESET_AT_S=45500,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_climb,no_seed,small_1z,own,26,PWR_X=2 RESET_AT_S=55000,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_climb,seed,small_1z,own,26,PWR_X=2 RESET_AT_S=55000,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_hold,no_seed,large_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,87916,-1.78/+0.00/+0.00,6.3
+rs_hold,seed,large_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,87916,-1.78/+0.00/+0.00,6.3
+rs_cool1,no_seed,large_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,87916,-1.78/+0.00/+0.00,6.3
+rs_cool1,seed,large_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,87916,-1.78/+0.00/+0.00,6.3
+rs_cool2,no_seed,large_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,88255,-1.76/+0.00/+0.00,6.6
+rs_cool2,seed,large_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,87924,-1.78/+0.00/+0.00,6.3
+rs_soak,no_seed,large_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,88376,-1.78/+0.00/+0.00,4.4
+rs_soak,seed,large_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,88208,-1.77/+0.00/+0.00,5.7
+rs_climb,no_seed,large_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,88675,-1.74/+0.00/+0.00,6.4
+rs_climb,seed,large_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,88148,-1.77/+0.00/+0.00,6.4
+rs_ramp,no_seed,large_1z,own,15,PWR_X=2 RESET_AT_S=17000,FIN,,46559,+0.32/+0.00/+0.00,29.9
+rs_ramp,seed,large_1z,own,15,PWR_X=2 RESET_AT_S=17000,FIN,,46559,+0.32/+0.00/+0.00,29.9
+rs_pk,no_seed,large_1z,own,15,PWR_X=2 RESET_AT_S=29500,FIN,,48076,+0.21/+0.00/+0.00,29.9
+rs_pk,seed,large_1z,own,15,PWR_X=2 RESET_AT_S=29500,FIN,,47091,+0.27/+0.00/+0.00,29.9
+rs_hold,no_seed,large_1z,own,15,PWR_X=2 RESET_AT_S=32700,FIN,,48579,+0.21/+0.00/+0.00,29.9
+rs_hold,seed,large_1z,own,15,PWR_X=2 RESET_AT_S=32700,FIN,,46564,+0.30/+0.00/+0.00,29.9
+rs_hold,no_seed,large_1z,own,26,PWR_X=2 RESET_AT_S=25000,FIN,,76862,-1.54/+0.00/+0.00,29.9
+rs_hold,seed,large_1z,own,26,PWR_X=2 RESET_AT_S=25000,FIN,,76504,-1.53/+0.00/+0.00,29.9
+rs_cool1,no_seed,large_1z,own,26,PWR_X=2 RESET_AT_S=27500,FIN,,77689,-1.50/+0.00/+0.00,29.9
+rs_cool1,seed,large_1z,own,26,PWR_X=2 RESET_AT_S=27500,FIN,,76516,-1.54/+0.00/+0.00,29.9
+rs_cool2,no_seed,large_1z,own,26,PWR_X=2 RESET_AT_S=36000,FIN,,76574,-1.54/+0.00/+0.00,29.9
+rs_cool2,seed,large_1z,own,26,PWR_X=2 RESET_AT_S=36000,FIN,,76506,-1.52/+0.00/+0.00,29.9
+rs_soak,no_seed,large_1z,own,26,PWR_X=2 RESET_AT_S=45500,FIN,,76577,-1.54/+0.00/+0.00,29.9
+rs_soak,seed,large_1z,own,26,PWR_X=2 RESET_AT_S=45500,FIN,,76391,-1.56/+0.00/+0.00,29.9
+rs_climb,no_seed,large_1z,own,26,PWR_X=2 RESET_AT_S=55000,FIN,,76577,-1.54/+0.00/+0.00,29.9
+rs_climb,seed,large_1z,own,26,PWR_X=2 RESET_AT_S=55000,FIN,,76575,-1.54/+0.00/+0.00,29.9
+rs_ramp,no_seed,nom1,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,37224,-0.00/+0.00/+0.00,17.2
+rs_ramp,seed,nom1,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,36801,-0.00/+0.00/+0.00,17.2
+rs_pk,no_seed,nom1,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,38151,-0.00/+0.00/+0.00,17.2
+rs_pk,seed,nom1,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,37386,-0.01/+0.00/+0.00,17.2
+rs_hold,no_seed,nom1,own,15,PWR_X=1 RESET_AT_S=32700,FAULT,guard 1@34315 z0,34315,-2.84/+0.00/+0.00,17.2
+rs_hold,seed,nom1,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,36802,-0.39/+0.00/+0.00,17.2
+rs_hold,no_seed,nom1,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,67072,-1.66/+0.00/+0.00,19.7
+rs_hold,seed,nom1,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,65714,-1.59/+0.00/+0.00,24.5
+rs_cool1,no_seed,nom1,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,66411,-1.71/+0.00/+0.00,17.2
+rs_cool1,seed,nom1,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,65551,-1.68/+0.00/+0.00,17.2
+rs_cool2,no_seed,nom1,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,65251,-1.49/+0.00/+0.00,25.6
+rs_cool2,seed,nom1,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,65133,-1.49/+0.00/+0.00,25.6
+rs_soak,no_seed,nom1,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,65372,-1.49/+0.00/+0.00,25.6
+rs_soak,seed,nom1,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,65133,-1.49/+0.00/+0.00,25.6
+rs_climb,no_seed,nom1,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,65672,-1.49/+0.00/+0.00,25.6
+rs_climb,seed,nom1,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,65252,-1.49/+0.00/+0.00,25.6
+rs_ramp,no_seed,nom1,own,15,PWR_X=2 RESET_AT_S=17000,FIN,,33453,+0.02/+0.00/+0.00,21.2
+rs_ramp,seed,nom1,own,15,PWR_X=2 RESET_AT_S=17000,FIN,,33086,+0.02/+0.00/+0.00,9.6
+rs_pk,no_seed,nom1,own,15,PWR_X=2 RESET_AT_S=29500,FIN,,34134,-0.10/+0.00/+0.00,6.3
+rs_pk,seed,nom1,own,15,PWR_X=2 RESET_AT_S=29500,FIN,,32825,+0.29/+0.00/+0.00,16.9
+rs_hold,no_seed,nom1,own,15,PWR_X=2 RESET_AT_S=32700,FIN,,33226,+0.01/+0.00/+0.00,19.9
+rs_hold,seed,nom1,own,15,PWR_X=2 RESET_AT_S=32700,FIN,,33010,+0.02/+0.00/+0.00,18.4
+rs_hold,no_seed,nom1,own,26,PWR_X=2 RESET_AT_S=25000,FIN,,62816,-1.69/+0.00/+0.00,24.2
+rs_hold,seed,nom1,own,26,PWR_X=2 RESET_AT_S=25000,FIN,,61746,-1.47/+0.00/+0.00,25.5
+rs_cool1,no_seed,nom1,own,26,PWR_X=2 RESET_AT_S=27500,FIN,,61746,-1.58/+0.00/+0.00,20.5
+rs_cool1,seed,nom1,own,26,PWR_X=2 RESET_AT_S=27500,FIN,,61746,-1.58/+0.00/+0.00,26.4
+rs_cool2,no_seed,nom1,own,26,PWR_X=2 RESET_AT_S=36000,FIN,,61746,-1.58/+0.00/+0.00,20.6
+rs_cool2,seed,nom1,own,26,PWR_X=2 RESET_AT_S=36000,FIN,,61643,-1.56/+0.00/+0.00,23.2
+rs_soak,no_seed,nom1,own,26,PWR_X=2 RESET_AT_S=45500,FIN,,61759,-1.59/+0.00/+0.00,20.6
+rs_soak,seed,nom1,own,26,PWR_X=2 RESET_AT_S=45500,FIN,,61587,-1.56/+0.00/+0.00,20.6
+rs_climb,no_seed,nom1,own,26,PWR_X=2 RESET_AT_S=55000,FIN,,62177,-1.59/+0.00/+0.00,24.5
+rs_climb,seed,nom1,own,26,PWR_X=2 RESET_AT_S=55000,FIN,,61462,-1.55/+0.00/+0.00,20.6
+rs_ramp,no_seed,nom1k,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,32794,-0.00/+0.00/+0.00,17.9
+rs_ramp,seed,nom1k,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,32793,-0.00/+0.00/+0.00,17.9
+rs_pk,no_seed,nom1k,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,33008,-0.24/+0.00/+0.00,17.9
+rs_pk,seed,nom1k,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,32840,-0.09/+0.00/+0.00,17.9
+rs_hold,no_seed,nom1k,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,32835,-0.02/+0.00/+0.00,17.9
+rs_hold,seed,nom1k,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,32802,-0.01/+0.00/+0.00,17.9
+rs_hold,no_seed,nom1k,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,60913,-1.64/+0.00/+0.00,17.9
+rs_hold,seed,nom1k,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,60900,-1.59/+0.00/+0.00,17.9
+rs_cool1,no_seed,nom1k,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_cool1,seed,nom1k,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_cool2,no_seed,nom1k,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_cool2,seed,nom1k,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_soak,no_seed,nom1k,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_soak,seed,nom1k,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_climb,no_seed,nom1k,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_climb,seed,nom1k,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_ramp,no_seed,nom1k,own,15,PWR_X=2 RESET_AT_S=17000,FIN,,34213,+0.02/+0.00/+0.00,24.3
+rs_ramp,seed,nom1k,own,15,PWR_X=2 RESET_AT_S=17000,FIN,,33178,+0.02/+0.00/+0.00,24.3
+rs_pk,no_seed,nom1k,own,15,PWR_X=2 RESET_AT_S=29500,FIN,,33593,+0.02/+0.00/+0.00,24.3
+rs_pk,seed,nom1k,own,15,PWR_X=2 RESET_AT_S=29500,FIN,,33540,+0.05/+0.00/+0.00,24.3
+rs_hold,no_seed,nom1k,own,15,PWR_X=2 RESET_AT_S=32700,FIN,,33311,+0.03/+0.00/+0.00,24.3
+rs_hold,seed,nom1k,own,15,PWR_X=2 RESET_AT_S=32700,FIN,,33115,+0.03/+0.00/+0.00,24.3
+rs_hold,no_seed,nom1k,own,26,PWR_X=2 RESET_AT_S=25000,FIN,,61331,-1.64/+0.00/+0.00,24.5
+rs_hold,seed,nom1k,own,26,PWR_X=2 RESET_AT_S=25000,FIN,,61391,-1.63/+0.00/+0.00,24.5
+rs_cool1,no_seed,nom1k,own,26,PWR_X=2 RESET_AT_S=27500,FIN,,61298,-1.64/+0.00/+0.00,24.5
+rs_cool1,seed,nom1k,own,26,PWR_X=2 RESET_AT_S=27500,FIN,,61299,-1.63/+0.00/+0.00,24.5
+rs_cool2,no_seed,nom1k,own,26,PWR_X=2 RESET_AT_S=36000,FIN,,61298,-1.63/+0.00/+0.00,24.5
+rs_cool2,seed,nom1k,own,26,PWR_X=2 RESET_AT_S=36000,FIN,,61299,-1.63/+0.00/+0.00,24.5
+rs_soak,no_seed,nom1k,own,26,PWR_X=2 RESET_AT_S=45500,FIN,,61299,-1.63/+0.00/+0.00,24.5
+rs_soak,seed,nom1k,own,26,PWR_X=2 RESET_AT_S=45500,FIN,,61296,-1.63/+0.00/+0.00,24.5
+rs_climb,no_seed,nom1k,own,26,PWR_X=2 RESET_AT_S=55000,FIN,,61301,-1.65/+0.00/+0.00,24.5
+rs_climb,seed,nom1k,own,26,PWR_X=2 RESET_AT_S=55000,FIN,,61340,-1.64/+0.00/+0.00,24.5
+rs_ramp,no_seed,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,47940,+0.11/+0.00/+0.00,10.9
+rs_ramp,seed,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,47695,+0.11/+0.00/+0.00,10.9
+rs_pk,no_seed,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,47558,+0.11/+0.00/+0.00,10.9
+rs_pk,seed,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,47376,+0.11/+0.00/+0.00,10.9
+rs_hold,no_seed,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,47182,+0.11/+0.00/+0.00,10.9
+rs_hold,seed,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=32700,FAULT,guard 1@33323 z0,33323,-8.69/+0.00/+0.00,10.9
+rs_hold,no_seed,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,68713,-1.62/+0.00/+0.00,20.3
+rs_hold,seed,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,68175,-1.61/+0.00/+0.00,21.6
+rs_cool1,no_seed,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,70347,-1.87/+0.00/+0.00,13.1
+rs_cool1,seed,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,69005,-1.92/+0.00/+0.00,12.5
+rs_cool2,no_seed,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,68066,-1.59/+0.00/+0.00,23.3
+rs_cool2,seed,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,67883,-1.59/+0.00/+0.00,23.3
+rs_soak,no_seed,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,68303,-1.58/+0.00/+0.00,23.3
+rs_soak,seed,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,67883,-1.59/+0.00/+0.00,23.3
+rs_climb,no_seed,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,68652,-1.58/+0.00/+0.00,23.3
+rs_climb,seed,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,68241,-1.59/+0.00/+0.00,23.3
+rs_ramp,no_seed,ok3n_1z,own,15,PWR_X=2 RESET_AT_S=17000,FIN,,34465,-0.08/+0.00/+0.00,32.5
+rs_ramp,seed,ok3n_1z,own,15,PWR_X=2 RESET_AT_S=17000,FIN,,34028,-0.08/+0.00/+0.00,32.5
+rs_pk,no_seed,ok3n_1z,own,15,PWR_X=2 RESET_AT_S=29500,FIN,,35205,-0.21/+0.00/+0.00,32.5
+rs_pk,seed,ok3n_1z,own,15,PWR_X=2 RESET_AT_S=29500,FIN,,33554,-0.15/+0.00/+0.00,32.5
+rs_hold,no_seed,ok3n_1z,own,15,PWR_X=2 RESET_AT_S=32700,FIN,,34380,-0.28/+0.00/+0.00,32.5
+rs_hold,seed,ok3n_1z,own,15,PWR_X=2 RESET_AT_S=32700,FIN,,33585,-0.18/+0.00/+0.00,32.5
+rs_hold,no_seed,ok3n_1z,own,26,PWR_X=2 RESET_AT_S=25000,FIN,,63278,-1.82/+0.00/+0.00,32.5
+rs_hold,seed,ok3n_1z,own,26,PWR_X=2 RESET_AT_S=25000,FIN,,61991,-1.65/+0.00/+0.00,32.5
+rs_cool1,no_seed,ok3n_1z,own,26,PWR_X=2 RESET_AT_S=27500,FIN,,62052,-1.67/+0.00/+0.00,32.5
+rs_cool1,seed,ok3n_1z,own,26,PWR_X=2 RESET_AT_S=27500,FIN,,61991,-1.65/+0.00/+0.00,32.5
+rs_cool2,no_seed,ok3n_1z,own,26,PWR_X=2 RESET_AT_S=36000,FIN,,62168,-1.65/+0.00/+0.00,32.5
+rs_cool2,seed,ok3n_1z,own,26,PWR_X=2 RESET_AT_S=36000,FIN,,61988,-1.64/+0.00/+0.00,32.5
+rs_soak,no_seed,ok3n_1z,own,26,PWR_X=2 RESET_AT_S=45500,FIN,,62354,-1.65/+0.00/+0.00,32.5
+rs_soak,seed,ok3n_1z,own,26,PWR_X=2 RESET_AT_S=45500,FIN,,61929,-1.65/+0.00/+0.00,32.5
+rs_climb,no_seed,ok3n_1z,own,26,PWR_X=2 RESET_AT_S=55000,FIN,,62516,-1.67/+0.00/+0.00,32.5
+rs_climb,seed,ok3n_1z,own,26,PWR_X=2 RESET_AT_S=55000,FIN,,61874,-1.64/+0.00/+0.00,32.5
+rs_ramp,no_seed,nom3,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,34246,+0.14/-0.40/+0.02,17.1
+rs_ramp,seed,nom3,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,33723,+0.29/-0.29/+0.15,17.1
+rs_pk,no_seed,nom3,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,36059,+0.12/-0.09/-0.00,17.1
+rs_pk,seed,nom3,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,34254,+0.27/-0.28/+0.06,17.1
+rs_hold,no_seed,nom3,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,34968,+0.21/-0.22/+0.07,17.1
+rs_hold,seed,nom3,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,33831,+0.29/-0.30/+0.06,17.1
+rs_hold,no_seed,nom3,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,75293,-1.10/-1.38/-1.21,17.1
+rs_hold,seed,nom3,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,67820,-1.18/-1.41/-1.35,17.1
+rs_cool1,no_seed,nom3,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,62216,-1.17/-1.74/-1.50,20.3
+rs_cool1,seed,nom3,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,60982,-1.26/-1.79/-1.59,20.3
+rs_cool2,no_seed,nom3,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,61102,-1.24/-1.77/-1.57,20.3
+rs_cool2,seed,nom3,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,60983,-1.24/-1.77/-1.57,20.3
+rs_soak,no_seed,nom3,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,61233,-1.24/-1.77/-1.57,20.3
+rs_soak,seed,nom3,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,60988,-1.24/-1.77/-1.57,20.3
+rs_climb,no_seed,nom3,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,55179,-1.27/-1.79/-1.61,20.3
+rs_climb,seed,nom3,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,61049,-1.25/-1.77/-1.58,20.3
+rs_ramp,no_seed,ok3n,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,62064,-0.28/+0.17/-0.88,18.8
+rs_ramp,seed,ok3n,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,61174,-0.28/+0.17/-0.86,18.8
+rs_pk,no_seed,ok3n,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,65638,-0.29/+0.17/-0.89,18.8
+rs_pk,seed,ok3n,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,63094,-0.29/+0.17/-0.88,18.8
+rs_hold,no_seed,ok3n,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,67008,-0.28/+0.17/-0.87,18.8
+rs_hold,seed,ok3n,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,64274,-0.28/+0.17/-0.87,18.8
+rs_hold,no_seed,ok3n,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,72475,-1.71/-1.63/-1.73,18.8
+rs_hold,seed,ok3n,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,35156,-1.77/-1.60/-1.77,18.8
+rs_cool1,no_seed,ok3n,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,76349,-1.60/-1.59/-1.61,18.8
+rs_cool1,seed,ok3n,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,72740,-1.72/-1.54/-1.72,18.8
+rs_cool2,no_seed,ok3n,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_cool2,seed,ok3n,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_soak,no_seed,ok3n,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_soak,seed,ok3n,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_climb,no_seed,ok3n,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_climb,seed,ok3n,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_ramp,no_seed,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=17000,FIN,,40328,+0.23/+0.00/+0.00,26.0
+rs_ramp,seed,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=17000,FIN,,40070,+0.23/+0.00/+0.00,26.0
+rs_pk,no_seed,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=29500,FAULT,guard 1@30271 z0,30271,-11.61/+0.00/+0.00,26.0
+rs_pk,seed,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=29500,FIN,,40203,+0.23/+0.00/+0.00,26.0
+rs_hold,no_seed,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=32700,FAULT,guard 1@33446 z0,33446,-5.59/+0.00/+0.00,26.0
+rs_hold,seed,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=32700,FAULT,guard 1@33369 z0,33369,-5.35/+0.00/+0.00,26.0
+rs_hold,no_seed,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=25000,FAULT,guard 1@25754 z0,25754,-8.79/+0.00/+0.00,26.0
+rs_hold,seed,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=25000,FIN,,72112,-1.74/+0.00/+0.00,26.0
+rs_cool1,no_seed,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=27500,FIN,,73207,-1.77/+0.00/+0.00,26.0
+rs_cool1,seed,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=27500,FIN,,72706,-1.76/+0.00/+0.00,26.0
+rs_cool2,no_seed,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=36000,FIN,,72659,-1.73/+0.00/+0.00,26.0
+rs_cool2,seed,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=36000,FIN,,72073,-1.74/+0.00/+0.00,26.0
+rs_soak,no_seed,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=45500,FIN,,71796,-1.73/+0.00/+0.00,26.0
+rs_soak,seed,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=45500,FIN,,71796,-1.73/+0.00/+0.00,26.0
+rs_climb,no_seed,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=55000,FIN,,71812,-1.73/+0.00/+0.00,26.0
+rs_climb,seed,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=55000,FIN,,71709,-1.74/+0.00/+0.00,26.0
+rs_ramp,no_seed,small_1z,k04t900,15,PWR_X=2 RESET_AT_S=17000,FAULT,guard 3@8449 z0,8449,-111.22/+0.00/+0.00,61.5
+rs_ramp,seed,small_1z,k04t900,15,PWR_X=2 RESET_AT_S=17000,FAULT,guard 3@8449 z0,8449,-111.22/+0.00/+0.00,61.5
+rs_pk,no_seed,small_1z,k04t900,15,PWR_X=2 RESET_AT_S=29500,FAULT,guard 3@8449 z0,8449,-111.22/+0.00/+0.00,61.5
+rs_pk,seed,small_1z,k04t900,15,PWR_X=2 RESET_AT_S=29500,FAULT,guard 3@8449 z0,8449,-111.22/+0.00/+0.00,61.5
+rs_hold,no_seed,small_1z,k04t900,15,PWR_X=2 RESET_AT_S=32700,FAULT,guard 3@8449 z0,8449,-111.22/+0.00/+0.00,61.5
+rs_hold,seed,small_1z,k04t900,15,PWR_X=2 RESET_AT_S=32700,FAULT,guard 3@8449 z0,8449,-111.22/+0.00/+0.00,61.5
+rs_hold,no_seed,small_1z,k04t900,26,PWR_X=2 RESET_AT_S=25000,FAULT,guard 3@8449 z0,8449,-50.49/+0.00/+0.00,61.5
+rs_hold,seed,small_1z,k04t900,26,PWR_X=2 RESET_AT_S=25000,FAULT,guard 3@8449 z0,8449,-50.49/+0.00/+0.00,61.5
+rs_cool1,no_seed,small_1z,k04t900,26,PWR_X=2 RESET_AT_S=27500,FAULT,guard 3@8449 z0,8449,-50.49/+0.00/+0.00,61.5
+rs_cool1,seed,small_1z,k04t900,26,PWR_X=2 RESET_AT_S=27500,FAULT,guard 3@8449 z0,8449,-50.49/+0.00/+0.00,61.5
+rs_cool2,no_seed,small_1z,k04t900,26,PWR_X=2 RESET_AT_S=36000,FAULT,guard 3@8449 z0,8449,-50.49/+0.00/+0.00,61.5
+rs_cool2,seed,small_1z,k04t900,26,PWR_X=2 RESET_AT_S=36000,FAULT,guard 3@8449 z0,8449,-50.49/+0.00/+0.00,61.5
+rs_soak,no_seed,small_1z,k04t900,26,PWR_X=2 RESET_AT_S=45500,FAULT,guard 3@8449 z0,8449,-50.49/+0.00/+0.00,61.5
+rs_soak,seed,small_1z,k04t900,26,PWR_X=2 RESET_AT_S=45500,FAULT,guard 3@8449 z0,8449,-50.49/+0.00/+0.00,61.5
+rs_climb,no_seed,small_1z,k04t900,26,PWR_X=2 RESET_AT_S=55000,FAULT,guard 3@8449 z0,8449,-50.49/+0.00/+0.00,61.5
+rs_climb,seed,small_1z,k04t900,26,PWR_X=2 RESET_AT_S=55000,FAULT,guard 3@8449 z0,8449,-50.49/+0.00/+0.00,61.5
+rs_ramp,no_seed,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=17000,FIN,,48900,+0.03/+0.00/+0.00,15.3
+rs_ramp,seed,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=17000,FIN,,48242,+0.03/+0.00/+0.00,15.3
+rs_pk,no_seed,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=29500,FIN,,47962,-0.02/+0.00/+0.00,15.3
+rs_pk,seed,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=29500,FIN,,47962,-0.04/+0.00/+0.00,15.3
+rs_hold,no_seed,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=32700,FIN,,47361,+0.06/+0.00/+0.00,15.3
+rs_hold,seed,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=32700,FIN,,47289,+0.09/+0.00/+0.00,15.3
+rs_hold,no_seed,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=25000,FIN,,70637,-1.60/+0.00/+0.00,24.1
+rs_hold,seed,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=25000,FIN,,70460,-1.60/+0.00/+0.00,24.3
+rs_cool1,no_seed,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=27500,FIN,,70788,-1.95/+0.00/+0.00,22.1
+rs_cool1,seed,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=27500,FIN,,72669,-1.72/+0.00/+0.00,24.0
+rs_cool2,no_seed,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=36000,FIN,,70700,-1.59/+0.00/+0.00,24.3
+rs_cool2,seed,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=36000,FIN,,69977,-1.59/+0.00/+0.00,24.3
+rs_soak,no_seed,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=45500,FIN,,70757,-1.59/+0.00/+0.00,24.3
+rs_soak,seed,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=45500,FIN,,70285,-1.59/+0.00/+0.00,24.3
+rs_climb,no_seed,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=55000,FIN,,70820,-1.59/+0.00/+0.00,24.3
+rs_climb,seed,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=55000,FIN,,70578,-1.59/+0.00/+0.00,24.3
+rs_ramp,no_seed,ok3n_1z,tiny,15,PWR_X=2 RESET_AT_S=17000,FIN,,36064,-0.19/+0.00/+0.00,32.5
+rs_ramp,seed,ok3n_1z,tiny,15,PWR_X=2 RESET_AT_S=17000,FIN,,35642,-0.24/+0.00/+0.00,32.5
+rs_pk,no_seed,ok3n_1z,tiny,15,PWR_X=2 RESET_AT_S=29500,FIN,,36699,-0.36/+0.00/+0.00,32.5
+rs_pk,seed,ok3n_1z,tiny,15,PWR_X=2 RESET_AT_S=29500,FIN,,35238,-0.08/+0.00/+0.00,32.5
+rs_hold,no_seed,ok3n_1z,tiny,15,PWR_X=2 RESET_AT_S=32700,FIN,,35755,-0.75/+0.00/+0.00,32.5
+rs_hold,seed,ok3n_1z,tiny,15,PWR_X=2 RESET_AT_S=32700,FIN,,35060,-0.23/+0.00/+0.00,32.5
+rs_hold,no_seed,ok3n_1z,tiny,26,PWR_X=2 RESET_AT_S=25000,FIN,,67014,-1.95/+0.00/+0.00,32.5
+rs_hold,seed,ok3n_1z,tiny,26,PWR_X=2 RESET_AT_S=25000,FIN,,63962,-1.70/+0.00/+0.00,32.5
+rs_cool1,no_seed,ok3n_1z,tiny,26,PWR_X=2 RESET_AT_S=27500,FIN,,66710,-1.74/+0.00/+0.00,32.5
+rs_cool1,seed,ok3n_1z,tiny,26,PWR_X=2 RESET_AT_S=27500,FIN,,64903,-1.71/+0.00/+0.00,32.5
+rs_cool2,no_seed,ok3n_1z,tiny,26,PWR_X=2 RESET_AT_S=36000,FIN,,65498,-1.72/+0.00/+0.00,32.5
+rs_cool2,seed,ok3n_1z,tiny,26,PWR_X=2 RESET_AT_S=36000,FIN,,64287,-1.73/+0.00/+0.00,32.5
+rs_soak,no_seed,ok3n_1z,tiny,26,PWR_X=2 RESET_AT_S=45500,FIN,,65510,-1.72/+0.00/+0.00,32.5
+rs_soak,seed,ok3n_1z,tiny,26,PWR_X=2 RESET_AT_S=45500,FIN,,65290,-1.72/+0.00/+0.00,32.5
+rs_climb,no_seed,ok3n_1z,tiny,26,PWR_X=2 RESET_AT_S=55000,FIN,,65541,-1.72/+0.00/+0.00,32.5
+rs_climb,seed,ok3n_1z,tiny,26,PWR_X=2 RESET_AT_S=55000,FIN,,65239,-1.72/+0.00/+0.00,32.5
+rs_ramp,no_seed,small_1z,tiny,15,PWR_X=1 RESET_AT_S=17000,FIN,,43817,-0.61/+0.00/+0.00,29.1
+rs_ramp,seed,small_1z,tiny,15,PWR_X=1 RESET_AT_S=17000,FAULT,guard 1@35755 z0,35755,-8.07/+0.00/+0.00,29.1
+rs_pk,no_seed,small_1z,tiny,15,PWR_X=1 RESET_AT_S=29500,FIN,,44905,-0.63/+0.00/+0.00,29.1
+rs_pk,seed,small_1z,tiny,15,PWR_X=1 RESET_AT_S=29500,FIN,,44070,-0.60/+0.00/+0.00,29.1
+rs_hold,no_seed,small_1z,tiny,15,PWR_X=1 RESET_AT_S=32700,FAULT,guard 1@33429 z0,33429,-13.06/+0.00/+0.00,29.1
+rs_hold,seed,small_1z,tiny,15,PWR_X=1 RESET_AT_S=32700,FIN,,44430,-0.62/+0.00/+0.00,29.1
+rs_hold,no_seed,small_1z,tiny,26,PWR_X=1 RESET_AT_S=25000,FIN,,76497,-1.75/+0.00/+0.00,29.1
+rs_hold,seed,small_1z,tiny,26,PWR_X=1 RESET_AT_S=25000,FIN,,75167,-1.77/+0.00/+0.00,29.1
+rs_cool1,no_seed,small_1z,tiny,26,PWR_X=1 RESET_AT_S=27500,FIN,,76849,-1.81/+0.00/+0.00,29.1
+rs_cool1,seed,small_1z,tiny,26,PWR_X=1 RESET_AT_S=27500,FIN,,76071,-1.75/+0.00/+0.00,29.1
+rs_cool2,no_seed,small_1z,tiny,26,PWR_X=1 RESET_AT_S=36000,FIN,,75245,-1.75/+0.00/+0.00,29.1
+rs_cool2,seed,small_1z,tiny,26,PWR_X=1 RESET_AT_S=36000,FIN,,74396,-1.75/+0.00/+0.00,29.1
+rs_soak,no_seed,small_1z,tiny,26,PWR_X=1 RESET_AT_S=45500,FIN,,75245,-1.74/+0.00/+0.00,29.1
+rs_soak,seed,small_1z,tiny,26,PWR_X=1 RESET_AT_S=45500,FIN,,74831,-1.73/+0.00/+0.00,29.1
+rs_climb,no_seed,small_1z,tiny,26,PWR_X=1 RESET_AT_S=55000,FIN,,76150,-1.73/+0.00/+0.00,29.1
+rs_climb,seed,small_1z,tiny,26,PWR_X=1 RESET_AT_S=55000,FIN,,75193,-1.74/+0.00/+0.00,29.1
+rs_ramp,no_seed,small_1z,tiny,15,PWR_X=2 RESET_AT_S=17000,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_ramp,seed,small_1z,tiny,15,PWR_X=2 RESET_AT_S=17000,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_pk,no_seed,small_1z,tiny,15,PWR_X=2 RESET_AT_S=29500,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_pk,seed,small_1z,tiny,15,PWR_X=2 RESET_AT_S=29500,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_hold,no_seed,small_1z,tiny,15,PWR_X=2 RESET_AT_S=32700,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_hold,seed,small_1z,tiny,15,PWR_X=2 RESET_AT_S=32700,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_hold,no_seed,small_1z,tiny,26,PWR_X=2 RESET_AT_S=25000,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_hold,seed,small_1z,tiny,26,PWR_X=2 RESET_AT_S=25000,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_cool1,no_seed,small_1z,tiny,26,PWR_X=2 RESET_AT_S=27500,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_cool1,seed,small_1z,tiny,26,PWR_X=2 RESET_AT_S=27500,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_cool2,no_seed,small_1z,tiny,26,PWR_X=2 RESET_AT_S=36000,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_cool2,seed,small_1z,tiny,26,PWR_X=2 RESET_AT_S=36000,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_soak,no_seed,small_1z,tiny,26,PWR_X=2 RESET_AT_S=45500,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_soak,seed,small_1z,tiny,26,PWR_X=2 RESET_AT_S=45500,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_climb,no_seed,small_1z,tiny,26,PWR_X=2 RESET_AT_S=55000,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_climb,seed,small_1z,tiny,26,PWR_X=2 RESET_AT_S=55000,FAULT,guard 109@5941 z-1,5941,-inf/+0.00/+0.00,84.6
+rs_ramp,no_seed,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=17000,FIN,,81296,+0.02/+0.00/+0.00,-2.6
+rs_ramp,seed,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=17000,FIN,,81296,+0.02/+0.00/+0.00,-2.6
+rs_pk,no_seed,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=29500,FIN,,81451,+0.12/+0.00/+0.00,-2.7
+rs_pk,seed,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=29500,FIN,,81451,+0.12/+0.00/+0.00,-2.7
+rs_hold,no_seed,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=32700,FIN,,81451,+0.12/+0.00/+0.00,-2.7
+rs_hold,seed,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=32700,FIN,,81451,+0.12/+0.00/+0.00,-2.7
+rs_hold,no_seed,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=25000,FIN,,91945,-1.50/+0.00/+0.00,13.6
+rs_hold,seed,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=25000,FIN,,91815,-1.49/+0.00/+0.00,13.5
+rs_cool1,no_seed,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=27500,FIN,,92000,-1.50/+0.00/+0.00,13.7
+rs_cool1,seed,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=27500,FAULT,guard 1@28202 z0,28202,-23.29/+0.00/+0.00,-4.2
+rs_cool2,no_seed,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=36000,FIN,,91104,-1.50/+0.00/+0.00,13.4
+rs_cool2,seed,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=36000,FIN,,91104,-1.50/+0.00/+0.00,13.4
+rs_soak,no_seed,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=45500,FIN,,94348,-1.51/+0.00/+0.00,13.1
+rs_soak,seed,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=45500,FIN,,93085,-1.52/+0.00/+0.00,13.0
+rs_climb,no_seed,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=55000,FIN,,91104,-1.50/+0.00/+0.00,13.4
+rs_climb,seed,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=55000,FIN,,91104,-1.50/+0.00/+0.00,13.4
+rs_ramp,no_seed,large_1z,k01t900,15,PWR_X=2 RESET_AT_S=17000,FIN,,42590,+0.08/+0.00/+0.00,32.3
+rs_ramp,seed,large_1z,k01t900,15,PWR_X=2 RESET_AT_S=17000,FIN,,42563,+0.08/+0.00/+0.00,32.3
+rs_pk,no_seed,large_1z,k01t900,15,PWR_X=2 RESET_AT_S=29500,FIN,,43795,+0.08/+0.00/+0.00,32.3
+rs_pk,seed,large_1z,k01t900,15,PWR_X=2 RESET_AT_S=29500,FIN,,42874,+0.08/+0.00/+0.00,32.3
+rs_hold,no_seed,large_1z,k01t900,15,PWR_X=2 RESET_AT_S=32700,FIN,,43946,+0.08/+0.00/+0.00,32.3
+rs_hold,seed,large_1z,k01t900,15,PWR_X=2 RESET_AT_S=32700,FIN,,42783,+0.08/+0.00/+0.00,32.3
+rs_hold,no_seed,large_1z,k01t900,26,PWR_X=2 RESET_AT_S=25000,FIN,,70819,-1.35/+0.00/+0.00,32.3
+rs_hold,seed,large_1z,k01t900,26,PWR_X=2 RESET_AT_S=25000,FIN,,70276,-1.35/+0.00/+0.00,32.3
+rs_cool1,no_seed,large_1z,k01t900,26,PWR_X=2 RESET_AT_S=27500,FIN,,71334,-1.35/+0.00/+0.00,32.3
+rs_cool1,seed,large_1z,k01t900,26,PWR_X=2 RESET_AT_S=27500,FIN,,70419,-1.35/+0.00/+0.00,32.3
+rs_cool2,no_seed,large_1z,k01t900,26,PWR_X=2 RESET_AT_S=36000,FIN,,70284,-1.36/+0.00/+0.00,32.3
+rs_cool2,seed,large_1z,k01t900,26,PWR_X=2 RESET_AT_S=36000,FIN,,70284,-1.35/+0.00/+0.00,32.3
+rs_soak,no_seed,large_1z,k01t900,26,PWR_X=2 RESET_AT_S=45500,FIN,,70284,-1.35/+0.00/+0.00,32.3
+rs_soak,seed,large_1z,k01t900,26,PWR_X=2 RESET_AT_S=45500,FIN,,70284,-1.35/+0.00/+0.00,32.3
+rs_climb,no_seed,large_1z,k01t900,26,PWR_X=2 RESET_AT_S=55000,FIN,,70284,-1.35/+0.00/+0.00,32.3
+rs_climb,seed,large_1z,k01t900,26,PWR_X=2 RESET_AT_S=55000,FIN,,70284,-1.35/+0.00/+0.00,32.3
+rs_ramp,no_seed,small_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,42571,+0.23/+0.00/+0.00,32.4
+rs_ramp,seed,small_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,42085,+0.23/+0.00/+0.00,32.4
+rs_pk,no_seed,small_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,45117,+0.23/+0.00/+0.00,32.4
+rs_pk,seed,small_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,43961,+0.23/+0.00/+0.00,32.4
+rs_hold,no_seed,small_1z,own,15,PWR_X=1 RESET_AT_S=32700,FAULT,guard 1@33440 z0,33440,-9.50/+0.00/+0.00,32.4
+rs_hold,seed,small_1z,own,15,PWR_X=1 RESET_AT_S=32700,FAULT,guard 1@33426 z0,33426,-9.10/+0.00/+0.00,32.4
+rs_ramp,no_seed,small_1z,own,15,PWR_X=2 RESET_AT_S=17000,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_ramp,seed,small_1z,own,15,PWR_X=2 RESET_AT_S=17000,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_pk,no_seed,small_1z,own,15,PWR_X=2 RESET_AT_S=29500,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_pk,seed,small_1z,own,15,PWR_X=2 RESET_AT_S=29500,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_hold,no_seed,small_1z,own,15,PWR_X=2 RESET_AT_S=32700,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_hold,seed,small_1z,own,15,PWR_X=2 RESET_AT_S=32700,FAULT,guard 109@901 z-1,901,-inf/+0.00/+0.00,92.8
+rs_ramp,no_seed,large_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,76206,+0.03/+0.00/+0.00,-5.6
+rs_ramp,seed,large_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,76206,+0.03/+0.00/+0.00,-5.6
+rs_pk,no_seed,large_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,76206,+0.04/+0.00/+0.00,-5.6
+rs_pk,seed,large_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,76206,+0.04/+0.00/+0.00,-5.6
+rs_hold,no_seed,large_1z,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,76206,+0.04/+0.00/+0.00,-5.6
+rs_hold,seed,large_1z,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,76206,+0.04/+0.00/+0.00,-5.6
+rs_ramp,mean_duty,small_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,41233,+0.23/+0.00/+0.00,32.4
+rs_ramp,mean_duty_minus_p,small_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,40700,+0.23/+0.00/+0.00,32.4
+rs_pk,mean_duty,small_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,41893,+0.23/+0.00/+0.00,32.4
+rs_pk,mean_duty_minus_p,small_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,42139,+0.23/+0.00/+0.00,32.4
+rs_hold,mean_duty,small_1z,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,41914,+0.23/+0.00/+0.00,32.4
+rs_hold,mean_duty_minus_p,small_1z,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,42770,+0.23/+0.00/+0.00,32.4
+rs_hold,mean_duty,small_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,67462,-1.37/+0.00/+0.00,32.4
+rs_hold,mean_duty_minus_p,small_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,67462,-1.37/+0.00/+0.00,32.4
+rs_cool1,mean_duty,small_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,65733,-1.52/+0.00/+0.00,32.4
+rs_cool1,mean_duty_minus_p,small_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,67573,-1.37/+0.00/+0.00,32.4
+rs_cool2,mean_duty,small_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,67462,-1.37/+0.00/+0.00,32.4
+rs_cool2,mean_duty_minus_p,small_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,67463,-1.37/+0.00/+0.00,32.4
+rs_soak,mean_duty,small_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,67463,-1.37/+0.00/+0.00,32.4
+rs_soak,mean_duty_minus_p,small_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,67462,-1.37/+0.00/+0.00,32.4
+rs_climb,mean_duty,small_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,67463,-1.37/+0.00/+0.00,32.4
+rs_climb,mean_duty_minus_p,small_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,67464,-1.37/+0.00/+0.00,32.4
+rs_ramp,mean_duty,large_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,76206,+0.04/+0.00/+0.00,-5.6
+rs_ramp,mean_duty_minus_p,large_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,76206,+0.04/+0.00/+0.00,-5.6
+rs_pk,mean_duty,large_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,76206,+0.05/+0.00/+0.00,-2.6
+rs_pk,mean_duty_minus_p,large_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,76206,+0.04/+0.00/+0.00,-5.6
+rs_hold,mean_duty,large_1z,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,76206,+0.05/+0.00/+0.00,-2.6
+rs_hold,mean_duty_minus_p,large_1z,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,76206,+0.04/+0.00/+0.00,-5.6
+rs_hold,mean_duty,large_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,86631,-1.65/+0.00/+0.00,11.2
+rs_hold,mean_duty_minus_p,large_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,87916,-1.78/+0.00/+0.00,6.3
+rs_cool1,mean_duty,large_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,84625,-1.67/+0.00/+0.00,13.9
+rs_cool1,mean_duty_minus_p,large_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,87916,-1.78/+0.00/+0.00,6.3
+rs_cool2,mean_duty,large_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,84625,-1.63/+0.00/+0.00,15.0
+rs_cool2,mean_duty_minus_p,large_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,88437,-1.75/+0.00/+0.00,6.5
+rs_soak,mean_duty,large_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,87955,-1.78/+0.00/+0.00,6.6
+rs_soak,mean_duty_minus_p,large_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,88375,-1.75/+0.00/+0.00,6.6
+rs_climb,mean_duty,large_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,88268,-1.76/+0.00/+0.00,6.4
+rs_climb,mean_duty_minus_p,large_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,87955,-1.78/+0.00/+0.00,6.9
+rs_ramp,mean_duty,nom1,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,35542,-0.00/+0.00/+0.00,17.2
+rs_ramp,mean_duty_minus_p,nom1,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,36019,-0.00/+0.00/+0.00,17.2
+rs_pk,mean_duty,nom1,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,35886,-0.00/+0.00/+0.00,17.2
+rs_pk,mean_duty_minus_p,nom1,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,36259,-0.00/+0.00/+0.00,17.2
+rs_hold,mean_duty,nom1,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,35937,-0.03/+0.00/+0.00,17.2
+rs_hold,mean_duty_minus_p,nom1,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,36014,-0.04/+0.00/+0.00,17.2
+rs_hold,mean_duty,nom1,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,63797,-1.59/+0.00/+0.00,25.5
+rs_hold,mean_duty_minus_p,nom1,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,65310,-1.49/+0.00/+0.00,25.5
+rs_cool1,mean_duty,nom1,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,65192,-1.51/+0.00/+0.00,25.2
+rs_cool1,mean_duty_minus_p,nom1,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,65190,-1.50/+0.00/+0.00,25.2
+rs_cool2,mean_duty,nom1,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,65067,-1.50/+0.00/+0.00,25.6
+rs_cool2,mean_duty_minus_p,nom1,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,65190,-1.49/+0.00/+0.00,25.6
+rs_soak,mean_duty,nom1,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,65190,-1.49/+0.00/+0.00,25.6
+rs_soak,mean_duty_minus_p,nom1,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,64884,-1.52/+0.00/+0.00,25.6
+rs_climb,mean_duty,nom1,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,64357,-1.46/+0.00/+0.00,25.6
+rs_climb,mean_duty_minus_p,nom1,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,64821,-1.51/+0.00/+0.00,25.6
+rs_ramp,mean_duty,nom1k,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,32795,-0.00/+0.00/+0.00,17.9
+rs_ramp,mean_duty_minus_p,nom1k,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,32793,-0.00/+0.00/+0.00,17.9
+rs_pk,mean_duty,nom1k,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,32792,-0.00/+0.00/+0.00,17.9
+rs_pk,mean_duty_minus_p,nom1k,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,32821,-0.00/+0.00/+0.00,17.9
+rs_hold,mean_duty,nom1k,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,32792,-0.00/+0.00/+0.00,17.9
+rs_hold,mean_duty_minus_p,nom1k,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,32790,+0.00/+0.00/+0.00,17.9
+rs_hold,mean_duty,nom1k,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,60900,-1.57/+0.00/+0.00,17.9
+rs_hold,mean_duty_minus_p,nom1k,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_cool1,mean_duty,nom1k,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_cool1,mean_duty_minus_p,nom1k,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_cool2,mean_duty,nom1k,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_cool2,mean_duty_minus_p,nom1k,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_soak,mean_duty,nom1k,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_soak,mean_duty_minus_p,nom1k,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_climb,mean_duty,nom1k,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_climb,mean_duty_minus_p,nom1k,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,60900,-1.54/+0.00/+0.00,17.9
+rs_ramp,mean_duty,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,45641,+0.11/+0.00/+0.00,10.9
+rs_ramp,mean_duty_minus_p,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,46809,+0.11/+0.00/+0.00,10.9
+rs_pk,mean_duty,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,45975,+0.11/+0.00/+0.00,10.9
+rs_pk,mean_duty_minus_p,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,47315,+0.11/+0.00/+0.00,10.9
+rs_hold,mean_duty,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,45975,+0.11/+0.00/+0.00,10.9
+rs_hold,mean_duty_minus_p,ok3n_1z,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,47157,+0.11/+0.00/+0.00,10.9
+rs_hold,mean_duty,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,65292,-1.64/+0.00/+0.00,24.1
+rs_hold,mean_duty_minus_p,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,67827,-1.59/+0.00/+0.00,23.2
+rs_cool1,mean_duty,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,65779,-1.62/+0.00/+0.00,23.7
+rs_cool1,mean_duty_minus_p,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,67942,-1.56/+0.00/+0.00,24.3
+rs_cool2,mean_duty,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,67883,-1.58/+0.00/+0.00,23.3
+rs_cool2,mean_duty_minus_p,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,67937,-1.58/+0.00/+0.00,23.3
+rs_soak,mean_duty,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,67937,-1.58/+0.00/+0.00,23.3
+rs_soak,mean_duty_minus_p,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,67883,-1.59/+0.00/+0.00,23.3
+rs_climb,mean_duty,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,67833,-1.58/+0.00/+0.00,23.3
+rs_climb,mean_duty_minus_p,ok3n_1z,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,67940,-1.58/+0.00/+0.00,23.3
+rs_ramp,mean_duty,nom3,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,33356,+0.29/-0.22/+0.14,17.1
+rs_ramp,mean_duty_minus_p,nom3,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,33550,+0.29/-0.34/+0.14,17.1
+rs_pk,mean_duty,nom3,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,33468,+0.11/-0.10/+0.07,17.1
+rs_pk,mean_duty_minus_p,nom3,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,33467,+0.20/-0.17/+0.06,17.1
+rs_hold,mean_duty,nom3,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,33544,+0.29/-0.23/+0.16,17.1
+rs_hold,mean_duty_minus_p,nom3,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,33537,+0.29/-0.40/+0.10,17.1
+rs_hold,mean_duty,nom3,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,62034,-1.32/-1.69/-1.54,19.6
+rs_hold,mean_duty_minus_p,nom3,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,61983,-1.15/-1.59/-1.50,23.0
+rs_cool1,mean_duty,nom3,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,60982,-1.26/-1.79/-1.58,20.3
+rs_cool1,mean_duty_minus_p,nom3,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,62096,-1.15/-1.68/-1.46,20.5
+rs_cool2,mean_duty,nom3,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,62094,-1.15/-1.69/-1.47,20.3
+rs_cool2,mean_duty_minus_p,nom3,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,62101,-1.15/-1.68/-1.47,20.3
+rs_soak,mean_duty,nom3,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,60991,-1.24/-1.77/-1.57,20.3
+rs_soak,mean_duty_minus_p,nom3,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,60984,-1.24/-1.77/-1.57,20.3
+rs_climb,mean_duty,nom3,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,62812,-1.05/-1.48/-1.36,20.3
+rs_climb,mean_duty_minus_p,nom3,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,60959,-1.25/-1.77/-1.57,20.3
+rs_ramp,mean_duty,ok3n,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,60529,-0.25/+0.16/-0.82,18.8
+rs_ramp,mean_duty_minus_p,ok3n,own,15,PWR_X=1 RESET_AT_S=17000,FIN,,60993,-0.27/+0.17/-0.85,18.8
+rs_pk,mean_duty,ok3n,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,57668,-0.26/+0.17/-0.84,18.8
+rs_pk,mean_duty_minus_p,ok3n,own,15,PWR_X=1 RESET_AT_S=29500,FIN,,60079,-0.27/+0.17/-0.86,18.8
+rs_hold,mean_duty,ok3n,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,57746,-0.27/+0.17/-0.85,18.8
+rs_hold,mean_duty_minus_p,ok3n,own,15,PWR_X=1 RESET_AT_S=32700,FIN,,60276,-0.28/+0.17/-0.86,18.8
+rs_hold,mean_duty,ok3n,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,29963,-1.95/-1.70/-1.97,18.8
+rs_hold,mean_duty_minus_p,ok3n,own,26,PWR_X=1 RESET_AT_S=25000,FIN,,33836,-1.84/-1.56/-1.84,18.8
+rs_cool1,mean_duty,ok3n,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,30743,-1.90/-1.71/-1.89,18.8
+rs_cool1,mean_duty_minus_p,ok3n,own,26,PWR_X=1 RESET_AT_S=27500,FIN,,33676,-1.83/-1.58/-1.83,18.8
+rs_cool2,mean_duty,ok3n,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_cool2,mean_duty_minus_p,ok3n,own,26,PWR_X=1 RESET_AT_S=36000,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_soak,mean_duty,ok3n,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_soak,mean_duty_minus_p,ok3n,own,26,PWR_X=1 RESET_AT_S=45500,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_climb,mean_duty,ok3n,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_climb,mean_duty_minus_p,ok3n,own,26,PWR_X=1 RESET_AT_S=55000,FIN,,32899,-1.93/-1.59/-1.76,18.8
+rs_ramp,mean_duty,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=17000,FIN,,39682,+0.23/+0.00/+0.00,26.0
+rs_ramp,mean_duty_minus_p,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=17000,FIN,,40328,+0.23/+0.00/+0.00,26.0
+rs_pk,mean_duty,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=29500,FIN,,39754,+0.23/+0.00/+0.00,26.0
+rs_pk,mean_duty_minus_p,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=29500,FIN,,39832,+0.23/+0.00/+0.00,26.0
+rs_hold,mean_duty,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=32700,FIN,,39812,+0.23/+0.00/+0.00,26.0
+rs_hold,mean_duty_minus_p,small_1z,k04t900,15,PWR_X=1 RESET_AT_S=32700,FIN,,39812,+0.23/+0.00/+0.00,26.0
+rs_hold,mean_duty,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=25000,FIN,,71592,-1.73/+0.00/+0.00,26.0
+rs_hold,mean_duty_minus_p,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=25000,FIN,,72009,-1.74/+0.00/+0.00,26.0
+rs_cool1,mean_duty,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=27500,FIN,,71635,-1.71/+0.00/+0.00,26.0
+rs_cool1,mean_duty_minus_p,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=27500,FIN,,72818,-1.72/+0.00/+0.00,26.0
+rs_cool2,mean_duty,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=36000,FIN,,71266,-1.74/+0.00/+0.00,26.0
+rs_cool2,mean_duty_minus_p,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=36000,FIN,,71969,-1.74/+0.00/+0.00,26.0
+rs_soak,mean_duty,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=45500,FIN,,71796,-1.73/+0.00/+0.00,26.0
+rs_soak,mean_duty_minus_p,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=45500,FIN,,71796,-1.73/+0.00/+0.00,26.0
+rs_climb,mean_duty,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=55000,FIN,,71504,-1.73/+0.00/+0.00,26.0
+rs_climb,mean_duty_minus_p,small_1z,k04t900,26,PWR_X=1 RESET_AT_S=55000,FIN,,71662,-1.74/+0.00/+0.00,26.0
+rs_ramp,mean_duty,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=17000,FIN,,46762,+0.02/+0.00/+0.00,15.3
+rs_ramp,mean_duty_minus_p,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=17000,FIN,,47361,+0.08/+0.00/+0.00,15.3
+rs_pk,mean_duty,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=29500,FIN,,47005,+0.11/+0.00/+0.00,15.3
+rs_pk,mean_duty_minus_p,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=29500,FIN,,48430,+0.11/+0.00/+0.00,15.3
+rs_hold,mean_duty,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=32700,FIN,,47005,+0.11/+0.00/+0.00,15.3
+rs_hold,mean_duty_minus_p,ok3n_1z,tiny,15,PWR_X=1 RESET_AT_S=32700,FIN,,47962,-0.03/+0.00/+0.00,15.3
+rs_hold,mean_duty,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=25000,FIN,,67075,-1.64/+0.00/+0.00,24.6
+rs_hold,mean_duty_minus_p,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=25000,FIN,,70411,-1.59/+0.00/+0.00,24.1
+rs_cool1,mean_duty,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=27500,FIN,,67695,-1.62/+0.00/+0.00,23.8
+rs_cool1,mean_duty_minus_p,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=27500,FIN,,70460,-1.60/+0.00/+0.00,24.3
+rs_cool2,mean_duty,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=36000,FIN,,69859,-1.59/+0.00/+0.00,24.3
+rs_cool2,mean_duty_minus_p,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=36000,FIN,,70038,-1.59/+0.00/+0.00,24.3
+rs_soak,mean_duty,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=45500,FIN,,70101,-1.59/+0.00/+0.00,24.3
+rs_soak,mean_duty_minus_p,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=45500,FIN,,70403,-1.59/+0.00/+0.00,24.3
+rs_climb,mean_duty,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=55000,FIN,,69984,-1.59/+0.00/+0.00,24.3
+rs_climb,mean_duty_minus_p,ok3n_1z,tiny,26,PWR_X=1 RESET_AT_S=55000,FIN,,70350,-1.60/+0.00/+0.00,24.3
+rs_ramp,mean_duty,small_1z,tiny,15,PWR_X=1 RESET_AT_S=17000,FIN,,42018,-0.61/+0.00/+0.00,29.1
+rs_ramp,mean_duty_minus_p,small_1z,tiny,15,PWR_X=1 RESET_AT_S=17000,FIN,,42452,-0.60/+0.00/+0.00,29.1
+rs_pk,mean_duty,small_1z,tiny,15,PWR_X=1 RESET_AT_S=29500,FIN,,42868,+0.23/+0.00/+0.00,29.1
+rs_pk,mean_duty_minus_p,small_1z,tiny,15,PWR_X=1 RESET_AT_S=29500,FIN,,43124,-0.59/+0.00/+0.00,29.1
+rs_hold,mean_duty,small_1z,tiny,15,PWR_X=1 RESET_AT_S=32700,FIN,,43436,+0.23/+0.00/+0.00,29.1
+rs_hold,mean_duty_minus_p,small_1z,tiny,15,PWR_X=1 RESET_AT_S=32700,FIN,,43478,-0.60/+0.00/+0.00,29.1
+rs_hold,mean_duty,small_1z,tiny,26,PWR_X=1 RESET_AT_S=25000,FIN,,72190,-1.67/+0.00/+0.00,29.1
+rs_hold,mean_duty_minus_p,small_1z,tiny,26,PWR_X=1 RESET_AT_S=25000,FIN,,74762,-1.74/+0.00/+0.00,29.1
+rs_cool1,mean_duty,small_1z,tiny,26,PWR_X=1 RESET_AT_S=27500,FIN,,70138,-1.63/+0.00/+0.00,29.1
+rs_cool1,mean_duty_minus_p,small_1z,tiny,26,PWR_X=1 RESET_AT_S=27500,FIN,,75122,-1.74/+0.00/+0.00,29.1
+rs_cool2,mean_duty,small_1z,tiny,26,PWR_X=1 RESET_AT_S=36000,FIN,,75650,-1.71/+0.00/+0.00,29.1
+rs_cool2,mean_duty_minus_p,small_1z,tiny,26,PWR_X=1 RESET_AT_S=36000,FIN,,75187,-1.73/+0.00/+0.00,29.1
+rs_soak,mean_duty,small_1z,tiny,26,PWR_X=1 RESET_AT_S=45500,FIN,,73925,-1.73/+0.00/+0.00,29.1
+rs_soak,mean_duty_minus_p,small_1z,tiny,26,PWR_X=1 RESET_AT_S=45500,FIN,,75171,-1.72/+0.00/+0.00,29.1
+rs_climb,mean_duty,small_1z,tiny,26,PWR_X=1 RESET_AT_S=55000,FIN,,74646,-1.73/+0.00/+0.00,29.1
+rs_climb,mean_duty_minus_p,small_1z,tiny,26,PWR_X=1 RESET_AT_S=55000,FIN,,75002,-1.74/+0.00/+0.00,29.1
+rs_ramp,mean_duty,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=17000,FIN,,81296,+0.02/+0.00/+0.00,-2.6
+rs_ramp,mean_duty_minus_p,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=17000,FIN,,81296,+0.02/+0.00/+0.00,-2.6
+rs_pk,mean_duty,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=29500,FIN,,81451,+0.12/+0.00/+0.00,-2.7
+rs_pk,mean_duty_minus_p,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=29500,FIN,,81451,+0.12/+0.00/+0.00,-2.7
+rs_hold,mean_duty,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=32700,FIN,,81451,+0.12/+0.00/+0.00,-2.7
+rs_hold,mean_duty_minus_p,large_1z,k01t900,15,PWR_X=1 RESET_AT_S=32700,FIN,,81451,+0.12/+0.00/+0.00,-2.7
+rs_hold,mean_duty,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=25000,FIN,,91104,-1.50/+0.00/+0.00,13.4
+rs_hold,mean_duty_minus_p,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=25000,FIN,,91167,-1.50/+0.00/+0.00,13.5
+rs_cool1,mean_duty,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=27500,FIN,,91104,-1.50/+0.00/+0.00,13.6
+rs_cool1,mean_duty_minus_p,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=27500,FIN,,91104,-1.50/+0.00/+0.00,13.5
+rs_cool2,mean_duty,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=36000,FIN,,90915,-1.45/+0.00/+0.00,15.0
+rs_cool2,mean_duty_minus_p,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=36000,FIN,,91104,-1.50/+0.00/+0.00,13.4
+rs_soak,mean_duty,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=45500,FIN,,90915,-1.46/+0.00/+0.00,14.8
+rs_soak,mean_duty_minus_p,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=45500,FIN,,91153,-1.49/+0.00/+0.00,13.6
+rs_climb,mean_duty,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=55000,FIN,,91104,-1.50/+0.00/+0.00,13.4
+rs_climb,mean_duty_minus_p,large_1z,k01t900,26,PWR_X=1 RESET_AT_S=55000,FIN,,91104,-1.50/+0.00/+0.00,13.4

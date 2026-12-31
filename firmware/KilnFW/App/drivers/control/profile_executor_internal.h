@@ -775,10 +775,10 @@ typedef struct {
     bool     rt_own_rail;     /* the zone was at full power at the loss, or for a mean of RT_LEARN_TAU_S since */
     bool     rt_limit;        /* this tick the lost zone stands in for a kiln at its power limit (rt_at_limit) */
     /* TCGAP rule F: a zone with no other working thermocouple holds its own mean PID duty for a limited time before the guard 6/7 fault. */
-    float    rt_duty_ema;     /* mean of the zone's PID duty over the last few minutes (RT_DUTY_EMA_TAU_S), updated only while it runs normally */
-    bool     rt_solo;         /* in the own-duty hold */
-    bool     rt_solo_done;    /* the hold of this gap is used up: the next guard 6 trip faults as before; cleared when the zone returns */
-    float    rt_solo_s;       /* time in the hold */
+    float    rt_duty_ema;     /* mean of the zone's PID duty over the last few minutes (RT_DUTY_EMA_TAU_S), updated only while it runs normally; started at the hold duty by exec_hot_start_seed */
+    bool     rt_solo;         /* in the own-duty hold or, after it, the heat-off time (RT_SOLO_OFF_S) */
+    bool     rt_solo_done;    /* the hold and the heat-off time of this gap are used up: the next guard 6 trip faults as before; cleared when the zone returns */
+    float    rt_solo_s;       /* time since the hold began, the heat-off time included */
     float    rt_solo_limit_s; /* RT_SOLO_HOLD_S, or RT_SOLO_HOLD_J7_S when the zone reads the safety board's thermocouple */
     float    rt_solo_sp_c;    /* commanded setpoint when the hold began: a lower one ends the heat */
     float    rt_solo_duty;    /* the duty held (0 when the zone was above its setpoint) */
@@ -1444,6 +1444,7 @@ uint8_t count_qualifying_coupling_neighbors(uint8_t zi);
 float zone_feedforward(const zone_runtime_t *z, uint8_t zi, float setpoint_c, float rate_c_per_s,
                        float *out_hold);
 void seed_bumpless_with_ff(zone_runtime_t *z, uint8_t zi, float u_desired);
+void exec_hot_start_seed(zone_runtime_t *z);
 /* G1QUICK-M4: the duty a bumpless reseed must reproduce: the PID's own duty while a probe forces the rail AND on the first tick after it ended (z->duty still holds the forced value); z->duty otherwise (bit-identical to before). */
 static inline float exec_reseed_duty(const zone_runtime_t *z) { return (z->guard_state.g1_probe || z->duty_probe_forced) ? z->pid_duty : z->duty; }
 float zone_taper_climb_rate(const zone_runtime_t *z, uint8_t zi, float target_c, float rate_c_per_s,
@@ -1918,6 +1919,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
                             uint16_t stretch_max_pct, float dt_s);
 bool weak_release_zone_released(const s_exec_state_t *ex, uint8_t zi);
 float exec_resume_climb_rate_c_per_hr(float seg_rate_c_per_hr); /* PAUSEFIX: the climb-back rate of a hold (own ramp, else the lowest stored maximum ramp of the driving zones, else 100 C/h). Lock held. */
+bool exec_solo_resume(uint8_t zi, float lost_s); /* TCDROP-LATE: a reading back after rule F's heat-off time: the setpoint steps back as after a pause; true = the reading fell too far for that (a slipped thermocouple): no step. Lock held. */
 float exec_pause_ref_c(uint8_t zi); /* PAUSELIM: the zone's reading when the pause began */
 void exec_pausefix_reset(bool at_pause); /* PAUSEFIX: the fell-in-the-pause marks and the climb-back goal; at a pause (with the last valid readings) and at every start. Lock held. */
 float weak_release_fc_hold_target_c(void); /* test seam */
@@ -2138,6 +2140,7 @@ bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *firs
 #define RT_GAP_KEEP_MAX_S 3600.0f  /* TCGAP rule B: a return after a gap this long or shorter keeps the PID state; a longer gap re-seeds at the copied duty */
 #define RT_SOLO_HOLD_S 100.0f       /* TCGAP rule F: own-duty hold of a zone with no other working thermocouple */
 #define RT_SOLO_HOLD_J7_S 30.0f     /* the same when the zone reads the safety board's own thermocouple (its processor trips S5 after 60 s blind) */
+#define RT_SOLO_OFF_S 260.0f        /* TCDROP-LATE: after the own-duty hold the zone stays in ride-through with its heat off this long before the fault: a gap of 5 minutes and the 30 s return debounce is no fault */
 #define RT_DUTY_EMA_TAU_S 180.0f    /* the held duty is the mean of the last few minutes */
 /* TCGAP: true while a ride-through gap that rule B covers is on, or for 3 ticks after its kept return: a coupled-model membership change caused by it must not re-seed the neighbours' PIDs. */
 bool ridethru_membership_shielded(void);

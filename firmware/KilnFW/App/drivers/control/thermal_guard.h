@@ -658,6 +658,7 @@ void thermal_guard_reset_keep_drift(thermal_guard_state_t *state); /* TCGAP rule
  * trip (is_tripped/reason/detail), the guard 4 settled latch and idle backstop, the guard 6 streak and
  * the guard 8 clock are all KEPT, and every guard evaluates from the first post-resume tick. */
 void thermal_guard_restart_windows(thermal_guard_state_t *state);
+void thermal_guard_g1_settle(thermal_guard_state_t *state); /* TCDROP-LATE: only PAUSEFALL's guard 1 settle time of the call above: the heat was off for minutes and the reading still falls when it comes back */
 #define THERMAL_GUARD_G4R_BELOW_C 25.0f /* PAUSELIM: a zone further than this under its highest reading since the resume is not recovering (also the executor's odd-one-out floor) */
 void thermal_guard_pause_allowance(thermal_guard_state_t *state, float pre_pause_c); /* PAUSELIM: arm the post-pause allowance (the resume calls it after restart_windows) */
 

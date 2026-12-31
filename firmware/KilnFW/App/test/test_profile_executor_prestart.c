@@ -6793,6 +6793,70 @@ static void test_intband_no_model_zone_keeps_its_integral(void)
     }
 }
 
+// HOTSTART: the first PID tick of a zone that reads above 400 C and has no model starts its integral at the hold duty of that temperature, whatever its setpoint is; a cold zone, a zone with a model and
+// a zone without integral action start as before, and a running PID is never seeded again. Production order: real start, then the zone's own control tick on its first reading.
+static void test_hotstart_seeds_the_integral_only_at_a_hot_first_tick(void)
+{
+    TEST_SECTION("HOTSTART -- the first PID tick on a hot zone starts the integral at the hold duty (no model), above and below its setpoint; cold, model, no-Ki and running PIDs do not");
+    const struct { float read_c; float sp_off_c; bool model; float ki; uint32_t elapsed_s; bool seeded; const char *what; bool at_run; } c[] = {
+        {800.0f, 0.0f, false, 0.02f / 900.0f, 0u, true, "800 C on its setpoint: seeded"},
+        {1000.0f, 0.0f, false, 0.02f / 900.0f, 0u, true, "1000 C on its setpoint: seeded"},
+        {1000.0f, -15.0f, false, 0.04f / 900.0f, 0u, true, "1000 C, setpoint 15 C below: the hold duty, not a full integral that keeps the zone hot"},
+        {1000.0f, 15.0f, false, 0.04f / 900.0f, 0u, true, "1000 C, setpoint 15 C above: the hold duty, not zero"},
+        {1000.0f, 0.0f, false, 0.02f / 900.0f, 600u, true, "a PID that first runs 600 s into the run (thermocouple back, mode changed): seeded"},
+        {300.0f, 0.0f, false, 0.02f / 900.0f, 0u, false, "300 C: cold start, not seeded"},
+        {800.0f, 0.0f, true, 0.02f / 900.0f, 0u, false, "800 C with a model: its feedforward holds, not seeded"},
+        {1000.0f, 0.0f, false, 0.0f, 0u, false, "Ki 0: no integral"},
+        {1000.0f, -100.0f, false, 0.02f / 900.0f, 0u, false, "setpoint 100 C below the reading: the integral is cleared, no heat"},
+        {1000.0f, 0.0f, false, 0.02f / 900.0f, 0u, false, "an autotune run: its own start, not seeded", true},
+    };
+    for (unsigned k = 0; k < sizeof(c) / sizeof(c[0]); k++) {
+        profile_t p;
+        memset(&p, 0, sizeof(p));
+        p.zone_mask = 0x01;
+        p.segment_count = 1;
+        p.segments[0] = zone_ramp_seg(1200.0f, 100.0f, 10);
+        warm_start_test_setup(&p, c[k].read_c);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "a well-formed run starts");
+        zone_runtime_t *z = &s_exec.zones[0];
+        z->pid_cfg.kp = c[k].ki > 0.0f ? c[k].ki * 900.0f : 0.02f, z->pid_cfg.ki = c[k].ki;
+        z->ff_enabled = c[k].model; /* explicit: a stub model left by an earlier test would otherwise leak in */
+        if (c[k].model) z->ff_k_dc = 1.0e6f, z->ff_tau_s = 15000.0f, z->ff_dead_time_s = 80.0f;
+        z->actual_valid = true;
+        z->actual_c = z->actual_cal_c = c[k].read_c;
+        s_exec.target_c = c[k].read_c + c[k].sp_off_c, s_exec.target_rate_c_per_s = 0.0f;
+        s_exec.total_elapsed_s = c[k].elapsed_s;
+        s_exec.at_run = c[k].at_run;
+        bool on = false;
+        if (c[k].model) { /* the first model tick re-seeds for the new feedforward set and starts the PID itself: take that tick, then reset the PID, so that the model check of the seed is what is tested */
+            (void)pid_family_zone_tick(z, 0, &z->pid_cfg, true, 1.0f, 500u, &on);
+            memset(&z->pid_state, 0, sizeof(z->pid_state));
+        }
+        TEST_CHECK(!z->pid_state.initialized, "setup: the PID has not run yet");
+        z->rt_duty_ema = 0.0f;
+        const float duty = pid_family_zone_tick(z, 0, &z->pid_cfg, true, 1.0f, 1000u, &on);
+        const float x = c[k].read_c / 1000.0f, hold = 0.4f * x * sqrtf(x);
+        if (c[k].seeded) TEST_CHECK_NEAR(z->pid_state.integral * z->pid_cfg.ki, hold, 0.002f, c[k].what);
+        else TEST_CHECK(z->pid_state.integral * z->pid_cfg.ki < 0.001f, c[k].what);
+        if (c[k].sp_off_c < 0.0f) TEST_CHECK(duty == 0.0f, "a zone well above its setpoint gets no heat on the first tick");
+        /* 100 C over the setpoint the seed runs too, the PID then clears its integral; the mean duty stays: a thermocouple lost there keeps the kiln's temperature for its 100 s, it does not heat it */
+        const bool seed_ran = c[k].seeded || c[k].sp_off_c < -50.0f;
+        TEST_CHECK_NEAR(z->rt_duty_ema, seed_ran ? hold : 0.0f, 0.002f, "the mean duty (what a lost thermocouple is held at) starts at the hold duty with the seed, only then");
+        /* a PID reset later in the firing: the mean the firing measured stays */
+        z->rt_duty_ema = 0.7f, z->pid_state.initialized = false;
+        exec_hot_start_seed(z);
+        TEST_CHECK(z->rt_duty_ema == 0.7f, "a measured mean duty is never replaced");
+        z->pid_state.initialized = true;
+        /* once the PID runs, its integral is its own: a second tick never seeds */
+        z->pid_state.integral = 0.0f;
+        (void)pid_family_zone_tick(z, 0, &z->pid_cfg, true, 1.0f, 2000u, &on);
+        TEST_CHECK(z->pid_state.integral * z->pid_cfg.ki < 0.001f, "a PID that already runs is not seeded again");
+        s_exec.at_run = false;
+        profile_executor_halt();
+    }
+}
+
 // LOW-1 (test audit 2026-12-27): arrival_gate_waited of one firing must not carry into the next. Firing 1 is started through the real start and the real
 // arrival gate leaves its flag set; the firing is halted and firing 2 started through the real start again. Nothing is cleared by hand in between
 // (warm_start_test_setup() would memset the state and hide it, so it is called once, before firing 1).
@@ -7616,7 +7680,7 @@ static void tcg_one_zone(void)
 
 static void test_tcgap_rule_f_solo_hold(void)
 {
-    TEST_SECTION("tcgap rule F -- a zone with no other working thermocouple holds its own mean duty for up to 100 s (30 s on the safety board's), then faults as before");
+    TEST_SECTION("tcgap rule F -- a zone with no other working thermocouple holds its own mean duty for 100 s, then heat off up to 360 s in all (30 s on the safety board's), then faults as before");
     zone_runtime_t *z;
     bool want[MAX31856_CHANNEL_COUNT] = {0};
     tcg_one_zone();
@@ -7629,9 +7693,216 @@ static void test_tcgap_rule_f_solo_hold(void)
     TEST_CHECK(all_ok, "99 s: the held duty is the mean of the last minutes (0.62), the zone stays in the hold");
     ridethru_pass1(want, 1000u); /* 100 s: still held */
     TEST_CHECK(z->rt_active && z->duty > 0.0f, "100 s: still held");
-    ridethru_pass1(want, 1000u); /* 101 s: used up */
-    TEST_CHECK(!z->rt_active && !z->rt_solo && z->rt_solo_done && z->duty == 0.0f && !want[1], "101 s: the hold is used up, heat off");
+    ridethru_pass1(want, 1000u); /* 101 s: heat off, still in ride-through (TCDROP-LATE) */
+    TEST_CHECK(z->rt_active && z->rt_solo && z->duty == 0.0f && !want[1] && z->rt_last_duty > 0.6f, "101 s: heat off from here on, still in ride-through, the held duty is kept for the return");
+    bool off_ok = true;
+    for (t = 101u; t < 360u; t++) { ridethru_pass1(want, 1000u); off_ok = off_ok && z->rt_active && z->duty == 0.0f && !want[1]; }
+    TEST_CHECK(off_ok && z->rt_active, "102 to 360 s: heat stays off, no fault");
+    ridethru_pass1(want, 1000u); /* 361 s: used up */
+    TEST_CHECK(!z->rt_active && !z->rt_solo && z->rt_solo_done && z->duty == 0.0f && !want[1], "361 s: used up, heat off");
     TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.state == PROFILE_EXEC_FAULTED && (s_exec.global_fault_source & SAFETY_FAULT_SRC_THERMO) != 0, "then the guard 6 trip faults exactly as before");
+
+    // a reading back at 170 s (heat off since 100 s): returns after the 30 s debounce at 200 s with the PID state it had
+    tcg_one_zone();
+    z = &s_exec.zones[1];
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered (return at 200 s)");
+    {
+        bool bad[MAX31856_CHANNEL_COUNT] = {false, false, false}, good[MAX31856_CHANNEL_COUNT] = {false, true, false};
+        z->actual_valid = true; z->actual_c = z->actual_cal_c = 592.0f;
+        for (int i = 0; i < 170; i++) { ridethru_pass1(want, 1000u); ridethru_recovery_tick(bad, 1.0f); }
+        TEST_CHECK(z->rt_active && z->duty == 0.0f, "170 s blind: heat off");
+        for (int i = 0; i < 29; i++) { ridethru_pass1(want, 1000u); ridethru_recovery_tick(good, 1.0f); }
+        TEST_CHECK(z->rt_active, "29 s valid: still in ride-through");
+        ridethru_pass1(want, 1000u); ridethru_recovery_tick(good, 1.0f);
+        TEST_CHECK(!z->rt_active && !z->rt_solo && !z->rt_solo_done && z->pid_state.integral == 3000.0f && s_exec.state == PROFILE_EXEC_RUNNING, "200 s: the zone resumes its own PID, nothing faulted");
+        // minutes without heat are a pause for the setpoint and guard 1: the setpoint steps back to 10 C over the reading, guard 1 gets the settle time of a resume
+        TEST_CHECK(s_exec.resume_step && z->guard_state.g1_settle_s == 300.0f, "back after the heat-off time: the setpoint step back is pending, guard 1 has its settle time");
+        z->actual_c = z->actual_cal_c = 588.0f; s_exec.target_c = 600.0f; z->trim_applied_c = 0.0f; s_exec.resume_climb = false;
+        TEST_CHECK(exec_resume_step_back(good) && s_exec.target_c == 598.0f, "12 C under the setpoint: it steps back to 10 C over the reading");
+        s_exec.target_c = 597.0f;
+        TEST_CHECK(exec_resume_step_back(good) && s_exec.target_c == 597.0f, "9 C under the setpoint: no step");
+        // a loose contact (gone for minutes again and again) steps back once per 50 C of progress, or the firing never ends
+        exec_pausefix_reset(true);
+        s_exec.resume_step = false; s_exec.target_c = 649.0f; (void)exec_solo_resume(1, 200.0f);
+        TEST_CHECK(!s_exec.resume_step, "49 C over the setpoint of the last step back (a pause in between): no second one");
+        s_exec.target_c = 650.0f; (void)exec_solo_resume(1, 200.0f);
+        TEST_CHECK(s_exec.resume_step, "50 C over it: it may step back again");
+        exec_pausefix_reset(false);
+        s_exec.resume_step = false; s_exec.target_c = 610.0f; (void)exec_solo_resume(1, 200.0f);
+        TEST_CHECK(s_exec.resume_step, "a new firing starts without the last one's step back");
+        exec_pausefix_reset(false);
+        s_exec.target_c = 600.0f; s_exec.resume_step = true;
+        TEST_CHECK(exec_resume_step_back(good) && s_exec.target_c == 600.0f, "a step back pending from a pause (or a new run) keeps the 25 C lag of a pause: 12 C changes nothing");
+        s_exec.resume_step = false;
+    }
+
+    // a second gap directly after the first cannot chain for ever: the hold clock is not reset by a valid time shorter than the 30 s debounce, so the whole episode ends at 360 s
+    tcg_one_zone();
+    z = &s_exec.zones[1];
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered (flapping)");
+    {
+        bool bad[MAX31856_CHANNEL_COUNT] = {false, false, false}, good[MAX31856_CHANNEL_COUNT] = {false, true, false};
+        z->actual_valid = true; z->actual_c = z->actual_cal_c = 592.0f;
+        unsigned n = 0;
+        bool still = true;
+        while (n < 360u) { ridethru_pass1(want, 1000u); ridethru_recovery_tick((n % 30u) == 29u ? bad : good, 1.0f); still = still && z->rt_active; n++; }
+        TEST_CHECK(still, "29 s valid, 1 s invalid, over and over: still one episode at 360 s");
+        ridethru_pass1(want, 1000u);
+        TEST_CHECK(!z->rt_active && z->rt_solo_done, "361 s: the episode ends however often the reading flickers (bound: the first second without a reading after 360 s)");
+    }
+
+    // a reading that comes back shortly before 360 s gets its whole 30 s check and the return of every other gap (step back, settle time); one that breaks off in that check after 360 s ends the episode
+    for (int again = 0; again < 2; again++) {
+        tcg_one_zone();
+        z = &s_exec.zones[1];
+        exec_pausefix_reset(false); s_exec.resume_step = false; /* a new firing */
+        TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered (late return)");
+        bool bad[MAX31856_CHANNEL_COUNT] = {false, false, false}, good[MAX31856_CHANNEL_COUNT] = {false, true, false};
+        for (int i = 0; i < 345; i++) { ridethru_recovery_tick(bad, 1.0f); ridethru_pass1(want, 1000u); }
+        z->actual_valid = true; z->actual_c = z->actual_cal_c = 560.0f;
+        for (int i = 0; i < 20; i++) { ridethru_recovery_tick(good, 1.0f); ridethru_pass1(want, 1000u); }
+        TEST_CHECK(z->rt_active && z->rt_solo && z->duty > 0.6f, "365 s, the reading is back for 20 s: its check runs on, with heat");
+        if (again) {
+            z->actual_valid = false;
+            ridethru_recovery_tick(bad, 1.0f); ridethru_pass1(want, 1000u);
+            TEST_CHECK(!z->rt_active && z->rt_solo_done && !want[1] && !s_exec.resume_step, "gone again after 360 s: the episode is used up, no heat");
+        } else {
+            for (int i = 0; i < 10; i++) ridethru_recovery_tick(good, 1.0f);
+            TEST_CHECK(!z->rt_active && !z->rt_solo_done && s_exec.resume_step && z->guard_state.g1_settle_s == 300.0f, "375 s: back with the step back and the settle time");
+        }
+        s_exec.resume_step = false;
+    }
+
+    // heat-off time, reading back but still in its 30 s debounce: the held duty under the setpoint, none above it, none on a reading held over a dropout, none when it is gone again
+    tcg_one_zone();
+    z = &s_exec.zones[1];
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered (reading back)");
+    {
+        bool bad[MAX31856_CHANNEL_COUNT] = {false, false, false}, good[MAX31856_CHANNEL_COUNT] = {false, true, false};
+        z->actual_valid = false;
+        for (int i = 0; i < 150; i++) { ridethru_recovery_tick(bad, 1.0f); ridethru_pass1(want, 1000u); }
+        TEST_CHECK(z->rt_active && z->duty == 0.0f, "150 s blind: heat off");
+        z->actual_valid = true; z->actual_c = z->actual_cal_c = 580.0f;
+        ridethru_recovery_tick(good, 1.0f); ridethru_pass1(want, 1000u);
+        TEST_CHECK(z->rt_active && z->duty > 0.6f, "the reading is back and under the setpoint: the held duty during the debounce");
+        z->pid_cfg.kp = 0.02f; z->pid_cfg.pid_range_c = 25.0f;
+        z->actual_c = 601.0f;
+        ridethru_recovery_tick(good, 1.0f); ridethru_pass1(want, 1000u);
+        TEST_CHECK(z->rt_active && fabsf(z->duty - 0.60f) < 1e-4f, "the reading is back 1 C above the setpoint: the held duty less the proportional part (it lags behind the kiln: no heat at all let the kiln fall 33 C)");
+        z->actual_c = 620.0f;
+        ridethru_recovery_tick(good, 1.0f); ridethru_pass1(want, 1000u);
+        TEST_CHECK(z->rt_active && fabsf(z->duty - 0.22f) < 1e-4f, "20 C above: 0.4 less");
+        z->actual_c = 626.0f;
+        ridethru_recovery_tick(good, 1.0f); ridethru_pass1(want, 1000u);
+        TEST_CHECK(z->rt_active && z->duty == 0.0f, "outside the PID range: no heat");
+        z->pid_cfg.kp = 0.04f; z->actual_c = 620.0f;
+        ridethru_recovery_tick(good, 1.0f); ridethru_pass1(want, 1000u);
+        TEST_CHECK(z->rt_active && z->duty == 0.0f, "a proportional part larger than the held duty: no heat, never negative");
+        z->actual_c = 580.0f; z->tc_held = true;
+        ridethru_recovery_tick(good, 1.0f); ridethru_pass1(want, 1000u);
+        TEST_CHECK(z->rt_active && z->duty == 0.0f, "a reading held over a dropout is no reading: no heat");
+        z->tc_held = false; z->actual_valid = false;
+        ridethru_recovery_tick(bad, 1.0f); ridethru_pass1(want, 1000u);
+        TEST_CHECK(z->rt_active && z->duty == 0.0f, "gone again: heat off");
+        // on-time a current check removed is not paid back in the heat-off time
+        z->heater_cfg.window_ms = HEATER_DEFAULT_WINDOW_MS; z->heater_cfg.min_on_ms = HEATER_DEFAULT_MIN_ON_MS; z->heater_cfg.min_off_ms = HEATER_DEFAULT_MIN_OFF_MS;
+        z->rt_win.owed_s = 30.0f; z->rt_win.pay_duty = 0.5f;
+        bool off = true;
+        for (int i = 0; i < 70; i++) { ridethru_pass1(want, 1000u); off = off && !want[1]; }
+        TEST_CHECK(off && z->rt_active, "no payback pulse in the heat-off time");
+    }
+
+    // three zones without a reading: when another one reads again, the last lost zone follows it at once, as the same gap
+    tcg_zones();
+    z = &s_exec.zones[1];
+    s_exec.zones[0].actual_valid = false; s_exec.zones[2].actual_valid = false;
+    z->rt_duty_ema = 0.5f; z->rt_ref_c = 590.0f;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && z->rt_solo, "entered (no other zone reads)");
+    for (int i = 0; i < 150; i++) ridethru_pass1(want, 1000u);
+    TEST_CHECK(z->rt_solo && z->duty == 0.0f, "150 s: heat off");
+    {
+        const unsigned faults = z->rt_faults;
+        ridethru_gap_forget(z);
+        s_exec.zones[0].actual_valid = true; s_exec.zones[0].duty = 0.4f;
+        ridethru_pass1(want, 1000u);
+        TEST_CHECK(z->rt_active && !z->rt_solo && z->rt_follow == 0 && z->duty > 0.0f, "zone 1 reads again: zone 2 follows it, heat on");
+        TEST_CHECK(z->rt_faults == faults && z->rt_gap_forget, "the same gap: not counted twice, a pause or reload during it still counts");
+    }
+
+    // the same, but the zone's own reading comes back a second after the other one's, on the fourth gap of the firing (latched): it returns by itself after its 30 s check instead of following for the rest of the firing
+    tcg_zones();
+    z = &s_exec.zones[1];
+    s_exec.zones[0].actual_valid = false; s_exec.zones[2].actual_valid = false;
+    z->rt_duty_ema = 0.5f; z->rt_ref_c = 590.0f; z->rt_faults = RT_MAX_FAULTS;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && z->rt_solo && z->rt_latched, "entered, fourth gap");
+    {
+        bool bad[MAX31856_CHANNEL_COUNT] = {false, false, false}, good[MAX31856_CHANNEL_COUNT] = {true, true, false};
+        exec_pausefix_reset(false); s_exec.resume_step = false; /* a new firing */
+        z->actual_valid = false;
+        for (int i = 0; i < 150; i++) { ridethru_recovery_tick(bad, 1.0f); ridethru_pass1(want, 1000u); }
+        z->actual_valid = true; z->actual_c = z->actual_cal_c = 580.0f;
+        ridethru_recovery_tick(good, 1.0f); ridethru_pass1(want, 1000u);
+        s_exec.zones[0].actual_valid = true; s_exec.zones[0].actual_c = s_exec.zones[0].actual_cal_c = 581.0f;
+        for (int i = 0; i < 28; i++) { ridethru_recovery_tick(good, 1.0f); ridethru_pass1(want, 1000u); }
+        TEST_CHECK(z->rt_active && z->rt_solo, "its own check runs: it does not change over to following the other zone");
+        ridethru_recovery_tick(good, 1.0f);
+        TEST_CHECK(!z->rt_active && s_exec.resume_step && z->guard_state.g1_settle_s == 300.0f, "30 s after its own reading came back it is on its own thermocouple");
+        s_exec.resume_step = false;
+    }
+
+    // the step back of a gap and the facts of an earlier pause
+    exec_pausefix_reset(false);
+    s_pf_wait_on = true; s_pause_at_rail = true; s_pause_keep_mask = 0u; s_exec.resume_step = false; (void)exec_solo_resume(1, 200.0f);
+    TEST_CHECK(s_exec.resume_step && !s_pf_wait_on && !s_pause_at_rail, "nothing pending: a new wait, the last pause's full duty does not count");
+    exec_pausefix_reset(false);
+    s_pause_at_rail = true; s_pause_keep_mask = 2u; s_exec.resume_step = false; (void)exec_solo_resume(1, 200.0f);
+    TEST_CHECK(s_pause_at_rail, "a zone still waits for its integral from the pause: it goes on waiting");
+    s_pause_at_rail = false; s_pause_keep_mask = 0u;
+
+    // a reading that comes back wrong (slipped or detached thermocouple): fallen by more than 16 C + 12 C a minute since the loss it gets no step back and no settle time, on this gap and the next ones
+    for (int slip = 0; slip < 2; slip++) {
+        tcg_one_zone();
+        z = &s_exec.zones[1];
+        exec_pausefix_reset(false); s_exec.resume_step = false; /* a new firing */
+        s_exec.target_c = 600.0f; s_exec.resume_climb = false; z->trim_applied_c = 0.0f;
+        bool bad[MAX31856_CHANNEL_COUNT] = {false, false, false}, good[MAX31856_CHANNEL_COUNT] = {false, true, false};
+        for (int gap = 0; gap < 2; gap++) {
+            z->rt_ref_c = gap == 0 ? 590.0f : z->actual_c; /* the last reading before the loss */
+            const float back_c = gap == 0 ? (slip ? 530.0f : 535.0f) : z->rt_ref_c - 1.0f;
+            z->actual_valid = false; z->actual_c = z->actual_cal_c = NAN;
+            TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered (wrong reading)");
+            for (int i = 0; i < 170; i++) { ridethru_recovery_tick(bad, 1.0f); ridethru_pass1(want, 1000u); }
+            z->actual_valid = true; z->actual_c = z->actual_cal_c = back_c;
+            for (int i = 0; i < 30; i++) { ridethru_recovery_tick(good, 1.0f); ridethru_pass1(want, 1000u); }
+            TEST_CHECK(!z->rt_active && s_exec.resume_step == (slip || gap == 0), "200 s after the loss: back");
+            if (slip) {
+                TEST_CHECK(!exec_resume_step_back(good) && s_exec.target_c == 600.0f && z->guard_state.g1_settle_s == 0.0f && (s_pf_fell & 2u) != 0u, gap == 0 ? "60 C lower after 199 s: marked, the setpoint stays, no settle time" : "the next gap of the same wrong reading: still marked, the setpoint stays, no settle time");
+            } else if (gap == 0) {
+                TEST_CHECK(exec_resume_step_back(good) && s_exec.target_c == 545.0f && z->guard_state.g1_settle_s == 300.0f && s_pf_fell == 0u, "55 C lower: a cooled kiln, stepped back to 10 C over the reading");
+            }
+            s_exec.resume_step = s_solo_step = false;
+        }
+    }
+    // a pause inside the gap: the kiln went on cooling, the time since the loss counts, not the frozen clock of the hold
+    tcg_one_zone();
+    z = &s_exec.zones[1];
+    exec_pausefix_reset(false); s_exec.resume_step = false;
+    z->rt_ref_c = 590.0f; z->actual_cal_c = 480.0f;
+    TEST_CHECK(!exec_solo_resume(1, 600.0f), "110 C lower after 10 minutes: a cooled kiln");
+    TEST_CHECK(exec_solo_resume(1, 200.0f), "110 C lower after 200 s: a wrong reading");
+    exec_pausefix_reset(false);
+    s_exec.resume_step = false;
+
+    // run start (ridethru_zone_reset) ends a hold; a paused run does not enter one
+    tcg_one_zone();
+    z = &s_exec.zones[1];
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && z->rt_solo, "entered (reset)");
+    ridethru_zone_reset(z);
+    TEST_CHECK(!z->rt_solo && !z->rt_active && !z->rt_solo_done, "a new run clears the hold");
+    tcg_one_zone();
+    s_exec.state = PROFILE_EXEC_PAUSED;
+    TEST_CHECK(!ridethru_solo_enter(1), "a paused run does not enter the hold");
+    s_exec.state = PROFILE_EXEC_RUNNING;
 
     // a reading that returns inside the hold: the normal recovery (30 s debounce) and rule B
     tcg_one_zone();
@@ -7643,6 +7914,7 @@ static void test_tcgap_rule_f_solo_hold(void)
     TEST_CHECK(z->rt_active && z->duty > 0.6f, "29 s of valid readings: still holding");
     ridethru_pass1(want, 1000u); ridethru_recovery_tick(ok, 1.0f);
     TEST_CHECK(!z->rt_active && !z->rt_solo && !z->rt_solo_done && z->pid_state.integral == 3000.0f && s_exec.state == PROFILE_EXEC_RUNNING, "30 s: back on the own PID with the state it had (rule B), nothing faulted");
+    TEST_CHECK(!s_exec.resume_step && z->guard_state.g1_settle_s == 300.0f, "back inside the 100 s hold: no step back, but guard 1's settle time (the current check's off window costs a kiln at its power limit 20 C)");
 
     // zero when the zone was above its setpoint
     tcg_one_zone();
@@ -7761,7 +8033,7 @@ static void test_tcgap_bf_review_fixes(void)
     z = &s_exec.zones[1];
     z->guard_state.idle_elapsed_s = 321.0f; z->guard_state.progress_window_elapsed_s = 123.0f;
     TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered the hold again");
-    for (int i = 0; i < 102 && z->rt_active; i++) ridethru_pass1(want, 1000u);
+    for (int i = 0; i < 362 && z->rt_active; i++) ridethru_pass1(want, 1000u);
     TEST_CHECK(!z->rt_active && z->rt_solo_done && z->guard_state.idle_elapsed_s == 321.0f && z->guard_state.progress_window_elapsed_s == 0.0f, "a used-up hold: the same");
     tcg_zones();
     z = &s_exec.zones[1];
@@ -7874,7 +8146,7 @@ static void test_tcgap_bf_review_fixes(void)
         char *t = test_read_source_anchored(__FILE__, "../drivers/http/main_page.html", cand, 3);
         TEST_CHECK(t != NULL, "main_page.html readable");
         if (t) {
-            const char *own = strstr(t, "Temperature reading lost or just back. This zone keeps its recent heating level (which may be none) for a short time, and stops heating if the reading does not come back.");
+            const char *own = strstr(t, "Temperature reading lost or just back. This zone keeps its recent heating level (which may be none) for a short time, then stops heating. If the reading does not come back within ' + (z.rtj7 ? '30 seconds' : 'about 6 minutes') + ', the firing ends.");
             const char *j7 = strstr(t, "the safety board's thermocouple (J7) is lost; the firing continues on the other thermocouples");
             const char *sel = strstr(t, "var txt = (z.rt === 3)");
             TEST_CHECK(own != NULL && j7 != NULL && sel != NULL && sel < own && own < j7, "web text: the rule F hold is tested first (a J7 zone in a hold must not say the others carry on) and has its own text");
@@ -28181,6 +28453,7 @@ void run_test_profile_executor_prestart(void)
     test_pauselim_live_edit_down_drops_integral();
     test_pauselim_live_edit_down_after_earlier_pause();
     test_pauselim_two_quick_pauses_keep_integral();
+    test_hotstart_seeds_the_integral_only_at_a_hot_first_tick();
     test_pauselim_restore_rules();
     test_pauselim_second_pause_keeps_rail_answer();
     test_pauselim_second_pause_after_tick_takes_new_integral();

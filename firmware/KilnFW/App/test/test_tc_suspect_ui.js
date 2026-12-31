@@ -96,6 +96,8 @@ vm.runInContext([fn(ZONES, 'tcSuspectBannerHtml'), fn(ZONES, 'tcSuspectChecked')
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1 }).indexOf("the safety board's thermocouple (J7) is lost") !== -1, 'j7ride: a J7 zone ride-through note says so in plain words');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtj7: 1 }).indexOf('fix the connector before the next firing') !== -1, 'j7ride: the J7 note tells the operator what to do');
   assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1 }).indexOf('J7') === -1, 'j7ride: an ordinary zone note never mentions J7');
+  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 3, rtf: -1 }).indexOf('within about 6 minutes, the firing ends') !== -1, 'TCDROP-LATE: no other thermocouple works: the note says when the firing ends');
+  assert(ctx.rideThroughNoteHtml({ zone: 2, rt: 3, rtf: -1, rtj7: 1 }).indexOf('within 30 seconds, the firing ends') !== -1, 'TCDROP-LATE: the same on the safety thermocouple, 30 seconds');
   { /* g4follow (owner 2026-12-23): guard 4 handed the zone to a peer; the text must not claim a thermocouple fault and carries no numbers */
     const g = ctx.rideThroughNoteHtml({ zone: 2, rt: 1, rtf: 1, rtg4: 1 }, 'running');
     const plain = g.replace(/Top &lt;b&gt;|Own &lt;i&gt;|Zone \d+/g, 'ZN');
