@@ -277,6 +277,9 @@ static double s_g4pu_s[NZ]; /* capg4: the same clock, counted only on ticks wher
 static bool rx_use_ct(void) { return getenv("RX_NOCT") == NULL; }
 /* g4follow rule E study (host only, default off): RX_CT_NOISE_A=<A rms> adds Gaussian noise (fixed-seed xorshift, Box-Muller) to every relay-on CT sample */
 static double s_ct_noise_a = 0.0;
+static double s_rx_v = 1.0; /* SAGCT: the mains voltage factor (per unit): a drop of the elements' power by x is a voltage factor sqrt(x), the current sensor follows it linearly */
+static double rx_drop_i(void) { const char *i = getenv("RX_PWRDROP_I"); return i ? atof(i) : sqrt(getenv("RX_PWRDROP_X") ? atof(getenv("RX_PWRDROP_X")) : 1.0); } /* the current factor of the drop; RX_PWRDROP_I=<f> (default off) gives it directly: = RX_PWRDROP_X for a part of parallel elements that breaks, with RX_PWRDROP_X=1 a sensor that shifts */
+static double s_rx_agep = 0.0, s_rx_rt = 0.0; /* SAGCT study (default off): RX_CT_AGE_PCT_H = the elements' current falls that many percent per hour, RX_CT_RT = resistance rise with the true element temperature T: g = 1 / (1 + RT * T / 1100) */
 static float rx_ct_noise(void)
 {
     static uint32_t s = 2463534242u;
@@ -321,7 +324,7 @@ static void rx_configure_ct(int nz, float kiln_max_c)
     g_stub_g3_row[g_stub_g3_nrows].id = 0x0109; g_stub_g3_row[g_stub_g3_nrows].u = 1; g_stub_g3_nrows++;
     g_stub_g3_row[g_stub_g3_nrows].id = 0x0301; g_stub_g3_row[g_stub_g3_nrows].f = 3.0f; g_stub_g3_nrows++;
     for (uint16_t c = 0; c < (s_pc.ok4.one_zone ? 1u : 3u); c++) { g_stub_g3_row[g_stub_g3_nrows].id = (uint16_t)(0x0308 + c); g_stub_g3_row[g_stub_g3_nrows].f = 0.01f; g_stub_g3_nrows++; }
-    for (int z = 0; z < nz; z++) { g_stub_g3_ct_mask[z] = (uint8_t)(1u << z); g_stub_ctn_measured[z] = true; g_stub_ctn_norm[z] = RX_CT_ON_A; }
+    for (int z = 0; z < nz; z++) { g_stub_g3_ct_mask[z] = (getenv("RX_CT_ZONES") && !((atoi(getenv("RX_CT_ZONES")) >> z) & 1)) ? 0u : (uint8_t)(1u << z); /* RX_CT_ZONES=<mask> (default off, SAGCT review): only these zones have a sensor */ g_stub_ctn_measured[z] = true; g_stub_ctn_norm[z] = RX_CT_ON_A; }
 }
 /* ---- LINKSIL (H2): the Pico-to-ESP link goes quiet for a while, or the Pico restarts. The ESP side is the REAL executor, the REAL watchdog decision (profile_executor_wd_decide) and the REAL
  * pin rule (safety_link_fault_line_deferred_decide, the function safety_link_poll.c calls); the Pico side is the real safety_guards.c with its S6a input (mainFault) taken from that pin. A quiet link blocks every relay-on from
@@ -1035,8 +1038,8 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
                 }
             }
         }
-        if (rx_use_ct()) for (int z = 0; z < nz; z++) g_stub_ct_a[z] = ((cmd_override && z == fault_zone) ? s_exec.zones[z].relay_commanded_on : duty[z] > 0.5f) ? fmaxf(0.0f, RX_CT_ON_A * s_elem_frac[z] + rx_ct_noise()) : 0.0f; /* RX_EST 3|4: the CT follows the executor's own command so guard 3 is not exercised on the overridden zone (study artefact) */
-        if (rx_use_ct() && s_weld_zone >= 0) g_stub_ct_a[s_weld_zone] = getenv("RX_CT_ZERO") ? 0.0f : RX_CT_ON_A * s_elem_frac[s_weld_zone]; /* a welded contact carries current whatever the command (RX_WELD_FRAC: its fraction; RX_CT_ZERO=1, G3EARLY review study: the sensor reads 0 A from the weld on) */
+        if (rx_use_ct()) for (int z = 0; z < nz; z++) g_stub_ct_a[z] = ((cmd_override && z == fault_zone) ? s_exec.zones[z].relay_commanded_on : duty[z] > 0.5f) ? fmaxf(0.0f, RX_CT_ON_A * s_elem_frac[z] * (float)(s_rx_v / (1.0 + s_rx_rt * (double)s_ps.zone[z].element_c / 1100.0) * (1.0 - s_rx_agep / 100.0 * t / 3600.0)) + rx_ct_noise()) : 0.0f; /* RX_EST 3|4: the CT follows the executor's own command so guard 3 is not exercised on the overridden zone (study artefact) */
+        if (rx_use_ct() && s_weld_zone >= 0) g_stub_ct_a[s_weld_zone] = getenv("RX_CT_ZERO") ? 0.0f : RX_CT_ON_A * s_elem_frac[s_weld_zone] * (float)s_rx_v; /* a welded contact carries current whatever the command (RX_WELD_FRAC: its fraction; RX_CT_ZERO=1, G3EARLY review study: the sensor reads 0 A from the weld on) */
         if (rx_use_ct() && rx_ct_env()) for (int z = 0; z < nz; z++) { s_ct_env[z] = fmaxf(g_stub_ct_a[z], s_ct_env[z] * 0.36787944f); g_stub_ct_a[z] = s_ct_env[z]; } /* peak envelope, 1 s decay: the reading is the larger of this second's current and the last reading decayed */
         rx_mn_sample(t, duty, meas, nz);
         cur_duty[0] = duty[0], cur_duty[1] = duty[1], cur_duty[2] = duty[2];
@@ -1087,14 +1090,16 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
         { static bool pkp = false; if (t < 1.5) pkp = false; if (s_exec.pk_defer && !pkp) printf("PKDEFER t %.0f s zone %d\n", t, (int)s_exec.pk_zone); pkp = pkp || s_exec.pk_defer; } /* G4SAG-R1: the knife rule put the end off (the first time) */ /* LEADBACK round 3 review: when the verdict was deferred (the fault rows after a deferral are timed from it) */
         { /* LEADBACK round 3 third review (default off): RX_PWRDROP_AFTER_DEFER_S=<s> RX_PWRDROP_X=<f>: that many seconds after the deferral every element's power is scaled once by f (the supply or the elements weaken after the longer firing began) */
             static double pd_t0; static bool pd_done;
-            if (t < 1.5) pd_t0 = -1.0, pd_done = false;
+            if (t < 1.5) pd_t0 = -1.0, pd_done = false, s_rx_v = 1.0, s_rx_agep = getenv("RX_CT_AGE_PCT_H") ? atof(getenv("RX_CT_AGE_PCT_H")) : 0.0, s_rx_rt = getenv("RX_CT_RT") ? atof(getenv("RX_CT_RT")) : 0.0;
             if (pd_t0 < 0.0 && (s_exec.lb_seg != 0u || s_exec.pk_defer)) pd_t0 = t; /* G4SAG-R1: also the knife rule's deferral */
+            static double pd_again_t = -1.0; if (t < 1.5) pd_again_t = -1.0; /* RX_PWRDROP_PERIOD_S=<s> (default off, SAGCT study): the drop comes again every that many seconds */
             static double pd_back_t = -1.0; /* RX_PWRDROP_LEN_S=<s> (default off, G4SAG-R1): the power comes back to its old value that many seconds after the drop (a mains sag, not an ageing element) */
             if (t < 1.5) pd_back_t = -1.0; /* once per run only: a drop before the deferral (RX_PWRDROP_AT_S) must come back too */
-            if (pd_done && pd_back_t >= 0.0 && t >= pd_back_t) { pd_back_t = -1.0; for (int pz = 0; pz < s_pc.zone_count; pz++) s_pc.zone[pz].plant.heater_power_w /= getenv("RX_PWRDROP_X") ? (float)atof(getenv("RX_PWRDROP_X")) : 1.0f; printf("PWRBACK t %.0f s\n", t); }
+            if (pd_done && pd_back_t >= 0.0 && t >= pd_back_t) { pd_back_t = -1.0; if (getenv("RX_PWRDROP_PERIOD_S")) pd_done = false; s_rx_v /= rx_drop_i(); for (int pz = 0; pz < s_pc.zone_count; pz++) s_pc.zone[pz].plant.heater_power_w /= getenv("RX_PWRDROP_X") ? (float)atof(getenv("RX_PWRDROP_X")) : 1.0f; printf("PWRBACK t %.0f s\n", t); }
             const bool pd_trig = (getenv("RX_PWRDROP_AFTER_DEFER_S") && pd_t0 >= 0.0 && t - pd_t0 >= atof(getenv("RX_PWRDROP_AFTER_DEFER_S"))) || (getenv("RX_PWRDROP_AFTER_RESUME_S") && g_pg_tr >= 0.0 && t - g_pg_tr >= atof(getenv("RX_PWRDROP_AFTER_RESUME_S"))) || (getenv("RX_PWRDROP_AT_S") && t >= atof(getenv("RX_PWRDROP_AT_S"))); /* G4SAG-R1: RX_PWRDROP_AT_S=<s>: at that simulated second (absolute) */ /* ... or that many seconds after the resume of the RX_PAUSE_S pause */
-            if (!pd_done && pd_trig) {
-                pd_done = true;
+            if (!pd_done && pd_trig && t >= pd_again_t) {
+                if (getenv("RX_PWRDROP_PERIOD_S")) pd_again_t = t + atof(getenv("RX_PWRDROP_PERIOD_S"));
+                pd_done = true; s_rx_v *= rx_drop_i();
                 for (int pz = 0; pz < s_pc.zone_count; pz++) s_pc.zone[pz].plant.heater_power_w *= getenv("RX_PWRDROP_X") ? (float)atof(getenv("RX_PWRDROP_X")) : 1.0f;
                 printf("PWRDROP t %.0f s x %s\n", t, getenv("RX_PWRDROP_X") ? getenv("RX_PWRDROP_X") : "1");
                 if (getenv("RX_PWRDROP_LEN_S")) pd_back_t = t + atof(getenv("RX_PWRDROP_LEN_S"));
@@ -1569,7 +1574,7 @@ static void rx_sc_g4sag_onezone(void)
             { "R2 dead element, current sensor, from 44600 s: a fault, as before", 5, "0.95", "", "", "", "", -1.46, 0.40, 0, 44975.0, RXF_DEAD_ELEMENT, "44600", 1 },
             { "R2 slipped thermocouple (-40 C) from 45100 s: a fault, as before", 5, "0.95", "", "", "", "", -1.21, 0.40, 0, 45700.0, RXF_TC_STEP, "45100", 4, "-40" },
             /* G4SAG-PREQUAL: a mains dip hours before the first verdict (guard 1 or 4 faulted the healthy kiln before); a half-dead element at the same second is still a fault; M4: a thermocouple that slipped 20 C at 700 C is marked, its firing is not put off (without the mark it ends at 48649 s) */
-            { "WAIT mains -15 % for 30 min at 36000 s, no verdict yet: put off, finishes at the goal, ok3_1z 0.95", 5, "0.95", "", "36000", "0.85", "", -0.03, 0.15, 7, 53983.0, RXF_NONE, NULL, 0, NULL, "1800" },
+            { "WAIT mains -15 % for 30 min at 36000 s, no verdict yet: put off, finishes at the goal (SAGCT: the guards start a fresh window when the wait ends, 215 s earlier), ok3_1z 0.95", 5, "0.95", "", "36000", "0.85", "", -0.03, 0.15, 7, 53768.0, RXF_NONE, NULL, 0, NULL, "1800" },
             { "PREQUAL half-dead element (50 %) from 36000 s, no verdict yet: a fault, as before", 5, "0.95", "", "", "", "", -4.99, 0.40, 0, 36663.0, RXF_WEAK, "36000", 4 },
             /* G4SAG-WAIT (study 10.8): an open door (all zones -25 C for 7 minutes) is waited out and the mark withdrawn: the end is that of the undisturbed firing (-0.03, 51282 s); a dead element during the wait is a fault at the second it was one without the wait */
             { "WAIT open door -25 C for 420 s at 36000 s: mark withdrawn, ends as the undisturbed firing, ok3_1z 0.95", 5, "0.95", "", "", "", "", -0.03, 0.10, 7, 51282.0, RXF_TC_STEP, "36000", 0, "-25", NULL, "RX_STEP_DUR=420;RX_STEP_FALL_S=20;RX_STEP_ALL=1" },
@@ -1578,6 +1583,8 @@ static void rx_sc_g4sag_onezone(void)
             { "WAIT slide 0.05 C/min from 6000 s, own safety thermocouple, mains dip of 30 min at 36000 s: a fault at once, no wait", 5, "0.95", "", "36000", "0.85", "", -4.79, 0.40, 0, 36874.0, RXF_SLIDE, "6000", 1, NULL, "1800", "RX_SLIDE_CPM=0.05;RX_J7SRC=1;RX_J7_SHADOW=1" },
             { "WAIT pause of 300 s at 1050 C: no mark, ends at the goal, ok3_1z 0.95", 5, "0.95", "", "", "", "", 0.05, 0.10, 7, 53719.0, RXF_NONE, NULL, 0, NULL, NULL, "RX_PAUSE_AT_C=1050;RX_PAUSE_S=300" },
             { "M4 slipped thermocouple (-20 C) from 16500 s: marked, not put off, ok3_1z 0.95", 5, "0.95", "", "", "", "", -1.69, 0.40, 6, 44144.0, RXF_TC_STEP, "16500", 0, "-20" },
+            /* SAGCT (docs/sim/SAGCT_STUDY.md): the guard trip of a mains sag is put off; a thermocouple that slips after the return of the power is found when the wait ends (without that the firing goes on, over its goal) */
+            { "SAGCT mains -40 % for 10 min at 36000 s, thermocouple slips 20 C 100 s after the return: a fault when the wait is over", 5, "0.95", "", "36000", "0.6", "", -4.80, 0.40, 0, 37260.0, RXF_TC_STEP, "36700", 1, "-20", "600", "RX_STEP_FALL_S=60" },
         };
         const char *fp = "rx_selfcheck_g4sag.tmp";
         for (size_t k = 0; k < sizeof g1r / sizeof g1r[0]; k++) {

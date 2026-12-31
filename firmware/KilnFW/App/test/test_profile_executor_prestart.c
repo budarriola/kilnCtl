@@ -14371,6 +14371,8 @@ static void test_guard3_call_sites_in_executor_loop(void)
     TEST_CHECK(f && f < e, "MUST GO RED if executor_task_entry() stops calling guard3_fill_input() with the zone's raw reading and dt_s");
     TEST_CHECK(r && f && r < f, "the refresh runs before the first fill (one link read per tick, ahead of the per-zone loop)");
     TEST_CHECK(t && t < e, "the fill runs before that zone's thermal_guard_tick()");
+    const char *w = f ? strstr(f, "sagct_wait_over(zi, &z->guard_state, gin.measurement_c, gin.setpoint_c - gin.cal_offset_c) || thermal_guard_tick(") : NULL;
+    TEST_CHECK(w && w < e, "SAGCT: the end of a sag wait is judged before the zone's guards, with the setpoint on the scale of the raw reading (a calibration offset is no fall)");
     free(code);
 }
 
@@ -14444,6 +14446,95 @@ static int g4ct_exec_below(int sensor, bool dead_after_s, int secs) /* dead_afte
         if (thermal_guard_tick(&gs, &cfg, &in)) return gs.reason == THERMAL_GUARD_TRIP_DRIFT ? i : -2;
     }
     return -1;
+}
+/* SAGCT glue: the zones' own current goes from the link through guard3_fill_input() into the sag judgement, and sagct_put_off() / sagct_wait_over() act on it as executor_task_entry() calls them. */
+static void sagct_glue_run(int secs, float a, float b, float c)
+{
+    bool exempt[MAX31856_CHANNEL_COUNT] = { false };
+    g3_link(true, 500u, a, b, c);
+    for (int t = 0; t < secs; t++) {
+        guard3_ct_refresh();
+        sagct_tick(&s_exec.sagct, 1.0f);
+        for (uint8_t zi = 0; zi < 3; zi++) { thermal_guard_input_t gin; memset(&gin, 0, sizeof(gin)); guard3_fill_input(&gin, zi, 900.0f, 1.0f, exempt); }
+    }
+}
+static thermal_guard_state_t *sagct_glue_trip(thermal_guard_trip_t reason) /* a kiln in a 10 percent current drop, zone 0 trips */
+{
+    g3_wiring_reset();
+    for (uint8_t zi = 0; zi < 3; zi++) { g_stub_g3_ct_mask[zi] = (uint8_t)(1u << zi); s_exec.zones[zi].active = true; s_exec.zones[zi].heater_state.relay_on = true; s_exec.zones[zi].relay_commanded_on = true; }
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    sagct_glue_run(1800, 13.0f, 14.0f, 15.0f);
+    TEST_CHECK(!s_exec.sagct.hold, "(steady current: no sag)");
+    sagct_glue_run(180, 11.7f, 12.6f, 13.5f);
+    thermal_guard_state_t *gs = &s_exec.zones[0].guard_state;
+    thermal_guard_reset(gs);
+    gs->is_tripped = true; gs->reason = reason; gs->at_setpoint_window_active = true; gs->frozen_window_active = true; gs->frozen_elapsed_s = 120.0f; gs->g4r_left_s = 500.0f; gs->at_setpoint_elapsed_s = 600.0f;
+    return gs;
+}
+static void test_sagct_glue(void)
+{
+    TEST_SECTION("SAGCT: a guard 1 or 4 trip below the setpoint is put off while the zones' own current shows a sag; everything else stays a fault");
+    bool ended = false;
+    thermal_guard_state_t *gs = sagct_glue_trip(THERMAL_GUARD_TRIP_DRIFT);
+    TEST_CHECK(s_exec.sagct.hold && sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && !ended && !gs->is_tripped && gs->reason == THERMAL_GUARD_TRIP_NONE && gs->at_setpoint_elapsed_s == 0.0f, "guard 4: put off, the trip is dropped, its clock starts afresh");
+    TEST_CHECK(!gs->at_setpoint_window_active && gs->frozen_elapsed_s == 120.0f && gs->g4r_left_s == 500.0f, "guard 4 arms again in its band; the stuck-reading window and the allowance after a pause go on");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_HEATING_FAILED);
+    TEST_CHECK(sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && !gs->is_tripped, "guard 1: put off");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_RUNAWAY);
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "guard 3 is never put off");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_DRIFT);
+    TEST_CHECK(!sagct_put_off(0, gs, 1030.0f, 1000.0f, &ended) && gs->is_tripped, "a zone above its setpoint (less current cannot do that): a fault");
+    s_exec.at_run = true;
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "an autotune run (it would measure the sagged kiln): a fault");
+    s_exec.at_run = false; gs->frozen_elapsed_s = 300.0f;
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "a reading that has not changed for 5 minutes: a fault");
+    gs->frozen_elapsed_s = 0.0f; s_exec.zones[0].ds_marked = true;
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "a reading marked as slipped: a fault");
+    s_exec.zones[0].ds_marked = false; plateau_hist_reset(&s_exec.plateau[0]);
+    for (int t = 0; t < 900; t++) plateau_hist_tick(&s_exec.plateau[0], 900.0f, 1.0f);
+    TEST_CHECK(!sagct_put_off(0, gs, 700.0f, 1000.0f, &ended) && gs->is_tripped, "200 C lost within minutes (a pulled thermocouple): a fault");
+    TEST_CHECK(!exec_zone_reading_doubted(0, 893.0f) && exec_zone_reading_doubted(0, 885.0f), "10 percent less current explains 7 C lost within minutes, not 15 C (a slip during the sag)");
+    g_stub_g3_ct_mask[0] = 0u; s_exec.sagct.z[0].ref = 0.0f;
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "a zone without a current sensor of its own: a fault");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_DRIFT);
+    gs->is_tripped = false; gs->reason = THERMAL_GUARD_TRIP_NONE; s_exec.sagct.edge = true;
+    TEST_CHECK(!sagct_wait_over(0, gs, 900.0f, 1000.0f), "the end of the wait, the reading is where it was: no trip");
+    TEST_CHECK(gs->at_setpoint_elapsed_s == 0.0f && gs->at_setpoint_window_active && gs->frozen_elapsed_s == 120.0f, "the wait is over: guard 4's clock starts afresh, armed; the stuck-reading window goes on");
+    gs->at_setpoint_elapsed_s = 90.0f; s_exec.sagct.edge = false;
+    TEST_CHECK(!sagct_wait_over(0, gs, 860.0f, 1000.0f) && gs->at_setpoint_elapsed_s == 90.0f, "no fresh window and no judgement on any other tick");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_DRIFT); /* a trip is put off, the current comes back, the thermocouple slips 30 C, the wait ends */
+    plateau_hist_reset(&s_exec.plateau[0]);
+    for (int t = 0; t < 900; t++) plateau_hist_tick(&s_exec.plateau[0], 900.0f, 1.0f);
+    TEST_CHECK(sagct_put_off(0, gs, 899.0f, 1000.0f, &ended) && s_exec.sagct.owed == 1u, "(put off)");
+    int over = 0;
+    for (int t = 0; t < 900 && !over; t++) { sagct_glue_run(1, 13.0f, 14.0f, 15.0f); if (s_exec.sagct.edge) over = t; }
+    TEST_CHECK(over > 550 && over < 750, "(the wait is over 10 minutes after the return)");
+    const thermal_guard_state_t before = *gs;
+    TEST_CHECK(!sagct_wait_over(0, gs, 888.0f, 1000.0f) && !gs->is_tripped, "12 C down at the end of the wait: a healthy kiln still on its way back");
+    TEST_CHECK(!sagct_wait_over(0, gs, 870.0f, 872.0f) && !gs->is_tripped, "30 C down with the setpoint down too (the program cools): no fault");
+    TEST_CHECK(sagct_wait_over(0, gs, 870.0f, 1000.0f) && gs->is_tripped && gs->reason == THERMAL_GUARD_TRIP_HEATING_FAILED && strstr(gs->detail, "still 30" UT_DELTA " down") != NULL, "30 C down at the end of the wait: the trip that was put off stands");
+    TEST_CHECK(!sagct_put_off(0, gs, 870.0f, 1000.0f, &ended), "and is not put off again");
+    *gs = before; s_exec.sagct.owed = 0u;
+    TEST_CHECK(!sagct_wait_over(0, gs, 870.0f, 1000.0f) && !gs->is_tripped, "no trip was put off in this wait: the guards judge, not the end of the wait");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_DRIFT); /* a trip is put off, the user pauses for some minutes and resumes (the real calls), the kiln is 30 C colder when the wait ends */
+    plateau_hist_reset(&s_exec.plateau[0]);
+    for (int t = 0; t < 900; t++) plateau_hist_tick(&s_exec.plateau[0], 900.0f, 1.0f);
+    s_exec.lock = xSemaphoreCreateMutex();
+    g_stub_force_link_up = true; /* a resume asks for the safety link */
+    TEST_CHECK(sagct_put_off(0, gs, 899.0f, 1000.0f, &ended) && profile_executor_pause() && profile_executor_resume() && s_exec.state == PROFILE_EXEC_RUNNING, "(put off, pause, resume)");
+    g_stub_force_link_up = false;
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].heater_state.relay_on = true; s_exec.zones[zi].relay_commanded_on = true; } /* the pause opened the relays, the executor closes them again */
+    over = 0;
+    for (int t = 0; t < 900 && !over; t++) { sagct_glue_run(1, 13.0f, 14.0f, 15.0f); if (s_exec.sagct.edge) over = t; }
+    TEST_CHECK(over > 550 && over < 750 && !sagct_wait_over(0, gs, 870.0f, 1000.0f) && !gs->is_tripped, "30 C down after a pause within the wait: the kiln cooled in the pause, no fault");
+    sagct_glue_run(1500, 11.7f, 12.6f, 13.5f);
+    TEST_CHECK(!s_exec.sagct.hold, "(the 25 minutes are used up)");
+    gs->is_tripped = true; gs->reason = THERMAL_GUARD_TRIP_DRIFT;
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "a drop that stays: after 25 minutes the trip is a fault");
+    profile_executor_ncn_run_start();
+    TEST_CHECK(s_exec.sagct.used_s == 0.0f && s_exec.sagct.z[0].ref == 0.0f, "a new firing starts with nothing remembered");
+    s_exec.state = PROFILE_EXEC_IDLE;
+    g3_wiring_done();
 }
 /* G3PLANRISE M4: guard3_fill_input sets g3_neighbours only for a driven, unfaulted, guarded neighbour, and never inside an autotune run. */
 static bool g3pr_neighbours(int a0, int a1, int a2, bool f1, bool exempt1, bool at_run, float duty1)
@@ -28819,6 +28910,7 @@ void run_test_profile_executor_prestart(void)
     test_tcdrop_rtct_window_ignores_held_ticks();
     test_g4_no_relief_wiring();
     test_g4ct_executor_evidence();
+    test_sagct_glue();
     test_g3planrise_neighbours_wiring();
     test_g4_oncur_age_counter();
     test_g4climb_duty_cycle_age();

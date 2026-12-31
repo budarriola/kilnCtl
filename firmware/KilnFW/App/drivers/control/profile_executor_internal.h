@@ -63,6 +63,7 @@
 #include "profile_executor_weak_release.h" /* s_exec_state_t::wzr */
 #include "profile_executor_plateau.h" /* s_exec_state_t::plateau (G4CLIMB) */
 #include "profile_executor_stall_end.h" /* s_exec_state_t::stall_end (STALLEND) */
+#include "profile_executor_sagct.h" /* s_exec_state_t::sagct (SAGCT) */
 #include "profile_executor_weld.h" /* s_exec_state_t::weld (WELD-REPORT) */
 #include "profile_executor_live_pickup.h" /* profile_live_pickup_result_t -- live_edit_last_refusal field below */
 #include "run_state.h"
@@ -1025,6 +1026,7 @@ typedef struct {
     bool ncn_estop; /* L2: the E-stop flag was set when a notice bit was set */
     /* g4follow rule E (docs/sim/G4FOLLOW_STUDY.md section 11): per zone, the last 120 s of relay-on element current (12 buckets of 10 s: amp-seconds and relay-on seconds). Live data only, never the stored normal. Cleared at run start (profile_executor_ncn_run_start). PSRAM (s_exec). */
     g4f_win_t g4f_win[MAX31856_CHANNEL_COUNT];
+    sagct_t sagct; /* SAGCT: the zones' own on-current, the mains sag judgement; executor task, cleared at a run start */
     plateau_hist_t plateau[MAX31856_CHANNEL_COUNT]; /* G4CLIMB: per zone, nine 5 min means of the guard-scale reading (52 B a zone, in PSRAM with the rest of s_exec); cleared at run start and with the zone's guard state */
     stallend_t stall_end; /* STALLEND: the 3 h stall window (about 2.5 KB, PSRAM with the rest of s_exec); reset at run start, resume and a live edit of the plan, and by stallend_tick on every restart condition */
     float k4_closed_s;
@@ -1731,6 +1733,8 @@ bool leadback_pause_recovering(uint8_t zi); /* PAUSELIM */
 void leadback_resumed(void); /* resume: the kiln cooled while paused, the clocks wait until it is back */
 bool leadback_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s); /* one executor tick after a deferral: response test and run-on limit; true = it ended the run finished short */
 /* STALLEND: end the firing finished short (same state and texts as the plateau end, not a fault) because no driving zone climbed in 3 h of full duty under the ramp lock. */
+float exec_zone_fell_c(uint8_t zi, float meas_c); /* SAGCT: how far the reading is below the highest 5 minute mean of the last 45 minutes (0 = not below) */
+bool exec_zone_reading_doubted(uint8_t zi, float meas_c); /* SAGCT: a marked or stuck reading, one that fell further than this sag explains, or the safety thermocouple of a one-zone kiln calls it false */
 bool finish_short_stall_end(uint8_t zi, bool goal_reached);
 bool finish_short_end_with(uint8_t zi, wzr_reason_t reason, const char *why); /* M2: the same end with the given release reason (WZR_OVERFIRE_END, WZR_SLOW_END, ...) */
 bool exec_sagw_active(void); /* G4SAG-WAIT: the firing waits for the kiln to recover from a dip (a judgement of the last 1100 s put the ending off). Lock held. */

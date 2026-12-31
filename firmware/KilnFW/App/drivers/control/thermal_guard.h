@@ -666,6 +666,11 @@ void thermal_guard_pause_allowance(thermal_guard_state_t *state, float pre_pause
  * (TODO.md 6A.3: "no auto-recovery when the condition clears"). Resets
  * every window too, so the zone starts the next run clean. */
 void thermal_guard_clear(thermal_guard_state_t *state);
+/* SAGCT: a guard 1 or 4 trip is put off, or the wait of a mains sag is over: the windows of thermal_guard_restart_windows start afresh and the trip latch is dropped. After a trip guard 4 arms again when the zone
+ * is back in its band (a clock that ran on found 7 of 99 healthy kilns still on their way back, docs/sim/SAGCT_STUDY.md). Kept, unlike in thermal_guard_clear: the allowance after a pause, guard 8's clock and the
+ * frozen-reading window (a stuck reading is found as early as without the wait). */
+void thermal_guard_sag_restart(thermal_guard_state_t *state);
+void thermal_guard_sag_trip(thermal_guard_state_t *state, float fell_c); /* SAGCT: the trip that was put off stands: the wait is over and the reading is still fell_c down */
 /* G1QUICK-M4: drop the below-rail probe and its tracker (every place that resets the guard 1 window state does this too). */
 void thermal_guard_probe_clear(thermal_guard_state_t *state);
 #ifndef ESP_PLATFORM

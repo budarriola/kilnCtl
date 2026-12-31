@@ -463,6 +463,7 @@ static GUARD3_NOINLINE void guard3_ct_apply(const g3snap_t *g, thermal_guard_inp
     }
     ctn_drift_tick(zi, ok, cur_a, relay_cmd, dt_s);
     g4f_win_tick(zi, ok && relay_on, cur_a, dt_s); /* g4follow rule E: the 120 s relay-on current window */
+    sagct_note(&s_exec.sagct.z[zi], relay_on, ok, cur_a, dt_s); /* SAGCT */
     gin->ct_live_stretch = ok && (s_exec.g4_stretch_mask & (uint8_t)(1u << zi)) != 0u;
     gin->ct_live_run = ok && (s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u; /* g4ct HIGH-1: run-level proof (on-current seen with the relay on this run), not the 30 s ct_veto latch; own bit, the G12 notice state is never a guard input */
     gin->ct_evidence = ok;
@@ -545,6 +546,7 @@ void profile_executor_ncn_run_start(void)
     s_exec.ncn_estop = false;
     stallend_reset(&s_exec.stall_end); /* STALLEND: the window is per firing (a resume starts it empty) */
     g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
+    sagct_reset(&s_exec.sagct);
 }
 
 /* WELD-REPORT (profile_executor_weld.h, docs/sim/WELD_REPORT_STUDY.md). One second of the stuck-on relay check: every active zone with its OWN usable current sensor (calibrated, unshared; a stale link
@@ -693,6 +695,28 @@ static GUARD3_NOINLINE bool exec_weld_end_tick(bool pico_tripped)
     return false; /* the caller's idle backstop gives the claim back in this same tick: K4 opens (relays are off, ordering rule) */
 }
 
+/* SAGCT: a guard 1 or guard 4 trip while the zones' own current shows a mains sag is put off: the guard starts over (every other trip stands). */
+static bool sagct_put_off(uint8_t zi, thermal_guard_state_t *gs, float meas_c, float setpoint_c, bool *run_ended)
+{
+    if (!s_exec.sagct.hold || s_exec.at_run || !(meas_c < setpoint_c) || !(s_exec.sagct.z[zi].ref > 0.0f) || (gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED && gs->reason != THERMAL_GUARD_TRIP_DRIFT) || exec_zone_reading_doubted(zi, meas_c)) return false;
+    double f_now = 0.0, f_goal = 0.0;
+    if (exec_stall_heat_work(&s_exec, zi, &f_now, &f_goal) && f_now >= f_goal && finish_short_stall_end(zi, true)) { thermal_guard_clear(gs); *run_ended = true; return true; } /* the heat work of the program is there: finished, not another climb (the wait would over-fire) */
+    s_exec.sagct.owed |= (uint8_t)(1u << zi);
+    thermal_guard_sag_restart(gs);
+    ESP_LOGW(PE_TAG, "zone %u: a guard 1 or 4 trip is put off: the zones' own current shows a mains sag (%.0f of %.0f s of the wait used)", (unsigned)zi + 1u, (double)s_exec.sagct.used_s, (double)SAGCT_BUDGET_S);
+    return true;
+}
+/* SAGCT: the wait is over (not when it was broken off): the guard windows start afresh, also of a zone that did not trip: its window holds a part of the sag (without this 28 instead of 23 of 42 healthy firings with repeated sags fault). At
+ * most three times a firing: every wait costs at least SAGCT_ALLOW_S of the budget. true = the trip that was put off stands: the reading is still further down than the sag explains (a slip of 20 C soon after the return ended 1.1 cones over: the
+ * fresh window saw the reading climb and nothing showed the offset). */
+static bool sagct_wait_over(uint8_t zi, thermal_guard_state_t *gs, float meas_c, float setpoint_c) /* both on the raw scale of the 5 minute means */
+{
+    if (!s_exec.sagct.edge || !(s_exec.sagct.z[zi].ref > 0.0f) || s_exec.at_run || gs->is_tripped) return false;
+    const float fell = fminf(exec_zone_fell_c(zi, meas_c), setpoint_c - meas_c); /* a program that cools takes the setpoint down too: no fall */
+    if ((s_exec.sagct.owed & (uint8_t)(1u << zi)) != 0u && fell > sagct_fall_max_c(&s_exec.sagct) + SAGCT_LATE_C) { thermal_guard_sag_trip(gs, fell); return true; }
+    thermal_guard_sag_restart(gs);
+    return false;
+}
 /* G12: when guard 1 trips a zone whose "no current" notice is set, say so in plain words (the trip decision is unchanged). */
 static GUARD3_NOINLINE void nocur_note_trip(uint8_t zi, thermal_guard_state_t *gs)
 {
@@ -2729,6 +2753,7 @@ void executor_task_entry(void *arg)
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (s_exec.zones[zi].active && !s_exec.zones[zi].faulted) plateau_hist_tick(&s_exec.plateau[zi], raw_c[zi], dt_s);
         }
+        sagct_tick(&s_exec.sagct, dt_s); /* SAGCT: a mains sag seen in the zones' own current */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && !run_faulted_this_tick; zi++) {
             if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
             zone_runtime_t *z = &s_exec.zones[zi];
@@ -2989,7 +3014,7 @@ void executor_task_entry(void *arg)
             /* A TC-less on/off zone (thermo_mask 0) has no reading to validate: guard 6 would
              * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
             if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
-                thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
+                (sagct_wait_over(zi, &z->guard_state, gin.measurement_c, gin.setpoint_c - gin.cal_offset_c) || thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin))) {
                 nocur_note_trip(zi, &z->guard_state);
                 if (g4follow_try(zi, &z->guard_state)) {
                     /* g4follow: the zone follows a peer, the guard latch is cleared, the firing carries on */
@@ -2999,6 +3024,8 @@ void executor_task_entry(void *arg)
                     run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
                 } else if (leadback_deferred_take()) {
                     /* LEADBACK round 3: a finish-short verdict was deferred (the lead back-off withheld heat from a zone under its setpoint): the trip is cleared, the back-off is latched off, the firing carries on */
+                } else if (sagct_put_off(zi, &z->guard_state, gin.measurement_c, gin.setpoint_c, &run_faulted_this_tick)) {
+                    /* SAGCT: only a trip that would be the fault; the finished-short ends above keep their say */
                 } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;
                 }

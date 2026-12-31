@@ -2681,6 +2681,20 @@ J7W_NOINLINE static defer_sag_t defer_sag_verdict(uint8_t zi, const thermal_guar
     return (h->n >= 4u && (before = h->mean_c[h->n - 2u] - h->mean_c[h->n - 4u], -before / 10.0f > SAG_HEALTHY_FRAC * nat)) ? DEFER_SAG_FAULT : DEFER_SAG_WAIT;
 }
 
+J7W_NOINLINE float exec_zone_fell_c(uint8_t zi, float meas_c)
+{
+    const plateau_hist_t *h = &s_exec.plateau[zi];
+    float fell = 0.0f;
+    for (uint8_t k = 0; k < h->n; k++) fell = fmaxf(fell, h->mean_c[k] - meas_c);
+    return fell;
+}
+/* SAGCT: is the zone's reading called false by other evidence (a slipped reading was marked, the reading has not changed for 5 minutes, it fell further than this sag explains (it slipped or was pulled), or the usable safety thermocouple of a one-zone kiln says it reads false-low)? Then no sag is waited out. */
+J7W_NOINLINE bool exec_zone_reading_doubted(uint8_t zi, float meas_c)
+{
+    if (exec_zone_fell_c(zi, meas_c) > sagct_fall_max_c(&s_exec.sagct)) return true; /* a slip of 15 to 40 C during a sag ended a one-zone kiln 0.4 to 2.6 cones over */
+    return s_exec.zones[zi].ds_marked || s_exec.zones[zi].guard_state.frozen_elapsed_s >= 300.0f || (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true));
+}
+
 bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c)
 {
     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;

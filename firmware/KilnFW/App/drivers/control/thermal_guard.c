@@ -516,6 +516,21 @@ void thermal_guard_clear(thermal_guard_state_t *state)
     thermal_guard_reset(state);
 }
 
+void thermal_guard_sag_restart(thermal_guard_state_t *state)
+{
+    const bool frozen_on = state->frozen_window_active;
+    const float frozen_c = state->frozen_last_c, frozen_s = state->frozen_elapsed_s;
+    const bool put_off = state->is_tripped;
+    thermal_guard_restart_windows(state);
+    state->frozen_window_active = frozen_on;
+    state->frozen_last_c = frozen_c;
+    state->frozen_elapsed_s = frozen_s;
+    state->is_tripped = false;
+    state->reason = THERMAL_GUARD_TRIP_NONE;
+    state->detail[0] = '\0';
+    if (put_off) { state->at_setpoint_window_active = false; state->idle_elapsed_s = 0.0f; }
+}
+
 static void trip(thermal_guard_state_t *state, thermal_guard_trip_t reason, const char *fmt, ...)
 {
     state->is_tripped = true;
@@ -527,6 +542,11 @@ static void trip(thermal_guard_state_t *state, thermal_guard_trip_t reason, cons
     va_start(ap, fmt);
     vsnprintf(state->detail, sizeof(state->detail), fmt, ap);
     va_end(ap);
+}
+
+void thermal_guard_sag_trip(thermal_guard_state_t *state, float fell_c)
+{
+    trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED, "still %.0f" UT_DELTA " down after a mains sag", (double)fell_c);
 }
 
 /* Generic "0 means not configured" substitution -- used for every

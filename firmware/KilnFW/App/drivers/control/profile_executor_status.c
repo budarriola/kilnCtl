@@ -564,6 +564,7 @@ bool profile_executor_resume(void)
     leadback_resumed();
     s_exec.paused_run = true; /* PAUSELIM */
     stallend_reset(&s_exec.stall_end); /* STALLEND: the kiln may have cooled while paused; the buckets from before the pause are no evidence about the readings after it */
+    s_exec.sagct.owed = 0u; /* SAGCT: the same for the judgement at the end of a sag wait: a healthy kiln that cooled 30 C in a pause of 5 minutes is not a slipped thermocouple; the guards judge alone */
     run_snapshot_buf_t resume_snap;
     capture_run_snapshot(&resume_snap);
     /* Epoch sampled under s_exec.lock -- a halt landing between this unlock
