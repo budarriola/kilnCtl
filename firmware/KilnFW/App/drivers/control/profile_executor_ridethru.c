@@ -218,7 +218,8 @@ bool ridethru_j7_pico_ready(void)
 /* TCGAP rule F (owner 2026-12-27): a heating zone whose thermocouple is lost while no OTHER heating zone has a working one (a one-zone kiln, or the last working zone) used to fault at once (guard 6 / 7).
  * It now keeps heating at the MEAN of its own PID duty over the last few minutes (rt_duty_ema, never above what the zone used in that time) for RT_SOLO_HOLD_S, or RT_SOLO_HOLD_J7_S when the zone
  * reads the safety board's own thermocouple; zero when the zone was above its setpoint or the commanded setpoint falls. When the hold is used up the zone leaves ride-through and the next guard 6
- * trip faults exactly as before. A reading that returns inside the hold goes through the normal recovery (rule B). The Pico's guards are untouched. */
+ * trip faults exactly as before. TCDROP-LATE: between the hold and that end (RT_SOLO_OFF_S, not for the safety board's thermocouple) the zone stays in ride-through with its heat off. A reading that returns inside this time goes through the normal recovery (rule B). The Pico's guards are untouched. */
+static uint32_t s_rt_solo_ms[MAX31856_CHANNEL_COUNT]; /* tick time when the zone's own-duty hold began */
 bool ridethru_solo_enter(uint8_t zi)
 {
     if (zi >= MAX31856_CHANNEL_COUNT || zi >= 8u || s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING) return false;
@@ -242,6 +243,7 @@ bool ridethru_solo_enter(uint8_t zi)
     z->pid_sensor_outage = true;
     z->rt_solo = true;
     z->rt_solo_s = 0.0f;
+    s_rt_solo_ms[zi] = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
     z->rt_solo_limit_s = j7_zone ? RT_SOLO_HOLD_J7_S : RT_SOLO_HOLD_S;
     z->rt_solo_sp_c = sp;
     const bool above = isfinite(z->rt_ref_c) && isfinite(sp) && z->rt_ref_c > sp;
@@ -399,9 +401,19 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
             continue;
         }
 #endif
+        if (z->rt_solo && !(z->rt_recover_s > 0.0f) && (working & (uint8_t)~(1u << zi)) != 0u) { /* another heating zone reads again: follow it now, instead of keeping the heat off to the end of the solo time. A zone whose own reading is back too (its 30 s check runs) returns by itself: following would start that check again, and from the fourth gap on keep it off its good reading for the rest of the firing */
+            const bool forget = z->rt_gap_forget;
+            z->rt_active = z->rt_solo = false;
+            z->rt_faults--; /* the same gap, not a new one (ridethru_solo_enter counted it) */
+            (void)ridethru_try_enter(zi); /* cannot refuse: a working zone exists, and the safety board's thermocouple was checked when the solo time began */
+            z->rt_gap_forget = forget;
+            if (!z->rt_active) continue; /* no heat this tick; the next guard 6 trip decides as before */
+        }
         if (z->rt_solo) { /* TCGAP rule F: the zone's own mean duty, for a limited time */
             z->rt_solo_s += (float)dt_ms / 1000.0f;
-            if (z->rt_solo_s > z->rt_solo_limit_s) { /* used up: no heat, and the next guard 6 trip (three invalid reads) faults as before */
+            const bool solo_held = z->rt_solo_s <= z->rt_solo_limit_s; /* TCDROP-LATE: after the hold the zone stays in ride-through with its heat off for RT_SOLO_OFF_S more, except while its reading is back (not the safety board's thermocouple: its Pico trips S5 at 60 s) */
+            const bool has_off = z->rt_solo_limit_s > RT_SOLO_HOLD_J7_S;
+            if (z->rt_solo_s > z->rt_solo_limit_s + (has_off ? RT_SOLO_OFF_S : 0.0f) && !(has_off && z->rt_recover_s > 0.0f)) { /* used up. Not while the reading is back and its 30 s check runs: ended there, the zone went on without the step back of rt_return (a gap of 358 s: +0.80 cone); a reading that breaks off again ends it. No heat, and the next guard 6 trip (three invalid reads) faults as before */
                 z->rt_active = false;
                 z->rt_solo = false;
                 z->rt_solo_done = true;
@@ -415,12 +427,14 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
             }
             const float sp_now = zone_commanded_setpoint_c(z, zi);
             if (isfinite(sp_now) && sp_now < z->rt_solo_sp_c - 0.5f) z->rt_solo_duty = 0.0f; /* the setpoint fell (a cooling segment): no heat from a stale duty */
-            const float ds = z->rt_solo_duty;
+            const bool live = z->rt_recover_s > 0.0f && z->actual_valid && !z->tc_held && z->actual_c - sp_now <= z->pid_cfg.pid_range_c; /* the reading is back (its 30 s debounce runs): the held duty is not blind */
+            float ds = (solo_held || live) ? z->rt_solo_duty : 0.0f;
+            if (!solo_held && z->actual_c > sp_now) ds = fmaxf(ds - z->pid_cfg.kp * (z->actual_c - sp_now), 0.0f); /* above the setpoint: less by the proportional part, as the PID would. A sheathed reading that was 1 C over it took all heat away for the 30 s, the kiln fell 33 C behind it and guard 2 ended a healthy firing (gaps of 110 to 135 s in the peak hold of a small kiln) */
             z->rt_follow = -1;
             z->duty = ds;
-            z->rt_last_duty = ds;
+            z->rt_last_duty = z->rt_solo_duty; /* a return that does not keep the PID state starts from the held duty, not from the off phase */
             z->duty_breakdown.final_commanded = ds;
-            want_relay_on[zi] = heater_output_duty(&z->heater_state, &z->heater_cfg, ridethru_win_render_duty(&z->rt_win, ds), dt_ms);
+            want_relay_on[zi] = heater_output_duty(&z->heater_state, &z->heater_cfg, ds > 0.0f ? ridethru_win_render_duty(&z->rt_win, ds) : 0.0f, dt_ms); /* off is off: no payback of a current check's on-time */
             continue;
         }
         const int nb = ridethru_pick_neighbor(zi, working, MAX31856_CHANNEL_COUNT);
@@ -864,7 +878,15 @@ static void rt_return(uint8_t zi, zone_runtime_t *z)
     const bool solo = z->rt_solo;
     z->rt_solo = false;
     z->rt_solo_done = false;
-    if (solo) thermal_guard_reset_keep_drift(&z->guard_state); /* rule F may repeat without a limit: guard 4's clock goes on */
+    if (solo) {
+        thermal_guard_reset_keep_drift(&z->guard_state); /* rule F may repeat without a limit: guard 4's clock goes on */
+        bool settle = true; /* guard 1 as after a pause, also inside the hold: the forced off window of the current check costs a kiln at its power limit 20 C, and a gap of 30 s ended it in guard 1 */
+        if (z->rt_solo_s > z->rt_solo_limit_s) { /* the heat was off: for the setpoint too this is the end of a pause */
+            const float wall_s = (float)(uint32_t)((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) - s_rt_solo_ms[zi]) / 1000.0f; /* the solo clock stands still in a pause, the kiln goes on cooling */
+            settle = !exec_solo_resume(zi, fmaxf(wall_s, z->rt_solo_s));
+        }
+        if (settle) thermal_guard_g1_settle(&z->guard_state);
+    }
     else thermal_guard_reset(&z->guard_state); /* fresh windows: the dead period must not count against guards 1-4, 7 */
     ridethru_win_reset(&z->rt_win); /* rtct: ride-through ends: drop the window state */
     z->rt_active = false;

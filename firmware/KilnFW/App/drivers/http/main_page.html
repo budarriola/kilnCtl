@@ -5208,7 +5208,7 @@ function updateProfileFeasIcon() {
   });
 }
 
-/* Decision 71: a zone whose thermocouple failed while another still works keeps firing on a neighbour's duty (rt 1) or with heat off (rt 2), or, with no other thermocouple working, on its own mean duty for up to 100 s (30 s for the safety board's thermocouple) (rt 3);
+/* Decision 71: a zone whose thermocouple failed while another still works keeps firing on a neighbour's duty (rt 1) or with heat off (rt 2), or, with no other thermocouple working, on its own mean duty for up to 100 s, then with heat off up to 360 s (30 s in all for the safety board's thermocouple), then the firing faults (rt 3);
    zoneName() output is already escaped. */
 function rideThroughNoteHtml(z, runState) {
   if (!z || !z.rt) return '';
@@ -5223,7 +5223,7 @@ function rideThroughNoteHtml(z, runState) {
   }
   if (z.faulted) return ''; /* a faulted zone shows its fault text, not a ride-through note */
   var txt = (z.rt === 3)
-    ? 'Temperature reading lost or just back. This zone keeps its recent heating level (which may be none) for a short time, and stops heating if the reading does not come back.' /* TCGAP rule F: no other thermocouple works, so the J7 text below (it says the firing goes on on the others) must not show */
+    ? 'Temperature reading lost or just back. This zone keeps its recent heating level (which may be none) for a short time, then stops heating. If the reading does not come back within ' + (z.rtj7 ? '30 seconds' : 'about 6 minutes') + ', the firing ends.' /* TCGAP rule F: no other thermocouple works, so the J7 text below (it says the firing goes on on the others) must not show */
     : z.rtj7
     ? "the safety board's thermocouple (J7) is lost; the firing continues on the other thermocouples; fix the connector before the next firing"
     : (z.rt === 1 && z.rtf >= 0)

@@ -1464,6 +1464,10 @@ static bool s_pause_lock_held; /* PAUSELIM: the ramp lock was held when the paus
 static float s_pause_ref_c[MAX31856_CHANNEL_COUNT]; /* PAUSELIM: each zone's reading when the pause began (NaN: none) */
 static float s_pause_integral[MAX31856_CHANNEL_COUNT]; /* PAUSELIM: the PID integral when the pause began */
 static float s_pause_seg_c; /* PAUSELIM: the setpoint when the pause began: a lower segment target afterwards (a jump down, a live edit) needs less heat than the kept integral */
+#define EXEC_SOLO_STEP_C 10.0f
+#define EXEC_SOLO_AGAIN_C 50.0f /* the setpoint must be this far over the one of the last such step before the next: a loose contact (90 s gone every 2 to 3 minutes) stepped back for ever, the firing stood near its peak for hours (+2.2 cone) or never ended */
+static bool s_solo_step; /* TCDROP-LATE: the pending step back comes from exec_solo_resume(), not from a pause */
+static float s_solo_from_c; /* the setpoint the last such step left (0: none in this firing) */
 static uint8_t s_pause_keep_mask; /* PAUSELIM: zones that still wait for their integral after a resume */
 #if defined(__GNUC__)
 #define EXEC_KEEP_NOINLINE __attribute__((noinline)) /* off the executor task entry's frame (stack budget) */
@@ -1476,8 +1480,9 @@ float exec_pause_ref_c(uint8_t zi) { return zi < MAX31856_CHANNEL_COUNT ? s_paus
 void exec_pausefix_reset(bool at_pause)
 {
     const uint32_t now_ms = ticks_to_ms(xTaskGetTickCount());
-    if (!at_pause) { s_pf_fell = 0u; s_pf_up = 0u; } /* only a start clears the marks (besides the rise rules): a second pause remembers the slip of the first */
+    if (!at_pause) { s_pf_fell = 0u; s_pf_up = 0u; s_solo_from_c = 0.0f; } /* only a start clears the marks (besides the rise rules): a second pause remembers the slip of the first */
     s_pf_wait_on = false;
+    s_solo_step = false;
     bool keep_first = false; /* PAUSELIM: a second pause while a zone's post-pause allowance is still live keeps the first reference (the kiln has not recovered yet), so repeated pauses cannot add up to more than the limit */
     if (at_pause) {
         for (uint8_t kz = 0; kz < MAX31856_CHANNEL_COUNT; kz++) {
@@ -1684,13 +1689,14 @@ static bool exec_resume_step_back(const bool *sensor_ok)
         if (!isfinite(hot_c) || eq_c > hot_c) hot_c = eq_c;
         if (weak_release_zone_released(&s_exec, zi)) continue; /* M1: a released weak zone is far below on purpose */
         if (!isfinite(cold_c) || eq_c < cold_c) { cold_c = eq_c; cold_zi = zi; }
-        if (s_exec.target_c - eq_c > EXEC_RAMP_LOCK_BAND_C(zi)) lagging = true;
+        if (s_exec.target_c - eq_c > (s_solo_step ? EXEC_SOLO_STEP_C : EXEC_RAMP_LOCK_BAND_C(zi))) lagging = true;
     }
     if (!any_valid) return false;
     const bool done = !marked || wait_over; /* a marked zone keeps the step pending for EXEC_PF_WAIT_MS: a dip across the resume tick recovers and the zone then counts */
     /* A reading far below its peers (a thermocouple pulled out of the kiln, a dead element that cooled more) must not drag the shared setpoint to it: the others would sit far above it (the Pico's over-setpoint check)
      * and the fault would only be caught at the old time. The restart is never more than EXEC_RESUME_SPREAD_C under the hottest driven zone; a zone left outside its band then holds the lock and guard 4 as before. */
     cold_c = fmaxf(cold_c, hot_c - EXEC_RESUME_SPREAD_C);
+    if (s_solo_step) cold_c += EXEC_SOLO_STEP_C; /* a short gap: the PID makes up the last degrees itself; to the reading itself the kiln climbed them a second time at the slow end rate (+0.42 cone instead of +0.21) */
     if (!lagging || !isfinite(cold_c) || !(cold_c < s_exec.target_c)) return done;
     /* PAUSELIM: a kiln that was at its limit under a held ramp lock and lost less than EXEC_RESUME_AT_LIMIT_FALL_C resumes at the setpoint it had: stepping to its reading put the hotter zones above the setpoint (no heat for about 3 minutes) and let the setpoint run away from a kiln that cannot follow. */
     if (s_pause_lock_held && cold_zi < MAX31856_CHANNEL_COUNT) {
@@ -1706,11 +1712,43 @@ static bool exec_resume_step_back(const bool *sensor_ok)
     }
     /* a climb already running (a second pause during it) keeps the goal it had: the goal never goes down in the step */
     s_resume_goal_c = (s_exec.resume_climb && s_resume_goal_c > 0.0f) ? fmaxf(s_resume_goal_c, s_exec.target_c) : s_exec.target_c;
+    if (s_solo_step) s_solo_from_c = s_exec.target_c;
     s_exec.target_c = cold_c;
     s_exec.target_rate_c_per_s = 0.0f;
     s_exec.resume_climb = s_exec.resume_climb || climb;
     s_resume_climb_seg = (uint8_t)s_exec.segment_index;
     return done;
+}
+
+/* TCDROP-LATE: a reading that comes back after rule F's heat-off time (minutes without heat, ridethru_pass1): for the setpoint that is a pause. The step back above runs on this tick, to EXEC_SOLO_STEP_C
+ * over the reading: a sheathed thermocouple goes on falling for minutes after the heat is back, and a reading more than pid_range_c under the setpoint clears the integral the zone had learned (a kiln
+ * whose model gives too much power then ran 24 C over its setpoint to the end). One step per EXEC_SOLO_AGAIN_C of progress. Lock held.
+ * lost_s = the time since the loss, pauses included. A reading that fell by more than a closed kiln cools in that time (the fall test of a pause) is a slipped or detached thermocouple: the zone is marked as after a pause and gets no
+ * step back. The setpoint went to 10 C over a wrong reading (1117 to 88 C), guard 4 saw no drift from it, and the kiln heated for more than an hour to 1274 C. Returns true for such a reading: guard 1 gets no settle time either. */
+bool EXEC_KEEP_NOINLINE exec_solo_resume(uint8_t zi, float lost_s)
+{
+    const float ref_c = s_exec.zones[zi].rt_ref_c, now_c = s_exec.zones[zi].actual_cal_c;
+    const uint8_t bit = (uint8_t)(1u << zi);
+    const bool slip = isfinite(ref_c) && isfinite(now_c) && ref_c - now_c > EXEC_PF_FALL_C + EXEC_PF_FALL_C_PER_MIN * lost_s / 60.0f;
+    s_pf_r0_c[zi] = s_pf_r1_c[zi] = NAN; /* the fall over the gap is judged here, by its whole length */
+    if (slip) {
+        s_pf_fell = (uint8_t)(s_pf_fell | bit);
+        s_pf_up = (uint8_t)(s_pf_up & ~bit);
+        s_pf_pre_c[zi] = ref_c;
+        s_pf_low_c[zi] = now_c;
+        s_pf_fall_c[zi] = ref_c - now_c;
+        s_pf_mark_ms[zi] = ticks_to_ms(xTaskGetTickCount());
+    }
+    const bool marked = (s_pf_fell & bit) != 0u; /* also from an earlier gap: the reading before this one was already the wrong one */
+    if (s_solo_from_c > 0.0f && s_exec.target_c < s_solo_from_c + EXEC_SOLO_AGAIN_C) return marked;
+    s_pause_lock_held = false; /* a fact of the last pause */
+    if (!s_exec.resume_step) { /* no resume is still waiting for its own step */
+        s_pf_wait_on = false; /* the wait for a marked zone starts now, not at the last pause */
+        if (s_pause_keep_mask == 0u) s_pause_at_rail = false; /* zones still waiting for their integral from the last pause go on waiting */
+    }
+    s_solo_step = true;
+    s_exec.resume_step = true;
+    return marked;
 }
 
 /* PAUSELIM: a kiln at its limit keeps its PID integral over a pause: the resume's bumpless seed (and pid.c outside pid_range_c) sets it to 0, which drops a zone that ran just under
@@ -2053,7 +2091,7 @@ void executor_task_entry(void *arg)
 
         if (s_pause_keep_mask != 0u && !s_exec.resume_step) exec_resume_keep_integral(); /* PAUSELIM */
         if (s_exec.resume_step) { /* PAUSEFIX: first tick after a resume, readings fresh */
-            if (exec_resume_step_back(sensor_ok)) { s_exec.resume_step = false; s_pause_keep_mask = (s_pause_at_rail) ? (uint8_t)((1u << MAX31856_CHANNEL_COUNT) - 1u) : 0u; /* only bits the loop can clear: a bit that stays set makes the next pause keep the old s_pause_seg_c */ } /* L1: used up only once a driving zone had a valid reading */
+            if (exec_resume_step_back(sensor_ok)) { s_exec.resume_step = s_solo_step = false; s_pause_keep_mask = (s_pause_at_rail) ? (uint8_t)((1u << MAX31856_CHANNEL_COUNT) - 1u) : 0u; /* only bits the loop can clear: a bit that stays set makes the next pause keep the old s_pause_seg_c */ } /* L1: used up only once a driving zone had a valid reading */
         } else {
             exec_pf_running(sensor_ok); /* PAUSEFIX r3: the fall test while running (a slip shortly before a pause) */
         }

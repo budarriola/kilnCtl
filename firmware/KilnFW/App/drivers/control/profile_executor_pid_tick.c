@@ -305,6 +305,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
             pid_reseed_derivative(&z->pid_state, z->actual_c);
             z->pid_sensor_outage = false;
         }
+        if (!z->pid_state.initialized) exec_hot_start_seed(z); /* HOTSTART */
         duty = pid_update_terms_ex(&z->pid_state, cfg, zone_commanded_setpoint_c(z, zi), z->actual_c, dt_s,
                                    u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held,
                                    exec_hold_freeze_min_rate_c_per_min(z));

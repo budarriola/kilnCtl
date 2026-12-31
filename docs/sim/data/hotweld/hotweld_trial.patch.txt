@@ -1,0 +1,99 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c b/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
+index a00da01e3..35d79291f 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_feedforward.c
+@@ -728,11 +728,36 @@ void seed_bumpless_with_ff(zone_runtime_t *z, uint8_t zi, float u_desired)
+  * faulted a healthy kiln (docs/sim/HOTSTART_STUDY.md). The first PID tick of a zone that reads above 400 C therefore starts its integral at the duty the kiln needs to hold that temperature:
+  * 0.4 x (T / 1000 C)^1.5 (0.10 at 400 C, 0.29 at 800 C, 0.40 at 1000 C, 0.46 at 1100 C). Set directly, NOT through the bumpless seed: that solves P + I = duty, so a zone that starts 15 C above its setpoint
+  * (a hotter neighbour of the coolest zone, a restart above the peak) got a full-scale integral and stayed hot, and a zone 15 C below got none. A zone with a stored model has its hold term, an autotune run its own start. */
++int exec_hot_seed_off = 0; /* HOTWELD trial knob: 1 = no seed (the base) */
++float exec_hot_win_delay_s = 0.0f, exec_hot_win_len_s = 75.0f; /* HOTWELD 2b trial */
++float exec_hot_off_s = 0.0f; /* HOTWELD trial knob (sim sets it); the shipped value is a constant */
++
++/* HOTWELD: true while this zone's heat is held off at a hot start (same cases as the seed), for exec_hot_off_s seconds. */
++bool exec_hot_start_off_tick(zone_runtime_t *z, float dt_s)
++{
++    if (!(exec_hot_off_s > 0.0f) || z->ff_enabled || s_exec.at_run || !(z->pid_cfg.ki > 0.0f) || !(z->actual_c > 400.0f)) { z->hot_off_active = false; return false; }
++    if (!z->hot_off_active) { z->hot_off_active = true; z->hot_off_left_s = exec_hot_off_s; }
++    if (z->hot_off_left_s <= 0.0f) { z->hot_off_active = false; return false; }
++    z->hot_off_left_s -= dt_s;
++    return true;
++}
++
+ void exec_hot_start_seed(zone_runtime_t *z)
+ {
+-    if (z->ff_enabled || s_exec.at_run || !(z->pid_cfg.ki > 0.0f) || !(z->actual_c > 400.0f)) return;
++    if (exec_hot_seed_off || z->ff_enabled || s_exec.at_run || !(z->pid_cfg.ki > 0.0f) || !(z->actual_c > 400.0f)) return;
+     const float x = z->actual_c / 1000.0f;
+     z->pid_state.integral = 0.4f * x * sqrtf(x) / z->pid_cfg.ki;
+     z->pid_state.prev_measurement = z->actual_c;
+     z->pid_state.initialized = true;
++    z->hot_win_armed = exec_hot_win_delay_s > 0.0f; z->hot_win_t_s = 0.0f;
++}
++
++/* HOTWELD 2b trial: one commanded-off window per zone after a hot start, zones one after another. */
++bool exec_hot_window_tick(zone_runtime_t *z, int zi, float dt_s)
++{
++    if (!z->hot_win_armed) return false;
++    z->hot_win_t_s += dt_s;
++    const float a = exec_hot_win_delay_s + (float)zi * exec_hot_win_len_s;
++    if (z->hot_win_t_s > a + exec_hot_win_len_s) { z->hot_win_armed = false; return false; }
++    return z->hot_win_t_s >= a;
+ }
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+index fa0a09406..40c301c74 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_internal.h
+@@ -626,6 +626,10 @@ typedef struct {
+     /* AUDIT_CONTROL_EXECUTOR LOW-3: true while the zone had no valid sensor; the first valid tick afterwards
+      * re-bases the PID derivative (pid_reseed_derivative) instead of differencing across the outage. */
+     bool  pid_sensor_outage;
++    bool  hot_off_active; /* HOTWELD */
++    float hot_off_left_s;
++    bool  hot_win_armed;
++    float hot_win_t_s; /* HOTWELD 2b trial; set at the seed, -1 = none (a zeroed zone has 0: harmless, see exec_hot_window_tick) */
+     /* TC protection-tube (sheath) lag compensation, 2026-10-16. tc_lag is
+      * the filter state (cleared as one unit by tc_lag_comp_reset(), and with
+      * the rest of zone_runtime_t by the run-start memset). actual_cal_c is
+@@ -1445,6 +1449,9 @@ float zone_feedforward(const zone_runtime_t *z, uint8_t zi, float setpoint_c, fl
+                        float *out_hold);
+ void seed_bumpless_with_ff(zone_runtime_t *z, uint8_t zi, float u_desired);
+ void exec_hot_start_seed(zone_runtime_t *z);
++bool exec_hot_start_off_tick(zone_runtime_t *z, float dt_s);
++extern float exec_hot_off_s, exec_hot_win_delay_s, exec_hot_win_len_s;
++bool exec_hot_window_tick(zone_runtime_t *z, int zi, float dt_s);
+ /* G1QUICK-M4: the duty a bumpless reseed must reproduce: the PID's own duty while a probe forces the rail AND on the first tick after it ended (z->duty still holds the forced value); z->duty otherwise (bit-identical to before). */
+ static inline float exec_reseed_duty(const zone_runtime_t *z) { return (z->guard_state.g1_probe || z->duty_probe_forced) ? z->pid_duty : z->duty; }
+ float zone_taper_climb_rate(const zone_runtime_t *z, uint8_t zi, float target_c, float rate_c_per_s,
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index 6d2d521f6..bb9618e02 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -305,10 +305,15 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+             pid_reseed_derivative(&z->pid_state, z->actual_c);
+             z->pid_sensor_outage = false;
+         }
++        if (!z->pid_state.initialized && exec_hot_start_off_tick(z, dt_s)) {
++            duty = 0.0f; /* HOTWELD: heat off for the first seconds of a hot start without a model, so guard 3 gets its window */
++        } else {
+         if (!z->pid_state.initialized) exec_hot_start_seed(z); /* HOTSTART */
+         duty = pid_update_terms_ex(&z->pid_state, cfg, zone_commanded_setpoint_c(z, zi), z->actual_c, dt_s,
+                                    u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held,
+                                    exec_hold_freeze_min_rate_c_per_min(z));
++        }
++        if (exec_hot_window_tick(z, zi, dt_s)) duty = 0.0f; /* HOTWELD 2b trial */
+         z->pid_duty = duty;
+         /* G1QUICK-M4: below-rail probe: the zone is commanded at its rail while the guard asks for it. The PID above keeps computing from its own state (its anti-windup sees its own output, so the
+          * release hands back its undisturbed duty); the bootstrap cap, load-cap boost, first-heat limit, minimum on-time and heat-block rules below still apply after the override. */
+diff --git a/firmware/KilnFW/App/test/sim_realexec.c b/firmware/KilnFW/App/test/sim_realexec.c
+index 50486332e..2a7c1f78a 100644
+--- a/firmware/KilnFW/App/test/sim_realexec.c
++++ b/firmware/KilnFW/App/test/sim_realexec.c
+@@ -726,6 +726,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
+         s_ps2.rng ^= 0x9e3779b9u;
+     }
+     s_fh_c = getenv("RX_FH_C") ? (float)atof(getenv("RX_FH_C")) : 0.0f; s_fh_max = -1000.0f; s_fh_over5_s = s_fh_over10_s = s_fh_over20_s = 0.0;
++    { extern float exec_hot_off_s; extern int exec_hot_seed_off; exec_hot_off_s = getenv("RX_HOT_OFF_S") ? (float)atof(getenv("RX_HOT_OFF_S")) : 0.0f; exec_hot_seed_off = getenv("RX_HOT_SEED_OFF") != NULL; extern float exec_hot_win_delay_s, exec_hot_win_len_s; exec_hot_win_delay_s = getenv("RX_HOT_WIN_D") ? (float)atof(getenv("RX_HOT_WIN_D")) : 0.0f; exec_hot_win_len_s = getenv("RX_HOT_WIN_L") ? (float)atof(getenv("RX_HOT_WIN_L")) : 75.0f; } /* HOTWELD trial */
+     if (getenv("RX_SEED")) s_ps.rng = (uint32_t)strtoul(getenv("RX_SEED"), NULL, 0); /* capg4 study (sim only): reading-noise seed, default 0x1234567 */
+     if (getenv("RX_START_C")) rx_set_start(&s_ps, &s_pc, nz, (float)atof(getenv("RX_START_C")), getenv("RX_START_L_OFF") ? (float)atof(getenv("RX_START_L_OFF")) : 0.0f); /* capg4 study (sim only): every plant node starts at this temperature instead of the ambient; ONEZONE-G1B: RX_START_L_OFF=<C> puts the structure (soak mass L, and the ownerkiln walls) that many C above (+) or below (-) the chamber */
+     if (getenv("RX_START_C") && getenv("RX_START_Z_OFF")) { /* HOTSTART review: RX_START_Z_OFF=<a>,<b>,<c> puts each zone that many C above (+) or below (-) RX_START_C (every node of the zone; the ownerkiln plants have shared nodes and are refused) */

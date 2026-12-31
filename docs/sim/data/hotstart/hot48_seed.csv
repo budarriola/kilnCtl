@@ -1,0 +1,49 @@
+plant,prof,seed,start,extra,end_s,fin,flt,trip_s,trip_zone,trip_guard,trip_msg,hours,cone,peakS
+large_1z,15,1,400,TAG=large_1z-m1-p1.0-A0-N2,64741,1,0,,,,,17.984,+0.02/+0.00/+0.00,1178/0/0
+large_1z,15,1,400,TAG=large_1z-m1-p0.85-A0-N2,56695,1,0,,,,,15.749,-11.61/+0.00/+0.00,1029/0/0
+large_1z,15,1,800,TAG=large_1z-m1-p1.0-A0-N2,52384,1,0,,,,,14.551,+0.07/+0.00/+0.00,1177/0/0
+large_1z,15,1,800,TAG=large_1z-m1-p0.85-A0-N2,42170,1,0,,,,,11.714,-11.23/+0.00/+0.00,1031/0/0
+large_1z,15,1,1000,TAG=large_1z-m1-p1.0-A0-N2,44514,1,0,,,,,12.365,+0.10/+0.00/+0.00,1176/0/0
+large_1z,15,1,1000,TAG=large_1z-m1-p0.85-A0-N2,700,0,1,700,0,guard 1,(G1 heating failed) zone latch: heating but rose only -0.09 C in 10.0min (need >=1.50 C) [true sensor node 1001 49 21 C],0.194,-17.83/+0.00/+0.00,1001/0/0
+large_1z,15,1,1100,TAG=large_1z-m1-p1.0-A0-N2,1241,0,1,1241,0,guard 1,(G1 heating failed) zone latch: heating but rose only -2.79 C in 10.0min (need >=5.00 C) [true sensor node 1099 64 22 C],0.345,-8.83/+0.00/+0.00,1101/0/0
+large_1z,15,1,1100,TAG=large_1z-m1-p0.85-A0-N2,641,0,1,641,0,guard 1,(G1 heating failed) zone latch: heating but rose only -5.52 C in 10.0min (need >=5.00 C) [true sensor node 1094 50 21 C],0.178,-10.20/+0.00/+0.00,1100/0/0
+small_1z,15,1,400,TAG=small_1z-m1-p1.0-A0-N2,29719,1,0,,,,,8.255,+0.23/+0.00/+0.00,1204/0/0
+small_1z,15,1,400,TAG=small_1z-m1-p0.85-A0-N2,31614,1,0,,,,,8.782,-7.43/+0.00/+0.00,1087/0/0
+small_1z,15,1,800,TAG=small_1z-m1-p1.0-A0-N2,18892,1,0,,,,,5.248,+0.23/+0.00/+0.00,1202/0/0
+small_1z,15,1,800,TAG=small_1z-m1-p0.85-A0-N2,1187,0,1,1187,0,guard 1,(G1 heating failed) zone latch: heating but rose only 1.89 C in 10.0min (need >=5.00 C) [true sensor node 801 98 26 C],0.330,-37.90/+0.00/+0.00,802/0/0
+small_1z,15,1,1000,TAG=small_1z-m1-p1.0-A0-N2,17038,1,0,,,,,4.733,+0.23/+0.00/+0.00,1202/0/0
+small_1z,15,1,1000,TAG=small_1z-m1-p0.85-A0-N2,774,0,1,774,0,guard 1,(G1 heating failed) zone latch: heating but rose only -13.38 C in 10.0min (need >=1.50 C) [true sensor node 981 90 24 C],0.215,-18.83/+0.00/+0.00,1000/0/0
+small_1z,15,1,1100,TAG=small_1z-m1-p1.0-A0-N2,753,0,1,753,0,guard 1,(G1 heating failed) zone latch: heating but rose only -14.36 C in 10.0min (need >=1.50 C) [true sensor node 1086 96 24 C,0.209,-10.52/+0.00/+0.00,1100/0/0
+small_1z,15,1,1100,TAG=small_1z-m1-p0.85-A0-N2,730,0,1,730,0,guard 1,(G1 heating failed) zone latch: heating but rose only -31.36 C in 10.0min (need >=1.50 C) [true sensor node 1066 93 24 C,0.203,-11.23/+0.00/+0.00,1100/0/0
+ok3n_1z,15,1,400,TAG=ok3n_1z-m1-p1.0-A0-N2,37084,1,0,,,,,10.301,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,400,TAG=ok3n_1z-m1-p0.85-A0-N2,38978,1,0,,,,,10.827,-6.63/+0.00/+0.00,1093/0/0
+ok3n_1z,15,1,800,TAG=ok3n_1z-m1-p1.0-A0-N2,25625,1,0,,,,,7.118,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,800,TAG=ok3n_1z-m1-p0.85-A0-N2,25088,1,0,,,,,6.969,-6.77/+0.00/+0.00,1092/0/0
+ok3n_1z,15,1,1000,TAG=ok3n_1z-m1-p1.0-A0-N2,19782,1,0,,,,,5.495,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,1000,TAG=ok3n_1z-m1-p0.85-A0-N2,14023,0,1,14023,0,guard 1,(G1 heating failed) zone latch: heating but rose only 1.64 C in 10.0min (need >=5.00 C) [true sensor node 1078 1089 1074,3.895,-7.21/+0.00/+0.00,1089/0/0
+ok3n_1z,15,1,1100,TAG=ok3n_1z-m1-p1.0-A0-N2,14321,1,0,,,,,3.978,+0.11/+0.00/+0.00,1192/0/0
+ok3n_1z,15,1,1100,TAG=ok3n_1z-m1-p0.85-A0-N2,3100,0,1,3100,0,guard 1,(G1 heating failed) zone latch: heating but rose only 1.25 C in 10.0min (need >=1.50 C) [true sensor node 1085 1095 1080,0.861,-7.66/+0.00/+0.00,1101/0/0
+nom_3z,15,1,400,TAG=nom_3z-m1-p1.0-A0-N2,24909,1,0,,,,,6.919,+0.29/-0.34/+0.14,1220/1215/1219
+nom_3z,15,1,400,TAG=nom_3z-m1-p0.85-A0-N2,27113,1,0,,,,,7.531,+0.14/-0.37/+0.13,1219/1213/1217
+nom_3z,15,1,800,TAG=nom_3z-m1-p1.0-A0-N2,15168,1,0,,,,,4.213,+0.26/-0.23/+0.16,1220/1216/1219
+nom_3z,15,1,800,TAG=nom_3z-m1-p0.85-A0-N2,17954,1,0,,,,,4.987,+0.01/-0.27/+0.16,1217/1214/1217
+nom_3z,15,1,1000,TAG=nom_3z-m1-p1.0-A0-N2,10962,1,0,,,,,3.045,+0.23/-0.18/+0.10,1219/1216/1218
+nom_3z,15,1,1000,TAG=nom_3z-m1-p0.85-A0-N2,12289,1,0,,,,,3.414,+0.10/-0.23/+0.05,1218/1214/1216
+nom_3z,15,1,1100,TAG=nom_3z-m1-p1.0-A0-N2,8571,1,0,,,,,2.381,+0.31/-0.33/+0.17,1218/1212/1217
+nom_3z,15,1,1100,TAG=nom_3z-m1-p0.85-A0-N2,11341,1,0,,,,,3.150,+0.29/-0.44/+0.19,1218/1209/1215
+ok3_3z,15,1,400,TAG=ok3_3z-m1-p1.0-A0-N2,46950,1,0,,,,,13.042,-0.28/+0.19/-0.87,1184/1192/1175
+ok3_3z,15,1,400,TAG=ok3_3z-m1-p0.85-A0-N2,42883,1,0,,,,,11.912,-6.66/-5.92/-6.97,1085/1095/1081
+ok3_3z,15,1,800,TAG=ok3_3z-m1-p1.0-A0-N2,31521,1,0,,,,,8.756,-0.30/+0.19/-0.90,1185/1192/1175
+ok3_3z,15,1,800,TAG=ok3_3z-m1-p0.85-A0-N2,31423,1,0,,,,,8.729,-7.01/-6.23/-7.31,1086/1096/1081
+ok3_3z,15,1,1000,TAG=ok3_3z-m1-p1.0-A0-N2,22234,1,0,,,,,6.176,-1.19/-0.70/-1.78,1177/1184/1167
+ok3_3z,15,1,1000,TAG=ok3_3z-m1-p0.85-A0-N2,32317,0,1,32317,0,guard 4,(G4 drift) zone latch (abort copy): drifted >45 C from setpoint for 600s after settling [true sensor node 1089 1099 1085,8.977,-6.45/-5.70/-6.76,1089/1099/1085
+ok3_3z,15,1,1100,TAG=ok3_3z-m1-p1.0-A0-N2,3444,0,1,3444,0,guard 4,(G4 drift) zone latch (abort copy): drifted >30 C from setpoint for 600s after settling [true sensor node 1090 1088 1084,0.957,-7.46/-7.33/-7.70,1100/1101/1100
+ok3_3z,15,1,1100,TAG=ok3_3z-m1-p0.85-A0-N2,901,0,1,901,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -18.45 C in 15.0min (need >=2.25 C) [true sensor node,0.250,-9.97/-9.56/-9.99,1100/1100/1100
+ok3_3z,15,1,400,TAG=ok3_3z-m0-p1.0-A0-N2,42808,1,0,,,,,11.891,-0.33/+0.16/-0.93,1185/1192/1175
+ok3_3z,15,1,400,TAG=ok3_3z-m0-p0.85-A0-N2,49016,1,0,,,,,13.616,-5.81/-5.05/-6.13,1093/1103/1089
+ok3_3z,15,1,800,TAG=ok3_3z-m0-p1.0-A0-N2,33677,1,0,,,,,9.355,-0.32/+0.17/-0.93,1185/1192/1175
+ok3_3z,15,1,800,TAG=ok3_3z-m0-p0.85-A0-N2,37342,1,0,,,,,10.373,-5.87/-5.11/-6.19,1093/1103/1088
+ok3_3z,15,1,1000,TAG=ok3_3z-m0-p1.0-A0-N2,24562,1,0,,,,,6.823,-1.38/-0.90/-1.95,1174/1181/1164
+ok3_3z,15,1,1000,TAG=ok3_3z-m0-p0.85-A0-N2,664,0,1,664,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -7.21 C in 10.0min (need >=5.00 C) [true sensor node ,0.184,-18.36/-17.83/-18.28,1000/1000/1000
+ok3_3z,15,1,1100,TAG=ok3_3z-m0-p1.0-A0-N2,16673,1,0,,,,,4.631,-3.44/-3.08/-3.92,1145/1153/1137
+ok3_3z,15,1,1100,TAG=ok3_3z-m0-p0.85-A0-N2,623,0,1,623,0,guard 1,(G1 heating failed) zone latch (abort copy): heating but rose only -15.09 C in 10.0min (need >=1.50 C) [true sensor node,0.173,-10.48/-10.05/-10.54,1100/1100/1100

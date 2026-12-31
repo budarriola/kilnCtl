@@ -424,6 +424,12 @@ void thermal_guard_pause_allowance(thermal_guard_state_t *state, float pre_pause
  * (means: the lowest single reading is mostly noise, and noise of 2 C let a dead element under 300 C or a stuck reading pass). The window is no longer than before, so a dead element, which goes on falling, is found in the same
  * window; a slide may pass one window. Guard 2 keeps the plain start. */
 #define THERMAL_GUARD_G1_SETTLE_S 300.0f
+void thermal_guard_g1_settle(thermal_guard_state_t *state)
+{
+    state->g1_settle_s = THERMAL_GUARD_G1_SETTLE_S;
+    state->g1_settle_drop_c = state->g1_settle_now_c = 0.0f;
+}
+
 void thermal_guard_restart_windows(thermal_guard_state_t *state)
 {
     state->cool_active = false; /* g4cool: the first window after a resume measures its own fall */

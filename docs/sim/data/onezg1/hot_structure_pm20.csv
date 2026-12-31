@@ -1,0 +1,49 @@
+plant,prof,seed,start,extra,end_s,fin,flt,trip_s,trip_zone,trip_guard,trip_msg,hours,cone,peakS
+large_1z,15,1,600,TAG=def-1.0-L+20,58923,1,0,,,,,16.367,+0.07/+0.00/+0.00,1178/0/0
+large_1z,15,1,600,TAG=k01t900-1.0-L+20,59177,1,0,,,,,16.438,+0.10/+0.00/+0.00,1178/0/0
+large_1z,15,1,600,TAG=k02t900-1.0-L+20,58275,1,0,,,,,16.188,+0.09/+0.00/+0.00,1178/0/0
+large_1z,15,1,600,TAG=k04t900-1.0-L+20,58144,1,0,,,,,16.151,+0.11/+0.00/+0.00,1178/0/0
+large_1z,15,1,600,TAG=k02t300-1.0-L+20,58080,1,0,,,,,16.133,+0.10/+0.00/+0.00,1178/0/0
+large_1z,15,1,600,TAG=k02t3000-1.0-L+20,59224,1,0,,,,,16.451,+0.12/+0.00/+0.00,1178/0/0
+large_1z,15,1,800,TAG=def-1.0-L+20,52211,1,0,,,,,14.503,+0.02/+0.00/+0.00,1177/0/0
+large_1z,15,1,800,TAG=k01t900-1.0-L+20,52451,1,0,,,,,14.570,+0.03/+0.00/+0.00,1177/0/0
+large_1z,15,1,800,TAG=k02t900-1.0-L+20,52078,1,0,,,,,14.466,+0.04/+0.00/+0.00,1177/0/0
+large_1z,15,1,800,TAG=k04t900-1.0-L+20,51843,1,0,,,,,14.401,+0.06/+0.00/+0.00,1177/0/0
+large_1z,15,1,800,TAG=k02t300-1.0-L+20,51941,1,0,,,,,14.428,+0.07/+0.00/+0.00,1177/0/0
+large_1z,15,1,800,TAG=k02t3000-1.0-L+20,1676,0,1,1676,0,guard 1,(G1 heating failed) zone latch: heating but rose only 1.74 C in 10.0min (need >=5.00 C) [true sensor node 820 59 22 C],0.466,-34.96/+0.00/+0.00,825/0/0
+large_1z,15,1,1000,TAG=def-1.0-L+20,44421,1,0,,,,,12.339,+0.10/+0.00/+0.00,1175/0/0
+large_1z,15,1,1000,TAG=k01t900-1.0-L+20,44591,1,0,,,,,12.386,+0.09/+0.00/+0.00,1175/0/0
+large_1z,15,1,1000,TAG=k02t900-1.0-L+20,1252,0,1,1252,0,guard 1,(G1 heating failed) zone latch: heating but rose only 1.17 C in 10.0min (need >=1.50 C) [true sensor node 1011 60 21 C],0.348,-16.22/+0.00/+0.00,1013/0/0
+large_1z,15,1,1000,TAG=k04t900-1.0-L+20,43416,1,0,,,,,12.060,+0.02/+0.00/+0.00,1174/0/0
+large_1z,15,1,1000,TAG=k02t300-1.0-L+20,43478,1,0,,,,,12.077,+0.02/+0.00/+0.00,1174/0/0
+large_1z,15,1,1000,TAG=k02t3000-1.0-L+20,32506,0,1,32506,0,guard 1,(G1 heating failed) zone latch: heating but rose only 1.49 C in 10.0min (need >=1.50 C) [true sensor node 1148 376 130 C,9.029,-2.37/+0.00/+0.00,1148/0/0
+large_1z,15,1,1100,TAG=def-1.0-L+20,3119,0,1,3119,0,guard 1,(G1 heating failed) zone latch: heating but rose only 0.15 C in 10.0min (need >=1.50 C) [true sensor node 1096 102 25 C],0.866,-7.50/+0.00/+0.00,1104/0/0
+large_1z,15,1,1100,TAG=k01t900-1.0-L+20,3178,0,1,3178,0,guard 1,(G1 heating failed) zone latch: heating but rose only -0.08 C in 10.0min (need >=1.50 C) [true sensor node 1094 103 25 C,0.883,-7.59/+0.00/+0.00,1105/0/0
+large_1z,15,1,1100,TAG=k02t900-1.0-L+20,2552,0,1,2552,0,guard 1,(G1 heating failed) zone latch: heating but rose only 1.04 C in 10.0min (need >=1.50 C) [true sensor node 1098 91 24 C],0.709,-7.73/+0.00/+0.00,1107/0/0
+large_1z,15,1,1100,TAG=k04t900-1.0-L+20,1268,0,1,1268,0,guard 1,(G1 heating failed) zone latch: heating but rose only -1.72 C in 10.0min (need >=5.00 C) [true sensor node 1106 64 22 C],0.352,-8.50/+0.00/+0.00,1110/0/0
+large_1z,15,1,1100,TAG=k02t300-1.0-L+20,1297,0,1,1297,0,guard 1,(G1 heating failed) zone latch: heating but rose only 0.38 C in 10.0min (need >=5.00 C) [true sensor node 1104 65 22 C],0.360,-8.72/+0.00/+0.00,1105/0/0
+large_1z,15,1,1100,TAG=k02t3000-1.0-L+20,3161,0,1,3161,0,guard 1,(G1 heating failed) zone latch: heating but rose only 0.41 C in 10.0min (need >=1.50 C) [true sensor node 1096 103 25 C],0.878,-7.48/+0.00/+0.00,1107/0/0
+large_1z,15,1,600,TAG=def-1.0-L-20,59290,1,0,,,,,16.469,+0.02/+0.00/+0.00,1177/0/0
+large_1z,15,1,600,TAG=k01t900-1.0-L-20,59753,1,0,,,,,16.598,+0.11/+0.00/+0.00,1178/0/0
+large_1z,15,1,600,TAG=k02t900-1.0-L-20,58608,1,0,,,,,16.280,+0.01/+0.00/+0.00,1177/0/0
+large_1z,15,1,600,TAG=k04t900-1.0-L-20,58804,1,0,,,,,16.334,+0.12/+0.00/+0.00,1178/0/0
+large_1z,15,1,600,TAG=k02t300-1.0-L-20,58807,1,0,,,,,16.335,+0.10/+0.00/+0.00,1178/0/0
+large_1z,15,1,600,TAG=k02t3000-1.0-L-20,59285,1,0,,,,,16.468,+0.04/+0.00/+0.00,1178/0/0
+large_1z,15,1,800,TAG=def-1.0-L-20,52980,1,0,,,,,14.717,+0.04/+0.00/+0.00,1177/0/0
+large_1z,15,1,800,TAG=k01t900-1.0-L-20,52868,1,0,,,,,14.686,+0.02/+0.00/+0.00,1177/0/0
+large_1z,15,1,800,TAG=k02t900-1.0-L-20,52993,1,0,,,,,14.720,+0.07/+0.00/+0.00,1177/0/0
+large_1z,15,1,800,TAG=k04t900-1.0-L-20,747,0,1,747,0,guard 1,(G1 heating failed) zone latch: heating but rose only 1.62 C in 10.0min (need >=5.00 C) [true sensor node 800 44 21 C],0.207,-38.67/+0.00/+0.00,800/0/0
+large_1z,15,1,800,TAG=k02t300-1.0-L-20,776,0,1,776,0,guard 1,(G1 heating failed) zone latch: heating but rose only 3.51 C in 10.0min (need >=5.00 C) [true sensor node 793 44 21 C],0.216,-39.09/+0.00/+0.00,800/0/0
+large_1z,15,1,800,TAG=k02t3000-1.0-L-20,1247,0,1,1247,0,guard 1,(G1 heating failed) zone latch: heating but rose only 0.43 C in 10.0min (need >=5.00 C) [true sensor node 795 51 21 C],0.346,-38.09/+0.00/+0.00,800/0/0
+large_1z,15,1,1000,TAG=def-1.0-L-20,773,0,1,773,0,guard 1,(G1 heating failed) zone latch: heating but rose only -3.27 C in 10.0min (need >=1.50 C) [true sensor node 986 50 21 C],0.215,-18.88/+0.00/+0.00,1000/0/0
+large_1z,15,1,1000,TAG=k01t900-1.0-L-20,45165,1,0,,,,,12.546,+0.03/+0.00/+0.00,1175/0/0
+large_1z,15,1,1000,TAG=k02t900-1.0-L-20,782,0,1,782,0,guard 1,(G1 heating failed) zone latch: heating but rose only -2.05 C in 10.0min (need >=1.50 C) [true sensor node 986 50 21 C],0.217,-18.90/+0.00/+0.00,1000/0/0
+large_1z,15,1,1000,TAG=k04t900-1.0-L-20,747,0,1,747,0,guard 1,(G1 heating failed) zone latch: heating but rose only -6.25 C in 10.0min (need >=1.50 C) [true sensor node 992 49 21 C],0.207,-18.68/+0.00/+0.00,1000/0/0
+large_1z,15,1,1000,TAG=k02t300-1.0-L-20,776,0,1,776,0,guard 1,(G1 heating failed) zone latch: heating but rose only -2.47 C in 10.0min (need >=1.50 C) [true sensor node 987 50 21 C],0.216,-18.88/+0.00/+0.00,1000/0/0
+large_1z,15,1,1000,TAG=k02t3000-1.0-L-20,786,0,1,786,0,guard 1,(G1 heating failed) zone latch: heating but rose only -2.09 C in 10.0min (need >=1.50 C) [true sensor node 986 50 21 C],0.218,-18.90/+0.00/+0.00,1000/0/0
+large_1z,15,1,1100,TAG=def-1.0-L-20,773,0,1,773,0,guard 1,(G1 heating failed) zone latch: heating but rose only -9.33 C in 10.0min (need >=1.50 C) [true sensor node 1082 53 21 C],0.215,-11.02/+0.00/+0.00,1100/0/0
+large_1z,15,1,1100,TAG=k01t900-1.0-L-20,787,0,1,787,0,guard 1,(G1 heating failed) zone latch: heating but rose only -6.75 C in 10.0min (need >=1.50 C) [true sensor node 1081 53 21 C],0.219,-11.07/+0.00/+0.00,1100/0/0
+large_1z,15,1,1100,TAG=k02t900-1.0-L-20,782,0,1,782,0,guard 1,(G1 heating failed) zone latch: heating but rose only -6.91 C in 10.0min (need >=1.50 C) [true sensor node 1082 53 21 C],0.217,-11.02/+0.00/+0.00,1100/0/0
+large_1z,15,1,1100,TAG=k04t900-1.0-L-20,747,0,1,747,0,guard 1,(G1 heating failed) zone latch: heating but rose only -12.87 C in 10.0min (need >=1.50 C) [true sensor node 1084 52 21 C,0.207,-10.89/+0.00/+0.00,1100/0/0
+large_1z,15,1,1100,TAG=k02t300-1.0-L-20,776,0,1,776,0,guard 1,(G1 heating failed) zone latch: heating but rose only -8.48 C in 10.0min (need >=1.50 C) [true sensor node 1082 53 21 C],0.216,-11.02/+0.00/+0.00,1100/0/0
+large_1z,15,1,1100,TAG=k02t3000-1.0-L-20,785,0,1,785,0,guard 1,(G1 heating failed) zone latch: heating but rose only -6.44 C in 10.0min (need >=1.50 C) [true sensor node 1082 53 21 C],0.218,-11.01/+0.00/+0.00,1100/0/0

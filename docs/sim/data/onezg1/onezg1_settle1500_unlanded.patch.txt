@@ -1,0 +1,69 @@
+diff --git a/firmware/KilnFW/App/drivers/control/thermal_guard.c b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+index 009932f2f..a81d929ef 100644
+--- a/firmware/KilnFW/App/drivers/control/thermal_guard.c
++++ b/firmware/KilnFW/App/drivers/control/thermal_guard.c
+@@ -423,7 +423,7 @@ void thermal_guard_pause_allowance(thermal_guard_state_t *state, float pre_pause
+  * 150 s later, 1000 C again after 10 minutes, a guard 1 fault on a healthy kiln). Guard 1's window is therefore also measured from the lowest 60 s mean of the first SETTLE_S after the resume to its last 60 s mean
+  * (means: the lowest single reading is mostly noise, and noise of 2 C let a dead element under 300 C or a stuck reading pass). The window is no longer than before, so a dead element, which goes on falling, is found in the same
+  * window; a slide may pass one window. Guard 2 keeps the plain start. */
+-#define THERMAL_GUARD_G1_SETTLE_S 300.0f
++#define THERMAL_GUARD_G1_SETTLE_S 1500.0f /* ONEZONE-G1B: was 300 s; a hot start of a large kiln sags 20 to 30 C and recovers over 10 to 20 minutes, inside the first two windows (docs/sim/ONEZONE_G1B_STUDY.md) */
+ void thermal_guard_restart_windows(thermal_guard_state_t *state)
+ {
+     state->cool_active = false; /* g4cool: the first window after a resume measures its own fall */
+@@ -1410,7 +1410,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t
+                     state->progress_window_duty_s = state->progress_window_cmd_duty_s = 0.0f;
+                     state->progress_window_ct_s = 0.0f;
+                     g1ct_slope_reset(state);
+-                    state->g1_settle_s = state->g1_settle_drop_c = state->g1_settle_now_c = 0.0f;
++                    state->g1_settle_drop_c = state->g1_settle_now_c = 0.0f; /* ONEZONE-G1B: g1_settle_s keeps running across windows (the first two windows after a start or resume) */
+                     g1_rise_restart(state, in->measurement_c);
+                 }
+             }
+diff --git a/firmware/KilnFW/App/test/test_thermal_guard.c b/firmware/KilnFW/App/test/test_thermal_guard.c
+index d3694bab2..f66d70a91 100644
+--- a/firmware/KilnFW/App/test/test_thermal_guard.c
++++ b/firmware/KilnFW/App/test/test_thermal_guard.c
+@@ -3289,11 +3289,42 @@ static int g1_low_start_run(int ticks)
+     return -1;
+ }
+ 
++/* ONEZONE-G1B: a start (thermal_guard_restart_windows) with healthy 6 C windows of 300 s up to tick t0, then one window in which the reading sags `sag_c` within 100 s (the hot start of a large kiln: the thermocouple still reads
++ * the old heat) and climbs back to `back_c` above the window's start by its close; `sag_c` < 0 = a dead element, the reading only falls. Returns the trip tick or -1. */
++static int g1_sag_back_run(int t0, float sag_c, float back_c, int ticks)
++{
++    thermal_guard_state_t s;
++    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f, .wrong_dir_rate_c_per_min = 0.3f, .progress_window_s = 300.0f};
++    thermal_guard_reset(&s);
++    thermal_guard_restart_windows(&s);
++    thermal_guard_input_t in = base_input();
++    in.dt_s = 1.0f;
++    in.setpoint_c = 1100.0f;
++    in.commanded_duty = 1.0f;
++    in.duty_rail = 1.0f;
++    const float top = 1000.0f + 0.02f * (float)t0;
++    for (int i = 1; i <= ticks; i++) {
++        float m;
++        const int k = i - t0;
++        if (i <= t0) m = 1000.0f + 0.02f * (float)i;
++        else if (sag_c < 0.0f) m = top + sag_c * 0.01f * (float)(k < 300 ? k : 300);
++        else if (k <= 100) m = top - sag_c * (float)k / 100.0f;
++        else m = top - sag_c + (sag_c + back_c) * (float)((k < 300 ? k : 300) - 100) / 200.0f;
++        in.measurement_c = m;
++        if (thermal_guard_tick(&s, &cfg, &in)) return i;
++    }
++    return -1;
++}
++
+ static void test_g1_swing(void)
+ {
+     TEST_SECTION("G1FRAME: guard 1 counts the highest 60 s mean of its window as the rise");
+     { const int ts = g1_slip_run(35.0f, 600); TEST_CHECK(ts > 0 && ts <= 310, "a thermocouple that slips 35 C in one tick and recovers a part of it: the rise before the slip does not count, trips at the first close"); }
+     { const int tl = g1_low_start_run(900); TEST_CHECK(tl > 0 && tl <= 310, "a flat reading whose first sample is 3 C low is not a rise: trips at the first close"); }
++    TEST_CHECK(g1_sag_back_run(300, 20.0f, 0.5f, 1200) == -1, "ONEZONE-G1B: the second window after a start sags 20 C and climbs back to its start (net 0.5 C, 20.5 C from its low): no trip, the zone has risen");
++    { const int td = g1_sag_back_run(300, -1.0f, 0.0f, 1200); TEST_CHECK(td > 0 && td <= 610, "ONEZONE-G1B: the same window with a dead element (the reading only falls): trips at the second close"); }
++    { const int tf = g1_sag_back_run(300, 20.0f, -17.0f, 1200); TEST_CHECK(tf > 0 && tf <= 610, "ONEZONE-G1B: a sag of 20 C that climbs back only 3 C (under the 5 C bar): trips at the second close"); }
++    { const int tl = g1_sag_back_run(1800, 20.0f, 0.5f, 2400); TEST_CHECK(tl > 0 && tl <= 2110, "ONEZONE-G1B: the same sag and recovery in a window that opens after the 1500 s of the start: no credit, trips at its close"); }
+     TEST_CHECK(g1_swing_run(12.0f, 150.0f, 300.0f, 0.0f, 3000) == -1, "a reading that swings 12 C within every window and closes each window on its trough (net rise 0): no trip, the zone has risen");
+     TEST_CHECK(g1_swing_run(12.0f, 100.0f, 300.0f, 0.0f, 3000) == -1, "a fast rise (100 s) and a slow fall: no trip");
+     TEST_CHECK(g1_swing_run(1.0f, 150.0f, 300.0f, 0.0f, 900) > 0, "a swing of 1 C (under the 2.5 C bar): trips as a dead element does");

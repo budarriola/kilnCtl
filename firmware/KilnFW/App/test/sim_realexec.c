@@ -239,6 +239,7 @@ typedef struct {
 static float s_kp = 0.02f, s_ti = 900.0f;
 static bool s_j7 = true;
 static int s_rx_nz = NZ;      /* RX_ONEZONE=1 (onezone study, default off): the whole kiln as ONE zone (sim_kiln_owner_params_t.zones = 1); the Pico's J7 is then its own independent thermocouple (s_j7_read) */
+static bool s_j7_indep; /* RX_NOJ7ZONE=1 (TCDROP-LATE review, default off): a 2- or 3-zone kiln where every zone has its own thermocouple; the safety board's one is a separate sensor beside zone 2 and no fault touches it */
 static float s_j7_read = NAN; /* nz == 1: the Pico's J7 reading this second (NaN = same as the zone reading) */
 static float s_j7_c = 20.0f;
 static sim_kiln_state_t s_ps2; static sim_kiln_cfg_t s_pc2; static bool s_shadow; /* ONEZONE fs scratch: the Pico's own J7 thermocouple as a second sensor chain on the same chamber (RX_J7SRC, RX_J7_SHADOW, RX_J7_BIAS, RX_J7_WIRE, RX_J7_OD, RX_J7_TUBE) */
@@ -284,7 +285,20 @@ static float rx_ct_noise(void)
     for (int i = 0; i < 2; i++) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; u[i] = ((double)s + 1.0) / 4294967297.0; }
     return (float)(s_ct_noise_a * sqrt(-2.0 * log(u[0])) * cos(6.283185307179586 * u[1]));
 }
-static void rx_apply_onezone_env(void) { if (getenv("RX_ONEZONE")) s_rx_nz = 1, s_j7 = false; else if (getenv("RX_NZ") && atoi(getenv("RX_NZ")) == 2) s_rx_nz = 2; /* G4WORN review (default off): RX_NZ=2 a two-zone kiln, with a two-zone RX_PRESET */ } /* the ONE place RX_ONEZONE becomes the harness zone count: main() and the onezplant pin both call it */
+static void rx_apply_onezone_env(void) { if (getenv("RX_ONEZONE")) s_rx_nz = 1, s_j7 = false; else if (getenv("RX_NZ") && atoi(getenv("RX_NZ")) == 2) s_rx_nz = 2; if (getenv("RX_NOJ7ZONE") && s_rx_nz > 1) s_j7 = false, s_j7_indep = true; /* G4WORN review (default off): RX_NZ=2 a two-zone kiln, with a two-zone RX_PRESET */ } /* the ONE place RX_ONEZONE becomes the harness zone count: main() and the onezplant pin both call it */
+/* ONEZONE-G1B: a hot start. Every node of the plant starts at `sc`; the structure (the soak mass L of the three-node plant, the wall and mass nodes 3.. of the ownerkiln plant) at `sc + loff`. Used by main() for RX_START_C / RX_START_L_OFF and by the self-check pin. */
+static void rx_set_start(sim_kiln_state_t *ps_all, const sim_kiln_cfg_t *pc, int nz, float sc, float loff)
+{
+    for (int i = 0; i < nz; i++) {
+        sim_plant_state_t *ps = &ps_all->zone[i];
+        ps->element_c = ps->sensor_c = ps->dist_src_prev = ps->tube_wall_c = ps->tube_bead_c = ps->sensor_node_c = sc;
+        ps->load_c = sc + loff;
+        for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) ps->delay_ring[k] = sc; ps->delay_len = SIM_PLANT_DELAY_MAX_STEPS, ps->delay_head = 0; /* INTBAND: a hot start has a full delay history; with delay_len 0 the plant reads the AMBIENT for the first delay seconds (sim_plant.c: delayed_c = ambient while the ring fills) */
+        for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) ps->dist_c[k] = sc;
+    }
+    if (pc->ok4.on) for (int i = 0; i < SIM_OK4_N; i++) ps_all->ok4_t[i] = (double)sc + (i >= 3 ? (double)loff : 0.0); /* STALLEND: the ownerkiln plant's own nodes (face 0..2, mass and walls 3..) */
+}
+
 static bool rx_use_pico(void) { return getenv("RX_NOPICO") == NULL; }
 static void rx_configure_ct(int nz, float kiln_max_c)
 {
@@ -394,7 +408,7 @@ static bool rx_pico_tick(double t, const float *meas, const float *duty, int nz)
     safety_guard_input_t pi;
     memset(&pi, 0, sizeof(pi));
     const int j7 = nz >= 2 ? 1 : 0;
-    const float j7c = (nz == 1 && isfinite(s_j7_read)) ? s_j7_read : meas[j7];
+    const float j7c = ((nz == 1 || s_j7_indep) && isfinite(s_j7_read)) ? s_j7_read : meas[j7];
     bool any_on = false;
     for (int z = 0; z < nz; z++) if (s_exec.zones[z].relay_commanded_on) any_on = true;
     if (any_on) s_last_cmd_on_t = t;
@@ -406,7 +420,7 @@ static bool rx_pico_tick(double t, const float *meas, const float *duty, int nz)
     int nwork = 0;
     for (int i = 0; i < nz; i++) {
         if (s_exec.target_c > spmax) spmax = s_exec.target_c;
-        if (i == j7 && nz > 1) continue;
+        if (i == j7 && nz > 1 && !s_j7_indep) continue;
         pi.zone_ok[i] = isfinite(meas[i]);
         pi.zone_c[i] = meas[i];
         if (pi.zone_ok[i]) { nwork++; if (meas[i] > hot) hot = meas[i]; if (!isfinite(near) || fabsf(meas[i] - j7c) < fabsf(near - j7c)) near = meas[i]; }
@@ -714,15 +728,12 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     }
     s_fh_c = getenv("RX_FH_C") ? (float)atof(getenv("RX_FH_C")) : 0.0f; s_fh_max = -1000.0f; s_fh_over5_s = s_fh_over10_s = s_fh_over20_s = 0.0;
     if (getenv("RX_SEED")) s_ps.rng = (uint32_t)strtoul(getenv("RX_SEED"), NULL, 0); /* capg4 study (sim only): reading-noise seed, default 0x1234567 */
-    if (getenv("RX_START_C")) { /* capg4 study (sim only): every plant node starts at this temperature instead of the ambient */
-        const float sc = (float)atof(getenv("RX_START_C"));
-        for (int i = 0; i < nz; i++) {
-            sim_plant_state_t *ps = &s_ps.zone[i];
-            ps->element_c = ps->sensor_c = ps->dist_src_prev = ps->tube_wall_c = ps->tube_bead_c = ps->load_c = ps->sensor_node_c = sc;
-            for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) ps->delay_ring[k] = sc; ps->delay_len = SIM_PLANT_DELAY_MAX_STEPS, ps->delay_head = 0; /* INTBAND: a hot start has a full delay history; with delay_len 0 the plant reads the AMBIENT for the first delay seconds (sim_plant.c: delayed_c = ambient while the ring fills) */
-            for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) ps->dist_c[k] = sc;
-        }
-        if (s_pc.ok4.on) for (int i = 0; i < SIM_OK4_N; i++) s_ps.ok4_t[i] = sc; /* STALLEND: the ownerkiln plant's own nodes (face, mass, walls) start at the same temperature */
+    if (getenv("RX_START_C")) rx_set_start(&s_ps, &s_pc, nz, (float)atof(getenv("RX_START_C")), getenv("RX_START_L_OFF") ? (float)atof(getenv("RX_START_L_OFF")) : 0.0f); /* capg4 study (sim only): every plant node starts at this temperature instead of the ambient; ONEZONE-G1B: RX_START_L_OFF=<C> puts the structure (soak mass L, and the ownerkiln walls) that many C above (+) or below (-) the chamber */
+    if (getenv("RX_START_C") && getenv("RX_START_Z_OFF")) { /* HOTSTART review: RX_START_Z_OFF=<a>,<b>,<c> puts each zone that many C above (+) or below (-) RX_START_C (every node of the zone; the ownerkiln plants have shared nodes and are refused) */
+        float zo[3] = {0.0f, 0.0f, 0.0f};
+        (void)sscanf(getenv("RX_START_Z_OFF"), "%f,%f,%f", &zo[0], &zo[1], &zo[2]);
+        if (s_pc.ok4.on) { printf("RX_START_Z_OFF: not for the ownerkiln plants\n"); return false; }
+        for (int i = 0; i < nz; i++) { sim_kiln_state_t one = s_ps; rx_set_start(&one, &s_pc, nz, (float)atof(getenv("RX_START_C")) + zo[i], getenv("RX_START_L_OFF") ? (float)atof(getenv("RX_START_L_OFF")) : 0.0f); s_ps.zone[i] = one.zone[i]; }
     }
     memset(s_lag, 0, sizeof(s_lag));
 
@@ -1175,6 +1186,7 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
             }
             tcf_done:;
         }
+        if (s_j7_indep) s_j7_read = sim_max31856_quantize_tc(sim_kiln_reading_c(&s_ps, &s_pc, 1));
         if (nz == 1) s_j7_read = getenv("RX_J7_SAME") ? NAN : sim_max31856_quantize_tc(sim_kiln_reading_c(s_shadow ? &s_ps2 : &s_ps, s_shadow ? &s_pc2 : &s_pc, 0)); /* one-zone kiln: the Pico's own thermocouple reads the chamber and is not touched by a fault of the zone's thermocouple (RX_J7_SAME=1: it follows the zone reading) */
         /* RX_EST (rtclosed study, sim only, no production code): the dead zone's reading the EXECUTOR sees is an estimate (live neighbour + learned offset),
          * so its real PID, guards and end rule run closed loop on it; the Pico keeps the real (open) reading. 1 = additive offset, 2 = ratio of the rise above ambient. */
@@ -1751,10 +1763,28 @@ static void rx_sc_order(void)
     }
 }
 
+/* ONEZONE-G1B pin: RX_START_C puts EVERY node of the plant at the start temperature (chamber, element, sensor, tube, delay history, lag chain) and RX_START_L_OFF only the structure (soak mass L) away from it. A node left at the ambient would make a hot start look like a stall. */
+static void rx_sc_start_nodes(void)
+{
+    sim_kiln_cfg_t pc; sim_kiln_state_t st;
+    if (!sim_kiln_preset_by_name("size_6h_3z", &pc)) { rx_sc_true("start nodes: preset size_6h_3z exists", false); return; }
+    sim_kiln_reset(&st, &pc);
+    rx_set_start(&st, &pc, pc.zone_count, 1000.0f, -50.0f);
+    bool ok = true;
+    for (int i = 0; i < pc.zone_count; i++) {
+        const sim_plant_state_t *z = &st.zone[i];
+        ok = ok && z->element_c == 1000.0f && z->sensor_node_c == 1000.0f && z->sensor_c == 1000.0f && z->tube_wall_c == 1000.0f && z->tube_bead_c == 1000.0f && z->dist_src_prev == 1000.0f
+             && z->delay_ring[0] == 1000.0f && z->delay_ring[SIM_PLANT_DELAY_MAX_STEPS - 1] == 1000.0f && z->dist_c[0] == 1000.0f && z->dist_c[SIM_PLANT_DIST_MAX - 1] == 1000.0f
+             && z->delay_len == SIM_PLANT_DELAY_MAX_STEPS && z->load_c == 950.0f;
+    }
+    rx_sc_true("start nodes: RX_START_C 1000 puts element, sensor node, tube, delay ring and lag chain at 1000 C and the structure 50 C lower, in every zone", ok);
+}
+
 static int rx_selfcheck(void)
 {
     if (getenv("RX_PAUSE_S") || getenv("RX_PWRDROP_AFTER_DEFER_S") || getenv("RX_PWRDROP_AFTER_RESUME_S") || getenv("RX_PAUSE_AFTER_FAULT_S") || getenv("RX_STEP_ZONES") || getenv("RX_STEP_STAG_S") || getenv("RX_STEP_FALLS") || getenv("RX_STEP_SIZES") || getenv("RX_SPIKE_C") || getenv("RX_HSTEP_C") || getenv("RX_DIP_C") || getenv("RX_NOCT") || getenv("RX_FAULT_T") || getenv("RX_NOPICO") || getenv("RX_NODRDY") || getenv("RX_MAX_RAMP") || getenv("RX_NORAMP") || getenv("RX_NOMODEL") || getenv("RX_NOLOSS") || getenv("RX_WEAK_FRAC") || getenv("RX_WEAK_LOSS") || getenv("RX_LOSS_X") || getenv("RX_CT_NOISE_A") || getenv("RX_COIL_W") || getenv("RX_TRACE2") || getenv("RX_NOISE_C") || getenv("RX_PRESET") || getenv("RX_LID_AT_S") || getenv("RX_SUPPLY_AMP") || getenv("RX_RT_AT") || getenv("RX_STEP_C") || getenv("RX_STEP_DUR") || getenv("RX_STEP_FALL_S") || getenv("RX_STEP_REC_S") || getenv("RX_TRACE") || getenv("RX_TRACE3") || getenv("RX_SHEATH_S") || getenv("RX_STRETCH_PCT") || getenv("C10W_BO") || getenv("C10W_CAP") || getenv("C10W_EBIAS") || getenv("C10W_TOPHOLD_MIN") || getenv("CAPG4_MODE") || getenv("RX_G4DBG") || getenv("RX_G4FOLLOW_OFF") || getenv("RX_STUBMODEL") || getenv("RX_RTMODEL") || getenv("RX_G4PEAK") || getenv("RX_CTOT_X") || getenv("RX_SEED") || getenv("RX_START_C") || getenv("RX_NOISE") || getenv("RX_CAL_OFFSET_C")) { printf("  FAIL the self-check needs the CT feed, the Pico, the DRDY provider and the default ramp gate\n"); return 1; }
     _putenv("RX_QUIET=1");
+    rx_sc_start_nodes();
     if (getenv("RX_SC_ORD_CHILD")) { /* G4SAG-R2: a fresh process for the order rows (first: the child inherits RX_SC_ONLY and must not start the subset again) */
         rx_ord_res_t r;
         rx_ord_fire(atoi(getenv("RX_SC_ORD_CHILD")), &r);
@@ -1836,7 +1866,7 @@ static int rx_selfcheck(void)
     {
         static const struct { const char *name; const char *env; double hours; double cone; } ib[] = {
             { "30 s pause at 800 C", "RX_PAUSE_S=30", 9.139, 0.03 },
-            { "start at 1000 C", "RX_START_C=1000", 2.856, -0.02 },
+            { "start at 1000 C", "RX_START_C=1000", 2.702, -0.02 }, /* HOTSTART: 2.856 before the first tick seeded the hold duty (the 3 minute sag of the cold PID is gone) */
         };
         for (int i = 0; i < 2; i++) {
             rx_row_t row;
