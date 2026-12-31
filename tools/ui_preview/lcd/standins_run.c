@@ -193,9 +193,12 @@ void profile_executor_get_status(profile_exec_status_t *o)
         o->run_start_c = (float)g_sc.temps[0].start_c;
         o->ramp_lock_held = g_sc.state == SC_HELD_BACK;
         if (g_sc.held_back_zone >= 0) o->ramp_lock_lagging_mask = (uint8_t)(1u << g_sc.held_back_zone);
-        /* a short example plan: ramp to 600, ramp to the setpoint of this segment, hold, ramp to the peak, hold */
-        static const float tg[5] = {600, 900, 900, 1222, 1222}; static const float rr[5] = {200, 150, 0, 100, 0}; static const uint8_t dw[5] = {0, 0, 20, 0, 10};
-        for (int i = 0; i < 5 && i < PROFILE_MAX_SEGMENTS; i++) { o->segments[i].target_c = tg[i]; o->segments[i].ramp_c_per_hr = rr[i]; o->segments[i].dwell_min = dw[i]; }
+        /* a short example plan: ramp to 600, ramp to the setpoint of this segment, hold, ramp to the peak, a vent step (relay, blocking, 10 min: segment 5, shown by a scenario with 6 segments), hold */
+        static const float tg[6] = {600, 900, 900, 1222, 0, 1222}; static const float rr[6] = {200, 150, 0, 100, 0, 0}; static const uint8_t dw[6] = {0, 0, 20, 0, 10, 10};
+        for (int i = 0; i < 6 && i < PROFILE_MAX_SEGMENTS; i++) {
+            o->segments[i].target_c = tg[i]; o->segments[i].ramp_c_per_hr = rr[i]; o->segments[i].dwell_min = dw[i];
+            if (i == 4) { o->segments[i].seg_kind = PROFILE_SEG_KIND_RELAY_IO; o->segments[i].io_target = PROFILE_IO_TARGET_RELAY_BASE; o->segments[i].io_state = 1; o->segments[i].io_blocking = 1; }
+        }
         snprintf(o->pause_reason, sizeof(o->pause_reason), "%s", g_sc.state == SC_PAUSED ? "operator request" : "");
     }
     if (g_sc.state == SC_FAULT) {

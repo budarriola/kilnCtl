@@ -784,6 +784,13 @@ void profile_executor_get_status(profile_exec_status_t *out)
                 out->dwell_remaining_s = UINT32_MAX; /* E3h open-ended autotune hold: unknown (UI shows "--") */
             }
         }
+        else if (s_exec.segment_index < s_exec.profile.segment_count &&
+                 s_exec.profile.segments[s_exec.segment_index].seg_kind == PROFILE_SEG_KIND_RELAY_IO &&
+                 s_exec.profile.segments[s_exec.segment_index].io_blocking) {
+            /* PLAN-RELAYSTEP: a blocking relay step is not "dwelling", but the plan helpers need the minutes it still has to run (dwelling stays false: the UI texts key off it) */
+            const uint32_t io_total_s = s_exec.profile.segments[s_exec.segment_index].dwell_min * 60u;
+            out->dwell_remaining_s = s_exec.segment_elapsed_s >= io_total_s ? 0 : io_total_s - s_exec.segment_elapsed_s;
+        }
 
         for (uint8_t ai = 0; ai < AUX_OUTPUTS_COUNT; ai++) {
             if (!(s_exec.aux_claim_mask & (1u << ai))) continue;

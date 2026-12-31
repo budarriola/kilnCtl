@@ -1,0 +1,70 @@
+{
+ "format": 1,
+ "name": "heating_vent",
+ "title": "Heating, vent step ahead",
+ "setup_complete": true,
+ "zones": 3,
+ "zone_names": [
+  "Top",
+  "Middle",
+  "Bottom"
+ ],
+ "thermocouple_lost": [
+  false,
+  false,
+  false
+ ],
+ "safety_link": "ok",
+ "trip": null,
+ "run": {
+  "state": "heating",
+  "profile": "Cone 6 glaze",
+  "segment": 4,
+  "segments": 6,
+  "segment_kind": "ramp",
+  "setpoint_c": 330.0,
+  "final_c": 1222,
+  "elapsed_s": 24000,
+  "remaining_s": 8400,
+  "held_back_zone": null,
+  "finished_short_reason": null,
+  "cost": 2.72,
+  "peak_c": null
+ },
+ "temps": [
+  {
+   "start_c": 309.0,
+   "rate_c_per_min": 3.2,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 0.75,
+   "current_a": 15.2
+  },
+  {
+   "start_c": 303.0,
+   "rate_c_per_min": 3.14,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 0.72,
+   "current_a": 15.2
+  },
+  {
+   "start_c": 296.0,
+   "rate_c_per_min": 3.07,
+   "min_c": 20,
+   "max_c": 1275,
+   "wobble_c": 0.8,
+   "duty": 0.69,
+   "current_a": 15.2
+  }
+ ],
+ "cooling": null,
+ "autotune": null,
+ "update": {
+  "available": false,
+  "version": "1.2.3"
+ },
+ "web": {}
+}

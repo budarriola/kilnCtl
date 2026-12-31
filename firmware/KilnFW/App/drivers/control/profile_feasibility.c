@@ -272,6 +272,9 @@ static profile_seg_verdict_t segment_verdict(uint8_t zone_index, uint8_t zone_ma
     if (!seg) {
         return PROFILE_SEG_UNKNOWN;
     }
+    if (seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO) {
+        return PROFILE_SEG_OK; /* PLAN-RELAYSTEP: a relay/IO step has no target or rate to judge */
+    }
     if (!(zone_mask & (1u << zone_index))) {
         /* zone_index isn't even in the mask being judged -- it is not being
          * driven at all, so there is nothing to answer about it. See the
@@ -415,6 +418,14 @@ int64_t profile_feasibility_plan_curve(const profile_segment_t *segments, uint8_
     ADD_POINT(t, cur_c);
     for (uint8_t i = 0; i < segment_count && i < PROFILE_MAX_SEGMENTS; i++) {
         const profile_segment_t *seg = &segments[i];
+        if (seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO) {
+            /* PLAN-RELAYSTEP: no target, no rate. A blocking step holds the present temperature for its minutes; one that runs alongside adds nothing. */
+            if (seg->io_blocking && seg->dwell_min > 0u) {
+                t += (float)(seg->dwell_min * 60u);
+                ADD_POINT(t, cur_c);
+            }
+            continue;
+        }
         float target = seg->target_c;
 
         if (seg->ramp_c_per_hr > 0.0f) {
