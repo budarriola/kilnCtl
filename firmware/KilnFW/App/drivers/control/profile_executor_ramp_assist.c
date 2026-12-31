@@ -1025,6 +1025,7 @@ static HH_INLINE bool hh_heat_end(s_exec_state_t *ex, bool median, bool over)
     if (!wzr_build_schedule(ex, &n_full) || !wzr_cone_cache_refresh_z(&ex->wzr_cones, s_wzr_full, n_full, dt_z)) return false;
     uint8_t n = 0, ok = 0;
     float hi = -99.0f, lo = 99.0f;
+    bool lo_stalled = false;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WZR_MAX_ZONES; zi++) {
         if (!arrival_gate_zone(ex, zi, segs[si].target_c, NULL, NULL)) continue;
         if (median) { /* equal miss: how far this zone is over (+) or short of (-) the plan, in cones */
@@ -1033,13 +1034,13 @@ static HH_INLINE bool hh_heat_end(s_exec_state_t *ex, bool median, bool over)
             if (cc->dt_z[zi] != 0.0f && f > 0.0) f = witness_f_at_offset(f, ex->zones[zi].hw.s[cc->set.firing], HEATWORK_KINETICS[cc->set.firing].e_j_mol, cc->dt_z[zi]);
             const float c = (f > 0.0 && cc->f_hold_z[zi] > 0.0 && cc->ln_per_cone > 0.0) ? (float)(log(f / (HOLD_HEAT_FRAC * cc->f_hold_z[zi])) / cc->ln_per_cone) : -99.0f;
             if (c > hi) hi = c;
-            if (c < lo) lo = c;
+            if (c < lo) { lo = c; lo_stalled = ex->zones[zi].settle_stalled || c < -90.0f; } /* HOLDBALANCE: a stalled or reading-less laggard no longer gains */
         }
         if (wzr_hold_work_reached(&ex->wzr_cones, zi, &ex->zones[zi].hw, over ? HOLD_HEAT_FRAC * exp(HOLD_HEAT_OVER_CONE * ex->wzr_cones.ln_per_cone) : HOLD_HEAT_FRAC)) ok++;
         else if (!median) return false;
         n++;
     }
-    if (median && !(hi >= 0.30f || hi >= -lo)) return false; /* the laggard still gains more than the lead loses: up to the lead cap, as the weak-zone rule */
+    if (median && !(hi >= -lo || (lo_stalled && hi >= 0.30f))) return false; /* HOLDBALANCE: end where over and under are equal (mean of the hottest and coldest error is 0); a laggard that no longer gains keeps the +0.30 lead cap */
     return n > 0 && (!median || ok >= (n + 1) / 2);
 }
 

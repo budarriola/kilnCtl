@@ -20148,6 +20148,19 @@ static void test_arrgate_wait_counts_as_hold(void)
     pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
     ex.zones[1].active = false;
     TEST_CHECK(ag_run(&ex, late, 2000, &t) == 1 && t >= 792 && t <= 832, "two zones, one 15 C short: the one at the peak decides (the first of two is the median)");
+    /* HOLDBALANCE: a laggard that still climbs slowly (0.36 C/min, not stalled) from 28 C under the peak: the hold goes on until the hottest zone's lead equals the laggard's miss, not to the +0.30 lead cap */
+    {
+        int t_end = 0, r = 0;
+        pf_make_peak_profile(&ex, 1100.0f, 10);
+        pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+        for (int tk = 1; tk <= 8000 && !r; tk++) {
+            const float tmp[3] = {1100.0f, 1100.0f, 1072.0f + 0.006f * (float)tk};
+            r = ag_tick(&ex, tmp);
+            t_end = tk;
+        }
+        printf("  HOLDBALANCE: slow laggard end %d s (result %d)\n", t_end, r);
+        TEST_CHECK(r == 1 && t_end >= 960 && t_end <= 1000, "HOLDBALANCE: a slowly climbing laggard: the hold ends where the hottest zone's lead equals the laggard's miss (980 s), not at the +0.30 lead (920 s)");
+    }
     /* the floor (owner ruling, PEAKWAIT_STUDY.md): the plan's heat work is already complete at the arrival; the hold still runs 75 percent of its programmed time from the median zone's arrival */
     pf_make_peak_profile(&ex, 1100.0f, 10);
     pf_feed_plan(&ex, 1100.0f, hold_s, hold_s / 2, -1, 0.0f);
