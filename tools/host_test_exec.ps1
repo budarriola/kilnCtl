@@ -20,7 +20,11 @@ function Invoke-HostTestProcess {
         $null = $p.Handle  # keep the handle so ExitCode stays readable
         $done = $p.WaitForExit([int]([Math]::Min([int64]$TimeoutSec * 1000, [int]::MaxValue)))
         if (-not $done) {
-            & taskkill.exe /T /F /PID $p.Id *> $null
+            # A child that exits by itself meanwhile makes taskkill write to stderr, which PowerShell 5.1 turns into a
+            # terminating error under ErrorActionPreference Stop; that must not replace the timeout verdict.
+            $eap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try { & taskkill.exe /T /F /PID $p.Id *> $null } finally { $ErrorActionPreference = $eap }
             $null = $p.WaitForExit(10000)
         }
         $lines = @()

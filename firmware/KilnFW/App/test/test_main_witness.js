@@ -11,7 +11,14 @@ const SRC = fs.readFileSync(resolveDriverFile(DIR, 'main_page.html'), 'utf8');
 const APP = fs.readFileSync(resolveDriverFile(DIR, 'app.js'), 'utf8');
 let passed = 0, failed = 0;
 function assert(c, l) { if (c) { passed++; console.log('PASS: ' + l); } else { failed++; console.log('FAIL: ' + l); } }
+const extracted = {}; // makeEnv picks the same functions every time; splitting the whole page for each took most of the run
 function extractFunction(source, name) {
+  if (source === SRC && extracted[name]) return extracted[name];
+  const text = findFunction(source, name);
+  if (source === SRC) extracted[name] = text;
+  return text;
+}
+function findFunction(source, name) {
   const lines = source.split('\n'); const raw = (l) => l.replace(/\r$/, '');
   const a = lines.findIndex((l) => raw(l).indexOf('function ' + name + '(') === 0);
   if (a === -1) throw new Error('function not found: ' + name);

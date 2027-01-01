@@ -7,7 +7,7 @@
 //  - no step, in any unit, shows a raw key, enum word, flag name or the other unit
 // Usage: node walk_comfort.mjs <wizdrive_host.exe>
 import { openWalk, check } from './edgewalk.mjs';
-import { failCount } from './hostlib.mjs';
+import { failCount, driveLimit } from './hostlib.mjs';
 import { loadWizard, zoneFor } from './pagevm.mjs';
 import { killAllEdgeProfiles } from './cdp.mjs';
 const exe = process.argv[2];
@@ -152,6 +152,7 @@ async function walk(unit, port, blank) {
   } catch (e) { check(false, label + ': EXCEPTION ' + e.message); console.log(e.stack); }
   finally { w.stop(); }
 }
+driveLimit(300); // the long walk is over 60 s of page waits on a quiet PC; 90 s was too tight on a busy one
 killAllEdgeProfiles();
 await Promise.all([walk('F', 9346), walk('C', 9347), walk('C', 9348, true)]);
 killAllEdgeProfiles();

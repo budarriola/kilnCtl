@@ -19,7 +19,7 @@ export async function launch(port = 9333) {
   const p = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     ['--headless=new', `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', `--user-data-dir=${prof}`, '--no-first-run', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
   let ws;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 120; i++) { // up to 60 s: a busy PC can need more than 30 s
     try {
       const l = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
       const pg = l.find(x => x.type === 'page');

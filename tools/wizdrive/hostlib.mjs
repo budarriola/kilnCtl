@@ -59,4 +59,10 @@ export const check = (c, m) => { if (!c) { fails++; console.log('FAIL: ' + m); }
 export const failCount = () => fails;
 
 // a drive that hangs (a refused save that never answers) must fail, not wait for the caller's timeout
-setTimeout(() => { console.log('FAIL: drive timeout after 90 s'); process.exit(1); }, 90000).unref();
+let driveTimer;
+export const driveLimit = (s) => {
+  clearTimeout(driveTimer);
+  driveTimer = setTimeout(() => { console.log('FAIL: drive timeout after ' + s + ' s'); process.exit(1); }, s * 1000);
+  driveTimer.unref();
+};
+driveLimit(90);
