@@ -2018,6 +2018,11 @@ function renderInheritedSummaryText(div, terminalIdx, directSrcIdx) {
       : (ctlTermIdx === zi ? " (this zone's own control). Read-only here -- switch this zone to Custom below to edit its control."
         : ' (control from zone ' + (ctlTermIdx + 1) + '). Read-only here -- edit it on zone ' + (terminalIdx + 1) +
           ' (control on zone ' + (ctlTermIdx + 1) + '), or switch this zone to Custom below.'));
+  /* LEFTOVERS-1 (OFFSETWARN): this zone's own calibration offset (per sensor, never inherited: Save posts the field of its own hidden stack) is still over 25 C
+     with its fields hidden: the same note as beside the field. */
+  var calEl = !selfJ7 && div.querySelector('.customStack .cal');
+  var calNote = (calEl && window.kcCalOffset && window.kcUnit) ? window.kcCalOffset.note(window.kcUnit.readInput(calEl, 'delta')) : '';
+  if (calNote) summary.textContent += ' This zone: ' + calNote;
 }
 
 // Shows/hides the read-only summary vs the editable .customStack for zone k

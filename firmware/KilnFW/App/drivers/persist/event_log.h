@@ -114,6 +114,12 @@ typedef enum {
      * Written once per zone when the executor's weld notice gains the zone's bit; the notice and the event are reports only. */
     EVENT_CODE_FIRING_WELD = 12,
 
+    /* LEFTOVERS-1: a zone's thermocouple was lost and the firing rode through on its neighbours (TC_LOST) and came back (TC_BACK). WARN / INFO, `zone` = that zone. TC_LOST arg 0, note "tc lost z2";
+     * TC_BACK arg = seconds without the thermocouple, note "tc back z2 7m" (telemetry_format_tc_ride_note). Written by the telemetry task from the status poll (never by the executor task), once per episode,
+     * and at most once per zone per 10 minutes (a loose contact cannot flood the log); a back is written only for a lost that was written. */
+    EVENT_CODE_FIRING_TC_LOST = 13,
+    EVENT_CODE_FIRING_TC_BACK = 14,
+
     EVENT_CODE_TUNE_STARTED = 16,
     EVENT_CODE_TUNE_DONE = 17,
     EVENT_CODE_TUNE_ABORTED = 18,

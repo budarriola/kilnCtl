@@ -6,6 +6,7 @@
  * split this is one piece of. */
 
 #include "profile_executor_internal.h"
+#include "profile_plan_remaining.h"
 
 #include <math.h>
 
@@ -574,4 +575,24 @@ uint8_t profile_executor_plan_warm_relays(const profile_t *p, const profile_warm
         }
     }
     return n;
+}
+
+/* LEFTOVERS-1: the time the start check plans a firing for, from the kiln's present temperature: the warm start's own entry
+ * (profile_executor_plan_warm_start) and the plan still to come from there (profile_plan_remaining.h), the same two the
+ * executor and the dashboard use. coolest_c is the coolest driving zone's reading; not finite: room temperature. -1 = not known
+ * (a segment without a rate or an open hold). Pure. */
+int64_t profile_executor_plan_start_total_s(const profile_t *p, float coolest_c)
+{
+    if (p == NULL || p->segment_count == 0) {
+        return -1;
+    }
+    const float cur_c = isfinite(coolest_c) ? coolest_c : FALLBACK_AMBIENT_C;
+    const profile_warm_start_plan_t plan = profile_executor_plan_warm_start(p, cur_c);
+    const bool warm = plan.warm_started && plan.entry_segment_index < p->segment_count;
+    const uint8_t entry = warm ? plan.entry_segment_index : 0u;
+    float total = 0.0f;
+    bool known = false; /* not warm: the whole plan from the kiln's own temperature */
+    (void)profile_plan_remaining_ex(p->segments, p->segment_count, entry, warm && plan.entry_dwelling, warm ? plan.entry_target_c : cur_c,
+                                    (float)p->segments[entry].dwell_min * 60.0f, NULL, 0, &total, &known);
+    return known ? (int64_t)(total + 0.5f) : -1;
 }

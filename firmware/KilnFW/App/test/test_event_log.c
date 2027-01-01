@@ -158,6 +158,7 @@ static void test_witness_codes(void)
     TEST_CHECK(EVENT_CODE_FIRING_LEADBACK_DEFER == 11, "LEADBACK review: the deferral event code is the documented 11 (the Python decoder names it LEADBACK_DEFER)");
     TEST_CHECK(EVENT_CODE_FIRING_WELD == 12, "WELD-REPORT: the stuck-relay event code is the documented 12 (the Python decoder names it WELD)");
     TEST_CHECK(EVENT_CODE_FIRING_G4_FOLLOW == 10, "g4follow: the hand-off event code is the documented 10 (the Python decoder names it G4_FOLLOW)");
+    TEST_CHECK(EVENT_CODE_FIRING_TC_LOST == 13 && EVENT_CODE_FIRING_TC_BACK == 14, "LEFTOVERS-1: the thermocouple ride-through event codes are the documented 13 and 14 (the Python decoder names them)");
     const struct { int code; int32_t arg; const char *note; } c[3] = {
         {EVENT_CODE_FIRING_WITNESS, (int32_t)((95u << 16) | 80u), "05H 320 -14.3r"},
         {EVENT_CODE_FIRING_WITNESS_LEARN, -35, "z2 +9.0 big"},

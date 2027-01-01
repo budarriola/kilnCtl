@@ -123,15 +123,19 @@ const run = (o) => Object.assign({ state: 'running', profile_id: 3, limit_h: 36,
       const c = load(role);
       const log = [];
       Object.assign(c, { zonesCache: {}, lastWatchdogPanicDisabled: false, WATCHDOG_CFG_FIRING_WARNING_JS: '', lastExecStatus: { limit_h: 36 }, offZoneStartLine: () => '', pollExec() {}, redirectToReadinessIfBlocked() {},
-        startAdviceJson: () => Promise.resolve(planned === null ? null : { total_planned_s: planned }),
-        fetch: (url, q) => { log.push('POST ' + url + ' ' + q.body); return Promise.resolve(/display_power/.test(url) && o.refuse ? { ok: false, text: () => Promise.resolve('no') } : { ok: true, text: () => Promise.resolve('{}'), json: () => Promise.resolve({ ok: true }) }); } });
+        startAdviceJson: () => Promise.resolve(planned === null ? null : { start_planned_s: planned }),
+        fetch: (url, q) => {
+          if (!q || q.body === undefined) { log.push('GET ' + url); return o.status === null ? Promise.reject(new Error('down')) : Promise.resolve({ ok: true, json: () => Promise.resolve({ state: o.status }) }); }
+          log.push('POST ' + url + ' ' + q.body);
+          if (o.lost && /profile_exec\/start/.test(url)) return Promise.reject(new Error('no answer'));
+          return Promise.resolve(/display_power/.test(url) && o.refuse ? { ok: false, text: () => Promise.resolve('no') } : { ok: true, text: () => Promise.resolve('{}'), json: () => Promise.resolve(o.startRefused && /profile_exec\/start/.test(url) ? { ok: false, error: 'not ready' } : { ok: true }) }); } });
       c.window.kcConfirm = (t, q) => { log.push('ASK ' + t); return Promise.resolve(answers.shift()); };
-      c.window.kcAlert = () => Promise.resolve();
+      const alerts = []; c.window.kcAlert = (t) => { alerts.push(t); return Promise.resolve(); };
       vm.runInContext(flow, c);
       c.proceedToStart(4, 'Glaze');
       if (o.twice) c.proceedToStart(4, 'Glaze');
       await new Promise((r) => setTimeout(r, 20));
-      return { log, posts: log.filter((x) => /^POST/.test(x)), asks: log.filter((x) => /^ASK/.test(x)), c };
+      return { alerts, log, posts: log.filter((x) => /^POST/.test(x)), asks: log.filter((x) => /^ASK/.test(x)), c };
     };
     const SETL = 'POST /api/settings/display_power firing_limit_h=42', GO = 'POST /api/profile_exec/start id=4';
     let r = await start('admin', 40 * 3600 + 1440, [true, true]);
@@ -142,6 +146,17 @@ const run = (o) => Object.assign({ state: 'running', profile_id: 3, limit_h: 36,
     assert(r.posts.join('|') === GO && /would be stopped at the limit/.test(r.asks[1]), 'start: the limit kept: the warning is in the start question');
     r = await start('admin', 40 * 3600 + 1440, [true, true, false], { refuse: true });
     assert(r.posts.join('|') === SETL && r.asks.length === 3 && /could not be raised/.test(r.asks[2]), 'start: the raise failed: asked again, not started behind the back of the user');
+    r = await start('admin', 40 * 3600 + 1440, [true, true], { startRefused: true });
+    assert(r.posts.join('|') === SETL + '|' + GO + '|POST /api/settings/display_power firing_limit_h=36', 'start: raised, then the board refused the start: the old limit goes back (LEFTOVERS-1)');
+    r = await start('admin', 40 * 3600 + 1440, [false, true], { startRefused: true });
+    assert(r.posts.join('|') === GO, 'start: nothing was raised, the start refused: no limit write (LEFTOVERS-1)');
+    const BACK = 'POST /api/settings/display_power firing_limit_h=36';
+    r = await start('admin', 40 * 3600 + 1440, [true, true], { lost: true, status: 'idle' });
+    assert(r.posts.join('|') === SETL + '|' + GO + '|' + BACK && r.log.includes('GET /api/profile_exec'), 'start: no answer, the board says idle: the old limit goes back (LEFTOVERS-1)');
+    r = await start('admin', 40 * 3600 + 1440, [true, true], { lost: true, status: 'running' });
+    assert(r.posts.join('|') === SETL + '|' + GO && !r.alerts.some((t) => /stays raised/.test(t)), 'start: no answer, but the firing runs: the raised limit stays (LEFTOVERS-1)');
+    r = await start('admin', 40 * 3600 + 1440, [true, true], { lost: true, status: null });
+    assert(r.posts.join('|') === SETL + '|' + GO && r.alerts.some((t) => /stays raised to 42 h/.test(t)), 'start: no answer and no status: the limit stays raised and the alert says so (LEFTOVERS-1)');
     r = await start('none', 40 * 3600 + 1440, [true]);
     assert(r.asks.length === 1 && /longer than the 36 h limit/.test(r.asks[0]) && r.posts.join('|') === GO, 'start: logged out: one question, with the warning');
     r = await start('admin', null, [true]);

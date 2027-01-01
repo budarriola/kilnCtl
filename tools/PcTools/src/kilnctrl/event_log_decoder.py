@@ -105,6 +105,8 @@ class FiringCode(IntEnum):
     LEADBACK_DEFER = 11  # LEADBACK round 3: a finish-short verdict was deferred (lead back-off off for the run); zone = the zone of the verdict, note "lb off z2" (or "creep z2": the zone still creeps toward its peak, PLATEAU-KNIFE)
     WELD = 12  # WELD-REPORT: a heater relay found stuck on (current with every zone relay off, at a refused start or at the end of a firing); ERROR, zone = that zone, note "weld z2"
     G4_FOLLOW = 10  # g4follow: guard 4 handed a zone that stopped climbing to a peer; zone = that zone, note "g4 stall z2>z1"
+    TC_LOST = 13  # LEFTOVERS-1: a thermocouple was lost and the firing rode through on its neighbours; zone = that zone, note "tc lost z2"
+    TC_BACK = 14  # LEFTOVERS-1: the thermocouple is back; arg = seconds without it, note "tc back z2 7m"
 
 
 class AutotuneCode(IntEnum):

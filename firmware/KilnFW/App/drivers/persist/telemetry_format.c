@@ -204,6 +204,48 @@ size_t telemetry_format_g4_follow_note(char *out, size_t cap, int zone1, int fol
     return ((size_t)n < cap) ? (size_t)n : cap - 1u;
 }
 
+void telemetry_tc_ride_reset(telemetry_tc_ride_t *st)
+{
+    if (st != NULL) memset(st, 0, sizeof(*st));
+}
+
+int telemetry_tc_ride_step(telemetry_tc_ride_t *st, bool riding, uint32_t now_s, uint32_t *out_dur_s)
+{
+    if (st == NULL) return TELEMETRY_TC_RIDE_NONE;
+    if (riding && !st->riding) {
+        st->riding = true;
+        st->start_s = now_s;
+        st->logged = !st->ever_logged || now_s < st->last_logged_s || (now_s - st->last_logged_s) >= TELEMETRY_TC_RIDE_MIN_GAP_S;
+        if (st->logged) {
+            st->ever_logged = true;
+            st->last_logged_s = now_s;
+            return TELEMETRY_TC_RIDE_LOST;
+        }
+    } else if (!riding && st->riding) {
+        const bool was = st->logged;
+        st->riding = false;
+        st->logged = false;
+        if (was) {
+            if (out_dur_s != NULL) *out_dur_s = now_s >= st->start_s ? now_s - st->start_s : 0u;
+            return TELEMETRY_TC_RIDE_BACK;
+        }
+    }
+    return TELEMETRY_TC_RIDE_NONE;
+}
+
+size_t telemetry_format_tc_ride_note(char *out, size_t cap, int zone1, int32_t dur_s)
+{
+    if (out == NULL || cap == 0) return 0;
+    if (zone1 < 1 || zone1 > 99) zone1 = 0;
+    int n;
+    if (dur_s < 0) n = snprintf(out, cap, "tc lost z%d", zone1);
+    else if (dur_s < 60) n = snprintf(out, cap, "tc back z%d %lds", zone1, (long)dur_s);
+    else if (dur_s < 3600) n = snprintf(out, cap, "tc back z%d %ldm", zone1, (long)(dur_s / 60));
+    else n = snprintf(out, cap, "tc back z%d %ldh%ldm", zone1, (long)(dur_s / 3600), (long)((dur_s % 3600) / 60));
+    if (n < 0) { out[0] = '\0'; return 0; }
+    return ((size_t)n < cap) ? (size_t)n : cap - 1u;
+}
+
 bool telemetry_leadback_event_due(bool *prev, bool deferred, bool running)
 {
     if (prev == NULL) return false;

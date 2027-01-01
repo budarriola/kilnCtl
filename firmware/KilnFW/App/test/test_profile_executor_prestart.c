@@ -9819,6 +9819,25 @@ static void test_stepclock_plan_warm_relays(void)
     TEST_CHECK(stepclock_only(&p, &pl, 0, 55u * 60u), "a blocking ON step that ends inside a longer ON step does not end it");
 }
 
+/* LEFTOVERS-1: the start check plans from the present kiln temperature and the step a hot start joins, not from 20 C. */
+static void test_leftovers1_start_plan_from_present(void)
+{
+    TEST_SECTION("start check plan: from the present temperature, the warm start's entry step (LEFTOVERS-1)");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.segment_count = 2;
+    p.zone_mask = 1;
+    p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 60);   /* 20 -> 600 C at 100 C/h (5 h 48 min) + 60 min */
+    p.segments[1] = zone_ramp_seg(1000.0f, 100.0f, 0);   /* 600 -> 1000 C: 4 h */
+    const int64_t cold = 20.0 > 0 ? (int64_t)((580.0 / 100.0 * 3600.0) + 3600.0 + 4.0 * 3600.0 + 0.5) : 0;
+    TEST_CHECK(profile_executor_plan_start_total_s(&p, 20.0f) == cold, "a cold kiln plans the whole firing");
+    TEST_CHECK(profile_executor_plan_start_total_s(&p, NAN) == cold, "no reading: from room temperature");
+    TEST_CHECK(profile_executor_plan_start_total_s(&p, 700.0f) == 3 * 3600, "a kiln at 700 C joins ramp 2 mid-way: 300 C at 100 C/h left");
+    TEST_CHECK(profile_executor_plan_start_total_s(&p, 700.0f) < cold, "hot start is shorter than the cold plan");
+    p.segments[1].ramp_c_per_hr = 0.0f;
+    TEST_CHECK(profile_executor_plan_start_total_s(&p, 700.0f) == -1, "a step without a rate ahead: not known");
+}
+
 static void test_stepclock_plan_warm_relays_two_relays(void)
 {
     TEST_SECTION("warm-start relay clock -- two relays with overlapping steps, same relay overlap, rate 0 ramp (STEPCLOCK)");
@@ -29470,6 +29489,7 @@ void run_test_profile_executor_prestart(void)
     test_warm_start_ended_relay_step_stays_off();
     test_stepclock_plan_warm_relays();
     test_stepclock_plan_warm_relays_two_relays();
+    test_leftovers1_start_plan_from_present();
     test_stepclock_leading_step_cold_and_hot();
     test_warm_start_reached_dwell_is_not_shortened();
     test_run_refuses_cone10_profile_on_80c_zone();

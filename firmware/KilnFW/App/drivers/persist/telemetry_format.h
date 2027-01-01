@@ -120,6 +120,23 @@ size_t telemetry_format_j7_end_note(char *out, size_t cap, const char *existing,
  * (always NUL-terminated; 0 when cap is 0). A zone outside 1..99 is written as 0. */
 size_t telemetry_format_g4_follow_note(char *out, size_t cap, int zone1, int follow1);
 
+/* LEFTOVERS-1: thermocouple ride-through episodes for the event log. One per zone; `riding` = the status poll shows the zone riding through on a lost thermocouple. step() returns TELEMETRY_TC_RIDE_NONE,
+ * _LOST (write TC_LOST now) or _BACK (write TC_BACK, *out_dur_s = seconds without the thermocouple). A lost is written at most once per TELEMETRY_TC_RIDE_MIN_GAP_S per zone (a loose contact cannot flood the log);
+ * the back follows only a written lost. now_s is any monotonic seconds (the run's elapsed time). reset() at every run start/end. */
+#define TELEMETRY_TC_RIDE_MIN_GAP_S 600u
+enum { TELEMETRY_TC_RIDE_NONE = 0, TELEMETRY_TC_RIDE_LOST = 1, TELEMETRY_TC_RIDE_BACK = 2 };
+typedef struct {
+    bool     riding;
+    bool     logged;       /* the lost of this episode was written */
+    bool     ever_logged;
+    uint32_t start_s;
+    uint32_t last_logged_s;
+} telemetry_tc_ride_t;
+void telemetry_tc_ride_reset(telemetry_tc_ride_t *st);
+int telemetry_tc_ride_step(telemetry_tc_ride_t *st, bool riding, uint32_t now_s, uint32_t *out_dur_s);
+/* "tc lost z2" (dur_s < 0) or "tc back z2 45s" / "z2 7m" / "z2 1h7m". Always NUL-terminated within cap. */
+size_t telemetry_format_tc_ride_note(char *out, size_t cap, int zone1, int32_t dur_s);
+
 /* LEADBACK (second review L1): the deferral event (EVENT_CODE_FIRING_LEADBACK_DEFER) is due once per deferral. `*prev` is the deferral flag seen at the last poll (updated here, in every state); due = the flag
  * newly set while the run is RUNNING. A pause does not clear the flag, so it is not written again after it; the next run start clears the flag and re-arms it. */
 bool telemetry_leadback_event_due(bool *prev, bool deferred, bool running);

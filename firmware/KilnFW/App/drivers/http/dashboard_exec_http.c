@@ -351,6 +351,10 @@ esp_err_t profile_plan_get_handler(httpd_req_t *req)
     int64_t total_s = profile_feasibility_plan_curve(p.segments, p.segment_count, start_c, points,
                                                      PLAN_MAX_POINTS, &point_count);
 
+    /* LEFTOVERS-1: what the start check plans from the kiln's present temperature: in every state but a run in progress (after a firing the state stays done / faulted, and that is when a hot start happens). */
+    const bool run_active = st->state == PROFILE_EXEC_RUNNING || st->state == PROFILE_EXEC_PAUSED;
+    const int64_t start_s = run_active ? total_s : profile_executor_start_plan_s(&p);
+
     char name_escaped[sizeof(p.name) * 2 + 1];
     json_escape(p.name, name_escaped, sizeof(name_escaped));
 
@@ -378,9 +382,15 @@ esp_err_t profile_plan_get_handler(httpd_req_t *req)
                      name_escaped);
     o = (n < 0 || (size_t)n >= json_cap) ? json_cap - 1 : (size_t)n;
     if (total_s < 0) {
+        n = snprintf(json + o, json_cap - o, "null,\"start_planned_s\":");
+    } else {
+        n = snprintf(json + o, json_cap - o, "%lld,\"start_planned_s\":", (long long)total_s);
+    }
+    if (n > 0 && (size_t)n < json_cap - o) o += (size_t)n;
+    if (start_s < 0) {
         n = snprintf(json + o, json_cap - o, "null,\"points\":[");
     } else {
-        n = snprintf(json + o, json_cap - o, "%lld,\"points\":[", (long long)total_s);
+        n = snprintf(json + o, json_cap - o, "%lld,\"points\":[", (long long)start_s);
     }
     if (n > 0 && (size_t)n < json_cap - o) o += (size_t)n;
     for (size_t i = 0; i < point_count; i++) {
