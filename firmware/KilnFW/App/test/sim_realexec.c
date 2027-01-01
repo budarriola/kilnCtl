@@ -703,6 +703,10 @@ static bool rx_fire(const rx_row_t *row, rx_fault_t fault, int fault_zone, float
     if (!sim_kiln_preset_owner(&p, &s_pc)) { printf("preset failed\n"); return false; }
     for (int i = 0; i < s_pc.zone_count; i++) s_pc.zone[i].plant.heater_power_w /= (float)rx_ct_of_t(1105.0);
     if (getenv("RX_PRESET") && getenv("RX_PWR_X")) for (int i = 0; i < s_pc.zone_count; i++) s_pc.zone[i].plant.heater_power_w *= (float)atof(getenv("RX_PWR_X")); /* C10G4 review: a preset ignored RX_PWR_X (its power is not in p.power_w), so the 100/90/80/70 % preset rows were one firing; the ownerkiln path scaled p above */
+    if (getenv("RX_ZMASS_X") && s_pc.ok4.on) { /* REHEARSAL study (sim only, default off): RX_ZMASS_X=a,b,c bottom/middle/top multiplies that zone's share of the internal mass and of the slow store (ware loaded unevenly); ownerkiln plants only */
+        double zx[3] = {1.0, 1.0, 1.0}; sscanf(getenv("RX_ZMASS_X"), "%lf,%lf,%lf", &zx[0], &zx[1], &zx[2]);
+        for (int zi = 0; zi < 3; zi++) s_pc.ok4.mass_share[zi] *= zx[zi];
+    }
     s_pc.sensor_noise_c = 0.3f;
     /* stuckhold robustness switches (default off): RX_NOISE_C=<p2p C> replaces the 0.3 C sensor noise; RX_SUPPLY_AMP=<f> [RX_SUPPLY_SEED=<n>] turns on the plant's mains random walk (std f after 1 h, clamped +-2f) */
     if (getenv("RX_NOISE_C")) s_pc.sensor_noise_c = (float)atof(getenv("RX_NOISE_C"));
