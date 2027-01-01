@@ -122,7 +122,9 @@ with relays off; place 300 s, amps, result and review 120 s each; 30 min backsto
 is always available except while settling or committing. The run token is kept per tab in `sessionStorage`; Refresh adopts it
 and leaving the step during a run asks to cancel. If the Pico rejects the values, nothing is changed; if it acked but the
 read-back failed, the page says to re-read; if an unstage fails, the ESP latches every other config write until the Pico
-reboots or a CT setup commit succeeds. Do not duplicate any bound or rejection text: the page renders what the firmware says.
+reboots or a CT setup commit succeeds. Do not duplicate any bound or rejection text.
+
+Words on the screen: each screen says, in short plain sentences, what the user does now, what the kiln does now (which heater is on, for about 12 s), what to read on the clamp meter (amps, around ONE single wire, not the whole cable) and what comes next. The danger note (do not open the electrical box if you are not used to working in it; ask an electrician) stays on the first screen and on the no-sensor-found screen. Raw terms (CT channel numbers, mV, A_fs, zero, board states, the firmware's own reason and warning texts, the live sensor table, the old and new values of the review) sit in a closed "Technical details" part of the widget. A board text that reaches the user as a refusal is shown as a plain sentence followed by the firmware's reason; in every other case only the plain sentence is shown and the board text is in the details. The safety page does not mount this widget; it only links to it from the manual Advanced commissioning.
 
 ## 7. How to test it
 

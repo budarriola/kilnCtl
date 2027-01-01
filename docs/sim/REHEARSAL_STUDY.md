@@ -59,3 +59,22 @@ Every event finishes: pause 10 min at 500 C, lid open 2 min at 300 C (0.2 of the
 
 ## Limits
 Min-on 10 s is not in the harness (the executor falls back to its default window); ownerkiln and ownerkiln3 disagree above cone 04 (ownerkiln3 is the later fit to the whole cooldown and its candle overshoot is 5x smaller); bench webcam and real ware are not modelled; the hold length and the lid size are assumptions. Only change outside data: `RX_ZMASS_X` in `sim_realexec.c` (default off).
+
+## Cone 6 recipe (measured only, no firmware change)
+82 rows (`data/rehearsal/rows_R1.csv`, `rows_R2.csv`), settings L, 25 C start, cone error against cone 6 per zone (bottom / middle / top). "Peak solved" = peak lowered so the plan's heat work is cone 6 (1212.8 C at 10 min); "same peak" = that peak kept, only the hold longer.
+
+**Why the top is cool.** Its heater runs at 100 % duty through the whole last ramp and ends 28 C (ok3) to 40 C (ok5) below the plan. The hold then ends early on the median zone's heat work (40 s of 10 min on ok3, 0 s on ok5), so a longer hold with a solved peak changes nothing. The zone spread stays 0.8 (ok3) to 1.0 (ok5) cone in every recipe: a power limit, not a program setting.
+
+| recipe | ok3 nom bot/mid/top | h | ok5 nom | h | ok3 high top | ok3 low top |
+|---|---|---|---|---|---|---|
+| 10 min, peak solved (today) | +0.05 +0.28 -0.53 | 13.4 | -0.26 +0.18 -0.84 | 18.0 | -1.56 | -0.52 |
+| 60 min, peak solved | +0.07 +0.27 -0.53 | 13.7 | -0.20 +0.20 -0.77 | 19.4 | -1.45 | -0.29 |
+| last ramp 25 C/h, 10 min | +0.13 +0.25 -0.65 | 13.8 | -0.17 +0.20 -0.74 | 17.6 | -1.40 | -0.13 |
+| 12 min, same peak | +0.14 +0.37 -0.43 | 13.6 | -0.17 +0.27 -0.75 | 18.1 | -1.47 | -0.42 |
+| **15 min, same peak** | +0.27 +0.50 -0.30 | 13.8 | -0.04 +0.40 -0.63 | 18.3 | -1.41 | -0.27 |
+| **20 min, same peak** | +0.47 +0.70 -0.09 | 14.1 | +0.15 +0.60 -0.44 | 18.5 | -1.21 | -0.06 |
+| 30 min, same peak | +0.82 +1.04 +0.26 | 14.6 | +0.50 +0.95 -0.11 | 19.1 | -0.83 | +0.23 |
+
+**No recipe puts all three zones within 0.35 on both nominal plants.** Best is the plain change "same peak, hold 15 min": worst zone 0.50 (ok3) / 0.63 (ok5) against 0.53 / 0.84 today, 0.3 h longer, middle zone 0.2 cone hotter. 20 min trades the top for the middle (+0.6..+0.7). Load x1.25 / x1.5 at 15 min: worst 0.41 / 0.67 (ok3), 0.63 / 0.65 (ok5); seeds within 0.01. A cone 5 plan has the same spread and ends 1.6-1.8 cone below cone 6. A slower last ramp does not help.
+
+**Potter sees** (15 min, nominal): cone 6 in the top zone bends 0.3 (ok3) to 0.6 (ok5) cone late, the middle 0.4-0.5 early; cone 7 stays upright. On ok3 high the top stays 1.4 cone cool. Limits: one start, no real ware.

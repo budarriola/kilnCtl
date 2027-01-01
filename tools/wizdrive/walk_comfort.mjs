@@ -120,6 +120,18 @@ async function scanWalk(w, unit, tag) {
   }
   check(bad === 0, L + ': no step shows a raw key, enum word, flag name or the other unit (' + texts.length + ' screens read, ' + texts.reduce((a, b) => a + String(b[1]).length, 0) + ' characters)');
 }
+// The clamp-meter sensor setup (step 8) on a kiln with current sensors fitted: its first screen (the widget has no run yet,
+// the stand-in does not drive the clamp-meter flow) is read with the same raw-word scan, and must carry the plain words.
+async function sensorScan(w, unit) {
+  const L = 'scan sensor setup ' + (unit === 'F' ? 'in F' : 'in C');
+  await w.h.post('/api/safety/commissioning', 'id=265&value=1&commit=1');
+  await w.nav(); await w.go(7); await w.E.sleep(1500);
+  const t = String(await w.ev('var e=document.getElementById("s7CtSetupHost"); return e ? e.innerText : "";'));
+  let bad = 0;
+  for (const [re, what] of BAD) { const m = t.match(re); if (m) { bad++; console.log('  ' + L + ': shows ' + what + ': "' + m[0] + '"'); } }
+  check(t.length > 200 && /ONE single wire/.test(t) && /electrician/.test(t) && /Start the sensor setup/.test(t), L + ': the widget shows its plain first screen (' + t.length + ' characters)');
+  check(bad === 0, L + ': no raw key, enum word, flag name or code slip in the sensor setup');
+}
 async function walk(unit, port, blank) {
   const label = 'comfort ' + unit + (blank ? ' blank kiln' : '');
   const w = await openWalk(exe, port, label);
@@ -127,6 +139,7 @@ async function walk(unit, port, blank) {
     if (!blank) await ownerKiln(w.h, unit);
     if (unit === 'F' && !blank) { await nextWalk(w); await leaveWalk(w); await tzWalk(w); await estopWalk(w); }
     await scanWalk(w, unit, (unit === 'F' ? 'in F' : 'in C') + (blank ? ' on a blank kiln' : ''));
+    if (!blank) await sensorScan(w, unit);
   } catch (e) { check(false, label + ': EXCEPTION ' + e.message); console.log(e.stack); }
   finally { w.stop(); }
 }

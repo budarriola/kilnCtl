@@ -1993,7 +1993,7 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
     const ctx = loadPageScript(noopFetch, '#step=7');
     const rec = { asked: [], cancelled: 0, stopped: 0 };
     ctx.window.kcConfirm = (m) => { rec.asked.push(m); return Promise.resolve(answer); };
-    ctx.window.kcCtCommission = { leaveMessage: 'Leaving this step cancels CT setup. Leave?' };
+    ctx.window.kcCtCommission = { leaveMessage: 'Leaving this step cancels the sensor setup, switches any heater off and saves nothing. Leave?' };
     return runMicrotasks().then(() => {
       ctx.step7Cc = { isActive: () => active, cancelRun: () => { rec.cancelled++; return Promise.resolve(); }, stop: () => { rec.stopped++; } };
       return { ctx, rec };
@@ -2003,7 +2003,7 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
     const before = ctx.gRenderNavCount;
     ctx.window.location.hash = ''; // the navigation already changed the hash when the listener runs
     return ctx.gRenderTarget('overview').then(() => {
-      assert(rec.asked.length === 1 && /Leaving this step cancels CT setup\. Leave\?/.test(rec.asked[0]), 'leaving step 8 with a live run asks the operator');
+      assert(rec.asked.length === 1 && /Leaving this step cancels the sensor setup, switches any heater off and saves nothing\. Leave\?/.test(rec.asked[0]), 'leaving step 8 with a live run asks the operator');
       assert(rec.cancelled === 0 && ctx.gRenderNavCount === before && ctx.window.location.hash === '#step=7',
         'answering No stays on step 8: nothing cancelled, nothing rendered, hash restored');
     });

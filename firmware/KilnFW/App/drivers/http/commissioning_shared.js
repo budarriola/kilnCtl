@@ -536,6 +536,7 @@
   var CC_HEAT_STATES = { sampling_off: 1, energized: 1, sampling_on: 1 };
   var CC_WAIT_STATES = { await_place: 1, await_amps: 1, step_result: 1, review: 1 };
   var CC_TOKEN_KEY = 'kcCtSetupToken';
+  var STEP_WORDS = { ok: 'measured', skipped: 'skipped', no_ct: 'no current sensor found', ambiguous: 'could not tell which sensor', bad: 'measurement not usable', pending: 'not measured yet' };
   function ccEsc(x) {
     return String(x === undefined || x === null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
@@ -561,14 +562,18 @@
       canStop: false, canHeat: false, canSkip: false, canRetry: false, canSave: false, saveKind: '', lastStep: false,
       showTable: false, blocked: false, blockReason: '', warnings: [],
       step: -1, stepCount: 0, cur: null, ch: -1, retryStep: -1, liveRows: false, review: [], steps: [], unheated: [], skipped: [],
-      zoneCtChanges: [], waitLeftS: 0, ampsPending: null, keepOpen: false };
+      zoneCtChanges: [], waitLeftS: 0, ampsPending: null, keepOpen: false, tech: [] };
+    var NL = '\n';
+    var ph0 = st && st.mode === 'commission' ? String(st.state || 'idle') : 'idle';
     if (!st || st.ok === false || st.mode !== 'commission') {
-      v.text = (st && st.ok === false && st.reason) ? String(st.reason) :
-        'CT setup measures each heated relay\'s CT with your clamp meter, then writes every CT\'s gain and zero offset in one go. ' +
-        'Have a clamp meter ready. Heat is only switched on when you press the Heat button, for about 12 s per relay.';
+      v.text = 'Use this to teach the kiln what its current sensors read, with your clamp meter (a clamp-on ammeter that shows amps). You need one.' + NL +
+        'What happens: one heater at a time, the kiln switches that heater on by itself for about 12 seconds and then off. A heater only goes on when you press its Heat button. ' +
+        'You put your clamp meter around ONE single wire of that heater (not the whole cable) and read the amps. Nothing is saved until the end, when you check the list and confirm.' + NL +
+        'Safety: you work near live wires. Clamp only around a wire you can reach safely. Do not open the electrical box if you are not used to working in it; ask an electrician.';
+      if (st && st.ok === false && st.reason) v.tech.push('Kiln message: ' + String(st.reason));
       return v;
     }
-    var ph = String(st.state || 'idle');
+    var ph = ph0;
     v.phase = ph;
     v.active = !!CC_ACTIVE[ph];
     v.steps = st.steps || [];
@@ -581,11 +586,13 @@
     v.waitLeftS = (CC_WAIT_STATES[ph] && typeof st.wait_left_s === 'number' && st.wait_left_s > 0) ? Math.ceil(st.wait_left_s) : 0;
     v.ampsPending = (typeof st.amps_pending === 'number' && isFinite(st.amps_pending)) ? st.amps_pending : null;
     v.zoneCtChanges = ccZoneCtChanges(st);
+    v.tech.push('Board state: ' + ph + (st.fail_kind ? ' (' + st.fail_kind + ')' : ''));
+    if (st.reason) v.tech.push('Board reason: ' + String(st.reason));
     if (v.active && st.own === false) {
       /* Another tab or page owns the run: read-only, no action buttons at all. */
       v.foreign = true;
       v.canStart = false;
-      v.text = 'CT setup is running in another tab or page. Finish or cancel it there.';
+      v.text = 'The sensor setup is running in another tab or page. Finish or cancel it there.';
       return v;
     }
     v.canStart = !v.active;
@@ -595,7 +602,7 @@
     v.keepOpen = v.active;
     v.lastStep = v.stepCount > 0 && v.step + 1 >= v.stepCount;
     var reason = String(st.reason || '');
-    var cur = v.cur, zone = cur ? cur.zone : '?', ch = cur && typeof cur.ch === 'number' ? cur.ch : -1;
+    var cur = v.cur, ch = cur && typeof cur.ch === 'number' ? cur.ch : -1;
     v.ch = ch;
     var relay = cur ? cur.relay_label : '';
     var stepOf = 'Step ' + (v.step + 1) + ' of ' + v.stepCount;
@@ -604,54 +611,82 @@
     v.liveRows = ph === 'zero' || ph === 'await_place' || !!CC_HEAT_STATES[ph] || ph === 'await_amps' || ph === 'step_result';
     var bad = cur && (cur.status === 'no_ct' || cur.status === 'ambiguous' || cur.status === 'bad');
     var riseTxt = (cur && ch >= 0 && cur.rise_mv && typeof cur.rise_mv[ch] === 'number') ? ccNum(cur.rise_mv[ch], 0) : 'n/a';
+    if (cur) {
+      v.tech.push(stepOf + ': zone ' + cur.zone + ', ' + relay + ', status ' + cur.status + ', CT ' + ch + ', rise ' + riseTxt + ' mV, clamp ' +
+        ccNum(cur.i_ref_a, 2) + ' A, A_fs ' + ccNum(cur.a_fs_old, 2) + ' -> ' + ccNum(cur.a_fs, 2) + ' A per V RMS' + (cur.note ? ', note: ' + cur.note : ''));
+    }
+    var lastTxt = v.lastStep
+      ? 'This is the last heater: Save and continue then shows what will be saved and asks you to confirm before anything is written.'
+      : 'Save and continue then moves on to the next heater.';
     if (ph === 'zero') {
-      v.text = 'Measuring each CT\'s zero offset with every heater off. Do not put the clamp meter on anything yet.';
+      v.text = 'Now you: wait, and do not put your clamp meter on a wire yet.' + NL +
+        'The kiln: all heaters are off. It is measuring the resting value of its current sensors, which takes a few seconds.' + NL +
+        'Next: you are asked to put your clamp meter on the first heater\'s wire.';
     } else if (ph === 'await_place') {
-      v.text = stepOf + ': ' + who + ', ' + relay + '. Put the clamp meter around ONE wire leaving contactor ' + ccContactor(relay) +
-        '. Use HOLD/MAX if your meter has it. Then press Heat ' + who + ' now: the zone is on for about 12 s and switches off by itself.';
+      v.text = stepOf + ': ' + who + ', ' + relay + '.' + NL +
+        'Now you: open the jaws of your clamp meter and close them around ONE single wire leaving contactor ' + ccContactor(relay) +
+        ' (one wire, not the whole cable). Set the meter to amps. Use HOLD/MAX if your meter has it. Then press "Heat ' + who + ' now".' + NL +
+        'The kiln: nothing is on yet. After you press the button, this heater is on for about 12 seconds and then switches off by itself.' + NL +
+        'Cannot reach this wire, or there is no such heater? Press "Skip this heater".';
       v.canHeat = true; v.canSkip = true;
     } else if (ph === 'sampling_off') {
-      v.text = 'Measuring with ' + who + ' off. Keep the clamp meter in place. You may type the reading now; you will be asked to confirm it when the heat is off.';
+      v.text = stepOf + ': ' + who + '.' + NL +
+        'Now you: keep the clamp meter on the wire. You may type the number already; you will be asked to confirm it when the heater is off.' + NL +
+        'The kiln: the heater is still off and the kiln is measuring for a few seconds. Then it switches the heater on by itself for about 12 seconds.';
     } else if (ph === 'energized' || ph === 'sampling_on') {
-      v.text = Who + ' is ON: ' + (typeof st.on_left_s === 'number' ? st.on_left_s : '?') + 's left. Read the clamp meter now. ' +
-        'You may type the reading now; you will be asked to confirm it when the heat is off.';
+      v.text = Who + ' is ON: ' + (typeof st.on_left_s === 'number' ? st.on_left_s : '?') + ' s left, then it switches off by itself.' + NL +
+        'Now you: read the number (amps) on your clamp meter now. You may type it in the box; you will be asked to confirm it when the heater is off.' + NL +
+        'Something wrong? Press "Cancel and switch heater off".';
     } else if ((ph === 'await_amps' || ph === 'step_result') && bad) {
-      var why = cur.note ? (' ' + cur.note) : '';
-      if (cur.status === 'no_ct') v.text = 'Heat is off. No CT saw enough current for ' + who + '.' + why + ' Check the CT is clamped on the right wire, then Repeat, or skip this relay.';
-      else if (cur.status === 'ambiguous') v.text = 'Heat is off. More than one CT saw current for ' + who + '.' + why + ' Repeat, or skip this relay.';
-      else v.text = 'Heat is off. The result for ' + who + ' is not usable.' + why + ' Repeat, or skip this relay.';
+      var tail = ph === 'step_result' ? ' Press Repeat to measure this heater again, or "Skip this heater".' : ' Press Repeat to measure this heater again.';
+      if (cur.status === 'no_ct') {
+        v.text = 'The heater is off. The kiln\'s own current sensors did not notice any current for ' + who + '.' + NL +
+          'Either this heater has no current sensor, or the sensor is not on this heater\'s wire. Do not open the electrical box if you are not used to working in it; ask an electrician.' + NL +
+          (ph === 'step_result' ? 'If this heater has no current sensor, press Save and continue to record that. Otherwise press Repeat or "Skip this heater".' : 'Press Repeat to measure this heater again.');
+      } else if (cur.status === 'ambiguous') {
+        v.text = 'The heater is off. More than one of the kiln\'s current sensors noticed current for ' + who + ', so the kiln cannot tell which one belongs to it.' + NL + tail.trim();
+      } else {
+        v.text = 'The heater is off. The kiln could not use the measurement for ' + who + '. Check that the number you typed is the amps on your clamp meter, measured around one single wire.' + NL + tail.trim();
+      }
       v.canRetry = true; v.canSkip = ph === 'step_result';
       /* no_ct is a finished answer (this relay has no CT): continuing records it as such. */
       if (ph === 'step_result' && cur.status === 'no_ct') { v.canSave = true; v.saveKind = 'next'; }
       v.retryStep = v.step;
     } else if (ph === 'await_amps') {
-      v.text = 'Heat is off. CT ' + ch + ' saw the current (rise ' + riseTxt + ' mV). What did the clamp meter read while ' + who + ' was on? Check the box and press Save and continue.' +
-        (v.lastStep ? ' This is the last step: Save and continue then writes the calibration to the safety processor.' : '');
+      v.text = 'The heater is off. The kiln\'s current sensor noticed the current.' + NL +
+        'Now you: type in the box the number your clamp meter showed while ' + who + ' was on (in amps), then press Save and continue. ' +
+        'If you could not read it, press Repeat to heat this heater again.' + NL + lastTxt;
       v.canSave = true; v.saveKind = 'amps'; v.canRetry = true; v.retryStep = v.step;
     } else if (ph === 'step_result') {
-      v.text = Who + ' is on CT ' + ch + '. Clamp ' + ccNum(cur && cur.i_ref_a, 2) + ' A, rise ' + riseTxt +
-        ' mV, full scale A per V RMS ' + ccNum(cur && cur.a_fs_old, 2) + ' -> ' + ccNum(cur && cur.a_fs, 2) + '. Wrong reading? Correct it, then press Save and continue.' +
-        (v.lastStep ? ' This is the last step: Save and continue then writes the calibration to the safety processor.' : '');
+      v.text = 'The heater is off. The kiln worked out the result for ' + who + ' from the ' + ccNum(cur && cur.i_ref_a, 2) + ' A you typed.' + NL +
+        'Now you: if that number is wrong, type the right one. Then press Save and continue. Or press Repeat to measure this heater again.' + NL + lastTxt;
       v.canRetry = true; v.retryStep = v.step; v.canSave = true; v.saveKind = 'amps';
     } else if (ph === 'review') {
-      v.text = 'Review what will be written to the safety processor. Nothing is written until you press Save and continue.';
+      v.text = 'The kiln is done measuring. All heaters are off.' + NL +
+        'Now you: check the list below. Use Repeat next to a heater to measure it again.' + NL +
+        'Next: press Save and continue. You are asked to confirm once more, and only then are the values saved in the safety processor.';
       v.showTable = true;
       v.blocked = !!st.blocked; v.blockReason = String(st.block_reason || '');
       v.canSave = !v.blocked; v.saveKind = 'write';
       v.skipped = v.steps.filter(function (s) { return s.status === 'skipped'; });
+      if (v.blocked) v.tech.push('Blocked: ' + v.blockReason);
     } else if (ph === 'settling' || ph === 'commit_ready' || ph === 'committing') {
-      v.text = 'Heat is off. Writing...';
+      v.text = 'Saving. All heaters are off. This takes a few seconds; keep this page open. It cannot be cancelled now.';
     } else if (ph === 'done') {
-      v.text = 'CT setup written. Next: Verify CT mapping below.';
+      v.text = 'The sensor setup is saved. Next: use the section below, "Check which sensor reads which zone".';
     } else if (ph === 'failed') {
-      v.text = 'CT setup failed: ' + (reason || 'unknown reason') + ' Heat is off.';
+      if (st.fail_kind === 'unconfirmed') v.text = 'The kiln could not confirm that the values were saved. Do not assume they were: start the sensor setup again and check the result. All heaters are off.';
+      else if (st.fail_kind === 'rejected') v.text = 'The values were not accepted, so they were not saved. All heaters are off. You can start the sensor setup again.';
+      else v.text = 'The sensor setup stopped and nothing was saved. All heaters are off. You can start it again.';
       v.canStart = true;
     } else if (ph === 'cancelled') {
-      v.text = 'CT setup cancelled' + (reason ? ': ' + reason : '.') + ' Heat is off.';
+      v.text = 'The sensor setup was cancelled and nothing was saved. All heaters are off.';
     } else {
-      v.text = ph;
+      v.text = 'The sensor setup is in a state this page does not know (see Technical details). Press Cancel. If you are not sure that every heater is off, switch the kiln off at the breaker.';
     }
-    if (v.waitLeftS > 0) v.text += ' ' + v.waitLeftS + ' s left to answer.';
+    /* Why it stopped is shown, not only kept under Technical details: without it the user cannot tell what to put right. */
+    if ((ph === 'failed' || ph === 'cancelled') && st.reason && !/^cancelled; nothing was saved$/.test(st.reason)) v.text += NL + 'Reason from the kiln: ' + String(st.reason);
+    if (v.waitLeftS > 0) v.text += NL + v.waitLeftS + ' s left to answer; after that this setup cancels itself and nothing is saved.';
     return v;
   }
   function ccReviewConfirmLines(rev, st) {
@@ -675,7 +710,7 @@
     var fetchFn = opts.fetchFn || global.fetch.bind(global);
     var setT = opts.setTimer || global.setInterval, clrT = opts.clearTimer || global.clearInterval;
     var store = ccStorage(opts);
-    var last = null, timer = null, msg = '', token = null, received = null, lastView = null, boxStep = null, boxFill = null, busy = false;
+    var last = null, timer = null, msg = '', techMsg = '', token = null, received = null, lastView = null, boxStep = null, boxFill = null, busy = false;
     /* The firmware takes one action at a time: a POST only queues it and the CT task applies it on its next tick
      * (~100 ms, longer while it samples). A second action before that is refused "still being applied". So each
      * chained action waits for the poll to show its effect, a busy refusal is retried for a bounded time, and a
@@ -689,19 +724,31 @@
       try { if (store) { if (t === null) store.removeItem(CC_TOKEN_KEY); else store.setItem(CC_TOKEN_KEY, String(t)); } } catch (e) {}
     }
     function visible() { return !(global.document && global.document.visibilityState === 'hidden'); }
-    el.innerHTML = '<div class="cc-text hint"></div><div class="cc-keep hint"></div><div class="cc-msg hint"></div><table class="cc-live"></table>' +
-      '<label class="cc-amps-wrap">Clamp meter reading (A) <input type="number" step="any" min="0.05" class="cc-amps" disabled></label> ' +
-      '<button type="button" class="cc-start">Start CT setup</button> ' +
+    el.innerHTML = '<div class="cc-text hint" style="white-space:pre-line;line-height:1.5"></div><div class="cc-keep hint"></div><div class="cc-msg hint"></div><table class="cc-live"></table>' +
+      '<label class="cc-amps-wrap">Number on your clamp meter (amps) <input type="number" step="any" min="0.05" class="cc-amps" disabled></label> ' +
+      '<button type="button" class="cc-start">Start the sensor setup</button> ' +
       '<button type="button" class="cc-heat" hidden>Heat now</button> ' +
       '<button type="button" class="cc-save" hidden>Save and continue</button> ' +
       '<button type="button" class="cc-retry" hidden>Repeat</button> ' +
-      '<button type="button" class="cc-skip" hidden>Skip</button> ' +
+      '<button type="button" class="cc-skip" hidden>Skip this heater</button> ' +
       '<button type="button" class="cc-cancel" disabled>Cancel</button>' +
       '<div class="cc-table"></div><div class="cc-steps"></div><div class="cc-notes hint"></div>' +
-      '<p class="hint">Prefer to type values by hand? Use <a href="/safety/commissioning">Advanced commissioning (/safety/commissioning)</a>.</p>';
+      '<details class="cc-tech"><summary style="display:list-item;min-height:32px;box-sizing:border-box;padding:0.4em 0;cursor:pointer">Technical details</summary>' +
+      '<div class="cc-techbody hint"></div></details>' +
+      '<p class="hint">Prefer to type the values by hand (for experts)? Use <a href="/safety/commissioning">Advanced commissioning (/safety/commissioning)</a>.</p>';
     function q(c) { return el.querySelector(c); }
     function startBlock() { return typeof opts.startBlocked === 'function' ? (opts.startBlocked() || '') : ''; }
     function reviewHtml(v) {
+      var h = '<table><tr><th>Zone</th><th>Relay</th><th>The sensor\'s scale changes by</th><th>Will be saved</th></tr>';
+      v.review.forEach(function (r) {
+        var pc = (typeof r.change_pct === 'number') ? ((r.change_pct >= 0 ? '+' : '') + r.change_pct.toFixed(1) + ' %') : (r.write ? 'new (nothing saved before)' : '-');
+        h += '<tr><td>' + ccEsc(r.zones) + '</td><td>' + ccEsc(r.relays) + '</td><td>' + ccEsc(pc) + '</td><td>' + (r.write ? 'yes' : 'no') + '</td></tr>';
+      });
+      h += '</table>';
+      if (v.zoneCtChanges.length) h += '<div>Some zones will read a different current sensor than before (listed under Technical details).</div>';
+      return h;
+    }
+    function reviewTechHtml(v) {
       var h = '<table><tr><th>CT</th><th>Zone / relay</th><th>Zone CT mapping</th><th>Full scale A (change)</th><th>Zero mV</th><th>Will write</th></tr>';
       v.review.forEach(function (r) {
         var mp = (typeof r.map_new === 'number') ? (r.map_old === r.map_new ? ccMapTxt(r.map_new) + ' (unchanged)' : ccMapTxt(r.map_old) + ' -> ' + ccMapTxt(r.map_new)) : 'n/a';
@@ -711,6 +758,22 @@
       });
       h += '</table>';
       if (v.zoneCtChanges.length) h += '<div>Zone CT channel changes: ' + ccEsc(v.zoneCtChanges.join('; ')) + '.</div>';
+      return h;
+    }
+    function techHtml(v) {
+      var h = techMsg ? '<div>' + ccEsc(techMsg) + '</div>' : '';
+      v.tech.forEach(function (t) { h += '<div>' + ccEsc(t) + '</div>'; });
+      if (v.unheated.length) h += '<div>Not heated: ' + ccEsc(v.unheated.map(function (u) { return ccZoneTxt(u.zone, u.zone_name) + ': ' + u.why; }).join('; ')) + '.</div>';
+      if ((v.phase === 'done' || v.phase === 'review') && v.warnings.length) h += '<div>Kiln notes: ' + ccEsc(v.warnings.join(' ')) + '</div>';
+      if (v.liveRows && !v.foreign && last) {
+        h += '<table><tr><th>CT</th><th>Zero mV</th><th>Live mV</th><th>Live A</th></tr>';
+        for (var c = 0; c < 3; c++) {
+          h += '<tr' + (c === v.ch ? ' class="cc-this"' : '') + '><td>CT ' + c + '</td><td>' + ccNum((last.zero_mv || [])[c], 1) + '</td><td>' +
+            ccNum((last.live_mv || [])[c], 1) + '</td><td>' + ccNum((last.live_a || [])[c], 2) + '</td></tr>';
+        }
+        h += '</table>';
+      }
+      if (v.showTable) h += reviewTechHtml(v);
       return h;
     }
     function syncAmpsBox(v) {
@@ -735,47 +798,41 @@
       var blockTxt = (v.phase === 'idle' || v.canStart) ? startBlock() : '';
       var t = v.text;
       if (v.phase === 'idle' && blockTxt) t = blockTxt;
-      if (v.phase === 'review' && v.blocked) t += ' Blocked: ' + v.blockReason;
-      if (received !== null && v.canAmps) t += ' Reading received: ' + received + ' A.';
+      if (v.phase === 'review' && v.blocked) t += '\nSaving is blocked: a heater\'s measurement has to be done again. Use Repeat next to it in the list below. The kiln\'s exact message is under Technical details.';
+      if (received !== null && v.canAmps) t += '\nYour number was received: ' + received + ' A.';
       q('.cc-text').textContent = t;
-      q('.cc-keep').textContent = (v.keepOpen && !v.foreign) ? 'Keep this page open while CT setup runs.' : '';
+      q('.cc-keep').textContent = (v.keepOpen && !v.foreign) ? 'Keep this page open while the sensor setup runs.' : '';
       q('.cc-msg').textContent = msg;
-      var lh = '';
-      if (v.liveRows && !v.foreign) {
-        lh = '<tr><th>CT</th><th>Zero mV</th><th>Live mV</th><th>Live A</th></tr>';
-        for (var c = 0; c < 3; c++) {
-          lh += '<tr' + (c === v.ch ? ' class="cc-this"' : '') + '><td>CT ' + c + '</td><td>' + ccNum((last.zero_mv || [])[c], 1) + '</td><td>' +
-            ccNum((last.live_mv || [])[c], 1) + '</td><td>' + ccNum((last.live_a || [])[c], 2) + '</td></tr>';
-        }
-      }
-      q('.cc-live').innerHTML = lh;
+      q('.cc-live').innerHTML = '';
+      var tb = q('.cc-techbody'); if (tb) tb.innerHTML = techHtml(v);
       var start = q('.cc-start');
       start.hidden = v.active || v.phase === 'done' || v.foreign;
       start.disabled = !v.canStart || !!blockTxt;
-      start.textContent = (v.phase === 'failed' || v.phase === 'cancelled') ? 'Start CT setup again' : 'Start CT setup';
+      start.textContent = (v.phase === 'failed' || v.phase === 'cancelled') ? 'Start the sensor setup again' : 'Start the sensor setup';
       var heat = q('.cc-heat'); heat.hidden = !v.canHeat; heat.textContent = 'Heat ' + (v.cur ? ccZoneTxt(v.cur.zone, v.cur.zone_name) : 'zone') + ' now';
       /* Save and continue stays visible (disabled) on a blocked review, so the operator sees why nothing can be written. */
       var sv = q('.cc-save'); sv.hidden = !(v.canSave || (v.phase === 'review' && !v.foreign)); sv.disabled = !v.canSave || busy;
       q('.cc-retry').hidden = !v.canRetry;
       q('.cc-skip').hidden = !v.canSkip;
       var cn = q('.cc-cancel'); cn.hidden = !!v.foreign; cn.disabled = !v.canCancel;
-      cn.textContent = v.canStop ? 'Cancel (heat off)' : 'Cancel';
+      cn.textContent = v.canStop ? 'Cancel and switch heater off' : 'Cancel';
       q('.cc-amps').disabled = !v.canAmps;
+      var aw = q('.cc-amps-wrap'); if (aw && aw.style) aw.style.display = v.canAmps ? '' : 'none'; /* no box where no number is asked; style, because the page's label rule beats [hidden] */
       q('.cc-table').innerHTML = v.showTable ? reviewHtml(v) : '';
       var sh = '';
       if (v.showTable) {
         v.steps.forEach(function (s, i) {
-          sh += '<div>Zone ' + ccEsc(s.zone) + ' ' + ccEsc(s.relay_label) + ': ' + ccEsc(s.status) +
+          sh += '<div>' + ccEsc(ccZoneTxt(s.zone, s.zone_name)) + ', ' + ccEsc(s.relay_label) + ': ' + ccEsc(STEP_WORDS[s.status] || 'not measured yet') +
             ' <button type="button" class="cc-redo" data-redo="' + i + '">Repeat</button></div>';
         });
       }
       q('.cc-steps').innerHTML = sh;
       var nh = '';
       if (v.showTable) {
-        if (v.unheated.length) nh += 'Not heated: ' + v.unheated.map(function (u) { return ccZoneTxt(u.zone, u.zone_name) + ': ' + u.why; }).join('; ') + '. ';
+        if (v.unheated.length) nh += 'Not heated, because no relay is set for them: ' + v.unheated.map(function (u) { return ccZoneTxt(u.zone, u.zone_name); }).join('; ') + '. ';
         if (v.skipped.length) nh += 'Skipped: ' + v.skipped.map(function (s) { return ccZoneTxt(s.zone, s.zone_name) + ', ' + s.relay_label; }).join('; ') + '. ';
       }
-      if (v.phase === 'done' || v.phase === 'review') nh += (v.warnings || []).join(' ');
+      if ((v.phase === 'done' || v.phase === 'review') && (v.warnings || []).length) nh += 'The kiln left a note about this setup; read it under Technical details.';
       q('.cc-notes').textContent = nh;
     }
     function withToken(body) {
@@ -784,16 +841,16 @@
     function act(body) {
       var until = Date.now() + applyWaitMs;
       function once() {
-        msg = '';
+        msg = ''; techMsg = '';
         return cgcPost(fetchFn, withToken(body)).then(function (j) {
           if (j.ok && typeof j.token === 'number') setToken(j.token);
           var why = j.ok ? '' : String(j.error || j.reason || 'unknown');
           if (!j.ok && /still being applied/i.test(why) && Date.now() < until) {
             return sleepFn(applyPollMs).then(poll).then(once);
           }
-          if (!j.ok) msg = 'Refused: ' + why;
+          if (!j.ok) { msg = 'The kiln did not accept that: ' + why; techMsg = 'Refused: ' + why; }
           return poll();
-        }).catch(function () { msg = 'Request failed.'; return poll(); });
+        }).catch(function () { msg = 'The request did not reach the kiln. Try again.'; techMsg = 'Request failed.'; return poll(); });
       }
       return once();
     }
@@ -803,7 +860,7 @@
       function check() {
         if (pred(ccView(last), last)) return Promise.resolve(true);
         if (Date.now() >= until) {
-          msg = 'The kiln has not applied that yet. Press Save and continue again.'; draw();
+          msg = 'The kiln has not taken that in yet. Press Save and continue again.'; draw();
           return Promise.resolve(false);
         }
         return sleepFn(applyPollMs).then(poll).then(check);
@@ -835,7 +892,7 @@
         msg = 'That number can be read two ways. Write the reading with one decimal point, for example 12.5.'; draw(); return Promise.resolve();
       }
       var a = parseFloat(q('.cc-amps').value);
-      if (!(a > 0)) { msg = 'Enter the clamp meter reading in amps.'; draw(); return Promise.resolve(); }
+      if (!(a > 0)) { msg = 'Type the number your clamp meter showed, in amps.'; draw(); return Promise.resolve(); }
       var v = lastView || ccView(last);
       /* provisional (typed while heating) and final readings are different answers; the same one is sent once */
       var key = v.step + ':' + (CC_HEAT_STATES[v.phase] ? 'p' : 'f') + ':' + a;
@@ -868,11 +925,11 @@
       var ask = global.kcConfirmConsequentialChange || confirmConsequentialChange;
       return poll().then(function () {
         var cv = ccView(last);
-        if (cv.phase !== 'review') { msg = 'The review changed. Look at it again before writing.'; draw(); return null; }
+        if (cv.phase !== 'review') { msg = 'The list changed. Look at it again before saving.'; draw(); return null; }
         if (!cv.canSave) { draw(); return null; }
         var lines = ccReviewConfirmLines(last && last.review, last);
         return ask(lines, { confirmFn: confirmFn, skipBusyCheck: true,
-          confirmPrefix: 'This WRITES THE SAFETY PROCESSOR\'S (RP2040) FLASH -- CT gain and zero calibration:' })
+          confirmPrefix: 'This saves the current sensor setup in the safety processor\'s permanent memory (its RP2040 flash), so the safety processor will judge the heaters with these values. It WRITES THE SAFETY PROCESSOR\'S (RP2040) FLASH -- CT gain and zero calibration:' })
           .then(function (ok) { if (!ok) { msg = 'Nothing was written.'; draw(); return null; } return act('action=cs_confirm'); });
       });
     }
@@ -947,6 +1004,6 @@
       },
       view: function () { return ccView(last); } };
   }
-  global.kcCtCommission = { view: ccView, mount: ccMount, leaveMessage: 'Leaving this step cancels CT setup. Leave?' };
+  global.kcCtCommission = { view: ccView, mount: ccMount, leaveMessage: 'Leaving this step cancels the sensor setup, switches any heater off and saves nothing. Leave?' };
 
 })(typeof window !== 'undefined' ? window : this);
