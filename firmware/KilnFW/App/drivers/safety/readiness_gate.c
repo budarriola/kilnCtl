@@ -25,7 +25,7 @@
  *   - crash_report_get(): false (no record) when the store was never opened,
  *     which reads OK. The independent capability_preflight refusal still
  *     covers a board whose HTTP API is up.
- *   - estop_verification_is_verified(): false unless a record loaded
+ *   - estop_verification_allows_start(): false unless a record loaded
  *     cleanly, i.e. a failed load reads exactly like "never verified" --
  *     that module's own documented fail-safe direction, and the reason this
  *     item can never be accidentally satisfied by a storage fault.
@@ -67,7 +67,7 @@ void readiness_gate_collect(readiness_gate_facts_t *out)
     out->crash_have_record = crash_report_get(&rec);
     out->crash_acknowledged = out->crash_have_record && (rec.acknowledged != 0u);
 
-    out->estop_verified = estop_verification_is_verified();
+    out->estop_verified = estop_verification_allows_start(); /* the SAME verdict the readiness item shows */
 
     /* The SAME live verdict safety_ceiling_sync.c's enforcement is already
      * acting on -- never recomputed here from raw values a second way (see

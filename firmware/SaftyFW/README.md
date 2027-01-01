@@ -125,6 +125,12 @@ button, a cut cable and a pulled connector all read HIGH, and all read as
 *stop*. Do not invert this in firmware — that turns the one honestly fail-safe
 signal on the board into a fail-danger one (`docs/HARDWARE.md` §5).
 
+**There is no option to turn the emergency stop off** (owner rule 2027-01-01): a kiln
+without a button runs only with a wire across the two J1 terminals, and fitting that
+wire is the owner's acceptance that it runs with no emergency stop and must be
+switched off at the breaker. Without the button or the wire the controller reads
+"pressed" and will not heat.
+
 **What the firmware does in response.** `discrete_task` debounces GPIO9 for
 50 ms, then guard **S7** trips immediately — no further conditions, the fastest
 guard in the set. On that trip `safety_core` commands `relay_owner` to
@@ -137,18 +143,12 @@ latch makes it idempotent under a button held for hours, and none of it needs
 the link to the main controller — an E-stop is exactly when that link may also
 be gone. `firmware/SaftyFW/test/test_estop_deenergizes_relay.c` pins all of it.
 
-**Polarity is configurable — but one setting is blind.** Param `0x0212`
-`estop_active_level` (safety commissioning config, set from the commissioning
-page like any other): **`0` = asserted when GPIO9 is HIGH — the default**, the
-bench's current wiring, and the only setting under which a **broken E-stop
-line is itself a stop** (the 1 k pull-up floats a cut line high, so a pressed
-button, a cut cable and a pulled connector all read identically). `1` =
-asserted when GPIO9 is LOW, for an installation wired the other way round —
-**this setting cannot detect a broken line**, because the pull-up's high is
-its "all clear". That is a wiring-time decision, not a firmware one: a
-pull-down at the pin would be needed to move which failure is visible. Any
-unrecognised stored value falls back to `0`, deliberately. Full table in
-[`docs/HARDWARE.md`](docs/HARDWARE.md) §5.2.
+**Polarity is fixed.** Param `0x0212` `estop_active_level` still exists in the
+tables (ids are permanent) but accepts only `0` and reads back `0`: GPIO9 HIGH is
+*pressed*, always. The old "active low" setting (2026-09-08) is gone: it could not
+detect a broken line and it was an off switch. A board wired the other way round
+reads "pressed" and will not heat. Details in [`docs/HARDWARE.md`](docs/HARDWARE.md)
+section 5.2.
 
 **What is covered, and what is not.** Pole 1 alone covers a dead, crashed or
 unprogrammed safety processor. The firmware command alone covers a
@@ -177,6 +177,15 @@ chain is what "checked and acted on" means for this fixture, and it is what
 satisfy step 2's wording. A future rewiring of this fixture to add pole 1
 would restore the full procedure below unchanged.
 
+**No emergency stop button on this kiln?** The wire across the two J1 terminals
+takes the button's place, and fitting it is your acceptance that the kiln runs with
+no emergency stop (switch it off at the breaker). The controller must see the input
+pressed once, so: with no wire fitted, see "pressed"; breaker off; fit the wire;
+breaker on; see "not pressed"; clear the stop on the Safety page; then do step 4. If
+the wire is already fitted, take it out first (breaker off) so the input reads
+pressed once. Always breaker off before opening the cabinet. There is no setting
+that switches the emergency stop off.
+
 1. **Power up normally**, E-stop **not** pressed. Confirm the board is idle
    and no guard is tripped (`/safety` or `GET /api/status`).
 2. **Press and hold the E-stop.**
@@ -199,11 +208,12 @@ would restore the full procedure below unchanged.
    when a heating command is next issued.
 4. **Record the result.** If both poles behaved correctly, mark the
    interlock verified: `POST /api/estop/verify` on the main board (or the
-   equivalent control on the `/safety` page). This clears the
+   equivalent control on the `/safety` page). The board takes it only after it has
+   itself seen the input pressed (step 2) and now reads not pressed; otherwise it
+   answers 409 with the reason. This clears the
    `estop_verified` item on `/readiness` — see `estop_verification.h` in
    `KilnFW/App/drivers/safety/` for exactly what is recorded and what later
-   invalidates it (changing `estop_active_level`, or a `kiln`/`all`-scope
-   factory reset). If either pole failed, **do not confirm** — fix the wiring
+   invalidates it (a `kiln`/`all`-scope factory reset). If either pole failed, **do not confirm** — fix the wiring
    and repeat this whole procedure from step 1.
 
 **Two gaps this procedure — and every layer on this board — leaves open,
@@ -214,16 +224,9 @@ regardless of the result above:**
   firmware nor this procedure has a way to detect it (see "What is covered,
   and what is not" above; guard S3 will eventually report the current that
   keeps flowing, but that is a consequence, not a prevention).
-- **`ACTIVE_LOW` polarity plus a cut signal line.** At `estop_active_level =
-  1`, the 1 k pull-up's HIGH is "all clear" — a cut cable, a pulled
-  connector, or a dead button all read identically to healthy. This is a
-  genuine reason to leave the polarity at its **`ACTIVE_HIGH` default**: only
-  under that setting does a broken pole-2 line read as a stop rather than as
-  silence. If your installation genuinely requires `ACTIVE_LOW`, know that
-  this bench procedure's pole-2 check (step 2) is not, on its own, proof
-  against a cut line — it will still show S7 tripping on a healthy button
-  press, and there is no line-cut fault to inject on a bench pass to
-  distinguish the two.
+- **Polarity.** There is none to choose: HIGH is pressed, always, so a cut
+  signal line reads as a stop, never as silence (the old `ACTIVE_LOW` setting
+  was removed 2027-01-01).
 
 ## Three things to know before touching this
 

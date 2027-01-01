@@ -42,8 +42,16 @@ async function untouched(port) {
       check(cc === top && cc === 1355, label + ': ' + what + ': ceiling ' + cc + ' = highest zone maximum ' + top);
     };
     for (const [id, btn, shown] of [[1, '#step1Save', 2], [2, '#step2Save', 3], [3, '#step3Save', 4], [4, '#step4Save', 5], [5, '#step5Save', 6], [6, '#step6Save', 7], [7, '#step7Save', 8], [11, '#step11Save', 9]]) {
+      if (id === 11) {
+        // M2: already verified, so the step shows the confirmation and the live line, with no tick box and no Save.
+        await w.go(11); await w.waitFor('#s11Live');
+        await h.get('/__pressed?v=1'); await w.E.sleep(2600); await h.get('/__pressed?v=0');
+        check(await w.ev('return !document.getElementById("step11Save") && !document.getElementById("s11Ack") && !document.getElementById("s11AckWire");'), label + ': step 9 on a verified board has no tick box and no Save');
+        check(/confirmation/.test(await w.text('#stepBody11') || ''), label + ': step 9 on a verified board shows the confirmation text');
+        continue;
+      }
       await w.go(id); await w.waitFor(btn);
-      if (id === 11) { await h.get('/__pressed?v=1'); await w.waitFor('#s11Ack:not([disabled])', 8000); await w.set('#s11Ack', true); }
+      if (id === 11) { await h.get('/__pressed?v=1'); await w.waitFor('#s11Ack:not([disabled])', 8000); await h.get('/__pressed?v=0'); await w.set('#s11Ack', true); }
       if (id === 7) { await w.waitFor('#s7AbsMax'); await w.E.sleep(800); }
       const gen0 = (await zonesNow(h)).generation;
       await w.click(btn);

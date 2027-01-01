@@ -2011,18 +2011,32 @@ function renderStep10() {
   });
 }
 
-/* ---- Step 9 (id 11): emergency stop test. Only posts the existing POST /api/estop/verify (admin level, as today) after the
- * user says they did the test; the start refusal stays exactly as it is. The controller cannot see the main contactor, so the
- * confirmation is the user's. The live "pressed / not pressed" line comes from /api/status estop_pressed (the debounced input, so it
- * returns to "not pressed" on release while the trip stays latched). On an idle kiln the main contactor is already open, so
- * its opening cannot be observed here; a press latches a safety trip even when idle, cleared on the Safety page. ---- */
-var s11Seen = false;   /* the button was seen pressed at least once since this page opened */
+/* ---- Step 9 (id 11): emergency stop test. Only posts the existing POST /api/estop/verify (admin level, as today). There is no way
+ * to switch the emergency stop off: without a button the user fits a wire across the two emergency stop terminals, and fitting
+ * it is the acceptance. The controller itself must have seen the input pressed before it takes the confirmation (the board's
+ * own flag, /api/status estop_seen, kept over a power cycle), so the tick box opens from that flag and also works after a
+ * reload. The controller cannot see the main contactor, so the confirmation is the user's. The live "pressed / not pressed"
+ * line comes from /api/status estop_pressed (the debounced input, so it returns to "not pressed" on release while the trip
+ * stays latched). On an idle kiln the main contactor is already open, so its opening cannot be observed here; a press latches
+ * a safety trip even when idle, cleared on the Safety page. ---- */
+var s11Seen = false;   /* the board has seen the input pressed (its own flag, estop_seen), as of the last poll */
+var s11VisitPressed = false; /* this page visit itself saw the live line read "pressed" (opens the button choice) */
+var s11NotPressedNow = false; /* the last poll read "not pressed" */
 var s11Token = 0;      /* one live poll at a time: a newer drawing of the step stops the older poll */
 function renderStep11() {
   var myTok = ++s11Token;
   var el = document.getElementById('stepBody11');
   var me = latestMerged.filter(function (m) { return m.id === ESTOP_STEP_ID; })[0];
   var verified = !!(me && me.state === 'done');
+  s11Seen = false;
+  s11NotPressedNow = false;
+  if (verified) {
+    /* Already verified: presses are no longer recorded, so there is nothing to tick and nothing to save. */
+    el.innerHTML = '<p><b>Test your emergency stop.</b></p>' +
+      '<p class="wok">The controller has your confirmation that this was tested.</p>' +
+      '<p class="esline" id="s11Live">Emergency stop: checking&hellip;</p>' +
+      '<p class="hint">This tests the emergency stop input and its wire to the controller. Whether the button also cuts the power can only be tested while the kiln heats: press it once early in the first empty firing and listen for the main contactor, then clear the stop on the Safety page.</p>';
+  } else {
   el.innerHTML = '<p><b>Test your emergency stop.</b></p>' +
     '<ol><li>Make sure no firing is running.</li>' +
     '<li>Press the emergency stop button.</li>' +
@@ -2031,27 +2045,43 @@ function renderStep11() {
     '<li>See "not pressed" in the line below.</li>' +
     '<li>Clear the stop on the <a href="/safety">Safety page</a> (button "Clear latched trip"). Until then no firing can start.</li></ol>' +
     '<p class="esline" id="s11Live">Emergency stop: checking&hellip;</p>' +
-    (verified ? '<p class="wok">The controller has your confirmation that this was tested.</p>' :
-      '<p class="hint">' + window.kcEscapeHtml(estopNotTestedText()) + ' A firing is not started until it has.</p>') +
+    '<p class="hint">' + window.kcEscapeHtml(estopNotTestedText()) + ' A firing is not started until it has.</p>' +
     '<label style="display:flex;align-items:center;gap:0.5em;min-height:32px;">' +
-    '<input type="checkbox" id="s11Ack" disabled> I pressed the button and this page showed it.</label>' +
-    '<p class="hint">This tests the button and its wire to the controller. Whether the button also cuts the power can only be tested while the kiln heats: press it once early in the first empty firing and listen for the main contactor, then clear the stop on the Safety page.</p>' +
-    '<p class="hint" id="s11Gate">The box opens after this page has seen the button pressed.</p>' +
-    '<details id="s11Alt"><summary>My button does not show here</summary>' +
-    '<div class="wfield"><label for="s11Reason">Why not? One sentence.</label>' +
-    '<input type="text" id="s11Reason" autocomplete="off"></div></details>' +
+    '<input type="checkbox" id="s11Ack" disabled> I have a button. I pressed it and this page showed it.</label>' +
+    '<p class="hint">This tests the emergency stop input and its wire to the controller. Whether the button also cuts the power can only be tested while the kiln heats: press it once early in the first empty firing and listen for the main contactor, then clear the stop on the Safety page.</p>' +
+    '<p class="hint" id="s11Gate">The box opens after this page has shown the emergency stop as pressed.</p>' +
+    '<details id="s11NoBtn"><summary>My kiln has no emergency stop button</summary>' +
+    '<p>There is no setting that switches the emergency stop off. Without a button the controller reads "pressed" and will not heat.</p>' +
+    '<p>To run without one, join the two emergency stop terminals (the two-pin terminal marked J1 on the controller board) with a wire. By fitting that wire you accept that this kiln runs with no emergency stop and that you must switch it off at the breaker.</p>' +
+    '<ol><li>With no wire fitted, see "pressed" in the line above.</li>' +
+    '<li>Switch the kiln off at the breaker.</li>' +
+    '<li>Fit the wire across the two terminals.</li>' +
+    '<li>Switch the breaker on. You may have to sign in again after the power was off.</li>' +
+    '<li>See "not pressed" in the line above.</li>' +
+    '<li>If the Safety page still shows a stop, clear it there.</li>' +
+    '<li>Tick the box below and save.</li></ol>' +
+    '<label style="display:flex;align-items:center;gap:0.5em;min-height:32px;">' +
+    '<input type="checkbox" id="s11AckWire" disabled> I have no emergency stop button. I fitted the wire, and I accept that the kiln runs without an emergency stop.</label>' +
+    '<p class="hint">If the wire is already fitted, take it out first (breaker off) so that this page sees "pressed" once. Always switch the breaker off before opening the cabinet.</p></details>' +
     '<div id="step11Err"></div><div id="step11Ok"></div>' +
     '<div class="gnav"><button type="button" id="step11Save">Save</button></div>';
+  }
   var errEl = document.getElementById('step11Err');
   function s11Gate() {
-    var ack = document.getElementById('s11Ack'), g = document.getElementById('s11Gate'), r = document.getElementById('s11Reason');
-    if (!ack) return;
-    var open = s11Seen || !!(r && r.value.trim().length >= 4);
-    ack.disabled = !open;
-    if (!open) ack.checked = false;
-    if (g) g.textContent = open ? 'You can tick the box now.' : 'The box opens after this page has seen the button pressed.';
+    var ack = document.getElementById('s11Ack'), wire = document.getElementById('s11AckWire'), g = document.getElementById('s11Gate');
+    if (!ack || !wire) return;
+    var openBtn = s11VisitPressed;
+    var openWire = s11Seen && s11NotPressedNow;
+    ack.disabled = !openBtn;
+    if (!openBtn) ack.checked = false;
+    wire.disabled = !openWire;
+    if (!openWire) wire.checked = false;
+    if (g) {
+      if (openBtn) g.textContent = 'You can tick the box now.';
+      else if (s11Seen) g.textContent = 'The controller saw the circuit open earlier. If you have a button, press it now.';
+      else g.textContent = 'The box opens after this page has shown the emergency stop as pressed.';
+    }
   }
-  document.getElementById('s11Reason').addEventListener('input', s11Gate);
   function s11Poll() {
     var live = document.getElementById('s11Live');
     if (!live || myTok !== s11Token) return;   /* left the step, or drawn again: stop */
@@ -2059,18 +2089,28 @@ function renderStep11() {
       live = document.getElementById('s11Live');
       if (!live || myTok !== s11Token) return;
       var p = st ? st.estop_pressed : null;
-      if (p === true) s11Seen = true;
+      s11Seen = !!(st && st.estop_seen === true);
+      s11NotPressedNow = (p === false);
+      if (p === true) s11VisitPressed = true;
       live.textContent = 'Emergency stop: ' + (p === true ? 'pressed' : p === false ? 'not pressed' : 'no answer from the safety processor');
       s11Gate();
       setTimeout(s11Poll, 2000);
     });
   }
   s11Poll();
-  document.getElementById('step11Save').addEventListener('click', function () {
+  var saveBtn = document.getElementById('step11Save');
+  if (!saveBtn) return Promise.resolve();
+  saveBtn.addEventListener('click', function () {
     var okEl = document.getElementById('step11Ok');
     okEl.innerHTML = '';
-    if (!document.getElementById('s11Ack').checked) {
-      renderErrList(errEl, [document.getElementById('s11Ack').disabled ? 'Press the emergency stop first so this page sees it, or open "My button does not show here" and say why.' : 'Tick the box after you have pressed the emergency stop and this page showed it.']);
+    var ackB = document.getElementById('s11Ack'), ackW = document.getElementById('s11AckWire');
+    var useB = ackB.checked, useW = ackW.checked;
+    if (useB && useW) {
+      renderErrList(errEl, ['Tick only one of the two boxes: either you have a button, or you have no button and fitted the wire.']);
+      return;
+    }
+    if (!useB && !useW) {
+      renderErrList(errEl, [(ackB.disabled && ackW.disabled) ? 'Press the emergency stop first so this page sees it, or open "My kiln has no emergency stop button" and follow the steps.' : 'Tick one box: either you have a button and pressed it, or you have no button and fitted the wire.']);
       return;
     }
     renderErrList(errEl, []);
@@ -2078,9 +2118,8 @@ function renderStep11() {
     if (!unlock11) return;
     fetch('/api/estop/verify', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: '' }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
-        if (!r.ok || !j || j.ok !== true) throw new Error('The kiln did not accept this. Nothing was saved.');
-        var why = document.getElementById('s11Reason');
-        return postStepState(ESTOP_STEP_ID, 'done', stepNoteCut(why ? why.value : ''));
+        if (!r.ok || !j || j.ok !== true) throw new Error((j && typeof j.error === 'string' && j.error) ? j.error : 'The kiln did not accept this. Nothing was saved.');
+        return postStepState(ESTOP_STEP_ID, 'done', useB ? 'Tested with the button' : 'No button, wire accepted');
       });
     }).then(function (r) {
       if (r && !r.ok) { /* the record is only a note: readiness already holds the confirmation */ }
@@ -2091,7 +2130,10 @@ function renderStep11() {
       return loadAll();
     }).catch(function (e) {
       if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(e)) return;
+      /* A lost reply: the board may have taken the confirmation anyway. Re-read; if readiness now says verified, the
+       * step redraws as done. */
       renderErrList(errEl, [plainErrText(e)]);
+      return loadAll().catch(function () {});
     }).then(unlock11);
   });
   return Promise.resolve();
@@ -2604,19 +2646,6 @@ window.addEventListener('beforeunload', function (e) {
 // (implementation step 2) -- never a second store, per plan section 5.
 // Reloads readiness+progress afterward so the overview/stepper immediately
 // reflect the board's own merged verdict rather than an optimistic local guess.
-/* The board keeps a step note of at most 31 bytes (SETUP_WIZARD_NOTE_MAX 32). Cut typed text to that, by whole characters
- * (an umlaut is two bytes), with control characters and outer spaces removed. Pure; unit-tested. */
-function stepNoteCut(text) {
-  var t = String(text || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
-  var out = '', bytes = 0, chars = Array.from(t);
-  for (var i = 0; i < chars.length; i++) {
-    var c = chars[i].codePointAt(0);
-    var n = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-    if (bytes + n > 31) break;
-    out += chars[i]; bytes += n;
-  }
-  return out.trim();
-}
 function postStepState(stepId, state, note) {
   var seqAtSend = kcEditSeq;
   var body = 'layout=' + SETUP_WIZARD_LAYOUT + '&step=' + stepId + '&state=' + encodeURIComponent(state) +

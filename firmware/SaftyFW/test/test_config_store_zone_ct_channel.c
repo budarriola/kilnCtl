@@ -73,7 +73,6 @@ static void base_record(config_store_record_t *rec, uint8_t ct_topology)
     rec->abs_max_temp_c = 1285.0f;
     rec->ct_topology = ct_topology;
     rec->overcurrent_pct = 137u;
-    rec->estop_active_level = 1u;
     rec->calibration_missing = false;
     config_store_derive_zone_ct_channel(ct_topology, rec->zone_ct_channel);
 }
@@ -242,7 +241,7 @@ static void test_round_trip(void)
                "zone_ct_channel round-trips byte for byte");
     TEST_CHECK(config_store_field_is_set(&back.fields_set, CONFIG_STORE_SET_ZONE_CT_CHANNEL),
                "the group bit round-trips -- fields_set is a u32 on the wire since v3");
-    TEST_CHECK(back.overcurrent_pct == 137u && back.estop_active_level == 1u,
+    TEST_CHECK(back.overcurrent_pct == 137u,
                "the fields that moved two bytes up round-trip unchanged");
 }
 
@@ -273,7 +272,7 @@ static void test_v2_migration(void)
                    "the migrated record reports the current format_version");
         TEST_CHECK(back.tc_type == 0x03u && back.abs_max_temp_c == 1285.0f,
                    "fields below the shift point survive the migration");
-        TEST_CHECK(back.overcurrent_pct == 137u && back.estop_active_level == 1u,
+        TEST_CHECK(back.overcurrent_pct == 137u,
                    "fields at the top of the shifted block survive the migration -- this is "
                    "the +2 shift being applied correctly, not an off-by-two");
         TEST_CHECK(back.ct_topology == topo, "ct_topology survives the migration");
@@ -555,8 +554,29 @@ static void test_ct_setup_parked_zones_leave_unused_channel_unfitted(void)
     }
 }
 
+#define V3_OFF_ESTOP_POLARITY_RESERVED 236u
+
+static void test_stored_polarity_byte_is_ignored_and_rewritten_zero(void)
+{
+    TEST_SECTION("E-stop polarity byte (236): a stored 1 loads as nothing, pack writes 0");
+    config_store_record_t rec;
+    base_record(&rec, CONFIG_STORE_CT_TOPOLOGY_PER_ZONE);
+    uint8_t packed[CONFIG_STORE_RECORD_LEN];
+    config_store_pack(&rec, packed);
+    TEST_CHECK(packed[V3_OFF_ESTOP_POLARITY_RESERVED] == 0u, "pack() always writes 0 at offset 236");
+    packed[V3_OFF_ESTOP_POLARITY_RESERVED] = 1u; // an old "active low" record
+    reseal(packed);
+    config_store_record_t back;
+    TEST_CHECK(config_store_unpack(packed, &back), "a record with a stored 1 still loads");
+    TEST_CHECK(back.overcurrent_pct == 137u, "the rest of the record is intact");
+    uint8_t again[CONFIG_STORE_RECORD_LEN];
+    config_store_pack(&back, again);
+    TEST_CHECK(again[V3_OFF_ESTOP_POLARITY_RESERVED] == 0u, "the next write rewrites it as 0");
+}
+
 void run_test_config_store_zone_ct_channel(void)
 {
+    test_stored_polarity_byte_is_ignored_and_rewritten_zero();
     test_ct_setup_parked_zones_leave_unused_channel_unfitted();
     test_derive();
     test_topology_collapse();

@@ -80,7 +80,7 @@ async function walk(label, port, cfg) {
     check(Math.abs(Number(p7[260].value) - wantC) < 0.01, label + ': the safety step left the ceiling as the limits step set it (' + p7[260].value + ')');
     // emergency stop (id 11)
     await w.go(11); await w.waitFor('#step11Save');
-    await h.get('/__pressed?v=1'); await w.waitFor('#s11Ack:not([disabled])', 8000);
+    await h.get('/__pressed?v=1'); await w.waitFor('#s11Ack:not([disabled])', 8000); await h.get('/__pressed?v=0');
     await w.set('#s11Ack', true); await w.click('#step11Save'); await w.done(11);
     // gains (id 8): PID zones
     await w.go(8); await w.waitFor('#stepBody8 *');

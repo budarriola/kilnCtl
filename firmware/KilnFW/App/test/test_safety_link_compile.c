@@ -588,6 +588,26 @@ static inline TickType_t safety_link_test_xTaskGetTickCount(void) { return s_fak
 static inline void safety_link_test_vTaskDelay(TickType_t ticks) { if (s_pl_delay) s_pl_delay((uint32_t)ticks); }
 #define vTaskDelay safety_link_test_vTaskDelay
 
+/* ESTOPWIRE stand-ins for estop_verification.c (tested on its own): the poll hook only needs these to link. */
+static bool s_fake_estop_seen_owed;
+static int s_fake_estop_note_calls;
+static bool s_fake_estop_note_last_up, s_fake_estop_note_last_pressed;
+static int s_fake_estop_write_calls;
+static esp_err_t s_fake_estop_write_result = ESP_OK;
+void estop_verification_note_input(bool link_up, bool pressed)
+{
+    s_fake_estop_note_calls++;
+    s_fake_estop_note_last_up = link_up;
+    s_fake_estop_note_last_pressed = pressed;
+    if (link_up && pressed) { s_fake_estop_seen_owed = true; }
+}
+bool estop_verification_seen_write_owed(void) { return s_fake_estop_seen_owed; }
+esp_err_t estop_verification_seen_write(void)
+{
+    s_fake_estop_write_calls++;
+    if (s_fake_estop_write_result == ESP_OK) { s_fake_estop_seen_owed = false; }
+    return s_fake_estop_write_result;
+}
 #include "../drivers/safety/safety_link.c"
 
 // Each of the five files below is its own translation unit in the real
@@ -5080,6 +5100,136 @@ static void test_linksil_incompatible_peer_keeps_the_line(void)
 }
 
 
+static void test_estopwire_get_estop_input(void)
+{
+    TEST_SECTION("ESTOPWIRE: safety_link_get_estop_input reports the debounced input only while the link is up");
+    SafetyLinkClass link = boot_clear_test_setup();
+    link.ever_received = true;
+    link.cached_tick = s_fake_tick_count;
+    link.cached.flags |= SAFETY_FLAG_ESTOP;
+    bool up = false, pressed = false;
+    TEST_CHECK(safety_link_get_estop_input(&link, &up, &pressed) == ESP_OK && up && pressed, "link up, flag set: pressed");
+    link.cached.flags &= (uint8_t)~SAFETY_FLAG_ESTOP;
+    TEST_CHECK(safety_link_get_estop_input(&link, &up, &pressed) == ESP_OK && up && !pressed, "flag clear: not pressed");
+    link.cached.flags |= SAFETY_FLAG_ESTOP;
+    link.cached_tick = s_fake_tick_count - 60000u;
+    TEST_CHECK(safety_link_get_estop_input(&link, &up, &pressed) == ESP_OK && !up && !pressed,
+               "link stale: link down, and a stale pressed flag is not reported as pressed");
+}
+
+/* ESTOPWIRE M1/M4: the real per-pass service (safety_poll_service_recapture_then_estop_seen, the one call the loop makes)
+ * and the real posted job, with the flash worker's single post slot modelled by the stub. */
+static SafetyLinkClass estopwire_link(bool pressed)
+{
+    SafetyLinkClass link = boot_clear_test_setup();
+    link.ever_received = true;
+    link.cached_tick = s_fake_tick_count;
+    if (pressed) { link.cached.flags |= SAFETY_FLAG_ESTOP; } else { link.cached.flags &= (uint8_t)~SAFETY_FLAG_ESTOP; }
+    return link;
+}
+
+static void estopwire_reset(void)
+{
+    s_fake_estop_seen_owed = false; s_fake_estop_note_calls = 0; s_fake_estop_write_calls = 0;
+    s_fake_estop_write_result = ESP_OK; s_stub_posted_fn = NULL; s_stub_autosave_calls = 0;
+    s_stub_recapture_pending = false; s_stub_cfg_store_has_data = true; s_stub_standing_diverged_latched = false;
+    s_stub_refresh_owed = false; s_stub_refresh_failed = false; s_stub_restore_in_flight = false;
+    s_fake_tick_count += 1000000u; /* far past any throttle or backoff left by an earlier test */
+}
+
+static void test_estopwire_poll_pass_records_and_posts(void)
+{
+    TEST_SECTION("ESTOPWIRE M1: the poll pass feeds the input to the recorder and posts the write to the flash worker");
+    estopwire_reset();
+    SafetyLinkClass link = estopwire_link(true);
+    safety_poll_service_recapture_then_estop_seen(&link);
+    TEST_CHECK(s_fake_estop_note_calls == 1 && s_fake_estop_note_last_up && s_fake_estop_note_last_pressed,
+               "one pass hands the link's up/pressed view to estop_verification_note_input");
+    TEST_CHECK(s_stub_posted_fn != NULL, "a write owed is posted to the flash worker");
+    TEST_CHECK(s_fake_estop_write_calls == 0, "the poll task itself never writes flash");
+    stub_run_posted_job_as_the_worker_would();
+    TEST_CHECK(s_fake_estop_write_calls == 1 && !s_fake_estop_seen_owed, "the posted job writes the record, on the worker");
+    TEST_CHECK(s_stub_autosave_calls == 0, "a seen-only job never runs the recapture autosave (no recapture was asked for)");
+    /* and the loop really calls that one function */
+    char path[600];
+    snprintf(path, sizeof(path), "%s", __FILE__);
+    char *slash = strrchr(path, '/');
+    char *bslash = strrchr(path, '\\');
+    if (bslash && (!slash || bslash > slash)) { slash = bslash; }
+    if (slash) { snprintf(slash + 1, sizeof(path) - (size_t)(slash + 1 - path), "%s", "../drivers/safety/safety_link_poll.c"); }
+    FILE *fp = fopen(path, "rb");
+    TEST_CHECK(fp != NULL, "source file readable for the loop pin");
+    if (fp) {
+        static char src[400000];
+        size_t n = fread(src, 1, sizeof(src) - 1, fp); src[n] = 0; fclose(fp);
+        const char *loop = strstr(src, "while (true) {\n        uint16_t period = 0;");
+        if (!loop) { loop = strstr(src, "while (true) {\r\n        uint16_t period = 0;"); }
+        TEST_CHECK(loop && strstr(loop, "safety_poll_service_recapture_then_estop_seen(link);") != NULL,
+                   "safety_poll_task's loop calls the recapture-then-estop pass");
+    }
+}
+
+static void test_estopwire_both_wanted_recapture_goes_first(void)
+{
+    TEST_SECTION("ESTOPWIRE M4: recapture and the seen write both wanted: one job, recapture first, neither starved");
+    estopwire_reset();
+    SafetyLinkClass link = estopwire_link(true);
+    /* a seen-only job is already in the slot when the recapture becomes due */
+    safety_poll_service_recapture_then_estop_seen(&link);
+    TEST_CHECK(s_stub_posted_fn != NULL, "seen post took the slot");
+    s_stub_recapture_pending = true;
+    s_fake_tick_count += 6000u;
+    safety_poll_service_recapture_then_estop_seen(&link); /* recapture post is refused: the slot is full */
+    stub_run_posted_job_as_the_worker_would();
+    TEST_CHECK(s_stub_autosave_calls == 1, "the refused recapture post did not lose its request: the job still ran the recapture");
+    TEST_CHECK(s_fake_estop_write_calls == 1, "and the same job wrote the seen record");
+    /* both owed in one pass: the recapture post is made first and the job does both */
+    estopwire_reset();
+    link = estopwire_link(true);
+    s_stub_recapture_pending = true;
+    safety_poll_service_recapture_then_estop_seen(&link);
+    stub_run_posted_job_as_the_worker_would();
+    TEST_CHECK(s_stub_autosave_calls == 1 && s_fake_estop_write_calls == 1, "both wanted in one pass: one job does the recapture and the write");
+}
+
+static void test_estopwire_failed_write_backs_off_60_s(void)
+{
+    TEST_SECTION("ESTOPWIRE M4: a failing seen write waits 60 s before the next try");
+    estopwire_reset();
+    SafetyLinkClass link = estopwire_link(true);
+    s_fake_estop_write_result = ESP_FAIL;
+    safety_poll_service_recapture_then_estop_seen(&link);
+    stub_run_posted_job_as_the_worker_would();
+    TEST_CHECK(s_fake_estop_write_calls == 1 && s_fake_estop_seen_owed, "first try fails and stays owed");
+    for (int i = 0; i < 20; i++) {
+        s_fake_tick_count += 500u; /* about twice a second, ten seconds in all */
+        safety_poll_service_recapture_then_estop_seen(&link);
+    }
+    TEST_CHECK(s_stub_posted_fn == NULL, "no retry is posted within the 60 s");
+    s_fake_tick_count += 45000u;
+    safety_poll_service_recapture_then_estop_seen(&link);
+    TEST_CHECK(s_stub_posted_fn == NULL, "still none at 55 s (inside the wait)");
+    s_fake_tick_count += 6000u;
+    safety_poll_service_recapture_then_estop_seen(&link);
+    TEST_CHECK(s_stub_posted_fn != NULL, "after 60 s the next try is posted");
+    s_fake_estop_write_result = ESP_OK;
+    stub_run_posted_job_as_the_worker_would();
+    TEST_CHECK(s_fake_estop_write_calls == 2 && !s_fake_estop_seen_owed, "and succeeds");
+    /* a recapture job during the wait does not retry the write early */
+    estopwire_reset();
+    link = estopwire_link(true);
+    s_fake_estop_write_result = ESP_FAIL;
+    safety_poll_service_recapture_then_estop_seen(&link);
+    stub_run_posted_job_as_the_worker_would();
+    s_stub_recapture_pending = true;
+    s_fake_tick_count += 6000u;
+    safety_poll_service_recapture_then_estop_seen(&link);
+    stub_run_posted_job_as_the_worker_would();
+    TEST_CHECK(s_stub_autosave_calls == 1 && s_fake_estop_write_calls == 1, "a recapture job inside the wait still runs and does not retry the write");
+    s_fake_estop_write_result = ESP_OK;
+    s_fake_estop_seen_owed = false;
+}
+
 static void test_linksil_clear_trip_with_estop_pressed_says_so(void)
 {
     TEST_SECTION("LINKSIL L5: Clear Trip while the E-stop input is still pressed is refused with its own answer, not ok");
@@ -5432,6 +5582,10 @@ int main(void)
     test_linksil_unconfirmed_link_keeps_the_line();
     test_linksil_real_trip_during_quiet();
     test_linksil_incompatible_peer_keeps_the_line();
+    test_estopwire_get_estop_input();
+    test_estopwire_poll_pass_records_and_posts();
+    test_estopwire_both_wanted_recapture_goes_first();
+    test_estopwire_failed_write_backs_off_60_s();
     test_linksil_clear_trip_with_estop_pressed_says_so();
     test_linksil_start_names_version_mismatch_and_missing_commissioning();
     test_linksil_commit_notes_set_the_follow_ups();

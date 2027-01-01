@@ -38,6 +38,7 @@
 #include "time_sync.h" /* time_sync_get_status() -- see the time_synced/time_now_epoch/etc fields below */
 #include "relay_cycles.h"
 #include "run_state.h"
+#include "estop_verification.h" /* ESTOPWIRE: seen-pressed flag for the status answer */
 #include "safety_trip_words.h" /* shared cause/remedy/fault-source decode -- see that header's own comment */
 #include "sim_backend.h"
 #include "uart_task_ids.h"
@@ -313,6 +314,7 @@ void dashboard_get_status(dashboard_status_t *out)
             out->safety_tc_is_separate_sensor = safety_tc_is_separate_physical_sensor(&sl);
             out->safety_estop_known = sl.link_up;
             out->safety_estop_pressed = sl.link_up && (sl.flags & SAFETY_FLAG_ESTOP) != 0u;
+            out->safety_estop_seen = estop_verification_seen_pressed();
 
             /* ROADMAP.md M5/M6, TODO.md 10.10: SAFETY_CMD_POWER (Frame E) now
              * has a real decode path in safety_link.c's safety_apply_power().
@@ -655,6 +657,20 @@ void dashboard_get_status(dashboard_status_t *out)
     out->cfg_fs_format_reason = out->cfg_fs_format_pending ? cfg_fs_mount_format_pending_reason() : "";
     strncpy(out->time_tz, ts.tz, sizeof(out->time_tz) - 1);
     out->time_tz[sizeof(out->time_tz) - 1] = '\0';
+}
+
+bool dashboard_http_estop_input(bool *pressed)
+{
+    *pressed = false;
+    if (!s_dash.safety) {
+        return false;
+    }
+    safety_link_status_t sl;
+    if (safety_link_get_status(s_dash.safety, &sl) != ESP_OK || !sl.link_up) {
+        return false;
+    }
+    *pressed = (sl.flags & SAFETY_FLAG_ESTOP) != 0u;
+    return true;
 }
 
 bool dashboard_http_estop_asserted(void)

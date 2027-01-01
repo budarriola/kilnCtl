@@ -70,8 +70,8 @@ extern "C" {
  * 0x031E, COMMISSIONING_UX.md sec 3.3) = 64, plus ct_installed (0x0109,
  * ROADMAP.md M12's "CTs are optional hardware" pass) = 65, plus ct_topology
  * (0x031F, CT_COMMISSIONING_PLAN.md step 3, per_zone/summed) = 66, plus
- * estop_active_level (0x0212, owner decision 2026-09-08 -- E-stop input
- * polarity, 0 = active-high/fail-safe/default, 1 = active-low) = 67. Bump this
+ * estop_active_level (0x0212, retired 2027-01-01: the polarity is fixed, only 0 is
+ * accepted) = 67. Bump this
  * (and safety_cfg_store.c's SAFETY_CFG_PARAM_TABLE) only when CONFIG_REFERENCE.md
  * itself grows a field -- ids are permanent (COMMISSIONING.md sec 2.1: "a
  * field that is removed leaves its id burned, never reused"), so this count
@@ -237,6 +237,10 @@ bool safety_cfg_store_maybe_refetch(SafetyLinkClass *link, uint16_t live_config_
  * every entry as UNKNOWN, not "still agrees", while this reads true -- never
  * let a stale cache silently hide a real revert. */
 bool safety_cfg_store_cache_is_stale(void);
+
+/* ESTOPWIRE L2: true only when the cache holds a fresh value 1 for the retired polarity parameter 0x0212 (an old safety
+ * processor). Unknown or stale reads false. */
+bool safety_cfg_store_estop_polarity_inverted(void);
 
 /* 2026-09-15 review (review_divergence_fixes_b2e7017f_2026-09-15.md,
  * MEDIUM 3): bumped exactly once, inside safety_cfg_store_refetch_locked(),

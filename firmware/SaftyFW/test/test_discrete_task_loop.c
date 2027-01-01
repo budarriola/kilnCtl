@@ -31,9 +31,6 @@ int g_test_count = 0;
 #define N_MF SAFTYFW_DEBOUNCE_SAMPLES(SAFTYFW_MAIN_FAULT_DEBOUNCE_MS, SAFTYFW_PERIOD_DISCRETE_TASK_MS)
 
 /* ---- stubs for the two things discrete_task.c calls out to ---- */
-static uint8_t s_active_level;
-uint8_t config_store_get_estop_active_level(void) { return s_active_level; }
-
 static int s_checkins;
 static int s_checkin_id_wrong;
 void watchdog_task_checkin(watchdog_checkin_id_t id)
@@ -51,7 +48,6 @@ static bool s_estop_out[MAXIT];
 static bool s_mf_out[MAXIT];
 static int s_n;
 static int s_it;
-static uint8_t s_level_at[MAXIT]; /* estop active level to present at iteration i */
 
 static void delay_hook(void)
 {
@@ -63,7 +59,6 @@ static void delay_hook(void)
         th_abort();
         return;
     }
-    s_active_level = s_level_at[s_it];
     fake_gpio_force_state(SAFTYFW_PIN_ESTOP, HAL_GPIO_DIR_IN, s_estop_hi[s_it]);
     fake_gpio_force_state(SAFTYFW_PIN_MAIN_FAULT, HAL_GPIO_DIR_IN, s_mf_hi[s_it]);
     s_it++;
@@ -75,10 +70,8 @@ static void fresh(void)
     fake_gpio_reset();
     s_checkins = 0;
     s_checkin_id_wrong = 0;
-    s_active_level = DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH;
     memset(s_estop_hi, 0, sizeof(s_estop_hi));
     memset(s_mf_hi, 1, sizeof(s_mf_hi)); /* mainFault idle = GPIO high (active low) */
-    memset(s_level_at, 0, sizeof(s_level_at));
     memset(s_estop_out, 0, sizeof(s_estop_out));
     memset(s_mf_out, 0, sizeof(s_mf_out));
     s_it = 0;
@@ -113,7 +106,7 @@ static void test_start(void)
 
 static void test_estop_debounce_active_high(void)
 {
-    TEST_SECTION("E-stop: default ACTIVE_HIGH, 5-sample assert and release debounce");
+    TEST_SECTION("E-stop: fixed HIGH == pressed, 5-sample assert and release debounce");
     fresh();
     for (int i = 2; i < 20; i++) s_estop_hi[i] = true;   /* press from iteration 2 */
     for (int i = 20; i < 40; i++) s_estop_hi[i] = false; /* release at 20 */
@@ -141,19 +134,19 @@ static void test_estop_glitch_rejected(void)
     TEST_CHECK(!ever, "repeated N-1 sample bursts never assert E-stop");
 }
 
-static void test_estop_active_low_runtime(void)
+static void test_estop_polarity_is_fixed(void)
 {
-    TEST_SECTION("E-stop: polarity param re-read every sample (no reboot)");
+    TEST_SECTION("E-stop: polarity is fixed HIGH == pressed; a low pin never reads pressed");
     fresh();
-    /* GPIO low throughout. ACTIVE_HIGH: low = healthy. Flip to ACTIVE_LOW at 10: low = pressed. */
-    for (int i = 0; i < 30; i++) {
-        s_estop_hi[i] = false;
-        s_level_at[i] = (i < 10) ? DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH : DISCRETE_PIN_POLICY_ESTOP_ACTIVE_LOW;
-    }
+    for (int i = 0; i < 30; i++) s_estop_hi[i] = false;
     TEST_CHECK(run(30), "start");
-    TEST_CHECK(!s_estop_out[9], "ACTIVE_HIGH + low pin: not pressed");
-    TEST_CHECK(!s_estop_out[10 + (int)N_ESTOP - 2], "after flip: debounce not yet satisfied");
-    TEST_CHECK(s_estop_out[10 + (int)N_ESTOP - 1], "after flip to ACTIVE_LOW the low pin asserts E-stop");
+    bool ever = false;
+    for (int i = 0; i < 30; i++) ever |= s_estop_out[i];
+    TEST_CHECK(!ever, "low pin throughout: never pressed, no setting exists to invert it");
+    fresh();
+    for (int i = 0; i < 30; i++) s_estop_hi[i] = true;
+    TEST_CHECK(run(30), "start");
+    TEST_CHECK(s_estop_out[29], "high pin (pressed, cut wire or nothing fitted): pressed");
 }
 
 static void test_main_fault(void)
@@ -229,7 +222,7 @@ int main(int argc, char **argv)
     test_start();
     test_estop_debounce_active_high();
     test_estop_glitch_rejected();
-    test_estop_active_low_runtime();
+    test_estop_polarity_is_fixed();
     test_main_fault();
     test_independence();
     test_harness_nested_run_guard(argv[0]);

@@ -206,7 +206,7 @@ typedef struct {
     uint16_t safety_trip_mask;   /* dashboard_http_get_safety_trip()'s diag_trip_mask */
     bool     crash_have_record;  /* crash_report_get() returned true */
     bool     crash_acknowledged; /* that record's acknowledged flag */
-    bool     estop_verified;     /* estop_verification_is_verified() */
+    bool     estop_verified;     /* estop_verification_allows_start() */
     bool     ceiling_diverged;  /* safety_ceiling_sync_is_diverged() -- the SAME verdict the enforcement acts on */
     bool     pico_update_blocked; /* pico_auto_update_state_is_blocking() -- true only for an
                                     * unrecoverable version mismatch (docs/PICO_AUTO_UPDATE.md's

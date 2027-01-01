@@ -190,17 +190,12 @@ class PreviouslyUnprintedParamsTest(unittest.TestCase):
     the SAME field/value pairs a live board would return -- not a
     test-local stand-in for the render logic."""
 
-    def test_estop_active_level_default_renders_as_active_high(self):
+    def test_estop_active_level_renders_as_fixed_no_setting(self):
         data = _sample_get(estop_active_level=0)
         out = mss._describe_commissioning(data)
         self.assertIn("estop_active_level=0", out)
-        self.assertIn("ACTIVE_HIGH", out)
-
-    def test_estop_active_level_one_renders_as_active_low(self):
-        data = _sample_get(estop_active_level=1)
-        out = mss._describe_commissioning(data)
-        self.assertIn("estop_active_level=1", out)
-        self.assertIn("ACTIVE_LOW", out)
+        self.assertIn("fixed", out)
+        self.assertNotIn("ACTIVE_LOW", out)
 
     def test_estop_active_level_unset_says_so_not_a_bare_zero(self):
         data = _sample_get()  # estop_active_level never in set_values -> set=False

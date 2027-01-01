@@ -64,17 +64,31 @@ wizard shows may be reworded; texts other tools match on are kept. The Readiness
 ## 3. The emergency stop step
 
 The step polls `/api/status` every 2 s. `estop_pressed` is `true`, `false` or `null` (no answer from the safety processor),
-and the line reads "Emergency stop: pressed / not pressed / no answer from the safety processor". The tick box stays shut
-until this visit has seen "pressed" once, or the user opens "My button does not show here" and types one sentence of
-reason (the reason is saved as the step note, cut to 31 bytes by whole characters). Save posts `/api/estop/verify`; the start
-refusal is unchanged.
+and the line reads "Emergency stop: pressed / not pressed / no answer from the safety processor". There is no option to turn
+the emergency stop off (owner rule 2027-01-01): a kiln with no button runs only with a wire across the two emergency stop
+terminals (J1 on the controller board), and fitting that wire is the user's acceptance. There are two separate choices, and Save needs exactly one
+(both ticked is refused). "I have a button. I pressed it and this page showed it." opens only when this page visit itself saw
+the line read "pressed". Inside the fold-out, "I have no emergency stop button. I fitted the wire, and I accept that the kiln
+runs without an emergency stop." opens from the board's own flag (`estop_seen` on `/api/status`, kept over a power cycle) with
+the input reading "not pressed" now. An old "seen" without a press this visit says "The controller saw the circuit open earlier.
+If you have a button, press it now." The step note records which choice was used. On an already verified kiln the step shows the
+confirmation and the live line only (no tick box, no Save), and a lost confirmation reply is recovered by re-reading readiness.
+There is no reason box. Save posts `/api/estop/verify`, which answers 409 with a plain sentence
+unless the board has seen the input pressed, the link is up and the input now reads not pressed; a successful confirmation
+uses the seen record up, and a confirmation on an already verified board answers ok and writes nothing. It also answers 409
+("update the safety processor first") while the safety processor still reports the retired polarity 1 for 0x0212, and the
+`estop_verified` readiness item reads not done with the same text. The start refusal is unchanged. A fold-out "My kiln has no emergency stop button" says: there is no
+setting that switches the emergency stop off; without a button the controller reads "pressed" and will not heat; to run
+without one, join the two terminals with a wire and accept that the kiln runs with no emergency stop and must be switched
+off at the breaker; steps: see "pressed" with no wire fitted, breaker off, fit the wire, breaker on (sign in again if asked), see "not pressed", if the
+Safety page still shows a stop clear it there, tick and save; if the wire was already there, take it out first (breaker off) so the page sees
+"pressed" once; always breaker off before opening the cabinet.
 
 What the step can show: on an idle kiln the main contactor (K4) is already open, so its opening cannot be observed, and a
 press latches a safety trip even when idle (`safety_guards.c`, S7, checked first). `estop_pressed` is the debounced live input
 (`discrete_task_estop_pressed` into `LINK_FLAG_ESTOP`), so "not pressed" returns after release while the trip stays latched.
 The step therefore asks, in order: make sure no firing runs; press; see "pressed"; release; see "not pressed"; clear the stop
-on the Safety page ("Clear latched trip"; until then no start is accepted). The tick box says "I pressed the button and this
-page showed it." A note says this tests the button and its wire to the controller; whether it also cuts the power can only be
+on the Safety page ("Clear latched trip"; until then no start is accepted). A note says this tests the emergency stop input and its wire to the controller; whether it also cuts the power can only be
 tested while the kiln heats: press it once early in the first empty firing, listen for the main contactor, then clear the stop.
 Press in a firing: S7 trips, the relay opens, the trip stays latched until cleared on the Safety page.
 
@@ -132,7 +146,7 @@ Words on the screen: each screen says, in short plain sentences, what the user d
   load the page (`test_tc_type_units.js`, `test_kiln_size.js`, `test_host_refusal_pages.js`, ...).
 - `tools/check_wizard_drive.ps1` (about 1 minute once the host program is built): builds `test_wizdrive_host.c` (real zones,
   readiness, settings, safety commissioning and PID handlers, loopback only; `/__pressed?v=0|1|n` sets what `/api/status`
-  says about the emergency stop) and runs the node drives (`drive_blank`, `drive_wizard`, `drive_configured`, `drive_totp`)
+  says about the emergency stop, `/__seen?v=0|1` the board's own "seen pressed" flag) and runs the node drives (`drive_blank`, `drive_wizard`, `drive_configured`, `drive_totp`)
   and, when Edge is installed, the browser walks: `walk_blank` (one zone F, three zones F, on/off zone C, blank to "Setup
   complete"), `walk_configured` (every Save untouched leaves the stored configuration identical; an interrupted walk resumes
   in order) and `walk_comfort` (Next through every step, leaving with unsaved values, time zone untouched and changed, the

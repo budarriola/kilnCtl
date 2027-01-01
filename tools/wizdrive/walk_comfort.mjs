@@ -3,7 +3,7 @@
 //  - leaving a step with typed values asks first; Stay keeps it, Leave goes
 //  - time zone: saved untouched sends the stored rule back unchanged; a listed zone and an "Other" rule are sent as chosen; a
 //    name like Europe/Paris is refused and nothing is sent
-//  - emergency stop: the tick box stays shut until the page has seen the button pressed (or a reason is typed); "no answer" says so
+//  - emergency stop: the tick box stays shut until the board itself has seen the input pressed (its own flag, kept over a reload); no reason box exists; "no answer" says so
 //  - no step, in any unit, shows a raw key, enum word, flag name or the other unit
 // Usage: node walk_comfort.mjs <wizdrive_host.exe>
 import { openWalk, check } from './edgewalk.mjs';
@@ -77,27 +77,36 @@ async function estopWalk(w) {
   const L = 'emergency stop';
   const live = () => w.ev('var e=document.getElementById("s11Live"); return e ? e.textContent : "";');
   const shut = () => w.ev('return document.getElementById("s11Ack").disabled;');
+  const shutW = () => w.ev('return document.getElementById("s11AckWire").disabled;');
   const wait = async (re) => { for (let t = 0; t < 8000; t += 300) { if (re.test(await live())) return true; await w.E.sleep(300); } return false; };
-  await w.h.get('/__pressed?v=0');
+  await w.h.get('/__seen?v=0'); await w.h.get('/__estop?v=0'); await w.h.get('/__pressed?v=0');
+  await w.nav(); /* a fresh page visit: readiness says not verified, nothing pressed yet */
   await w.go(11); await w.waitFor('#step11Save');
   check(await wait(/not pressed/), L + ': the live line says not pressed (' + await live() + ')');
-  check(await shut(), L + ': never seen pressed: the tick box is shut');
+  check(await shut(), L + ': the board never saw it pressed: the tick box is shut');
   await w.click('#step11Save'); await w.E.sleep(400);
   check(/Press the emergency stop first/.test(await w.text('#step11Err') || ''), L + ': Save without it says what to do');
   await w.h.get('/__pressed?v=n');
   check(await wait(/no answer from the safety processor/), L + ': no answer from the safety processor is said as such (' + await live() + ')');
   check(await shut(), L + ': no answer: the tick box stays shut');
-  await w.ev('document.getElementById("s11Alt").open = true; return 1;');
-  await w.set('#s11Reason', 'The button is on the wall far from the kiln board');
-  check(!(await shut()), L + ': one sentence of reason opens the box');
-  await w.set('#s11Reason', '');
-  check(await shut(), L + ': an empty reason shuts it again');
+  check(await w.ev('return !document.getElementById("s11Reason") && !document.querySelector("#stepBody11 input[type=text]");'), L + ': there is no reason box that could open the tick box');
+  const fold = await w.ev('var d=document.getElementById("s11NoBtn"); return d ? d.textContent : "";');
+  check(/My kiln has no emergency stop button/.test(fold) && /no setting that switches the emergency stop off/.test(fold) && /wire/.test(fold) && /J1/.test(fold) && /breaker/.test(fold), L + ': the fold-out says there is no off setting and that the wire across the two terminals is the way');
+  // M3: an old "seen" (nothing pressed in this page visit) opens only the no-button choice, with the input reading not pressed.
+  await w.h.get('/__seen?v=1'); await w.h.get('/__pressed?v=0'); await w.E.sleep(2600);
+  check(await shut(), L + ': an old "seen" does not open the button choice');
+  check(!(await shutW()), L + ': an old "seen" with the input not pressed opens the no-button choice');
+  check(/saw the circuit open earlier\. If you have a button, press it now/.test(await w.text('#s11Gate') || ''), L + ': the page says the circuit was seen open earlier and asks for a press');
   await w.h.get('/__pressed?v=1');
-  check(await wait(/pressed/) && !/not pressed/.test(await live()), L + ': pressed is shown (' + await live() + ')');
-  await w.E.sleep(600);
-  check(!(await shut()), L + ': seen pressed: the box opens');
+  check(await wait(/stop: pressed/), L + ': pressed is shown (' + await live() + ')');
+  await w.E.sleep(2600);
+  check(!(await shut()), L + ': this page saw it pressed: the button choice opens');
+  check(await shutW(), L + ': while the input reads pressed the no-button choice is shut');
   await w.h.get('/__pressed?v=0'); await wait(/not pressed/); await w.E.sleep(2500);
-  check(!(await shut()), L + ': it stays open after the button is released (' + await live() + ')');
+  check(!(await shut()), L + ': the button choice stays open after the button is released (' + await live() + ')');
+  await w.set('#s11Ack', true); await w.set('#s11AckWire', true); await w.click('#step11Save'); await w.E.sleep(400);
+  check(/only one/i.test(await w.text('#step11Err') || ''), L + ': both boxes ticked is refused with a message');
+  await w.set('#s11Ack', false); await w.set('#s11AckWire', false);
   await w.go(1); await w.E.sleep(300);
 }
 const BAD = [[/\b[a-z]{2,}_[a-z0-9_]{2,}\b/, 'a raw key'], [/\b(NOT_DONE|CANNOT_YET|DELIBERATELY_OFF|REGRESSED|PENDING|ON_OFF|OFF_DEVICE)\b/, 'an enum word'], [/SAFETY_FLAG|ESTOP_|_FLAG\b/, 'a flag name'], [/undefined|NaN|\[object/, 'a code slip']];

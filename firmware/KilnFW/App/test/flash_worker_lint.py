@@ -144,17 +144,15 @@ ALLOWLIST = {
     "crash_report.c",
     # Pattern 3 (internal-SRAM-stack caller, reached live, not init-time) --
     # same shape as display_power_cfg.c's/profiles_builtin.c's own entries.
-    # estop_verification_confirm()'s only call site is diagnostics_http.c's
-    # POST /api/estop/verify handler; estop_verification_clear()'s only call
-    # sites are safety_cfg_http.c's apply_pairs() (a commit of param 0x0212,
-    # reached from a POST /api/safety/config-family commissioning handler)
-    # and factory_reset.c's partition erase does not call this file at all
-    # (the record is invalidated for free by KILN_NVS_PARTITION being erased
-    # whole -- see estop_verification.h). Both real call sites are httpd
-    # handlers running on wifi_provision_http.c's httpd task -- internal-
-    # SRAM stack, never PSRAM, never the flash worker -- so neither
-    # dispatches through uart_bridge_ext_run_on_flash_worker() and the
-    # re-entrancy half of this lint does not apply here.
+    # estop_verification_confirm() is reached only from diagnostics_http.c's POST /api/estop/verify handler (an httpd
+    # task, internal-SRAM stack, never PSRAM, never the flash worker). ESTOPWIRE added the "seen pressed" record:
+    # estop_verification_note_input() is RAM-only (it runs on the PSRAM-stack safety_poll_task and never touches
+    # flash); the flash write, estop_verification_seen_write(), runs only from a job safety_link_poll.c posts with
+    # uart_bridge_ext_post_on_flash_worker() (the same posted function as the Pico-half recapture: that slot latches
+    # exactly one function, see tools/check_flash_worker_one_poster.py; not reachable on-worker: safety_poll_task is never bx_flash_worker),
+    # so it executes on the flash worker's internal-SRAM stack. The one further write, the use-up of "seen" after a
+    # confirmation, is also left owed and written by that same job. factory_reset.c's partition erase does not call
+    # this file (both records are invalidated for free by KILN_NVS_PARTITION being erased whole).
     "estop_verification.c",
     # Pattern 2 (local caller_stack_is_external() guard), same shape and
     # same reasoning as run_state.c's/kiln_cfg_store.c's own entries:

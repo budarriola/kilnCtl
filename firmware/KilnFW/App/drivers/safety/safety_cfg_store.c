@@ -300,18 +300,10 @@ static const safety_cfg_table_row_t SAFETY_CFG_PARAM_TABLE[] = {
      * table's own "append to the end of the array" rule above -- 3 -> 4
      * bump. */
     { 0x010A, KILNLINK_PARAM_TYPE_F32, "tc_offset_c" },
-    /* 0x0212 estop_active_level -- E-stop input polarity, owner decision
-     * 2026-09-08. Appended at the very END of the table (NOT next to
-     * safety_tc_installed/0x0211 in sec 2, where it belongs by subject
-     * matter) for exactly the reason this table's header comment gives: any
-     * insertion but a tail-append shifts every later row and silently
-     * remaps each already-persisted value onto the wrong field. 4 -> 5 bump.
-     * 0 = ACTIVE_HIGH: asserted when the Pico's GPIO9 reads high -- the
-     * default, this bench's real wiring, and the only polarity under which
-     * a broken E-stop line is detectable (R10's pull-up floats a cut line
-     * high, which reads as STOP). 1 = ACTIVE_LOW, for a differently-wired
-     * installation, which cannot see a broken line. The Pico is the
-     * authority on the value; this table only names it. */
+    /* 0x0212 estop_active_level -- RETIRED 2027-01-01: the E-stop polarity is fixed (HIGH == pressed), owner rule
+     * "no option to turn the emergency stop off". The row stays (ids are permanent, a remap would silently shift every
+     * persisted value); the Pico accepts only 0 and reads back 0. Originally appended at the table end by the
+     * 2026-09-08 polarity decision (4 -> 5 bump), which this replaces. */
     { 0x0212, KILNLINK_PARAM_TYPE_U8, "estop_active_level" },
     /* 0x0320-0x0322 zone_ct_channel[0..2] -- docs/CT_CHANNEL_MASK.md
      * step 2. Which physical CT channel (0-2) each zone's current is read
@@ -1565,6 +1557,13 @@ bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
     out->set = entry->set != 0;
     out->value = entry->value; /* meaningless when !out->set -- caller's job to check first */
     return true;
+}
+
+bool safety_cfg_store_estop_polarity_inverted(void)
+{
+    const int idx = index_for_id(0x0212);
+    return idx >= 0 && s_store.entries[idx].set != 0 && !safety_cfg_store_cache_is_stale() &&
+           s_store.entries[idx].value.u8_val == 1u;
 }
 
 void safety_cfg_store_get_tc_placement(bool *out_known, bool *out_chamber)

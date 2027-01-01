@@ -71,6 +71,9 @@ bool ota_http_heat_blocked_by_update(char *reason, size_t cap)
     return g_upd_blocked;
 }
 
+static bool g_estop_seen_flag;
+bool estop_verification_seen_pressed(void) { return g_estop_seen_flag; }
+
 static esp_err_t g_sl_ret;
 static safety_link_status_t g_sl_status;
 static int g_sl_calls;
@@ -287,8 +290,40 @@ static void scenario_safety_trip(void)
     TEST_ASSERT(mask == 0x0020u, "only mask requested");
 }
 
+// ESTOPWIRE: dashboard_http_estop_input() is what POST /api/estop/verify reads: link state plus the live input.
+static void scenario_estop_input(void)
+{
+    printf("-- dashboard_http_estop_input --\n");
+    s_dash.safety = (SafetyLinkClass *)(uintptr_t)0x2000;
+    bool pressed = true;
+    g_sl_ret = ESP_OK;
+    memset(&g_sl_status, 0, sizeof(g_sl_status));
+    g_sl_status.link_up = 1;
+    g_sl_status.flags = SAFETY_FLAG_ESTOP;
+    TEST_ASSERT(dashboard_http_estop_input(&pressed) && pressed, "link up + flag set: link up, pressed");
+    g_sl_status.flags = 0;
+    TEST_ASSERT(dashboard_http_estop_input(&pressed) && !pressed, "link up + flag clear: link up, not pressed");
+    g_sl_status.link_up = 0;
+    g_sl_status.flags = SAFETY_FLAG_ESTOP;
+    pressed = true;
+    TEST_ASSERT(!dashboard_http_estop_input(&pressed) && !pressed, "link down: reported as link down, never pressed");
+    g_sl_status.link_up = 1;
+    g_sl_ret = ESP_FAIL;
+    TEST_ASSERT(!dashboard_http_estop_input(&pressed), "status read fails: reported as link down");
+    g_sl_ret = ESP_OK;
+    dashboard_status_t ds;
+    memset(&ds, 0, sizeof(ds));
+    g_estop_seen_flag = true;
+    dashboard_get_status(&ds);
+    TEST_ASSERT(ds.safety_estop_seen, "the status answer carries the board's 'seen pressed' flag");
+    g_estop_seen_flag = false;
+    dashboard_get_status(&ds);
+    TEST_ASSERT(!ds.safety_estop_seen, "and clears with it");
+}
+
 int main(void)
 {
+    scenario_estop_input();
     scenario_relay();
     scenario_safety_trip();
     printf("test_dashboard_http_relay: %d checks, %d failures\n", g_test_count, g_test_failures);

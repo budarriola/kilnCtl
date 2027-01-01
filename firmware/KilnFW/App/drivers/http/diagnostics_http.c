@@ -784,20 +784,22 @@ static esp_err_t crash_report_clear_post_handler(httpd_req_t *req)
 /* POST /api/estop/verify -- the deliberate operator confirmation
  * firmware/SaftyFW/README.md's bench verification procedure ends with:
  * "I have verified the E-stop interlock" (both poles, per that section).
- * This is the ONLY way this flag is ever set -- never inferred from a GPIO
- * read or a config value, because the whole reason it exists is that pole 1
- * (the external line contactor's coil circuit) is wiring firmware cannot
- * see. See estop_verification.h for what invalidates it again. */
+ * ESTOPWIRE (owner rule 2027-01-01, no option to turn the emergency stop off): this takes a confirmation only when the
+ * BOARD itself has seen the input pressed since the last clear, the safety link is up, and the input now reads not
+ * pressed -- otherwise 409 with a plain sentence. The page gate is therefore not the only gate. Never inferred from a
+ * config value. See estop_verification.h for what clears it again. */
 static esp_err_t estop_verify_post_handler(httpd_req_t *req)
 {
-    esp_err_t err = estop_verification_confirm();
-    char json[128];
+    bool pressed_now = false;
+    const bool link_up = dashboard_http_estop_input(&pressed_now);
+    estop_confirm_result_t r = estop_verification_confirm_checked(link_up, pressed_now);
+    char json[384];
     int n;
-    if (err == ESP_OK) {
+    if (r == ESTOP_CONFIRM_OK) {
         n = snprintf(json, sizeof(json), "{\"ok\":true}");
     } else {
-        n = snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\"}", esp_err_to_name(err));
-        httpd_resp_set_status(req, "500 Internal Server Error");
+        n = snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\"}", estop_verification_refusal_words(r));
+        httpd_resp_set_status(req, r == ESTOP_CONFIRM_STORE_FAILED ? "500 Internal Server Error" : "409 Conflict");
     }
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, json, (n > 0) ? (size_t)n : 0);

@@ -726,8 +726,8 @@ static inline readiness_status_t readiness_ct_leak_alarm_status(bool active)
  * ever cover that pole, so the honest coverage is a documented bench
  * procedure (firmware/SaftyFW/README.md) plus a durable, DELIBERATE record
  * that a human ran it -- see estop_verification.h for the full record
- * lifecycle (set only by POST /api/estop/verify, cleared by a polarity
- * commit or a kiln/all-scope factory reset).
+ * lifecycle (set only by POST /api/estop/verify, cleared by a kiln/all-scope
+ * factory reset; the polarity is fixed, so it cannot change).
  *
  * UNCONDITIONALLY BLOCKING (READY_NOT_DONE) whenever unverified -- considered
  * and rejected: gating this on whether a firing has ever been attempted (so

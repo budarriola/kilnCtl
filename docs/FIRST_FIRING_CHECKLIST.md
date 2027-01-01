@@ -133,8 +133,8 @@ Do this with the kiln UNPLUGGED from mains and the controller unpowered.
    `estop_verified` readiness item now reads true.
    **If wrong (contactor does not open on E-stop):** do not verify — leave
    `estop_verified` false and do not fire. This attestation is durable (NVS-
-   persisted) and only clears itself on an E-stop polarity change or a
-   factory reset, so it is meant to be done exactly once, correctly.
+   persisted) and only clears itself on a kiln or all-scope
+   factory reset (the polarity is fixed, so it cannot change), so it is meant to be done exactly once, correctly.
 
 ---
 
