@@ -83,4 +83,25 @@ void run_test_ui_profile_builder_segment_logic(void)
         TEST_CHECK(strcmp(ui_pbs_limit_caption(5, 12), "") == 0, "mid count blank");
         TEST_CHECK(strcmp(ui_pbs_limit_caption(12, 12), "Maximum 12 segments reached") == 0, "max reached");
     }
+    TEST_SECTION("ui_profile_builder_segment_logic: LOWTEMP-HINT (fast ramp into a hold of 120 C or lower)");
+    {
+        profile_t p;
+        char h[160];
+        memset(&p, 0, sizeof(p));
+        p.segment_count = 2;
+        p.segments[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; p.segments[0].target_c = 100.0f; p.segments[0].ramp_c_per_hr = 150.0f; p.segments[0].dwell_min = 30;
+        p.segments[1].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP; p.segments[1].target_c = 900.0f; p.segments[1].ramp_c_per_hr = 150.0f; p.segments[1].dwell_min = 10;
+        TEST_CHECK(ui_pbs_lowhold_hint(&p, UNIT_PREF_CELSIUS, h, sizeof(h)) && strstr(h, "120 C") != NULL && strstr(h, "60 C/h") != NULL, "150 C/h into a 100 C hold: hint in C, 60 C/h named");
+        TEST_CHECK(ui_pbs_lowhold_hint(&p, UNIT_PREF_FAHRENHEIT, h, sizeof(h)) && strstr(h, "248 F") != NULL && strstr(h, "108 F/h") != NULL, "same in F: 248 F and 108 F/h, no C");
+        p.segments[0].ramp_c_per_hr = 60.0f;
+        TEST_CHECK(!ui_pbs_lowhold_hint(&p, UNIT_PREF_CELSIUS, h, sizeof(h)) && h[0] == '\0', "exactly 60 C/h: no hint");
+        p.segments[0].ramp_c_per_hr = 0.0f;
+        TEST_CHECK(ui_pbs_lowhold_hint(&p, UNIT_PREF_CELSIUS, h, sizeof(h)), "rate 0 (as fast as possible) gives the hint");
+        p.segments[0].ramp_c_per_hr = 150.0f; p.segments[0].dwell_min = 0;
+        TEST_CHECK(!ui_pbs_lowhold_hint(&p, UNIT_PREF_CELSIUS, h, sizeof(h)), "no hold: no hint");
+        p.segments[0].dwell_min = 30; p.segments[0].target_c = 121.0f;
+        TEST_CHECK(!ui_pbs_lowhold_hint(&p, UNIT_PREF_CELSIUS, h, sizeof(h)), "a hold above 120 C: no hint");
+        p.segments[0].target_c = 300.0f; p.segments[1].target_c = 100.0f; p.segments[1].dwell_min = 30;
+        TEST_CHECK(!ui_pbs_lowhold_hint(&p, UNIT_PREF_CELSIUS, h, sizeof(h)), "a cooling segment down to a low hold: no hint");
+    }
 }

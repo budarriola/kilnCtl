@@ -7277,13 +7277,18 @@ function costRemainingS() {
   if (at && Number(at.est_remaining_s) > 0) return Number(at.est_remaining_s);
   return null;
 }
+// LEFTOVERS-2: a blocking relay/vent/fan step (the executor reports its minutes left in dwell_remaining_s while dwelling is false, as for no ramp).
+function costInRelayStep() {
+  var ex = lastExecForCost;
+  return !!ex && ex.state === 'running' && ex.dwelling === false && Number(ex.dwell_remaining_s) > 0 && Number(ex.dwell_remaining_s) < 4e9;
+}
 function renderCostCard() {
   var card = document.getElementById('costCard');
   if (!costRun && !costRunFailed) return; // nothing yet: no "not available" flash on page load
-  var rem = costRemainingS(), key = [costRunSeq, costRatesSeq, costRatesOk, costTz, rem === null ? -1 : Math.round(rem / 60), costRunFailed].join('|');
+  var rem = costRemainingS(), key = [costRunSeq, costRatesSeq, costRatesOk, costTz, rem === null ? -1 : Math.round(rem / 60), costRunFailed, costInRelayStep()].join('|');
   if (key === costShown) return; // same inputs: skip the pricing
   var res = { lines: ['Cost not available.'], link: false, note: '' };
-  if (costRun && !costRunFailed) { try { res = window.kcRunCostText(window.kcRunCost(costRun, costRatesOk ? costRates : null, costRunNowMs, rem, costTz)); } catch (e) { /* malformed answer: not available */ } }
+  if (costRun && !costRunFailed) { try { res = window.kcRunCostText(window.kcRunCost(costRun, costRatesOk ? costRates : null, costRunNowMs, rem, costTz, costInRelayStep())); } catch (e) { /* malformed answer: not available */ } }
   card.hidden = false;
   document.getElementById('costLines').innerHTML = res.lines.map(function (l) { return '<div>' + window.kcEscapeHtml(l) + '</div>'; }).join('');
   var note = document.getElementById('costNote'); note.textContent = res.note; note.hidden = !res.note;

@@ -13,6 +13,7 @@
 #include "ui_lcd_lock.h"
 #include "ui_page_profile_builder_zones.h"
 #include "ui_page_profiles.h"
+#include "ui_profile_builder_segment_logic.h"
 #include "ui_theme.h"
 #include "ui_topbar.h"
 #include "unit_pref.h"
@@ -31,6 +32,7 @@ static const char *TAG = "ui_page_profile_builder_review";
  *     action row (Save @ 72px) ..................... 72px
  *                                                   ------
  *                                                    180px  <= 267px  OK
+ *   LOWTEMP-HINT: at most 3 wrapped lines (~60px) more in the card, only when the draft needs it: 240px <= 267px OK
  *
  * Back moved into the shared top bar (ui_topbar.c) in the 2026-08-21
  * icon-topbar pass; action_row's height is unchanged (Save still sets it at
@@ -65,6 +67,7 @@ static lv_obj_t *s_name_label;
 static lv_obj_t *s_zones_label;
 static lv_obj_t *s_segments_label;
 static lv_obj_t *s_peak_label;
+static lv_obj_t *s_lowhint_label; /* LOWTEMP-HINT: hidden unless a hold of 120 C or lower is entered faster than 60 C/h */
 
 static lv_obj_t *s_slot_modal;
 static lv_obj_t *s_slot_grid;
@@ -399,6 +402,15 @@ void ui_page_profile_builder_review_prepare(void)
              unit_pref_suffix(pref));
     lv_label_set_text(s_peak_label, peakbuf);
 
+    char hintbuf[112];
+    if (ui_pbs_lowhold_hint(d, pref, hintbuf, sizeof(hintbuf))) {
+        lv_label_set_text(s_lowhint_label, hintbuf);
+        lv_obj_remove_flag(s_lowhint_label, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_label_set_text(s_lowhint_label, "");
+        lv_obj_add_flag(s_lowhint_label, LV_OBJ_FLAG_HIDDEN);
+    }
+
     profile_seg_verdict_t v = profile_feasibility_profile_mask(d->zone_mask, d, NULL, 0);
     if (v == PROFILE_SEG_TOO_FAST || v == PROFILE_SEG_UNREACHABLE) {
         lv_obj_set_style_border_width(s_summary_card, 3, 0);
@@ -453,6 +465,14 @@ lv_obj_t *ui_page_profile_builder_review_build(void)
     s_peak_label = lv_label_create(s_summary_card);
     lv_obj_set_style_text_color(s_peak_label, UI_THEME_COLOR_TEXT_SECONDARY, 0);
     lv_label_set_text(s_peak_label, "");
+
+    /* Two wrapped lines (about 2 x 20 px) inside the card; nothing when the draft has no such hold, so the page never grows past its 180 px plan by more than this. */
+    s_lowhint_label = lv_label_create(s_summary_card);
+    lv_obj_set_width(s_lowhint_label, lv_pct(100));
+    lv_label_set_long_mode(s_lowhint_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_color(s_lowhint_label, UI_THEME_ACCENT_5, 0);
+    lv_label_set_text(s_lowhint_label, "");
+    lv_obj_add_flag(s_lowhint_label, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_t *action_row = lv_obj_create(scr);
     lv_obj_set_width(action_row, lv_pct(100));
