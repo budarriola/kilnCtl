@@ -37,37 +37,38 @@ function st(over) {
 
 /* ---- pure view per state ---- */
 let v = C.view({ ok: true, mode: 'channel', state: 'idle' });
-check(v.canStart && !v.active && /clamp meter/.test(v.text), 'no CT setup run: intro with Start');
+check(v.canStart && !v.active && /clamp meter/.test(v.text) && /ONE single wire/.test(v.text) && /about 12 seconds/.test(v.text) && /Do not open the electrical box/.test(v.text) && /ask an electrician/.test(v.text), 'no sensor setup run: plain intro with Start, the one-wire rule and the danger note');
 v = C.view(st({ state: 'zero' }));
-check(v.active && v.canCancel && /zero offset/.test(v.text) && v.liveRows && !v.canHeat, 'zero state');
+check(v.active && v.canCancel && /do not put your clamp meter on a wire yet/.test(v.text) && /all heaters are off/.test(v.text) && v.liveRows && !v.canHeat, 'zero state');
 v = C.view(st({ state: 'await_place' }));
 check(v.canHeat && v.canSkip && v.canCancel && !v.canStart, 'await_place buttons');
 check(/Step 1 of 2/.test(v.text) && /zone 1 \(Top\)/.test(v.text) && /Relay 1 \(K3\/J8\)/.test(v.text), 'await_place names step, zone, relay');
-check(/ONE wire leaving contactor K3\/J8/.test(v.text) && /HOLD\/MAX/.test(v.text) && /Heat zone 1 \(Top\) now/.test(v.text), 'await_place clamp text');
+check(/ONE single wire leaving contactor K3\/J8/.test(v.text) && /HOLD\/MAX/.test(v.text) && /Heat zone 1 \(Top\) now/.test(v.text) && /not the whole cable/.test(v.text) && /about 12 seconds and then switches off by itself/.test(v.text) && /Skip this heater/.test(v.text), 'await_place clamp text');
 v = C.view(st({ state: 'sampling_off' }));
 check(v.canAmps && v.canStop && !v.canHeat, 'sampling_off: amps optional, stop heat available');
 v = C.view(st({ state: 'energized', relays_on: true, on_left_s: 7 }));
-check(/Zone 1 \(Top\) is ON: 7s left\. Read the clamp meter now\./.test(v.text) && v.canAmps && v.canStop, 'energized countdown text + stop');
+check(/Zone 1 \(Top\) is ON: 7 s left, then it switches off by itself\./.test(v.text) && /read the number \(amps\) on your clamp meter now/.test(v.text) && v.canAmps && v.canStop, 'energized countdown text + stop');
 v = C.view(st({ state: 'sampling_on', relays_on: true, on_left_s: 2 }));
-check(/2s left/.test(v.text) && v.canAmps && v.canStop, 'sampling_on');
+check(/2 s left/.test(v.text) && v.canAmps && v.canStop, 'sampling_on');
 const okStep = STEP({ status: 'ok', ch: 1, rise_mv: [3, 120, 4], i_ref_a: 8.2, a_fs: 31.5, a_fs_old: 30 });
 v = C.view(st({ state: 'await_amps', steps: [okStep, STEP({ zone: 2 })] }));
-check(/Heat is off\. CT 1 saw the current \(rise 120 mV\)\. What did the clamp meter read while zone 1 \(Top\) was on\? Check the box and press Save and continue\.$/.test(v.text) &&
+check(/The heater is off\. The kiln's current sensor noticed the current\./.test(v.text) && /the number your clamp meter showed while zone 1 \(Top\) was on \(in amps\), then press Save and continue/.test(v.text) &&
+  /Save and continue then moves on to the next heater\./.test(v.text) && !/\bCT\b|mV|A_fs|zero offset|rise/.test(v.text) && /CT 1/.test(v.tech.join(' ')) && /rise 120 mV/.test(v.tech.join(' ')) &&
   v.canSave && v.saveKind === 'amps' && v.canRetry && v.canCancel && v.canAmps && !v.canStop, 'await_amps question, not the last step');
-for (const [status, re] of [['no_ct', /No CT saw enough current/], ['ambiguous', /More than one CT/], ['bad', /not usable/]]) {
+for (const [status, re] of [['no_ct', /did not notice any current/], ['ambiguous', /More than one of the kiln's current sensors/], ['bad', /could not use the measurement/]]) {
   v = C.view(st({ state: 'step_result', steps: [STEP({ status }), STEP({ zone: 2 })] }));
-  check(re.test(v.text) && /Repeat, or skip this relay\./.test(v.text) && v.canRetry && v.canSkip &&
+  check(re.test(v.text) && /Repeat/.test(v.text) && !/\bCT\b/.test(v.text) && v.canRetry && v.canSkip &&
     v.canSave === (status === 'no_ct') && v.saveKind === (status === 'no_ct' ? 'next' : ''), 'variant ' + status + ': continue only for no_ct');
   v = C.view(st({ state: 'await_amps', steps: [STEP({ status }), STEP({ zone: 2 })] }));
   check(v.canRetry && !v.canSkip && !v.canSave, 'await_amps variant ' + status + ': Repeat only (no Skip, no Save and continue)');
 }
 v = C.view(st({ state: 'step_result', steps: [okStep, STEP({ zone: 2 })] }));
-check(/Zone 1 \(Top\) is on CT 1\. Clamp 8\.20 A, rise 120 mV, full scale A per V RMS 30\.00 -> 31\.50\./.test(v.text) &&
-  /Correct it, then press Save and continue\.$/.test(v.text) && v.canRetry && v.canSave && v.saveKind === 'amps' && !v.lastStep, 'step_result text, Repeat / Save and continue');
+check(/from the 8\.20 A you typed/.test(v.text) && !/\bCT\b|mV|A_fs|full scale/.test(v.text) && /A_fs 30\.00 -> 31\.50/.test(v.tech.join(' ')) &&
+  /type the right one\. Then press Save and continue/.test(v.text) && v.canRetry && v.canSave && v.saveKind === 'amps' && !v.lastStep, 'step_result text, Repeat / Save and continue');
 v = C.view(st({ state: 'step_result', step: 1, steps: [okStep, Object.assign({}, okStep, { zone: 2 })] }));
-check(v.lastStep && /This is the last step: Save and continue then writes the calibration to the safety processor\./.test(v.text), 'last step says Save and continue writes');
+check(v.lastStep && /This is the last heater: Save and continue then shows what will be saved and asks you to confirm before anything is written\./.test(v.text), 'last step says Save and continue confirms then writes');
 v = C.view(st({ state: 'await_amps', step: 1, steps: [okStep, Object.assign({}, okStep, { zone: 2 })] }));
-check(v.lastStep && /last step: Save and continue then writes/.test(v.text), 'last step await_amps says it writes');
+check(v.lastStep && /last heater: Save and continue then shows/.test(v.text), 'last step await_amps says it writes');
 
 const review = [
   { ch: 0, map_old: 0, map_new: 0, a_fs_old: 30, a_fs_new: 31.5, zero_old: 1.5, zero_new: 1.6, change_pct: 5, write: true, zones: 'Top', relays: 'Relay 1 (K3/J8)' },
@@ -77,27 +78,35 @@ const reviewSt = st({ state: 'review', review, unheated: [{ zone: 3, zone_name: 
   steps: [okStep, STEP({ zone: 2, status: 'skipped', relay_label: 'Relay 2 (K5/J11)' })] });
 v = C.view(reviewSt);
 check(v.showTable && v.canSave && v.saveKind === 'write' && !v.blocked && v.skipped.length === 1 && v.unheated.length === 1 &&
-  /Nothing is written until you press Save and continue\./.test(v.text), 'review: write enabled, skipped and unheated lists');
+  /only then are the values saved in the safety processor/.test(v.text), 'review: write enabled, skipped and unheated lists');
 v = C.view(Object.assign({}, reviewSt, { blocked: true, block_reason: 'Zone 3 has no CT.' }));
 check(v.blocked && !v.canSave && v.blockReason === 'Zone 3 has no CT.', 'review blocked: Save and continue disabled');
 for (const s of ['settling', 'commit_ready', 'committing']) {
   v = C.view(st({ state: s }));
-  check(/Heat is off\. Writing\.\.\./.test(v.text), s + ' shows writing');
+  check(/Saving\. All heaters are off\./.test(v.text), s + ' shows saving');
 }
 v = C.view(st({ state: 'done', warnings: ['Zones 2 moved CT: Verify CT mapping again'] }));
-check(/CT setup written\. Next: Verify CT mapping below\./.test(v.text) && !v.active, 'done text');
-v = C.view(st({ state: 'failed', reason: 'The safety processor rejected the values (x). Nothing was changed.' }));
-check(/rejected the values/.test(v.text) && /Heat is off\./.test(v.text) && v.canStart, 'failed text + restart');
-v = C.view(st({ state: 'cancelled', reason: 'cancelled by operator' }));
-check(/cancelled/.test(v.text) && /Heat is off\./.test(v.text) && v.canStart, 'cancelled text');
+check(/The sensor setup is saved\. Next: use the section below, "Check which sensor reads which zone"\./.test(v.text) && !v.active, 'done text');
+v = C.view(st({ state: 'failed', fail_kind: 'rejected', reason: 'The safety processor rejected the values (x). Nothing was changed.' }));
+check(/were not accepted, so they were not saved/.test(v.text) && /All heaters are off\./.test(v.text) && !/RP2040/.test(v.text) && /Reason from the kiln: The safety processor rejected/.test(v.text) && /rejected the values/.test(v.tech.join(' ')) && v.canStart, 'failed text + restart, the reason is shown');
+v = C.view(st({ state: 'failed', fail_kind: 'unconfirmed', reason: 'x' }));
+check(/could not confirm that the values were saved/.test(v.text) && v.canStart, 'failed unconfirmed text');
+v = C.view(st({ state: 'failed', reason: 'no valid CT readings' }));
+check(/stopped and nothing was saved/.test(v.text) && /Reason from the kiln: no valid CT readings/.test(v.text) && /no valid CT readings/.test(v.tech.join(' ')), 'failed: plain sentence, then why');
+v = C.view(st({ state: 'made_up' }));
+check(!/All heaters are off/.test(v.text) && /switch the kiln off at the breaker/.test(v.text), 'an unknown state never claims that the heaters are off');
+v = C.view(st({ state: 'cancelled', reason: 'no answer in time; nothing was saved' }));
+check(/Reason from the kiln: no answer in time/.test(v.text), 'cancelled by the kiln: why is shown');
+v = C.view(st({ state: 'cancelled', reason: 'cancelled; nothing was saved' }));
+check(/was cancelled and nothing was saved/.test(v.text) && /All heaters are off\./.test(v.text) && !/Reason from/.test(v.text) && v.canStart, 'cancelled text');
 
 /* ---- mount with a fake DOM ---- */
 function fakeEl() {
   const kids = {};
-  const sel = ['.cc-text', '.cc-msg', '.cc-live', '.cc-amps', '.cc-start', '.cc-heat', '.cc-save', '.cc-retry',
-    '.cc-skip', '.cc-keep', '.cc-cancel', '.cc-table', '.cc-steps', '.cc-notes'];
+  const sel = ['.cc-text', '.cc-msg', '.cc-live', '.cc-amps', '.cc-amps-wrap', '.cc-start', '.cc-heat', '.cc-save', '.cc-retry',
+    '.cc-skip', '.cc-keep', '.cc-cancel', '.cc-table', '.cc-steps', '.cc-notes', '.cc-techbody'];
   return {
-    set innerHTML(h) { this._h = h; for (const c of sel) kids[c] = { textContent: '', innerHTML: '', disabled: false, hidden: false, value: '' }; },
+    set innerHTML(h) { this._h = h; for (const c of sel) kids[c] = { textContent: '', innerHTML: '', disabled: false, hidden: false, value: '', style: {} }; },
     get innerHTML() { return this._h; },
     querySelector(c) { return kids[c]; },
     kids,
@@ -120,6 +129,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   await h.poll();
   check(el.kids['.cc-start'].disabled && /Stage & commit the CT settings above first\./.test(el.kids['.cc-text'].textContent), 'Start disabled with stage-first text');
   check(/Advanced commissioning \(\/safety\/commissioning\)/.test(el.innerHTML), 'advanced commissioning link present');
+  check(/<details class="cc-tech"><summary[^>]*>Technical details<\/summary>/.test(el.innerHTML) && !/<details[^>]* open/.test(el.innerHTML), 'Technical details part is there and closed');
   check(/>Save and continue</.test(el.innerHTML) && />Repeat</.test(el.innerHTML) && />Cancel</.test(el.innerHTML) &&
     !/cc-use|cc-next|cc-confirm|cc-stop|>Write<|>Next<|Save reading/.test(el.innerHTML), 'CT steps offer Save and continue, Repeat, Cancel; no separate Write/Next/Save reading');
   blocked = '';
@@ -141,15 +151,15 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   /* amps posted on change, also while the zone is on */
   server = st({ state: 'energized', relays_on: true, on_left_s: 5 });
   await h.poll();
-  check(el.kids['.cc-amps'].disabled === false && !el.kids['.cc-cancel'].hidden && !el.kids['.cc-cancel'].disabled &&
-    el.kids['.cc-cancel'].textContent === 'Cancel (heat off)', 'amps input and Cancel (heat off) enabled while on');
+  check(el.kids['.cc-amps'].disabled === false && el.kids['.cc-amps-wrap'].style.display === '' && !el.kids['.cc-cancel'].hidden && !el.kids['.cc-cancel'].disabled &&
+    el.kids['.cc-cancel'].textContent === 'Cancel and switch heater off', 'amps input and Cancel (heater off) enabled while on');
   el.kids['.cc-amps'].value = '';
   await el.kids['.cc-amps'].onchange();
   check(!calls.some((c) => /action=cs_amps/.test(c)), 'empty amps never posted');
   el.kids['.cc-amps'].value = '7.5';
   await el.kids['.cc-amps'].onchange();
   check(calls.some((c) => /action=cs_amps&amps=7\.5&token=77$/.test(c)), 'amps posted on change during energized');
-  check(/Reading received: 7\.5 A/.test(el.kids['.cc-text'].textContent), 'reading-received confirmation shown');
+  check(/Your number was received: 7\.5 A/.test(el.kids['.cc-text'].textContent), 'reading-received confirmation shown');
   /* WIZ2-R2 L7: Enter comes before the change event that judges a typed comma: "12,345" typed (12.345 or 12345) is never sent */
   calls.length = 0;
   el.kids['.cc-amps'].getAttribute = (k) => (k === 'data-kc-comma' ? '1' : null);
@@ -161,7 +171,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   check(calls.some((c) => /action=cs_amps&amps=12\.5&token=77$/.test(c)), 'Enter on a clear typed comma (12,5 = 12.5) is sent');
   el.kids['.cc-amps'].getAttribute = null;
   await el.kids['.cc-cancel'].onclick();
-  check(calls.filter((c) => /action=cs_cancel&token=77$/.test(c)).length === 1, 'Cancel CT setup (heat off) posts cs_cancel');
+  check(calls.filter((c) => /action=cs_cancel&token=77$/.test(c)).length === 1, 'Cancel (heater off) posts cs_cancel');
 
   server = st({ state: 'await_amps', steps: [okStep, STEP({ zone: 2 })] });
   await h.poll();
@@ -190,8 +200,10 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   server = reviewSt;
   await h.poll();
   const tbl = el.kids['.cc-table'].innerHTML;
-  check(/30\.00 -> 31\.50/.test(tbl) && /\+5\.0%/.test(tbl) && /1\.5 -> 1\.6/.test(tbl) && /Top/.test(tbl) && /Relay 1 \(K3\/J8\)/.test(tbl), 'review table old -> new');
-  check(/Not heated: zone 3 \(Bottom\): no relay/.test(el.kids['.cc-notes'].textContent) && /Skipped: zone 2/.test(el.kids['.cc-notes'].textContent), 'unheated and skipped lists');
+  check(/\+5\.0 %/.test(tbl) && /Top/.test(tbl) && /Relay 1 \(K3\/J8\)/.test(tbl) && !/mV|A_fs|30\.00/.test(tbl), 'review table is plain');
+  const tech = el.kids['.cc-techbody'].innerHTML;
+  check(/30\.00 -> 31\.50/.test(tech) && /\+5\.0%/.test(tech) && /1\.5 -> 1\.6/.test(tech), 'review old -> new values are in the details');
+  check(/Not heated, because no relay is set for them: zone 3 \(Bottom\)/.test(el.kids['.cc-notes'].textContent) && /Skipped: zone 2/.test(el.kids['.cc-notes'].textContent), 'unheated and skipped lists');
   check(!el.kids['.cc-save'].hidden && el.kids['.cc-save'].disabled === false, 'Save and continue enabled in review when not blocked');
   calls.length = 0;
   await el.kids['.cc-steps'].onclick({ target: { getAttribute: (n) => (n === 'data-redo' ? '1' : null) } });
@@ -211,13 +223,13 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   /* blocked review */
   server = Object.assign({}, reviewSt, { blocked: true, block_reason: 'Zone 3 has no CT.' });
   await h.poll();
-  check(!el.kids['.cc-save'].hidden && el.kids['.cc-save'].disabled === true && /Zone 3 has no CT\./.test(el.kids['.cc-text'].textContent),
-    'Save and continue shown but disabled while blocked, reason shown');
+  check(!el.kids['.cc-save'].hidden && el.kids['.cc-save'].disabled === true && /Saving is blocked/.test(el.kids['.cc-text'].textContent) && /Zone 3 has no CT\./.test(el.kids['.cc-techbody'].innerHTML),
+    'Save and continue shown but disabled while blocked, plain reason, board text in the details');
 
   /* terminal states */
   server = st({ state: 'done', warnings: ['Zones 2 moved CT: Verify CT mapping again'] });
   await h.poll();
-  check(/Next: Verify CT mapping below/.test(el.kids['.cc-text'].textContent) && /moved CT/.test(el.kids['.cc-notes'].textContent), 'done shows text and warnings');
+  check(/Check which sensor reads which zone/.test(el.kids['.cc-text'].textContent) && /left a note/.test(el.kids['.cc-notes'].textContent) && /moved CT/.test(el.kids['.cc-techbody'].innerHTML), 'done shows text, plain note line, board warnings in the details');
 
   /* pagehide keepalive cancel while the heat is on (token held by this page) */
   server = { mode: 'channel', state: 'idle' };
@@ -263,7 +275,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     ? Promise.resolve({ json: () => Promise.resolve({ ok: false, error: 'a firing profile is running' }) })
     : Promise.resolve({ json: () => Promise.resolve({ mode: 'channel', state: 'idle' }) })), setTimer: () => 1, clearTimer: () => {} });
   await el6.kids['.cc-start'].onclick();
-  check(/Refused: a firing profile is running/.test(el6.kids['.cc-msg'].textContent), 'refusal error text shown');
+  check(/The kiln did not accept that: a firing profile is running/.test(el6.kids['.cc-msg'].textContent) && /Refused: a firing profile is running/.test(el6.kids['.cc-techbody'].innerHTML), 'refusal: plain sentence with the reason, board text in the details');
   h6.stop();
 
 
@@ -324,9 +336,9 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     const m = C.mount(e, Object.assign({ fetchFn: fw.fetch, storage: store, confirmFn: (t) => { prompts.push(t); return Promise.resolve(true); } }, noTimer));
     await m.poll();
     await e.kids['.cc-start'].onclick();
-    check(e.kids['.cc-amps'].value === '' && e.kids['.cc-amps'].disabled, 'amps box empty at await_place');
+    check(e.kids['.cc-amps'].value === '' && e.kids['.cc-amps'].disabled && e.kids['.cc-amps-wrap'].style.display === 'none', 'amps box empty and not shown at await_place');
     await e.kids['.cc-heat'].onclick();
-    check(/You may type the reading now; you will be asked to confirm it when the heat is off\./.test(e.kids['.cc-text'].textContent), 'heat text tells the operator to type now');
+    check(/you will be asked to confirm it when the heater is off\./.test(e.kids['.cc-text'].textContent), 'heat text tells the operator to type now');
     e.kids['.cc-amps'].value = '7.5';
     await e.kids['.cc-amps'].onchange();
     check(fw.pending === 7.5 && fw.state === 'energized', 'amps typed during heat are only provisional (firmware kept it as pending)');
@@ -340,7 +352,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     check(e.kids['.cc-amps'].value === '', 'await_amps without a provisional reading stays empty (no stale value)');
     await e.kids['.cc-save'].onclick();
     check(!fw.posts.some((p) => p.action === 'cs_amps' && p.amps === '') && fw.state === 'await_amps' &&
-      /Enter the clamp meter reading/.test(e.kids['.cc-msg'].textContent), 'empty box is never posted, nothing advances');
+      /Type the number your clamp meter showed, in amps/.test(e.kids['.cc-msg'].textContent), 'empty box is never posted, nothing advances');
     e.kids['.cc-amps'].value = '8';
     await e.kids['.cc-amps'].onkeydown({ key: 'Enter', preventDefault() {} });
     check(fw.steps[1].i_ref_a === 8 && fw.state === 'step_result', 'Enter only saves the reading; it does not advance or write');
@@ -350,7 +362,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     const acts = fw.posts.map((p) => p.action).join(',');
     check(fw.steps[1].i_ref_a === 9 && acts === 'cs_amps,cs_next,cs_confirm' && fw.state === 'done',
       'last step: a corrected reading is saved, then the review is written in one press (got ' + acts + ')');
-    check(prompts.length === 1 && /RP2040\) FLASH -- CT gain and zero calibration/.test(prompts[0]), 'the write still asks the RP2040 flash confirm first');
+    check(prompts.length === 1 && /RP2040\) FLASH -- CT gain and zero calibration/.test(prompts[0]) && /permanent memory/.test(prompts[0]), 'the write still asks the RP2040 flash confirm first');
     m.stop();
   }
   /* declining the write prompt leaves the run in review with Save and continue to try again */
@@ -396,7 +408,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     const acts = fw.posts.map((p) => p.action).join(',');
     check(acts === 'cs_amps,cs_next' && fw.step === 1 && fw.state === 'await_place' && fw.steps[0].i_ref_a === 6.4,
       'change + click: one cs_amps, then cs_next once applied (got ' + acts + ')');
-    check(!/Refused/.test(e.kids['.cc-msg'].textContent), 'no "still being applied" refusal shown');
+    check(!/did not accept/.test(e.kids['.cc-msg'].textContent), 'no "still being applied" refusal shown');
     /* the box's change posted 7 and the task has not applied it yet; the operator corrects to 7.2 and clicks: the
      * firmware refuses "still being applied", the page retries once the 7 has landed, and 7.2 wins */
     await e.kids['.cc-heat'].onclick(); fw.heatDone(); await m.poll();
@@ -465,7 +477,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     const m = C.mount(e, Object.assign({ fetchFn: fw.fetch, storage: memStore(), confirmFn: (t) => { prompts.push(t); return Promise.resolve(true); } }, noTimer));
     await m.poll(); await e.kids['.cc-start'].onclick();
     fw.waitLeft = 41; await m.poll();
-    check(/41 s left to answer\./.test(e.kids['.cc-text'].textContent) && /Keep this page open while CT setup runs/.test(e.kids['.cc-keep'].textContent), 'wait countdown and keep-open text');
+    check(/41 s left to answer; after that this setup cancels itself and nothing is saved\./.test(e.kids['.cc-text'].textContent) && /Keep this page open while the sensor setup runs/.test(e.kids['.cc-keep'].textContent), 'wait countdown and keep-open text');
     fw.state = 'review'; fw.run = true; await m.poll();
     fw.log.length = 0;
     await e.kids['.cc-save'].onclick();
@@ -477,7 +489,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     const origGet = fw.snapshot;
     fw.snapshot = (t) => Object.assign(origGet(t), { state: 'step_result' });
     await e.kids['.cc-save'].onclick();
-    check(!fw.posts.some((p) => p.action === 'cs_confirm') && /review changed/.test(e.kids['.cc-msg'].textContent), 'no cs_confirm when the fresh GET is no longer review');
+    check(!fw.posts.some((p) => p.action === 'cs_confirm') && /list changed/.test(e.kids['.cc-msg'].textContent), 'no cs_confirm when the fresh GET is no longer review');
     m.stop();
   }
 
@@ -490,7 +502,8 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     const m = C.mount(e, Object.assign({ fetchFn: () => Promise.resolve({ json: () => Promise.resolve(st({ state: 'review', review: rv, zone_ct_old: [-1, 1, 2, -1], zone_ct_new: [0, 1, 2, -1] })) }),
       storage: memStore(), confirmFn: (t) => { asked.push(t); return Promise.resolve(false); } }, noTimer));
     await m.poll();
-    check(/unset -&gt; CT 0/.test(e.kids['.cc-table'].innerHTML) && /Zone CT channel changes: zone 1: unset -&gt; CT 0/.test(e.kids['.cc-table'].innerHTML), 'review table shows mapping old -> new');
+    check(!/unset|CT 0/.test(e.kids['.cc-table'].innerHTML) && /different current sensor than before/.test(e.kids['.cc-table'].innerHTML) &&
+      /Zone CT channel changes: zone 1: unset -&gt; CT 0/.test(e.kids['.cc-techbody'].innerHTML), 'review table says it plainly, mapping old -> new is in the details');
     await e.kids['.cc-save'].onclick();
     check(asked.length === 1 && /mapping unset -> CT 0/.test(asked[0]) && /Zone CT channel, zone 1: unset -> CT 0/.test(asked[0]), 'confirm prompt lists the mapping changes');
     m.stop();
