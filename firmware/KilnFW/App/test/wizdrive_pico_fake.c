@@ -200,6 +200,7 @@ static uint8_t s_limit_h = 36; /* TIMELIMIT: the longest firing, told by cooling
 void profile_executor_set_run_limit_h(uint8_t h) { s_limit_h = h; }
 uint8_t profile_executor_run_limit_h(void) { return s_limit_h; }
 bool profile_executor_run_limit_refuses(uint8_t h) { (void)h; return false; }
+int64_t profile_executor_start_plan_s(const profile_t *p) { (void)p; return -1; } /* LEFTOVERS-1: not known, the fake executor reads no thermocouple */
 bool profile_executor_kiln_log_snapshot(ktl_snapshot_t *o) { (void)o; return false; }
 bool autotune_engine_is_active(void) { return false; }
 bool autotune_engine_is_active_unlocked(void) { return false; }
