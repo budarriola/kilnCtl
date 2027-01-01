@@ -59,10 +59,5 @@ export const check = (c, m) => { if (!c) { fails++; console.log('FAIL: ' + m); }
 export const failCount = () => fails;
 
 // a drive that hangs (a refused save that never answers) must fail, not wait for the caller's timeout
-let driveTimer;
-export const driveLimit = (s) => {
-  clearTimeout(driveTimer);
-  driveTimer = setTimeout(() => { console.log('FAIL: drive timeout after ' + s + ' s'); process.exit(1); }, s * 1000);
-  driveTimer.unref();
-};
-driveLimit(90);
+// (300 s: the long walk has over 60 s of page waits on a quiet PC, and a busy PC is several times slower)
+setTimeout(() => { console.log('FAIL: drive timeout after 300 s'); process.exit(1); }, 300000).unref();

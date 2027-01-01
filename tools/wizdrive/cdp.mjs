@@ -7,7 +7,13 @@ function forceRemove(dir) {
   spawnSync('icacls', [dir, '/grant', (process.env.USERNAME || 'Users') + ':(OI)(CI)F', '/T', '/C'], { stdio: 'ignore' });
   try { fs.rmSync(dir, { recursive: true, force: true }); return true; } catch { return false; }
 }
-function killAndClean(tag, prof) {
+function killAndClean(tag, prof, pid) {
+  // the quick way first: this browser's own process tree. The search by command line takes half a minute on a busy PC.
+  if (pid) spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' });
+  for (let i = 0; i < 5; i++) {
+    if (forceRemove(prof)) return;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+  }
   spawnSync('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + tag + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"]);
   for (let i = 0; i < 10; i++) {
     if (forceRemove(prof)) return;
@@ -27,7 +33,7 @@ export async function launch(port = 9333) {
     } catch {}
     await new Promise(r => setTimeout(r, 500));
   }
-  if (!ws) { try { p.kill(); } catch {} killAndClean(prof.split('/').pop(), prof); throw new Error('Edge did not answer on port ' + port); }
+  if (!ws) { killAndClean(prof.split('/').pop(), prof, p.pid); throw new Error('Edge did not answer on port ' + port); }
   const sock = new WebSocket(ws);
   await new Promise(r => sock.onopen = r);
   let id = 0; const pend = new Map(); const events = []; const dialogs = [];
@@ -44,18 +50,18 @@ export async function launch(port = 9333) {
   const tag = prof.split('/').pop();
   const close = () => {
     try { sock.close(); } catch {}
-    p.kill();
-    killAndClean(tag, prof);
+    killAndClean(tag, prof, p.pid);
   };
   return { send, ev, sleep, events, dialogs, close };
 }
-// Remove the Edge profile folders of earlier walks (their folders stay behind when a run was interrupted). Only folders no process
-// holds are removed; no process is stopped here.
+// Remove the Edge profile folders of earlier walks (their folders stay behind when a run was interrupted). Only folders older
+// than 15 minutes: the walks run side by side, and a younger one can belong to a browser that is still in use.
 export function killAllEdgeProfiles() {
   const tmp = process.env.TEMP || '/tmp';
   let left = 0;
   for (const n of fs.readdirSync(tmp)) {
     if (!n.startsWith('wizdrive_edgeprof_')) continue;
+    if (!(Date.now() - Number(n.split('_')[2]) > 15 * 60000)) continue;
     if (!forceRemove(tmp + '/' + n)) left++;
   }
   return left;

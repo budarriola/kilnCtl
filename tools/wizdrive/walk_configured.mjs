@@ -90,3 +90,4 @@ await resumed(9345);
 killAllEdgeProfiles();
 if (failCount()) { console.log(failCount() + ' FAILED'); process.exit(1); }
 console.log('PASS');
+process.exit(); // an open browser or host connection must not keep a passed run alive

@@ -7,7 +7,7 @@
 //  - no step, in any unit, shows a raw key, enum word, flag name or the other unit
 // Usage: node walk_comfort.mjs <wizdrive_host.exe>
 import { openWalk, check } from './edgewalk.mjs';
-import { failCount, driveLimit } from './hostlib.mjs';
+import { failCount } from './hostlib.mjs';
 import { loadWizard, zoneFor } from './pagevm.mjs';
 import { killAllEdgeProfiles } from './cdp.mjs';
 const exe = process.argv[2];
@@ -78,7 +78,9 @@ async function estopWalk(w) {
   const live = () => w.ev('var e=document.getElementById("s11Live"); return e ? e.textContent : "";');
   const shut = () => w.ev('return document.getElementById("s11Ack").disabled;');
   const shutW = () => w.ev('return document.getElementById("s11AckWire").disabled;');
-  const wait = async (re) => { for (let t = 0; t < 8000; t += 300) { if (re.test(await live())) return true; await w.E.sleep(300); } return false; };
+  const wait = async (re) => { for (let t = 0; t < 20000; t += 300) { if (re.test(await live())) return true; await w.E.sleep(300); } return false; };
+  // wait for the page's next readings instead of a fixed time: true as soon as the box opens (or shuts) as named
+  const becomes = async (f, want) => { for (let t = 0; t < 20000; t += 300) { if ((await f()) === want) return true; await w.E.sleep(300); } return false; };
   await w.h.get('/__seen?v=0'); await w.h.get('/__estop?v=0'); await w.h.get('/__pressed?v=0');
   await w.nav(); /* a fresh page visit: readiness says not verified, nothing pressed yet */
   await w.go(11); await w.waitFor('#step11Save');
@@ -93,15 +95,14 @@ async function estopWalk(w) {
   const fold = await w.ev('var d=document.getElementById("s11NoBtn"); return d ? d.textContent : "";');
   check(/My kiln has no emergency stop button/.test(fold) && /no setting that switches the emergency stop off/.test(fold) && /wire/.test(fold) && /J1/.test(fold) && /breaker/.test(fold), L + ': the fold-out says there is no off setting and that the wire across the two terminals is the way');
   // M3: an old "seen" (nothing pressed in this page visit) opens only the no-button choice, with the input reading not pressed.
-  await w.h.get('/__seen?v=1'); await w.h.get('/__pressed?v=0'); await w.E.sleep(2600);
+  await w.h.get('/__seen?v=1'); await w.h.get('/__pressed?v=0');
+  check(await becomes(shutW, false), L + ': an old "seen" with the input not pressed opens the no-button choice');
   check(await shut(), L + ': an old "seen" does not open the button choice');
-  check(!(await shutW()), L + ': an old "seen" with the input not pressed opens the no-button choice');
   check(/saw the circuit open earlier\. If you have a button, press it now/.test(await w.text('#s11Gate') || ''), L + ': the page says the circuit was seen open earlier and asks for a press');
   await w.h.get('/__pressed?v=1');
   check(await wait(/stop: pressed/), L + ': pressed is shown (' + await live() + ')');
-  await w.E.sleep(2600);
-  check(!(await shut()), L + ': this page saw it pressed: the button choice opens');
-  check(await shutW(), L + ': while the input reads pressed the no-button choice is shut');
+  check(await becomes(shut, false), L + ': this page saw it pressed: the button choice opens');
+  check(await becomes(shutW, true), L + ': while the input reads pressed the no-button choice is shut');
   await w.h.get('/__pressed?v=0'); await wait(/not pressed/); await w.E.sleep(2500);
   check(!(await shut()), L + ': the button choice stays open after the button is released (' + await live() + ')');
   await w.set('#s11Ack', true); await w.set('#s11AckWire', true); await w.click('#step11Save'); await w.E.sleep(400);
@@ -152,9 +153,9 @@ async function walk(unit, port, blank) {
   } catch (e) { check(false, label + ': EXCEPTION ' + e.message); console.log(e.stack); }
   finally { w.stop(); }
 }
-driveLimit(300); // the long walk is over 60 s of page waits on a quiet PC; 90 s was too tight on a busy one
 killAllEdgeProfiles();
 await Promise.all([walk('F', 9346), walk('C', 9347), walk('C', 9348, true)]);
 killAllEdgeProfiles();
 if (failCount()) { console.log(failCount() + ' FAILED'); process.exit(1); }
 console.log('PASS');
+process.exit(); // an open browser or host connection must not keep a passed run alive

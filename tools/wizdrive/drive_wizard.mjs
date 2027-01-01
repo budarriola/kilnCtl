@@ -144,3 +144,4 @@ for (const [k, o] of Object.entries({ 'one zone, no CT': { n: 1, ct: false }, 't
 notes.forEach((n) => console.log('NOTE: ' + n));
 if (failCount()) { console.log(failCount() + ' FAILED'); process.exit(1); }
 console.log('PASS');
+process.exit(); // an open browser or host connection must not keep a passed run alive

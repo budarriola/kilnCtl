@@ -113,3 +113,4 @@ await Promise.all([walk('one zone in F', 9341, { unit: 'F', zones: [{ name: 'Top
 killAllEdgeProfiles();
 if (failCount()) { console.log(failCount() + ' FAILED'); process.exit(1); }
 console.log('PASS');
+process.exit(); // an open browser or host connection must not keep a passed run alive

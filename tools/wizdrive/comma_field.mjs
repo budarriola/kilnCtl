@@ -95,3 +95,4 @@ ok((await val()) === '12.5', 'paste "12,5 kW" reads 12.5, got ' + JSON.stringify
 b.close(); srv.close();
 if (fails) { console.log(fails + ' FAILED'); process.exit(1); }
 console.log('PASS');
+process.exit(); // an open browser or host connection must not keep a passed run alive
