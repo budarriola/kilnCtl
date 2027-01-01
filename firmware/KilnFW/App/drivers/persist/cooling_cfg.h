@@ -41,6 +41,14 @@ esp_err_t cooling_cfg_set_safe_open_dc(int16_t dc);
  * range (nothing is clamped); *out_dc is then untouched. */
 bool cooling_cfg_parse_safe_open_c(const char *text, int16_t *out_dc);
 
+/* TIMELIMIT (owner 2026-12-31): the longest firing in whole hours, 1..168, default 36, kept in the same record (byte 12; older files read as the default).
+ * set: ESP_ERR_INVALID_ARG outside the range, an unchanged value writes nothing. parse: a plain whole number "1".."168" and nothing else. */
+uint8_t cooling_cfg_firing_limit_h(void);
+esp_err_t cooling_cfg_set_firing_limit_h(uint8_t h);
+bool cooling_cfg_parse_firing_limit_h(const char *text, uint8_t *out_h);
+/* The one listener (the executor's setter) is called with the stored limit at start() and after every successful change (settings route, backup restore). Register before start(). */
+void cooling_cfg_set_limit_listener(void (*fn)(uint8_t h));
+
 /* Counts every successful save: the cooling service rebuilds its report when it changes. */
 uint32_t cooling_cfg_generation(void);
 

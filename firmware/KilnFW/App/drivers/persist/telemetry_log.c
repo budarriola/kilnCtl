@@ -261,6 +261,10 @@ static void telemetry_log_task(void *arg)
                     note_ptr = firing_note;
                     firing_zone = (uint8_t)fwr.zone;
                     sev = EVENT_LOG_SEV_WARN;
+                } else if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && (fwr.reason == (uint8_t)WZR_LIMIT_END || fwr.reason == (uint8_t)WZR_LIMIT_COOL_END)) { /* TIMELIMIT: names no zone; the hours are the run's own (it ended at its limit) */
+                    (void)telemetry_format_limit_end_note(firing_note, sizeof(firing_note), (unsigned)(fst->total_elapsed_s / 3600u), fwr.reason == (uint8_t)WZR_LIMIT_COOL_END);
+                    note_ptr = firing_note;
+                    sev = EVENT_LOG_SEV_WARN;
                 } else if (fwr.exec_state == (uint8_t)PROFILE_EXEC_DONE && fwr.reason == (uint8_t)WZR_DRIFT_END && fwr.zone >= 0) {
                     /* an existing "dwc=" note is kept and the g4 note appended when both fit the note field (they do not today: 15 chars); otherwise the g4 note wins */
                     (void)telemetry_format_drift_end_note(firing_note, sizeof(firing_note), note_ptr, (int)fwr.zone + 1);

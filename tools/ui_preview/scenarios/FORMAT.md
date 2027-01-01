@@ -28,6 +28,9 @@ Time: a scenario clock `t` (seconds since the scenario was loaded, scaled by the
     "held_back_zone": null,          // zone index that holds the others back, or null
     "finished_short_reason": null,   // text, only for finished_short
     "cost": 3.42,                    // example currency amount so far, or null
+    "limit_h": 36,                   // optional (TIMELIMIT): the longest-firing limit in whole hours the board reports (default 36); an example for the dashboard's limit line and warnings
+    "release_reason": 0,             // optional, finished_short: the board's release reason number (12 = stopped at the longest-firing limit)
+    "warm": null,                    // optional (WARMNOTE): {"entry": 3, "start_c": 337.8, "relay": 4, "left_min": 72}: the firing joined the program at step 3 (1-based) on a kiln already at start_c; relay (1-4) with left_min > 0 is a relay step still running; the web page shows the kiln's sentence (web only)
     "weld_mask": 0                   // optional (WELD-REPORT): zone bits (1 = first zone) of a heater relay found stuck on; the web page and the LCD notice strip show the kiln's sentence
   },
   "temps": [                         // one entry per zone

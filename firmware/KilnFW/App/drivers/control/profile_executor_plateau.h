@@ -45,6 +45,8 @@ extern "C" {
 #define PLATEAU_STALL_BETTER_C 1.0f       /* G4SAG: and this zone may not be better than the peers by more than this per 10 minutes (a frozen reading beside sagging peers is not the kiln) */
 #define PLATEAU_STALL_SAG_MIN_C 0.2f      /* G4SAG-R1 L3: each of the zone's last two climbs of the stalled clause must be this far below zero: a flat noisy reading has climbs of 0 +- noise, both negative by chance (the study's sags were -0.9 and more; noise of 0.3 C moves a 10 minute climb by 0.03 C, 3 C by 0.3) */
 #define PLATEAU_WORN_FLOOR_C (-5.0f)      /* G4WORN: the kiln-wide turn-over clause accepts a fall down to this per 10 minutes (the same -5 C floor as the LEADBACK memory: a fall of 6 shared by all zones stays a fault, next to a dead element). Natural cooling at 1100 C is several C per MINUTE, so 0.5 C/min is a kiln at its power limit, not an element that died; a thermocouple sliding at 0.3 C/min falls 3 C more than its peers and is refused by the peer bound */
+#define PLATEAU_STEEP_OWN_PREV_MAX_C 3.0f /* G4WORN-STEEP: the zone's window before the last climbed at most this (it turned over recently; a climb above is a kiln that still heated hard) */
+#define PLATEAU_STEEP_NAT_FRAC 0.42f      /* G4WORN-STEEP: the zone's fall per minute is at most this share of its natural cooling rate (the same fraction SAG_HEALTHY_FRAC calls a healthy sag: what lost power explains) */
 #define PLATEAU_STUCK_FLAT_C 0.3f         /* G4SAG-R1 M3: a zone whose four 10 minute climbs are all within this (flat within its own noise over the history) ... */
 #define PLATEAU_STUCK_PEER_MOVE_C 1.0f    /* ... while some peer's climb in one of those windows is at least this (the others move) is a stuck reading: never deferred */
 #define PLATEAU_PEER_OWN_MAX_CLIMB_C 2.5f /* C10G4 M1: the peer rule is offered only when none of the zone's own four 10 minute climbs exceeds this (the kiln was already near its ceiling); a weakened element that still showed a climb above this is a fault, not a shared sag */
@@ -112,6 +114,17 @@ static inline bool plateau_worn_kiln(const float *climb, const float *peer_climb
     if (!(climb[3] < -PLATEAU_STALL_SAG_MIN_C) || !(peer_best_c < -PLATEAU_STALL_SAG_MIN_C)) return false;
     if (climb[3] - peer_climb_c[3] < -PLATEAU_PEER_WORSE_C || climb[3] - peer_best_c > PLATEAU_STALL_BETTER_C || climb[3] < PLATEAU_WORN_FLOOR_C) return false;
     return climb[2] <= PLATEAU_STALL_OWN_MAX_C;
+}
+
+/* G4WORN-STEEP (docs/sim/G4STEEP_STUDY.md): a worn kiln whose zones all fall together. The zone and EVERY peer (peer_mean_c / peer_best_c = the peers' mean / the best peer's last 10 minute climb) sag in the last window, the zone climbed
+ * at most PLATEAU_STEEP_OWN_PREV_MAX_C in the window before, and it is not worse than the peers' mean by PLATEAU_PEER_WORSE_C, its fall per minute is within PLATEAU_STEEP_NAT_FRAC of `nat_c_per_min` (the zone's natural cooling rate: its stored model's, else the default;
+ * no stored current and no ageing figure is read). No spread bound between zones: held-back zones fall faster than the zone at its rail. A NAN or non-positive natural cooling rate refuses by the comparison itself (a NAN compares false, a rate of 0 or less bounds the fall at 0 or less). */
+static inline bool plateau_steep_kiln(const float *climb, float peer_mean_c, float peer_best_c, float nat_c_per_min)
+{
+    if (!isfinite(peer_mean_c) || !isfinite(peer_best_c)) return false;
+    if (!(climb[3] < -PLATEAU_STALL_SAG_MIN_C) || !(peer_best_c < -PLATEAU_STALL_SAG_MIN_C) || climb[2] > PLATEAU_STEEP_OWN_PREV_MAX_C) return false;
+    if (climb[3] - peer_mean_c < -PLATEAU_PEER_WORSE_C) return false; /* the zone is not worse than the peers' mean (a sliding thermocouple falls alone: the pinned slide rows 0.2 and 0.6 C/min stay faults) */
+    return -climb[3] <= PLATEAU_STEEP_NAT_FRAC * nat_c_per_min * 10.0f;
 }
 
 static inline bool plateau_shape_ok_floor(const plateau_hist_t *h, float meas_c, const float *peer_climb_c, float decay_floor_c, float peer_best_c)

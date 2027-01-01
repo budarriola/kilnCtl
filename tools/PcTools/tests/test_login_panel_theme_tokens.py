@@ -20,3 +20,9 @@ def test_panel_uses_theme_aware_tokens():
 def test_panel_label_uses_theme_aware_color():
     body = _rule(".kc-login-panel label")
     assert "var(--fg)" in body and "--ui-text-secondary" not in body
+
+
+def test_confirm_question_uses_theme_aware_color():
+    """The question of every confirm window sits on the theme-aware panel; the fixed pale text was unreadable in the light theme."""
+    body = _rule(".kc-confirm-panel p")
+    assert "color: var(--fg)" in body and "--ui-text-primary" not in body

@@ -755,6 +755,12 @@ bool profile_executor_zone_is_active(uint8_t zone_index);
  * (e.g. uart_bridge_ext_control.c's bx_flash_worker handlers). */
 bool profile_executor_get_active_id(uint8_t *out_id);
 
+/* TIMELIMIT (owner 2026-12-31): the longest firing, whole hours 1..168 (default 36). The settings store (cooling_cfg) owns the stored value; the executor holds the copy the tick reads.
+ * set ignores a value outside 1..168. refuses(h): true while a firing (not an autotune) runs and its own elapsed time is already at or past h hours: the settings route refuses such a value. */
+uint8_t profile_executor_run_limit_h(void);
+void profile_executor_set_run_limit_h(uint8_t h);
+bool profile_executor_run_limit_refuses(uint8_t h);
+
 /* Relays held ON by active profile relay steps, minus any zone's relay (RELAYSTEP M3). Lock-free byte read for
  * the link task; the safety link strips it from the relays-on mask it reports, like spare outputs. */
 uint8_t profile_executor_step_relay_pub_mask(void);

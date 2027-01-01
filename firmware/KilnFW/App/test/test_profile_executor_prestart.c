@@ -410,11 +410,13 @@ uint8_t aux_outputs_cfg_enabled_mask(void)
 static int g_io_write_calls = 0;
 static uint8_t g_last_io_write_index = 0;
 static bool g_last_io_write_level = false;
+static bool g_io_level[32]; /* the last level written to every IO line, by index */
 esp_err_t kiln_io_owner_command_set_io(uint8_t index, bool level)
 {
     g_io_write_calls++;
     g_last_io_write_index = index;
     g_last_io_write_level = level;
+    if (index < 32u) g_io_level[index] = level;
     return ESP_OK;
 }
 
@@ -2922,6 +2924,55 @@ static void test_pauselim_plateau_end_waits(void)
     s_exec.paused_run = false;
 }
 
+/* G4WORN-STEEP, the executor's side: a worn kiln that heated, slowed down and now falls as a whole. s_steep_c = what a zone climbs in each of its last four 10 minute windows. */
+static float s_steep_c[4];
+static float g4c_steep(float t)
+{
+    float v = 650.0f + 0.1f * fminf(t, 4800.0f);
+    for (int k = 0; k < 4; k++) v += s_steep_c[k] * fmaxf(0.0f, fminf(1.0f, (t - 4800.0f - 600.0f * (float)k) / 600.0f));
+    return v;
+}
+static void g4c_steep_setup_for(thermal_guard_state_t *gs, bool sensor, thermal_guard_trip_t reason, float own_c, float best_c, float other_c)
+{
+    const float last[3] = {own_c, best_c, other_c};
+    g4c_setup(gs, 3, sensor, reason);
+    s_exec.paused_run = false; s_exec.lb_seg = 0u; s_exec.lb_verdict_mask = 0u; s_exec.lb_defer_tick = false; memset(&s_exec.sagct, 0, sizeof(s_exec.sagct)); s_exec.ambient_c = 25.0f;
+    for (uint8_t zi = 0; zi < 3; zi++) { s_steep_c[0] = 4.0f; s_steep_c[1] = 4.0f; s_steep_c[2] = 2.0f; s_steep_c[3] = last[zi]; s_exec.zones[zi].tc_held = false; g4c_fill(zi, g4c_steep); }
+}
+static void g4c_steep_setup(thermal_guard_state_t *gs, bool sensor, float own_c, float best_c, float other_c) { g4c_steep_setup_for(gs, sensor, THERMAL_GUARD_TRIP_DRIFT, own_c, best_c, other_c); }
+static void test_steep_kiln_end(void)
+{
+    TEST_SECTION("G4WORN-STEEP: finish_short_plateau_end() ends a kiln whose zones all fall together finished short; not during a mains sag, not when a zone falls alone");
+    thermal_guard_state_t gs;
+    g4c_steep_setup(&gs, true, -6.0f, -9.0f, -12.0f);
+    G4C_ENDS(true, "every zone falls, the zone at its rail least: finished short, not a fault");
+    g4c_steep_setup(&gs, false, -6.0f, -9.0f, -12.0f);
+    G4C_ENDS(false, "the same kiln without current sensors");
+    g4c_steep_setup_for(&gs, true, THERMAL_GUARD_TRIP_HEATING_FAILED, -6.0f, -9.0f, -12.0f);
+    G4C_FAULT(true, "the same fall on a guard 1 trip (a sliding thermocouple on a strong kiln looks like this): a fault");
+    g4c_steep_setup(&gs, true, -6.0f, -9.0f, -12.0f); s_exec.sagct.hold = true; s_exec.sagct.z[0].ref = 10.0f; s_exec.sagct.low = 0.5f; s_exec.sagct.sag_s = 7200.0f;
+    TEST_CHECK(!exec_zone_reading_doubted(0, 1020.0f), "precondition: the sag explains the fall");
+    G4C_FAULT(true, "the zones' own current shows a mains sag: the trip is kept, sagct_put_off() puts it off and the firing goes on");
+    s_exec.sagct.low = 1.0f;
+    TEST_CHECK(exec_zone_reading_doubted(0, 1020.0f), "precondition: a sag this small does not explain the fall");
+    G4C_ENDS(true, "the kiln fell further than the sag explains, sagct_put_off() would not wait: finished short");
+    g4c_steep_setup(&gs, true, -6.0f, -9.0f, -12.0f); s_exec.sagct.hold = true; s_exec.sagct.low = 0.5f; s_exec.sagct.sag_s = 7200.0f;
+    G4C_ENDS(true, "a zone without a current reference is not waited for: finished short");
+    g4c_steep_setup(&gs, true, -7.5f, -3.0f, -15.0f);
+    G4C_ENDS(true, "slower than its best peer but not than the peers' mean: finished short");
+    g4c_steep_setup(&gs, true, -6.0f, 3.0f, -12.0f);
+    G4C_FAULT(true, "one of the peers still climbs: a fault");
+    g4c_steep_setup(&gs, true, -12.0f, -6.0f, -9.0f);
+    G4C_FAULT(true, "the zone falls faster than its peers: a fault");
+    g4c_steep_setup(&gs, true, -60.0f, -63.0f, -66.0f);
+    G4C_FAULT(true, "a fall of 6 C per minute, as with the heat off: a fault");
+    g4c_steep_setup(&gs, true, -6.0f, -9.0f, -12.0f); s_exec.g4_oncur_age_s[0] = 30.0f;
+    G4C_FAULT(true, "no current for 30 relay-on seconds (a lost supply, a dead element): a fault");
+    g4c_steep_setup(&gs, true, -6.0f, -9.0f, 0.0f); s_exec.zones[2].rt_active = true;
+    G4C_ENDS(true, "a peer whose thermocouple is lost is no evidence: the other peer decides");
+    s_exec.zones[2].rt_active = false;
+}
+
 /* STALLEND: finish_short_stall_end() ends the run DONE through the plateau end's own record (same dashboard and LCD text), not a fault. */
 /* STALLEND wiring: stallend_exec_tick() builds the driving / valid zone sets from the executor state and ends the run through finish_short_stall_end(). One call = one second. */
 static void se_exec_setup(thermal_guard_state_t *gs)
@@ -3000,6 +3051,48 @@ static void test_stallend_exec_tick(void)
 /* STALLEND (review M1): the window restarts on a pause and resume. The executor loop never ticks the rule while PAUSED, so the restart has to be done by profile_executor_resume() itself:
  * this goes through the real pause and resume calls (no tick in the PAUSED state). With no heat-work figure the rule needs 6 h flat, so 5 h before the pause and 1.4 h after it would end the
  * firing if the buckets from before the pause were kept. */
+/* TIMELIMIT (owner 2026-12-31): the longest firing. run_limit_exec_tick() ends a RUNNING firing (not an autotune) finished short once its own elapsed time reaches the limit; the clock is the executor's tick-built
+ * total_elapsed_s (no wall clock), frozen while paused; raising counts at once; a value below the elapsed time is refused (the firing is not ended by the settings change). */
+static void test_run_limit_end(void)
+{
+    TEST_SECTION("TIMELIMIT: the firing ends finished short at the longest-firing limit");
+    thermal_guard_state_t gs;
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    profile_executor_set_run_limit_h(36);
+    TEST_CHECK(profile_executor_run_limit_h() == 36, "the limit is 36 h");
+    s_exec.total_elapsed_s = 36u * 3600u - 1u;
+    TEST_CHECK(!run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_RUNNING, "one second before the limit: still running");
+    s_exec.total_elapsed_s = 36u * 3600u;
+    const int rel0 = g_relay_release_calls;
+    TEST_CHECK(run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_DONE && s_exec.finish_short_run && !s_exec.finish_short_quiet && s_exec.wzr.reason == WZR_LIMIT_END && s_exec.wzr.end_z1 == 0u &&
+                   !s_exec.zones[0].faulted && !s_exec.zones[1].faulted && !s_exec.zones[2].faulted && g_relay_release_calls == rel0 + 1, "at the limit: done, finished short, no fault, the heat off through the end path");
+    TEST_CHECK(!run_limit_exec_tick(), "an ended firing is not ended again");
+    /* an autotune run keeps its own cap */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    s_exec.at_run = true; s_exec.total_elapsed_s = 40u * 3600u;
+    TEST_CHECK(!run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_RUNNING, "an autotune run is never ended by the limit (it keeps its own 16 h cap)");
+    /* a paused firing does not count the pause: the tick does not run while paused, the elapsed time is frozen across pause and resume */
+    g4c_setup(&gs, 3, true, THERMAL_GUARD_TRIP_DRIFT);
+    s_exec.lock = xSemaphoreCreateMutex(); /* the real pause and resume take it (the terminal-state helpers above run without one, as in the other finish-short tests) */
+    s_exec.total_elapsed_s = 35u * 3600u;
+    TEST_CHECK(profile_executor_pause() && s_exec.state == PROFILE_EXEC_PAUSED && !run_limit_exec_tick() && s_exec.total_elapsed_s == 35u * 3600u, "paused: the elapsed time stands and the limit does not end it");
+    TEST_CHECK(profile_executor_resume() && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.total_elapsed_s == 35u * 3600u && !run_limit_exec_tick(), "resumed: the pause cost no time");
+    exec_tick_account(1000u, 1.0f); /* the executor's own accounting: one tick builds the elapsed time from the tick period */
+    TEST_CHECK(s_exec.total_elapsed_s == 35u * 3600u + 1u, "the elapsed time grows by the tick period (no wall clock)");
+    /* raising and lowering while it runs */
+    s_exec.total_elapsed_s = 30u * 3600u;
+    TEST_CHECK(!profile_executor_run_limit_refuses(36) && !profile_executor_run_limit_refuses(31) && profile_executor_run_limit_refuses(30) && profile_executor_run_limit_refuses(1) && profile_executor_run_limit_refuses(29),
+               "a value at or under the elapsed hours is refused while it runs, a longer one is not");
+    profile_executor_set_run_limit_h(48);
+    s_exec.total_elapsed_s = 40u * 3600u;
+    TEST_CHECK(!run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_RUNNING, "raised to 48 h while it runs: counts at once, no end at 40 h");
+    s_exec.total_elapsed_s = 48u * 3600u;
+    TEST_CHECK(run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == WZR_LIMIT_END, "and it ends at the new limit");
+    TEST_CHECK(!profile_executor_run_limit_refuses(1), "nothing is refused when no firing runs");
+    profile_executor_set_run_limit_h(0); profile_executor_set_run_limit_h(169);
+    TEST_CHECK(profile_executor_run_limit_h() == 48, "a value outside 1..168 never reaches the executor's copy");
+    profile_executor_set_run_limit_h(36);
+}
 static void test_stallend_pause_resume(void)
 {
     TEST_SECTION("STALLEND: pause and resume restart the window (through the real calls)");
@@ -3574,6 +3667,38 @@ static void lb3_hold_back(void)
 }
 /* GLAZEHOLD-G1 with a lead back-off that still holds a zone back in the hold after the peak (rev2ag): the end stands at once. Heat is not withheld from the peak any more, so there is nothing to wait for; before the fix
  * the deferral latched the back-off off, kept the guard's trip and the firing ended in a FAULT. */
+/* TIMELIMIT review: the limit in the programmed cooling after a peak that was fired is told as "the cooling was cut short"; every doubt keeps the plain limit end ("may be under-fired"). */
+static void test_run_limit_cooling_end(void)
+{
+    TEST_SECTION("TIMELIMIT: the limit in the cooling after the peak");
+    thermal_guard_state_t gs;
+    static const struct { int zones; uint8_t cur; bool dwell, second_peak, short_told; float peak_c[3]; wzr_reason_t want; const char *msg; } c[] = {
+        { 3, 2, true, false, false, { 1200, 1195, 1188 }, WZR_LIMIT_COOL_END, "the hold after the peak: the cooling was cut short" },
+        { 3, 2, false, false, false, { 1200, 1195, 1188 }, WZR_LIMIT_COOL_END, "the programmed fall itself" },
+        { 1, 2, false, false, false, { 1199, 0, 0 }, WZR_LIMIT_COOL_END, "a one-zone kiln" },
+        { 3, 1, true, false, false, { 1200, 1195, 1188 }, WZR_LIMIT_END, "still in the hold at the peak: the plain end" },
+        { 3, 0, false, false, false, { 590, 590, 590 }, WZR_LIMIT_END, "still climbing" },
+        { 3, 2, true, true, false, { 1200, 1195, 1188 }, WZR_LIMIT_END, "a second peak still to come" },
+        { 3, 2, false, false, false, { 800, 795, 790 }, WZR_LIMIT_END, "the peak was skipped by hand: it was never fired" },
+        { 3, 2, false, false, false, { 1200, 1195, 1169 }, WZR_LIMIT_END, "one zone stayed 31 C under the peak" },
+        { 3, 2, false, false, true, { 1200, 1195, 1188 }, WZR_LIMIT_END, "a zone missed its target at the peak" },
+    };
+    profile_executor_set_run_limit_h(36);
+    for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+        g4c_setup(&gs, c[i].zones, true, THERMAL_GUARD_TRIP_DRIFT);
+        glaze_profile(c[i].cur, c[i].second_peak);
+        s_exec.dwelling = c[i].dwell;
+        s_exec.finish_short_run = c[i].short_told; s_exec.finish_short_quiet = false;
+        for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].hw.peak_c = c[i].peak_c[zi];
+        s_exec.total_elapsed_s = 36u * 3600u;
+        TEST_CHECK(run_limit_exec_tick() && s_exec.state == PROFILE_EXEC_DONE && s_exec.wzr.reason == c[i].want && s_exec.finish_short_run && !s_exec.finish_short_quiet, c[i].msg);
+        profile_exec_weak_release_t wq;
+        profile_executor_get_weak_release(&wq);
+        TEST_CHECK(wq.reason == (uint8_t)c[i].want && wq.zone == -1, "the status names the reason and no zone");
+    }
+    for (uint8_t zi = 0; zi < 3; zi++) s_exec.zones[zi].hw.peak_c = 0.0f;
+    s_exec.finish_short_run = false;
+}
 static void test_glaze_end_with_backoff(void)
 {
     TEST_SECTION("GLAZEHOLD-G1: a lead back-off in the hold after the peak does not turn the glaze end into a fault");
@@ -8009,6 +8134,58 @@ static void tcg_drain_shield(void) /* the 3-tick shield of an earlier kept retur
     for (int di = 0; di < 5; di++) ridethru_recovery_tick(okd, 1.0f);
 }
 
+static void reset_coupling_test_state(void); /* defined with the coupling tests below */
+// HOTSTART-MODEL: the first PID tick of a zone with a stored model takes the present zone set over. The remembered set is empty after a power-up and old after a zone-set or model change; before the fix that read as "a zone joined"
+// and re-seeded the integral with minus the hold duty, so the first firing after a power-up started without its hold feedforward and the second did not.
+static float hsm_first_tick_integral(uint16_t remembered_sig, bool *reseeded)
+{
+    tcg_zones();
+    for (uint8_t zi = 0; zi < 3; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        z->actual_valid = true; z->actual_c = 590.0f; z->actual_cal_c = 590.0f;
+        z->ff_enabled = (zi == 0); z->ff_k_dc = 1000.0f; z->ff_tau_s = 600.0f;
+        z->control_mode = ZONE_CONTROL_MODE_PID;
+        pid_reset(&z->pid_state); /* a PID that has not run yet: a start */
+        z->rt_ref_c = 590.0f;
+    }
+    s_coupling_prev_membership_sig[0] = remembered_sig;
+    s_coupling_climb_prev_membership_sig[0] = remembered_sig;
+    zone_runtime_t *z0 = &s_exec.zones[0];
+    bool want_on = false;
+    z0->fuzzy_prev_effective_ki = -1.0f;
+    (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 1000u, &want_on);
+    *reseeded = (z0->fuzzy_prev_effective_ki == z0->pid_cfg.ki);
+    return z0->pid_state.integral;
+}
+
+static void test_hotstart_model_first_tick_takes_zone_set_over(void)
+{
+    TEST_SECTION("hotstart-model -- the first PID tick of a zone with a stored model does not read the old zone set as a join; a zone that joins a running PID later still re-seeds");
+    bool r_empty = true, r_old = true, r_same = true;
+    const float i_empty = hsm_first_tick_integral(0u, &r_empty);               /* first firing after a power-up */
+    const float i_old = hsm_first_tick_integral(0x0107u, &r_old);              /* a zone set of an older run: three zones qualified */
+    const float i_same = hsm_first_tick_integral(0x0100u, &r_same);            /* second firing: the remembered set equals the present one */
+    TEST_CHECK(!r_empty && !r_old && !r_same, "no re-seed on the first tick, with an empty, an old and an equal remembered set");
+    TEST_CHECK(i_empty == i_same && i_old == i_same, "the first firing's first tick equals the second firing's (same integral)");
+    TEST_CHECK(i_same > -1.0f, "the hold feedforward is not cancelled (integral not seeded to minus the hold duty / ki)");
+
+    // a zone that joins later, with a running PID: the re-seed happens as before
+    (void)hsm_first_tick_integral(0x0100u, &r_same);
+    zone_runtime_t *z0 = &s_exec.zones[0];
+    zone_runtime_t *z1 = &s_exec.zones[1];
+    bool want_on = false;
+    z1->actual_valid = true; z1->actual_c = 590.0f; z1->ff_enabled = true; z1->ff_k_dc = 800.0f; z1->ff_tau_s = 600.0f; /* zone 1 comes back / starts later */
+    z0->fuzzy_prev_effective_ki = -1.0f;
+    (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 2000u, &want_on);
+    TEST_CHECK(z0->pid_state.initialized && z0->fuzzy_prev_effective_ki == z0->pid_cfg.ki, "a zone that joins later: the running PID re-seeds as before");
+    // a PID that was reset (a mode change) while the set also changed: the new PID starts without the seed too
+    pid_reset(&z0->pid_state);
+    z1->ff_enabled = false;
+    z0->fuzzy_prev_effective_ki = -1.0f;
+    (void)pid_family_zone_tick(z0, 0, &z0->pid_cfg, true, 1.0f, 3000u, &want_on);
+    TEST_CHECK(z0->fuzzy_prev_effective_ki < 0.0f, "a new PID (after a reset) takes the changed set over without a re-seed");
+}
+
 static void test_tcgap_bf_review_fixes(void)
 {
     TEST_SECTION("tcgap-bf -- guard 4's clock after a hold, rule F's 75 C check, the 3-tick shield, a segment change in a gap, the membership edge in a gap, the web text");
@@ -8098,6 +8275,7 @@ static void test_tcgap_bf_review_fixes(void)
     tcg_drain_shield();
     z = &s_exec.zones[1];
     zone_runtime_t *n0 = &s_exec.zones[0];
+    n0->pid_state.initialized = true; /* a running PID (HOTSTART-MODEL: the first tick of a new PID takes the zone set over without a re-seed) */
     s_exec.dwelling = true;
     TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "entered");
     n0->ff_membership_changed = true; n0->fuzzy_prev_effective_ki = -1.0f;
@@ -9475,7 +9653,7 @@ static void test_med_a_refused_warm_start_leaves_relay_off_and_unclaimed(void)
         memset(&p, 0, sizeof(p));
         p.zone_mask = 0x01;
         p.segment_count = 3;
-        p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 1, 5);
+        p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 0, 300);
         p.segments[1] = zone_ramp_seg(200.0f, 100.0f, 0);
         p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
         warm_start_test_setup(&p, 300.0f);
@@ -9499,13 +9677,15 @@ static void test_med_a_refused_warm_start_leaves_relay_off_and_unclaimed(void)
 // 1; segments 1-2 are the same ramp as test 2, entered warm at segment 2.
 static void test_warm_start_replays_skipped_relay_io_and_registers_it(void)
 {
-    TEST_SECTION("warm-start -- skipped RELAY_IO segments are replayed, in order, and swept off at run end (Q1)");
+    TEST_SECTION("warm-start -- a skipped timed RELAY_IO step still running at the entry point stays on for its remaining time only (STEPCLOCK)");
 
     profile_t p;
     memset(&p, 0, sizeof(p));
     p.zone_mask = 0x01;
     p.segment_count = 3;
-    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1 /* ON */, 1 /* blocking */, 5);
+    /* Relay 1 ON for 300 min alongside; the plan: segment 1 ramps 20->200 at 100 C/h (6480 s), segment 2 is entered
+     * at 300 C, 3600 s into its ramp: the entry point is 10080 s (168 min) into the plan, 132 min = 7920 s remain. */
+    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1 /* ON */, 0 /* non-blocking */, 300);
     p.segments[1] = zone_ramp_seg(200.0f, 100.0f, 0);
     p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
 
@@ -9517,24 +9697,220 @@ static void test_warm_start_replays_skipped_relay_io_and_registers_it(void)
     TEST_CHECK(ok, "a well-formed run must succeed");
     TEST_CHECK(s_exec.warm_started, "must be reported as warm-started");
     TEST_CHECK(s_exec.segment_index == 2, "must enter segment 2 (mirrors test 2, just with an IO segment ahead of it)");
-    TEST_CHECK(s_exec.warm_start_replayed_count == 1, "exactly one RELAY_IO segment was skipped");
+    TEST_CHECK(s_exec.warm_start_replayed_count == 1, "exactly one RELAY_IO segment is continued");
     TEST_CHECK(s_exec.warm_start_replayed_segments[0] == 0, "it must name segment 0 (0-based)");
-    TEST_CHECK(g_relay_write_calls >= 1, "the skipped segment's ON command must actually have been written to hardware");
-    TEST_CHECK(g_last_relay_write_value == 0x01, "relay 1's bit must have been commanded ON (replayed, not skipped)");
-    TEST_CHECK(s_exec.io_segs[0].active, "the replayed segment must be registered active -- io_seg_finish()'s "
-                                        "end-of-run sweep is the only thing that may still turn it off");
-    TEST_CHECK(s_exec.io_segs[0].blocking,
-              "the replayed segment's own hold/dwell_min must NOT be restarted (Q1) -- forcing it to look "
-              "blocking to io_segs_tick() is what keeps that timer from ever touching it again this run");
+    TEST_CHECK(g_relay_write_calls >= 1, "the step's ON command must actually have been written to hardware");
+    TEST_CHECK(g_last_relay_write_value == 0x01, "relay 1's bit must be ON: the step is still running at the entry point");
+    TEST_CHECK(s_exec.io_segs[0].active, "the step must be registered active (the sweep is what ends it at run end)");
+    TEST_CHECK(!s_exec.io_segs[0].blocking, "a timed step keeps counting its own time down (not forced to blocking)");
+    TEST_CHECK(fabsf(s_exec.io_segs[0].remaining_s - 7920.0f) < 1.5f,
+              "it is on for its REMAINING planned time (132 min = 7920 s), not its full 300 min");
 
-    // The end-of-run sweep must still retire it -- prove a relay this warm
-    // start energized is not left owned by nothing once the run ends.
+    // The end-of-run sweep must still retire it.
     g_relay_write_calls = 0;
     g_last_relay_write_value = 0xFF; /* poison -- must be overwritten by a real off-write below */
     profile_executor_halt();
     TEST_CHECK(g_relay_write_calls >= 1, "halt()'s end-of-run sweep must still touch this relay");
     TEST_CHECK((g_last_relay_write_value & 0x01) == 0, "and must force it OFF -- nothing may hold it energized "
                                                         "with the run gone");
+}
+
+/* STEPCLOCK: a skipped step the profile would already have ended is never switched on by the hot start. */
+static void test_warm_start_ended_relay_step_stays_off(void)
+{
+    TEST_SECTION("warm-start -- a skipped timed step that would have ended before the entry point stays OFF (STEPCLOCK)");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 3;
+    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 0, 10); /* on for 10 min, alongside */
+    p.segments[1] = zone_ramp_seg(200.0f, 100.0f, 0);
+    p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
+    warm_start_test_setup(&p, 300.0f);
+    g_relay_write_calls = 0;
+    g_last_relay_write_value = 0;
+    char err[128] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "the run starts");
+    TEST_CHECK(s_exec.warm_started && s_exec.segment_index == 2, "warm start at segment 2");
+    TEST_CHECK(s_exec.warm_start_replayed_count == 0, "nothing to continue");
+    TEST_CHECK(g_relay_write_calls == 1 && g_last_relay_write_mask == 0x01 && g_last_relay_write_value == 0,
+               "one OFF: the relay may still be on from 'leave it on' of the firing before");
+    TEST_CHECK(!s_exec.io_segs[0].state_on && !s_exec.io_segs[0].wants_on, "the ended step asks for nothing");
+    profile_executor_halt();
+}
+
+static profile_warm_start_plan_t stepclock_plan(uint8_t entry)
+{
+    profile_warm_start_plan_t pl;
+    memset(&pl, 0, sizeof(pl));
+    pl.warm_started = true;
+    pl.entry_segment_index = entry;
+    return pl;
+}
+
+/* A rate-0 zone step with a hold: exactly `min` minutes on the plan clock. */
+static profile_segment_t stepclock_wait(uint32_t min)
+{
+    return zone_ramp_seg(20.0f, 0.0f, min);
+}
+
+/* The only entry of a plan is step `seg` with `rem_s` seconds left (0: switched off once). */
+static bool stepclock_only(const profile_t *p, const profile_warm_start_plan_t *pl, uint8_t seg, uint32_t rem_s)
+{
+    profile_warm_relay_t out[PROFILE_MAX_SEGMENTS];
+    return profile_executor_plan_warm_relays(p, pl, out) == 1 && out[0].seg == seg && out[0].remaining_s == rem_s;
+}
+
+static void test_stepclock_plan_warm_relays(void)
+{
+    TEST_SECTION("warm-start relay clock -- ended, running, override, blocking, exact end, leave-on overlap (STEPCLOCK)");
+    profile_warm_relay_t out[PROFILE_MAX_SEGMENTS];
+    profile_t p;
+    const uint8_t R1 = PROFILE_IO_TARGET_RELAY_BASE, R2 = PROFILE_IO_TARGET_RELAY_BASE + 1u;
+
+    memset(&p, 0, sizeof(p));
+    p.segment_count = 3;
+    p.segments[0] = relay_io_seg(R1, 1, 0, 30);
+    p.segments[1] = stepclock_wait(60);
+    p.segments[2] = stepclock_wait(5);
+    profile_warm_start_plan_t pl = stepclock_plan(2);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 0u), "a timed step that ended (30 of 60 min) is off");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 100);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 40u * 60u), "running step: 100 min step, entry at 60 min, 40 min remain");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 60);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 0u), "entry exactly on the step's end: off");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 61);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 60u), "one minute before the end: on for 60 s");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 1440);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 1380u * 60u), "the longest hold the editor takes (24 h) counts down like any other");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 0);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 0u), "hold 0: off again at once");
+
+    /* A later step for the same relay: a later OFF cancels the ON; the OFF step itself is over (off once) or still runs. */
+    memset(&p, 0, sizeof(p));
+    p.segment_count = 5;
+    p.segments[0] = relay_io_seg(R1, 1, 0, 1440);
+    p.segments[1] = stepclock_wait(10);
+    p.segments[2] = relay_io_seg(R1, 0, 0, 1);
+    p.segments[3] = stepclock_wait(10);
+    p.segments[4] = stepclock_wait(1);
+    pl = stepclock_plan(4);
+    TEST_CHECK(stepclock_only(&p, &pl, 2, 0u), "a later OFF step cancels the 24 h ON");
+    p.segments[2] = relay_io_seg(R1, 0, 0, 25);
+    TEST_CHECK(stepclock_only(&p, &pl, 2, 15u * 60u), "an OFF step that still runs keeps the relay for its 15 min");
+    p.segments[0] = relay_io_seg(R1, 0, 0, 1);
+    p.segments[2] = relay_io_seg(R1, 1, 0, 100);
+    TEST_CHECK(stepclock_only(&p, &pl, 2, 90u * 60u), "a later ON step overrides the earlier OFF");
+    pl = stepclock_plan(3);
+    TEST_CHECK(stepclock_only(&p, &pl, 2, 100u * 60u), "a step that starts exactly at the entry point: on for its full time");
+
+    /* A blocking step before the entry point is over, whatever its command; it also moves the plan clock. */
+    memset(&p, 0, sizeof(p));
+    p.segment_count = 3;
+    p.segments[0] = relay_io_seg(R1, 1, 1, 5);
+    p.segments[1] = relay_io_seg(R2, 1, 0, 8); /* starts at 5 min (after the blocking wait), ends at 13 min */
+    p.segments[2] = stepclock_wait(1);
+    pl = stepclock_plan(2);
+    TEST_CHECK(profile_executor_plan_warm_relays(&p, &pl, out) == 2 && out[0].seg == 0 && out[0].remaining_s == 0u &&
+                   out[1].seg == 1 && out[1].remaining_s == 8u * 60u,
+               "the blocking step (R1, 5 min) is over; the alongside step R2 started after it, at 5 min = the entry point: 8 min left");
+    p.segments[0] = relay_io_seg(R1, 1, 0, 60);
+    p.segments[1] = relay_io_seg(R1, 1, 1, 5);
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 55u * 60u), "a blocking ON step that ends inside a longer ON step does not end it");
+}
+
+static void test_stepclock_plan_warm_relays_two_relays(void)
+{
+    TEST_SECTION("warm-start relay clock -- two relays with overlapping steps, same relay overlap, rate 0 ramp (STEPCLOCK)");
+    profile_warm_relay_t out[PROFILE_MAX_SEGMENTS];
+    profile_t p;
+    const uint8_t R1 = PROFILE_IO_TARGET_RELAY_BASE, R2 = PROFILE_IO_TARGET_RELAY_BASE + 1u;
+    memset(&p, 0, sizeof(p));
+    p.segment_count = 6;
+    p.segments[0] = relay_io_seg(R1, 1, 0, 100);  /* R1 on 0..100 min */
+    p.segments[1] = stepclock_wait(20);
+    p.segments[2] = relay_io_seg(R2, 1, 0, 30);   /* R2 on 20..50 min */
+    p.segments[3] = relay_io_seg(R1, 1, 0, 10);   /* R1 again 20..30 min (inside the first) */
+    p.segments[4] = stepclock_wait(40);           /* entry point at 60 min */
+    p.segments[5] = stepclock_wait(1);
+    profile_warm_start_plan_t pl = stepclock_plan(5);
+    uint8_t n = profile_executor_plan_warm_relays(&p, &pl, out);
+    TEST_CHECK(n == 2 && out[0].seg == 0 && out[0].remaining_s == 40u * 60u && out[1].seg == 2 && out[1].remaining_s == 0u,
+               "at 60 min only R1 is on (first step, 40 min left); R2 ended at 50; the short R1 step ended at 30");
+    pl = stepclock_plan(4); /* entry at 20 min */
+    n = profile_executor_plan_warm_relays(&p, &pl, out);
+    TEST_CHECK(n == 3 && out[0].remaining_s == 80u * 60u && out[1].seg == 2 && out[1].remaining_s == 30u * 60u && out[2].seg == 3 &&
+                   out[2].remaining_s == 10u * 60u,
+               "entry at 20 min: both R1 steps are registered as in a cold firing, R2 starts exactly there");
+    pl = stepclock_plan(5);
+    p.segments[4] = stepclock_wait(15); /* entry at 35 min */
+    n = profile_executor_plan_warm_relays(&p, &pl, out);
+    TEST_CHECK(n == 2 && out[0].remaining_s == 65u * 60u && out[1].remaining_s == 15u * 60u, "at 35 min R1 has 65 min, R2 has 15 min left");
+
+    /* A ramp at rate 0 counts as 0 s on the plan clock (as the plan graph draws it); a real ramp counts at its rate. */
+    memset(&p, 0, sizeof(p));
+    p.segment_count = 3;
+    p.segments[0] = relay_io_seg(R1, 1, 0, 120);
+    p.segments[1] = zone_ramp_seg(200.0f, 0.0f, 0);   /* rate 0: 0 s */
+    p.segments[2] = zone_ramp_seg(300.0f, 100.0f, 0);
+    pl = stepclock_plan(2);
+    pl.entry_dwelling = true; /* entered as a dwell: segment 2's whole ramp (100 C at 100 C/h = 60 min) is behind us */
+    TEST_CHECK(stepclock_only(&p, &pl, 0, 60u * 60u), "rate 0 counts 0 s; the dwell entry counts the whole ramp (60 min of 120)");
+
+    pl.warm_started = false;
+    TEST_CHECK(profile_executor_plan_warm_relays(&p, &pl, out) == 0, "a cold start plans no relay");
+}
+
+/* STEPCLOCK review: relay steps in front of the first ramp. A cold kiln runs them (a blocking one was skipped on every
+ * cold start); a hot kiln is as far into the first ramp as its temperature says. */
+static void test_stepclock_leading_step_cold_and_hot(void)
+{
+    TEST_SECTION("warm-start -- relay steps in front of the first ramp: run in full on a cold kiln, by the plan clock on a hot one (STEPCLOCK)");
+    for (int blocking = 0; blocking < 2; blocking++) {
+        profile_t p;
+        memset(&p, 0, sizeof(p));
+        p.zone_mask = 0x01;
+        p.segment_count = 2;
+        p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE + 1u, 1, (uint8_t)blocking, 30);
+        p.segments[1] = zone_ramp_seg(600.0f, 100.0f, 10);
+        warm_start_test_setup(&p, 25.0f);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)), err[0] ? err : "the run starts");
+        TEST_CHECK(!s_exec.warm_started && s_exec.segment_index == 0 && fabsf(s_exec.target_c - 25.0f) < 0.1f,
+                   "cold kiln: the firing begins with its first step and is no hot start");
+        profile_executor_halt();
+
+        warm_start_test_setup(&p, 59.0f);
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)) && !s_exec.warm_started && s_exec.segment_index == 0, "59 C: still cold");
+        profile_executor_halt();
+
+        warm_start_test_setup(&p, 61.0f); /* 41 C over room at 100 C/h = 1476 s behind; blocking: + its 30 min */
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)) && s_exec.warm_started && s_exec.segment_index == 1, "61 C: joins the first ramp");
+        if (blocking) {
+            TEST_CHECK(!s_exec.io_segs[0].wants_on && s_exec.warm_start_replayed_count == 0, "the blocking step is over");
+        } else {
+            TEST_CHECK(s_exec.io_segs[0].wants_on && fabsf(s_exec.io_segs[0].remaining_s - 324.0f) < 1.5f, "30 min less 24.6 min of ramp: 324 s left");
+        }
+        profile_executor_halt();
+
+        warm_start_test_setup(&p, 300.0f); /* 2 h 48 min into the ramp */
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)) && s_exec.warm_started && s_exec.segment_index == 1 && !s_exec.io_segs[0].wants_on,
+                   "300 C: a 30 min step in front of the ramp is long over");
+        profile_executor_halt();
+    }
+    /* a kiln below 60 C that is already past the first temperature step joins the second one, as ever */
+    profile_t q;
+    memset(&q, 0, sizeof(q));
+    q.zone_mask = 0x01;
+    q.segment_count = 3;
+    q.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE + 1u, 1, 0, 30);
+    q.segments[1] = zone_ramp_seg(40.0f, 100.0f, 0); /* 12 min */
+    q.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
+    warm_start_test_setup(&q, 50.0f);
+    char qerr[128] = {0};
+    TEST_CHECK(profile_executor_run(0, qerr, sizeof(qerr)) && s_exec.warm_started && s_exec.segment_index == 2, "50 C, past the 40 C step: joins the second ramp");
+    TEST_CHECK(fabsf(s_exec.io_segs[0].remaining_s - 720.0f) < 1.5f, "18 min behind: 12 min of the 30 are left");
+    profile_executor_halt();
 }
 
 // Test 4 (mandatory coverage item 4): a dwell segment matched by warm-start
@@ -14371,6 +14747,8 @@ static void test_guard3_call_sites_in_executor_loop(void)
     TEST_CHECK(f && f < e, "MUST GO RED if executor_task_entry() stops calling guard3_fill_input() with the zone's raw reading and dt_s");
     TEST_CHECK(r && f && r < f, "the refresh runs before the first fill (one link read per tick, ahead of the per-zone loop)");
     TEST_CHECK(t && t < e, "the fill runs before that zone's thermal_guard_tick()");
+    const char *w = f ? strstr(f, "sagct_wait_over(zi, &z->guard_state, gin.measurement_c, gin.setpoint_c - gin.cal_offset_c) || thermal_guard_tick(") : NULL;
+    TEST_CHECK(w && w < e, "SAGCT: the end of a sag wait is judged before the zone's guards, with the setpoint on the scale of the raw reading (a calibration offset is no fall)");
     free(code);
 }
 
@@ -14444,6 +14822,95 @@ static int g4ct_exec_below(int sensor, bool dead_after_s, int secs) /* dead_afte
         if (thermal_guard_tick(&gs, &cfg, &in)) return gs.reason == THERMAL_GUARD_TRIP_DRIFT ? i : -2;
     }
     return -1;
+}
+/* SAGCT glue: the zones' own current goes from the link through guard3_fill_input() into the sag judgement, and sagct_put_off() / sagct_wait_over() act on it as executor_task_entry() calls them. */
+static void sagct_glue_run(int secs, float a, float b, float c)
+{
+    bool exempt[MAX31856_CHANNEL_COUNT] = { false };
+    g3_link(true, 500u, a, b, c);
+    for (int t = 0; t < secs; t++) {
+        guard3_ct_refresh();
+        sagct_tick(&s_exec.sagct, 1.0f);
+        for (uint8_t zi = 0; zi < 3; zi++) { thermal_guard_input_t gin; memset(&gin, 0, sizeof(gin)); guard3_fill_input(&gin, zi, 900.0f, 1.0f, exempt); }
+    }
+}
+static thermal_guard_state_t *sagct_glue_trip(thermal_guard_trip_t reason) /* a kiln in a 10 percent current drop, zone 0 trips */
+{
+    g3_wiring_reset();
+    for (uint8_t zi = 0; zi < 3; zi++) { g_stub_g3_ct_mask[zi] = (uint8_t)(1u << zi); s_exec.zones[zi].active = true; s_exec.zones[zi].heater_state.relay_on = true; s_exec.zones[zi].relay_commanded_on = true; }
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    sagct_glue_run(1800, 13.0f, 14.0f, 15.0f);
+    TEST_CHECK(!s_exec.sagct.hold, "(steady current: no sag)");
+    sagct_glue_run(180, 11.7f, 12.6f, 13.5f);
+    thermal_guard_state_t *gs = &s_exec.zones[0].guard_state;
+    thermal_guard_reset(gs);
+    gs->is_tripped = true; gs->reason = reason; gs->at_setpoint_window_active = true; gs->frozen_window_active = true; gs->frozen_elapsed_s = 120.0f; gs->g4r_left_s = 500.0f; gs->at_setpoint_elapsed_s = 600.0f;
+    return gs;
+}
+static void test_sagct_glue(void)
+{
+    TEST_SECTION("SAGCT: a guard 1 or 4 trip below the setpoint is put off while the zones' own current shows a sag; everything else stays a fault");
+    bool ended = false;
+    thermal_guard_state_t *gs = sagct_glue_trip(THERMAL_GUARD_TRIP_DRIFT);
+    TEST_CHECK(s_exec.sagct.hold && sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && !ended && !gs->is_tripped && gs->reason == THERMAL_GUARD_TRIP_NONE && gs->at_setpoint_elapsed_s == 0.0f, "guard 4: put off, the trip is dropped, its clock starts afresh");
+    TEST_CHECK(!gs->at_setpoint_window_active && gs->frozen_elapsed_s == 120.0f && gs->g4r_left_s == 500.0f, "guard 4 arms again in its band; the stuck-reading window and the allowance after a pause go on");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_HEATING_FAILED);
+    TEST_CHECK(sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && !gs->is_tripped, "guard 1: put off");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_RUNAWAY);
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "guard 3 is never put off");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_DRIFT);
+    TEST_CHECK(!sagct_put_off(0, gs, 1030.0f, 1000.0f, &ended) && gs->is_tripped, "a zone above its setpoint (less current cannot do that): a fault");
+    s_exec.at_run = true;
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "an autotune run (it would measure the sagged kiln): a fault");
+    s_exec.at_run = false; gs->frozen_elapsed_s = 300.0f;
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "a reading that has not changed for 5 minutes: a fault");
+    gs->frozen_elapsed_s = 0.0f; s_exec.zones[0].ds_marked = true;
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "a reading marked as slipped: a fault");
+    s_exec.zones[0].ds_marked = false; plateau_hist_reset(&s_exec.plateau[0]);
+    for (int t = 0; t < 900; t++) plateau_hist_tick(&s_exec.plateau[0], 900.0f, 1.0f);
+    TEST_CHECK(!sagct_put_off(0, gs, 700.0f, 1000.0f, &ended) && gs->is_tripped, "200 C lost within minutes (a pulled thermocouple): a fault");
+    TEST_CHECK(!exec_zone_reading_doubted(0, 893.0f) && exec_zone_reading_doubted(0, 885.0f), "10 percent less current explains 7 C lost within minutes, not 15 C (a slip during the sag)");
+    g_stub_g3_ct_mask[0] = 0u; s_exec.sagct.z[0].ref = 0.0f;
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "a zone without a current sensor of its own: a fault");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_DRIFT);
+    gs->is_tripped = false; gs->reason = THERMAL_GUARD_TRIP_NONE; s_exec.sagct.edge = true;
+    TEST_CHECK(!sagct_wait_over(0, gs, 900.0f, 1000.0f), "the end of the wait, the reading is where it was: no trip");
+    TEST_CHECK(gs->at_setpoint_elapsed_s == 0.0f && gs->at_setpoint_window_active && gs->frozen_elapsed_s == 120.0f, "the wait is over: guard 4's clock starts afresh, armed; the stuck-reading window goes on");
+    gs->at_setpoint_elapsed_s = 90.0f; s_exec.sagct.edge = false;
+    TEST_CHECK(!sagct_wait_over(0, gs, 860.0f, 1000.0f) && gs->at_setpoint_elapsed_s == 90.0f, "no fresh window and no judgement on any other tick");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_DRIFT); /* a trip is put off, the current comes back, the thermocouple slips 30 C, the wait ends */
+    plateau_hist_reset(&s_exec.plateau[0]);
+    for (int t = 0; t < 900; t++) plateau_hist_tick(&s_exec.plateau[0], 900.0f, 1.0f);
+    TEST_CHECK(sagct_put_off(0, gs, 899.0f, 1000.0f, &ended) && s_exec.sagct.owed == 1u, "(put off)");
+    int over = 0;
+    for (int t = 0; t < 900 && !over; t++) { sagct_glue_run(1, 13.0f, 14.0f, 15.0f); if (s_exec.sagct.edge) over = t; }
+    TEST_CHECK(over > 550 && over < 750, "(the wait is over 10 minutes after the return)");
+    const thermal_guard_state_t before = *gs;
+    TEST_CHECK(!sagct_wait_over(0, gs, 888.0f, 1000.0f) && !gs->is_tripped, "12 C down at the end of the wait: a healthy kiln still on its way back");
+    TEST_CHECK(!sagct_wait_over(0, gs, 870.0f, 872.0f) && !gs->is_tripped, "30 C down with the setpoint down too (the program cools): no fault");
+    TEST_CHECK(sagct_wait_over(0, gs, 870.0f, 1000.0f) && gs->is_tripped && gs->reason == THERMAL_GUARD_TRIP_HEATING_FAILED && strstr(gs->detail, "still 30" UT_DELTA " down") != NULL, "30 C down at the end of the wait: the trip that was put off stands");
+    TEST_CHECK(!sagct_put_off(0, gs, 870.0f, 1000.0f, &ended), "and is not put off again");
+    *gs = before; s_exec.sagct.owed = 0u;
+    TEST_CHECK(!sagct_wait_over(0, gs, 870.0f, 1000.0f) && !gs->is_tripped, "no trip was put off in this wait: the guards judge, not the end of the wait");
+    gs = sagct_glue_trip(THERMAL_GUARD_TRIP_DRIFT); /* a trip is put off, the user pauses for some minutes and resumes (the real calls), the kiln is 30 C colder when the wait ends */
+    plateau_hist_reset(&s_exec.plateau[0]);
+    for (int t = 0; t < 900; t++) plateau_hist_tick(&s_exec.plateau[0], 900.0f, 1.0f);
+    s_exec.lock = xSemaphoreCreateMutex();
+    g_stub_force_link_up = true; /* a resume asks for the safety link */
+    TEST_CHECK(sagct_put_off(0, gs, 899.0f, 1000.0f, &ended) && profile_executor_pause() && profile_executor_resume() && s_exec.state == PROFILE_EXEC_RUNNING, "(put off, pause, resume)");
+    g_stub_force_link_up = false;
+    for (uint8_t zi = 0; zi < 3; zi++) { s_exec.zones[zi].heater_state.relay_on = true; s_exec.zones[zi].relay_commanded_on = true; } /* the pause opened the relays, the executor closes them again */
+    over = 0;
+    for (int t = 0; t < 900 && !over; t++) { sagct_glue_run(1, 13.0f, 14.0f, 15.0f); if (s_exec.sagct.edge) over = t; }
+    TEST_CHECK(over > 550 && over < 750 && !sagct_wait_over(0, gs, 870.0f, 1000.0f) && !gs->is_tripped, "30 C down after a pause within the wait: the kiln cooled in the pause, no fault");
+    sagct_glue_run(1500, 11.7f, 12.6f, 13.5f);
+    TEST_CHECK(!s_exec.sagct.hold, "(the 25 minutes are used up)");
+    gs->is_tripped = true; gs->reason = THERMAL_GUARD_TRIP_DRIFT;
+    TEST_CHECK(!sagct_put_off(0, gs, 900.0f, 1000.0f, &ended) && gs->is_tripped, "a drop that stays: after 25 minutes the trip is a fault");
+    profile_executor_ncn_run_start();
+    TEST_CHECK(s_exec.sagct.used_s == 0.0f && s_exec.sagct.z[0].ref == 0.0f, "a new firing starts with nothing remembered");
+    s_exec.state = PROFILE_EXEC_IDLE;
+    g3_wiring_done();
 }
 /* G3PLANRISE M4: guard3_fill_input sets g3_neighbours only for a driven, unfaulted, guarded neighbour, and never inside an autotune run. */
 static bool g3pr_neighbours(int a0, int a1, int a2, bool f1, bool exempt1, bool at_run, float duty1)
@@ -19857,6 +20324,19 @@ static void test_arrgate_wait_counts_as_hold(void)
     pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
     ex.zones[1].active = false;
     TEST_CHECK(ag_run(&ex, late, 2000, &t) == 1 && t >= 792 && t <= 832, "two zones, one 15 C short: the one at the peak decides (the first of two is the median)");
+    /* HOLDBALANCE: a laggard that still climbs slowly (0.36 C/min, not stalled) from 28 C under the peak: the hold goes on until the hottest zone's lead equals the laggard's miss, not to the +0.30 lead cap */
+    {
+        int t_end = 0, r = 0;
+        pf_make_peak_profile(&ex, 1100.0f, 10);
+        pf_feed_plan(&ex, 1100.0f, hold_s, 0, -1, 0.0f);
+        for (int tk = 1; tk <= 8000 && !r; tk++) {
+            const float tmp[3] = {1100.0f, 1100.0f, 1072.0f + 0.006f * (float)tk};
+            r = ag_tick(&ex, tmp);
+            t_end = tk;
+        }
+        printf("  HOLDBALANCE: slow laggard end %d s (result %d)\n", t_end, r);
+        TEST_CHECK(r == 1 && t_end >= 960 && t_end <= 1000, "HOLDBALANCE: a slowly climbing laggard: the hold ends where the hottest zone's lead equals the laggard's miss (980 s), not at the +0.30 lead (920 s)");
+    }
     /* the floor (owner ruling, PEAKWAIT_STUDY.md): the plan's heat work is already complete at the arrival; the hold still runs 75 percent of its programmed time from the median zone's arrival */
     pf_make_peak_profile(&ex, 1100.0f, 10);
     pf_feed_plan(&ex, 1100.0f, hold_s, hold_s / 2, -1, 0.0f);
@@ -24135,7 +24615,7 @@ static void test_warm_replay_samples_epoch_before_ld01_recheck(void)
     memset(&p, 0, sizeof(p));
     p.zone_mask = 0x01;
     p.segment_count = 3;
-    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 1, 5);
+    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 0, 300);
     p.segments[1] = zone_ramp_seg(200.0f, 100.0f, 0);
     p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
     warm_start_test_setup(&p, 300.0f);
@@ -25863,11 +26343,11 @@ static void test_pauselim_second_resume_reference_in_band(void)
     profile_executor_halt();
 }
 
-/* PAUSELIM round 5: a kiln at its limit keeps each zone's PID integral over a pause (the bumpless seed and pid.c outside pid_range_c clear it); a kiln with reserve keeps the seed.
+/* PAUSELIM round 5: a kiln at its limit keeps each zone's PID integral over a pause (the bumpless seed and pid.c outside pid_range_c clear it); PAUSEKEEP: a kiln with reserve too.
  * Production order: the integral grows while the zone runs 20 C under its setpoint, the pause and the resume follow, the zone drops out of the PID range and comes back. */
 static void test_pauselim_keeps_integral_at_limit(void)
 {
-    TEST_SECTION("PAUSELIM: at its limit a zone gets its PID integral back when it is inside the PID range again, until it is 5 C inside; a kiln with reserve restarts from the seed");
+    TEST_SECTION("PAUSELIM: at its limit a zone gets its PID integral back when it is inside the PID range again, until it is 5 C inside; so does a kiln with reserve (its cap: next test)");
     profile_t p; memset(&p, 0, sizeof p);
     p.zone_mask = 0x03; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 480.0f, 30);
     for (int pass = 0; pass < 2; pass++) {
@@ -25890,8 +26370,100 @@ static void test_pauselim_keeps_integral_at_limit(void)
         float rb[2] = { s_exec.target_c - range + 2.0f, s_exec.target_c - range + 2.0f }; /* back inside, 2 C from the edge */
         for (int i = 0; i < 3 && pf_run_ok(); i++) pf_tick1(rb, 2);
         if (pass == 0) TEST_CHECK(s_exec.zones[0].pid_state.integral >= i0, "at its limit: the integral of the pause is back");
-        else TEST_CHECK(s_exec.zones[0].pid_state.integral < 0.5f * i0, "with reserve: the integral restarts from the seed");
+        else {
+            /* PAUSEKEEP: a kiln with reserve also gets its integral back, but at most the duty that holds the setpoint on the hot-start curve */
+            const float cap_i = exec_hold_duty_curve(s_exec.target_c) / s_exec.zones[0].pid_cfg.ki;
+            TEST_CHECK(fabsf(s_exec.zones[0].pid_state.integral - fminf(i0, cap_i)) < 0.01f * fmaxf(cap_i, 1.0f), "with reserve (this test has no stored gains: ki 0, no cap): the integral is back");
+        }
         profile_executor_halt();
+    }
+}
+
+/* PAUSEKEEP: every pause arms the mask that gives the integral back, not only one at the limit; a kiln with reserve gets back no more than the curve's hold duty. Production order.
+ * The stored model and gains are stubs that the tests after this one rely on (without a model and with ki = kp = 0 the zone never heats, and readings that follow the setpoint then trip the weld guard at 151 s): saved and put back. */
+typedef struct { float k, tau, dead; } pk_model_t;
+static pk_model_t pk_model_stub_set(uint8_t nz)
+{
+    const pk_model_t old = { g_stub_model_k_dc[0], g_stub_model_tau_s[0], g_stub_model_dead_s[0] };
+    g_stub_pid_present = true;
+    g_stub_model_k_dc[0] = 1500.0f, g_stub_model_tau_s[0] = 15000.0f, g_stub_model_dead_s[0] = 80.0f; /* a zone WITH a stored model: the feedforward and the cap apply (a zone without one keeps its whole integral, INTBAND) */
+    for (int z = 0; z < nz; z++) { g_stub_pid_zone_on[z] = true; g_stub_pid_zone_gains[z][0] = z == 1 ? 0.05f : 0.002f; g_stub_pid_zone_gains[z][1] = 1.0e-5f; g_stub_pid_zone_gains[z][2] = 0.0f; }
+    return old;
+}
+static void pk_model_stub_restore(pk_model_t old)
+{
+    g_stub_pid_present = false; memset(g_stub_pid_zone_on, 0, sizeof(g_stub_pid_zone_on));
+    g_stub_model_k_dc[0] = old.k, g_stub_model_tau_s[0] = old.tau, g_stub_model_dead_s[0] = old.dead;
+}
+static void test_pausekeep_arms_after_resume_and_caps(void)
+{
+    TEST_SECTION("PAUSEKEEP: after a resume of a kiln with reserve the integral is given back (mask armed), capped at the hold duty of the curve");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 30);
+    for (int pass = 0; pass < 3; pass++) { /* 0, 1: one zone with reserve (8 and 10 C under); 2: a kiln at its limit (zone 1 at the rail beside zone 0) */
+        const int under = pass == 0 ? 8 : pass == 1 ? 10 : 18, grow_s = pass == 0 ? 700 : pass == 1 ? 600 : 1200, nz = pass == 2 ? 2 : 1;
+        p.zone_mask = (uint8_t)(pass == 2 ? 0x03 : 0x01);
+        pf_setup(&p, (uint8_t)nz);
+        const pk_model_t old = pk_model_stub_set((uint8_t)nz);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+        TEST_CHECK(pf_reach(9000, (uint8_t)nz, false, 450.0f), "setup: the ramp is past 450 C");
+        for (int i = 0; i < grow_s && pf_run_ok(); i++) { float r[2] = { s_exec.target_c - (float)under, s_exec.target_c - (i < 900 ? 20.0f : 30.0f) }; pf_tick1(r, (uint8_t)nz); }
+        const float sp = s_exec.target_c, range = s_exec.zones[0].pid_cfg.pid_range_c, i0 = s_exec.zones[0].pid_state.integral;
+        TEST_CHECK(pf_run_ok() && i0 > 0.0f && s_exec.zones[0].duty < 0.99f && (pass != 2 || s_exec.zones[1].duty >= 0.99f), "setup: running, the integral has grown, zone 0 with reserve");
+        float rr[2] = { sp - range - 15.0f, sp - range - 15.0f };
+        TEST_CHECK(pf_pause_cool_resume(rr, (uint8_t)nz) && pf_run_ok(), "resumed");
+        TEST_CHECK(s_pause_keep_mask != 0u, "the mask is armed after the ordinary resume (a kiln with reserve)");
+        for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(rr, (uint8_t)nz);
+        TEST_CHECK(s_pause_at_rail == (pass == 2), pass == 2 ? "setup: zone 1 at the limit" : "setup: no zone at the limit");
+        float rb[2] = { s_exec.target_c - range + 2.0f, s_exec.target_c - range + 2.0f };
+        for (int i = 0; i < 3 && pf_run_ok(); i++) pf_tick1(rb, (uint8_t)nz);
+        const float cap_i = exec_hold_duty_curve(s_exec.target_c) / s_exec.zones[0].pid_cfg.ki;
+        TEST_CHECK(i0 > cap_i * 1.05f, "setup: the integral of the pause is over the hold duty of the curve");
+        if (pass == 2) TEST_CHECK(s_exec.zones[0].pid_state.integral >= i0 * 0.99f, "at its limit the whole integral of the pause is back, not capped (as before PAUSEKEEP)");
+        else {
+            TEST_CHECK(s_exec.zones[0].pid_state.integral <= cap_i * 1.01f + 0.01f, "with reserve the integral given back is at most the hold duty of the curve");
+            TEST_CHECK(s_exec.zones[0].pid_state.integral >= cap_i * 0.99f - 0.01f, "and it is that duty, not the seed");
+        }
+        profile_executor_halt();
+        pk_model_stub_restore(old);
+    }
+}
+
+/* PAUSEKEEP review: a sole thermocouple that comes back after minutes takes the step back of a pause, but the zone has its own PID state: the integral of an earlier pause, of this firing or of the one before, must not
+ * be put over it (a kiln whose model gives too much power has learned a negative one; ok3_1z_sep, 300 s gap 60 C under the cone 6 peak: +0.45 cone instead of -0.06). Production order. */
+static void test_pausekeep_gap_return_keeps_own_integral(void)
+{
+    TEST_SECTION("PAUSEKEEP: the return after a thermocouple gap of minutes keeps the zone's own integral, not the one of the last pause");
+    profile_t p; memset(&p, 0, sizeof p);
+    p.zone_mask = 0x01; p.segment_count = 1; p.segments[0] = zone_ramp_seg(600.0f, 100.0f, 30);
+    for (int pass = 0; pass < 2; pass++) { /* 0: a pause earlier in this firing; 1: none, the last one was in the firing before */
+        pf_setup(&p, 1);
+        const pk_model_t old = pk_model_stub_set(1);
+        char err[128] = {0};
+        TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+        TEST_CHECK(s_pause_keep_mask == 0u, "a new firing waits for no integral of a pause of the firing before");
+        TEST_CHECK(pf_reach(9000, 1, false, 450.0f), "setup: the ramp is past 450 C");
+        if (pass == 0) {
+            for (int i = 0; i < 300 && pf_run_ok(); i++) { float r = s_exec.target_c - 18.0f; pf_tick1(&r, 1); }
+            const float i0 = s_exec.zones[0].pid_state.integral;
+            float r = s_exec.target_c - 18.0f;
+            TEST_CHECK(i0 > 1000.0f && pf_pause_cool_resume(&r, 1) && pf_run_ok(), "setup: a pause with a grown integral");
+            for (int i = 0; i < 5 && pf_run_ok(); i++) { r = s_exec.target_c - 18.0f; pf_tick1(&r, 1); }
+            TEST_CHECK(s_pause_keep_mask == 0u && s_exec.zones[0].pid_state.integral > 1000.0f, "setup: given back, nothing waits any more");
+        }
+        for (int i = 0; i < 4000 && pf_run_ok() && s_exec.zones[0].pid_state.integral > -5000.0f; i++) { float r = s_exec.target_c + 8.0f; pf_tick1(&r, 1); } /* the model gives too much power: a negative integral */
+        const float own = s_exec.zones[0].pid_state.integral;
+        TEST_CHECK(pf_run_ok() && own < -4000.0f, "setup: the zone has learned a negative integral");
+        for (int i = 0; i < 200; i++) { float r = NAN; pf_tick1(&r, 1); }
+        TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[0].rt_active && s_exec.zones[0].rt_solo, "setup: 200 s without a reading, riding through");
+        const float back = s_exec.target_c - 14.0f, sp = s_exec.target_c;
+        for (int i = 0; i < 60 && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[0].rt_active; i++) { float r = back; pf_tick1(&r, 1); }
+        TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && !s_exec.zones[0].rt_active && !s_exec.resume_step && s_exec.target_c < sp - 2.0f, "back on its own thermocouple, the setpoint stepped back");
+        for (int i = 0; i < 5; i++) { float r = back; pf_tick1(&r, 1); }
+        TEST_CHECK(s_exec.zones[0].pid_state.integral < own + 1000.0f, pass == 0 ? "its own negative integral stands, not the one of the earlier pause" : "its own negative integral stands, not the one of the firing before");
+        profile_executor_halt();
+        pk_model_stub_restore(old);
     }
 }
 
@@ -25985,6 +26557,30 @@ static void test_pauselim_live_edit_down_after_earlier_pause(void)
     printf("  rev5: sp1 %.1f sp2 %.1f target %.1f reading %.1f integral %.1f (at the pause %.1f) state %d\n", (double)sp1, (double)sp2, (double)s_exec.target_c, (double)r, (double)s_exec.zones[0].pid_state.integral, (double)i2, (int)s_exec.state);
     TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.target_c <= tgt + 1.0f, "the setpoint jumped down");
     TEST_CHECK(s_exec.zones[0].pid_state.integral < 0.5f * i2, "second pause: 24 C above the lower setpoint, the old integral is not put back");
+    profile_executor_halt();
+    s_exec.live_edit_generation = live_profile_generation();
+}
+/* PAUSEKEEP review: the setpoint of the pause belongs to the zone's own kept integral. Zone 1 is 40 C hotter after the first pause and still waits when the second one comes, 100 C lower; zone 0 has recovered and
+ * must be judged against the setpoint of the second pause (a hold set there by a live edit is no jump down), not against the first one's. Production order. */
+static void test_pausekeep_second_pause_setpoint_per_zone(void)
+{
+    TEST_SECTION("PAUSEKEEP: a zone that has its integral back takes the setpoint of the second pause, also while another zone still waits from the first");
+    float i0 = 0.0f; rev4_setup(&i0);
+    const float sp1 = s_exec.target_c;
+    float r[2] = { sp1 - 110.0f, sp1 - 70.0f };
+    TEST_CHECK(pf_pause_cool_resume(r, 2) && pf_run_ok() && s_exec.target_c < sp1 - 90.0f, "first pause: the setpoint stepped back to zone 0");
+    for (int i = 0; i < 40 && pf_run_ok(); i++) { r[0] = s_exec.target_c - 3.0f; pf_tick1(r, 2); }
+    const float sp2 = s_exec.target_c, i2 = s_exec.zones[0].pid_state.integral;
+    TEST_CHECK(pf_run_ok() && s_pause_keep_mask == 0x02u && sp2 < sp1 - 90.0f && i2 > 1000.0f, "setup: zone 0 has its integral back, zone 1 (40 C hotter) still waits");
+    TEST_CHECK(profile_executor_pause(), "second pause");
+    static profile_t cand; cand = s_exec.profile; cand.segments[0] = zone_ramp_seg(sp2, 0.0f, 30);
+    arm_live_edit_pickup(&cand);
+    aux_test_run_task_ticks(2); g_test_stub_tick += (TickType_t)(600u * configTICK_RATE_HZ); /* a long pause: the fall is cooling, not a slip */
+    TEST_CHECK(profile_executor_resume(), "resume");
+    r[0] = sp2 - 28.0f; for (int i = 0; i < 5 && pf_run_ok(); i++) pf_tick1(r, 2);
+    for (int i = 0; i < 5 && pf_run_ok(); i++) { r[0] = s_exec.target_c - 15.0f; pf_tick1(r, 2); }
+    TEST_CHECK(pf_run_ok() && fabsf(s_exec.profile.segments[0].target_c - sp2) < 0.1f, "setup: the live edit is in force");
+    TEST_CHECK(s_exec.zones[0].pid_state.integral >= i2 * 0.99f, "zone 0 gets the integral of the second pause back");
     profile_executor_halt();
     s_exec.live_edit_generation = live_profile_generation();
 }
@@ -26642,6 +27238,147 @@ static void test_pausefix_blocking_io_segment_climbs_back(void)
         }
         profile_executor_halt();
     }
+    g_test_stub_tick = pf_tick0;
+}
+
+/* ===== STEPCLOCK: hot start against cold firing, on the real executor ticks ===== */
+#define SCD_MAX_S 12000
+typedef struct { uint8_t bits[SCD_MAX_S]; int n; bool done; } scd_trace_t;
+static uint32_t s_scd_rng;
+static uint32_t scd_rand(uint32_t n) { s_scd_rng = s_scd_rng * 1664525u + 1013904223u; return (s_scd_rng >> 10) % n; }
+static uint8_t scd_outputs(void) /* bit 0/1 = relay 2/3, bit 2/3 = IO 1/2 */
+{
+    return (uint8_t)(((g_stub_relay_shadow >> 1) & 0x03u) | (g_io_level[1] ? 0x04u : 0u) | (g_io_level[2] ? 0x08u : 0u));
+}
+static profile_t scd_profile(void)
+{
+    static const uint8_t tgt[4] = { PROFILE_IO_TARGET_RELAY_BASE + 1u, PROFILE_IO_TARGET_RELAY_BASE + 2u, PROFILE_IO_TARGET_IO_BASE, PROFILE_IO_TARGET_IO_BASE + 1u };
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    float c = 60.0f;
+    while (p.segment_count < 9u) {
+        const uint8_t steps = (uint8_t)scd_rand(4);
+        for (uint8_t k = 0; k < steps && p.segment_count < 9u; k++) {
+            profile_segment_t sg = relay_io_seg(tgt[scd_rand(4)], (uint8_t)(scd_rand(4) != 0), (uint8_t)(scd_rand(4) == 0), scd_rand(5) == 0 ? 0 : 1 + scd_rand(16));
+            if (sg.io_state && !sg.io_blocking && scd_rand(3) == 0) sg.io_leave_on_at_end = 1;
+            p.segments[p.segment_count++] = sg;
+        }
+        c += 40.0f + (float)scd_rand(80);
+        p.segments[p.segment_count++] = zone_ramp_seg(c, 900.0f + (float)scd_rand(900), scd_rand(4));
+    }
+    return p;
+}
+/* one firing from start_c; the trace begins when the program is past `from_c` (NAN: at the start) and runs to the end */
+static bool scd_run(const profile_t *p, float start_c, float from_c, uint8_t entry, bool entry_dwelling, scd_trace_t *t)
+{
+    pf_setup(p, 1);
+    g_stub_max_ramp_c_per_hr[0] = 5000.0f;
+    g_stub_ramp_assist_enabled = false;
+    g_stub_pid_present = true;
+    g_stub_pid_gains[0] = 0.05f;
+    g_stub_pid_gains[1] = g_stub_pid_gains[2] = 0.0f;
+    set_test_thermo_reading(0, start_c);
+    g_shadow_follows_writes = true;
+    g_stub_relay_shadow = 0x06; /* every step output was left on by the firing before */
+    g_io_level[1] = g_io_level[2] = true;
+    t->n = 0;
+    t->done = false;
+    char err[128] = {0};
+    if (!profile_executor_run(0, err, sizeof err)) { printf("  refused: %s\n", err); g_shadow_follows_writes = false; return false; }
+    bool on = isnan(from_c);
+    for (int i = 0; i < 3 * SCD_MAX_S && t->n < SCD_MAX_S && s_exec.state == PROFILE_EXEC_RUNNING; i++) {
+        if (!on) on = s_exec.segment_index == entry && (entry_dwelling ? s_exec.dwelling : s_exec.target_c >= from_c);
+        if (on) t->bits[t->n++] = scd_outputs();
+        /* a kiln that follows (12 C behind on a ramp, 1 C in a hold), under heat and never frozen: no guard has a say here */
+        const float r = s_exec.target_c - (s_exec.target_rate_c_per_s != 0.0f ? 12.0f : 1.0f) + ((i / 60) & 1 ? 0.5f : 0.0f);
+        pf_tick1(&r, 1);
+    }
+    t->done = s_exec.state == PROFILE_EXEC_DONE;
+    if (t->n < SCD_MAX_S) t->bits[t->n++] = scd_outputs();
+    if (!t->done) {
+        printf("  not done: state %d segment %u of %u target %.1f read %.1f guard %d reason %s\n", (int)s_exec.state, s_exec.segment_index, s_exec.profile.segment_count,
+               (double)s_exec.target_c, (double)s_exec.zones[0].actual_c, (int)s_exec.fault_guard, s_exec.fault_reason);
+        profile_executor_halt();
+    }
+    g_shadow_follows_writes = false;
+    return on;
+}
+static void test_stepclock_hot_start_equals_cold_firing(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("STEPCLOCK: random profiles, the outputs of a hot start follow those of a cold firing from the same point of the program to the end");
+    static scd_trace_t cold, hot;
+    int bad = 0, ran = 0, on_s = 0, dwell_n = 0, first_n = 0;
+    s_scd_rng = 20261231u;
+    for (int c = 0; c < 60; c++) {
+        const profile_t p = scd_profile();
+        float top = 0.0f, first = 0.0f;
+        for (uint8_t i = 0; i < p.segment_count; i++) if (p.segments[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP) { top = p.segments[i].target_c; if (first == 0.0f) first = top; }
+        const float x = (c % 6 == 0) ? top + 10.0f : (c % 6 == 1) ? 62.0f + (float)scd_rand((uint32_t)(first - 63.0f)) : 62.0f + (float)scd_rand((uint32_t)(top - 63.0f));
+        const profile_warm_start_plan_t pl = profile_executor_plan_warm_start(&p, x);
+        const bool ok = scd_run(&p, 20.0f, x, pl.entry_segment_index, pl.entry_dwelling, &cold) &&
+                        scd_run(&p, x, NAN, 0, false, &hot);
+        TEST_CHECK(ok && cold.done && hot.done, "both firings run to their clean end");
+        if (!ok) continue;
+        ran++;
+        dwell_n += pl.entry_dwelling;
+        first_n += x < first;
+        /* a boundary may be a few ticks off (a step change costs a tick): only a difference longer than 10 s counts */
+        const int n = cold.n < hot.n ? cold.n : hot.n;
+        int run = 0, at = -1;
+        for (int i = 0; i < n; i++) {
+            on_s += hot.bits[i] != 0;
+            run = cold.bits[i] != hot.bits[i] ? run + 1 : 0;
+            if (run > 10 && at < 0) at = i;
+        }
+        if (at >= 0 || abs(cold.n - hot.n) > 20 || cold.bits[cold.n - 1] != hot.bits[hot.n - 1]) {
+            bad++;
+            printf("  case %d x %.0f entry %u: cold %d s hot %d s, differ at %d (cold %X hot %X), end cold %X hot %X\n", c, (double)x, pl.entry_segment_index,
+                   cold.n, hot.n, at, at >= 0 ? cold.bits[at] : 0, at >= 0 ? hot.bits[at] : 0, cold.bits[cold.n - 1], hot.bits[hot.n - 1]);
+        }
+    }
+    printf("  %d cases, %d entered in a hold, %d on the first ramp, %d s with an output on\n", ran, dwell_n, first_n, on_s);
+    TEST_CHECK(ran == 60 && dwell_n >= 5 && first_n >= 5 && on_s > 3600, "the cases cover holds, the first ramp and outputs that are on");
+    TEST_CHECK(bad == 0, "no hot start differs from its cold firing");
+    g_stub_ramp_assist_enabled = true;
+    g_stub_pid_present = false;
+    g_stub_pid_gains[0] = 0.0f;
+    memset(g_io_level, 0, sizeof(g_io_level));
+    g_test_stub_tick = pf_tick0;
+}
+
+/* The IO lines follow the relays' rule: on until the last ON step ends, and a later OFF step is not undone by a pause. */
+static void test_stepclock_io_line_overlap_and_pause(void)
+{
+    const TickType_t pf_tick0 = g_test_stub_tick;
+    TEST_SECTION("STEPCLOCK: two steps on one IO line overlap as two steps on one relay do");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 3;
+    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_IO_BASE, 1, 0, 60);
+    p.segments[1] = relay_io_seg(PROFILE_IO_TARGET_IO_BASE, 1, 0, 1);
+    p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
+    char err[128] = {0};
+    pf_setup(&p, 1);
+    set_test_thermo_reading(0, 20.0f);
+    g_io_level[1] = false;
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    pf_follow(120, 1);
+    TEST_CHECK(pf_run_ok() && !s_exec.io_segs[1].active && g_io_level[1], "the 1 min step ended, the 60 min step keeps the line on");
+    profile_executor_halt();
+    TEST_CHECK(!g_io_level[1], "halt switches it off");
+
+    p.segments[1] = relay_io_seg(PROFILE_IO_TARGET_IO_BASE, 0, 0, 1);
+    pf_setup(&p, 1);
+    set_test_thermo_reading(0, 20.0f);
+    TEST_CHECK(profile_executor_run(0, err, sizeof err), err[0] ? err : "run starts");
+    pf_follow(120, 1);
+    TEST_CHECK(pf_run_ok() && s_exec.io_segs[0].active && !g_io_level[1], "a later OFF step switched the line off");
+    float r[1] = { s_exec.target_c - PF_LAG_C };
+    TEST_CHECK(pf_pause_cool_resume(r, 1) && !g_io_level[1], "a pause and resume does not switch it on again");
+    profile_executor_halt();
     g_test_stub_tick = pf_tick0;
 }
 
@@ -28431,6 +29168,8 @@ void run_test_profile_executor_prestart(void)
     test_stallend_executor();
     test_stallend_exec_tick();
     test_stallend_pause_resume();
+    test_run_limit_end();
+    test_run_limit_cooling_end();
     test_g4follow_try();
     test_escalate_guard_trip_all_zones_faulted_releases_relay_claim();
     test_escalate_guard_trip_on_off_zone_excluded_from_all_faulted();
@@ -28450,6 +29189,9 @@ void run_test_profile_executor_prestart(void)
     test_pauselim_one_zone_odd_rule();
     test_pauselim_second_resume_reference_in_band();
     test_pauselim_keeps_integral_at_limit();
+    test_pausekeep_arms_after_resume_and_caps();
+    test_pausekeep_gap_return_keeps_own_integral();
+    test_pausekeep_second_pause_setpoint_per_zone();
     test_pauselim_live_edit_down_drops_integral();
     test_pauselim_live_edit_down_after_earlier_pause();
     test_pauselim_two_quick_pauses_keep_integral();
@@ -28463,6 +29205,7 @@ void run_test_profile_executor_prestart(void)
     test_pauselim_second_pause_keeps_reference();
     test_pauselim_recovering_and_peers();
     test_pauselim_wait_start_and_climb_rule();
+    test_steep_kiln_end();
     test_pauselim_plateau_end_waits();
     test_pausefix_step_back_hold_and_timer();
     test_pausefix_cooling_segment_and_zones_differ();
@@ -28474,6 +29217,8 @@ void run_test_profile_executor_prestart(void)
     test_pausefix_zero_rate_hold_climbs_at_fallback();
     test_pausefix_hold_time_kept_when_arrived_hot();
     test_pausefix_blocking_io_segment_climbs_back();
+    test_stepclock_hot_start_equals_cold_firing();
+    test_stepclock_io_line_overlap_and_pause();
     test_pausefix_step_stays_pending_without_a_reading();
     test_pausefix_one_second_sampling();
     test_pausefix_dip_across_the_resume_tick();
@@ -28686,6 +29431,7 @@ void run_test_profile_executor_prestart(void)
     test_tcgap_rule_f_solo_hold();
     test_tcgap_rule_f_mean_duty_and_clear();
     test_tcgap_bf_review_fixes();
+    test_hotstart_model_first_tick_takes_zone_set_over();
     test_ff_membership_diff_written_by_zone_feedforward();
     test_d71_ridethru_lock_recovery_flap();
     test_tclatch_taken_back();
@@ -28700,6 +29446,7 @@ void run_test_profile_executor_prestart(void)
     test_tcdrop_rtct_window_ignores_held_ticks();
     test_g4_no_relief_wiring();
     test_g4ct_executor_evidence();
+    test_sagct_glue();
     test_g3planrise_neighbours_wiring();
     test_g4_oncur_age_counter();
     test_g4climb_duty_cycle_age();
@@ -28720,6 +29467,10 @@ void run_test_profile_executor_prestart(void)
     test_configured_progress_band_c_reaches_zone_guard_cfg();
     test_warm_start_mid_ramp_entry_never_below_current();
     test_warm_start_replays_skipped_relay_io_and_registers_it();
+    test_warm_start_ended_relay_step_stays_off();
+    test_stepclock_plan_warm_relays();
+    test_stepclock_plan_warm_relays_two_relays();
+    test_stepclock_leading_step_cold_and_hot();
     test_warm_start_reached_dwell_is_not_shortened();
     test_run_refuses_cone10_profile_on_80c_zone();
     test_run_accepts_in_range_profile_on_80c_zone();
@@ -29418,7 +30169,7 @@ static void test_f5holderfx3_start_gate_pico_tripped(void)
     memset(&p, 0, sizeof(p));
     p.zone_mask = 0x01;
     p.segment_count = 3;
-    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 1, 5);
+    p.segments[0] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE, 1, 0, 300);
     p.segments[1] = zone_ramp_seg(200.0f, 100.0f, 0);
     p.segments[2] = zone_ramp_seg(600.0f, 100.0f, 10);
 

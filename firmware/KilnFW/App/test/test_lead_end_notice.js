@@ -90,6 +90,7 @@ h = pe(pm(7));
 check(h.indexOf('check the elements of every zone') >= 0 && h.indexOf('could not climb further') < 0 && h.indexOf('Heat is off.') >= 0 && h.indexOf('finished short instead of a fault') >= 0 && h.indexOf('1052 C abs') >= 0 && h.indexOf('check the thermocouples and the ware or witness cones') >= 0,
       'NOCTHOT M3: a plateau end whose mask names several zones says to check the elements of every zone, names no single zone as the one that could not climb');
 check(pe(pm(1)).indexOf('could not climb further') >= 0 && pe(pm(1)).indexOf('every zone') < 0 && pe(pm(2)).indexOf('every zone') < 0 && pe(pm(0)).indexOf('every zone') < 0, 'NOCTHOT M3: one zone or no mask: the notice names the zone as before');
+check(h.indexOf('Low mains voltage or an open door or lid gives the same picture') >= 0, 'G4WORN-STEEP: all zones fall together also when the supply is low: the notice of a kiln without current sensors names it too');
 check(pe(pm(5)).indexOf('check the elements of every zone') >= 0, 'NOCTHOT M3: any mask with more than one bit counts (5 = zones 1 and 3)');
 const a6 = SRC.indexOf('function heatworkEndNoticeHtml(st) {');
 if (a6 < 0) throw new Error('heatworkEndNoticeHtml not found');

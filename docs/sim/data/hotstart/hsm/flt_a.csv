@@ -1,0 +1,261 @@
+key,state,detail,end_s,end_h,cones
+small_1z|s|m1|1.0|6|600|dead+120,FAULT,guard 4 (G4 drift) t=962,962,0.267,-69.58/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|dead+900,FAULT,guard 4 (G4 drift) t=1645,1645,0.457,-65.75/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|weld+120,FAULT,guard 3 (G3 runaway/weld) t=750,750,0.208,-57.39/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|weld+900,FAULT,guard 3 (G3 runaway/weld) t=2070,2070,0.575,-48.57/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-57.88/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|pulled+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-56.56/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-66.46/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|frozen+900,FAULT,guard 8 (G8 frozen) t=1500,1500,0.417,-63.89/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|step15+120,FINISHED,,24434,6.787,+1.20/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|step15+900,FINISHED,,24677,6.855,+1.20/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|step40+120,FINSHORT,,27121,7.534,+2.03/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|step40+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-61.30/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|dead@1000,FAULT,guard 4 (G4 drift) t=10619,10619,2.950,-17.97/+0.00/+0.00
+small_1z|s|m1|1.0|6|600|weld@1000,FINISHED,,22107,6.141,+0.23/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|dead+120,FAULT,guard 4 (G4 drift) t=892,892,0.248,-19.83/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|dead+900,FAULT,guard 4 (G4 drift) t=1251,1251,0.347,-17.99/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|weld+120,FINISHED,,15649,4.347,+0.23/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|weld+900,FINISHED,,16105,4.474,+0.23/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-16.72/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|pulled+900,FAULT,guard 4 (G4 drift) t=1251,1251,0.347,-17.55/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-18.29/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|frozen+900,FAULT,guard 4 (G4 drift) t=1251,1251,0.347,-17.72/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|step15+120,FAULT,guard 4 (G4 drift) t=1072,1072,0.298,-17.68/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|step15+900,FAULT,guard 4 (G4 drift) t=1251,1251,0.347,-17.70/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|step40+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-17.71/+0.00/+0.00
+small_1z|s|m1|1.0|6|1000|step40+900,FAULT,guard 4 (G4 drift) t=1251,1251,0.347,-17.55/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|dead+120,FAULT,guard 4 (G4 drift) t=962,962,0.267,-69.58/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|dead+900,FAULT,guard 4 (G4 drift) t=1645,1645,0.457,-65.75/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|weld+120,FAULT,guard 3 (G3 runaway/weld) t=750,750,0.208,-57.39/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|weld+900,FAULT,guard 3 (G3 runaway/weld) t=2070,2070,0.575,-48.57/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-57.88/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|pulled+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-56.56/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-66.46/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|frozen+900,FAULT,guard 8 (G8 frozen) t=1500,1500,0.417,-63.89/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|step15+120,FINISHED,,24434,6.787,+1.20/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|step15+900,FINISHED,,24677,6.855,+1.20/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|step40+120,FINSHORT,,27121,7.534,+2.03/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|step40+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-61.30/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|dead@1000,FAULT,guard 4 (G4 drift) t=10619,10619,2.950,-17.97/+0.00/+0.00
+small_1z|j|m1|1.0|6|600|weld@1000,FINISHED,,22107,6.141,+0.23/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|dead+120,FAULT,guard 4 (G4 drift) t=892,892,0.248,-19.83/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|dead+900,FAULT,guard 4 (G4 drift) t=1251,1251,0.347,-17.99/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|weld+120,FINISHED,,15649,4.347,+0.23/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|weld+900,FINISHED,,16105,4.474,+0.23/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-16.72/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|pulled+900,FAULT,guard 4 (G4 drift) t=1251,1251,0.347,-17.55/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-18.29/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|frozen+900,FAULT,guard 4 (G4 drift) t=1251,1251,0.347,-17.72/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|step15+120,FAULT,guard 4 (G4 drift) t=1072,1072,0.298,-17.68/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|step15+900,FAULT,guard 4 (G4 drift) t=1251,1251,0.347,-17.70/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|step40+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-17.71/+0.00/+0.00
+small_1z|j|m1|1.0|6|1000|step40+900,FAULT,guard 4 (G4 drift) t=1251,1251,0.347,-17.55/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|dead+120,FAULT,guard 4 (G4 drift) t=1267,1267,0.352,-67.77/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|dead+900,FAULT,guard 4 (G4 drift) t=1891,1891,0.525,-62.66/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|weld+120,FAULT,guard 3 (G3 runaway/weld) t=1410,1410,0.392,-54.79/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|weld+900,FAULT,guard 3 (G3 runaway/weld) t=3570,3570,0.992,-42.23/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-61.51/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|pulled+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-58.14/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-63.70/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|frozen+900,FAULT,guard 8 (G8 frozen) t=1501,1501,0.417,-60.00/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|step15+120,FINISHED,,32402,9.001,+1.10/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|step15+900,FINSHORT,,30181,8.384,+0.51/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|step40+120,FINSHORT,,30060,8.350,+0.61/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|step40+900,FINSHORT,,30884,8.579,+0.80/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|dead@1000,FAULT,guard 1 (G1 heating failed) t=11281,11281,3.134,-17.19/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|600|weld@1000,FINISHED,,28536,7.927,+0.11/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|dead+120,FAULT,guard 1 (G1 heating failed) t=1021,1021,0.284,-18.08/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|dead+900,FAULT,guard 1 (G1 heating failed) t=1141,1141,0.317,-15.57/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|weld+120,FINISHED,,17164,4.768,+0.11/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|weld+900,FINISHED,,17452,4.848,+0.11/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-16.16/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|pulled+900,FAULT,guard 1 (G1 heating failed) t=1141,1141,0.317,-15.27/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-16.40/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|frozen+900,FAULT,,1500,0.417,-14.37/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|step15+120,FINSHORT,,19801,5.500,+0.77/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|step15+900,FINSHORT,,19141,5.317,+0.52/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|step40+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-15.52/+0.00/+0.00
+ok3_1z|s|m1|1.0|6|1000|step40+900,FAULT,guard 1 (G1 heating failed) t=1141,1141,0.317,-15.27/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|dead+120,FAULT,guard 4 (G4 drift) t=1267,1267,0.352,-67.77/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|dead+900,FAULT,guard 4 (G4 drift) t=1891,1891,0.525,-62.66/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|weld+120,FAULT,guard 3 (G3 runaway/weld) t=1410,1410,0.392,-54.79/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|weld+900,FAULT,guard 3 (G3 runaway/weld) t=3570,3570,0.992,-42.23/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-61.51/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|pulled+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-58.14/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-63.70/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|frozen+900,FAULT,guard 8 (G8 frozen) t=1501,1501,0.417,-60.00/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|step15+120,FINISHED,,32402,9.001,+1.10/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|step15+900,FINSHORT,,30181,8.384,+0.51/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|step40+120,FINSHORT,,30060,8.350,+0.61/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|step40+900,FINSHORT,,30884,8.579,+0.80/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|dead@1000,FAULT,guard 1 (G1 heating failed) t=11281,11281,3.134,-17.19/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|600|weld@1000,FINISHED,,28536,7.927,+0.11/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|dead+120,FAULT,guard 1 (G1 heating failed) t=1021,1021,0.284,-18.08/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|dead+900,FAULT,guard 1 (G1 heating failed) t=1141,1141,0.317,-15.57/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|weld+120,FINISHED,,17164,4.768,+0.11/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|weld+900,FINISHED,,17452,4.848,+0.11/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-16.16/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|pulled+900,FAULT,guard 1 (G1 heating failed) t=1141,1141,0.317,-15.27/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-16.40/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|frozen+900,FAULT,,1500,0.417,-14.37/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|step15+120,FINSHORT,,19801,5.500,+0.77/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|step15+900,FINSHORT,,19141,5.317,+0.52/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|step40+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-15.52/+0.00/+0.00
+ok3_1z|j|m1|1.0|6|1000|step40+900,FAULT,guard 1 (G1 heating failed) t=1141,1141,0.317,-15.27/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|dead+120,FAULT,guard 1 (G1 heating failed) t=1105,1105,0.307,-68.04/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|dead+900,FAULT,guard 1 (G1 heating failed) t=1345,1345,0.374,-62.78/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|weld+120,FINISHED,,58070,16.131,+0.14/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|weld+900,FINISHED,,58050,16.125,+0.10/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-62.25/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|pulled+900,FAULT,guard 1 (G1 heating failed) t=1345,1345,0.374,-60.66/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-62.39/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|frozen+900,FAULT,guard 8 (G8 frozen) t=1501,1501,0.417,-59.96/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|step15+120,FINISHED,,63913,17.754,+1.12/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|step15+900,FINISHED,,64357,17.877,+1.16/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|step40+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-61.20/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|step40+900,FAULT,guard 1 (G1 heating failed) t=1345,1345,0.374,-60.66/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|dead@1000,FAULT,guard 1 (G1 heating failed) t=22945,22945,6.374,-15.91/+0.00/+0.00
+large_1z|s|m1|1.0|6|600|weld@1000,FINISHED,,58050,16.125,+0.09/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|dead+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-18.59/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|dead+900,FAULT,guard 4 (G4 drift) t=1665,1665,0.463,-15.69/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|weld+120,FINISHED,,44110,12.253,+0.11/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|weld+900,FINISHED,,44110,12.253,+0.11/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-16.43/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|pulled+900,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-15.97/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|frozen+120,FAULT,,720,0.200,-16.43/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|frozen+900,FAULT,,1500,0.417,-14.93/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|step15+120,FAULT,guard 1 (G1 heating failed) t=34201,34201,9.500,-1.84/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|step15+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-14.93/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|step40+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-15.97/+0.00/+0.00
+large_1z|s|m1|1.0|6|1000|step40+900,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-15.97/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|dead+120,FAULT,guard 1 (G1 heating failed) t=1105,1105,0.307,-68.04/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|dead+900,FAULT,guard 1 (G1 heating failed) t=1345,1345,0.374,-62.78/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|weld+120,FINISHED,,58070,16.131,+0.14/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|weld+900,FINISHED,,58050,16.125,+0.10/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-62.25/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|pulled+900,FAULT,guard 1 (G1 heating failed) t=1345,1345,0.374,-60.66/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-62.39/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|frozen+900,FAULT,guard 8 (G8 frozen) t=1501,1501,0.417,-59.96/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|step15+120,FINISHED,,63913,17.754,+1.12/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|step15+900,FINISHED,,64357,17.877,+1.16/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|step40+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-61.20/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|step40+900,FAULT,guard 1 (G1 heating failed) t=1345,1345,0.374,-60.66/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|dead@1000,FAULT,guard 1 (G1 heating failed) t=22945,22945,6.374,-15.91/+0.00/+0.00
+large_1z|j|m1|1.0|6|600|weld@1000,FINISHED,,58050,16.125,+0.09/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|dead+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-18.59/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|dead+900,FAULT,guard 4 (G4 drift) t=1665,1665,0.463,-15.69/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|weld+120,FINISHED,,44110,12.253,+0.11/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|weld+900,FINISHED,,44110,12.253,+0.11/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-16.43/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|pulled+900,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-15.97/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|frozen+120,FAULT,,720,0.200,-16.43/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|frozen+900,FAULT,,1500,0.417,-14.93/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|step15+120,FAULT,guard 1 (G1 heating failed) t=34201,34201,9.500,-1.84/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|step15+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-14.93/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|step40+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-15.97/+0.00/+0.00
+large_1z|j|m1|1.0|6|1000|step40+900,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-15.97/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|dead+120,FAULT,guard 4 (G4 drift) t=1039,1039,0.289,-68.88/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|dead+900,FAULT,guard 4 (G4 drift) t=1685,1685,0.468,-64.26/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|weld+120,FAULT,guard 3 (G3 runaway/weld) t=1530,1530,0.425,-54.30/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|weld+900,FINISHED,,32898,9.138,+0.13/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-60.83/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|pulled+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-58.96/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-64.00/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|frozen+900,FAULT,guard 8 (G8 frozen) t=1501,1501,0.417,-61.53/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|step15+120,FINISHED,,36902,10.251,+1.10/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|step15+900,FINSHORT,,36218,10.061,+0.88/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|step40+120,FINSHORT,,35101,9.750,+0.69/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|step40+900,FINSHORT,,36218,10.061,+0.83/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|dead@1000,FAULT,guard 4 (G4 drift) t=12767,12767,3.546,-17.02/+0.00/+0.00
+nom_1z|s|m1|1.0|6|600|weld@1000,FINISHED,,33557,9.321,+0.22/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|dead+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-19.23/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|dead+900,FAULT,guard 4 (G4 drift) t=1648,1648,0.458,-16.36/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|weld+120,FINISHED,,26101,7.250,+0.17/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|weld+900,FINISHED,,26754,7.432,+0.31/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-16.55/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|pulled+900,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-16.58/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-16.95/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|frozen+900,FAULT,guard 8 (G8 frozen) t=1501,1501,0.417,-15.58/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|step15+120,FAULT,guard 1 (G1 heating failed) t=31501,31501,8.750,+1.02/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|step15+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-15.35/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|step40+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-16.05/+0.00/+0.00
+nom_1z|s|m1|1.0|6|1000|step40+900,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-16.58/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|dead+120,FAULT,guard 4 (G4 drift) t=1039,1039,0.289,-68.88/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|dead+900,FAULT,guard 4 (G4 drift) t=1685,1685,0.468,-64.26/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|weld+120,FAULT,guard 3 (G3 runaway/weld) t=1530,1530,0.425,-54.30/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|weld+900,FINISHED,,32898,9.138,+0.13/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-60.83/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|pulled+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-58.96/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-64.00/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|frozen+900,FAULT,guard 8 (G8 frozen) t=1501,1501,0.417,-61.53/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|step15+120,FINISHED,,36902,10.251,+1.10/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|step15+900,FINSHORT,,36218,10.061,+0.88/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|step40+120,FINSHORT,,35101,9.750,+0.69/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|step40+900,FINSHORT,,36218,10.061,+0.83/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|dead@1000,FAULT,guard 4 (G4 drift) t=12767,12767,3.546,-17.02/+0.00/+0.00
+nom_1z|j|m1|1.0|6|600|weld@1000,FINISHED,,33557,9.321,+0.22/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|dead+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-19.23/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|dead+900,FAULT,guard 4 (G4 drift) t=1648,1648,0.458,-16.36/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|weld+120,FINISHED,,26101,7.250,+0.17/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|weld+900,FINISHED,,26754,7.432,+0.31/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|pulled+120,FAULT,guard 4 (G4 drift) t=720,720,0.200,-16.55/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|pulled+900,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-16.58/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|frozen+120,FAULT,guard 8 (G8 frozen) t=721,721,0.200,-16.95/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|frozen+900,FAULT,guard 8 (G8 frozen) t=1501,1501,0.417,-15.58/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|step15+120,FAULT,guard 1 (G1 heating failed) t=31501,31501,8.750,+1.02/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|step15+900,FAULT,guard 4 (G4 drift) t=1500,1500,0.417,-15.35/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|step40+120,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-16.05/+0.00/+0.00
+nom_1z|j|m1|1.0|6|1000|step40+900,FAULT,guard 1 (G1 heating failed) t=901,901,0.250,-16.58/+0.00/+0.00
+ok3_3z|s|m1|1.0|6|600|dead+120,FAULT,guard 1 (G1 heating failed) t=30304,30304,8.418,-20.60/-21.56/-20.45
+ok3_3z|s|m1|1.0|6|600|dead+900,FAULT,guard 1 (G1 heating failed) t=28836,28836,8.010,-20.93/-21.90/-20.77
+ok3_3z|s|m1|1.0|6|600|weld+120,FINISHED,,28396,7.888,-0.35/+0.19/-0.92
+ok3_3z|s|m1|1.0|6|600|weld+900,FINISHED,,28382,7.884,-0.35/+0.19/-0.92
+ok3_3z|s|m1|1.0|6|600|pulled+120,FAULT,guard 4 (G4 drift) t=734,734,0.204,-66.26/-62.80/-65.47
+ok3_3z|s|m1|1.0|6|600|pulled+900,FAULT,guard 4 (G4 drift) t=1514,1514,0.421,-60.34/-57.34/-59.48
+ok3_3z|s|m1|1.0|6|600|frozen+120,FAULT,,720,0.200,-64.00/-62.81/-63.13
+ok3_3z|s|m1|1.0|6|600|frozen+900,FAULT,,1500,0.417,-58.48/-57.50/-57.65
+ok3_3z|s|m1|1.0|6|600|step15+120,FINISHED,,34757,9.655,+0.25/+0.70/-0.36
+ok3_3z|s|m1|1.0|6|600|step15+900,FINISHED,,34915,9.699,+0.25/+0.70/-0.36
+ok3_3z|s|m1|1.0|6|600|step40+120,FAULT,guard 4 (G4 drift) t=19394,19394,5.387,-6.32/-5.41/-6.56
+ok3_3z|s|m1|1.0|6|600|step40+900,FAULT,guard 4 (G4 drift) t=19671,19671,5.464,-6.31/-5.38/-6.53
+ok3_3z|s|m1|1.0|6|600|dead@1000,FAULT,guard 1 (G1 heating failed) t=12394,12394,3.443,-16.59/-16.43/-16.74
+ok3_3z|s|m1|1.0|6|600|weld@1000,FINISHED,,29415,8.171,-0.35/+0.19/-0.92
+ok3_3z|s|m1|1.0|6|1000|dead+120,FAULT,guard 1 (G1 heating failed) t=1021,1021,0.284,-16.75/-17.22/-16.91
+ok3_3z|s|m1|1.0|6|1000|dead+900,FAULT,guard 1 (G1 heating failed) t=2041,2041,0.567,-14.56/-14.60/-14.77
+ok3_3z|s|m1|1.0|6|1000|weld+120,FINISHED,,17531,4.870,-0.32/+0.19/-0.93
+ok3_3z|s|m1|1.0|6|1000|weld+900,FINISHED,,17638,4.899,-0.32/+0.19/-0.93
+ok3_3z|s|m1|1.0|6|1000|pulled+120,FAULT,guard 4 (G4 drift) t=734,734,0.204,-16.97/-16.23/-17.07
+ok3_3z|s|m1|1.0|6|1000|pulled+900,FAULT,guard 1 (G1 heating failed) t=1141,1141,0.317,-15.71/-15.09/-15.89
+ok3_3z|s|m1|1.0|6|1000|frozen+120,FAULT,,720,0.200,-16.89/-16.33/-17.05
+ok3_3z|s|m1|1.0|6|1000|frozen+900,FAULT,,1500,0.417,-14.85/-14.21/-15.06
+ok3_3z|s|m1|1.0|6|1000|step15+120,FINISHED,,21765,6.046,+0.28/+0.76/-0.34
+ok3_3z|s|m1|1.0|6|1000|step15+900,FINISHED,,21477,5.966,+0.22/+0.71/-0.40
+ok3_3z|s|m1|1.0|6|1000|step40+120,FINISHED,,22333,6.204,+0.28/+0.79/-0.33
+ok3_3z|s|m1|1.0|6|1000|step40+900,FAULT,guard 1 (G1 heating failed) t=1141,1141,0.317,-15.71/-15.09/-15.89
+small_3z|s|m1|1.0|6|600|dead+120,FAULT,guard 4 (G4 drift) t=1216,1216,0.338,-63.04/-67.79/-63.12
+small_3z|s|m1|1.0|6|600|dead+900,FAULT,guard 4 (G4 drift) t=1921,1921,0.534,-58.52/-61.58/-58.50
+small_3z|s|m1|1.0|6|600|weld+120,FAULT,guard 3 (G3 runaway/weld) t=429,429,0.119,-65.09/-59.07/-65.16
+small_3z|s|m1|1.0|6|600|weld+900,FAULT,guard 3 (G3 runaway/weld) t=1329,1329,0.369,-59.30/-52.40/-59.32
+small_3z|s|m1|1.0|6|600|pulled+120,FAULT,guard 4 (G4 drift) t=734,734,0.204,-64.88/-53.52/-65.08
+small_3z|s|m1|1.0|6|600|pulled+900,FAULT,guard 4 (G4 drift) t=1514,1514,0.421,-59.84/-49.85/-59.93
+small_3z|s|m1|1.0|6|600|frozen+120,FAULT,guard 8 (G8 frozen) t=720,720,0.200,-63.27/-61.47/-63.36
+small_3z|s|m1|1.0|6|600|frozen+900,FAULT,,1500,0.417,-58.37/-57.35/-58.42
+small_3z|s|m1|1.0|6|600|step15+120,FINISHED,,19274,5.354,+0.07/+1.03/+0.07
+small_3z|s|m1|1.0|6|600|step15+900,FINISHED,,19274,5.354,+0.07/+1.03/+0.07
+small_3z|s|m1|1.0|6|600|step40+120,FINISHED,,19736,5.482,+0.29/+2.80/+0.29
+small_3z|s|m1|1.0|6|600|step40+900,FINISHED,,19871,5.520,+0.30/+2.81/+0.30
+small_3z|s|m1|1.0|6|600|dead@1000,FAULT,guard 4 (G4 drift) t=10406,10406,2.891,-16.09/-17.83/-16.07
+small_3z|s|m1|1.0|6|600|weld@1000,FAULT,guard 4 (G4 drift) t=10661,10661,2.961,-14.21/-10.53/-14.21
+small_3z|s|m1|1.0|6|1000|dead+120,FAULT,guard 4 (G4 drift) t=1013,1013,0.281,-15.53/-18.55/-15.56
+small_3z|s|m1|1.0|6|1000|dead+900,FAULT,guard 4 (G4 drift) t=1731,1731,0.481,-13.17/-14.68/-13.17
+small_3z|s|m1|1.0|6|1000|weld+120,FAULT,guard 4 (G4 drift) t=1101,1101,0.306,-14.20/-10.44/-14.23
+small_3z|s|m1|1.0|6|1000|weld+900,FAULT,guard 4 (G4 drift) t=2108,2108,0.586,-11.13/-7.64/-11.13
+small_3z|s|m1|1.0|6|1000|pulled+120,FAULT,guard 4 (G4 drift) t=734,734,0.204,-16.24/-13.33/-16.37
+small_3z|s|m1|1.0|6|1000|pulled+900,FAULT,guard 4 (G4 drift) t=1514,1514,0.421,-13.58/-11.52/-13.62
+small_3z|s|m1|1.0|6|1000|frozen+120,FAULT,guard 8 (G8 frozen) t=720,720,0.200,-15.58/-15.18/-15.66
+small_3z|s|m1|1.0|6|1000|frozen+900,FAULT,guard 8 (G8 frozen) t=1500,1500,0.417,-13.14/-12.88/-13.14
+small_3z|s|m1|1.0|6|1000|step15+120,FINISHED,,9926,2.757,+0.07/+1.03/+0.07
+small_3z|s|m1|1.0|6|1000|step15+900,FINISHED,,9897,2.749,+0.07/+1.03/+0.07
+small_3z|s|m1|1.0|6|1000|step40+120,FINISHED,,10314,2.865,+0.27/+2.79/+0.26
+small_3z|s|m1|1.0|6|1000|step40+900,FINISHED,,10214,2.837,+0.07/+2.60/+0.07

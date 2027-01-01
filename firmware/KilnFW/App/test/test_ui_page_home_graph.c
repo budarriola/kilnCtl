@@ -535,9 +535,10 @@ void run_test_ui_page_home_graph(void)
         TEST_CHECK(ui_page_home_finish_short_text(true, true, true, false, NULL, 0) == 0, "no buffer: nothing");
         (void)ui_page_home_finish_short_text(true, true, true, false, b, sizeof(b));
         TEST_CHECK(strstr(b, "autotune") == NULL, "the text carries no autotune word");
-        TEST_CHECK(ui_page_home_release_reason_is_early_end(4) && ui_page_home_release_reason_is_early_end(5) && ui_page_home_release_reason_is_early_end(6) && ui_page_home_release_reason_is_early_end(7) && ui_page_home_release_reason_is_early_end(8) && ui_page_home_release_reason_is_early_end(9) && ui_page_home_release_reason_is_early_end(10) && ui_page_home_release_reason_is_early_end(11) && !ui_page_home_release_reason_is_early_end(12) &&
+        TEST_CHECK(ui_page_home_release_reason_is_early_end(4) && ui_page_home_release_reason_is_early_end(5) && ui_page_home_release_reason_is_early_end(6) && ui_page_home_release_reason_is_early_end(7) && ui_page_home_release_reason_is_early_end(8) && ui_page_home_release_reason_is_early_end(9) && ui_page_home_release_reason_is_early_end(10) && ui_page_home_release_reason_is_early_end(11) && ui_page_home_release_reason_is_early_end(12) && !ui_page_home_release_reason_is_early_end(14) &&
                        !ui_page_home_release_reason_is_early_end(0) && !ui_page_home_release_reason_is_early_end(1) && !ui_page_home_release_reason_is_early_end(2) && !ui_page_home_release_reason_is_early_end(3),
                    "early ends are the drift, J7, plateau and heat-work release reasons only");
+        TEST_CHECK(ui_page_home_release_reason_is_early_end(12) && ui_page_home_release_reason_is_early_end(13) && !ui_page_home_release_reason_is_early_end(14), "TIMELIMIT: reasons 12 and 13 (the longest-firing limit) are early ends, 14 is not");
         {   /* STALLEND: the cone was reached (reason 7): the line must not send the user to the elements; the no-current line fits the strip with a 6-letter zone name */
             char hb[96];
             TEST_CHECK(ui_page_home_heatwork_end_text(hb, sizeof(hb)) > 0 && strstr(hb, "Cone") != NULL && strstr(hb, "heat is off") == NULL && strstr(hb, "Heat is off") != NULL && strstr(hb, "element") == NULL && strlen(hb) <= 55,
@@ -585,9 +586,17 @@ void run_test_ui_page_home_graph(void)
             TEST_CHECK(ui_page_home_finish_short_boot_text(7, 1, rb, sizeof(rb)) > 0 && strstr(rb, "cone") != NULL && strstr(rb, "element") == NULL, "after a reboot: a heat-work end says the cone was reached");
             TEST_CHECK(ui_page_home_finish_short_boot_text(8, 1, rb, sizeof(rb)) > 0 && strstr(rb, "enough heat work in one zone") != NULL && strstr(rb, "element") == NULL, "after a reboot: an over-fire end says one zone had enough heat work, no element advice");
             TEST_CHECK(ui_page_home_finish_short_boot_text(9, 1, rb, sizeof(rb)) > 0 && strstr(rb, "too slow") != NULL && strstr(rb, "element") == NULL, "after a reboot: a slow end says the kiln is too slow, no element advice");
-            TEST_CHECK(ui_page_home_finish_short_boot_text(12, 1, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing ended early, see web page") == 0, "after a reboot: a reason this build does not know says the plain ended-early line, no guessed advice");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(14, 1, rb, sizeof(rb)) > 0 && strcmp(rb, "Last firing ended early, see web page") == 0, "after a reboot: a reason this build does not know says the plain ended-early line, no guessed advice");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(12, 0, rb, sizeof(rb)) > 0 && strstr(rb, "longest-firing limit") != NULL && strstr(rb, "element") == NULL && ui_page_home_lead_end_text(12, rb, sizeof(rb)) > 0 && strstr(rb, "longest-firing limit") != NULL, "TIMELIMIT: reason 12 says the firing stopped at the limit, live and after a reboot, no element advice");
+            TEST_CHECK(ui_page_home_finish_short_boot_text(13, 0, rb, sizeof(rb)) > 0 && strstr(rb, "cooling cut short") != NULL && strlen(rb) <= 55 && ui_page_home_lead_end_text(13, rb, sizeof(rb)) > 0 && strstr(rb, "Cooling cut short") != NULL && strstr(rb, "Heat is off") != NULL && strlen(rb) <= 55, "TIMELIMIT: reason 13 says only the cooling was cut short");
+            {
+                char lt[112];
+                TEST_CHECK(ui_page_home_limit_start_text(40 * 3600 + 24 * 60, 36, lt, sizeof(lt)) > 0 && strcmp(lt, "Planned time 40 h 24 min. The kiln stops at the 36 h limit; change it on the web page.") == 0, "TIMELIMIT: the start dialog warns about a program longer than the limit");
+                TEST_CHECK(ui_page_home_limit_start_text(36 * 3600, 36, lt, sizeof(lt)) == 0 && lt[0] == '\0' && ui_page_home_limit_start_text(-1, 36, lt, sizeof(lt)) == 0 && ui_page_home_limit_start_text(3600, 36, NULL, 0) == 0, "TIMELIMIT: nothing at the limit, under it, or when the planned time is not known");
+                TEST_CHECK(ui_page_home_limit_start_text(999 * 3600 + 59 * 60, 168, lt, sizeof(lt)) <= 95, "TIMELIMIT: the longest line stays short (the dialog does not scroll)");
+            }
             { bool heat = false, notlast = false;
-              for (unsigned r = 0; r < 13u; r++) for (unsigned m = 1; m < 4u; m += 2u) { (void)ui_page_home_finish_short_boot_text((uint8_t)r, (uint8_t)m, rb, sizeof(rb)); if (strstr(rb, "eat off") || strstr(rb, "eat is off")) heat = true; if (strncmp(rb, "Last firing", 11) != 0) notlast = true; }
+              for (unsigned r = 0; r < 14u; r++) for (unsigned m = 1; m < 4u; m += 2u) { (void)ui_page_home_finish_short_boot_text((uint8_t)r, (uint8_t)m, rb, sizeof(rb)); if (strstr(rb, "eat off") || strstr(rb, "eat is off")) heat = true; if (strncmp(rb, "Last firing", 11) != 0) notlast = true; }
               TEST_CHECK(!heat && !notlast, "after a reboot: every line speaks of the last firing and none says that heat is off (a relay may be on again)"); }
             {   /* TCTWO-ALONE (reason 10): the lost thermocouples are named, live and after a reboot, one line that fits the strip */
                 char tb[96];

@@ -9,12 +9,14 @@
 #include "test_common.h"
 
 #include "../drivers/control/profile_feasibility.h"
+#include "../drivers/control/profile_plan_remaining.h"
 #include "../drivers/control/profile_executor.h"
 #include "../drivers/http/profiles_http.h"
 
 static profile_segment_t seg(float target_c, float ramp_c_per_hr, uint32_t dwell_min)
 {
     profile_segment_t s;
+    memset(&s, 0, sizeof(s));
     s.target_c = target_c;
     s.ramp_c_per_hr = ramp_c_per_hr;
     s.dwell_min = dwell_min;
@@ -124,8 +126,90 @@ static void test_open_dwell_is_unknown(void)
     TEST_CHECK(profile_feasibility_plan_curve(ok, 1, 20.0f, NULL, 0, NULL) > 0, "a long but finite dwell stays known");
 }
 
+
+// PLAN-RELAYSTEP: a relay/IO step has no target and no rate. Blocking: adds its minutes at the present temperature; alongside: adds nothing; the
+// temperature before it carries over to the next ramp.
+static profile_segment_t io_seg(uint32_t minutes, uint8_t blocking)
+{
+    profile_segment_t s;
+    memset(&s, 0, sizeof(s));
+    s.seg_kind = PROFILE_SEG_KIND_RELAY_IO;
+    s.io_target = PROFILE_IO_TARGET_RELAY_BASE;
+    s.io_state = 1;
+    s.io_blocking = blocking;
+    s.dwell_min = minutes;
+    return s;
+}
+
+static void relay_walks(const profile_segment_t *segs, uint8_t n, uint8_t idx, bool dwelling, float cur_c, float dwell_left_s, float *total, bool *known)
+{
+    profile_plan_point_t pts[16];
+    (void)profile_plan_remaining_ex(segs, n, idx, dwelling, cur_c, dwell_left_s, pts, 16, total, known);
+}
+
+static void test_relay_step_plan(void)
+{
+    TEST_SECTION("relay step: blocking adds minutes at the present temperature, alongside adds nothing, temperature carries over");
+    profile_plan_point_t pts[16];
+    size_t cnt = 0;
+    /* between two ramps: 20 -> 120 at 100 C/h (3600 s), relay 10 min, 120 -> 220 at 100 C/h (3600 s) */
+    profile_segment_t bt[3] = { seg(120.0f, 100.0f, 0), io_seg(10, 1), seg(220.0f, 100.0f, 0) };
+    TEST_CHECK(profile_feasibility_plan_curve(bt, 3, 20.0f, pts, 16, &cnt) == 3600 + 600 + 3600, "blocking relay between two ramps adds its 10 min");
+    TEST_CHECK(cnt == 4 && pts[2].t == 4200.0f && pts[2].c == 120.0f && pts[3].c == 220.0f, "blocking: flat at 120 C for the step, next ramp starts from 120 C, never 0 C");
+    profile_segment_t al[3] = { seg(120.0f, 100.0f, 0), io_seg(10, 0), seg(220.0f, 100.0f, 0) };
+    cnt = 0;
+    TEST_CHECK(profile_feasibility_plan_curve(al, 3, 20.0f, pts, 16, &cnt) == 7200, "alongside relay adds nothing");
+    TEST_CHECK(cnt == 3 && pts[2].c == 220.0f && pts[2].t == 7200.0f, "alongside: no point, ramp from 120 C");
+    /* during a hold: ramp, hold 30 min, relay 5 min blocking */
+    profile_segment_t hd[2] = { seg(120.0f, 100.0f, 30), io_seg(5, 1) };
+    TEST_CHECK(profile_feasibility_plan_curve(hd, 2, 20.0f, NULL, 0, NULL) == 3600 + 1800 + 300, "blocking relay after a hold adds its minutes");
+    TEST_CHECK(profile_feasibility_plan_curve(hd, 1, 20.0f, NULL, 0, NULL) == 3600 + 1800, "baseline without the relay step");
+    /* last */
+    profile_segment_t la[2] = { seg(120.0f, 100.0f, 0), io_seg(5, 0) };
+    TEST_CHECK(profile_feasibility_plan_curve(la, 2, 20.0f, NULL, 0, NULL) == 3600, "alongside relay last adds nothing");
+    /* two in a row */
+    profile_segment_t two[4] = { seg(120.0f, 100.0f, 0), io_seg(5, 1), io_seg(7, 1), seg(220.0f, 100.0f, 0) };
+    cnt = 0;
+    TEST_CHECK(profile_feasibility_plan_curve(two, 4, 20.0f, pts, 16, &cnt) == 3600 + 300 + 420 + 3600, "two blocking relay steps in a row add both");
+    TEST_CHECK(pts[cnt - 1].c == 220.0f && pts[cnt - 2].c == 120.0f, "carried temperature through both");
+    profile_segment_t mix[4] = { seg(120.0f, 100.0f, 0), io_seg(5, 0), io_seg(7, 1), seg(220.0f, 100.0f, 0) };
+    TEST_CHECK(profile_feasibility_plan_curve(mix, 4, 20.0f, NULL, 0, NULL) == 3600 + 420 + 3600, "alongside then blocking: only the blocking one counts");
+    /* a relay step never makes the total unknown */
+    profile_segment_t nr[1] = { io_seg(3, 1) };
+    TEST_CHECK(profile_feasibility_plan_curve(nr, 1, 50.0f, NULL, 0, NULL) == 180, "a lone relay step is a known wait, not an unknown ramp to 0 C");
+    /* no relay steps: identical */
+    profile_segment_t plain[2] = { seg(120.0f, 100.0f, 10), seg(220.0f, 100.0f, 0) };
+    TEST_CHECK(profile_feasibility_plan_curve(plain, 2, 20.0f, NULL, 0, NULL) == 3600 + 600 + 3600, "program without relay steps unchanged");
+
+    TEST_SECTION("relay step: remaining time from the present state");
+    float total = -1.0f;
+    bool known = false;
+    relay_walks(bt, 3, 0, false, 70.0f, 0.0f, &total, &known);
+    TEST_CHECK(known && fabsf(total - (1800.0f + 600.0f + 3600.0f)) < 0.5f, "ramp, blocking relay, ramp: 30 min + 10 min + 60 min");
+    relay_walks(al, 3, 0, false, 70.0f, 0.0f, &total, &known);
+    TEST_CHECK(known && fabsf(total - (1800.0f + 3600.0f)) < 0.5f, "alongside relay adds nothing to the remaining time");
+    relay_walks(hd, 2, 0, true, 120.0f, 600.0f, &total, &known);
+    TEST_CHECK(known && fabsf(total - 900.0f) < 0.5f, "during the hold: 10 min left + 5 min relay");
+    relay_walks(hd, 2, 1, false, 120.0f, 200.0f, &total, &known);
+    TEST_CHECK(known && fabsf(total - 200.0f) < 0.5f, "in the blocking relay step: its remaining 200 s");
+    relay_walks(la, 2, 0, false, 70.0f, 0.0f, &total, &known);
+    TEST_CHECK(known && fabsf(total - 1800.0f) < 0.5f, "alongside relay last adds nothing");
+    relay_walks(two, 4, 1, false, 120.0f, 100.0f, &total, &known);
+    TEST_CHECK(known && fabsf(total - (100.0f + 420.0f + 3600.0f)) < 0.5f, "two in a row, in the first: rest of it + second + last ramp from 120 C");
+    size_t n = profile_plan_remaining(bt, 3, 0, false, 70.0f, 0.0f, pts, 16);
+    TEST_CHECK(n == 4 && pts[3].c == 220.0f && pts[2].c == 120.0f && pts[2].t == 2400.0f, "remaining curve never drops to 0 C");
+    relay_walks(plain, 2, 0, false, 70.0f, 0.0f, &total, &known);
+    TEST_CHECK(known && fabsf(total - (1800.0f + 600.0f + 3600.0f)) < 0.5f, "program without relay steps unchanged");
+
+    TEST_SECTION("relay step: the slow (deferred climb) walk");
+    profile_segment_t sl[3] = { seg(120.0f, 100.0f, 0), io_seg(10, 1), seg(220.0f, 100.0f, 0) };
+    (void)profile_plan_remaining_slow(sl, 3, 0, false, 120.0f, 0.0f, pts, 16, &total, &known, 0.0f, 50.0f, 120.0f, 70.0f);
+    TEST_CHECK(known && fabsf(total - (3600.0f + 600.0f + 3600.0f)) < 1.0f, "slow climb 70 -> 120 at 50 C/h (1 h), relay 10 min, then 120 -> 220 at the plan rate (1 h)");
+}
+
 void run_test_profile_plan_curve(void)
 {
+    test_relay_step_plan();
     test_open_dwell_is_unknown();
     test_plain_ramp_and_dwell();
     test_zero_ramp_is_unknown_not_zero();

@@ -285,6 +285,10 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
         /* TCGAP: a zone entering or leaving a covered ride-through gap does not re-seed its neighbours (integral and duty kept). The swallowed edge is NOT replayed when the gap later passes RT_GAP_KEEP_MAX_S,
          * latches or is forgotten: replaying it was built and measured (TCGAP_STUDY section 6): on 52 long-gap rows (3700, 7200, 100000 s) it moved nothing beyond 0.02 cone and 0.06 h, and on the repeated 30 and 60 s
          * gaps of ownerkiln2 and ownerkiln3 at cone 04 it cost up to 0.47 cone (a re-seed after every kept return), so it was left out. */
+        /* HOTSTART-MODEL: the first PID tick of a zone (a start, a restart after a halt, a new PID after a mode change) takes the present zone set over: the remembered set (s_coupling_prev_membership_sig, and its climb twin) is
+         * empty after a power-up and old after a zone-set or model change, so the tick read as "a zone joined" and the reseed cancelled the zone's hold feedforward (first firing after a power-up differed from every later one;
+         * docs/sim/HOTSTART_STUDY.md section 11). The signatures are updated by the solve either way; a zone that joins or leaves later, with a running PID, reseeds as before. */
+        if (!z->pid_state.initialized) z->ff_membership_changed = false;
         if (z->ff_membership_changed && !ridethru_membership_shielded_for(zi, z->ff_membership_diff)) {
             seed_bumpless_with_ff(z, zi, exec_reseed_duty(z));
             /* Same bump-transfer bookkeeping as the other reseed paths

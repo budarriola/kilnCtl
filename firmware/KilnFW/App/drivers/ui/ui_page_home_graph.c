@@ -318,7 +318,7 @@ size_t ui_page_home_pause_reason_text(const char *reason, char *out, size_t out_
 
 bool ui_page_home_release_reason_is_early_end(uint8_t reason)
 {
-    return reason >= 4u && reason <= 11u;
+    return reason >= 4u && reason <= 13u;
 }
 
 size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap)
@@ -329,6 +329,8 @@ size_t ui_page_home_lead_end_text(uint8_t reason, char *out, size_t out_cap)
     if (reason == 8u) snprintf(out, out_cap, "Enough heat work in one zone. Heat is off");
     else if (reason == 9u) snprintf(out, out_cap, "Kiln too slow to finish in a day. Heat off");
     else if (reason == 11u) snprintf(out, out_cap, "Hold cut short. Check element, relay, thermocouple"); /* GLAZEHOLD-G1 WZR_GLAZE_END */
+    else if (reason == 12u) snprintf(out, out_cap, "Stopped at the longest-firing limit. Heat is off"); /* TIMELIMIT WZR_LIMIT_END (48 chars) */
+    else if (reason == 13u) snprintf(out, out_cap, "Cooling cut short at the firing limit. Heat is off"); /* TIMELIMIT WZR_LIMIT_COOL_END (50 chars) */
     else if (reason == 2u) snprintf(out, out_cap, "Every zone had the cone's heat work. Heat is off"); /* HOLDCAP: only used when the end names no zone short (the caller checks the mask) */
     else out[0] = '\0';
     return strlen(out);
@@ -623,6 +625,8 @@ size_t ui_page_home_finish_short_boot_text(uint8_t reason, uint8_t mask, char *o
     case 9u: t = "Last firing ended early: kiln too slow for one day"; break;           /* LEADBACK WZR_SLOW_END */
     case 10u: return ui_page_home_tclost_end_text(true, mask, NULL, 0, out, out_cap);          /* TCTWO-ALONE: the caller with zone names uses ui_page_home_tclost_end_text itself */
     case 11u: t = "Last firing: hold cut. Check element, relay, thermocouple"; break;    /* GLAZEHOLD-G1 WZR_GLAZE_END (57 chars) */
+    case 12u: t = "Last firing: stopped at the longest-firing limit"; break;             /* TIMELIMIT WZR_LIMIT_END (49 chars) */
+    case 13u: t = "Last firing: cooling cut short at the firing limit"; break;          /* TIMELIMIT WZR_LIMIT_COOL_END (50 chars) */
     default: t = "Last firing ended early, see web page"; break;                        /* a reason this build does not know (a newer build stored it) */
     }
     snprintf(out, out_cap, "%s", t);
@@ -716,6 +720,27 @@ void ui_page_home_format_plan_time(uint32_t seconds, char *out, size_t out_cap)
     } else {
         ui_page_home_format_hm_words(seconds, out, out_cap);
     }
+}
+
+size_t ui_page_home_limit_start_text(int64_t planned_s, uint8_t limit_h, char *out, size_t out_cap)
+{
+    if (out == NULL || out_cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (planned_s <= (int64_t)limit_h * 3600 || planned_s > (int64_t)UINT32_MAX) {
+        return 0; /* unknown (negative), inside the limit, or no real figure */
+    }
+    /* Hours and minutes also above 24 h (the shared duration text drops the minutes there): "36 h" beside a 36 h limit would make no sense. */
+    unsigned long m = (unsigned long)((planned_s + 59) / 60);
+    char p[24];
+    if (m % 60u) {
+        snprintf(p, sizeof(p), "%lu h %lu min", m / 60u, m % 60u);
+    } else {
+        snprintf(p, sizeof(p), "%lu h", m / 60u);
+    }
+    snprintf(out, out_cap, "Planned time %s. The kiln stops at the %u h limit; change it on the web page.", p, (unsigned)limit_h);
+    return strlen(out);
 }
 
 size_t ui_page_home_progress_text_ex(uint32_t elapsed_s, int64_t remaining_s, const char *finish_clock, bool may_end_sooner, char *out, size_t out_cap)

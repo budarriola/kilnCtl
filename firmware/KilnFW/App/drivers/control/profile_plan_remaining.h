@@ -49,13 +49,25 @@ static inline size_t profile_plan_remaining_slow(const profile_segment_t *segs, 
     uint8_t slow_last = count; /* the first segment from seg_idx on whose target reaches the peak; count = no slow climb */
     if (slow_rate_c_per_hr > 0.0f && isfinite(slow_rate_c_per_hr) && isfinite(slow_peak_c) && isfinite(slow_reading_c) && slow_reading_c < slow_peak_c) {
         for (uint8_t i = seg_idx; i < count; i++) {
-            if (segs[i].target_c >= slow_peak_c - 0.5f) { slow_last = i; break; }
+            if (segs[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && segs[i].target_c >= slow_peak_c - 0.5f) { slow_last = i; break; }
         }
         if (slow_last < count) cur_c = slow_reading_c;
     }
     PR_ADD(0.0f, cur_c);
     for (uint8_t i = seg_idx; i < count; i++) {
         const profile_segment_t *seg = &segs[i];
+        if (seg->seg_kind == PROFILE_SEG_KIND_RELAY_IO) {
+            /* PLAN-RELAYSTEP: a relay/IO step has no target or rate. A blocking one holds the schedule at the present temperature for its minutes
+             * (the rest of them when it is the current step: dwell_remaining_s); one that runs alongside adds nothing. The temperature carries over. */
+            if (seg->io_blocking) {
+                const float io_s = (i == seg_idx) ? dwell_remaining_s : (float)seg->dwell_min * 60.0f;
+                if (io_s > 0.0f) {
+                    t += io_s;
+                    PR_ADD(t, cur_c);
+                }
+            }
+            continue;
+        }
         if (i <= slow_last && slow_last < count) {
             /* the measured climb from the reading to this segment's target (no ramp when the reading is already above it), then its dwell */
             if (seg->target_c > cur_c) {

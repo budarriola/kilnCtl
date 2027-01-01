@@ -36,6 +36,9 @@ static void tcc_base_init(void)
     snprintf(TCC_BASE_BUF, sizeof(TCC_BASE_BUF), "cfg_fs_test_cooling_cfg_%lu", TCC_PID());
 }
 
+static unsigned s_tl_listened = 0, s_tl_last = 0;
+static void tl_listener(uint8_t h) { s_tl_listened++; s_tl_last = h; }
+
 static int count_files_written(void)
 {
     char path[600];
@@ -111,6 +114,32 @@ void run_test_cooling_cfg(void)
     TEST_CHECK(cooling_cfg_safe_open_dc() == 1000, "the saved safe temperature survives a restart");
     TEST_CHECK(cooling_cfg_get_model(&m) && fabsf(m.a_per_h - 0.15f) < 1e-6f, "the model survives a restart");
 
+    /* TIMELIMIT (owner 2026-12-31): the longest firing, whole hours 1..168, default 36, in the same record */
+    TEST_CHECK(cooling_cfg_firing_limit_h() == 36, "TIMELIMIT: a record from before the setting reads as the default, 36 h");
+    {
+        const uint32_t g = cooling_cfg_generation();
+        TEST_CHECK(cooling_cfg_set_firing_limit_h(0) == ESP_ERR_INVALID_ARG && cooling_cfg_set_firing_limit_h(169) == ESP_ERR_INVALID_ARG && cooling_cfg_firing_limit_h() == 36,
+                   "TIMELIMIT: 0 and 169 h are refused, nothing changes");
+        TEST_CHECK(cooling_cfg_set_firing_limit_h(36) == ESP_OK && cooling_cfg_generation() == g, "TIMELIMIT: the default value again writes nothing");
+        cooling_cfg_set_limit_listener(tl_listener);
+        TEST_CHECK(cooling_cfg_set_firing_limit_h(168) == ESP_OK && cooling_cfg_firing_limit_h() == 168 && cooling_cfg_generation() == g + 1u, "TIMELIMIT: 168 h accepted and written once");
+        TEST_CHECK(s_tl_listened == 1u && s_tl_last == 168u, "TIMELIMIT: the executor's copy is told at once");
+        TEST_CHECK(cooling_cfg_set_firing_limit_h(168) == ESP_OK && cooling_cfg_generation() == g + 1u && s_tl_last == 168u, "TIMELIMIT: an unchanged value writes nothing (the executor's copy is set again, harmlessly)");
+        TEST_CHECK(cooling_cfg_set_firing_limit_h(1) == ESP_OK && cooling_cfg_firing_limit_h() == 1, "TIMELIMIT: 1 h accepted");
+        TEST_CHECK(cooling_cfg_set_firing_limit_h(48) == ESP_OK && cooling_cfg_safe_open_dc() == 1000 && cooling_cfg_get_model(&m), "TIMELIMIT: the safe temperature and the model are kept");
+        cooling_cfg_reset_for_test(); /* a restart */
+        cooling_cfg_set_limit_listener(tl_listener);
+        s_tl_listened = 0;
+        TEST_CHECK(cooling_cfg_start() == ESP_OK && cooling_cfg_firing_limit_h() == 48 && cooling_cfg_safe_open_dc() == 1000 && cooling_cfg_get_model(&m), "TIMELIMIT: the limit survives a restart with the rest of the record");
+        TEST_CHECK(s_tl_listened == 1u && s_tl_last == 48u, "TIMELIMIT: start hands the stored limit to the executor's copy");
+        uint8_t h = 0;
+        TEST_CHECK(cooling_cfg_parse_firing_limit_h("36", &h) && h == 36 && cooling_cfg_parse_firing_limit_h("1", &h) && h == 1 && cooling_cfg_parse_firing_limit_h("168", &h) && h == 168, "TIMELIMIT parse: whole hours 1..168");
+        h = 7;
+        TEST_CHECK(!cooling_cfg_parse_firing_limit_h("0", &h) && !cooling_cfg_parse_firing_limit_h("169", &h) && !cooling_cfg_parse_firing_limit_h("-5", &h) && !cooling_cfg_parse_firing_limit_h("36.5", &h) &&
+                       !cooling_cfg_parse_firing_limit_h("36h", &h) && !cooling_cfg_parse_firing_limit_h("", &h) && !cooling_cfg_parse_firing_limit_h(NULL, &h) && !cooling_cfg_parse_firing_limit_h("300", &h) && h == 7,
+                   "TIMELIMIT parse: anything but a whole number in range is refused, output untouched");
+    }
+
     /* validator */
     uint8_t blob[COOLING_CFG_BLOB_BYTES];
     memset(blob, 0, sizeof(blob));
@@ -122,6 +151,11 @@ void run_test_cooling_cfg(void)
     blob[3] = 0x7f;
     TEST_CHECK(!cooling_cfg_file_validate(blob, sizeof(blob)), "validator: safe temperature out of range");
     blob[3] = (uint8_t)(933 >> 8);
+    blob[12] = 168;
+    TEST_CHECK(cooling_cfg_file_validate(blob, sizeof(blob)), "TIMELIMIT validator: 168 h is a good record");
+    blob[12] = 169;
+    TEST_CHECK(!cooling_cfg_file_validate(blob, sizeof(blob)), "TIMELIMIT validator: 169 h is not");
+    blob[12] = 0;
     blob[0] = 9;
     TEST_CHECK(!cooling_cfg_file_validate(blob, sizeof(blob)), "validator: unknown version");
     blob[0] = 1;

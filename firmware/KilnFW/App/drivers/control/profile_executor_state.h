@@ -498,7 +498,7 @@ typedef struct {
      * segment 0 (see profile_executor.c's profile_executor_plan_warm_start()
      * doc comment for why that case is deliberately not "warm started"). */
     bool     warm_started;
-    char     warm_start_reason[128]; /* only meaningful when warm_started; human-readable,
+    char     warm_start_reason[64];  /* only meaningful when warm_started; human-readable,
                                        * e.g. "starting at segment 4 -- kiln already at 312.0 C" */
     /* Q1's decided replay: which segment indices (0-based) had their
      * RELAY_IO on/off command reapplied before the first ramp tick because
@@ -506,6 +506,11 @@ typedef struct {
      * order). Only the first warm_start_replayed_count entries are valid. */
     uint8_t  warm_start_replayed_segments[PROFILE_MAX_SEGMENTS];
     uint8_t  warm_start_replayed_count;
+    /* WARMNOTE: what the dashboard says about a warm start. Entry step (0-based), the coolest zone reading (C) the start judged by,
+     * and for each of the first warm_start_replayed_count relay/IO steps the minutes it still has to run (rounded up, 0 = over; read live). */
+    uint8_t  warm_start_entry_segment;
+    float    warm_start_c;
+    uint16_t warm_start_left_min[PROFILE_MAX_SEGMENTS];
 
     /* relay_authority's own latched per-zone block mask (relay_authority.h's
      * relay_authority_latched_blocked_mask(), bit N = zone N). This was

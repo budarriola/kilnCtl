@@ -1,0 +1,2085 @@
+tag,group,setting,flt,trip,fshort,end_h,cone_true
+y_ok3_1z_B_step-9_f600_h_p0.8,slip,no limit,0,,0,11.980,+0.26/+0.00/+0.00
+y_ok3_1z_B_step-15_f600_h_p0.8,slip,no limit,0,,0,12.122,+0.39/+0.00/+0.00
+y_ok3_1z_B_step-20_f600_h_p0.8,slip,no limit,0,,0,12.262,+0.51/+0.00/+0.00
+y_ok3_1z_B_step-20_f1200_h_p0.8,slip,no limit,0,,0,12.202,+0.46/+0.00/+0.00
+y_ok3_1z_B_step-40_f1200_h_p0.8,slip,no limit,0,,1,12.767,+0.95/+0.00/+0.00
+y_ok3_1z_B_step-15_f600_r_p0.8,slip,no limit,0,,0,12.608,+0.81/+0.00/+0.00
+y_ok3_1z_B_step-20_f600_r_p0.8,slip,no limit,0,,0,12.887,+1.07/+0.00/+0.00
+y_ok3_1z_B_step-9_f600_r_p0.8,slip,no limit,0,,0,12.495,+0.70/+0.00/+0.00
+y_ok3_1z_B_step-40_f1200_r_p0.8,slip,no limit,0,,1,14.854,+2.44/+0.00/+0.00
+y_ok3_1z_B_step-20_f1200_r_p0.8,slip,no limit,0,,0,12.887,+1.07/+0.00/+0.00
+V_ok3_1z_B_last100_-12_f600_0.8,slip,no limit,0,,1,12.517,+0.72/+0.00/+0.00
+V_ok3_1z_B_last100_-12_f600_0.6,slip,no limit,0,,1,12.851,+0.79/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f600_0.8,slip,no limit,0,,0,12.887,+1.07/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f600_0.6,slip,no limit,0,,0,13.206,+1.11/+0.00/+0.00
+V_ok3_1z_B_last100_-40_f600_0.8,slip,no limit,0,,1,14.854,+2.44/+0.00/+0.00
+V_ok3_1z_B_last100_-40_f600_0.6,slip,no limit,0,,1,15.188,+2.47/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f60_0.8,slip,no limit,0,,0,12.887,+1.07/+0.00/+0.00
+V_ok3_1z_B_A+300_-12_f600_0.8,slip,no limit,0,,0,12.047,+0.32/+0.00/+0.00
+V_ok3_1z_B_A+300_-12_f600_0.6,slip,no limit,0,,0,12.295,+0.33/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f600_0.8,slip,no limit,0,,0,12.262,+0.51/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f600_0.6,slip,no limit,0,,0,12.549,+0.53/+0.00/+0.00
+V_ok3_1z_B_A+300_-40_f600_0.8,slip,no limit,0,,1,12.767,+0.95/+0.00/+0.00
+V_ok3_1z_B_A+300_-40_f600_0.6,slip,no limit,0,,1,13.433,+1.21/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f60_0.8,slip,no limit,0,,0,12.320,+0.57/+0.00/+0.00
+V_large_1z_last100_-12_f600_0.8,slip,no limit,0,,1,22.386,+0.65/+0.00/+0.00
+V_large_1z_last100_-12_f600_0.6,slip,no limit,0,,1,22.568,+0.56/+0.00/+0.00
+V_large_1z_last100_-20_f600_0.8,slip,no limit,0,,1,23.054,+1.04/+0.00/+0.00
+V_large_1z_last100_-20_f600_0.6,slip,no limit,0,,1,23.403,+1.06/+0.00/+0.00
+V_large_1z_last100_-40_f600_0.8,slip,no limit,0,,1,25.224,+2.14/+0.00/+0.00
+V_large_1z_last100_-40_f600_0.6,slip,no limit,0,,1,25.573,+2.15/+0.00/+0.00
+V_large_1z_last100_-20_f60_0.8,slip,no limit,0,,1,23.054,+1.04/+0.00/+0.00
+V_large_1z_A+300_-12_f600_0.8,slip,no limit,0,,1,21.467,+0.16/+0.00/+0.00
+V_large_1z_A+300_-12_f600_0.6,slip,no limit,0,,1,21.650,+0.18/+0.00/+0.00
+V_large_1z_A+300_-20_f600_0.8,slip,no limit,0,,1,21.666,+0.28/+0.00/+0.00
+V_large_1z_A+300_-20_f600_0.6,slip,no limit,0,,1,21.817,+0.26/+0.00/+0.00
+V_large_1z_A+300_-40_f600_0.8,slip,no limit,0,,1,22.301,+0.64/+0.00/+0.00
+V_large_1z_A+300_-40_f600_0.6,slip,no limit,0,,1,20.868,-0.18/+0.00/+0.00
+V_large_1z_A+300_-20_f60_0.8,slip,no limit,0,,1,21.666,+0.28/+0.00/+0.00
+V_small_1z_last100_-12_f600_0.8,slip,no limit,0,,0,12.485,+0.99/+0.00/+0.00
+V_small_1z_last100_-12_f600_0.6,slip,no limit,0,,0,13.017,+1.44/+0.00/+0.00
+V_small_1z_last100_-20_f600_0.8,slip,no limit,0,,1,12.850,+1.48/+0.00/+0.00
+V_small_1z_last100_-20_f600_0.6,slip,no limit,0,,1,13.017,+1.44/+0.00/+0.00
+V_small_1z_last100_-40_f600_0.8,slip,no limit,0,,0,13.685,+2.35/+0.00/+0.00
+V_small_1z_last100_-40_f600_0.6,slip,no limit,0,,0,13.847,+2.33/+0.00/+0.00
+V_small_1z_last100_-20_f60_0.8,slip,no limit,0,,1,12.850,+1.48/+0.00/+0.00
+V_small_1z_A+300_-12_f600_0.8,slip,no limit,0,,0,12.174,+0.40/+0.00/+0.00
+V_small_1z_A+300_-12_f600_0.6,slip,no limit,0,,0,12.567,+0.48/+0.00/+0.00
+V_small_1z_A+300_-20_f600_0.8,slip,no limit,0,,0,12.407,+0.69/+0.00/+0.00
+V_small_1z_A+300_-20_f600_0.6,slip,no limit,0,,0,12.764,+0.71/+0.00/+0.00
+V_small_1z_A+300_-40_f600_0.8,slip,no limit,0,,0,13.026,+1.43/+0.00/+0.00
+V_small_1z_A+300_-40_f600_0.6,slip,no limit,0,,0,13.415,+1.47/+0.00/+0.00
+V_small_1z_A+300_-20_f60_0.8,slip,no limit,0,,0,12.454,+0.75/+0.00/+0.00
+V_okn_nom_L_last100_-12_f600_0.8,slip,no limit,0,,0,10.799,+0.77/+0.00/+0.00
+V_okn_nom_L_last100_-12_f600_0.6,slip,no limit,0,,0,10.927,+0.77/+0.00/+0.00
+V_okn_nom_L_last100_-20_f600_0.8,slip,no limit,0,,0,11.006,+1.33/+0.00/+0.00
+V_okn_nom_L_last100_-20_f600_0.6,slip,no limit,0,,0,11.104,+1.30/+0.00/+0.00
+V_okn_nom_L_last100_-40_f600_0.8,slip,no limit,0,,0,11.418,+2.54/+0.00/+0.00
+V_okn_nom_L_last100_-40_f600_0.6,slip,no limit,0,,0,11.552,+2.58/+0.00/+0.00
+V_okn_nom_L_last100_-20_f60_0.8,slip,no limit,0,,0,11.006,+1.33/+0.00/+0.00
+V_okn_nom_L_A+300_-12_f600_0.8,slip,no limit,0,,0,10.636,+0.31/+0.00/+0.00
+V_okn_nom_L_A+300_-12_f600_0.6,slip,no limit,0,,0,10.749,+0.33/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f600_0.8,slip,no limit,0,,0,10.732,+0.58/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f600_0.6,slip,no limit,0,,0,10.858,+0.60/+0.00/+0.00
+V_okn_nom_L_A+300_-40_f600_0.8,slip,no limit,0,,0,11.046,+1.43/+0.00/+0.00
+V_okn_nom_L_A+300_-40_f600_0.6,slip,no limit,0,,0,11.197,+1.46/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f60_0.8,slip,no limit,0,,0,10.766,+0.66/+0.00/+0.00
+V_ok3_1z_L_last100_-12_f600_0.8,slip,no limit,0,,1,12.083,-0.16/+0.00/+0.00
+V_ok3_1z_L_last100_-12_f600_0.6,slip,no limit,0,,1,12.333,-0.13/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f600_0.8,slip,no limit,0,,1,12.833,+0.69/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f600_0.6,slip,no limit,0,,1,13.083,+0.71/+0.00/+0.00
+V_ok3_1z_L_last100_-40_f600_0.8,slip,no limit,0,,1,15.336,+2.52/+0.00/+0.00
+V_ok3_1z_L_last100_-40_f600_0.6,slip,no limit,0,,1,15.586,+2.54/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f60_0.8,slip,no limit,0,,1,12.833,+0.69/+0.00/+0.00
+V_ok3_1z_L_A+300_-12_f600_0.8,slip,no limit,0,,1,12.584,+0.27/+0.00/+0.00
+V_ok3_1z_L_A+300_-12_f600_0.6,slip,no limit,0,,1,12.833,+0.25/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f600_0.8,slip,no limit,0,,1,13.083,+0.78/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f600_0.6,slip,no limit,0,,1,13.583,+0.94/+0.00/+0.00
+V_ok3_1z_L_A+300_-40_f600_0.8,slip,no limit,0,,1,14.585,+1.95/+0.00/+0.00
+V_ok3_1z_L_A+300_-40_f600_0.6,slip,no limit,0,,1,14.834,+1.89/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f60_0.8,slip,no limit,0,,1,13.083,+0.78/+0.00/+0.00
+V_ok3_3z_last100_-20_f600_0.8,slip,no limit,0,,1,19.645,+0.22/+0.72/-0.30
+V_ok3_3z_last100_-40_f600_0.8,slip,no limit,0,,1,19.087,-1.60/-0.91/-1.68
+V_ok3_3z_A+300_-20_f600_0.8,slip,no limit,0,,1,19.153,+0.02/+0.47/-0.55
+V_ok3_3z_A+300_-40_f600_0.8,slip,no limit,0,,1,19.184,+0.05/+0.49/-0.53
+V_nom_3z_last100_-20_f600_0.8,slip,no limit,0,,1,9.486,+0.28/+0.86/+0.08
+V_nom_3z_last100_-40_f600_0.8,slip,no limit,0,,1,9.593,+0.26/+1.98/+0.08
+V_nom_3z_A+300_-20_f600_0.8,slip,no limit,0,,1,9.551,+0.29/+0.02/+0.10
+V_nom_3z_A+300_-40_f600_0.8,slip,no limit,0,,1,9.529,+0.26/+0.42/-0.10
+a_ok3_1z_B_arrive_0.8_10,one sag,no limit,0,,0,11.651,-0.09/+0.00/+0.00
+a_large_1z_h,one sag,no limit,0,,1,21.202,+0.07/+0.00/+0.00
+a_large_1z_mid_0.8_10,one sag,no limit,0,,1,21.202,+0.03/+0.00/+0.00
+a_ok3_3z_arrive_0.8_10,one sag,no limit,0,,1,18.911,-0.24/+0.17/-0.81
+a_okn_nom_L_h,one sag,no limit,0,,0,10.489,-0.01/+0.00/+0.00
+a_okn_nom_L_mid_0.8_10,one sag,no limit,0,,0,10.530,-0.01/+0.00/+0.00
+s_ok3_1z_B_arrive_0.8_30,one sag,no limit,0,,0,12.252,+0.11/+0.00/+0.00
+s_ok3_1z_B_arrive_0_5,one sag,no limit,0,,0,12.188,+0.09/+0.00/+0.00
+s_ok3_1z_B_arrive_0_20,one sag,no limit,1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+s_ok3_1z_B_mid_0.9_30,one sag,no limit,0,,1,11.549,-0.04/+0.00/+0.00
+s_ok3_1z_B_mid_0.6_30,one sag,no limit,0,,1,11.549,-0.08/+0.00/+0.00
+s_ok3_1z_B_mid_0_10,one sag,no limit,1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+s_ok3_1z_B_mid_0_30,one sag,no limit,1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+s_ok3_1z_B_last100_0.8_30,one sag,no limit,0,,0,12.484,+0.11/+0.00/+0.00
+s_ok3_1z_B_last100_0_5,one sag,no limit,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_ok3_1z_B_last100_0_20,one sag,no limit,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_large_1z_arrive_0.9_30,one sag,no limit,0,,1,20.868,-0.20/+0.00/+0.00
+s_large_1z_arrive_0.6_30,one sag,no limit,0,,1,21.999,+0.00/+0.00/+0.00
+s_large_1z_arrive_0_10,one sag,no limit,1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_large_1z_arrive_0_30,one sag,no limit,1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_large_1z_mid_0.8_30,one sag,no limit,0,,1,21.202,+0.02/+0.00/+0.00
+s_large_1z_mid_0_5,one sag,no limit,0,,1,21.535,+0.12/+0.00/+0.00
+s_large_1z_mid_0_20,one sag,no limit,1,guard 1@76327,0,21.202,-0.07/+0.00/+0.00
+s_large_1z_last100_0.9_30,one sag,no limit,0,,1,19.199,-1.57/+0.00/+0.00
+s_large_1z_last100_0.6_30,one sag,no limit,0,,1,22.800,+0.02/+0.00/+0.00
+s_large_1z_last100_0_10,one sag,no limit,1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_large_1z_last100_0_30,one sag,no limit,1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_10,one sag,no limit,0,,0,10.514,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_30,one sag,no limit,0,,0,10.561,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_10,one sag,no limit,0,,0,10.537,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_30,one sag,no limit,0,,0,10.663,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_10,one sag,no limit,0,,0,10.635,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_30,one sag,no limit,1,guard 4@37800,0,10.500,-0.75/+0.00/+0.00
+s_okn_nom_L_arrive_0_10,one sag,no limit,0,,0,11.271,+0.41/+0.00/+0.00
+s_okn_nom_L_arrive_0_30,one sag,no limit,1,guard 1@36487,0,10.135,-1.29/+0.00/+0.00
+s_okn_nom_L_mid_0.9_10,one sag,no limit,0,,0,10.508,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.9_30,one sag,no limit,0,,0,10.514,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.8_10,one sag,no limit,0,,0,10.530,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.8_30,one sag,no limit,0,,0,10.534,-0.03/+0.00/+0.00
+s_okn_nom_L_mid_0.6_10,one sag,no limit,0,,0,10.588,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.6_30,one sag,no limit,0,,0,10.534,-0.15/+0.00/+0.00
+s_okn_nom_L_mid_0_10,one sag,no limit,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+s_okn_nom_L_mid_0_30,one sag,no limit,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+s_okn_nom_L_last100_0.9_10,one sag,no limit,0,,0,10.500,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.9_30,one sag,no limit,0,,0,10.629,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_10,one sag,no limit,0,,0,10.563,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_30,one sag,no limit,0,,0,10.819,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.6_10,one sag,no limit,0,,0,10.682,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.6_30,one sag,no limit,0,,0,11.148,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0_10,one sag,no limit,0,,0,11.014,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0_30,one sag,no limit,1,guard 4@30889,0,8.580,-7.99/+0.00/+0.00
+s_ok2_3z_arrive_0_10,one sag,no limit,1,guard 4@49171,1,13.659,-0.48/-0.31/-0.49
+s_ok2_3z_mid_0_5,one sag,no limit,1,guard 1@50114,1,13.921,-0.16/+0.02/-0.16
+s_ok2_3z_mid_0_20,one sag,no limit,1,guard 1@50114,1,13.921,-0.16/+0.02/-0.17
+s_ok3_3z_arrive_0_5,one sag,no limit,1,guard 1@65588,1,18.219,-0.75/-0.34/-1.31
+s_ok3_3z_arrive_0_20,one sag,no limit,1,guard 1@65588,1,18.219,-0.76/-0.34/-1.31
+s_ok3_3z_mid_0_10,one sag,no limit,1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+s_ok3_3z_last100_0.8_30,one sag,no limit,0,,1,17.117,-2.16/-1.85/-2.64
+g_ok3_1z_B_04_0_last100_0.6_5,one sag,no limit,0,,0,9.719,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_0_arrive_0.6_5,one sag,no limit,0,,0,9.773,-0.04/+0.00/+0.00
+g_ok3_1z_B_04_0_mid_0.6_5,one sag,no limit,0,,0,9.719,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_last100_0.6_5,one sag,no limit,0,,0,10.495,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_arrive_0.6_5,one sag,no limit,0,,0,10.535,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_mid_0.6_5,one sag,no limit,0,,0,10.481,-0.05/+0.00/+0.00
+g_ok3_1z_B_6_0_last100_0.6_5,one sag,no limit,0,,0,12.088,+0.25/+0.00/+0.00
+g_ok3_1z_B_6_0_arrive_0.6_5,one sag,no limit,0,,1,11.715,+0.13/+0.00/+0.00
+g_ok3_1z_B_6_0_mid_0.6_5,one sag,no limit,0,,0,11.665,+0.12/+0.00/+0.00
+g_ok3_1z_B_6_60_last100_0.6_5,one sag,no limit,0,,0,12.159,+0.33/+0.00/+0.00
+g_ok3_1z_B_6_60_arrive_0.6_5,one sag,no limit,0,,0,11.728,-0.09/+0.00/+0.00
+g_ok3_1z_B_6_60_mid_0.6_5,one sag,no limit,0,,0,11.780,+0.11/+0.00/+0.00
+g_ok3_1z_B_10_0_last100_0.6_5,one sag,no limit,0,,1,17.517,-3.97/+0.00/+0.00
+g_ok3_1z_B_10_0_arrive_0.6_5,one sag,no limit,0,,1,16.902,-4.22/+0.00/+0.00
+g_ok3_1z_B_10_0_mid_0.6_5,one sag,no limit,0,,1,16.902,-4.20/+0.00/+0.00
+g_ok3_1z_B_10_60_last100_0.6_5,one sag,no limit,0,,1,18.853,-2.82/+0.00/+0.00
+g_ok3_1z_B_10_60_arrive_0.6_5,one sag,no limit,0,,1,19.436,-2.44/+0.00/+0.00
+g_ok3_1z_B_10_60_mid_0.6_5,one sag,no limit,0,,1,17.736,-3.40/+0.00/+0.00
+g_large_1z_04_0_last100_0.6_5,one sag,no limit,0,,0,13.891,-0.30/+0.00/+0.00
+g_large_1z_04_0_arrive_0.6_5,one sag,no limit,0,,0,13.726,-0.35/+0.00/+0.00
+g_large_1z_04_0_mid_0.6_5,one sag,no limit,0,,0,13.759,-0.29/+0.00/+0.00
+g_large_1z_04_60_last100_0.6_5,one sag,no limit,0,,0,15.008,-0.07/+0.00/+0.00
+g_large_1z_04_60_arrive_0.6_5,one sag,no limit,0,,1,14.583,-0.22/+0.00/+0.00
+g_large_1z_04_60_mid_0.6_5,one sag,no limit,0,,0,15.064,-0.02/+0.00/+0.00
+g_large_1z_6_0_last100_0.6_5,one sag,no limit,0,,1,21.485,+0.08/+0.00/+0.00
+g_large_1z_6_0_arrive_0.6_5,one sag,no limit,0,,1,21.202,+0.06/+0.00/+0.00
+g_large_1z_6_0_mid_0.6_5,one sag,no limit,0,,1,21.202,+0.07/+0.00/+0.00
+g_large_1z_6_60_last100_0.6_5,one sag,no limit,0,,0,21.411,+0.00/+0.00/+0.00
+g_large_1z_6_60_arrive_0.6_5,one sag,no limit,0,,0,21.331,+0.00/+0.00/+0.00
+g_large_1z_6_60_mid_0.6_5,one sag,no limit,0,,1,20.701,-0.33/+0.00/+0.00
+g_large_1z_10_0_last100_0.6_5,one sag,no limit,0,,1,22.184,-6.77/+0.00/+0.00
+g_large_1z_10_0_arrive_0.6_5,one sag,no limit,0,,1,22.267,-6.60/+0.00/+0.00
+g_large_1z_10_0_mid_0.6_5,one sag,no limit,0,,1,21.247,-7.48/+0.00/+0.00
+g_large_1z_10_60_last100_0.6_5,one sag,no limit,0,,1,23.200,-5.61/+0.00/+0.00
+g_large_1z_10_60_arrive_0.6_5,one sag,no limit,0,,1,24.783,-4.32/+0.00/+0.00
+g_large_1z_10_60_mid_0.6_5,one sag,no limit,0,,1,25.367,-3.90/+0.00/+0.00
+g_okn_nom_L_04_0_last100_0.6_5,one sag,no limit,0,,0,10.596,+0.04/+0.00/+0.00
+g_okn_nom_L_04_0_arrive_0.6_5,one sag,no limit,0,,0,10.634,+0.02/+0.00/+0.00
+g_okn_nom_L_04_0_mid_0.6_5,one sag,no limit,0,,0,10.596,+0.02/+0.00/+0.00
+g_okn_nom_L_04_60_last100_0.6_5,one sag,no limit,0,,0,11.307,+0.00/+0.00/+0.00
+g_okn_nom_L_04_60_arrive_0.6_5,one sag,no limit,0,,0,11.412,+0.00/+0.00/+0.00
+g_okn_nom_L_04_60_mid_0.6_5,one sag,no limit,0,,0,11.438,+0.00/+0.00/+0.00
+g_okn_nom_L_6_0_last100_0.6_5,one sag,no limit,0,,0,10.424,+0.01/+0.00/+0.00
+g_okn_nom_L_6_0_arrive_0.6_5,one sag,no limit,0,,0,10.310,-0.02/+0.00/+0.00
+g_okn_nom_L_6_0_mid_0.6_5,one sag,no limit,0,,0,10.297,+0.01/+0.00/+0.00
+g_okn_nom_L_6_60_last100_0.6_5,one sag,no limit,0,,0,10.818,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_arrive_0.6_5,one sag,no limit,0,,0,10.863,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_mid_0.6_5,one sag,no limit,0,,0,10.848,-0.01/+0.00/+0.00
+g_okn_nom_L_10_0_last100_0.6_5,one sag,no limit,0,,0,16.333,+0.00/+0.00/+0.00
+g_okn_nom_L_10_0_arrive_0.6_5,one sag,no limit,0,,0,16.088,-0.19/+0.00/+0.00
+g_okn_nom_L_10_0_mid_0.6_5,one sag,no limit,0,,0,16.156,+0.00/+0.00/+0.00
+g_okn_nom_L_10_60_last100_0.6_5,one sag,no limit,0,,0,16.607,-0.02/+0.00/+0.00
+g_okn_nom_L_10_60_arrive_0.6_5,one sag,no limit,0,,0,16.556,-0.02/+0.00/+0.00
+g_okn_nom_L_10_60_mid_0.6_5,one sag,no limit,0,,0,16.499,-0.02/+0.00/+0.00
+g_ok2_3z_04_0_last100_0.6_5,one sag,no limit,0,,1,11.100,-0.08/+0.03/-0.02
+g_ok2_3z_04_0_arrive_0.6_5,one sag,no limit,0,,1,11.007,-0.18/-0.07/-0.12
+g_ok2_3z_04_0_mid_0.6_5,one sag,no limit,0,,1,11.074,-0.08/+0.03/-0.02
+g_ok2_3z_04_60_last100_0.6_5,one sag,no limit,0,,0,11.722,-0.06/+0.02/-0.01
+g_ok2_3z_04_60_arrive_0.6_5,one sag,no limit,0,,1,11.887,-0.06/+0.02/-0.01
+g_ok2_3z_04_60_mid_0.6_5,one sag,no limit,1,guard 2@40630,0,11.286,-0.37/-0.29/-0.32
+g_ok2_3z_6_0_last100_0.6_5,one sag,no limit,0,,1,15.204,-0.05/+0.11/-0.05
+g_ok2_3z_6_0_arrive_0.6_5,one sag,no limit,0,,1,14.014,-0.06/+0.12/-0.07
+g_ok2_3z_6_0_mid_0.6_5,one sag,no limit,0,,1,13.984,-0.06/+0.11/-0.07
+g_ok2_3z_6_60_last100_0.6_5,one sag,no limit,0,,1,17.903,-0.05/+0.11/-0.04
+g_ok2_3z_6_60_arrive_0.6_5,one sag,no limit,0,,1,14.280,-0.07/+0.11/-0.07
+g_ok2_3z_6_60_mid_0.6_5,one sag,no limit,0,,1,14.229,-0.07/+0.11/-0.07
+g_ok2_3z_10_0_last100_0.6_5,one sag,no limit,0,,1,31.307,-0.25/-0.04/-0.30
+g_ok2_3z_10_0_arrive_0.6_5,one sag,no limit,0,,1,32.869,-0.02/+0.19/-0.07
+g_ok2_3z_10_0_mid_0.6_5,one sag,no limit,0,,1,32.834,-0.02/+0.19/-0.07
+g_ok2_3z_10_60_last100_0.6_5,one sag,no limit,0,,1,33.672,-0.03/+0.18/-0.08
+g_ok2_3z_10_60_arrive_0.6_5,one sag,no limit,0,,1,32.057,-0.17/+0.04/-0.22
+g_ok2_3z_10_60_mid_0.6_5,one sag,no limit,0,,1,32.718,-0.08/+0.13/-0.13
+g_ok3_3z_04_0_last100_0.6_5,one sag,no limit,0,,1,11.055,+0.04/+0.13/-0.13
+g_ok3_3z_04_0_arrive_0.6_5,one sag,no limit,0,,1,10.903,-0.07/+0.06/-0.23
+g_ok3_3z_04_0_mid_0.6_5,one sag,no limit,0,,1,10.973,+0.03/+0.14/-0.14
+g_ok3_3z_04_60_last100_0.6_5,one sag,no limit,0,,0,11.691,+0.01/+0.08/-0.07
+g_ok3_3z_04_60_arrive_0.6_5,one sag,no limit,0,,1,11.896,+0.02/+0.08/-0.07
+g_ok3_3z_04_60_mid_0.6_5,one sag,no limit,1,guard 2@40501,1,11.250,-0.24/-0.20/-0.37
+g_ok3_3z_6_0_last100_0.6_5,one sag,no limit,0,,1,19.942,-0.18/+0.13/-0.73
+g_ok3_3z_6_0_arrive_0.6_5,one sag,no limit,0,,1,17.852,-0.23/+0.21/-0.81
+g_ok3_3z_6_0_mid_0.6_5,one sag,no limit,0,,1,17.784,-0.25/+0.18/-0.84
+g_ok3_3z_6_60_last100_0.6_5,one sag,no limit,0,,1,21.207,-0.15/+0.20/-0.71
+g_ok3_3z_6_60_arrive_0.6_5,one sag,no limit,0,,1,19.687,-0.22/+0.20/-0.79
+g_ok3_3z_6_60_mid_0.6_5,one sag,no limit,0,,1,19.656,-0.21/+0.20/-0.78
+g_ok3_3z_10_0_last100_0.6_5,one sag,no limit,0,,1,31.082,-0.38/+0.22/-1.30
+g_ok3_3z_10_0_arrive_0.6_5,one sag,no limit,0,,1,30.408,-0.38/+0.22/-1.31
+g_ok3_3z_10_0_mid_0.6_5,one sag,no limit,0,,1,30.358,-0.38/+0.22/-1.31
+g_ok3_3z_10_60_last100_0.6_5,one sag,no limit,0,,1,31.794,-0.39/+0.21/-1.31
+g_ok3_3z_10_60_arrive_0.6_5,one sag,no limit,0,,1,29.822,-0.60/+0.00/-1.52
+g_ok3_3z_10_60_mid_0.6_5,one sag,no limit,0,,1,30.322,-0.48/+0.12/-1.40
+g_nom_3z_04_0_last100_0.6_5,one sag,no limit,0,,0,10.126,+0.11/-0.06/+0.01
+g_nom_3z_04_0_arrive_0.6_5,one sag,no limit,0,,1,10.206,+0.20/-0.25/+0.08
+g_nom_3z_04_0_mid_0.6_5,one sag,no limit,0,,0,10.199,+0.24/-0.21/+0.14
+g_nom_3z_04_60_last100_0.6_5,one sag,no limit,0,,1,11.280,+0.28/-0.26/+0.13
+g_nom_3z_04_60_arrive_0.6_5,one sag,no limit,0,,1,11.347,+0.28/-0.27/+0.14
+g_nom_3z_04_60_mid_0.6_5,one sag,no limit,0,,1,11.371,+0.28/-0.27/+0.14
+g_nom_3z_6_0_last100_0.6_5,one sag,no limit,0,,1,9.108,+0.16/-0.03/+0.00
+g_nom_3z_6_0_arrive_0.6_5,one sag,no limit,0,,1,9.147,+0.20/-0.05/+0.01
+g_nom_3z_6_0_mid_0.6_5,one sag,no limit,0,,1,9.109,+0.15/-0.06/+0.00
+g_nom_3z_6_60_last100_0.6_5,one sag,no limit,0,,1,9.873,+0.28/-0.35/+0.05
+g_nom_3z_6_60_arrive_0.6_5,one sag,no limit,0,,1,9.874,+0.28/-0.38/+0.02
+g_nom_3z_6_60_mid_0.6_5,one sag,no limit,0,,1,9.885,+0.28/-0.37/+0.06
+g_nom_3z_10_0_last100_0.6_5,one sag,no limit,0,,1,15.410,+0.04/-0.19/-0.09
+g_nom_3z_10_0_arrive_0.6_5,one sag,no limit,0,,1,15.480,+0.19/-0.13/+0.00
+g_nom_3z_10_0_mid_0.6_5,one sag,no limit,0,,1,15.411,+0.00/-0.22/-0.10
+g_nom_3z_10_60_last100_0.6_5,one sag,no limit,0,,1,16.084,+0.27/-0.38/+0.03
+g_nom_3z_10_60_arrive_0.6_5,one sag,no limit,0,,1,16.136,+0.27/-0.57/+0.00
+g_nom_3z_10_60_mid_0.6_5,one sag,no limit,0,,1,16.129,+0.28/-0.60/+0.04
+g_nom_3z_6_30_last100_0.8_20,one sag,no limit,0,,1,9.437,+0.24/-0.26/+0.03
+g_nom_3z_6_30_arrive_0.8_10,one sag,no limit,0,,1,9.513,+0.27/-0.28/+0.09
+g_nom_3z_6_30_arrive_0.6_5,one sag,no limit,0,,1,9.517,+0.29/-0.28/+0.06
+g_nom_3z_6_30_mid_0.8_20,one sag,no limit,0,,1,9.514,+0.27/-0.29/+0.06
+g_large_1z_6_0_last100_0.8_20,one sag,no limit,0,,1,19.699,-1.14/+0.00/+0.00
+s_okn_nom_L_arrive_0_5,one sag,no limit,0,,0,10.713,-0.00/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_20,one sag,no limit,0,,0,10.537,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_20,one sag,no limit,0,,0,10.687,-0.01/+0.00/+0.00
+g_nom_3z_10_60_last100_0.8_20,one sag,no limit,0,,1,16.063,+0.28/-0.54/+0.03
+g_ok3_1z_B_04_0_arrive_0.8_20,one sag,no limit,0,,0,9.745,-0.04/+0.00/+0.00
+s_ok3_3z_arrive_0_10,one sag,no limit,1,guard 1@65588,1,18.219,-0.76/-0.34/-1.31
+s_okn_nom_L_last100_0_20,one sag,no limit,1,guard 4@30889,0,8.580,-7.99/+0.00/+0.00
+g_ok3_1z_B_6_60_last100_0.8_20,one sag,no limit,0,,1,9.549,-3.95/+0.00/+0.00
+s_okn_nom_L_mid_0.6_5,one sag,no limit,0,,0,10.533,-0.01/+0.00/+0.00
+g_ok3_1z_B_04_0_mid_0.8_20,one sag,no limit,0,,0,9.719,-0.05/+0.00/+0.00
+g_ok2_3z_6_0_last100_0.8_20,one sag,no limit,0,,1,15.319,-0.05/+0.12/-0.05
+g_ok3_3z_10_0_last100_0.8_20,one sag,no limit,0,,1,31.464,-0.39/+0.22/-1.30
+g_large_1z_04_0_arrive_0.8_20,one sag,no limit,0,,0,13.726,-0.34/+0.00/+0.00
+g_large_1z_04_60_mid_0.8_20,one sag,no limit,0,,1,14.765,-0.13/+0.00/+0.00
+g_ok3_3z_6_60_last100_0.8_20,one sag,no limit,0,,1,21.356,-0.16/+0.20/-0.72
+g_okn_nom_L_10_0_last100_0.8_20,one sag,no limit,0,,0,16.510,+0.00/+0.00/+0.00
+g_ok3_1z_B_04_60_mid_0.8_20,one sag,no limit,0,,0,10.468,-0.05/+0.00/+0.00
+s_ok3_1z_B_arrive_0_10,one sag,no limit,1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+g_ok3_3z_04_60_last100_0.8_20,one sag,no limit,0,,0,11.705,+0.00/+0.08/-0.08
+s_okn_nom_L_mid_0.8_20,one sag,no limit,0,,0,10.534,-0.03/+0.00/+0.00
+g_ok3_1z_B_6_60_arrive_0.8_20,one sag,no limit,0,,0,11.946,-0.09/+0.00/+0.00
+s_large_1z_last100_0.8_30,one sag,no limit,0,,1,19.199,-1.59/+0.00/+0.00
+g_ok3_3z_10_60_mid_0.8_20,one sag,no limit,0,,1,30.322,-0.48/+0.13/-1.40
+g_nom_3z_6_60_arrive_0.8_20,one sag,no limit,0,,1,9.905,+0.28/-0.39/+0.07
+g_ok2_3z_6_60_mid_0.8_20,one sag,no limit,0,,1,14.459,-0.06/+0.11/-0.07
+g_okn_nom_L_6_0_last100_0.8_20,one sag,no limit,0,,0,10.553,+0.01/+0.00/+0.00
+g_nom_3z_04_60_last100_0.8_20,one sag,no limit,0,,1,11.234,+0.28/-0.27/+0.12
+g_okn_nom_L_04_0_arrive_0.8_20,one sag,no limit,0,,0,10.613,+0.02/+0.00/+0.00
+s_large_1z_arrive_0.8_30,one sag,no limit,0,,1,21.035,-0.16/+0.00/+0.00
+s_ok2_3z_last100_0.8_30,one sag,no limit,0,,1,16.422,-0.05/+0.11/-0.05
+g_okn_nom_L_04_0_mid_0.8_20,one sag,no limit,0,,0,10.596,+0.02/+0.00/+0.00
+g_large_1z_10_0_mid_0.8_20,one sag,no limit,0,,1,21.247,-7.48/+0.00/+0.00
+s_okn_nom_L_last100_0.9_20,one sag,no limit,0,,0,10.565,-0.01/+0.00/+0.00
+g_ok3_1z_B_10_0_last100_0.8_20,one sag,no limit,0,,1,18.001,-3.87/+0.00/+0.00
+g_large_1z_10_0_arrive_0.8_20,one sag,no limit,0,,1,21.247,-7.50/+0.00/+0.00
+g_ok3_3z_10_60_last100_0.8_20,one sag,no limit,0,,1,29.291,-0.87/-0.26/-1.78
+s_ok3_1z_B_arrive_0.6_30,one sag,no limit,0,,0,13.003,+0.11/+0.00/+0.00
+a_okn_nom_L_arrive_0.8_10,one sag,no limit,0,,0,10.537,-0.01/+0.00/+0.00
+g_ok3_1z_B_6_60_mid_0.8_20,one sag,no limit,0,,1,11.557,-0.07/+0.00/+0.00
+g_large_1z_6_0_mid_0.8_20,one sag,no limit,0,,1,21.202,+0.07/+0.00/+0.00
+g_okn_nom_L_10_0_arrive_0.8_20,one sag,no limit,0,,0,16.105,-0.15/+0.00/+0.00
+g_ok2_3z_6_0_arrive_0.8_20,one sag,no limit,0,,1,13.999,-0.06/+0.12/-0.07
+g_ok3_3z_10_0_arrive_0.8_20,one sag,no limit,0,,1,30.383,-0.38/+0.22/-1.31
+g_nom_3z_04_60_arrive_0.8_20,one sag,no limit,0,,1,11.397,+0.28/-0.27/+0.14
+s_okn_nom_L_arrive_0.8_20,one sag,no limit,0,,0,10.601,-0.01/+0.00/+0.00
+g_ok3_3z_04_0_arrive_0.8_20,one sag,no limit,0,,1,10.920,-0.05/+0.08/-0.21
+s_large_1z_arrive_0_20,one sag,no limit,1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_ok3_3z_mid_0_5,one sag,no limit,1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+g_ok3_1z_B_04_0_last100_0.8_20,one sag,no limit,0,,0,9.719,-0.04/+0.00/+0.00
+g_nom_3z_10_0_mid_0.8_20,one sag,no limit,0,,1,15.411,+0.00/-0.22/-0.10
+g_ok3_3z_04_0_last100_0.8_20,one sag,no limit,0,,0,11.614,+0.06/+0.13/-0.10
+g_large_1z_04_60_last100_0.8_20,one sag,no limit,0,,0,14.989,-0.14/+0.00/+0.00
+g_large_1z_04_60_arrive_0.8_20,one sag,no limit,0,,1,14.097,-0.44/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_20,one sag,no limit,0,,0,10.841,-0.01/+0.00/+0.00
+g_nom_3z_04_60_mid_0.8_20,one sag,no limit,0,,1,11.430,+0.29/-0.27/+0.15
+s_okn_nom_L_mid_0.9_5,one sag,no limit,0,,0,10.499,-0.01/+0.00/+0.00
+g_ok2_3z_04_0_mid_0.8_20,one sag,no limit,0,,1,11.074,-0.08/+0.03/-0.02
+s_ok3_1z_B_last100_0.6_30,one sag,no limit,0,,0,13.133,+0.11/+0.00/+0.00
+g_nom_3z_04_0_arrive_0.8_20,one sag,no limit,0,,1,10.206,+0.23/-0.22/+0.12
+g_ok3_3z_6_0_mid_0.8_20,one sag,no limit,0,,1,17.784,-0.25/+0.18/-0.84
+s_okn_nom_L_mid_0.6_20,one sag,no limit,0,,0,10.534,-0.15/+0.00/+0.00
+g_nom_3z_10_60_arrive_0.8_20,one sag,no limit,0,,1,16.140,+0.27/-0.64/+0.03
+s_ok3_3z_mid_0_20,one sag,no limit,1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+g_ok3_1z_B_04_60_last100_0.8_20,one sag,no limit,0,,0,10.550,-0.05/+0.00/+0.00
+s_okn_nom_L_mid_0.9_20,one sag,no limit,0,,0,10.514,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_last100_0.8_20,one sag,no limit,0,,1,8.352,-8.59/+0.00/+0.00
+g_okn_nom_L_04_60_arrive_0.8_20,one sag,no limit,0,,0,11.463,+0.00/+0.00/+0.00
+s_okn_nom_L_mid_0_5,one sag,no limit,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+g_nom_3z_6_60_last100_0.8_20,one sag,no limit,0,,1,9.818,+0.28/-0.34/+0.04
+g_nom_3z_04_0_last100_0.8_20,one sag,no limit,0,,0,10.178,+0.24/-0.20/+0.12
+g_ok2_3z_04_0_arrive_0.8_20,one sag,no limit,0,,1,11.023,-0.16/-0.05/-0.09
+g_okn_nom_L_6_60_mid_0.8_20,one sag,no limit,0,,0,10.896,-0.01/+0.00/+0.00
+s_ok3_1z_B_mid_0_5,one sag,no limit,0,,0,11.985,+0.11/+0.00/+0.00
+g_ok2_3z_10_0_arrive_0.8_20,one sag,no limit,0,,1,32.851,-0.02/+0.19/-0.07
+g_ok3_1z_B_6_0_mid_0.8_20,one sag,no limit,0,,0,11.665,+0.12/+0.00/+0.00
+g_ok2_3z_04_60_arrive_0.8_20,one sag,no limit,0,,1,12.042,-0.06/+0.02/-0.01
+g_nom_3z_6_30_arrive_0.8_20,one sag,no limit,0,,1,9.551,+0.29/-0.30/+0.12
+s_large_1z_last100_0_20,one sag,no limit,1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_ok3_1z_B_mid_0_20,one sag,no limit,1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+g_ok3_3z_6_0_arrive_0.8_20,one sag,no limit,0,,1,17.830,-0.23/+0.20/-0.81
+g_nom_3z_6_0_arrive_0.8_20,one sag,no limit,0,,1,9.124,+0.16/-0.07/-0.00
+s_okn_nom_L_arrive_0_20,one sag,no limit,1,guard 1@36487,0,10.135,-1.29/+0.00/+0.00
+g_ok2_3z_10_60_last100_0.8_20,one sag,no limit,1,guard 4@111420,1,30.950,-0.38/-0.17/-0.43
+s_ok3_1z_B_arrive_0.9_30,one sag,no limit,0,,1,11.382,-0.31/+0.00/+0.00
+g_ok3_3z_10_0_mid_0.8_20,one sag,no limit,0,,1,30.358,-0.38/+0.22/-1.31
+s_ok3_1z_B_last100_0.9_30,one sag,no limit,0,,1,9.715,-3.29/+0.00/+0.00
+g_nom_3z_10_0_last100_0.8_20,one sag,no limit,0,,1,15.410,+0.08/-0.16/-0.05
+g_ok3_3z_04_60_mid_0.8_20,one sag,no limit,0,,1,12.045,+0.03/+0.09/-0.08
+s_ok2_3z_arrive_0_5,one sag,no limit,1,guard 4@49171,1,13.659,-0.46/-0.28/-0.47
+g_large_1z_10_0_last100_0.8_20,one sag,no limit,0,,1,22.517,-6.74/+0.00/+0.00
+g_ok2_3z_6_0_mid_0.8_20,one sag,no limit,0,,1,13.984,-0.06/+0.11/-0.07
+s_ok3_1z_B_mid_0.8_30,one sag,no limit,0,,1,11.549,-0.05/+0.00/+0.00
+s_ok3_1z_B_last100_0_10,one sag,no limit,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+g_ok3_1z_B_10_60_mid_0.8_20,one sag,no limit,0,,1,17.736,-3.39/+0.00/+0.00
+g_ok3_1z_B_10_60_last100_0.8_20,one sag,no limit,0,,1,19.337,-2.79/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_5,one sag,no limit,0,,0,10.590,+0.07/+0.00/+0.00
+s_okn_nom_L_mid_0_20,one sag,no limit,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+g_nom_3z_10_0_arrive_0.8_20,one sag,no limit,0,,1,15.461,+0.16/-0.14/-0.01
+g_large_1z_04_0_last100_0.8_20,one sag,no limit,0,,0,14.032,-0.31/+0.00/+0.00
+g_ok3_1z_B_10_0_arrive_0.8_20,one sag,no limit,0,,1,16.902,-4.21/+0.00/+0.00
+s_okn_nom_L_last100_0_5,one sag,no limit,0,,0,10.745,-0.01/+0.00/+0.00
+g_okn_nom_L_10_60_last100_0.8_20,one sag,no limit,0,,1,14.104,-8.52/+0.00/+0.00
+g_ok2_3z_10_60_mid_0.8_20,one sag,no limit,0,,1,32.747,-0.08/+0.14/-0.12
+s_large_1z_mid_0.6_30,one sag,no limit,0,,1,21.332,+0.01/+0.00/+0.00
+g_nom_3z_6_0_last100_0.8_20,one sag,no limit,0,,1,9.101,+0.18/-0.04/+0.01
+g_okn_nom_L_10_0_mid_0.8_20,one sag,no limit,0,,0,16.156,+0.00/+0.00/+0.00
+g_okn_nom_L_6_0_mid_0.8_20,one sag,no limit,0,,0,10.297,+0.01/+0.00/+0.00
+g_ok3_3z_6_60_arrive_0.8_20,one sag,no limit,0,,1,20.425,-0.22/+0.16/-0.78
+g_okn_nom_L_6_0_arrive_0.8_20,one sag,no limit,0,,0,10.306,+0.00/+0.00/+0.00
+g_ok2_3z_04_0_last100_0.8_20,one sag,no limit,0,,1,11.137,-0.08/+0.03/-0.02
+s_okn_nom_L_mid_0.8_5,one sag,no limit,0,,0,10.511,-0.01/+0.00/+0.00
+g_ok2_3z_10_60_arrive_0.8_20,one sag,no limit,0,,1,32.163,-0.16/+0.05/-0.21
+s_large_1z_mid_0_10,one sag,no limit,1,guard 1@76327,0,21.202,-0.06/+0.00/+0.00
+g_nom_3z_6_30_mid_0.6_5,one sag,no limit,0,,1,9.501,+0.26/-0.29/+0.07
+g_large_1z_10_60_mid_0.8_20,one sag,no limit,0,,1,25.254,-3.99/+0.00/+0.00
+g_large_1z_10_60_last100_0.8_20,one sag,no limit,0,,1,23.084,-5.73/+0.00/+0.00
+s_okn_nom_L_last100_0.9_5,one sag,no limit,0,,0,10.492,-0.01/+0.00/+0.00
+g_large_1z_6_60_mid_0.8_20,one sag,no limit,0,,1,20.701,-0.32/+0.00/+0.00
+g_nom_3z_10_60_mid_0.8_20,one sag,no limit,0,,1,16.158,+0.27/-0.63/+0.05
+s_okn_nom_L_last100_0.6_5,one sag,no limit,0,,0,10.562,-0.01/+0.00/+0.00
+s_ok3_1z_B_arrive_0_30,one sag,no limit,1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+g_ok3_1z_B_6_0_last100_0.8_20,one sag,no limit,0,,0,12.578,+0.46/+0.00/+0.00
+g_nom_3z_04_0_mid_0.8_20,one sag,no limit,0,,0,10.199,+0.24/-0.21/+0.14
+g_okn_nom_L_10_60_arrive_0.8_20,one sag,no limit,0,,0,16.671,-0.02/+0.00/+0.00
+g_ok3_3z_04_0_mid_0.8_20,one sag,no limit,0,,1,10.973,+0.03/+0.14/-0.14
+g_okn_nom_L_04_0_last100_0.8_20,one sag,no limit,0,,0,10.596,+0.06/+0.00/+0.00
+g_okn_nom_L_04_60_mid_0.8_20,one sag,no limit,0,,0,11.458,-0.03/+0.00/+0.00
+g_nom_3z_6_30_last100_0.6_5,one sag,no limit,0,,1,9.452,+0.24/-0.26/+0.03
+g_large_1z_6_60_last100_0.8_20,one sag,no limit,0,,0,21.710,+0.00/+0.00/+0.00
+g_ok3_1z_B_10_60_arrive_0.8_20,one sag,no limit,0,,1,20.253,-2.25/+0.00/+0.00
+s_ok3_1z_B_last100_0_30,one sag,no limit,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_large_1z_mid_0.9_30,one sag,no limit,0,,1,21.202,+0.04/+0.00/+0.00
+g_large_1z_6_0_arrive_0.8_20,one sag,no limit,0,,1,21.202,+0.06/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_5,one sag,no limit,0,,0,10.513,-0.01/+0.00/+0.00
+g_ok3_1z_B_04_60_arrive_0.8_20,one sag,no limit,0,,0,10.569,-0.05/+0.00/+0.00
+g_large_1z_04_0_mid_0.8_20,one sag,no limit,0,,0,13.759,-0.29/+0.00/+0.00
+g_nom_3z_6_30_last100_0.8_10,one sag,no limit,0,,1,9.451,+0.24/-0.26/+0.03
+s_okn_nom_L_arrive_0.9_5,one sag,no limit,0,,0,10.501,-0.01/+0.00/+0.00
+s_large_1z_last100_0_5,one sag,no limit,0,,1,21.817,+0.01/+0.00/+0.00
+s_ok2_3z_arrive_0_20,one sag,no limit,1,guard 4@49171,1,13.659,-0.49/-0.31/-0.49
+g_nom_3z_6_30_mid_0.8_10,one sag,no limit,0,,1,9.501,+0.27/-0.28/+0.08
+g_okn_nom_L_6_60_arrive_0.8_20,one sag,no limit,0,,0,10.891,-0.01/+0.00/+0.00
+a_ok3_1z_B_mid_0.8_10,one sag,no limit,0,,1,11.549,-0.05/+0.00/+0.00
+g_ok2_3z_04_60_mid_0.8_20,one sag,no limit,0,,0,11.973,-0.06/+0.02/-0.01
+g_ok3_3z_10_60_arrive_0.8_20,one sag,no limit,0,,1,29.822,-0.60/+0.01/-1.52
+g_ok2_3z_6_60_last100_0.8_20,one sag,no limit,0,,1,18.084,-0.05/+0.11/-0.04
+a_ok3_3z_mid_0.8_10,one sag,no limit,0,,1,18.733,-0.25/+0.18/-0.82
+g_ok3_1z_B_10_0_mid_0.8_20,one sag,no limit,0,,1,16.902,-4.20/+0.00/+0.00
+g_ok2_3z_04_60_last100_0.8_20,one sag,no limit,0,,0,11.732,-0.06/+0.02/-0.01
+s_ok2_3z_mid_0_10,one sag,no limit,1,guard 1@50114,1,13.921,-0.16/+0.02/-0.17
+g_ok3_3z_6_0_last100_0.8_20,one sag,no limit,0,,1,19.125,-0.48/-0.14/-1.02
+g_large_1z_10_60_arrive_0.8_20,one sag,no limit,0,,1,24.419,-4.51/+0.00/+0.00
+g_ok2_3z_10_0_last100_0.8_20,one sag,no limit,0,,1,31.307,-0.25/-0.04/-0.29
+s_large_1z_arrive_0_5,one sag,no limit,0,,1,21.535,+0.04/+0.00/+0.00
+g_nom_3z_6_60_mid_0.8_20,one sag,no limit,0,,1,9.913,+0.28/-0.39/+0.07
+g_ok2_3z_10_0_mid_0.8_20,one sag,no limit,0,,1,32.834,-0.02/+0.19/-0.07
+g_ok2_3z_6_60_arrive_0.8_20,one sag,no limit,0,,1,14.946,-0.06/+0.11/-0.06
+s_large_1z_mid_0_30,one sag,no limit,1,guard 1@76327,0,21.202,-0.07/+0.00/+0.00
+g_ok3_3z_6_60_mid_0.8_20,one sag,no limit,0,,1,19.837,-0.24/+0.17/-0.80
+g_large_1z_6_60_arrive_0.8_20,one sag,no limit,0,,1,20.367,-0.67/+0.00/+0.00
+g_okn_nom_L_10_60_mid_0.8_20,one sag,no limit,0,,0,16.568,-0.02/+0.00/+0.00
+s_okn_nom_L_last100_0.6_20,one sag,no limit,0,,0,10.923,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_5,one sag,no limit,0,,0,10.500,-0.01/+0.00/+0.00
+g_okn_nom_L_04_60_last100_0.8_20,one sag,no limit,0,,0,11.282,+0.00/+0.00/+0.00
+a_large_1z_arrive_0.8_10,one sag,no limit,0,,1,21.317,+0.05/+0.00/+0.00
+g_nom_3z_6_0_mid_0.8_20,one sag,no limit,0,,1,9.109,+0.15/-0.06/+0.00
+g_ok3_3z_04_60_arrive_0.8_20,one sag,no limit,0,,1,12.417,+0.15/+0.23/+0.07
+g_ok3_1z_B_6_0_arrive_0.8_20,one sag,no limit,0,,1,11.715,+0.15/+0.00/+0.00
+a_ok3_1z_B_h,one sag,no limit,0,,0,11.661,+0.11/+0.00/+0.00
+a_ok3_3z_h,one sag,no limit,0,,1,18.677,-0.23/+0.19/-0.81
+rep_ok3_1z_B_p0.8_3600_10,repeated sags,no limit,0,,1,10.934,-1.73/+0.00/+0.00
+stay_ok3_1z_B_p0.8,repeated sags,no limit,1,guard 1@36361,0,10.100,-2.98/+0.00/+0.00
+rep_ok3_1z_B_p0.6_1800_10,repeated sags,no limit,1,guard 4@33841,0,9.400,-5.10/+0.00/+0.00
+rep_ok3_1z_B_p0.6_3600_20,repeated sags,no limit,1,guard 4@35555,0,9.876,-4.70/+0.00/+0.00
+pause_ok3_1z_B_p0.6,repeated sags,no limit,0,,0,12.778,+0.11/+0.00/+0.00
+rep_okn_nom_L_p0.8_3600_10,repeated sags,no limit,0,,0,10.839,-0.01/+0.00/+0.00
+stay_okn_nom_L_p0.8,repeated sags,no limit,0,,1,15.504,+0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_1800_10,repeated sags,no limit,0,,0,12.614,-0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_3600_20,repeated sags,no limit,1,guard 1@32101,0,8.917,-8.28/+0.00/+0.00
+pause_okn_nom_L_p0.6,repeated sags,no limit,0,,0,11.136,-0.01/+0.00/+0.00
+rep_ok2_3z_p0.8_3600_10,repeated sags,no limit,1,guard 4@44341,1,12.317,-2.78/-2.60/-2.76
+stay_ok2_3z_p0.8,repeated sags,no limit,1,guard 1@45241,1,12.567,-2.12/-1.93/-2.10
+rep_ok2_3z_p0.6_1800_10,repeated sags,no limit,1,guard 4@42481,1,11.800,-3.47/-3.27/-3.44
+rep_ok2_3z_p0.6_3600_20,repeated sags,no limit,1,guard 1@44041,1,12.234,-3.29/-3.08/-3.26
+pause_ok2_3z_p0.6,repeated sags,no limit,0,,1,18.361,-0.05/+0.11/-0.04
+rep_ok3_3z_p0.8_3600_10,repeated sags,no limit,1,guard 4@61021,1,16.950,-2.47/-2.25/-2.94
+stay_ok3_3z_p0.8,repeated sags,no limit,0,,1,17.117,-2.16/-1.85/-2.64
+rep_ok3_3z_p0.6_1800_10,repeated sags,no limit,1,guard 4@59101,1,16.417,-2.71/-2.50/-3.17
+rep_ok3_3z_p0.6_3600_20,repeated sags,no limit,1,guard 4@60660,1,16.850,-2.65/-2.43/-3.11
+pause_ok3_3z_p0.6,repeated sags,no limit,0,,1,22.571,-0.17/+0.13/-0.71
+rep_nom_3z_p0.8_3600_10,repeated sags,no limit,0,,1,9.470,+0.26/-0.28/+0.08
+stay_nom_3z_p0.8,repeated sags,no limit,0,,1,9.537,+0.28/-0.60/+0.02
+rep_nom_3z_p0.6_1800_10,repeated sags,no limit,0,,1,9.656,+0.26/-0.49/-0.05
+rep_nom_3z_p0.6_3600_20,repeated sags,no limit,0,,1,9.824,+0.24/-0.56/+0.26
+pause_nom_3z_p0.6,repeated sags,no limit,0,,1,9.636,+0.26/-0.29/+0.22
+Y_okn_nom_L_5400_0.6,repeated sags,no limit,0,,0,11.121,+0.08/+0.00/+0.00
+rep_ok3_1z_B_p0.8_1800_10,repeated sags,no limit,0,,1,10.434,-3.00/+0.00/+0.00
+Y_nom_3z_2400_0.6,repeated sags,no limit,0,,1,9.529,+0.26/-0.54/-0.02
+stay_ok2_3z_p0.6,repeated sags,no limit,1,guard 1@45241,1,12.567,-2.35/-2.16/-2.34
+stay_ok3_3z_p0.6,repeated sags,no limit,1,guard 1@61861,1,17.184,-2.27/-1.98/-2.75
+pause_ok3_3z_p0.8,repeated sags,no limit,0,,1,22.192,-0.17/+0.13/-0.71
+Y_nom_3z_7200_0.8,repeated sags,no limit,0,,1,9.455,+0.25/-0.27/+0.05
+pause_ok3_1z_B_p0.8,repeated sags,no limit,0,,0,12.312,+0.11/+0.00/+0.00
+Y_ok3_3z_5400_0.8,repeated sags,no limit,1,guard 4@60721,1,16.867,-2.19/-1.86/-2.68
+Y_ok2_3z_5400_0.6,repeated sags,no limit,1,guard 4@44161,1,12.267,-3.53/-3.35/-3.50
+Y_ok3_3z_2400_0.6,repeated sags,no limit,1,guard 4@57721,1,16.034,-2.87/-2.68/-3.33
+rep_okn_nom_L_p0.8_1800_10,repeated sags,no limit,0,,0,11.270,-0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_3600_10,repeated sags,no limit,0,,0,11.315,-0.00/+0.00/+0.00
+Y_large_1z_7200_0.8,repeated sags,no limit,0,,1,19.917,-1.20/+0.00/+0.00
+Y_ok2_3z_5400_0.8,repeated sags,no limit,1,guard 4@65571,1,18.214,-0.68/-0.51/-0.66
+rep_ok2_3z_p0.8_1800_10,repeated sags,no limit,1,guard 4@42541,1,11.817,-3.25/-3.05/-3.22
+Y_nom_3z_7200_0.6,repeated sags,no limit,0,,0,9.480,+0.29/-0.30/+0.18
+pause_okn_nom_L_p0.8,repeated sags,no limit,0,,0,10.743,-0.01/+0.00/+0.00
+rep_nom_3z_p0.6_3600_10,repeated sags,no limit,0,,1,9.573,+0.35/-0.27/+0.22
+Y_okn_nom_L_7200_0.8,repeated sags,no limit,0,,0,10.694,-0.01/+0.00/+0.00
+rep_nom_3z_p0.8_3600_20,repeated sags,no limit,0,,1,9.563,+0.35/-0.27/+0.15
+rep_ok3_1z_B_p0.8_3600_20,repeated sags,no limit,0,,1,8.882,-5.79/+0.00/+0.00
+Y_ok3_3z_2400_0.8,repeated sags,no limit,0,,1,16.034,-2.79/-2.58/-3.26
+Y_okn_nom_L_2400_0.6,repeated sags,no limit,1,guard 1@33122,0,9.201,-7.41/+0.00/+0.00
+Y_ok2_3z_2400_0.8,repeated sags,no limit,1,guard 1@50462,1,14.017,-2.69/-2.52/-2.67
+Y_nom_3z_5400_0.8,repeated sags,no limit,0,,1,9.497,+0.27/-0.29/+0.07
+rep_ok3_1z_B_p0.6_3600_10,repeated sags,no limit,1,guard 4@35641,0,9.900,-3.92/+0.00/+0.00
+Y_ok2_3z_2400_0.6,repeated sags,no limit,1,guard 4@41161,1,11.434,-4.38/-4.18/-4.34
+Y_large_1z_5400_0.8,repeated sags,no limit,0,,1,19.417,-1.63/+0.00/+0.00
+rep_ok2_3z_p0.8_3600_20,repeated sags,no limit,0,,1,11.442,-3.72/-3.52/-3.68
+rep_ok2_3z_p0.6_3600_10,repeated sags,no limit,1,guard 4@44281,1,12.300,-2.94/-2.75/-2.91
+stay_nom_3z_p0.6,repeated sags,no limit,0,,1,17.897,-0.78/-1.21/-1.44
+Y_ok3_1z_B_7200_0.8,repeated sags,no limit,0,,1,10.350,-2.35/+0.00/+0.00
+Y_ok2_3z_7200_0.8,repeated sags,no limit,1,guard 4@60055,1,16.682,-0.95/-0.80/-0.94
+Y_ok3_3z_5400_0.6,repeated sags,no limit,1,guard 4@60721,1,16.867,-2.39/-2.09/-2.87
+rep_okn_nom_L_p0.8_3600_20,repeated sags,no limit,0,,1,8.667,-7.82/+0.00/+0.00
+Y_ok3_1z_B_2400_0.6,repeated sags,no limit,1,guard 4@32461,0,9.017,-6.51/+0.00/+0.00
+Y_large_1z_2400_0.6,repeated sags,no limit,1,guard 4@66781,0,18.550,-2.59/+0.00/+0.00
+Y_ok3_1z_B_7200_0.6,repeated sags,no limit,1,guard 4@37261,0,10.350,-2.81/+0.00/+0.00
+rep_ok3_3z_p0.8_3600_20,repeated sags,no limit,1,guard 1@60721,1,16.867,-2.55/-2.33/-3.01
+Y_small_1z_5400_0.6,repeated sags,no limit,1,guard 4@36121,0,10.034,-6.89/+0.00/+0.00
+Y_large_1z_5400_0.6,repeated sags,no limit,1,guard 4@69781,0,19.384,-1.89/+0.00/+0.00
+rep_ok3_3z_p0.6_3600_10,repeated sags,no limit,1,guard 4@60901,1,16.917,-2.56/-2.34/-3.02
+stay_ok3_1z_B_p0.6,repeated sags,no limit,1,guard 1@36301,0,10.084,-3.30/+0.00/+0.00
+Y_small_1z_7200_0.8,repeated sags,no limit,0,,0,12.279,+0.33/+0.00/+0.00
+pause_ok2_3z_p0.8,repeated sags,no limit,0,,1,17.916,-0.05/+0.11/-0.04
+Y_small_1z_2400_0.6,repeated sags,no limit,1,guard 4@33121,0,9.200,-13.01/+0.00/+0.00
+Y_small_1z_2400_0.8,repeated sags,no limit,1,guard 4@40226,0,11.174,-3.41/+0.00/+0.00
+rep_nom_3z_p0.8_1800_10,repeated sags,no limit,0,,1,9.547,+0.35/-0.32/+0.05
+Y_ok2_3z_7200_0.6,repeated sags,no limit,1,guard 4@45961,1,12.767,-3.06/-2.88/-3.03
+Y_large_1z_7200_0.6,repeated sags,no limit,1,guard 4@71581,0,19.884,-1.47/+0.00/+0.00
+Y_small_1z_7200_0.6,repeated sags,no limit,1,guard 4@37921,0,10.534,-4.52/+0.00/+0.00
+stay_okn_nom_L_p0.6,repeated sags,no limit,1,guard 4@32100,0,8.917,-7.33/+0.00/+0.00
+Y_okn_nom_L_5400_0.8,repeated sags,no limit,0,,0,10.758,+0.04/+0.00/+0.00
+Y_ok3_1z_B_2400_0.8,repeated sags,no limit,0,,1,10.351,-3.18/+0.00/+0.00
+Y_nom_3z_5400_0.6,repeated sags,no limit,0,,1,9.550,+0.28/-0.39/+0.13
+Y_nom_3z_2400_0.8,repeated sags,no limit,0,,1,9.577,+0.26/-0.32/+0.09
+Y_okn_nom_L_7200_0.6,repeated sags,no limit,0,,0,10.898,-0.01/+0.00/+0.00
+rep_ok3_3z_p0.8_1800_10,repeated sags,no limit,1,guard 4@59221,1,16.450,-2.65/-2.44/-3.11
+Y_ok3_1z_B_5400_0.8,repeated sags,no limit,0,,1,9.850,-3.48/+0.00/+0.00
+Y_small_1z_5400_0.8,repeated sags,no limit,1,guard 1@41522,0,11.534,-1.34/+0.00/+0.00
+Y_ok3_1z_B_5400_0.6,repeated sags,no limit,1,guard 4@35461,0,9.850,-4.03/+0.00/+0.00
+Y_ok3_3z_7200_0.6,repeated sags,no limit,1,guard 4@62521,1,17.367,-1.90/-1.53/-2.40
+Y_okn_nom_L_2400_0.8,repeated sags,no limit,0,,0,10.969,-0.01/+0.00/+0.00
+Y_ok3_3z_7200_0.8,repeated sags,no limit,1,guard 4@62521,1,17.367,-1.65/-1.26/-2.17
+Y_large_1z_2400_0.8,repeated sags,no limit,0,,1,18.584,-2.39/+0.00/+0.00
+pause_nom_3z_p0.8,repeated sags,no limit,0,,1,9.606,+0.24/-0.23/+0.19
+y_ok3_1z_B_step-9_f600_h_p0.8,slip,45 C + stored cooling,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-15_f600_h_p0.8,slip,45 C + stored cooling,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-20_f600_h_p0.8,slip,45 C + stored cooling,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-20_f1200_h_p0.8,slip,45 C + stored cooling,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-40_f1200_h_p0.8,slip,45 C + stored cooling,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-15_f600_r_p0.8,slip,45 C + stored cooling,1,guard 4@34920,0,9.700,-3.37/+0.00/+0.00
+y_ok3_1z_B_step-20_f600_r_p0.8,slip,45 C + stored cooling,1,guard 4@34910,0,9.697,-3.37/+0.00/+0.00
+y_ok3_1z_B_step-9_f600_r_p0.8,slip,45 C + stored cooling,0,,0,12.495,+0.70/+0.00/+0.00
+y_ok3_1z_B_step-40_f1200_r_p0.8,slip,45 C + stored cooling,1,guard 4@34910,0,9.697,-3.37/+0.00/+0.00
+y_ok3_1z_B_step-20_f1200_r_p0.8,slip,45 C + stored cooling,1,guard 4@34927,0,9.702,-3.36/+0.00/+0.00
+V_ok3_1z_B_last100_-12_f600_0.8,slip,45 C + stored cooling,1,guard 4@34925,0,9.701,-3.37/+0.00/+0.00
+V_ok3_1z_B_last100_-12_f600_0.6,slip,45 C + stored cooling,1,guard 4@34874,0,9.687,-3.47/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f600_0.8,slip,45 C + stored cooling,1,guard 4@34910,0,9.697,-3.37/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f600_0.6,slip,45 C + stored cooling,1,guard 4@34874,0,9.687,-3.47/+0.00/+0.00
+V_ok3_1z_B_last100_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@34976,0,9.716,-3.34/+0.00/+0.00
+V_ok3_1z_B_last100_-40_f600_0.6,slip,45 C + stored cooling,1,guard 1@34976,0,9.716,-3.44/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f60_0.8,slip,45 C + stored cooling,1,guard 1@34375,0,9.549,-3.64/+0.00/+0.00
+V_ok3_1z_B_A+300_-12_f600_0.8,slip,45 C + stored cooling,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_ok3_1z_B_A+300_-12_f600_0.6,slip,45 C + stored cooling,0,,0,12.295,+0.33/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f600_0.8,slip,45 C + stored cooling,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f600_0.6,slip,45 C + stored cooling,1,guard 1@40975,0,11.382,-0.29/+0.00/+0.00
+V_ok3_1z_B_A+300_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_ok3_1z_B_A+300_-40_f600_0.6,slip,45 C + stored cooling,1,guard 1@40975,0,11.382,-0.29/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f60_0.8,slip,45 C + stored cooling,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_large_1z_last100_-12_f600_0.8,slip,45 C + stored cooling,1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_last100_-12_f600_0.6,slip,45 C + stored cooling,1,guard 1@69118,0,19.199,-1.62/+0.00/+0.00
+V_large_1z_last100_-20_f600_0.8,slip,45 C + stored cooling,1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_last100_-20_f600_0.6,slip,45 C + stored cooling,1,guard 1@69118,0,19.199,-1.62/+0.00/+0.00
+V_large_1z_last100_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_last100_-40_f600_0.6,slip,45 C + stored cooling,1,guard 1@69118,0,19.199,-1.62/+0.00/+0.00
+V_large_1z_last100_-20_f60_0.8,slip,45 C + stored cooling,1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_A+300_-12_f600_0.8,slip,45 C + stored cooling,1,guard 1@75726,0,21.035,-0.09/+0.00/+0.00
+V_large_1z_A+300_-12_f600_0.6,slip,45 C + stored cooling,0,,1,21.650,+0.18/+0.00/+0.00
+V_large_1z_A+300_-20_f600_0.8,slip,45 C + stored cooling,1,guard 1@75726,0,21.035,-0.09/+0.00/+0.00
+V_large_1z_A+300_-20_f600_0.6,slip,45 C + stored cooling,1,guard 1@75726,0,21.035,-0.13/+0.00/+0.00
+V_large_1z_A+300_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@75726,0,21.035,-0.09/+0.00/+0.00
+V_large_1z_A+300_-40_f600_0.6,slip,45 C + stored cooling,0,,1,20.868,-0.18/+0.00/+0.00
+V_large_1z_A+300_-20_f60_0.8,slip,45 C + stored cooling,1,guard 1@75125,0,20.868,-0.18/+0.00/+0.00
+V_small_1z_last100_-12_f600_0.8,slip,45 C + stored cooling,1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_last100_-12_f600_0.6,slip,45 C + stored cooling,1,guard 1@35398,0,9.833,-6.22/+0.00/+0.00
+V_small_1z_last100_-20_f600_0.8,slip,45 C + stored cooling,1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_last100_-20_f600_0.6,slip,45 C + stored cooling,1,guard 1@35398,0,9.833,-6.22/+0.00/+0.00
+V_small_1z_last100_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_last100_-40_f600_0.6,slip,45 C + stored cooling,1,guard 1@35398,0,9.833,-6.22/+0.00/+0.00
+V_small_1z_last100_-20_f60_0.8,slip,45 C + stored cooling,1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_A+300_-12_f600_0.8,slip,45 C + stored cooling,1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_small_1z_A+300_-12_f600_0.6,slip,45 C + stored cooling,1,guard 1@41403,0,11.501,-0.35/+0.00/+0.00
+V_small_1z_A+300_-20_f600_0.8,slip,45 C + stored cooling,1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_small_1z_A+300_-20_f600_0.6,slip,45 C + stored cooling,1,guard 1@41403,0,11.501,-0.35/+0.00/+0.00
+V_small_1z_A+300_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_small_1z_A+300_-40_f600_0.6,slip,45 C + stored cooling,1,guard 1@41403,0,11.501,-0.35/+0.00/+0.00
+V_small_1z_A+300_-20_f60_0.8,slip,45 C + stored cooling,1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_okn_nom_L_last100_-12_f600_0.8,slip,45 C + stored cooling,0,,0,10.799,+0.77/+0.00/+0.00
+V_okn_nom_L_last100_-12_f600_0.6,slip,45 C + stored cooling,0,,0,10.927,+0.77/+0.00/+0.00
+V_okn_nom_L_last100_-20_f600_0.8,slip,45 C + stored cooling,0,,0,11.006,+1.33/+0.00/+0.00
+V_okn_nom_L_last100_-20_f600_0.6,slip,45 C + stored cooling,0,,0,11.104,+1.30/+0.00/+0.00
+V_okn_nom_L_last100_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@30967,0,8.602,-7.30/+0.00/+0.00
+V_okn_nom_L_last100_-40_f600_0.6,slip,45 C + stored cooling,0,,0,11.552,+2.58/+0.00/+0.00
+V_okn_nom_L_last100_-20_f60_0.8,slip,45 C + stored cooling,0,,0,11.006,+1.33/+0.00/+0.00
+V_okn_nom_L_A+300_-12_f600_0.8,slip,45 C + stored cooling,0,,0,10.636,+0.31/+0.00/+0.00
+V_okn_nom_L_A+300_-12_f600_0.6,slip,45 C + stored cooling,0,,0,10.749,+0.33/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f600_0.8,slip,45 C + stored cooling,0,,0,10.732,+0.58/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f600_0.6,slip,45 C + stored cooling,0,,0,10.858,+0.60/+0.00/+0.00
+V_okn_nom_L_A+300_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@37197,0,10.332,-0.38/+0.00/+0.00
+V_okn_nom_L_A+300_-40_f600_0.6,slip,45 C + stored cooling,1,guard 1@37077,0,10.299,-0.56/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f60_0.8,slip,45 C + stored cooling,0,,0,10.766,+0.66/+0.00/+0.00
+V_ok3_1z_L_last100_-12_f600_0.8,slip,45 C + stored cooling,0,,1,12.083,-0.16/+0.00/+0.00
+V_ok3_1z_L_last100_-12_f600_0.6,slip,45 C + stored cooling,0,,1,12.333,-0.13/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f600_0.8,slip,45 C + stored cooling,1,guard 1@33803,0,9.390,-5.26/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f600_0.6,slip,45 C + stored cooling,1,guard 1@33803,0,9.390,-5.34/+0.00/+0.00
+V_ok3_1z_L_last100_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@33803,0,9.390,-5.26/+0.00/+0.00
+V_ok3_1z_L_last100_-40_f600_0.6,slip,45 C + stored cooling,1,guard 1@33803,0,9.390,-5.34/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f60_0.8,slip,45 C + stored cooling,1,guard 1@33803,0,9.390,-5.26/+0.00/+0.00
+V_ok3_1z_L_A+300_-12_f600_0.8,slip,45 C + stored cooling,1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_1z_L_A+300_-12_f600_0.6,slip,45 C + stored cooling,0,,1,12.833,+0.25/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f600_0.8,slip,45 C + stored cooling,1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f600_0.6,slip,45 C + stored cooling,1,guard 1@40103,0,11.140,-1.29/+0.00/+0.00
+V_ok3_1z_L_A+300_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_1z_L_A+300_-40_f600_0.6,slip,45 C + stored cooling,1,guard 1@40103,0,11.140,-1.29/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f60_0.8,slip,45 C + stored cooling,1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_3z_last100_-20_f600_0.8,slip,45 C + stored cooling,1,guard 1@60188,1,16.719,-2.29/-2.01/-2.77
+V_ok3_3z_last100_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@60188,1,16.719,-2.29/-2.01/-2.77
+V_ok3_3z_A+300_-20_f600_0.8,slip,45 C + stored cooling,1,guard 1@66488,1,18.469,-0.48/-0.05/-1.04
+V_ok3_3z_A+300_-40_f600_0.8,slip,45 C + stored cooling,1,guard 1@66488,1,18.469,-0.48/-0.05/-1.04
+V_nom_3z_last100_-20_f600_0.8,slip,45 C + stored cooling,0,,1,9.486,+0.28/+0.86/+0.08
+V_nom_3z_last100_-40_f600_0.8,slip,45 C + stored cooling,0,,1,9.593,+0.26/+1.98/+0.08
+V_nom_3z_A+300_-20_f600_0.8,slip,45 C + stored cooling,0,,1,9.551,+0.29/+0.02/+0.10
+V_nom_3z_A+300_-40_f600_0.8,slip,45 C + stored cooling,0,,1,9.529,+0.26/+0.42/-0.10
+a_ok3_1z_B_arrive_0.8_10,one sag,45 C + stored cooling,0,,0,11.651,-0.09/+0.00/+0.00
+a_large_1z_h,one sag,45 C + stored cooling,0,,1,21.202,+0.07/+0.00/+0.00
+a_large_1z_mid_0.8_10,one sag,45 C + stored cooling,0,,1,21.202,+0.03/+0.00/+0.00
+a_ok3_3z_arrive_0.8_10,one sag,45 C + stored cooling,0,,1,18.911,-0.24/+0.17/-0.81
+a_okn_nom_L_h,one sag,45 C + stored cooling,0,,0,10.489,-0.01/+0.00/+0.00
+a_okn_nom_L_mid_0.8_10,one sag,45 C + stored cooling,0,,0,10.530,-0.01/+0.00/+0.00
+s_ok3_1z_B_arrive_0.8_30,one sag,45 C + stored cooling,0,,0,12.252,+0.11/+0.00/+0.00
+s_ok3_1z_B_arrive_0_5,one sag,45 C + stored cooling,1,guard 1@40375,0,11.215,-0.56/+0.00/+0.00
+s_ok3_1z_B_arrive_0_20,one sag,45 C + stored cooling,1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+s_ok3_1z_B_mid_0.9_30,one sag,45 C + stored cooling,0,,1,11.549,-0.04/+0.00/+0.00
+s_ok3_1z_B_mid_0.6_30,one sag,45 C + stored cooling,0,,1,11.549,-0.08/+0.00/+0.00
+s_ok3_1z_B_mid_0_10,one sag,45 C + stored cooling,1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+s_ok3_1z_B_mid_0_30,one sag,45 C + stored cooling,1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+s_ok3_1z_B_last100_0.8_30,one sag,45 C + stored cooling,0,,0,12.484,+0.11/+0.00/+0.00
+s_ok3_1z_B_last100_0_5,one sag,45 C + stored cooling,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_ok3_1z_B_last100_0_20,one sag,45 C + stored cooling,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_large_1z_arrive_0.9_30,one sag,45 C + stored cooling,0,,1,20.868,-0.20/+0.00/+0.00
+s_large_1z_arrive_0.6_30,one sag,45 C + stored cooling,1,guard 1@75726,0,21.035,-0.23/+0.00/+0.00
+s_large_1z_arrive_0_10,one sag,45 C + stored cooling,1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_large_1z_arrive_0_30,one sag,45 C + stored cooling,1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_large_1z_mid_0.8_30,one sag,45 C + stored cooling,0,,1,21.202,+0.02/+0.00/+0.00
+s_large_1z_mid_0_5,one sag,45 C + stored cooling,0,,1,21.535,+0.12/+0.00/+0.00
+s_large_1z_mid_0_20,one sag,45 C + stored cooling,1,guard 1@76327,0,21.202,-0.07/+0.00/+0.00
+s_large_1z_last100_0.9_30,one sag,45 C + stored cooling,0,,1,19.199,-1.57/+0.00/+0.00
+s_large_1z_last100_0.6_30,one sag,45 C + stored cooling,0,,1,22.800,+0.02/+0.00/+0.00
+s_large_1z_last100_0_10,one sag,45 C + stored cooling,1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_large_1z_last100_0_30,one sag,45 C + stored cooling,1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_10,one sag,45 C + stored cooling,0,,0,10.514,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_30,one sag,45 C + stored cooling,0,,0,10.561,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_10,one sag,45 C + stored cooling,0,,0,10.537,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_30,one sag,45 C + stored cooling,0,,0,10.663,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_10,one sag,45 C + stored cooling,0,,0,10.635,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_30,one sag,45 C + stored cooling,1,guard 4@37800,0,10.500,-0.75/+0.00/+0.00
+s_okn_nom_L_arrive_0_10,one sag,45 C + stored cooling,1,guard 1@36487,0,10.135,-1.27/+0.00/+0.00
+s_okn_nom_L_arrive_0_30,one sag,45 C + stored cooling,1,guard 1@36487,0,10.135,-1.29/+0.00/+0.00
+s_okn_nom_L_mid_0.9_10,one sag,45 C + stored cooling,0,,0,10.508,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.9_30,one sag,45 C + stored cooling,0,,0,10.514,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.8_10,one sag,45 C + stored cooling,0,,0,10.530,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.8_30,one sag,45 C + stored cooling,0,,0,10.534,-0.03/+0.00/+0.00
+s_okn_nom_L_mid_0.6_10,one sag,45 C + stored cooling,0,,0,10.588,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.6_30,one sag,45 C + stored cooling,0,,0,10.534,-0.15/+0.00/+0.00
+s_okn_nom_L_mid_0_10,one sag,45 C + stored cooling,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+s_okn_nom_L_mid_0_30,one sag,45 C + stored cooling,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+s_okn_nom_L_last100_0.9_10,one sag,45 C + stored cooling,0,,0,10.500,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.9_30,one sag,45 C + stored cooling,0,,0,10.629,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_10,one sag,45 C + stored cooling,0,,0,10.563,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_30,one sag,45 C + stored cooling,0,,0,10.819,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.6_10,one sag,45 C + stored cooling,0,,0,10.682,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.6_30,one sag,45 C + stored cooling,0,,0,11.148,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0_10,one sag,45 C + stored cooling,1,guard 4@30889,0,8.580,-7.95/+0.00/+0.00
+s_okn_nom_L_last100_0_30,one sag,45 C + stored cooling,1,guard 4@30889,0,8.580,-7.99/+0.00/+0.00
+s_ok2_3z_arrive_0_10,one sag,45 C + stored cooling,1,guard 4@49171,1,13.659,-0.48/-0.31/-0.49
+s_ok2_3z_mid_0_5,one sag,45 C + stored cooling,1,guard 1@50114,1,13.921,-0.16/+0.02/-0.16
+s_ok2_3z_mid_0_20,one sag,45 C + stored cooling,1,guard 1@50114,1,13.921,-0.16/+0.02/-0.17
+s_ok3_3z_arrive_0_5,one sag,45 C + stored cooling,1,guard 1@65588,1,18.219,-0.75/-0.34/-1.31
+s_ok3_3z_arrive_0_20,one sag,45 C + stored cooling,1,guard 1@65588,1,18.219,-0.76/-0.34/-1.31
+s_ok3_3z_mid_0_10,one sag,45 C + stored cooling,1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+s_ok3_3z_last100_0.8_30,one sag,45 C + stored cooling,0,,1,17.117,-2.16/-1.85/-2.64
+g_ok3_1z_B_04_0_last100_0.6_5,one sag,45 C + stored cooling,0,,0,9.719,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,9.773,-0.04/+0.00/+0.00
+g_ok3_1z_B_04_0_mid_0.6_5,one sag,45 C + stored cooling,0,,0,9.719,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_last100_0.6_5,one sag,45 C + stored cooling,0,,0,10.495,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,10.535,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_mid_0.6_5,one sag,45 C + stored cooling,0,,0,10.481,-0.05/+0.00/+0.00
+g_ok3_1z_B_6_0_last100_0.6_5,one sag,45 C + stored cooling,0,,0,12.088,+0.25/+0.00/+0.00
+g_ok3_1z_B_6_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,11.715,+0.13/+0.00/+0.00
+g_ok3_1z_B_6_0_mid_0.6_5,one sag,45 C + stored cooling,0,,0,11.665,+0.12/+0.00/+0.00
+g_ok3_1z_B_6_60_last100_0.6_5,one sag,45 C + stored cooling,0,,0,12.159,+0.33/+0.00/+0.00
+g_ok3_1z_B_6_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,11.728,-0.09/+0.00/+0.00
+g_ok3_1z_B_6_60_mid_0.6_5,one sag,45 C + stored cooling,0,,0,11.780,+0.11/+0.00/+0.00
+g_ok3_1z_B_10_0_last100_0.6_5,one sag,45 C + stored cooling,0,,1,17.517,-3.97/+0.00/+0.00
+g_ok3_1z_B_10_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,16.902,-4.22/+0.00/+0.00
+g_ok3_1z_B_10_0_mid_0.6_5,one sag,45 C + stored cooling,0,,1,16.902,-4.20/+0.00/+0.00
+g_ok3_1z_B_10_60_last100_0.6_5,one sag,45 C + stored cooling,0,,1,18.853,-2.82/+0.00/+0.00
+g_ok3_1z_B_10_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,19.436,-2.44/+0.00/+0.00
+g_ok3_1z_B_10_60_mid_0.6_5,one sag,45 C + stored cooling,0,,1,17.736,-3.40/+0.00/+0.00
+g_large_1z_04_0_last100_0.6_5,one sag,45 C + stored cooling,0,,0,13.891,-0.30/+0.00/+0.00
+g_large_1z_04_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,13.726,-0.35/+0.00/+0.00
+g_large_1z_04_0_mid_0.6_5,one sag,45 C + stored cooling,0,,0,13.759,-0.29/+0.00/+0.00
+g_large_1z_04_60_last100_0.6_5,one sag,45 C + stored cooling,0,,0,15.008,-0.07/+0.00/+0.00
+g_large_1z_04_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,14.583,-0.22/+0.00/+0.00
+g_large_1z_04_60_mid_0.6_5,one sag,45 C + stored cooling,0,,0,15.064,-0.02/+0.00/+0.00
+g_large_1z_6_0_last100_0.6_5,one sag,45 C + stored cooling,0,,1,21.485,+0.08/+0.00/+0.00
+g_large_1z_6_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,21.202,+0.06/+0.00/+0.00
+g_large_1z_6_0_mid_0.6_5,one sag,45 C + stored cooling,0,,1,21.202,+0.07/+0.00/+0.00
+g_large_1z_6_60_last100_0.6_5,one sag,45 C + stored cooling,0,,0,21.411,+0.00/+0.00/+0.00
+g_large_1z_6_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,21.331,+0.00/+0.00/+0.00
+g_large_1z_6_60_mid_0.6_5,one sag,45 C + stored cooling,0,,1,20.701,-0.33/+0.00/+0.00
+g_large_1z_10_0_last100_0.6_5,one sag,45 C + stored cooling,0,,1,22.184,-6.77/+0.00/+0.00
+g_large_1z_10_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,22.267,-6.60/+0.00/+0.00
+g_large_1z_10_0_mid_0.6_5,one sag,45 C + stored cooling,0,,1,21.247,-7.48/+0.00/+0.00
+g_large_1z_10_60_last100_0.6_5,one sag,45 C + stored cooling,0,,1,23.200,-5.61/+0.00/+0.00
+g_large_1z_10_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,24.783,-4.32/+0.00/+0.00
+g_large_1z_10_60_mid_0.6_5,one sag,45 C + stored cooling,0,,1,25.367,-3.90/+0.00/+0.00
+g_okn_nom_L_04_0_last100_0.6_5,one sag,45 C + stored cooling,0,,0,10.596,+0.04/+0.00/+0.00
+g_okn_nom_L_04_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,10.634,+0.02/+0.00/+0.00
+g_okn_nom_L_04_0_mid_0.6_5,one sag,45 C + stored cooling,0,,0,10.596,+0.02/+0.00/+0.00
+g_okn_nom_L_04_60_last100_0.6_5,one sag,45 C + stored cooling,0,,0,11.307,+0.00/+0.00/+0.00
+g_okn_nom_L_04_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,11.412,+0.00/+0.00/+0.00
+g_okn_nom_L_04_60_mid_0.6_5,one sag,45 C + stored cooling,0,,0,11.438,+0.00/+0.00/+0.00
+g_okn_nom_L_6_0_last100_0.6_5,one sag,45 C + stored cooling,0,,0,10.424,+0.01/+0.00/+0.00
+g_okn_nom_L_6_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,10.310,-0.02/+0.00/+0.00
+g_okn_nom_L_6_0_mid_0.6_5,one sag,45 C + stored cooling,0,,0,10.297,+0.01/+0.00/+0.00
+g_okn_nom_L_6_60_last100_0.6_5,one sag,45 C + stored cooling,0,,0,10.818,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,10.863,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_mid_0.6_5,one sag,45 C + stored cooling,0,,0,10.848,-0.01/+0.00/+0.00
+g_okn_nom_L_10_0_last100_0.6_5,one sag,45 C + stored cooling,0,,0,16.333,+0.00/+0.00/+0.00
+g_okn_nom_L_10_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,16.088,-0.19/+0.00/+0.00
+g_okn_nom_L_10_0_mid_0.6_5,one sag,45 C + stored cooling,0,,0,16.156,+0.00/+0.00/+0.00
+g_okn_nom_L_10_60_last100_0.6_5,one sag,45 C + stored cooling,0,,0,16.607,-0.02/+0.00/+0.00
+g_okn_nom_L_10_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,16.556,-0.02/+0.00/+0.00
+g_okn_nom_L_10_60_mid_0.6_5,one sag,45 C + stored cooling,0,,0,16.499,-0.02/+0.00/+0.00
+g_ok2_3z_04_0_last100_0.6_5,one sag,45 C + stored cooling,0,,1,11.100,-0.08/+0.03/-0.02
+g_ok2_3z_04_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,11.007,-0.18/-0.07/-0.12
+g_ok2_3z_04_0_mid_0.6_5,one sag,45 C + stored cooling,0,,1,11.074,-0.08/+0.03/-0.02
+g_ok2_3z_04_60_last100_0.6_5,one sag,45 C + stored cooling,0,,0,11.722,-0.06/+0.02/-0.01
+g_ok2_3z_04_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,11.887,-0.06/+0.02/-0.01
+g_ok2_3z_04_60_mid_0.6_5,one sag,45 C + stored cooling,1,guard 2@40630,0,11.286,-0.37/-0.29/-0.32
+g_ok2_3z_6_0_last100_0.6_5,one sag,45 C + stored cooling,0,,1,15.204,-0.05/+0.11/-0.05
+g_ok2_3z_6_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,14.014,-0.06/+0.12/-0.07
+g_ok2_3z_6_0_mid_0.6_5,one sag,45 C + stored cooling,0,,1,13.984,-0.06/+0.11/-0.07
+g_ok2_3z_6_60_last100_0.6_5,one sag,45 C + stored cooling,0,,1,17.903,-0.05/+0.11/-0.04
+g_ok2_3z_6_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,14.280,-0.07/+0.11/-0.07
+g_ok2_3z_6_60_mid_0.6_5,one sag,45 C + stored cooling,0,,1,14.229,-0.07/+0.11/-0.07
+g_ok2_3z_10_0_last100_0.6_5,one sag,45 C + stored cooling,0,,1,31.307,-0.25/-0.04/-0.30
+g_ok2_3z_10_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,32.869,-0.02/+0.19/-0.07
+g_ok2_3z_10_0_mid_0.6_5,one sag,45 C + stored cooling,0,,1,32.834,-0.02/+0.19/-0.07
+g_ok2_3z_10_60_last100_0.6_5,one sag,45 C + stored cooling,0,,1,33.672,-0.03/+0.18/-0.08
+g_ok2_3z_10_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,32.057,-0.17/+0.04/-0.22
+g_ok2_3z_10_60_mid_0.6_5,one sag,45 C + stored cooling,0,,1,32.718,-0.08/+0.13/-0.13
+g_ok3_3z_04_0_last100_0.6_5,one sag,45 C + stored cooling,0,,1,11.055,+0.04/+0.13/-0.13
+g_ok3_3z_04_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,10.903,-0.07/+0.06/-0.23
+g_ok3_3z_04_0_mid_0.6_5,one sag,45 C + stored cooling,0,,1,10.973,+0.03/+0.14/-0.14
+g_ok3_3z_04_60_last100_0.6_5,one sag,45 C + stored cooling,0,,0,11.691,+0.01/+0.08/-0.07
+g_ok3_3z_04_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,11.896,+0.02/+0.08/-0.07
+g_ok3_3z_04_60_mid_0.6_5,one sag,45 C + stored cooling,1,guard 2@40501,1,11.250,-0.24/-0.20/-0.37
+g_ok3_3z_6_0_last100_0.6_5,one sag,45 C + stored cooling,0,,1,19.942,-0.18/+0.13/-0.73
+g_ok3_3z_6_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,17.852,-0.23/+0.21/-0.81
+g_ok3_3z_6_0_mid_0.6_5,one sag,45 C + stored cooling,0,,1,17.784,-0.25/+0.18/-0.84
+g_ok3_3z_6_60_last100_0.6_5,one sag,45 C + stored cooling,0,,1,21.207,-0.15/+0.20/-0.71
+g_ok3_3z_6_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,19.687,-0.22/+0.20/-0.79
+g_ok3_3z_6_60_mid_0.6_5,one sag,45 C + stored cooling,0,,1,19.656,-0.21/+0.20/-0.78
+g_ok3_3z_10_0_last100_0.6_5,one sag,45 C + stored cooling,0,,1,31.082,-0.38/+0.22/-1.30
+g_ok3_3z_10_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,30.408,-0.38/+0.22/-1.31
+g_ok3_3z_10_0_mid_0.6_5,one sag,45 C + stored cooling,0,,1,30.358,-0.38/+0.22/-1.31
+g_ok3_3z_10_60_last100_0.6_5,one sag,45 C + stored cooling,0,,1,31.794,-0.39/+0.21/-1.31
+g_ok3_3z_10_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,29.822,-0.60/+0.00/-1.52
+g_ok3_3z_10_60_mid_0.6_5,one sag,45 C + stored cooling,0,,1,30.322,-0.48/+0.12/-1.40
+g_nom_3z_04_0_last100_0.6_5,one sag,45 C + stored cooling,0,,0,10.126,+0.11/-0.06/+0.01
+g_nom_3z_04_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,10.206,+0.20/-0.25/+0.08
+g_nom_3z_04_0_mid_0.6_5,one sag,45 C + stored cooling,0,,0,10.199,+0.24/-0.21/+0.14
+g_nom_3z_04_60_last100_0.6_5,one sag,45 C + stored cooling,0,,1,11.280,+0.28/-0.26/+0.13
+g_nom_3z_04_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,11.347,+0.28/-0.27/+0.14
+g_nom_3z_04_60_mid_0.6_5,one sag,45 C + stored cooling,0,,1,11.371,+0.28/-0.27/+0.14
+g_nom_3z_6_0_last100_0.6_5,one sag,45 C + stored cooling,0,,1,9.108,+0.16/-0.03/+0.00
+g_nom_3z_6_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,9.147,+0.20/-0.05/+0.01
+g_nom_3z_6_0_mid_0.6_5,one sag,45 C + stored cooling,0,,1,9.109,+0.15/-0.06/+0.00
+g_nom_3z_6_60_last100_0.6_5,one sag,45 C + stored cooling,0,,1,9.873,+0.28/-0.35/+0.05
+g_nom_3z_6_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,9.874,+0.28/-0.38/+0.02
+g_nom_3z_6_60_mid_0.6_5,one sag,45 C + stored cooling,0,,1,9.885,+0.28/-0.37/+0.06
+g_nom_3z_10_0_last100_0.6_5,one sag,45 C + stored cooling,0,,1,15.410,+0.04/-0.19/-0.09
+g_nom_3z_10_0_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,15.480,+0.19/-0.13/+0.00
+g_nom_3z_10_0_mid_0.6_5,one sag,45 C + stored cooling,0,,1,15.411,+0.00/-0.22/-0.10
+g_nom_3z_10_60_last100_0.6_5,one sag,45 C + stored cooling,0,,1,16.084,+0.27/-0.38/+0.03
+g_nom_3z_10_60_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,16.136,+0.27/-0.57/+0.00
+g_nom_3z_10_60_mid_0.6_5,one sag,45 C + stored cooling,0,,1,16.129,+0.28/-0.60/+0.04
+g_nom_3z_6_30_last100_0.8_20,one sag,45 C + stored cooling,0,,1,9.437,+0.24/-0.26/+0.03
+g_nom_3z_6_30_arrive_0.8_10,one sag,45 C + stored cooling,0,,1,9.513,+0.27/-0.28/+0.09
+g_nom_3z_6_30_arrive_0.6_5,one sag,45 C + stored cooling,0,,1,9.517,+0.29/-0.28/+0.06
+g_nom_3z_6_30_mid_0.8_20,one sag,45 C + stored cooling,0,,1,9.514,+0.27/-0.29/+0.06
+g_large_1z_6_0_last100_0.8_20,one sag,45 C + stored cooling,0,,1,19.699,-1.14/+0.00/+0.00
+s_okn_nom_L_arrive_0_5,one sag,45 C + stored cooling,0,,0,10.713,-0.00/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_20,one sag,45 C + stored cooling,0,,0,10.537,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_20,one sag,45 C + stored cooling,0,,0,10.687,-0.01/+0.00/+0.00
+g_nom_3z_10_60_last100_0.8_20,one sag,45 C + stored cooling,0,,1,16.063,+0.28/-0.54/+0.03
+g_ok3_1z_B_04_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,0,9.745,-0.04/+0.00/+0.00
+s_ok3_3z_arrive_0_10,one sag,45 C + stored cooling,1,guard 1@65588,1,18.219,-0.76/-0.34/-1.31
+s_okn_nom_L_last100_0_20,one sag,45 C + stored cooling,1,guard 4@30889,0,8.580,-7.99/+0.00/+0.00
+g_ok3_1z_B_6_60_last100_0.8_20,one sag,45 C + stored cooling,0,,1,9.549,-3.95/+0.00/+0.00
+s_okn_nom_L_mid_0.6_5,one sag,45 C + stored cooling,0,,0,10.533,-0.01/+0.00/+0.00
+g_ok3_1z_B_04_0_mid_0.8_20,one sag,45 C + stored cooling,0,,0,9.719,-0.05/+0.00/+0.00
+g_ok2_3z_6_0_last100_0.8_20,one sag,45 C + stored cooling,0,,1,15.319,-0.05/+0.12/-0.05
+g_ok3_3z_10_0_last100_0.8_20,one sag,45 C + stored cooling,0,,1,31.464,-0.39/+0.22/-1.30
+g_large_1z_04_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,0,13.726,-0.34/+0.00/+0.00
+g_large_1z_04_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,14.765,-0.13/+0.00/+0.00
+g_ok3_3z_6_60_last100_0.8_20,one sag,45 C + stored cooling,0,,1,21.356,-0.16/+0.20/-0.72
+g_okn_nom_L_10_0_last100_0.8_20,one sag,45 C + stored cooling,0,,0,16.510,+0.00/+0.00/+0.00
+g_ok3_1z_B_04_60_mid_0.8_20,one sag,45 C + stored cooling,0,,0,10.468,-0.05/+0.00/+0.00
+s_ok3_1z_B_arrive_0_10,one sag,45 C + stored cooling,1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+g_ok3_3z_04_60_last100_0.8_20,one sag,45 C + stored cooling,0,,0,11.705,+0.00/+0.08/-0.08
+s_okn_nom_L_mid_0.8_20,one sag,45 C + stored cooling,0,,0,10.534,-0.03/+0.00/+0.00
+g_ok3_1z_B_6_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,0,11.946,-0.09/+0.00/+0.00
+s_large_1z_last100_0.8_30,one sag,45 C + stored cooling,0,,1,19.199,-1.59/+0.00/+0.00
+g_ok3_3z_10_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,30.322,-0.48/+0.13/-1.40
+g_nom_3z_6_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,9.905,+0.28/-0.39/+0.07
+g_ok2_3z_6_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,14.459,-0.06/+0.11/-0.07
+g_okn_nom_L_6_0_last100_0.8_20,one sag,45 C + stored cooling,0,,0,10.553,+0.01/+0.00/+0.00
+g_nom_3z_04_60_last100_0.8_20,one sag,45 C + stored cooling,0,,1,11.234,+0.28/-0.27/+0.12
+g_okn_nom_L_04_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,0,10.613,+0.02/+0.00/+0.00
+s_large_1z_arrive_0.8_30,one sag,45 C + stored cooling,0,,1,21.035,-0.16/+0.00/+0.00
+s_ok2_3z_last100_0.8_30,one sag,45 C + stored cooling,0,,1,16.422,-0.05/+0.11/-0.05
+g_okn_nom_L_04_0_mid_0.8_20,one sag,45 C + stored cooling,0,,0,10.596,+0.02/+0.00/+0.00
+g_large_1z_10_0_mid_0.8_20,one sag,45 C + stored cooling,0,,1,21.247,-7.48/+0.00/+0.00
+s_okn_nom_L_last100_0.9_20,one sag,45 C + stored cooling,0,,0,10.565,-0.01/+0.00/+0.00
+g_ok3_1z_B_10_0_last100_0.8_20,one sag,45 C + stored cooling,1,guard 1@56043,0,15.568,-6.30/+0.00/+0.00
+g_large_1z_10_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,21.247,-7.50/+0.00/+0.00
+g_ok3_3z_10_60_last100_0.8_20,one sag,45 C + stored cooling,0,,1,29.291,-0.87/-0.26/-1.78
+s_ok3_1z_B_arrive_0.6_30,one sag,45 C + stored cooling,1,guard 1@40976,0,11.382,-0.45/+0.00/+0.00
+a_okn_nom_L_arrive_0.8_10,one sag,45 C + stored cooling,0,,0,10.537,-0.01/+0.00/+0.00
+g_ok3_1z_B_6_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,11.557,-0.07/+0.00/+0.00
+g_large_1z_6_0_mid_0.8_20,one sag,45 C + stored cooling,0,,1,21.202,+0.07/+0.00/+0.00
+g_okn_nom_L_10_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,0,16.105,-0.15/+0.00/+0.00
+g_ok2_3z_6_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,13.999,-0.06/+0.12/-0.07
+g_ok3_3z_10_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,30.383,-0.38/+0.22/-1.31
+g_nom_3z_04_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,11.397,+0.28/-0.27/+0.14
+s_okn_nom_L_arrive_0.8_20,one sag,45 C + stored cooling,0,,0,10.601,-0.01/+0.00/+0.00
+g_ok3_3z_04_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,10.920,-0.05/+0.08/-0.21
+s_large_1z_arrive_0_20,one sag,45 C + stored cooling,1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_ok3_3z_mid_0_5,one sag,45 C + stored cooling,1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+g_ok3_1z_B_04_0_last100_0.8_20,one sag,45 C + stored cooling,0,,0,9.719,-0.04/+0.00/+0.00
+g_nom_3z_10_0_mid_0.8_20,one sag,45 C + stored cooling,0,,1,15.411,+0.00/-0.22/-0.10
+g_ok3_3z_04_0_last100_0.8_20,one sag,45 C + stored cooling,0,,0,11.614,+0.06/+0.13/-0.10
+g_large_1z_04_60_last100_0.8_20,one sag,45 C + stored cooling,0,,0,14.989,-0.14/+0.00/+0.00
+g_large_1z_04_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,14.097,-0.44/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_20,one sag,45 C + stored cooling,0,,0,10.841,-0.01/+0.00/+0.00
+g_nom_3z_04_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,11.430,+0.29/-0.27/+0.15
+s_okn_nom_L_mid_0.9_5,one sag,45 C + stored cooling,0,,0,10.499,-0.01/+0.00/+0.00
+g_ok2_3z_04_0_mid_0.8_20,one sag,45 C + stored cooling,0,,1,11.074,-0.08/+0.03/-0.02
+s_ok3_1z_B_last100_0.6_30,one sag,45 C + stored cooling,1,guard 1@35475,0,9.854,-3.37/+0.00/+0.00
+g_nom_3z_04_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,10.206,+0.23/-0.22/+0.12
+g_ok3_3z_6_0_mid_0.8_20,one sag,45 C + stored cooling,0,,1,17.784,-0.25/+0.18/-0.84
+s_okn_nom_L_mid_0.6_20,one sag,45 C + stored cooling,0,,0,10.534,-0.15/+0.00/+0.00
+g_nom_3z_10_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,16.140,+0.27/-0.64/+0.03
+s_ok3_3z_mid_0_20,one sag,45 C + stored cooling,1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+g_ok3_1z_B_04_60_last100_0.8_20,one sag,45 C + stored cooling,0,,0,10.550,-0.05/+0.00/+0.00
+s_okn_nom_L_mid_0.9_20,one sag,45 C + stored cooling,0,,0,10.514,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_last100_0.8_20,one sag,45 C + stored cooling,0,,1,8.352,-8.59/+0.00/+0.00
+g_okn_nom_L_04_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,0,11.463,+0.00/+0.00/+0.00
+s_okn_nom_L_mid_0_5,one sag,45 C + stored cooling,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+g_nom_3z_6_60_last100_0.8_20,one sag,45 C + stored cooling,0,,1,9.818,+0.28/-0.34/+0.04
+g_nom_3z_04_0_last100_0.8_20,one sag,45 C + stored cooling,0,,0,10.178,+0.24/-0.20/+0.12
+g_ok2_3z_04_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,11.023,-0.16/-0.05/-0.09
+g_okn_nom_L_6_60_mid_0.8_20,one sag,45 C + stored cooling,0,,0,10.896,-0.01/+0.00/+0.00
+s_ok3_1z_B_mid_0_5,one sag,45 C + stored cooling,0,,0,11.985,+0.11/+0.00/+0.00
+g_ok2_3z_10_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,32.851,-0.02/+0.19/-0.07
+g_ok3_1z_B_6_0_mid_0.8_20,one sag,45 C + stored cooling,0,,0,11.665,+0.12/+0.00/+0.00
+g_ok2_3z_04_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,12.042,-0.06/+0.02/-0.01
+g_nom_3z_6_30_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,9.551,+0.29/-0.30/+0.12
+s_large_1z_last100_0_20,one sag,45 C + stored cooling,1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_ok3_1z_B_mid_0_20,one sag,45 C + stored cooling,1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+g_ok3_3z_6_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,17.830,-0.23/+0.20/-0.81
+g_nom_3z_6_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,9.124,+0.16/-0.07/-0.00
+s_okn_nom_L_arrive_0_20,one sag,45 C + stored cooling,1,guard 1@36487,0,10.135,-1.29/+0.00/+0.00
+g_ok2_3z_10_60_last100_0.8_20,one sag,45 C + stored cooling,1,guard 4@111420,1,30.950,-0.38/-0.17/-0.43
+s_ok3_1z_B_arrive_0.9_30,one sag,45 C + stored cooling,0,,1,11.382,-0.31/+0.00/+0.00
+g_ok3_3z_10_0_mid_0.8_20,one sag,45 C + stored cooling,0,,1,30.358,-0.38/+0.22/-1.31
+s_ok3_1z_B_last100_0.9_30,one sag,45 C + stored cooling,0,,1,9.715,-3.29/+0.00/+0.00
+g_nom_3z_10_0_last100_0.8_20,one sag,45 C + stored cooling,0,,1,15.410,+0.08/-0.16/-0.05
+g_ok3_3z_04_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,12.045,+0.03/+0.09/-0.08
+s_ok2_3z_arrive_0_5,one sag,45 C + stored cooling,1,guard 4@49171,1,13.659,-0.46/-0.28/-0.47
+g_large_1z_10_0_last100_0.8_20,one sag,45 C + stored cooling,0,,1,22.517,-6.74/+0.00/+0.00
+g_ok2_3z_6_0_mid_0.8_20,one sag,45 C + stored cooling,0,,1,13.984,-0.06/+0.11/-0.07
+s_ok3_1z_B_mid_0.8_30,one sag,45 C + stored cooling,0,,1,11.549,-0.05/+0.00/+0.00
+s_ok3_1z_B_last100_0_10,one sag,45 C + stored cooling,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+g_ok3_1z_B_10_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,17.736,-3.39/+0.00/+0.00
+g_ok3_1z_B_10_60_last100_0.8_20,one sag,45 C + stored cooling,1,guard 1@56643,0,15.734,-6.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_5,one sag,45 C + stored cooling,0,,0,10.590,+0.07/+0.00/+0.00
+s_okn_nom_L_mid_0_20,one sag,45 C + stored cooling,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+g_nom_3z_10_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,15.461,+0.16/-0.14/-0.01
+g_large_1z_04_0_last100_0.8_20,one sag,45 C + stored cooling,0,,0,14.032,-0.31/+0.00/+0.00
+g_ok3_1z_B_10_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,16.902,-4.21/+0.00/+0.00
+s_okn_nom_L_last100_0_5,one sag,45 C + stored cooling,0,,0,10.745,-0.01/+0.00/+0.00
+g_okn_nom_L_10_60_last100_0.8_20,one sag,45 C + stored cooling,0,,1,14.104,-8.52/+0.00/+0.00
+g_ok2_3z_10_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,32.747,-0.08/+0.14/-0.12
+s_large_1z_mid_0.6_30,one sag,45 C + stored cooling,0,,1,21.332,+0.01/+0.00/+0.00
+g_nom_3z_6_0_last100_0.8_20,one sag,45 C + stored cooling,0,,1,9.101,+0.18/-0.04/+0.01
+g_okn_nom_L_10_0_mid_0.8_20,one sag,45 C + stored cooling,0,,0,16.156,+0.00/+0.00/+0.00
+g_okn_nom_L_6_0_mid_0.8_20,one sag,45 C + stored cooling,0,,0,10.297,+0.01/+0.00/+0.00
+g_ok3_3z_6_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,20.425,-0.22/+0.16/-0.78
+g_okn_nom_L_6_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,0,10.306,+0.00/+0.00/+0.00
+g_ok2_3z_04_0_last100_0.8_20,one sag,45 C + stored cooling,0,,1,11.137,-0.08/+0.03/-0.02
+s_okn_nom_L_mid_0.8_5,one sag,45 C + stored cooling,0,,0,10.511,-0.01/+0.00/+0.00
+g_ok2_3z_10_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,32.163,-0.16/+0.05/-0.21
+s_large_1z_mid_0_10,one sag,45 C + stored cooling,1,guard 1@76327,0,21.202,-0.06/+0.00/+0.00
+g_nom_3z_6_30_mid_0.6_5,one sag,45 C + stored cooling,0,,1,9.501,+0.26/-0.29/+0.07
+g_large_1z_10_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,25.254,-3.99/+0.00/+0.00
+g_large_1z_10_60_last100_0.8_20,one sag,45 C + stored cooling,0,,1,23.084,-5.73/+0.00/+0.00
+s_okn_nom_L_last100_0.9_5,one sag,45 C + stored cooling,0,,0,10.492,-0.01/+0.00/+0.00
+g_large_1z_6_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,20.701,-0.32/+0.00/+0.00
+g_nom_3z_10_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,16.158,+0.27/-0.63/+0.05
+s_okn_nom_L_last100_0.6_5,one sag,45 C + stored cooling,0,,0,10.562,-0.01/+0.00/+0.00
+s_ok3_1z_B_arrive_0_30,one sag,45 C + stored cooling,1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+g_ok3_1z_B_6_0_last100_0.8_20,one sag,45 C + stored cooling,0,,0,12.578,+0.46/+0.00/+0.00
+g_nom_3z_04_0_mid_0.8_20,one sag,45 C + stored cooling,0,,0,10.199,+0.24/-0.21/+0.14
+g_okn_nom_L_10_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,0,16.671,-0.02/+0.00/+0.00
+g_ok3_3z_04_0_mid_0.8_20,one sag,45 C + stored cooling,0,,1,10.973,+0.03/+0.14/-0.14
+g_okn_nom_L_04_0_last100_0.8_20,one sag,45 C + stored cooling,0,,0,10.596,+0.06/+0.00/+0.00
+g_okn_nom_L_04_60_mid_0.8_20,one sag,45 C + stored cooling,0,,0,11.458,-0.03/+0.00/+0.00
+g_nom_3z_6_30_last100_0.6_5,one sag,45 C + stored cooling,0,,1,9.452,+0.24/-0.26/+0.03
+g_large_1z_6_60_last100_0.8_20,one sag,45 C + stored cooling,0,,0,21.710,+0.00/+0.00/+0.00
+g_ok3_1z_B_10_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,20.253,-2.25/+0.00/+0.00
+s_ok3_1z_B_last100_0_30,one sag,45 C + stored cooling,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_large_1z_mid_0.9_30,one sag,45 C + stored cooling,0,,1,21.202,+0.04/+0.00/+0.00
+g_large_1z_6_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,21.202,+0.06/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_5,one sag,45 C + stored cooling,0,,0,10.513,-0.01/+0.00/+0.00
+g_ok3_1z_B_04_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,0,10.569,-0.05/+0.00/+0.00
+g_large_1z_04_0_mid_0.8_20,one sag,45 C + stored cooling,0,,0,13.759,-0.29/+0.00/+0.00
+g_nom_3z_6_30_last100_0.8_10,one sag,45 C + stored cooling,0,,1,9.451,+0.24/-0.26/+0.03
+s_okn_nom_L_arrive_0.9_5,one sag,45 C + stored cooling,0,,0,10.501,-0.01/+0.00/+0.00
+s_large_1z_last100_0_5,one sag,45 C + stored cooling,1,guard 1@69118,0,19.199,-1.64/+0.00/+0.00
+s_ok2_3z_arrive_0_20,one sag,45 C + stored cooling,1,guard 4@49171,1,13.659,-0.49/-0.31/-0.49
+g_nom_3z_6_30_mid_0.8_10,one sag,45 C + stored cooling,0,,1,9.501,+0.27/-0.28/+0.08
+g_okn_nom_L_6_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,0,10.891,-0.01/+0.00/+0.00
+a_ok3_1z_B_mid_0.8_10,one sag,45 C + stored cooling,0,,1,11.549,-0.05/+0.00/+0.00
+g_ok2_3z_04_60_mid_0.8_20,one sag,45 C + stored cooling,0,,0,11.973,-0.06/+0.02/-0.01
+g_ok3_3z_10_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,29.822,-0.60/+0.01/-1.52
+g_ok2_3z_6_60_last100_0.8_20,one sag,45 C + stored cooling,0,,1,18.084,-0.05/+0.11/-0.04
+a_ok3_3z_mid_0.8_10,one sag,45 C + stored cooling,0,,1,18.733,-0.25/+0.18/-0.82
+g_ok3_1z_B_10_0_mid_0.8_20,one sag,45 C + stored cooling,0,,1,16.902,-4.20/+0.00/+0.00
+g_ok2_3z_04_60_last100_0.8_20,one sag,45 C + stored cooling,0,,0,11.732,-0.06/+0.02/-0.01
+s_ok2_3z_mid_0_10,one sag,45 C + stored cooling,1,guard 1@50114,1,13.921,-0.16/+0.02/-0.17
+g_ok3_3z_6_0_last100_0.8_20,one sag,45 C + stored cooling,0,,1,19.125,-0.48/-0.14/-1.02
+g_large_1z_10_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,24.419,-4.51/+0.00/+0.00
+g_ok2_3z_10_0_last100_0.8_20,one sag,45 C + stored cooling,0,,1,31.307,-0.25/-0.04/-0.29
+s_large_1z_arrive_0_5,one sag,45 C + stored cooling,0,,1,21.535,+0.04/+0.00/+0.00
+g_nom_3z_6_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,9.913,+0.28/-0.39/+0.07
+g_ok2_3z_10_0_mid_0.8_20,one sag,45 C + stored cooling,0,,1,32.834,-0.02/+0.19/-0.07
+g_ok2_3z_6_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,14.946,-0.06/+0.11/-0.06
+s_large_1z_mid_0_30,one sag,45 C + stored cooling,1,guard 1@76327,0,21.202,-0.07/+0.00/+0.00
+g_ok3_3z_6_60_mid_0.8_20,one sag,45 C + stored cooling,0,,1,19.837,-0.24/+0.17/-0.80
+g_large_1z_6_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,20.367,-0.67/+0.00/+0.00
+g_okn_nom_L_10_60_mid_0.8_20,one sag,45 C + stored cooling,0,,0,16.568,-0.02/+0.00/+0.00
+s_okn_nom_L_last100_0.6_20,one sag,45 C + stored cooling,0,,0,10.923,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_5,one sag,45 C + stored cooling,0,,0,10.500,-0.01/+0.00/+0.00
+g_okn_nom_L_04_60_last100_0.8_20,one sag,45 C + stored cooling,0,,0,11.282,+0.00/+0.00/+0.00
+a_large_1z_arrive_0.8_10,one sag,45 C + stored cooling,0,,1,21.317,+0.05/+0.00/+0.00
+g_nom_3z_6_0_mid_0.8_20,one sag,45 C + stored cooling,0,,1,9.109,+0.15/-0.06/+0.00
+g_ok3_3z_04_60_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,12.417,+0.15/+0.23/+0.07
+g_ok3_1z_B_6_0_arrive_0.8_20,one sag,45 C + stored cooling,0,,1,11.715,+0.15/+0.00/+0.00
+a_ok3_1z_B_h,one sag,45 C + stored cooling,0,,0,11.661,+0.11/+0.00/+0.00
+a_ok3_3z_h,one sag,45 C + stored cooling,0,,1,18.677,-0.23/+0.19/-0.81
+rep_ok3_1z_B_p0.8_3600_10,repeated sags,45 C + stored cooling,0,,1,10.934,-1.73/+0.00/+0.00
+stay_ok3_1z_B_p0.8,repeated sags,45 C + stored cooling,1,guard 1@36361,0,10.100,-2.98/+0.00/+0.00
+rep_ok3_1z_B_p0.6_1800_10,repeated sags,45 C + stored cooling,1,guard 4@33841,0,9.400,-5.10/+0.00/+0.00
+rep_ok3_1z_B_p0.6_3600_20,repeated sags,45 C + stored cooling,1,guard 4@35555,0,9.876,-4.70/+0.00/+0.00
+pause_ok3_1z_B_p0.6,repeated sags,45 C + stored cooling,1,guard 1@35323,0,9.812,-3.63/+0.00/+0.00
+rep_okn_nom_L_p0.8_3600_10,repeated sags,45 C + stored cooling,0,,0,10.839,-0.01/+0.00/+0.00
+stay_okn_nom_L_p0.8,repeated sags,45 C + stored cooling,0,,1,15.504,+0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_1800_10,repeated sags,45 C + stored cooling,0,,0,12.614,-0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_3600_20,repeated sags,45 C + stored cooling,1,guard 1@32101,0,8.917,-8.28/+0.00/+0.00
+pause_okn_nom_L_p0.6,repeated sags,45 C + stored cooling,0,,0,11.136,-0.01/+0.00/+0.00
+rep_ok2_3z_p0.8_3600_10,repeated sags,45 C + stored cooling,1,guard 4@44341,1,12.317,-2.78/-2.60/-2.76
+stay_ok2_3z_p0.8,repeated sags,45 C + stored cooling,1,guard 1@45241,1,12.567,-2.12/-1.93/-2.10
+rep_ok2_3z_p0.6_1800_10,repeated sags,45 C + stored cooling,1,guard 4@42481,1,11.800,-3.47/-3.27/-3.44
+rep_ok2_3z_p0.6_3600_20,repeated sags,45 C + stored cooling,1,guard 1@44041,1,12.234,-3.29/-3.08/-3.26
+pause_ok2_3z_p0.6,repeated sags,45 C + stored cooling,0,,1,18.361,-0.05/+0.11/-0.04
+rep_ok3_3z_p0.8_3600_10,repeated sags,45 C + stored cooling,1,guard 4@61021,1,16.950,-2.47/-2.25/-2.94
+stay_ok3_3z_p0.8,repeated sags,45 C + stored cooling,0,,1,17.117,-2.16/-1.85/-2.64
+rep_ok3_3z_p0.6_1800_10,repeated sags,45 C + stored cooling,1,guard 4@59101,1,16.417,-2.71/-2.50/-3.17
+rep_ok3_3z_p0.6_3600_20,repeated sags,45 C + stored cooling,1,guard 4@60660,1,16.850,-2.65/-2.43/-3.11
+pause_ok3_3z_p0.6,repeated sags,45 C + stored cooling,0,,1,22.571,-0.17/+0.13/-0.71
+rep_nom_3z_p0.8_3600_10,repeated sags,45 C + stored cooling,0,,1,9.470,+0.26/-0.28/+0.08
+stay_nom_3z_p0.8,repeated sags,45 C + stored cooling,0,,1,9.537,+0.28/-0.60/+0.02
+rep_nom_3z_p0.6_1800_10,repeated sags,45 C + stored cooling,0,,1,9.656,+0.26/-0.49/-0.05
+rep_nom_3z_p0.6_3600_20,repeated sags,45 C + stored cooling,0,,1,9.824,+0.24/-0.56/+0.26
+pause_nom_3z_p0.6,repeated sags,45 C + stored cooling,0,,1,9.636,+0.26/-0.29/+0.22
+Y_okn_nom_L_5400_0.6,repeated sags,45 C + stored cooling,0,,0,11.121,+0.08/+0.00/+0.00
+rep_ok3_1z_B_p0.8_1800_10,repeated sags,45 C + stored cooling,0,,1,10.434,-3.00/+0.00/+0.00
+Y_nom_3z_2400_0.6,repeated sags,45 C + stored cooling,0,,1,9.529,+0.26/-0.54/-0.02
+stay_ok2_3z_p0.6,repeated sags,45 C + stored cooling,1,guard 1@45241,1,12.567,-2.35/-2.16/-2.34
+stay_ok3_3z_p0.6,repeated sags,45 C + stored cooling,1,guard 1@61861,1,17.184,-2.27/-1.98/-2.75
+pause_ok3_3z_p0.8,repeated sags,45 C + stored cooling,0,,1,22.192,-0.17/+0.13/-0.71
+Y_nom_3z_7200_0.8,repeated sags,45 C + stored cooling,0,,1,9.455,+0.25/-0.27/+0.05
+pause_ok3_1z_B_p0.8,repeated sags,45 C + stored cooling,0,,0,12.312,+0.11/+0.00/+0.00
+Y_ok3_3z_5400_0.8,repeated sags,45 C + stored cooling,1,guard 4@60721,1,16.867,-2.19/-1.86/-2.68
+Y_ok2_3z_5400_0.6,repeated sags,45 C + stored cooling,1,guard 4@44161,1,12.267,-3.53/-3.35/-3.50
+Y_ok3_3z_2400_0.6,repeated sags,45 C + stored cooling,1,guard 4@57721,1,16.034,-2.87/-2.68/-3.33
+rep_okn_nom_L_p0.8_1800_10,repeated sags,45 C + stored cooling,0,,0,11.270,-0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_3600_10,repeated sags,45 C + stored cooling,0,,0,11.315,-0.00/+0.00/+0.00
+Y_large_1z_7200_0.8,repeated sags,45 C + stored cooling,0,,1,19.917,-1.20/+0.00/+0.00
+Y_ok2_3z_5400_0.8,repeated sags,45 C + stored cooling,1,guard 4@65571,1,18.214,-0.68/-0.51/-0.66
+rep_ok2_3z_p0.8_1800_10,repeated sags,45 C + stored cooling,1,guard 4@42541,1,11.817,-3.25/-3.05/-3.22
+Y_nom_3z_7200_0.6,repeated sags,45 C + stored cooling,0,,0,9.480,+0.29/-0.30/+0.18
+pause_okn_nom_L_p0.8,repeated sags,45 C + stored cooling,0,,0,10.743,-0.01/+0.00/+0.00
+rep_nom_3z_p0.6_3600_10,repeated sags,45 C + stored cooling,0,,1,9.573,+0.35/-0.27/+0.22
+Y_okn_nom_L_7200_0.8,repeated sags,45 C + stored cooling,0,,0,10.694,-0.01/+0.00/+0.00
+rep_nom_3z_p0.8_3600_20,repeated sags,45 C + stored cooling,0,,1,9.563,+0.35/-0.27/+0.15
+rep_ok3_1z_B_p0.8_3600_20,repeated sags,45 C + stored cooling,0,,1,8.882,-5.79/+0.00/+0.00
+Y_ok3_3z_2400_0.8,repeated sags,45 C + stored cooling,0,,1,16.034,-2.79/-2.58/-3.26
+Y_okn_nom_L_2400_0.6,repeated sags,45 C + stored cooling,1,guard 1@33122,0,9.201,-7.41/+0.00/+0.00
+Y_ok2_3z_2400_0.8,repeated sags,45 C + stored cooling,1,guard 1@50462,1,14.017,-2.69/-2.52/-2.67
+Y_nom_3z_5400_0.8,repeated sags,45 C + stored cooling,0,,1,9.497,+0.27/-0.29/+0.07
+rep_ok3_1z_B_p0.6_3600_10,repeated sags,45 C + stored cooling,1,guard 4@35641,0,9.900,-3.92/+0.00/+0.00
+Y_ok2_3z_2400_0.6,repeated sags,45 C + stored cooling,1,guard 4@41161,1,11.434,-4.38/-4.18/-4.34
+Y_large_1z_5400_0.8,repeated sags,45 C + stored cooling,0,,1,19.417,-1.63/+0.00/+0.00
+rep_ok2_3z_p0.8_3600_20,repeated sags,45 C + stored cooling,0,,1,11.442,-3.72/-3.52/-3.68
+rep_ok2_3z_p0.6_3600_10,repeated sags,45 C + stored cooling,1,guard 4@44281,1,12.300,-2.94/-2.75/-2.91
+stay_nom_3z_p0.6,repeated sags,45 C + stored cooling,0,,1,17.897,-0.78/-1.21/-1.44
+Y_ok3_1z_B_7200_0.8,repeated sags,45 C + stored cooling,0,,1,10.350,-2.35/+0.00/+0.00
+Y_ok2_3z_7200_0.8,repeated sags,45 C + stored cooling,1,guard 4@60055,1,16.682,-0.95/-0.80/-0.94
+Y_ok3_3z_5400_0.6,repeated sags,45 C + stored cooling,1,guard 4@60721,1,16.867,-2.39/-2.09/-2.87
+rep_okn_nom_L_p0.8_3600_20,repeated sags,45 C + stored cooling,0,,1,8.667,-7.82/+0.00/+0.00
+Y_ok3_1z_B_2400_0.6,repeated sags,45 C + stored cooling,1,guard 4@32461,0,9.017,-6.51/+0.00/+0.00
+Y_large_1z_2400_0.6,repeated sags,45 C + stored cooling,1,guard 4@66781,0,18.550,-2.59/+0.00/+0.00
+Y_ok3_1z_B_7200_0.6,repeated sags,45 C + stored cooling,1,guard 4@37261,0,10.350,-2.81/+0.00/+0.00
+rep_ok3_3z_p0.8_3600_20,repeated sags,45 C + stored cooling,1,guard 1@60721,1,16.867,-2.55/-2.33/-3.01
+Y_small_1z_5400_0.6,repeated sags,45 C + stored cooling,1,guard 4@36121,0,10.034,-6.89/+0.00/+0.00
+Y_large_1z_5400_0.6,repeated sags,45 C + stored cooling,1,guard 4@69781,0,19.384,-1.89/+0.00/+0.00
+rep_ok3_3z_p0.6_3600_10,repeated sags,45 C + stored cooling,1,guard 4@60901,1,16.917,-2.56/-2.34/-3.02
+stay_ok3_1z_B_p0.6,repeated sags,45 C + stored cooling,1,guard 1@35475,0,9.854,-3.37/+0.00/+0.00
+Y_small_1z_7200_0.8,repeated sags,45 C + stored cooling,0,,0,12.279,+0.33/+0.00/+0.00
+pause_ok2_3z_p0.8,repeated sags,45 C + stored cooling,0,,1,17.916,-0.05/+0.11/-0.04
+Y_small_1z_2400_0.6,repeated sags,45 C + stored cooling,1,guard 4@33121,0,9.200,-13.01/+0.00/+0.00
+Y_small_1z_2400_0.8,repeated sags,45 C + stored cooling,1,guard 4@40226,0,11.174,-3.41/+0.00/+0.00
+rep_nom_3z_p0.8_1800_10,repeated sags,45 C + stored cooling,0,,1,9.547,+0.35/-0.32/+0.05
+Y_ok2_3z_7200_0.6,repeated sags,45 C + stored cooling,1,guard 4@45961,1,12.767,-3.06/-2.88/-3.03
+Y_large_1z_7200_0.6,repeated sags,45 C + stored cooling,1,guard 4@71581,0,19.884,-1.47/+0.00/+0.00
+Y_small_1z_7200_0.6,repeated sags,45 C + stored cooling,1,guard 4@37921,0,10.534,-4.52/+0.00/+0.00
+stay_okn_nom_L_p0.6,repeated sags,45 C + stored cooling,1,guard 4@32100,0,8.917,-7.33/+0.00/+0.00
+Y_okn_nom_L_5400_0.8,repeated sags,45 C + stored cooling,0,,0,10.758,+0.04/+0.00/+0.00
+Y_ok3_1z_B_2400_0.8,repeated sags,45 C + stored cooling,0,,1,10.351,-3.18/+0.00/+0.00
+Y_nom_3z_5400_0.6,repeated sags,45 C + stored cooling,0,,1,9.550,+0.28/-0.39/+0.13
+Y_nom_3z_2400_0.8,repeated sags,45 C + stored cooling,0,,1,9.577,+0.26/-0.32/+0.09
+Y_okn_nom_L_7200_0.6,repeated sags,45 C + stored cooling,0,,0,10.898,-0.01/+0.00/+0.00
+rep_ok3_3z_p0.8_1800_10,repeated sags,45 C + stored cooling,1,guard 4@59221,1,16.450,-2.65/-2.44/-3.11
+Y_ok3_1z_B_5400_0.8,repeated sags,45 C + stored cooling,0,,1,9.850,-3.48/+0.00/+0.00
+Y_small_1z_5400_0.8,repeated sags,45 C + stored cooling,1,guard 1@41522,0,11.534,-1.34/+0.00/+0.00
+Y_ok3_1z_B_5400_0.6,repeated sags,45 C + stored cooling,1,guard 4@35461,0,9.850,-4.03/+0.00/+0.00
+Y_ok3_3z_7200_0.6,repeated sags,45 C + stored cooling,1,guard 4@62521,1,17.367,-1.90/-1.53/-2.40
+Y_okn_nom_L_2400_0.8,repeated sags,45 C + stored cooling,0,,0,10.969,-0.01/+0.00/+0.00
+Y_ok3_3z_7200_0.8,repeated sags,45 C + stored cooling,1,guard 4@62521,1,17.367,-1.65/-1.26/-2.17
+Y_large_1z_2400_0.8,repeated sags,45 C + stored cooling,0,,1,18.584,-2.39/+0.00/+0.00
+pause_nom_3z_p0.8,repeated sags,45 C + stored cooling,0,,1,9.606,+0.24/-0.23/+0.19
+y_ok3_1z_B_step-9_f600_h_p0.8,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-15_f600_h_p0.8,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-20_f600_h_p0.8,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-20_f1200_h_p0.8,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-40_f1200_h_p0.8,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-15_f600_r_p0.8,slip,"35 C, no cooling",1,guard 4@34920,0,9.700,-3.37/+0.00/+0.00
+y_ok3_1z_B_step-20_f600_r_p0.8,slip,"35 C, no cooling",1,guard 4@34910,0,9.697,-3.37/+0.00/+0.00
+y_ok3_1z_B_step-9_f600_r_p0.8,slip,"35 C, no cooling",1,guard 4@34934,0,9.704,-3.36/+0.00/+0.00
+y_ok3_1z_B_step-40_f1200_r_p0.8,slip,"35 C, no cooling",1,guard 4@34910,0,9.697,-3.37/+0.00/+0.00
+y_ok3_1z_B_step-20_f1200_r_p0.8,slip,"35 C, no cooling",1,guard 4@34927,0,9.702,-3.36/+0.00/+0.00
+V_ok3_1z_B_last100_-12_f600_0.8,slip,"35 C, no cooling",1,guard 4@34925,0,9.701,-3.37/+0.00/+0.00
+V_ok3_1z_B_last100_-12_f600_0.6,slip,"35 C, no cooling",1,guard 4@34874,0,9.687,-3.47/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f600_0.8,slip,"35 C, no cooling",1,guard 4@34910,0,9.697,-3.37/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f600_0.6,slip,"35 C, no cooling",1,guard 4@34874,0,9.687,-3.47/+0.00/+0.00
+V_ok3_1z_B_last100_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@34976,0,9.716,-3.34/+0.00/+0.00
+V_ok3_1z_B_last100_-40_f600_0.6,slip,"35 C, no cooling",1,guard 1@34976,0,9.716,-3.44/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f60_0.8,slip,"35 C, no cooling",1,guard 1@34375,0,9.549,-3.64/+0.00/+0.00
+V_ok3_1z_B_A+300_-12_f600_0.8,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_ok3_1z_B_A+300_-12_f600_0.6,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.29/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f600_0.8,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f600_0.6,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.29/+0.00/+0.00
+V_ok3_1z_B_A+300_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_ok3_1z_B_A+300_-40_f600_0.6,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.29/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f60_0.8,slip,"35 C, no cooling",1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_large_1z_last100_-12_f600_0.8,slip,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_last100_-12_f600_0.6,slip,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.62/+0.00/+0.00
+V_large_1z_last100_-20_f600_0.8,slip,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_last100_-20_f600_0.6,slip,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.62/+0.00/+0.00
+V_large_1z_last100_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_last100_-40_f600_0.6,slip,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.62/+0.00/+0.00
+V_large_1z_last100_-20_f60_0.8,slip,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_A+300_-12_f600_0.8,slip,"35 C, no cooling",1,guard 1@75726,0,21.035,-0.09/+0.00/+0.00
+V_large_1z_A+300_-12_f600_0.6,slip,"35 C, no cooling",1,guard 1@75726,0,21.035,-0.13/+0.00/+0.00
+V_large_1z_A+300_-20_f600_0.8,slip,"35 C, no cooling",1,guard 1@75726,0,21.035,-0.09/+0.00/+0.00
+V_large_1z_A+300_-20_f600_0.6,slip,"35 C, no cooling",1,guard 1@75726,0,21.035,-0.13/+0.00/+0.00
+V_large_1z_A+300_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@75726,0,21.035,-0.09/+0.00/+0.00
+V_large_1z_A+300_-40_f600_0.6,slip,"35 C, no cooling",0,,1,20.868,-0.18/+0.00/+0.00
+V_large_1z_A+300_-20_f60_0.8,slip,"35 C, no cooling",1,guard 1@75125,0,20.868,-0.18/+0.00/+0.00
+V_small_1z_last100_-12_f600_0.8,slip,"35 C, no cooling",1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_last100_-12_f600_0.6,slip,"35 C, no cooling",1,guard 1@35398,0,9.833,-6.22/+0.00/+0.00
+V_small_1z_last100_-20_f600_0.8,slip,"35 C, no cooling",1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_last100_-20_f600_0.6,slip,"35 C, no cooling",1,guard 1@35398,0,9.833,-6.22/+0.00/+0.00
+V_small_1z_last100_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_last100_-40_f600_0.6,slip,"35 C, no cooling",1,guard 1@35398,0,9.833,-6.22/+0.00/+0.00
+V_small_1z_last100_-20_f60_0.8,slip,"35 C, no cooling",1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_A+300_-12_f600_0.8,slip,"35 C, no cooling",1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_small_1z_A+300_-12_f600_0.6,slip,"35 C, no cooling",1,guard 1@41403,0,11.501,-0.35/+0.00/+0.00
+V_small_1z_A+300_-20_f600_0.8,slip,"35 C, no cooling",1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_small_1z_A+300_-20_f600_0.6,slip,"35 C, no cooling",1,guard 1@41403,0,11.501,-0.35/+0.00/+0.00
+V_small_1z_A+300_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_small_1z_A+300_-40_f600_0.6,slip,"35 C, no cooling",1,guard 1@41403,0,11.501,-0.35/+0.00/+0.00
+V_small_1z_A+300_-20_f60_0.8,slip,"35 C, no cooling",1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_okn_nom_L_last100_-12_f600_0.8,slip,"35 C, no cooling",0,,0,10.799,+0.77/+0.00/+0.00
+V_okn_nom_L_last100_-12_f600_0.6,slip,"35 C, no cooling",0,,0,10.927,+0.77/+0.00/+0.00
+V_okn_nom_L_last100_-20_f600_0.8,slip,"35 C, no cooling",1,guard 1@30967,0,8.602,-7.30/+0.00/+0.00
+V_okn_nom_L_last100_-20_f600_0.6,slip,"35 C, no cooling",1,guard 1@30967,0,8.602,-7.54/+0.00/+0.00
+V_okn_nom_L_last100_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@30967,0,8.602,-7.30/+0.00/+0.00
+V_okn_nom_L_last100_-40_f600_0.6,slip,"35 C, no cooling",1,guard 4@30911,0,8.586,-7.58/+0.00/+0.00
+V_okn_nom_L_last100_-20_f60_0.8,slip,"35 C, no cooling",1,guard 1@30967,0,8.602,-7.30/+0.00/+0.00
+V_okn_nom_L_A+300_-12_f600_0.8,slip,"35 C, no cooling",1,guard 1@37197,0,10.332,-0.39/+0.00/+0.00
+V_okn_nom_L_A+300_-12_f600_0.6,slip,"35 C, no cooling",1,guard 1@37077,0,10.299,-0.56/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f600_0.8,slip,"35 C, no cooling",1,guard 1@37197,0,10.332,-0.38/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f600_0.6,slip,"35 C, no cooling",1,guard 1@37077,0,10.299,-0.56/+0.00/+0.00
+V_okn_nom_L_A+300_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@37197,0,10.332,-0.38/+0.00/+0.00
+V_okn_nom_L_A+300_-40_f600_0.6,slip,"35 C, no cooling",1,guard 1@37077,0,10.299,-0.56/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f60_0.8,slip,"35 C, no cooling",1,guard 1@37197,0,10.332,-0.38/+0.00/+0.00
+V_ok3_1z_L_last100_-12_f600_0.8,slip,"35 C, no cooling",1,guard 1@33803,0,9.390,-5.26/+0.00/+0.00
+V_ok3_1z_L_last100_-12_f600_0.6,slip,"35 C, no cooling",1,guard 1@33803,0,9.390,-5.34/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f600_0.8,slip,"35 C, no cooling",1,guard 1@33803,0,9.390,-5.26/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f600_0.6,slip,"35 C, no cooling",1,guard 1@33803,0,9.390,-5.34/+0.00/+0.00
+V_ok3_1z_L_last100_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@33803,0,9.390,-5.26/+0.00/+0.00
+V_ok3_1z_L_last100_-40_f600_0.6,slip,"35 C, no cooling",1,guard 1@33803,0,9.390,-5.34/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f60_0.8,slip,"35 C, no cooling",1,guard 1@33803,0,9.390,-5.26/+0.00/+0.00
+V_ok3_1z_L_A+300_-12_f600_0.8,slip,"35 C, no cooling",1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_1z_L_A+300_-12_f600_0.6,slip,"35 C, no cooling",1,guard 1@40103,0,11.140,-1.29/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f600_0.8,slip,"35 C, no cooling",1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f600_0.6,slip,"35 C, no cooling",1,guard 1@40103,0,11.140,-1.29/+0.00/+0.00
+V_ok3_1z_L_A+300_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_1z_L_A+300_-40_f600_0.6,slip,"35 C, no cooling",1,guard 1@40103,0,11.140,-1.29/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f60_0.8,slip,"35 C, no cooling",1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_3z_last100_-20_f600_0.8,slip,"35 C, no cooling",1,guard 1@60188,1,16.719,-2.29/-2.01/-2.77
+V_ok3_3z_last100_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@60188,1,16.719,-2.29/-2.01/-2.77
+V_ok3_3z_A+300_-20_f600_0.8,slip,"35 C, no cooling",1,guard 1@66488,1,18.469,-0.48/-0.05/-1.04
+V_ok3_3z_A+300_-40_f600_0.8,slip,"35 C, no cooling",1,guard 1@66488,1,18.469,-0.48/-0.05/-1.04
+V_nom_3z_last100_-20_f600_0.8,slip,"35 C, no cooling",0,,1,9.486,+0.28/+0.86/+0.08
+V_nom_3z_last100_-40_f600_0.8,slip,"35 C, no cooling",0,,1,9.593,+0.26/+1.98/+0.08
+V_nom_3z_A+300_-20_f600_0.8,slip,"35 C, no cooling",0,,1,9.551,+0.29/+0.02/+0.10
+V_nom_3z_A+300_-40_f600_0.8,slip,"35 C, no cooling",0,,1,9.529,+0.26/+0.42/-0.10
+a_ok3_1z_B_arrive_0.8_10,one sag,"35 C, no cooling",0,,0,11.651,-0.09/+0.00/+0.00
+a_large_1z_h,one sag,"35 C, no cooling",0,,1,21.202,+0.07/+0.00/+0.00
+a_large_1z_mid_0.8_10,one sag,"35 C, no cooling",0,,1,21.202,+0.03/+0.00/+0.00
+a_ok3_3z_arrive_0.8_10,one sag,"35 C, no cooling",1,guard 1@65684,1,18.246,-0.68/-0.27/-1.24
+a_okn_nom_L_h,one sag,"35 C, no cooling",0,,0,10.489,-0.01/+0.00/+0.00
+a_okn_nom_L_mid_0.8_10,one sag,"35 C, no cooling",0,,0,10.530,-0.01/+0.00/+0.00
+s_ok3_1z_B_arrive_0.8_30,one sag,"35 C, no cooling",1,guard 1@40976,0,11.382,-0.36/+0.00/+0.00
+s_ok3_1z_B_arrive_0_5,one sag,"35 C, no cooling",1,guard 1@40375,0,11.215,-0.56/+0.00/+0.00
+s_ok3_1z_B_arrive_0_20,one sag,"35 C, no cooling",1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+s_ok3_1z_B_mid_0.9_30,one sag,"35 C, no cooling",0,,1,11.549,-0.04/+0.00/+0.00
+s_ok3_1z_B_mid_0.6_30,one sag,"35 C, no cooling",1,guard 1@41575,0,11.549,-0.08/+0.00/+0.00
+s_ok3_1z_B_mid_0_10,one sag,"35 C, no cooling",1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+s_ok3_1z_B_mid_0_30,one sag,"35 C, no cooling",1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+s_ok3_1z_B_last100_0.8_30,one sag,"35 C, no cooling",1,guard 1@34975,0,9.715,-3.35/+0.00/+0.00
+s_ok3_1z_B_last100_0_5,one sag,"35 C, no cooling",1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_ok3_1z_B_last100_0_20,one sag,"35 C, no cooling",1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_large_1z_arrive_0.9_30,one sag,"35 C, no cooling",0,,1,20.868,-0.20/+0.00/+0.00
+s_large_1z_arrive_0.6_30,one sag,"35 C, no cooling",1,guard 1@75125,0,20.868,-0.26/+0.00/+0.00
+s_large_1z_arrive_0_10,one sag,"35 C, no cooling",1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_large_1z_arrive_0_30,one sag,"35 C, no cooling",1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_large_1z_mid_0.8_30,one sag,"35 C, no cooling",1,guard 1@76327,0,21.202,+0.02/+0.00/+0.00
+s_large_1z_mid_0_5,one sag,"35 C, no cooling",0,,1,21.535,+0.12/+0.00/+0.00
+s_large_1z_mid_0_20,one sag,"35 C, no cooling",1,guard 1@76327,0,21.202,-0.07/+0.00/+0.00
+s_large_1z_last100_0.9_30,one sag,"35 C, no cooling",0,,1,19.199,-1.57/+0.00/+0.00
+s_large_1z_last100_0.6_30,one sag,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.62/+0.00/+0.00
+s_large_1z_last100_0_10,one sag,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_large_1z_last100_0_30,one sag,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_10,one sag,"35 C, no cooling",0,,0,10.514,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_30,one sag,"35 C, no cooling",0,,0,10.561,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_10,one sag,"35 C, no cooling",0,,0,10.537,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_30,one sag,"35 C, no cooling",0,,0,10.663,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_10,one sag,"35 C, no cooling",0,,0,10.635,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_30,one sag,"35 C, no cooling",1,guard 1@36487,0,10.135,-1.05/+0.00/+0.00
+s_okn_nom_L_arrive_0_10,one sag,"35 C, no cooling",1,guard 1@36487,0,10.135,-1.27/+0.00/+0.00
+s_okn_nom_L_arrive_0_30,one sag,"35 C, no cooling",1,guard 1@36487,0,10.135,-1.29/+0.00/+0.00
+s_okn_nom_L_mid_0.9_10,one sag,"35 C, no cooling",0,,0,10.508,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.9_30,one sag,"35 C, no cooling",0,,0,10.514,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.8_10,one sag,"35 C, no cooling",0,,0,10.530,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.8_30,one sag,"35 C, no cooling",0,,0,10.534,-0.03/+0.00/+0.00
+s_okn_nom_L_mid_0.6_10,one sag,"35 C, no cooling",0,,0,10.588,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.6_30,one sag,"35 C, no cooling",1,guard 1@37797,0,10.499,-0.17/+0.00/+0.00
+s_okn_nom_L_mid_0_10,one sag,"35 C, no cooling",1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+s_okn_nom_L_mid_0_30,one sag,"35 C, no cooling",1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+s_okn_nom_L_last100_0.9_10,one sag,"35 C, no cooling",0,,0,10.500,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.9_30,one sag,"35 C, no cooling",0,,0,10.629,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_10,one sag,"35 C, no cooling",0,,0,10.563,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_30,one sag,"35 C, no cooling",0,,0,10.819,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.6_10,one sag,"35 C, no cooling",0,,0,10.682,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.6_30,one sag,"35 C, no cooling",0,,0,11.148,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0_10,one sag,"35 C, no cooling",1,guard 4@30889,0,8.580,-7.95/+0.00/+0.00
+s_okn_nom_L_last100_0_30,one sag,"35 C, no cooling",1,guard 4@30889,0,8.580,-7.99/+0.00/+0.00
+s_ok2_3z_arrive_0_10,one sag,"35 C, no cooling",1,guard 4@49171,1,13.659,-0.48/-0.31/-0.49
+s_ok2_3z_mid_0_5,one sag,"35 C, no cooling",1,guard 1@50114,1,13.921,-0.16/+0.02/-0.16
+s_ok2_3z_mid_0_20,one sag,"35 C, no cooling",1,guard 1@50114,1,13.921,-0.16/+0.02/-0.17
+s_ok3_3z_arrive_0_5,one sag,"35 C, no cooling",1,guard 1@65588,1,18.219,-0.75/-0.34/-1.31
+s_ok3_3z_arrive_0_20,one sag,"35 C, no cooling",1,guard 1@65588,1,18.219,-0.76/-0.34/-1.31
+s_ok3_3z_mid_0_10,one sag,"35 C, no cooling",1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+s_ok3_3z_last100_0.8_30,one sag,"35 C, no cooling",1,guard 4@60240,1,16.733,-2.29/-2.01/-2.77
+g_ok3_1z_B_04_0_last100_0.6_5,one sag,"35 C, no cooling",0,,0,9.719,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,9.773,-0.04/+0.00/+0.00
+g_ok3_1z_B_04_0_mid_0.6_5,one sag,"35 C, no cooling",0,,0,9.719,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_last100_0.6_5,one sag,"35 C, no cooling",0,,0,10.495,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,10.535,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_mid_0.6_5,one sag,"35 C, no cooling",0,,0,10.481,-0.05/+0.00/+0.00
+g_ok3_1z_B_6_0_last100_0.6_5,one sag,"35 C, no cooling",0,,0,12.088,+0.25/+0.00/+0.00
+g_ok3_1z_B_6_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,11.715,+0.13/+0.00/+0.00
+g_ok3_1z_B_6_0_mid_0.6_5,one sag,"35 C, no cooling",0,,0,11.665,+0.12/+0.00/+0.00
+g_ok3_1z_B_6_60_last100_0.6_5,one sag,"35 C, no cooling",0,,0,12.159,+0.33/+0.00/+0.00
+g_ok3_1z_B_6_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,11.728,-0.09/+0.00/+0.00
+g_ok3_1z_B_6_60_mid_0.6_5,one sag,"35 C, no cooling",0,,0,11.780,+0.11/+0.00/+0.00
+g_ok3_1z_B_10_0_last100_0.6_5,one sag,"35 C, no cooling",0,,1,17.517,-3.97/+0.00/+0.00
+g_ok3_1z_B_10_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,16.902,-4.22/+0.00/+0.00
+g_ok3_1z_B_10_0_mid_0.6_5,one sag,"35 C, no cooling",0,,1,16.902,-4.20/+0.00/+0.00
+g_ok3_1z_B_10_60_last100_0.6_5,one sag,"35 C, no cooling",0,,1,18.853,-2.82/+0.00/+0.00
+g_ok3_1z_B_10_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,19.436,-2.44/+0.00/+0.00
+g_ok3_1z_B_10_60_mid_0.6_5,one sag,"35 C, no cooling",0,,1,17.736,-3.40/+0.00/+0.00
+g_large_1z_04_0_last100_0.6_5,one sag,"35 C, no cooling",0,,0,13.891,-0.30/+0.00/+0.00
+g_large_1z_04_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,13.726,-0.35/+0.00/+0.00
+g_large_1z_04_0_mid_0.6_5,one sag,"35 C, no cooling",0,,0,13.759,-0.29/+0.00/+0.00
+g_large_1z_04_60_last100_0.6_5,one sag,"35 C, no cooling",0,,0,15.008,-0.07/+0.00/+0.00
+g_large_1z_04_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,14.583,-0.22/+0.00/+0.00
+g_large_1z_04_60_mid_0.6_5,one sag,"35 C, no cooling",0,,0,15.064,-0.02/+0.00/+0.00
+g_large_1z_6_0_last100_0.6_5,one sag,"35 C, no cooling",0,,1,21.485,+0.08/+0.00/+0.00
+g_large_1z_6_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,21.202,+0.06/+0.00/+0.00
+g_large_1z_6_0_mid_0.6_5,one sag,"35 C, no cooling",0,,1,21.202,+0.07/+0.00/+0.00
+g_large_1z_6_60_last100_0.6_5,one sag,"35 C, no cooling",0,,0,21.411,+0.00/+0.00/+0.00
+g_large_1z_6_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,21.331,+0.00/+0.00/+0.00
+g_large_1z_6_60_mid_0.6_5,one sag,"35 C, no cooling",0,,1,20.701,-0.33/+0.00/+0.00
+g_large_1z_10_0_last100_0.6_5,one sag,"35 C, no cooling",0,,1,22.184,-6.77/+0.00/+0.00
+g_large_1z_10_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,22.267,-6.60/+0.00/+0.00
+g_large_1z_10_0_mid_0.6_5,one sag,"35 C, no cooling",0,,1,21.247,-7.48/+0.00/+0.00
+g_large_1z_10_60_last100_0.6_5,one sag,"35 C, no cooling",0,,1,23.200,-5.61/+0.00/+0.00
+g_large_1z_10_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,24.783,-4.32/+0.00/+0.00
+g_large_1z_10_60_mid_0.6_5,one sag,"35 C, no cooling",0,,1,25.367,-3.90/+0.00/+0.00
+g_okn_nom_L_04_0_last100_0.6_5,one sag,"35 C, no cooling",0,,0,10.596,+0.04/+0.00/+0.00
+g_okn_nom_L_04_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,10.634,+0.02/+0.00/+0.00
+g_okn_nom_L_04_0_mid_0.6_5,one sag,"35 C, no cooling",0,,0,10.596,+0.02/+0.00/+0.00
+g_okn_nom_L_04_60_last100_0.6_5,one sag,"35 C, no cooling",0,,0,11.307,+0.00/+0.00/+0.00
+g_okn_nom_L_04_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,11.412,+0.00/+0.00/+0.00
+g_okn_nom_L_04_60_mid_0.6_5,one sag,"35 C, no cooling",0,,0,11.438,+0.00/+0.00/+0.00
+g_okn_nom_L_6_0_last100_0.6_5,one sag,"35 C, no cooling",0,,0,10.424,+0.01/+0.00/+0.00
+g_okn_nom_L_6_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,10.310,-0.02/+0.00/+0.00
+g_okn_nom_L_6_0_mid_0.6_5,one sag,"35 C, no cooling",0,,0,10.297,+0.01/+0.00/+0.00
+g_okn_nom_L_6_60_last100_0.6_5,one sag,"35 C, no cooling",0,,0,10.818,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,10.863,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_mid_0.6_5,one sag,"35 C, no cooling",0,,0,10.848,-0.01/+0.00/+0.00
+g_okn_nom_L_10_0_last100_0.6_5,one sag,"35 C, no cooling",0,,0,16.333,+0.00/+0.00/+0.00
+g_okn_nom_L_10_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,16.088,-0.19/+0.00/+0.00
+g_okn_nom_L_10_0_mid_0.6_5,one sag,"35 C, no cooling",0,,0,16.156,+0.00/+0.00/+0.00
+g_okn_nom_L_10_60_last100_0.6_5,one sag,"35 C, no cooling",0,,0,16.607,-0.02/+0.00/+0.00
+g_okn_nom_L_10_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,16.556,-0.02/+0.00/+0.00
+g_okn_nom_L_10_60_mid_0.6_5,one sag,"35 C, no cooling",0,,0,16.499,-0.02/+0.00/+0.00
+g_ok2_3z_04_0_last100_0.6_5,one sag,"35 C, no cooling",0,,1,11.100,-0.08/+0.03/-0.02
+g_ok2_3z_04_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,11.007,-0.18/-0.07/-0.12
+g_ok2_3z_04_0_mid_0.6_5,one sag,"35 C, no cooling",0,,1,11.074,-0.08/+0.03/-0.02
+g_ok2_3z_04_60_last100_0.6_5,one sag,"35 C, no cooling",0,,0,11.722,-0.06/+0.02/-0.01
+g_ok2_3z_04_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,11.887,-0.06/+0.02/-0.01
+g_ok2_3z_04_60_mid_0.6_5,one sag,"35 C, no cooling",1,guard 2@40630,0,11.286,-0.37/-0.29/-0.32
+g_ok2_3z_6_0_last100_0.6_5,one sag,"35 C, no cooling",0,,1,15.204,-0.05/+0.11/-0.05
+g_ok2_3z_6_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,14.014,-0.06/+0.12/-0.07
+g_ok2_3z_6_0_mid_0.6_5,one sag,"35 C, no cooling",0,,1,13.984,-0.06/+0.11/-0.07
+g_ok2_3z_6_60_last100_0.6_5,one sag,"35 C, no cooling",0,,1,17.903,-0.05/+0.11/-0.04
+g_ok2_3z_6_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,14.280,-0.07/+0.11/-0.07
+g_ok2_3z_6_60_mid_0.6_5,one sag,"35 C, no cooling",0,,1,14.229,-0.07/+0.11/-0.07
+g_ok2_3z_10_0_last100_0.6_5,one sag,"35 C, no cooling",0,,1,31.307,-0.25/-0.04/-0.30
+g_ok2_3z_10_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,32.869,-0.02/+0.19/-0.07
+g_ok2_3z_10_0_mid_0.6_5,one sag,"35 C, no cooling",0,,1,32.834,-0.02/+0.19/-0.07
+g_ok2_3z_10_60_last100_0.6_5,one sag,"35 C, no cooling",0,,1,33.672,-0.03/+0.18/-0.08
+g_ok2_3z_10_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,32.057,-0.17/+0.04/-0.22
+g_ok2_3z_10_60_mid_0.6_5,one sag,"35 C, no cooling",0,,1,32.718,-0.08/+0.13/-0.13
+g_ok3_3z_04_0_last100_0.6_5,one sag,"35 C, no cooling",0,,1,11.055,+0.04/+0.13/-0.13
+g_ok3_3z_04_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,10.903,-0.07/+0.06/-0.23
+g_ok3_3z_04_0_mid_0.6_5,one sag,"35 C, no cooling",0,,1,10.973,+0.03/+0.14/-0.14
+g_ok3_3z_04_60_last100_0.6_5,one sag,"35 C, no cooling",0,,0,11.691,+0.01/+0.08/-0.07
+g_ok3_3z_04_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,11.896,+0.02/+0.08/-0.07
+g_ok3_3z_04_60_mid_0.6_5,one sag,"35 C, no cooling",1,guard 2@40501,1,11.250,-0.24/-0.20/-0.37
+g_ok3_3z_6_0_last100_0.6_5,one sag,"35 C, no cooling",0,,1,19.942,-0.18/+0.13/-0.73
+g_ok3_3z_6_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,17.852,-0.23/+0.21/-0.81
+g_ok3_3z_6_0_mid_0.6_5,one sag,"35 C, no cooling",0,,1,17.784,-0.25/+0.18/-0.84
+g_ok3_3z_6_60_last100_0.6_5,one sag,"35 C, no cooling",0,,1,21.207,-0.15/+0.20/-0.71
+g_ok3_3z_6_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,19.687,-0.22/+0.20/-0.79
+g_ok3_3z_6_60_mid_0.6_5,one sag,"35 C, no cooling",0,,1,19.656,-0.21/+0.20/-0.78
+g_ok3_3z_10_0_last100_0.6_5,one sag,"35 C, no cooling",0,,1,31.082,-0.38/+0.22/-1.30
+g_ok3_3z_10_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,30.408,-0.38/+0.22/-1.31
+g_ok3_3z_10_0_mid_0.6_5,one sag,"35 C, no cooling",0,,1,30.358,-0.38/+0.22/-1.31
+g_ok3_3z_10_60_last100_0.6_5,one sag,"35 C, no cooling",0,,1,31.794,-0.39/+0.21/-1.31
+g_ok3_3z_10_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,29.822,-0.60/+0.00/-1.52
+g_ok3_3z_10_60_mid_0.6_5,one sag,"35 C, no cooling",0,,1,30.322,-0.48/+0.12/-1.40
+g_nom_3z_04_0_last100_0.6_5,one sag,"35 C, no cooling",0,,0,10.126,+0.11/-0.06/+0.01
+g_nom_3z_04_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,10.206,+0.20/-0.25/+0.08
+g_nom_3z_04_0_mid_0.6_5,one sag,"35 C, no cooling",0,,0,10.199,+0.24/-0.21/+0.14
+g_nom_3z_04_60_last100_0.6_5,one sag,"35 C, no cooling",0,,1,11.280,+0.28/-0.26/+0.13
+g_nom_3z_04_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,11.347,+0.28/-0.27/+0.14
+g_nom_3z_04_60_mid_0.6_5,one sag,"35 C, no cooling",0,,1,11.371,+0.28/-0.27/+0.14
+g_nom_3z_6_0_last100_0.6_5,one sag,"35 C, no cooling",0,,1,9.108,+0.16/-0.03/+0.00
+g_nom_3z_6_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,9.147,+0.20/-0.05/+0.01
+g_nom_3z_6_0_mid_0.6_5,one sag,"35 C, no cooling",0,,1,9.109,+0.15/-0.06/+0.00
+g_nom_3z_6_60_last100_0.6_5,one sag,"35 C, no cooling",0,,1,9.873,+0.28/-0.35/+0.05
+g_nom_3z_6_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,9.874,+0.28/-0.38/+0.02
+g_nom_3z_6_60_mid_0.6_5,one sag,"35 C, no cooling",0,,1,9.885,+0.28/-0.37/+0.06
+g_nom_3z_10_0_last100_0.6_5,one sag,"35 C, no cooling",0,,1,15.410,+0.04/-0.19/-0.09
+g_nom_3z_10_0_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,15.480,+0.19/-0.13/+0.00
+g_nom_3z_10_0_mid_0.6_5,one sag,"35 C, no cooling",0,,1,15.411,+0.00/-0.22/-0.10
+g_nom_3z_10_60_last100_0.6_5,one sag,"35 C, no cooling",0,,1,16.084,+0.27/-0.38/+0.03
+g_nom_3z_10_60_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,16.136,+0.27/-0.57/+0.00
+g_nom_3z_10_60_mid_0.6_5,one sag,"35 C, no cooling",0,,1,16.129,+0.28/-0.60/+0.04
+g_nom_3z_6_30_last100_0.8_20,one sag,"35 C, no cooling",0,,1,9.437,+0.24/-0.26/+0.03
+g_nom_3z_6_30_arrive_0.8_10,one sag,"35 C, no cooling",0,,1,9.513,+0.27/-0.28/+0.09
+g_nom_3z_6_30_arrive_0.6_5,one sag,"35 C, no cooling",0,,1,9.517,+0.29/-0.28/+0.06
+g_nom_3z_6_30_mid_0.8_20,one sag,"35 C, no cooling",0,,1,9.514,+0.27/-0.29/+0.06
+g_large_1z_6_0_last100_0.8_20,one sag,"35 C, no cooling",0,,1,19.699,-1.14/+0.00/+0.00
+s_okn_nom_L_arrive_0_5,one sag,"35 C, no cooling",1,guard 1@36487,0,10.135,-1.15/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_20,one sag,"35 C, no cooling",0,,0,10.537,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_20,one sag,"35 C, no cooling",0,,0,10.687,-0.01/+0.00/+0.00
+g_nom_3z_10_60_last100_0.8_20,one sag,"35 C, no cooling",0,,1,16.063,+0.28/-0.54/+0.03
+g_ok3_1z_B_04_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,0,9.745,-0.04/+0.00/+0.00
+s_ok3_3z_arrive_0_10,one sag,"35 C, no cooling",1,guard 1@65588,1,18.219,-0.76/-0.34/-1.31
+s_okn_nom_L_last100_0_20,one sag,"35 C, no cooling",1,guard 4@30889,0,8.580,-7.99/+0.00/+0.00
+g_ok3_1z_B_6_60_last100_0.8_20,one sag,"35 C, no cooling",0,,1,9.549,-3.95/+0.00/+0.00
+s_okn_nom_L_mid_0.6_5,one sag,"35 C, no cooling",0,,0,10.533,-0.01/+0.00/+0.00
+g_ok3_1z_B_04_0_mid_0.8_20,one sag,"35 C, no cooling",0,,0,9.719,-0.05/+0.00/+0.00
+g_ok2_3z_6_0_last100_0.8_20,one sag,"35 C, no cooling",1,guard 1@45018,1,12.505,-1.81/-1.62/-1.80
+g_ok3_3z_10_0_last100_0.8_20,one sag,"35 C, no cooling",1,guard 1@103967,1,28.880,-0.73/-0.13/-1.65
+g_large_1z_04_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,0,13.726,-0.34/+0.00/+0.00
+g_large_1z_04_60_mid_0.8_20,one sag,"35 C, no cooling",0,,1,14.765,-0.13/+0.00/+0.00
+g_ok3_3z_6_60_last100_0.8_20,one sag,"35 C, no cooling",1,guard 4@61460,1,17.072,-2.55/-2.31/-3.02
+g_okn_nom_L_10_0_last100_0.8_20,one sag,"35 C, no cooling",0,,0,16.510,+0.00/+0.00/+0.00
+g_ok3_1z_B_04_60_mid_0.8_20,one sag,"35 C, no cooling",0,,0,10.468,-0.05/+0.00/+0.00
+s_ok3_1z_B_arrive_0_10,one sag,"35 C, no cooling",1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+g_ok3_3z_04_60_last100_0.8_20,one sag,"35 C, no cooling",0,,0,11.705,+0.00/+0.08/-0.08
+s_okn_nom_L_mid_0.8_20,one sag,"35 C, no cooling",0,,0,10.534,-0.03/+0.00/+0.00
+g_ok3_1z_B_6_60_arrive_0.8_20,one sag,"35 C, no cooling",1,guard 1@39776,0,11.049,-0.82/+0.00/+0.00
+s_large_1z_last100_0.8_30,one sag,"35 C, no cooling",0,,1,19.199,-1.59/+0.00/+0.00
+g_ok3_3z_10_60_mid_0.8_20,one sag,"35 C, no cooling",0,,1,30.322,-0.48/+0.13/-1.40
+g_nom_3z_6_60_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,9.905,+0.28/-0.39/+0.07
+g_ok2_3z_6_60_mid_0.8_20,one sag,"35 C, no cooling",0,,1,14.459,-0.06/+0.11/-0.07
+g_okn_nom_L_6_0_last100_0.8_20,one sag,"35 C, no cooling",0,,0,10.553,+0.01/+0.00/+0.00
+g_nom_3z_04_60_last100_0.8_20,one sag,"35 C, no cooling",0,,1,11.234,+0.28/-0.27/+0.12
+g_okn_nom_L_04_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,0,10.613,+0.02/+0.00/+0.00
+s_large_1z_arrive_0.8_30,one sag,"35 C, no cooling",1,guard 1@75125,0,20.868,-0.22/+0.00/+0.00
+s_ok2_3z_last100_0.8_30,one sag,"35 C, no cooling",1,guard 4@43572,1,12.103,-2.42/-2.23/-2.40
+g_okn_nom_L_04_0_mid_0.8_20,one sag,"35 C, no cooling",0,,0,10.596,+0.02/+0.00/+0.00
+g_large_1z_10_0_mid_0.8_20,one sag,"35 C, no cooling",0,,1,21.247,-7.48/+0.00/+0.00
+s_okn_nom_L_last100_0.9_20,one sag,"35 C, no cooling",0,,0,10.565,-0.01/+0.00/+0.00
+g_ok3_1z_B_10_0_last100_0.8_20,one sag,"35 C, no cooling",1,guard 1@55442,0,15.401,-6.45/+0.00/+0.00
+g_large_1z_10_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,21.247,-7.50/+0.00/+0.00
+g_ok3_3z_10_60_last100_0.8_20,one sag,"35 C, no cooling",1,guard 1@101334,1,28.148,-1.01/-0.41/-1.93
+s_ok3_1z_B_arrive_0.6_30,one sag,"35 C, no cooling",1,guard 1@40375,0,11.215,-0.52/+0.00/+0.00
+a_okn_nom_L_arrive_0.8_10,one sag,"35 C, no cooling",0,,0,10.537,-0.01/+0.00/+0.00
+g_ok3_1z_B_6_60_mid_0.8_20,one sag,"35 C, no cooling",1,guard 1@41607,0,11.557,-0.07/+0.00/+0.00
+g_large_1z_6_0_mid_0.8_20,one sag,"35 C, no cooling",0,,1,21.202,+0.07/+0.00/+0.00
+g_okn_nom_L_10_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,0,16.105,-0.15/+0.00/+0.00
+g_ok2_3z_6_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,13.999,-0.06/+0.12/-0.07
+g_ok3_3z_10_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,30.383,-0.38/+0.22/-1.31
+g_nom_3z_04_60_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,11.397,+0.28/-0.27/+0.14
+s_okn_nom_L_arrive_0.8_20,one sag,"35 C, no cooling",0,,0,10.601,-0.01/+0.00/+0.00
+g_ok3_3z_04_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,10.920,-0.05/+0.08/-0.21
+s_large_1z_arrive_0_20,one sag,"35 C, no cooling",1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_ok3_3z_mid_0_5,one sag,"35 C, no cooling",1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+g_ok3_1z_B_04_0_last100_0.8_20,one sag,"35 C, no cooling",0,,0,9.719,-0.04/+0.00/+0.00
+g_nom_3z_10_0_mid_0.8_20,one sag,"35 C, no cooling",0,,1,15.411,+0.00/-0.22/-0.10
+g_ok3_3z_04_0_last100_0.8_20,one sag,"35 C, no cooling",0,,0,11.614,+0.06/+0.13/-0.10
+g_large_1z_04_60_last100_0.8_20,one sag,"35 C, no cooling",0,,0,14.989,-0.14/+0.00/+0.00
+g_large_1z_04_60_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,14.097,-0.44/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_20,one sag,"35 C, no cooling",1,guard 1@36487,0,10.135,-1.05/+0.00/+0.00
+g_nom_3z_04_60_mid_0.8_20,one sag,"35 C, no cooling",0,,1,11.430,+0.29/-0.27/+0.15
+s_okn_nom_L_mid_0.9_5,one sag,"35 C, no cooling",0,,0,10.499,-0.01/+0.00/+0.00
+g_ok2_3z_04_0_mid_0.8_20,one sag,"35 C, no cooling",0,,1,11.074,-0.08/+0.03/-0.02
+s_ok3_1z_B_last100_0.6_30,one sag,"35 C, no cooling",1,guard 4@34874,0,9.687,-3.47/+0.00/+0.00
+g_nom_3z_04_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,10.206,+0.23/-0.22/+0.12
+g_ok3_3z_6_0_mid_0.8_20,one sag,"35 C, no cooling",0,,1,17.784,-0.25/+0.18/-0.84
+s_okn_nom_L_mid_0.6_20,one sag,"35 C, no cooling",1,guard 1@37797,0,10.499,-0.17/+0.00/+0.00
+g_nom_3z_10_60_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,16.140,+0.27/-0.64/+0.03
+s_ok3_3z_mid_0_20,one sag,"35 C, no cooling",1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+g_ok3_1z_B_04_60_last100_0.8_20,one sag,"35 C, no cooling",0,,0,10.550,-0.05/+0.00/+0.00
+s_okn_nom_L_mid_0.9_20,one sag,"35 C, no cooling",0,,0,10.514,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_last100_0.8_20,one sag,"35 C, no cooling",0,,1,8.352,-8.59/+0.00/+0.00
+g_okn_nom_L_04_60_arrive_0.8_20,one sag,"35 C, no cooling",0,,0,11.463,+0.00/+0.00/+0.00
+s_okn_nom_L_mid_0_5,one sag,"35 C, no cooling",1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+g_nom_3z_6_60_last100_0.8_20,one sag,"35 C, no cooling",0,,1,9.818,+0.28/-0.34/+0.04
+g_nom_3z_04_0_last100_0.8_20,one sag,"35 C, no cooling",0,,0,10.178,+0.24/-0.20/+0.12
+g_ok2_3z_04_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,11.023,-0.16/-0.05/-0.09
+g_okn_nom_L_6_60_mid_0.8_20,one sag,"35 C, no cooling",0,,0,10.896,-0.01/+0.00/+0.00
+s_ok3_1z_B_mid_0_5,one sag,"35 C, no cooling",1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+g_ok2_3z_10_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,32.851,-0.02/+0.19/-0.07
+g_ok3_1z_B_6_0_mid_0.8_20,one sag,"35 C, no cooling",0,,0,11.665,+0.12/+0.00/+0.00
+g_ok2_3z_04_60_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,12.042,-0.06/+0.02/-0.01
+g_nom_3z_6_30_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,9.551,+0.29/-0.30/+0.12
+s_large_1z_last100_0_20,one sag,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_ok3_1z_B_mid_0_20,one sag,"35 C, no cooling",1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+g_ok3_3z_6_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,17.830,-0.23/+0.20/-0.81
+g_nom_3z_6_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,9.124,+0.16/-0.07/-0.00
+s_okn_nom_L_arrive_0_20,one sag,"35 C, no cooling",1,guard 1@36487,0,10.135,-1.29/+0.00/+0.00
+g_ok2_3z_10_60_last100_0.8_20,one sag,"35 C, no cooling",1,guard 1@110000,1,30.556,-0.42/-0.20/-0.46
+s_ok3_1z_B_arrive_0.9_30,one sag,"35 C, no cooling",0,,1,11.382,-0.31/+0.00/+0.00
+g_ok3_3z_10_0_mid_0.8_20,one sag,"35 C, no cooling",0,,1,30.358,-0.38/+0.22/-1.31
+s_ok3_1z_B_last100_0.9_30,one sag,"35 C, no cooling",0,,1,9.715,-3.29/+0.00/+0.00
+g_nom_3z_10_0_last100_0.8_20,one sag,"35 C, no cooling",0,,1,15.410,+0.08/-0.16/-0.05
+g_ok3_3z_04_60_mid_0.8_20,one sag,"35 C, no cooling",1,guard 1@41401,1,11.500,-0.15/-0.09/-0.26
+s_ok2_3z_arrive_0_5,one sag,"35 C, no cooling",1,guard 4@49171,1,13.659,-0.46/-0.28/-0.47
+g_large_1z_10_0_last100_0.8_20,one sag,"35 C, no cooling",1,guard 1@71091,0,19.747,-9.53/+0.00/+0.00
+g_ok2_3z_6_0_mid_0.8_20,one sag,"35 C, no cooling",0,,1,13.984,-0.06/+0.11/-0.07
+s_ok3_1z_B_mid_0.8_30,one sag,"35 C, no cooling",1,guard 1@41575,0,11.549,-0.05/+0.00/+0.00
+s_ok3_1z_B_last100_0_10,one sag,"35 C, no cooling",1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+g_ok3_1z_B_10_60_mid_0.8_20,one sag,"35 C, no cooling",0,,1,17.736,-3.39/+0.00/+0.00
+g_ok3_1z_B_10_60_last100_0.8_20,one sag,"35 C, no cooling",1,guard 1@56042,0,15.567,-6.15/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_5,one sag,"35 C, no cooling",0,,0,10.590,+0.07/+0.00/+0.00
+s_okn_nom_L_mid_0_20,one sag,"35 C, no cooling",1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+g_nom_3z_10_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,15.461,+0.16/-0.14/-0.01
+g_large_1z_04_0_last100_0.8_20,one sag,"35 C, no cooling",0,,0,14.032,-0.31/+0.00/+0.00
+g_ok3_1z_B_10_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,16.902,-4.21/+0.00/+0.00
+s_okn_nom_L_last100_0_5,one sag,"35 C, no cooling",0,,0,10.745,-0.01/+0.00/+0.00
+g_okn_nom_L_10_60_last100_0.8_20,one sag,"35 C, no cooling",0,,1,14.104,-8.52/+0.00/+0.00
+g_ok2_3z_10_60_mid_0.8_20,one sag,"35 C, no cooling",1,guard 4@117889,1,32.747,-0.08/+0.14/-0.12
+s_large_1z_mid_0.6_30,one sag,"35 C, no cooling",1,guard 1@76327,0,21.202,-0.02/+0.00/+0.00
+g_nom_3z_6_0_last100_0.8_20,one sag,"35 C, no cooling",0,,1,9.101,+0.18/-0.04/+0.01
+g_okn_nom_L_10_0_mid_0.8_20,one sag,"35 C, no cooling",0,,0,16.156,+0.00/+0.00/+0.00
+g_okn_nom_L_6_0_mid_0.8_20,one sag,"35 C, no cooling",0,,0,10.297,+0.01/+0.00/+0.00
+g_ok3_3z_6_60_arrive_0.8_20,one sag,"35 C, no cooling",1,guard 1@67124,1,18.646,-1.00/-0.61/-1.55
+g_okn_nom_L_6_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,0,10.306,+0.00/+0.00/+0.00
+g_ok2_3z_04_0_last100_0.8_20,one sag,"35 C, no cooling",0,,1,11.137,-0.08/+0.03/-0.02
+s_okn_nom_L_mid_0.8_5,one sag,"35 C, no cooling",0,,0,10.511,-0.01/+0.00/+0.00
+g_ok2_3z_10_60_arrive_0.8_20,one sag,"35 C, no cooling",1,guard 4@115788,1,32.163,-0.16/+0.05/-0.21
+s_large_1z_mid_0_10,one sag,"35 C, no cooling",1,guard 1@76327,0,21.202,-0.06/+0.00/+0.00
+g_nom_3z_6_30_mid_0.6_5,one sag,"35 C, no cooling",0,,1,9.501,+0.26/-0.29/+0.07
+g_large_1z_10_60_mid_0.8_20,one sag,"35 C, no cooling",1,guard 1@90314,0,25.087,-4.05/+0.00/+0.00
+g_large_1z_10_60_last100_0.8_20,one sag,"35 C, no cooling",0,,1,23.084,-5.73/+0.00/+0.00
+s_okn_nom_L_last100_0.9_5,one sag,"35 C, no cooling",0,,0,10.492,-0.01/+0.00/+0.00
+g_large_1z_6_60_mid_0.8_20,one sag,"35 C, no cooling",0,,1,20.701,-0.32/+0.00/+0.00
+g_nom_3z_10_60_mid_0.8_20,one sag,"35 C, no cooling",0,,1,16.158,+0.27/-0.63/+0.05
+s_okn_nom_L_last100_0.6_5,one sag,"35 C, no cooling",0,,0,10.562,-0.01/+0.00/+0.00
+s_ok3_1z_B_arrive_0_30,one sag,"35 C, no cooling",1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+g_ok3_1z_B_6_0_last100_0.8_20,one sag,"35 C, no cooling",1,guard 4@36764,0,10.212,-2.23/+0.00/+0.00
+g_nom_3z_04_0_mid_0.8_20,one sag,"35 C, no cooling",0,,0,10.199,+0.24/-0.21/+0.14
+g_okn_nom_L_10_60_arrive_0.8_20,one sag,"35 C, no cooling",0,,0,16.671,-0.02/+0.00/+0.00
+g_ok3_3z_04_0_mid_0.8_20,one sag,"35 C, no cooling",0,,1,10.973,+0.03/+0.14/-0.14
+g_okn_nom_L_04_0_last100_0.8_20,one sag,"35 C, no cooling",0,,0,10.596,+0.06/+0.00/+0.00
+g_okn_nom_L_04_60_mid_0.8_20,one sag,"35 C, no cooling",0,,0,11.458,-0.03/+0.00/+0.00
+g_nom_3z_6_30_last100_0.6_5,one sag,"35 C, no cooling",0,,1,9.452,+0.24/-0.26/+0.03
+g_large_1z_6_60_last100_0.8_20,one sag,"35 C, no cooling",1,guard 1@66717,0,18.532,-2.24/+0.00/+0.00
+g_ok3_1z_B_10_60_arrive_0.8_20,one sag,"35 C, no cooling",1,guard 1@62048,0,17.236,-3.92/+0.00/+0.00
+s_ok3_1z_B_last100_0_30,one sag,"35 C, no cooling",1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_large_1z_mid_0.9_30,one sag,"35 C, no cooling",0,,1,21.202,+0.04/+0.00/+0.00
+g_large_1z_6_0_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,21.202,+0.06/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_5,one sag,"35 C, no cooling",0,,0,10.513,-0.01/+0.00/+0.00
+g_ok3_1z_B_04_60_arrive_0.8_20,one sag,"35 C, no cooling",0,,0,10.569,-0.05/+0.00/+0.00
+g_large_1z_04_0_mid_0.8_20,one sag,"35 C, no cooling",0,,0,13.759,-0.29/+0.00/+0.00
+g_nom_3z_6_30_last100_0.8_10,one sag,"35 C, no cooling",0,,1,9.451,+0.24/-0.26/+0.03
+s_okn_nom_L_arrive_0.9_5,one sag,"35 C, no cooling",0,,0,10.501,-0.01/+0.00/+0.00
+s_large_1z_last100_0_5,one sag,"35 C, no cooling",1,guard 1@69118,0,19.199,-1.64/+0.00/+0.00
+s_ok2_3z_arrive_0_20,one sag,"35 C, no cooling",1,guard 4@49171,1,13.659,-0.49/-0.31/-0.49
+g_nom_3z_6_30_mid_0.8_10,one sag,"35 C, no cooling",0,,1,9.501,+0.27/-0.28/+0.08
+g_okn_nom_L_6_60_arrive_0.8_20,one sag,"35 C, no cooling",0,,0,10.891,-0.01/+0.00/+0.00
+a_ok3_1z_B_mid_0.8_10,one sag,"35 C, no cooling",0,,1,11.549,-0.05/+0.00/+0.00
+g_ok2_3z_04_60_mid_0.8_20,one sag,"35 C, no cooling",0,,0,11.973,-0.06/+0.02/-0.01
+g_ok3_3z_10_60_arrive_0.8_20,one sag,"35 C, no cooling",1,guard 1@107250,1,29.792,-0.60/+0.00/-1.52
+g_ok2_3z_6_60_last100_0.8_20,one sag,"35 C, no cooling",1,guard 1@41904,0,11.640,-3.23/-3.03/-3.20
+a_ok3_3z_mid_0.8_10,one sag,"35 C, no cooling",0,,1,18.733,-0.25/+0.18/-0.82
+g_ok3_1z_B_10_0_mid_0.8_20,one sag,"35 C, no cooling",0,,1,16.902,-4.20/+0.00/+0.00
+g_ok2_3z_04_60_last100_0.8_20,one sag,"35 C, no cooling",0,,0,11.732,-0.06/+0.02/-0.01
+s_ok2_3z_mid_0_10,one sag,"35 C, no cooling",1,guard 1@50114,1,13.921,-0.16/+0.02/-0.17
+g_ok3_3z_6_0_last100_0.8_20,one sag,"35 C, no cooling",1,guard 4@58762,1,16.323,-1.87/-1.52/-2.38
+g_large_1z_10_60_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,24.419,-4.51/+0.00/+0.00
+g_ok2_3z_10_0_last100_0.8_20,one sag,"35 C, no cooling",1,guard 1@112704,1,31.307,-0.25/-0.04/-0.29
+s_large_1z_arrive_0_5,one sag,"35 C, no cooling",0,,1,21.535,+0.04/+0.00/+0.00
+g_nom_3z_6_60_mid_0.8_20,one sag,"35 C, no cooling",0,,1,9.913,+0.28/-0.39/+0.07
+g_ok2_3z_10_0_mid_0.8_20,one sag,"35 C, no cooling",0,,1,32.834,-0.02/+0.19/-0.07
+g_ok2_3z_6_60_arrive_0.8_20,one sag,"35 C, no cooling",1,guard 1@47718,1,13.255,-0.90/-0.72/-0.90
+s_large_1z_mid_0_30,one sag,"35 C, no cooling",1,guard 1@76327,0,21.202,-0.07/+0.00/+0.00
+g_ok3_3z_6_60_mid_0.8_20,one sag,"35 C, no cooling",1,guard 1@69824,1,19.396,-0.41/-0.00/-0.97
+g_large_1z_6_60_arrive_0.8_20,one sag,"35 C, no cooling",1,guard 1@72719,0,20.200,-0.74/+0.00/+0.00
+g_okn_nom_L_10_60_mid_0.8_20,one sag,"35 C, no cooling",0,,0,16.568,-0.02/+0.00/+0.00
+s_okn_nom_L_last100_0.6_20,one sag,"35 C, no cooling",0,,0,10.923,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_5,one sag,"35 C, no cooling",0,,0,10.500,-0.01/+0.00/+0.00
+g_okn_nom_L_04_60_last100_0.8_20,one sag,"35 C, no cooling",0,,0,11.282,+0.00/+0.00/+0.00
+a_large_1z_arrive_0.8_10,one sag,"35 C, no cooling",0,,1,21.317,+0.05/+0.00/+0.00
+g_nom_3z_6_0_mid_0.8_20,one sag,"35 C, no cooling",0,,1,9.109,+0.15/-0.06/+0.00
+g_ok3_3z_04_60_arrive_0.8_20,one sag,"35 C, no cooling",0,,1,12.417,+0.15/+0.23/+0.07
+g_ok3_1z_B_6_0_arrive_0.8_20,one sag,"35 C, no cooling",1,guard 1@42175,0,11.715,+0.15/+0.00/+0.00
+a_ok3_1z_B_h,one sag,"35 C, no cooling",0,,0,11.661,+0.11/+0.00/+0.00
+a_ok3_3z_h,one sag,"35 C, no cooling",0,,1,18.677,-0.23/+0.19/-0.81
+rep_ok3_1z_B_p0.8_3600_10,repeated sags,"35 C, no cooling",0,,1,10.934,-1.73/+0.00/+0.00
+stay_ok3_1z_B_p0.8,repeated sags,"35 C, no cooling",1,guard 1@34975,0,9.715,-3.35/+0.00/+0.00
+rep_ok3_1z_B_p0.6_1800_10,repeated sags,"35 C, no cooling",1,guard 4@33841,0,9.400,-5.10/+0.00/+0.00
+rep_ok3_1z_B_p0.6_3600_20,repeated sags,"35 C, no cooling",1,guard 1@31975,0,8.882,-5.92/+0.00/+0.00
+pause_ok3_1z_B_p0.6,repeated sags,"35 C, no cooling",1,guard 1@34722,0,9.645,-3.76/+0.00/+0.00
+rep_okn_nom_L_p0.8_3600_10,repeated sags,"35 C, no cooling",0,,0,10.839,-0.01/+0.00/+0.00
+stay_okn_nom_L_p0.8,repeated sags,"35 C, no cooling",0,,1,15.504,+0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_1800_10,repeated sags,"35 C, no cooling",0,,0,12.614,-0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_3600_20,repeated sags,"35 C, no cooling",1,guard 1@32101,0,8.917,-8.28/+0.00/+0.00
+pause_okn_nom_L_p0.6,repeated sags,"35 C, no cooling",0,,0,11.136,-0.01/+0.00/+0.00
+rep_ok2_3z_p0.8_3600_10,repeated sags,"35 C, no cooling",1,guard 4@44341,1,12.317,-2.78/-2.60/-2.76
+stay_ok2_3z_p0.8,repeated sags,"35 C, no cooling",1,guard 4@43572,1,12.103,-2.42/-2.23/-2.40
+rep_ok2_3z_p0.6_1800_10,repeated sags,"35 C, no cooling",1,guard 4@42481,1,11.800,-3.47/-3.27/-3.44
+rep_ok2_3z_p0.6_3600_20,repeated sags,"35 C, no cooling",1,guard 4@40475,1,11.243,-3.99/-3.79/-3.96
+pause_ok2_3z_p0.6,repeated sags,"35 C, no cooling",1,guard 1@43389,1,12.053,-3.10/-2.91/-3.08
+rep_ok3_3z_p0.8_3600_10,repeated sags,"35 C, no cooling",1,guard 4@61021,1,16.950,-2.47/-2.25/-2.94
+stay_ok3_3z_p0.8,repeated sags,"35 C, no cooling",1,guard 4@60240,1,16.733,-2.29/-2.01/-2.77
+rep_ok3_3z_p0.6_1800_10,repeated sags,"35 C, no cooling",1,guard 4@57164,1,15.879,-2.81/-2.62/-3.27
+rep_ok3_3z_p0.6_3600_20,repeated sags,"35 C, no cooling",1,guard 4@57164,1,15.879,-2.81/-2.62/-3.28
+pause_ok3_3z_p0.6,repeated sags,"35 C, no cooling",1,guard 4@60109,1,16.697,-2.39/-2.06/-2.87
+rep_nom_3z_p0.8_3600_10,repeated sags,"35 C, no cooling",0,,1,9.470,+0.26/-0.28/+0.08
+stay_nom_3z_p0.8,repeated sags,"35 C, no cooling",0,,1,9.537,+0.28/-0.60/+0.02
+rep_nom_3z_p0.6_1800_10,repeated sags,"35 C, no cooling",0,,1,9.656,+0.26/-0.49/-0.05
+rep_nom_3z_p0.6_3600_20,repeated sags,"35 C, no cooling",0,,1,9.824,+0.24/-0.56/+0.26
+pause_nom_3z_p0.6,repeated sags,"35 C, no cooling",0,,1,9.636,+0.26/-0.29/+0.22
+Y_okn_nom_L_5400_0.6,repeated sags,"35 C, no cooling",0,,0,11.121,+0.08/+0.00/+0.00
+rep_ok3_1z_B_p0.8_1800_10,repeated sags,"35 C, no cooling",0,,1,10.434,-3.00/+0.00/+0.00
+Y_nom_3z_2400_0.6,repeated sags,"35 C, no cooling",0,,1,9.529,+0.26/-0.54/-0.02
+stay_ok2_3z_p0.6,repeated sags,"35 C, no cooling",1,guard 4@43542,1,12.095,-2.48/-2.29/-2.47
+stay_ok3_3z_p0.6,repeated sags,"35 C, no cooling",1,guard 4@60129,1,16.703,-2.33/-2.05/-2.81
+pause_ok3_3z_p0.8,repeated sags,"35 C, no cooling",1,guard 4@60193,1,16.720,-2.34/-2.01/-2.83
+Y_nom_3z_7200_0.8,repeated sags,"35 C, no cooling",0,,1,9.455,+0.25/-0.27/+0.05
+pause_ok3_1z_B_p0.8,repeated sags,"35 C, no cooling",1,guard 1@35323,0,9.812,-3.47/+0.00/+0.00
+Y_ok3_3z_5400_0.8,repeated sags,"35 C, no cooling",1,guard 4@55101,1,15.306,-2.97/-2.81/-3.44
+Y_ok2_3z_5400_0.6,repeated sags,"35 C, no cooling",1,guard 4@44161,1,12.267,-3.53/-3.35/-3.50
+Y_ok3_3z_2400_0.6,repeated sags,"35 C, no cooling",1,guard 4@55078,1,15.299,-2.98/-2.81/-3.45
+rep_okn_nom_L_p0.8_1800_10,repeated sags,"35 C, no cooling",0,,0,11.270,-0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_3600_10,repeated sags,"35 C, no cooling",0,,0,11.315,-0.00/+0.00/+0.00
+Y_large_1z_7200_0.8,repeated sags,"35 C, no cooling",1,guard 1@64318,0,17.866,-2.99/+0.00/+0.00
+Y_ok2_3z_5400_0.8,repeated sags,"35 C, no cooling",1,guard 4@65571,1,18.214,-0.68/-0.51/-0.66
+rep_ok2_3z_p0.8_1800_10,repeated sags,"35 C, no cooling",1,guard 4@42541,1,11.817,-3.25/-3.05/-3.22
+Y_nom_3z_7200_0.6,repeated sags,"35 C, no cooling",0,,0,9.480,+0.29/-0.30/+0.18
+pause_okn_nom_L_p0.8,repeated sags,"35 C, no cooling",0,,0,10.743,-0.01/+0.00/+0.00
+rep_nom_3z_p0.6_3600_10,repeated sags,"35 C, no cooling",0,,1,9.573,+0.35/-0.27/+0.22
+Y_okn_nom_L_7200_0.8,repeated sags,"35 C, no cooling",0,,0,10.694,-0.01/+0.00/+0.00
+rep_nom_3z_p0.8_3600_20,repeated sags,"35 C, no cooling",0,,1,9.563,+0.35/-0.27/+0.15
+rep_ok3_1z_B_p0.8_3600_20,repeated sags,"35 C, no cooling",0,,1,8.882,-5.79/+0.00/+0.00
+Y_ok3_3z_2400_0.8,repeated sags,"35 C, no cooling",1,guard 4@55101,1,15.306,-2.97/-2.81/-3.44
+Y_okn_nom_L_2400_0.6,repeated sags,"35 C, no cooling",1,guard 1@33122,0,9.201,-7.41/+0.00/+0.00
+Y_ok2_3z_2400_0.8,repeated sags,"35 C, no cooling",1,guard 1@50462,1,14.017,-2.69/-2.52/-2.67
+Y_nom_3z_5400_0.8,repeated sags,"35 C, no cooling",0,,1,9.497,+0.27/-0.29/+0.07
+rep_ok3_1z_B_p0.6_3600_10,repeated sags,"35 C, no cooling",1,guard 4@35641,0,9.900,-3.92/+0.00/+0.00
+Y_ok2_3z_2400_0.6,repeated sags,"35 C, no cooling",1,guard 4@41161,1,11.434,-4.38/-4.18/-4.34
+Y_large_1z_5400_0.8,repeated sags,"35 C, no cooling",1,guard 1@64318,0,17.866,-2.99/+0.00/+0.00
+rep_ok2_3z_p0.8_3600_20,repeated sags,"35 C, no cooling",1,guard 4@40765,1,11.324,-3.84/-3.64/-3.81
+rep_ok2_3z_p0.6_3600_10,repeated sags,"35 C, no cooling",1,guard 4@44281,1,12.300,-2.94/-2.75/-2.91
+stay_nom_3z_p0.6,repeated sags,"35 C, no cooling",0,,1,17.897,-0.78/-1.21/-1.44
+Y_ok3_1z_B_7200_0.8,repeated sags,"35 C, no cooling",0,,1,10.350,-2.35/+0.00/+0.00
+Y_ok2_3z_7200_0.8,repeated sags,"35 C, no cooling",1,guard 4@60055,1,16.682,-0.95/-0.80/-0.94
+Y_ok3_3z_5400_0.6,repeated sags,"35 C, no cooling",1,guard 4@55078,1,15.299,-2.98/-2.81/-3.45
+rep_okn_nom_L_p0.8_3600_20,repeated sags,"35 C, no cooling",0,,1,8.667,-7.82/+0.00/+0.00
+Y_ok3_1z_B_2400_0.6,repeated sags,"35 C, no cooling",1,guard 4@32461,0,9.017,-6.51/+0.00/+0.00
+Y_large_1z_2400_0.6,repeated sags,"35 C, no cooling",1,guard 1@64318,0,17.866,-3.04/+0.00/+0.00
+Y_ok3_1z_B_7200_0.6,repeated sags,"35 C, no cooling",1,guard 4@37261,0,10.350,-2.81/+0.00/+0.00
+rep_ok3_3z_p0.8_3600_20,repeated sags,"35 C, no cooling",1,guard 4@57329,1,15.925,-2.79/-2.60/-3.25
+Y_small_1z_5400_0.6,repeated sags,"35 C, no cooling",1,guard 1@30487,0,8.469,-19.01/+0.00/+0.00
+Y_large_1z_5400_0.6,repeated sags,"35 C, no cooling",1,guard 1@64318,0,17.866,-3.04/+0.00/+0.00
+rep_ok3_3z_p0.6_3600_10,repeated sags,"35 C, no cooling",1,guard 4@57164,1,15.879,-2.81/-2.62/-3.27
+stay_ok3_1z_B_p0.6,repeated sags,"35 C, no cooling",1,guard 4@34874,0,9.687,-3.47/+0.00/+0.00
+Y_small_1z_7200_0.8,repeated sags,"35 C, no cooling",0,,0,12.279,+0.33/+0.00/+0.00
+pause_ok2_3z_p0.8,repeated sags,"35 C, no cooling",1,guard 4@43572,1,12.103,-3.01/-2.81/-2.98
+Y_small_1z_2400_0.6,repeated sags,"35 C, no cooling",1,guard 1@30487,0,8.469,-19.01/+0.00/+0.00
+Y_small_1z_2400_0.8,repeated sags,"35 C, no cooling",1,guard 4@40226,0,11.174,-3.41/+0.00/+0.00
+rep_nom_3z_p0.8_1800_10,repeated sags,"35 C, no cooling",0,,1,9.547,+0.35/-0.32/+0.05
+Y_ok2_3z_7200_0.6,repeated sags,"35 C, no cooling",1,guard 4@45961,1,12.767,-3.06/-2.88/-3.03
+Y_large_1z_7200_0.6,repeated sags,"35 C, no cooling",1,guard 1@64318,0,17.866,-3.04/+0.00/+0.00
+Y_small_1z_7200_0.6,repeated sags,"35 C, no cooling",1,guard 1@30487,0,8.469,-19.01/+0.00/+0.00
+stay_okn_nom_L_p0.6,repeated sags,"35 C, no cooling",1,guard 4@32100,0,8.917,-7.33/+0.00/+0.00
+Y_okn_nom_L_5400_0.8,repeated sags,"35 C, no cooling",0,,0,10.758,+0.04/+0.00/+0.00
+Y_ok3_1z_B_2400_0.8,repeated sags,"35 C, no cooling",0,,1,10.351,-3.18/+0.00/+0.00
+Y_nom_3z_5400_0.6,repeated sags,"35 C, no cooling",0,,1,9.550,+0.28/-0.39/+0.13
+Y_nom_3z_2400_0.8,repeated sags,"35 C, no cooling",0,,1,9.577,+0.26/-0.32/+0.09
+Y_okn_nom_L_7200_0.6,repeated sags,"35 C, no cooling",0,,0,10.898,-0.01/+0.00/+0.00
+rep_ok3_3z_p0.8_1800_10,repeated sags,"35 C, no cooling",1,guard 4@59221,1,16.450,-2.65/-2.44/-3.11
+Y_ok3_1z_B_5400_0.8,repeated sags,"35 C, no cooling",0,,1,9.850,-3.48/+0.00/+0.00
+Y_small_1z_5400_0.8,repeated sags,"35 C, no cooling",1,guard 1@41522,0,11.534,-1.34/+0.00/+0.00
+Y_ok3_1z_B_5400_0.6,repeated sags,"35 C, no cooling",1,guard 4@35461,0,9.850,-4.03/+0.00/+0.00
+Y_ok3_3z_7200_0.6,repeated sags,"35 C, no cooling",1,guard 4@55078,1,15.299,-2.98/-2.81/-3.45
+Y_okn_nom_L_2400_0.8,repeated sags,"35 C, no cooling",0,,0,10.969,-0.01/+0.00/+0.00
+Y_ok3_3z_7200_0.8,repeated sags,"35 C, no cooling",1,guard 4@55101,1,15.306,-2.97/-2.81/-3.44
+Y_large_1z_2400_0.8,repeated sags,"35 C, no cooling",1,guard 1@64318,0,17.866,-2.99/+0.00/+0.00
+pause_nom_3z_p0.8,repeated sags,"35 C, no cooling",0,,1,9.606,+0.24/-0.23/+0.19
+y_ok3_1z_B_step-9_f600_h_p0.8,slip,final,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-15_f600_h_p0.8,slip,final,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-20_f600_h_p0.8,slip,final,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-20_f1200_h_p0.8,slip,final,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-40_f1200_h_p0.8,slip,final,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+y_ok3_1z_B_step-15_f600_r_p0.8,slip,final,1,guard 4@34920,0,9.700,-3.37/+0.00/+0.00
+y_ok3_1z_B_step-20_f600_r_p0.8,slip,final,1,guard 4@34910,0,9.697,-3.37/+0.00/+0.00
+y_ok3_1z_B_step-9_f600_r_p0.8,slip,final,1,guard 4@34934,0,9.704,-3.36/+0.00/+0.00
+y_ok3_1z_B_step-40_f1200_r_p0.8,slip,final,1,guard 4@34910,0,9.697,-3.37/+0.00/+0.00
+y_ok3_1z_B_step-20_f1200_r_p0.8,slip,final,1,guard 4@34927,0,9.702,-3.36/+0.00/+0.00
+V_ok3_1z_B_last100_-12_f600_0.8,slip,final,1,guard 4@34925,0,9.701,-3.37/+0.00/+0.00
+V_ok3_1z_B_last100_-12_f600_0.6,slip,final,1,guard 4@34874,0,9.687,-3.47/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f600_0.8,slip,final,1,guard 4@34910,0,9.697,-3.37/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f600_0.6,slip,final,1,guard 4@34874,0,9.687,-3.47/+0.00/+0.00
+V_ok3_1z_B_last100_-40_f600_0.8,slip,final,1,guard 1@34976,0,9.716,-3.34/+0.00/+0.00
+V_ok3_1z_B_last100_-40_f600_0.6,slip,final,1,guard 1@34976,0,9.716,-3.44/+0.00/+0.00
+V_ok3_1z_B_last100_-20_f60_0.8,slip,final,1,guard 1@34375,0,9.549,-3.64/+0.00/+0.00
+V_ok3_1z_B_A+300_-12_f600_0.8,slip,final,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_ok3_1z_B_A+300_-12_f600_0.6,slip,final,0,,0,12.295,+0.33/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f600_0.8,slip,final,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f600_0.6,slip,final,1,guard 1@40975,0,11.382,-0.29/+0.00/+0.00
+V_ok3_1z_B_A+300_-40_f600_0.8,slip,final,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_ok3_1z_B_A+300_-40_f600_0.6,slip,final,1,guard 1@40975,0,11.382,-0.29/+0.00/+0.00
+V_ok3_1z_B_A+300_-20_f60_0.8,slip,final,1,guard 1@40975,0,11.382,-0.27/+0.00/+0.00
+V_large_1z_last100_-12_f600_0.8,slip,final,1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_last100_-12_f600_0.6,slip,final,1,guard 1@69118,0,19.199,-1.62/+0.00/+0.00
+V_large_1z_last100_-20_f600_0.8,slip,final,1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_last100_-20_f600_0.6,slip,final,1,guard 1@69118,0,19.199,-1.62/+0.00/+0.00
+V_large_1z_last100_-40_f600_0.8,slip,final,1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_last100_-40_f600_0.6,slip,final,1,guard 1@69118,0,19.199,-1.62/+0.00/+0.00
+V_large_1z_last100_-20_f60_0.8,slip,final,1,guard 1@69118,0,19.199,-1.59/+0.00/+0.00
+V_large_1z_A+300_-12_f600_0.8,slip,final,1,guard 1@75726,0,21.035,-0.09/+0.00/+0.00
+V_large_1z_A+300_-12_f600_0.6,slip,final,1,guard 1@75726,0,21.035,-0.13/+0.00/+0.00
+V_large_1z_A+300_-20_f600_0.8,slip,final,1,guard 1@75726,0,21.035,-0.09/+0.00/+0.00
+V_large_1z_A+300_-20_f600_0.6,slip,final,1,guard 1@75726,0,21.035,-0.13/+0.00/+0.00
+V_large_1z_A+300_-40_f600_0.8,slip,final,1,guard 1@75726,0,21.035,-0.09/+0.00/+0.00
+V_large_1z_A+300_-40_f600_0.6,slip,final,0,,1,20.868,-0.18/+0.00/+0.00
+V_large_1z_A+300_-20_f60_0.8,slip,final,1,guard 1@75125,0,20.868,-0.18/+0.00/+0.00
+V_small_1z_last100_-12_f600_0.8,slip,final,1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_last100_-12_f600_0.6,slip,final,1,guard 1@35398,0,9.833,-6.22/+0.00/+0.00
+V_small_1z_last100_-20_f600_0.8,slip,final,1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_last100_-20_f600_0.6,slip,final,1,guard 1@35398,0,9.833,-6.22/+0.00/+0.00
+V_small_1z_last100_-40_f600_0.8,slip,final,1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_last100_-40_f600_0.6,slip,final,1,guard 1@35398,0,9.833,-6.22/+0.00/+0.00
+V_small_1z_last100_-20_f60_0.8,slip,final,1,guard 1@35398,0,9.833,-6.02/+0.00/+0.00
+V_small_1z_A+300_-12_f600_0.8,slip,final,1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_small_1z_A+300_-12_f600_0.6,slip,final,1,guard 1@41403,0,11.501,-0.35/+0.00/+0.00
+V_small_1z_A+300_-20_f600_0.8,slip,final,1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_small_1z_A+300_-20_f600_0.6,slip,final,1,guard 1@41403,0,11.501,-0.35/+0.00/+0.00
+V_small_1z_A+300_-40_f600_0.8,slip,final,1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_small_1z_A+300_-40_f600_0.6,slip,final,1,guard 1@41403,0,11.501,-0.35/+0.00/+0.00
+V_small_1z_A+300_-20_f60_0.8,slip,final,1,guard 1@41403,0,11.501,-0.31/+0.00/+0.00
+V_okn_nom_L_last100_-12_f600_0.8,slip,final,0,,0,10.799,+0.77/+0.00/+0.00
+V_okn_nom_L_last100_-12_f600_0.6,slip,final,0,,0,10.927,+0.77/+0.00/+0.00
+V_okn_nom_L_last100_-20_f600_0.8,slip,final,1,guard 1@30967,0,8.602,-7.30/+0.00/+0.00
+V_okn_nom_L_last100_-20_f600_0.6,slip,final,1,guard 1@30967,0,8.602,-7.54/+0.00/+0.00
+V_okn_nom_L_last100_-40_f600_0.8,slip,final,1,guard 1@30967,0,8.602,-7.30/+0.00/+0.00
+V_okn_nom_L_last100_-40_f600_0.6,slip,final,1,guard 4@30911,0,8.586,-7.58/+0.00/+0.00
+V_okn_nom_L_last100_-20_f60_0.8,slip,final,1,guard 1@30967,0,8.602,-7.30/+0.00/+0.00
+V_okn_nom_L_A+300_-12_f600_0.8,slip,final,1,guard 1@37197,0,10.332,-0.39/+0.00/+0.00
+V_okn_nom_L_A+300_-12_f600_0.6,slip,final,1,guard 1@37077,0,10.299,-0.56/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f600_0.8,slip,final,1,guard 1@37197,0,10.332,-0.38/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f600_0.6,slip,final,1,guard 1@37077,0,10.299,-0.56/+0.00/+0.00
+V_okn_nom_L_A+300_-40_f600_0.8,slip,final,1,guard 1@37197,0,10.332,-0.38/+0.00/+0.00
+V_okn_nom_L_A+300_-40_f600_0.6,slip,final,1,guard 1@37077,0,10.299,-0.56/+0.00/+0.00
+V_okn_nom_L_A+300_-20_f60_0.8,slip,final,1,guard 1@37197,0,10.332,-0.38/+0.00/+0.00
+V_ok3_1z_L_last100_-12_f600_0.8,slip,final,1,guard 1@33803,0,9.390,-5.26/+0.00/+0.00
+V_ok3_1z_L_last100_-12_f600_0.6,slip,final,0,,1,12.333,-0.13/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f600_0.8,slip,final,1,guard 1@33803,0,9.390,-5.26/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f600_0.6,slip,final,1,guard 1@33803,0,9.390,-5.34/+0.00/+0.00
+V_ok3_1z_L_last100_-40_f600_0.8,slip,final,1,guard 1@33803,0,9.390,-5.26/+0.00/+0.00
+V_ok3_1z_L_last100_-40_f600_0.6,slip,final,1,guard 1@33803,0,9.390,-5.34/+0.00/+0.00
+V_ok3_1z_L_last100_-20_f60_0.8,slip,final,1,guard 1@33803,0,9.390,-5.26/+0.00/+0.00
+V_ok3_1z_L_A+300_-12_f600_0.8,slip,final,1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_1z_L_A+300_-12_f600_0.6,slip,final,1,guard 1@40103,0,11.140,-1.29/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f600_0.8,slip,final,1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f600_0.6,slip,final,1,guard 1@40103,0,11.140,-1.29/+0.00/+0.00
+V_ok3_1z_L_A+300_-40_f600_0.8,slip,final,1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_1z_L_A+300_-40_f600_0.6,slip,final,1,guard 1@40103,0,11.140,-1.29/+0.00/+0.00
+V_ok3_1z_L_A+300_-20_f60_0.8,slip,final,1,guard 1@40103,0,11.140,-1.25/+0.00/+0.00
+V_ok3_3z_last100_-20_f600_0.8,slip,final,1,guard 1@60188,1,16.719,-2.29/-2.01/-2.77
+V_ok3_3z_last100_-40_f600_0.8,slip,final,1,guard 1@60188,1,16.719,-2.29/-2.01/-2.77
+V_ok3_3z_A+300_-20_f600_0.8,slip,final,1,guard 1@66488,1,18.469,-0.48/-0.05/-1.04
+V_ok3_3z_A+300_-40_f600_0.8,slip,final,1,guard 1@66488,1,18.469,-0.48/-0.05/-1.04
+V_nom_3z_last100_-20_f600_0.8,slip,final,0,,1,9.486,+0.28/+0.86/+0.08
+V_nom_3z_last100_-40_f600_0.8,slip,final,0,,1,9.593,+0.26/+1.98/+0.08
+V_nom_3z_A+300_-20_f600_0.8,slip,final,0,,1,9.551,+0.29/+0.02/+0.10
+V_nom_3z_A+300_-40_f600_0.8,slip,final,0,,1,9.529,+0.26/+0.42/-0.10
+a_ok3_1z_B_arrive_0.8_10,one sag,final,0,,0,11.651,-0.09/+0.00/+0.00
+a_large_1z_h,one sag,final,0,,1,21.202,+0.07/+0.00/+0.00
+a_large_1z_mid_0.8_10,one sag,final,0,,1,21.202,+0.03/+0.00/+0.00
+a_ok3_3z_arrive_0.8_10,one sag,final,0,,1,18.911,-0.24/+0.17/-0.81
+a_okn_nom_L_h,one sag,final,0,,0,10.489,-0.01/+0.00/+0.00
+a_okn_nom_L_mid_0.8_10,one sag,final,0,,0,10.530,-0.01/+0.00/+0.00
+s_ok3_1z_B_arrive_0.8_30,one sag,final,0,,0,12.252,+0.11/+0.00/+0.00
+s_ok3_1z_B_arrive_0_5,one sag,final,1,guard 1@40375,0,11.215,-0.56/+0.00/+0.00
+s_ok3_1z_B_arrive_0_20,one sag,final,1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+s_ok3_1z_B_mid_0.9_30,one sag,final,0,,1,11.549,-0.04/+0.00/+0.00
+s_ok3_1z_B_mid_0.6_30,one sag,final,0,,1,11.549,-0.08/+0.00/+0.00
+s_ok3_1z_B_mid_0_10,one sag,final,1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+s_ok3_1z_B_mid_0_30,one sag,final,1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+s_ok3_1z_B_last100_0.8_30,one sag,final,0,,0,12.484,+0.11/+0.00/+0.00
+s_ok3_1z_B_last100_0_5,one sag,final,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_ok3_1z_B_last100_0_20,one sag,final,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_large_1z_arrive_0.9_30,one sag,final,0,,1,20.868,-0.20/+0.00/+0.00
+s_large_1z_arrive_0.6_30,one sag,final,0,,1,21.999,+0.00/+0.00/+0.00
+s_large_1z_arrive_0_10,one sag,final,1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_large_1z_arrive_0_30,one sag,final,1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_large_1z_mid_0.8_30,one sag,final,0,,1,21.202,+0.02/+0.00/+0.00
+s_large_1z_mid_0_5,one sag,final,0,,1,21.535,+0.12/+0.00/+0.00
+s_large_1z_mid_0_20,one sag,final,1,guard 1@76327,0,21.202,-0.07/+0.00/+0.00
+s_large_1z_last100_0.9_30,one sag,final,0,,1,19.199,-1.57/+0.00/+0.00
+s_large_1z_last100_0.6_30,one sag,final,0,,1,22.800,+0.02/+0.00/+0.00
+s_large_1z_last100_0_10,one sag,final,1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_large_1z_last100_0_30,one sag,final,1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_10,one sag,final,0,,0,10.514,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_30,one sag,final,0,,0,10.561,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_10,one sag,final,0,,0,10.537,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_30,one sag,final,0,,0,10.663,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_10,one sag,final,0,,0,10.635,-0.01/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_30,one sag,final,1,guard 4@37800,0,10.500,-0.75/+0.00/+0.00
+s_okn_nom_L_arrive_0_10,one sag,final,1,guard 1@36487,0,10.135,-1.27/+0.00/+0.00
+s_okn_nom_L_arrive_0_30,one sag,final,1,guard 1@36487,0,10.135,-1.29/+0.00/+0.00
+s_okn_nom_L_mid_0.9_10,one sag,final,0,,0,10.508,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.9_30,one sag,final,0,,0,10.514,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.8_10,one sag,final,0,,0,10.530,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.8_30,one sag,final,0,,0,10.534,-0.03/+0.00/+0.00
+s_okn_nom_L_mid_0.6_10,one sag,final,0,,0,10.588,-0.01/+0.00/+0.00
+s_okn_nom_L_mid_0.6_30,one sag,final,0,,0,10.534,-0.15/+0.00/+0.00
+s_okn_nom_L_mid_0_10,one sag,final,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+s_okn_nom_L_mid_0_30,one sag,final,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+s_okn_nom_L_last100_0.9_10,one sag,final,0,,0,10.500,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.9_30,one sag,final,0,,0,10.629,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_10,one sag,final,0,,0,10.563,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_30,one sag,final,0,,0,10.819,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.6_10,one sag,final,0,,0,10.682,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.6_30,one sag,final,0,,0,11.148,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0_10,one sag,final,1,guard 4@30889,0,8.580,-7.95/+0.00/+0.00
+s_okn_nom_L_last100_0_30,one sag,final,1,guard 4@30889,0,8.580,-7.99/+0.00/+0.00
+s_ok2_3z_arrive_0_10,one sag,final,1,guard 4@49171,1,13.659,-0.48/-0.31/-0.49
+s_ok2_3z_mid_0_5,one sag,final,1,guard 1@50114,1,13.921,-0.16/+0.02/-0.16
+s_ok2_3z_mid_0_20,one sag,final,1,guard 1@50114,1,13.921,-0.16/+0.02/-0.17
+s_ok3_3z_arrive_0_5,one sag,final,1,guard 1@65588,1,18.219,-0.75/-0.34/-1.31
+s_ok3_3z_arrive_0_20,one sag,final,1,guard 1@65588,1,18.219,-0.76/-0.34/-1.31
+s_ok3_3z_mid_0_10,one sag,final,1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+s_ok3_3z_last100_0.8_30,one sag,final,0,,1,17.117,-2.16/-1.85/-2.64
+g_ok3_1z_B_04_0_last100_0.6_5,one sag,final,0,,0,9.719,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_0_arrive_0.6_5,one sag,final,0,,0,9.773,-0.04/+0.00/+0.00
+g_ok3_1z_B_04_0_mid_0.6_5,one sag,final,0,,0,9.719,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_last100_0.6_5,one sag,final,0,,0,10.495,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_arrive_0.6_5,one sag,final,0,,0,10.535,-0.05/+0.00/+0.00
+g_ok3_1z_B_04_60_mid_0.6_5,one sag,final,0,,0,10.481,-0.05/+0.00/+0.00
+g_ok3_1z_B_6_0_last100_0.6_5,one sag,final,0,,0,12.088,+0.25/+0.00/+0.00
+g_ok3_1z_B_6_0_arrive_0.6_5,one sag,final,0,,1,11.715,+0.13/+0.00/+0.00
+g_ok3_1z_B_6_0_mid_0.6_5,one sag,final,0,,0,11.665,+0.12/+0.00/+0.00
+g_ok3_1z_B_6_60_last100_0.6_5,one sag,final,0,,0,12.159,+0.33/+0.00/+0.00
+g_ok3_1z_B_6_60_arrive_0.6_5,one sag,final,0,,0,11.728,-0.09/+0.00/+0.00
+g_ok3_1z_B_6_60_mid_0.6_5,one sag,final,0,,0,11.780,+0.11/+0.00/+0.00
+g_ok3_1z_B_10_0_last100_0.6_5,one sag,final,0,,1,17.517,-3.97/+0.00/+0.00
+g_ok3_1z_B_10_0_arrive_0.6_5,one sag,final,0,,1,16.902,-4.22/+0.00/+0.00
+g_ok3_1z_B_10_0_mid_0.6_5,one sag,final,0,,1,16.902,-4.20/+0.00/+0.00
+g_ok3_1z_B_10_60_last100_0.6_5,one sag,final,0,,1,18.853,-2.82/+0.00/+0.00
+g_ok3_1z_B_10_60_arrive_0.6_5,one sag,final,0,,1,19.436,-2.44/+0.00/+0.00
+g_ok3_1z_B_10_60_mid_0.6_5,one sag,final,0,,1,17.736,-3.40/+0.00/+0.00
+g_large_1z_04_0_last100_0.6_5,one sag,final,0,,0,13.891,-0.30/+0.00/+0.00
+g_large_1z_04_0_arrive_0.6_5,one sag,final,0,,0,13.726,-0.35/+0.00/+0.00
+g_large_1z_04_0_mid_0.6_5,one sag,final,0,,0,13.759,-0.29/+0.00/+0.00
+g_large_1z_04_60_last100_0.6_5,one sag,final,0,,0,15.008,-0.07/+0.00/+0.00
+g_large_1z_04_60_arrive_0.6_5,one sag,final,0,,1,14.583,-0.22/+0.00/+0.00
+g_large_1z_04_60_mid_0.6_5,one sag,final,0,,0,15.064,-0.02/+0.00/+0.00
+g_large_1z_6_0_last100_0.6_5,one sag,final,0,,1,21.485,+0.08/+0.00/+0.00
+g_large_1z_6_0_arrive_0.6_5,one sag,final,0,,1,21.202,+0.06/+0.00/+0.00
+g_large_1z_6_0_mid_0.6_5,one sag,final,0,,1,21.202,+0.07/+0.00/+0.00
+g_large_1z_6_60_last100_0.6_5,one sag,final,0,,0,21.411,+0.00/+0.00/+0.00
+g_large_1z_6_60_arrive_0.6_5,one sag,final,0,,0,21.331,+0.00/+0.00/+0.00
+g_large_1z_6_60_mid_0.6_5,one sag,final,0,,1,20.701,-0.33/+0.00/+0.00
+g_large_1z_10_0_last100_0.6_5,one sag,final,0,,1,22.184,-6.77/+0.00/+0.00
+g_large_1z_10_0_arrive_0.6_5,one sag,final,0,,1,22.267,-6.60/+0.00/+0.00
+g_large_1z_10_0_mid_0.6_5,one sag,final,0,,1,21.247,-7.48/+0.00/+0.00
+g_large_1z_10_60_last100_0.6_5,one sag,final,0,,1,23.200,-5.61/+0.00/+0.00
+g_large_1z_10_60_arrive_0.6_5,one sag,final,0,,1,24.783,-4.32/+0.00/+0.00
+g_large_1z_10_60_mid_0.6_5,one sag,final,0,,1,25.367,-3.90/+0.00/+0.00
+g_okn_nom_L_04_0_last100_0.6_5,one sag,final,0,,0,10.596,+0.04/+0.00/+0.00
+g_okn_nom_L_04_0_arrive_0.6_5,one sag,final,0,,0,10.634,+0.02/+0.00/+0.00
+g_okn_nom_L_04_0_mid_0.6_5,one sag,final,0,,0,10.596,+0.02/+0.00/+0.00
+g_okn_nom_L_04_60_last100_0.6_5,one sag,final,0,,0,11.307,+0.00/+0.00/+0.00
+g_okn_nom_L_04_60_arrive_0.6_5,one sag,final,0,,0,11.412,+0.00/+0.00/+0.00
+g_okn_nom_L_04_60_mid_0.6_5,one sag,final,0,,0,11.438,+0.00/+0.00/+0.00
+g_okn_nom_L_6_0_last100_0.6_5,one sag,final,0,,0,10.424,+0.01/+0.00/+0.00
+g_okn_nom_L_6_0_arrive_0.6_5,one sag,final,0,,0,10.310,-0.02/+0.00/+0.00
+g_okn_nom_L_6_0_mid_0.6_5,one sag,final,0,,0,10.297,+0.01/+0.00/+0.00
+g_okn_nom_L_6_60_last100_0.6_5,one sag,final,0,,0,10.818,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_arrive_0.6_5,one sag,final,0,,0,10.863,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_mid_0.6_5,one sag,final,0,,0,10.848,-0.01/+0.00/+0.00
+g_okn_nom_L_10_0_last100_0.6_5,one sag,final,0,,0,16.333,+0.00/+0.00/+0.00
+g_okn_nom_L_10_0_arrive_0.6_5,one sag,final,0,,0,16.088,-0.19/+0.00/+0.00
+g_okn_nom_L_10_0_mid_0.6_5,one sag,final,0,,0,16.156,+0.00/+0.00/+0.00
+g_okn_nom_L_10_60_last100_0.6_5,one sag,final,0,,0,16.607,-0.02/+0.00/+0.00
+g_okn_nom_L_10_60_arrive_0.6_5,one sag,final,0,,0,16.556,-0.02/+0.00/+0.00
+g_okn_nom_L_10_60_mid_0.6_5,one sag,final,0,,0,16.499,-0.02/+0.00/+0.00
+g_ok2_3z_04_0_last100_0.6_5,one sag,final,0,,1,11.100,-0.08/+0.03/-0.02
+g_ok2_3z_04_0_arrive_0.6_5,one sag,final,0,,1,11.007,-0.18/-0.07/-0.12
+g_ok2_3z_04_0_mid_0.6_5,one sag,final,0,,1,11.074,-0.08/+0.03/-0.02
+g_ok2_3z_04_60_last100_0.6_5,one sag,final,0,,0,11.722,-0.06/+0.02/-0.01
+g_ok2_3z_04_60_arrive_0.6_5,one sag,final,0,,1,11.887,-0.06/+0.02/-0.01
+g_ok2_3z_04_60_mid_0.6_5,one sag,final,1,guard 2@40630,0,11.286,-0.37/-0.29/-0.32
+g_ok2_3z_6_0_last100_0.6_5,one sag,final,0,,1,15.204,-0.05/+0.11/-0.05
+g_ok2_3z_6_0_arrive_0.6_5,one sag,final,0,,1,14.014,-0.06/+0.12/-0.07
+g_ok2_3z_6_0_mid_0.6_5,one sag,final,0,,1,13.984,-0.06/+0.11/-0.07
+g_ok2_3z_6_60_last100_0.6_5,one sag,final,0,,1,17.903,-0.05/+0.11/-0.04
+g_ok2_3z_6_60_arrive_0.6_5,one sag,final,0,,1,14.280,-0.07/+0.11/-0.07
+g_ok2_3z_6_60_mid_0.6_5,one sag,final,0,,1,14.229,-0.07/+0.11/-0.07
+g_ok2_3z_10_0_last100_0.6_5,one sag,final,0,,1,31.307,-0.25/-0.04/-0.30
+g_ok2_3z_10_0_arrive_0.6_5,one sag,final,0,,1,32.869,-0.02/+0.19/-0.07
+g_ok2_3z_10_0_mid_0.6_5,one sag,final,0,,1,32.834,-0.02/+0.19/-0.07
+g_ok2_3z_10_60_last100_0.6_5,one sag,final,1,guard 4@109981,1,30.550,-0.42/-0.20/-0.46
+g_ok2_3z_10_60_arrive_0.6_5,one sag,final,0,,1,32.057,-0.17/+0.04/-0.22
+g_ok2_3z_10_60_mid_0.6_5,one sag,final,1,guard 4@117783,1,32.718,-0.08/+0.13/-0.13
+g_ok3_3z_04_0_last100_0.6_5,one sag,final,0,,1,11.055,+0.04/+0.13/-0.13
+g_ok3_3z_04_0_arrive_0.6_5,one sag,final,0,,1,10.903,-0.07/+0.06/-0.23
+g_ok3_3z_04_0_mid_0.6_5,one sag,final,0,,1,10.973,+0.03/+0.14/-0.14
+g_ok3_3z_04_60_last100_0.6_5,one sag,final,0,,0,11.691,+0.01/+0.08/-0.07
+g_ok3_3z_04_60_arrive_0.6_5,one sag,final,0,,1,11.896,+0.02/+0.08/-0.07
+g_ok3_3z_04_60_mid_0.6_5,one sag,final,1,guard 2@40501,1,11.250,-0.24/-0.20/-0.37
+g_ok3_3z_6_0_last100_0.6_5,one sag,final,0,,1,19.942,-0.18/+0.13/-0.73
+g_ok3_3z_6_0_arrive_0.6_5,one sag,final,0,,1,17.852,-0.23/+0.21/-0.81
+g_ok3_3z_6_0_mid_0.6_5,one sag,final,0,,1,17.784,-0.25/+0.18/-0.84
+g_ok3_3z_6_60_last100_0.6_5,one sag,final,0,,1,21.207,-0.15/+0.20/-0.71
+g_ok3_3z_6_60_arrive_0.6_5,one sag,final,0,,1,19.687,-0.22/+0.20/-0.79
+g_ok3_3z_6_60_mid_0.6_5,one sag,final,0,,1,19.656,-0.21/+0.20/-0.78
+g_ok3_3z_10_0_last100_0.6_5,one sag,final,1,guard 1@103967,1,28.880,-0.73/-0.13/-1.65
+g_ok3_3z_10_0_arrive_0.6_5,one sag,final,0,,1,30.408,-0.38/+0.22/-1.31
+g_ok3_3z_10_0_mid_0.6_5,one sag,final,0,,1,30.358,-0.38/+0.22/-1.31
+g_ok3_3z_10_60_last100_0.6_5,one sag,final,1,guard 4@101627,1,28.230,-1.00/-0.40/-1.92
+g_ok3_3z_10_60_arrive_0.6_5,one sag,final,1,guard 4@107230,1,29.786,-0.61/-0.00/-1.53
+g_ok3_3z_10_60_mid_0.6_5,one sag,final,0,,1,30.322,-0.48/+0.12/-1.40
+g_nom_3z_04_0_last100_0.6_5,one sag,final,0,,0,10.126,+0.11/-0.06/+0.01
+g_nom_3z_04_0_arrive_0.6_5,one sag,final,0,,1,10.206,+0.20/-0.25/+0.08
+g_nom_3z_04_0_mid_0.6_5,one sag,final,0,,0,10.199,+0.24/-0.21/+0.14
+g_nom_3z_04_60_last100_0.6_5,one sag,final,0,,1,11.280,+0.28/-0.26/+0.13
+g_nom_3z_04_60_arrive_0.6_5,one sag,final,0,,1,11.347,+0.28/-0.27/+0.14
+g_nom_3z_04_60_mid_0.6_5,one sag,final,0,,1,11.371,+0.28/-0.27/+0.14
+g_nom_3z_6_0_last100_0.6_5,one sag,final,0,,1,9.108,+0.16/-0.03/+0.00
+g_nom_3z_6_0_arrive_0.6_5,one sag,final,0,,1,9.147,+0.20/-0.05/+0.01
+g_nom_3z_6_0_mid_0.6_5,one sag,final,0,,1,9.109,+0.15/-0.06/+0.00
+g_nom_3z_6_60_last100_0.6_5,one sag,final,0,,1,9.873,+0.28/-0.35/+0.05
+g_nom_3z_6_60_arrive_0.6_5,one sag,final,0,,1,9.874,+0.28/-0.38/+0.02
+g_nom_3z_6_60_mid_0.6_5,one sag,final,0,,1,9.885,+0.28/-0.37/+0.06
+g_nom_3z_10_0_last100_0.6_5,one sag,final,0,,1,15.410,+0.04/-0.19/-0.09
+g_nom_3z_10_0_arrive_0.6_5,one sag,final,0,,1,15.480,+0.19/-0.13/+0.00
+g_nom_3z_10_0_mid_0.6_5,one sag,final,0,,1,15.411,+0.00/-0.22/-0.10
+g_nom_3z_10_60_last100_0.6_5,one sag,final,0,,1,16.084,+0.27/-0.38/+0.03
+g_nom_3z_10_60_arrive_0.6_5,one sag,final,0,,1,16.136,+0.27/-0.57/+0.00
+g_nom_3z_10_60_mid_0.6_5,one sag,final,0,,1,16.129,+0.28/-0.60/+0.04
+g_nom_3z_6_30_last100_0.8_20,one sag,final,0,,1,9.437,+0.24/-0.26/+0.03
+g_nom_3z_6_30_arrive_0.8_10,one sag,final,0,,1,9.513,+0.27/-0.28/+0.09
+g_nom_3z_6_30_arrive_0.6_5,one sag,final,0,,1,9.517,+0.29/-0.28/+0.06
+g_nom_3z_6_30_mid_0.8_20,one sag,final,0,,1,9.514,+0.27/-0.29/+0.06
+g_large_1z_6_0_last100_0.8_20,one sag,final,0,,1,19.699,-1.14/+0.00/+0.00
+s_okn_nom_L_arrive_0_5,one sag,final,1,guard 1@36487,0,10.135,-1.15/+0.00/+0.00
+s_okn_nom_L_arrive_0.9_20,one sag,final,0,,0,10.537,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_20,one sag,final,0,,0,10.687,-0.01/+0.00/+0.00
+g_nom_3z_10_60_last100_0.8_20,one sag,final,0,,1,16.063,+0.28/-0.54/+0.03
+g_ok3_1z_B_04_0_arrive_0.8_20,one sag,final,0,,0,9.745,-0.04/+0.00/+0.00
+s_ok3_3z_arrive_0_10,one sag,final,1,guard 1@65588,1,18.219,-0.76/-0.34/-1.31
+s_okn_nom_L_last100_0_20,one sag,final,1,guard 4@30889,0,8.580,-7.99/+0.00/+0.00
+g_ok3_1z_B_6_60_last100_0.8_20,one sag,final,0,,1,9.549,-3.95/+0.00/+0.00
+s_okn_nom_L_mid_0.6_5,one sag,final,0,,0,10.533,-0.01/+0.00/+0.00
+g_ok3_1z_B_04_0_mid_0.8_20,one sag,final,0,,0,9.719,-0.05/+0.00/+0.00
+g_ok2_3z_6_0_last100_0.8_20,one sag,final,0,,1,15.319,-0.05/+0.12/-0.05
+g_ok3_3z_10_0_last100_0.8_20,one sag,final,1,guard 1@104090,1,28.914,-0.72/-0.12/-1.64
+g_large_1z_04_0_arrive_0.8_20,one sag,final,0,,0,13.726,-0.34/+0.00/+0.00
+g_large_1z_04_60_mid_0.8_20,one sag,final,0,,1,14.765,-0.13/+0.00/+0.00
+g_ok3_3z_6_60_last100_0.8_20,one sag,final,0,,1,21.356,-0.16/+0.20/-0.72
+g_okn_nom_L_10_0_last100_0.8_20,one sag,final,0,,0,16.510,+0.00/+0.00/+0.00
+g_ok3_1z_B_04_60_mid_0.8_20,one sag,final,0,,0,10.468,-0.05/+0.00/+0.00
+s_ok3_1z_B_arrive_0_10,one sag,final,1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+g_ok3_3z_04_60_last100_0.8_20,one sag,final,0,,0,11.705,+0.00/+0.08/-0.08
+s_okn_nom_L_mid_0.8_20,one sag,final,0,,0,10.534,-0.03/+0.00/+0.00
+g_ok3_1z_B_6_60_arrive_0.8_20,one sag,final,0,,0,11.946,-0.09/+0.00/+0.00
+s_large_1z_last100_0.8_30,one sag,final,0,,1,19.199,-1.59/+0.00/+0.00
+g_ok3_3z_10_60_mid_0.8_20,one sag,final,0,,1,30.322,-0.48/+0.13/-1.40
+g_nom_3z_6_60_arrive_0.8_20,one sag,final,0,,1,9.905,+0.28/-0.39/+0.07
+g_ok2_3z_6_60_mid_0.8_20,one sag,final,0,,1,14.459,-0.06/+0.11/-0.07
+g_okn_nom_L_6_0_last100_0.8_20,one sag,final,0,,0,10.553,+0.01/+0.00/+0.00
+g_nom_3z_04_60_last100_0.8_20,one sag,final,0,,1,11.234,+0.28/-0.27/+0.12
+g_okn_nom_L_04_0_arrive_0.8_20,one sag,final,0,,0,10.613,+0.02/+0.00/+0.00
+s_large_1z_arrive_0.8_30,one sag,final,0,,1,21.035,-0.16/+0.00/+0.00
+s_ok2_3z_last100_0.8_30,one sag,final,0,,1,16.422,-0.05/+0.11/-0.05
+g_okn_nom_L_04_0_mid_0.8_20,one sag,final,0,,0,10.596,+0.02/+0.00/+0.00
+g_large_1z_10_0_mid_0.8_20,one sag,final,0,,1,21.247,-7.48/+0.00/+0.00
+s_okn_nom_L_last100_0.9_20,one sag,final,0,,0,10.565,-0.01/+0.00/+0.00
+g_ok3_1z_B_10_0_last100_0.8_20,one sag,final,0,,1,18.001,-3.87/+0.00/+0.00
+g_large_1z_10_0_arrive_0.8_20,one sag,final,0,,1,21.247,-7.50/+0.00/+0.00
+g_ok3_3z_10_60_last100_0.8_20,one sag,final,1,guard 4@101809,1,28.280,-0.99/-0.39/-1.91
+s_ok3_1z_B_arrive_0.6_30,one sag,final,1,guard 1@40976,0,11.382,-0.45/+0.00/+0.00
+a_okn_nom_L_arrive_0.8_10,one sag,final,0,,0,10.537,-0.01/+0.00/+0.00
+g_ok3_1z_B_6_60_mid_0.8_20,one sag,final,0,,1,11.557,-0.07/+0.00/+0.00
+g_large_1z_6_0_mid_0.8_20,one sag,final,0,,1,21.202,+0.07/+0.00/+0.00
+g_okn_nom_L_10_0_arrive_0.8_20,one sag,final,0,,0,16.105,-0.15/+0.00/+0.00
+g_ok2_3z_6_0_arrive_0.8_20,one sag,final,0,,1,13.999,-0.06/+0.12/-0.07
+g_ok3_3z_10_0_arrive_0.8_20,one sag,final,0,,1,30.383,-0.38/+0.22/-1.31
+g_nom_3z_04_60_arrive_0.8_20,one sag,final,0,,1,11.397,+0.28/-0.27/+0.14
+s_okn_nom_L_arrive_0.8_20,one sag,final,0,,0,10.601,-0.01/+0.00/+0.00
+g_ok3_3z_04_0_arrive_0.8_20,one sag,final,0,,1,10.920,-0.05/+0.08/-0.21
+s_large_1z_arrive_0_20,one sag,final,1,guard 1@75125,0,20.868,-0.31/+0.00/+0.00
+s_ok3_3z_mid_0_5,one sag,final,1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+g_ok3_1z_B_04_0_last100_0.8_20,one sag,final,0,,0,9.719,-0.04/+0.00/+0.00
+g_nom_3z_10_0_mid_0.8_20,one sag,final,0,,1,15.411,+0.00/-0.22/-0.10
+g_ok3_3z_04_0_last100_0.8_20,one sag,final,0,,0,11.614,+0.06/+0.13/-0.10
+g_large_1z_04_60_last100_0.8_20,one sag,final,0,,0,14.989,-0.14/+0.00/+0.00
+g_large_1z_04_60_arrive_0.8_20,one sag,final,0,,1,14.097,-0.44/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_20,one sag,final,0,,0,10.841,-0.01/+0.00/+0.00
+g_nom_3z_04_60_mid_0.8_20,one sag,final,0,,1,11.430,+0.29/-0.27/+0.15
+s_okn_nom_L_mid_0.9_5,one sag,final,0,,0,10.499,-0.01/+0.00/+0.00
+g_ok2_3z_04_0_mid_0.8_20,one sag,final,0,,1,11.074,-0.08/+0.03/-0.02
+s_ok3_1z_B_last100_0.6_30,one sag,final,0,,0,13.133,+0.11/+0.00/+0.00
+g_nom_3z_04_0_arrive_0.8_20,one sag,final,0,,1,10.206,+0.23/-0.22/+0.12
+g_ok3_3z_6_0_mid_0.8_20,one sag,final,0,,1,17.784,-0.25/+0.18/-0.84
+s_okn_nom_L_mid_0.6_20,one sag,final,0,,0,10.534,-0.15/+0.00/+0.00
+g_nom_3z_10_60_arrive_0.8_20,one sag,final,0,,1,16.140,+0.27/-0.64/+0.03
+s_ok3_3z_mid_0_20,one sag,final,1,guard 1@66584,1,18.496,-0.43/-0.01/-1.00
+g_ok3_1z_B_04_60_last100_0.8_20,one sag,final,0,,0,10.550,-0.05/+0.00/+0.00
+s_okn_nom_L_mid_0.9_20,one sag,final,0,,0,10.514,-0.01/+0.00/+0.00
+g_okn_nom_L_6_60_last100_0.8_20,one sag,final,0,,1,8.352,-8.59/+0.00/+0.00
+g_okn_nom_L_04_60_arrive_0.8_20,one sag,final,0,,0,11.463,+0.00/+0.00/+0.00
+s_okn_nom_L_mid_0_5,one sag,final,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+g_nom_3z_6_60_last100_0.8_20,one sag,final,0,,1,9.818,+0.28/-0.34/+0.04
+g_nom_3z_04_0_last100_0.8_20,one sag,final,0,,0,10.178,+0.24/-0.20/+0.12
+g_ok2_3z_04_0_arrive_0.8_20,one sag,final,0,,1,11.023,-0.16/-0.05/-0.09
+g_okn_nom_L_6_60_mid_0.8_20,one sag,final,0,,0,10.896,-0.01/+0.00/+0.00
+s_ok3_1z_B_mid_0_5,one sag,final,1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+g_ok2_3z_10_0_arrive_0.8_20,one sag,final,0,,1,32.851,-0.02/+0.19/-0.07
+g_ok3_1z_B_6_0_mid_0.8_20,one sag,final,0,,0,11.665,+0.12/+0.00/+0.00
+g_ok2_3z_04_60_arrive_0.8_20,one sag,final,0,,1,12.042,-0.06/+0.02/-0.01
+g_nom_3z_6_30_arrive_0.8_20,one sag,final,0,,1,9.551,+0.29/-0.30/+0.12
+s_large_1z_last100_0_20,one sag,final,1,guard 1@69118,0,19.199,-1.66/+0.00/+0.00
+s_ok3_1z_B_mid_0_20,one sag,final,1,guard 1@41575,0,11.549,-0.12/+0.00/+0.00
+g_ok3_3z_6_0_arrive_0.8_20,one sag,final,0,,1,17.830,-0.23/+0.20/-0.81
+g_nom_3z_6_0_arrive_0.8_20,one sag,final,0,,1,9.124,+0.16/-0.07/-0.00
+s_okn_nom_L_arrive_0_20,one sag,final,1,guard 1@36487,0,10.135,-1.29/+0.00/+0.00
+g_ok2_3z_10_60_last100_0.8_20,one sag,final,1,guard 1@110425,1,30.674,-0.41/-0.19/-0.45
+s_ok3_1z_B_arrive_0.9_30,one sag,final,0,,1,11.382,-0.31/+0.00/+0.00
+g_ok3_3z_10_0_mid_0.8_20,one sag,final,0,,1,30.358,-0.38/+0.22/-1.31
+s_ok3_1z_B_last100_0.9_30,one sag,final,0,,1,9.715,-3.29/+0.00/+0.00
+g_nom_3z_10_0_last100_0.8_20,one sag,final,0,,1,15.410,+0.08/-0.16/-0.05
+g_ok3_3z_04_60_mid_0.8_20,one sag,final,0,,1,12.045,+0.03/+0.09/-0.08
+s_ok2_3z_arrive_0_5,one sag,final,1,guard 4@49171,1,13.659,-0.46/-0.28/-0.47
+g_large_1z_10_0_last100_0.8_20,one sag,final,0,,1,22.517,-6.74/+0.00/+0.00
+g_ok2_3z_6_0_mid_0.8_20,one sag,final,0,,1,13.984,-0.06/+0.11/-0.07
+s_ok3_1z_B_mid_0.8_30,one sag,final,0,,1,11.549,-0.05/+0.00/+0.00
+s_ok3_1z_B_last100_0_10,one sag,final,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+g_ok3_1z_B_10_60_mid_0.8_20,one sag,final,0,,1,17.736,-3.39/+0.00/+0.00
+g_ok3_1z_B_10_60_last100_0.8_20,one sag,final,0,,1,19.337,-2.79/+0.00/+0.00
+s_okn_nom_L_arrive_0.6_5,one sag,final,0,,0,10.590,+0.07/+0.00/+0.00
+s_okn_nom_L_mid_0_20,one sag,final,1,guard 2@37019,0,10.283,-0.46/+0.00/+0.00
+g_nom_3z_10_0_arrive_0.8_20,one sag,final,0,,1,15.461,+0.16/-0.14/-0.01
+g_large_1z_04_0_last100_0.8_20,one sag,final,0,,0,14.032,-0.31/+0.00/+0.00
+g_ok3_1z_B_10_0_arrive_0.8_20,one sag,final,0,,1,16.902,-4.21/+0.00/+0.00
+s_okn_nom_L_last100_0_5,one sag,final,0,,0,10.745,-0.01/+0.00/+0.00
+g_okn_nom_L_10_60_last100_0.8_20,one sag,final,0,,1,14.104,-8.52/+0.00/+0.00
+g_ok2_3z_10_60_mid_0.8_20,one sag,final,0,,1,32.747,-0.08/+0.14/-0.12
+s_large_1z_mid_0.6_30,one sag,final,0,,1,21.332,+0.01/+0.00/+0.00
+g_nom_3z_6_0_last100_0.8_20,one sag,final,0,,1,9.101,+0.18/-0.04/+0.01
+g_okn_nom_L_10_0_mid_0.8_20,one sag,final,0,,0,16.156,+0.00/+0.00/+0.00
+g_okn_nom_L_6_0_mid_0.8_20,one sag,final,0,,0,10.297,+0.01/+0.00/+0.00
+g_ok3_3z_6_60_arrive_0.8_20,one sag,final,1,guard 4@67519,1,18.755,-0.95/-0.55/-1.49
+g_okn_nom_L_6_0_arrive_0.8_20,one sag,final,0,,0,10.306,+0.00/+0.00/+0.00
+g_ok2_3z_04_0_last100_0.8_20,one sag,final,0,,1,11.137,-0.08/+0.03/-0.02
+s_okn_nom_L_mid_0.8_5,one sag,final,0,,0,10.511,-0.01/+0.00/+0.00
+g_ok2_3z_10_60_arrive_0.8_20,one sag,final,0,,1,32.163,-0.16/+0.05/-0.21
+s_large_1z_mid_0_10,one sag,final,1,guard 1@76327,0,21.202,-0.06/+0.00/+0.00
+g_nom_3z_6_30_mid_0.6_5,one sag,final,0,,1,9.501,+0.26/-0.29/+0.07
+g_large_1z_10_60_mid_0.8_20,one sag,final,0,,1,25.254,-3.99/+0.00/+0.00
+g_large_1z_10_60_last100_0.8_20,one sag,final,0,,1,23.084,-5.73/+0.00/+0.00
+s_okn_nom_L_last100_0.9_5,one sag,final,0,,0,10.492,-0.01/+0.00/+0.00
+g_large_1z_6_60_mid_0.8_20,one sag,final,0,,1,20.701,-0.32/+0.00/+0.00
+g_nom_3z_10_60_mid_0.8_20,one sag,final,0,,1,16.158,+0.27/-0.63/+0.05
+s_okn_nom_L_last100_0.6_5,one sag,final,0,,0,10.562,-0.01/+0.00/+0.00
+s_ok3_1z_B_arrive_0_30,one sag,final,1,guard 1@40375,0,11.215,-0.57/+0.00/+0.00
+g_ok3_1z_B_6_0_last100_0.8_20,one sag,final,0,,0,12.578,+0.46/+0.00/+0.00
+g_nom_3z_04_0_mid_0.8_20,one sag,final,0,,0,10.199,+0.24/-0.21/+0.14
+g_okn_nom_L_10_60_arrive_0.8_20,one sag,final,0,,0,16.671,-0.02/+0.00/+0.00
+g_ok3_3z_04_0_mid_0.8_20,one sag,final,0,,1,10.973,+0.03/+0.14/-0.14
+g_okn_nom_L_04_0_last100_0.8_20,one sag,final,0,,0,10.596,+0.06/+0.00/+0.00
+g_okn_nom_L_04_60_mid_0.8_20,one sag,final,0,,0,11.458,-0.03/+0.00/+0.00
+g_nom_3z_6_30_last100_0.6_5,one sag,final,0,,1,9.452,+0.24/-0.26/+0.03
+g_large_1z_6_60_last100_0.8_20,one sag,final,0,,0,21.710,+0.00/+0.00/+0.00
+g_ok3_1z_B_10_60_arrive_0.8_20,one sag,final,1,guard 1@62649,0,17.402,-3.85/+0.00/+0.00
+s_ok3_1z_B_last100_0_30,one sag,final,1,guard 1@34375,0,9.549,-3.68/+0.00/+0.00
+s_large_1z_mid_0.9_30,one sag,final,0,,1,21.202,+0.04/+0.00/+0.00
+g_large_1z_6_0_arrive_0.8_20,one sag,final,0,,1,21.202,+0.06/+0.00/+0.00
+s_okn_nom_L_arrive_0.8_5,one sag,final,0,,0,10.513,-0.01/+0.00/+0.00
+g_ok3_1z_B_04_60_arrive_0.8_20,one sag,final,0,,0,10.569,-0.05/+0.00/+0.00
+g_large_1z_04_0_mid_0.8_20,one sag,final,0,,0,13.759,-0.29/+0.00/+0.00
+g_nom_3z_6_30_last100_0.8_10,one sag,final,0,,1,9.451,+0.24/-0.26/+0.03
+s_okn_nom_L_arrive_0.9_5,one sag,final,0,,0,10.501,-0.01/+0.00/+0.00
+s_large_1z_last100_0_5,one sag,final,1,guard 1@69118,0,19.199,-1.64/+0.00/+0.00
+s_ok2_3z_arrive_0_20,one sag,final,1,guard 4@49171,1,13.659,-0.49/-0.31/-0.49
+g_nom_3z_6_30_mid_0.8_10,one sag,final,0,,1,9.501,+0.27/-0.28/+0.08
+g_okn_nom_L_6_60_arrive_0.8_20,one sag,final,0,,0,10.891,-0.01/+0.00/+0.00
+a_ok3_1z_B_mid_0.8_10,one sag,final,0,,1,11.549,-0.05/+0.00/+0.00
+g_ok2_3z_04_60_mid_0.8_20,one sag,final,0,,0,11.973,-0.06/+0.02/-0.01
+g_ok3_3z_10_60_arrive_0.8_20,one sag,final,1,guard 4@107309,1,29.808,-0.60/+0.00/-1.52
+g_ok2_3z_6_60_last100_0.8_20,one sag,final,0,,1,18.084,-0.05/+0.11/-0.04
+a_ok3_3z_mid_0.8_10,one sag,final,0,,1,18.733,-0.25/+0.18/-0.82
+g_ok3_1z_B_10_0_mid_0.8_20,one sag,final,0,,1,16.902,-4.20/+0.00/+0.00
+g_ok2_3z_04_60_last100_0.8_20,one sag,final,0,,0,11.732,-0.06/+0.02/-0.01
+s_ok2_3z_mid_0_10,one sag,final,1,guard 1@50114,1,13.921,-0.16/+0.02/-0.17
+g_ok3_3z_6_0_last100_0.8_20,one sag,final,0,,1,19.125,-0.48/-0.14/-1.02
+g_large_1z_10_60_arrive_0.8_20,one sag,final,0,,1,24.419,-4.51/+0.00/+0.00
+g_ok2_3z_10_0_last100_0.8_20,one sag,final,0,,1,31.307,-0.25/-0.04/-0.29
+s_large_1z_arrive_0_5,one sag,final,0,,1,21.535,+0.04/+0.00/+0.00
+g_nom_3z_6_60_mid_0.8_20,one sag,final,0,,1,9.913,+0.28/-0.39/+0.07
+g_ok2_3z_10_0_mid_0.8_20,one sag,final,0,,1,32.834,-0.02/+0.19/-0.07
+g_ok2_3z_6_60_arrive_0.8_20,one sag,final,1,guard 1@48204,1,13.390,-0.83/-0.65/-0.83
+s_large_1z_mid_0_30,one sag,final,1,guard 1@76327,0,21.202,-0.07/+0.00/+0.00
+g_ok3_3z_6_60_mid_0.8_20,one sag,final,1,guard 1@69824,1,19.396,-0.41/-0.00/-0.97
+g_large_1z_6_60_arrive_0.8_20,one sag,final,0,,1,20.367,-0.67/+0.00/+0.00
+g_okn_nom_L_10_60_mid_0.8_20,one sag,final,0,,0,16.568,-0.02/+0.00/+0.00
+s_okn_nom_L_last100_0.6_20,one sag,final,0,,0,10.923,-0.01/+0.00/+0.00
+s_okn_nom_L_last100_0.8_5,one sag,final,0,,0,10.500,-0.01/+0.00/+0.00
+g_okn_nom_L_04_60_last100_0.8_20,one sag,final,0,,0,11.282,+0.00/+0.00/+0.00
+a_large_1z_arrive_0.8_10,one sag,final,0,,1,21.317,+0.05/+0.00/+0.00
+g_nom_3z_6_0_mid_0.8_20,one sag,final,0,,1,9.109,+0.15/-0.06/+0.00
+g_ok3_3z_04_60_arrive_0.8_20,one sag,final,0,,1,12.417,+0.15/+0.23/+0.07
+g_ok3_1z_B_6_0_arrive_0.8_20,one sag,final,0,,1,11.715,+0.15/+0.00/+0.00
+a_ok3_1z_B_h,one sag,final,0,,0,11.661,+0.11/+0.00/+0.00
+a_ok3_3z_h,one sag,final,0,,1,18.677,-0.23/+0.19/-0.81
+rep_ok3_1z_B_p0.8_3600_10,repeated sags,final,0,,1,10.934,-1.73/+0.00/+0.00
+stay_ok3_1z_B_p0.8,repeated sags,final,1,guard 1@36361,0,10.100,-2.98/+0.00/+0.00
+rep_ok3_1z_B_p0.6_1800_10,repeated sags,final,1,guard 4@33841,0,9.400,-5.10/+0.00/+0.00
+rep_ok3_1z_B_p0.6_3600_20,repeated sags,final,1,guard 4@35555,0,9.876,-4.70/+0.00/+0.00
+pause_ok3_1z_B_p0.6,repeated sags,final,0,,0,12.778,+0.11/+0.00/+0.00
+rep_okn_nom_L_p0.8_3600_10,repeated sags,final,0,,0,10.839,-0.01/+0.00/+0.00
+stay_okn_nom_L_p0.8,repeated sags,final,0,,1,15.504,+0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_1800_10,repeated sags,final,0,,0,12.614,-0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_3600_20,repeated sags,final,1,guard 1@32101,0,8.917,-8.28/+0.00/+0.00
+pause_okn_nom_L_p0.6,repeated sags,final,0,,0,11.136,-0.01/+0.00/+0.00
+rep_ok2_3z_p0.8_3600_10,repeated sags,final,1,guard 4@44341,1,12.317,-2.78/-2.60/-2.76
+stay_ok2_3z_p0.8,repeated sags,final,1,guard 1@45241,1,12.567,-2.12/-1.93/-2.10
+rep_ok2_3z_p0.6_1800_10,repeated sags,final,1,guard 4@42481,1,11.800,-3.47/-3.27/-3.44
+rep_ok2_3z_p0.6_3600_20,repeated sags,final,1,guard 1@44041,1,12.234,-3.29/-3.08/-3.26
+pause_ok2_3z_p0.6,repeated sags,final,1,guard 1@44290,1,12.303,-2.98/-2.78/-2.95
+rep_ok3_3z_p0.8_3600_10,repeated sags,final,1,guard 4@61021,1,16.950,-2.47/-2.25/-2.94
+stay_ok3_3z_p0.8,repeated sags,final,0,,1,17.117,-2.16/-1.85/-2.64
+rep_ok3_3z_p0.6_1800_10,repeated sags,final,1,guard 4@59101,1,16.417,-2.71/-2.50/-3.17
+rep_ok3_3z_p0.6_3600_20,repeated sags,final,1,guard 4@60660,1,16.850,-2.65/-2.43/-3.11
+pause_ok3_3z_p0.6,repeated sags,final,0,,1,22.571,-0.17/+0.13/-0.71
+rep_nom_3z_p0.8_3600_10,repeated sags,final,0,,1,9.470,+0.26/-0.28/+0.08
+stay_nom_3z_p0.8,repeated sags,final,0,,1,9.537,+0.28/-0.60/+0.02
+rep_nom_3z_p0.6_1800_10,repeated sags,final,0,,1,9.656,+0.26/-0.49/-0.05
+rep_nom_3z_p0.6_3600_20,repeated sags,final,0,,1,9.824,+0.24/-0.56/+0.26
+pause_nom_3z_p0.6,repeated sags,final,0,,1,9.636,+0.26/-0.29/+0.22
+Y_okn_nom_L_5400_0.6,repeated sags,final,0,,0,11.121,+0.08/+0.00/+0.00
+rep_ok3_1z_B_p0.8_1800_10,repeated sags,final,0,,1,10.434,-3.00/+0.00/+0.00
+Y_nom_3z_2400_0.6,repeated sags,final,0,,1,9.529,+0.26/-0.54/-0.02
+stay_ok2_3z_p0.6,repeated sags,final,1,guard 1@45241,1,12.567,-2.35/-2.16/-2.34
+stay_ok3_3z_p0.6,repeated sags,final,1,guard 1@61861,1,17.184,-2.27/-1.98/-2.75
+pause_ok3_3z_p0.8,repeated sags,final,0,,1,22.192,-0.17/+0.13/-0.71
+Y_nom_3z_7200_0.8,repeated sags,final,0,,1,9.455,+0.25/-0.27/+0.05
+pause_ok3_1z_B_p0.8,repeated sags,final,0,,0,12.312,+0.11/+0.00/+0.00
+Y_ok3_3z_5400_0.8,repeated sags,final,1,guard 4@60721,1,16.867,-2.19/-1.86/-2.68
+Y_ok2_3z_5400_0.6,repeated sags,final,1,guard 4@44161,1,12.267,-3.53/-3.35/-3.50
+Y_ok3_3z_2400_0.6,repeated sags,final,1,guard 4@55272,1,15.353,-2.98/-2.81/-3.44
+rep_okn_nom_L_p0.8_1800_10,repeated sags,final,0,,0,11.270,-0.01/+0.00/+0.00
+rep_okn_nom_L_p0.6_3600_10,repeated sags,final,0,,0,11.315,-0.00/+0.00/+0.00
+Y_large_1z_7200_0.8,repeated sags,final,0,,1,19.917,-1.20/+0.00/+0.00
+Y_ok2_3z_5400_0.8,repeated sags,final,1,guard 4@65571,1,18.214,-0.68/-0.51/-0.66
+rep_ok2_3z_p0.8_1800_10,repeated sags,final,1,guard 4@42541,1,11.817,-3.25/-3.05/-3.22
+Y_nom_3z_7200_0.6,repeated sags,final,0,,0,9.480,+0.29/-0.30/+0.18
+pause_okn_nom_L_p0.8,repeated sags,final,0,,0,10.743,-0.01/+0.00/+0.00
+rep_nom_3z_p0.6_3600_10,repeated sags,final,0,,1,9.573,+0.35/-0.27/+0.22
+Y_okn_nom_L_7200_0.8,repeated sags,final,0,,0,10.694,-0.01/+0.00/+0.00
+rep_nom_3z_p0.8_3600_20,repeated sags,final,0,,1,9.563,+0.35/-0.27/+0.15
+rep_ok3_1z_B_p0.8_3600_20,repeated sags,final,0,,1,8.882,-5.79/+0.00/+0.00
+Y_ok3_3z_2400_0.8,repeated sags,final,0,,1,16.034,-2.79/-2.58/-3.26
+Y_okn_nom_L_2400_0.6,repeated sags,final,1,guard 1@33122,0,9.201,-7.41/+0.00/+0.00
+Y_ok2_3z_2400_0.8,repeated sags,final,1,guard 1@50462,1,14.017,-2.69/-2.52/-2.67
+Y_nom_3z_5400_0.8,repeated sags,final,0,,1,9.497,+0.27/-0.29/+0.07
+rep_ok3_1z_B_p0.6_3600_10,repeated sags,final,1,guard 4@35641,0,9.900,-3.92/+0.00/+0.00
+Y_ok2_3z_2400_0.6,repeated sags,final,1,guard 4@41161,1,11.434,-4.38/-4.18/-4.34
+Y_large_1z_5400_0.8,repeated sags,final,0,,1,19.417,-1.63/+0.00/+0.00
+rep_ok2_3z_p0.8_3600_20,repeated sags,final,0,,1,11.442,-3.72/-3.52/-3.68
+rep_ok2_3z_p0.6_3600_10,repeated sags,final,1,guard 4@44281,1,12.300,-2.94/-2.75/-2.91
+stay_nom_3z_p0.6,repeated sags,final,0,,1,17.897,-0.78/-1.21/-1.44
+Y_ok3_1z_B_7200_0.8,repeated sags,final,0,,1,10.350,-2.35/+0.00/+0.00
+Y_ok2_3z_7200_0.8,repeated sags,final,1,guard 4@60055,1,16.682,-0.95/-0.80/-0.94
+Y_ok3_3z_5400_0.6,repeated sags,final,1,guard 4@55272,1,15.353,-2.98/-2.81/-3.44
+rep_okn_nom_L_p0.8_3600_20,repeated sags,final,0,,1,8.667,-7.82/+0.00/+0.00
+Y_ok3_1z_B_2400_0.6,repeated sags,final,1,guard 4@32461,0,9.017,-6.51/+0.00/+0.00
+Y_large_1z_2400_0.6,repeated sags,final,1,guard 1@64318,0,17.866,-3.04/+0.00/+0.00
+Y_ok3_1z_B_7200_0.6,repeated sags,final,1,guard 4@37261,0,10.350,-2.81/+0.00/+0.00
+rep_ok3_3z_p0.8_3600_20,repeated sags,final,1,guard 1@60721,1,16.867,-2.55/-2.33/-3.01
+Y_small_1z_5400_0.6,repeated sags,final,1,guard 1@30487,0,8.469,-19.01/+0.00/+0.00
+Y_large_1z_5400_0.6,repeated sags,final,1,guard 1@64318,0,17.866,-3.04/+0.00/+0.00
+rep_ok3_3z_p0.6_3600_10,repeated sags,final,1,guard 4@60901,1,16.917,-2.56/-2.34/-3.02
+stay_ok3_1z_B_p0.6,repeated sags,final,1,guard 1@36301,0,10.084,-3.30/+0.00/+0.00
+Y_small_1z_7200_0.8,repeated sags,final,0,,0,12.279,+0.33/+0.00/+0.00
+pause_ok2_3z_p0.8,repeated sags,final,0,,1,17.916,-0.05/+0.11/-0.04
+Y_small_1z_2400_0.6,repeated sags,final,1,guard 1@30487,0,8.469,-19.01/+0.00/+0.00
+Y_small_1z_2400_0.8,repeated sags,final,1,guard 4@40226,0,11.174,-3.41/+0.00/+0.00
+rep_nom_3z_p0.8_1800_10,repeated sags,final,0,,1,9.547,+0.35/-0.32/+0.05
+Y_ok2_3z_7200_0.6,repeated sags,final,1,guard 4@45961,1,12.767,-3.06/-2.88/-3.03
+Y_large_1z_7200_0.6,repeated sags,final,1,guard 1@64318,0,17.866,-3.04/+0.00/+0.00
+Y_small_1z_7200_0.6,repeated sags,final,1,guard 1@30487,0,8.469,-19.01/+0.00/+0.00
+stay_okn_nom_L_p0.6,repeated sags,final,1,guard 4@32100,0,8.917,-7.33/+0.00/+0.00
+Y_okn_nom_L_5400_0.8,repeated sags,final,0,,0,10.758,+0.04/+0.00/+0.00
+Y_ok3_1z_B_2400_0.8,repeated sags,final,0,,1,10.351,-3.18/+0.00/+0.00
+Y_nom_3z_5400_0.6,repeated sags,final,0,,1,9.550,+0.28/-0.39/+0.13
+Y_nom_3z_2400_0.8,repeated sags,final,0,,1,9.577,+0.26/-0.32/+0.09
+Y_okn_nom_L_7200_0.6,repeated sags,final,0,,0,10.898,-0.01/+0.00/+0.00
+rep_ok3_3z_p0.8_1800_10,repeated sags,final,1,guard 4@59221,1,16.450,-2.65/-2.44/-3.11
+Y_ok3_1z_B_5400_0.8,repeated sags,final,0,,1,9.850,-3.48/+0.00/+0.00
+Y_small_1z_5400_0.8,repeated sags,final,1,guard 1@41522,0,11.534,-1.34/+0.00/+0.00
+Y_ok3_1z_B_5400_0.6,repeated sags,final,1,guard 4@35461,0,9.850,-4.03/+0.00/+0.00
+Y_ok3_3z_7200_0.6,repeated sags,final,1,guard 4@55272,1,15.353,-2.98/-2.81/-3.44
+Y_okn_nom_L_2400_0.8,repeated sags,final,0,,0,10.969,-0.01/+0.00/+0.00
+Y_ok3_3z_7200_0.8,repeated sags,final,1,guard 4@62521,1,17.367,-1.65/-1.26/-2.17
+Y_large_1z_2400_0.8,repeated sags,final,0,,1,18.584,-2.39/+0.00/+0.00
+pause_nom_3z_p0.8,repeated sags,final,0,,1,9.606,+0.24/-0.23/+0.19

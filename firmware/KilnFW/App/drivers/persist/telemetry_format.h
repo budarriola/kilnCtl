@@ -106,6 +106,8 @@ int telemetry_ramp_lag_event_for_transition(bool prev_sustained, bool cur_sustai
  * (the dwell credit "dwc=<n>s") or NULL/empty. When both fit in `cap` bytes the result is "<existing> g4 short z<n>"; otherwise the g4 note wins (it is the only record that a guard
  * ended the firing). Returns the length written (always NUL-terminated; 0 when cap is 0). */
 size_t telemetry_format_drift_end_note(char *out, size_t cap, const char *existing, int zone1);
+/* TIMELIMIT: the note of a firing that the longest-firing limit ended: "limit 36h", or "limit 36h cool" in the cooling after the peak (at most 15 chars, the note field). */
+size_t telemetry_format_limit_end_note(char *out, size_t cap, unsigned limit_h, bool cooling);
 /* The shared form of the finished-short end notes: "<tag> z<N>" appended to an existing note when both fit, else alone. LEADBACK M2 uses the tags "hwcap" (0.30 cone end) and "slow" (12 h end). */
 size_t telemetry_format_end_note(char *out, size_t cap, const char *existing, const char *tag, int zone1);
 /* G4CLIMB: the event note of a DONE firing that ended on the plateau test ("plateau z<zone1>", 1-based). An existing "dwc=" note is kept when both fit, else the plateau note wins (it is the record that a guard ended the firing). */

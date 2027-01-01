@@ -10157,6 +10157,28 @@ static void test_prefs_cooling_safe_open_round_trip(void)
     }
 }
 
+/* TIMELIMIT (owner 2026-12-31): the longest firing travels in the backup as "firing_limit_h" (whole hours 1..168). */
+static void test_prefs_firing_limit_round_trip(void)
+{
+    TEST_SECTION("backup -- firing_limit_h: export carries it, import applies it, absent keeps it, out of range refuses");
+    reset_stub_state();
+    pf_reset();
+    char err[200] = "";
+    TEST_CHECK(cooling_cfg_firing_limit_h() == 36, "default 36 h");
+    TEST_CHECK(run_export() == ESP_OK && s_export_body != NULL && strstr(s_export_body, "\"firing_limit_h\":36") != NULL, "export carries the default");
+    TEST_CHECK(wp9_import_with(",\"firing_limit_h\":72", err, sizeof(err)), "a valid value imports");
+    TEST_CHECK(cooling_cfg_firing_limit_h() == 72, "imported value is live");
+    TEST_CHECK(run_export() == ESP_OK && strstr(s_export_body, "\"firing_limit_h\":72") != NULL, "export now carries the changed value (the round trip)");
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)) && cooling_cfg_firing_limit_h() == 72, "an older backup without the key keeps the live value");
+    TEST_CHECK(wp9_import_with(",\"firing_limit_h\":1", err, sizeof(err)) && cooling_cfg_firing_limit_h() == 1, "1 h edge imports");
+    TEST_CHECK(wp9_import_with(",\"firing_limit_h\":168", err, sizeof(err)) && cooling_cfg_firing_limit_h() == 168, "168 h edge imports");
+    static const char *bad[] = { ",\"firing_limit_h\":0", ",\"firing_limit_h\":169", ",\"firing_limit_h\":\"36\"", ",\"firing_limit_h\":36.5", ",\"firing_limit_h\":-1" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        TEST_CHECK(!wp9_import_with(bad[i], err, sizeof(err)) && err[0] != '\0', "an out of range or malformed value refuses the restore");
+        TEST_CHECK(cooling_cfg_firing_limit_h() == 168, "a refused restore changed nothing");
+    }
+}
+
 static void test_prefs_hidden_past_eighth_builtin(void)
 {
     TEST_SECTION("backup_import_apply -- hiding the 9th and 28th builtin imports and commits those bits");
@@ -10766,6 +10788,7 @@ void run_test_backup_import(void)
     test_prefs_hidden_catalogue_overflow_refused_before_writes();
     test_prefs_import_applies_each_key();
     test_prefs_cooling_safe_open_round_trip();
+    test_prefs_firing_limit_round_trip();
     test_prefs_hidden_past_eighth_builtin();
     test_prefs_absent_keys_preserve();
     test_kiln_size_backup();

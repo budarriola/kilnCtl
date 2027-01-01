@@ -706,14 +706,36 @@ hardware is in during the segments that follow. Replay every skipped RELAY_IO
 segment's command, in profile order, before the first ramp tick, and log each
 one — a silent replay is as bad as a silent skip.
 
-Replay details to get right: a skipped **blocking** segment's `dwell_min`
-wait is NOT replayed (its purpose was to delay the schedule, and that
-schedule position is already past); a skipped **non-blocking** segment's hold
-is likewise not restarted. Only the on/off command itself is reapplied. A
-skipped segment with `io_leave_on_at_end` set must still be tracked by
-`io_seg_finish()`'s end-of-run sweep, so the run's end forces it off exactly
-as it would have — replaying a command without registering the segment would
-leave a relay energized with nothing owning it.
+**Owner decision 2026-12-31 (STEPCLOCK) replaces the replay-and-stay-on rule above.** A relay/IO step skipped by a
+warm start continues where the profile would be: off if it would be off, on until its prescribed end if it would be on.
+`profile_executor_plan_warm_relays()` (`profile_executor_start.c`, pure) works it out:
+
+- **The clock** is the plan's own: ramps at their programmed rate from room temperature (20 C), holds and blocking steps
+  their minutes, and the part of the entry step's ramp that lies below the kiln's temperature (also when that is the first
+  ramp).
+- **A step runs from its start to its end.** Still running at the entry point: it is started for its remaining time only
+  and `io_segs_tick()` ends it, counted in real time also while the ramp lock holds the program, as for any step. An entry
+  exactly on the end counts as ended. A blocking step before the entry point is always over.
+- **Two steps on one output**: a later OFF step cancels every earlier ON step; otherwise the output stays on until the last
+  ON step ends. Every step still running is registered, so "leave it in this state when the run ends" works as in a cold
+  firing. IO lines follow the same rule as relays (until this change an IO line went off with the first of two
+  overlapping ON steps, and a pause could switch a cancelled ON step on again).
+- **An output that is over by then is switched off once**: it can still be on from "leave it in this state" of the firing
+  before, which is just the case of a start on a hot kiln.
+- **There is no "stays on until switched off" step.** The editor takes a hold of 0 to 1440 min; the check box only says
+  what happens when the run ends first.
+- **A cold kiln skips nothing.** Below 60 C (room + 40 C), in front of the first ramp, the firing begins with its first
+  step, so a blocking step in front of the first ramp (a fan for 10 min) runs. Before, every cold start skipped it and
+  counted as a hot start.
+
+The writes go through `io_seg_start_since()` (relay_authority claim, `claimed_relay_mask`, authority gate and all-off epoch
+as for a step reached normally), after the last start refusal; a step on a relay a zone or a spare output owns is refused
+at the start. Limit: a ramp with rate 0 counts 0 s, as the plan graph draws it, although the kiln needs hours for it, so a
+step before such a ramp ends later than in a cold firing. The user sees no planned time for such a profile either. The
+dashboard run card says it (WARMNOTE, `warm` in `/api/profile_exec`, `docs/WEB_STATUS_KEYS.md`); the LCD does not (no free line without scrolling).
+Host tests: `test_stepclock_*` and `test_warm_start_*` in `test_profile_executor_prestart.c`;
+`test_stepclock_hot_start_equals_cold_firing` compares the outputs of 60 random profiles, hot start against cold firing, to
+the end of the run.
 
 **2. Entering a segment mid-ramp, not at its start.** If segment 2 ramps
 200 → 600 °C and the kiln is at 300 °C, jumping to "the start of segment 2"
@@ -775,7 +797,8 @@ passes before the first ramp tick:
    own `target_c` for every one after that). The first segment whose
    `target_c >= current_c` is where the run enters. If `current_c` is still
    at/below that segment's own `prev_level` (segment 0 always is), the run
-   enters at the segment's own start -- not a warm start. Otherwise the entry
+   enters at the segment's own start -- not a warm start. A cold kiln in front of
+   the first ramp begins with step 0, relay/IO steps included. Otherwise the entry
    `target_c` is seeded at `current_c` itself (never below it -- the bug this
    feature removes) and the entry offset (`segment_elapsed_s`, Q2's "entry
    offset") is computed from how much of that segment's ramp distance
@@ -804,21 +827,7 @@ zone reads further along. No valid reading anywhere (absent thermocouple
 bus, every active zone's sensor unhealthy) falls back to the exact
 pre-feature default: segment 0, not warm-started.
 
-**RELAY_IO replay and registration (Q1, decided before implementation).**
-Every `RELAY_IO` segment skipped by warm-start (index < the entry segment)
-has its on/off command reapplied, in profile order, via the same
-`io_seg_start()` a normally-reached segment uses -- this gets the hardware
-write, the `relay_authority` claim, and the `claimed_relay_mask`/`io_segs[]`
-registration all "for free," identical to a segment reached the ordinary
-way. The one deliberate difference: the replayed segment's runtime record is
-then forced to `blocking = true` regardless of what the profile actually
-said, so `io_segs_tick()` (which skips any `blocking` segment) never touches
-its `remaining_s` countdown -- the segment's own hold/`dwell_min` timer is
-NOT replayed, only the command is, per the owner's decision above. It is
-retired the same way a real blocking segment's command is: by the
-end-of-run sweep (`io_segs_force_all_off()`), honoring `leave_on_at_end`
-only on the clean DONE path, same as every other segment -- so a replayed
-relay is never left energized with nothing owning it.
+**RELAY_IO steps (Q1).** Superseded 2026-12-31 by STEPCLOCK, see hazard 1 above.
 
 **Hotter than the entire (leading-ascent of the) profile.** Decided: land on
 the LAST segment of the leading ascent, entered as a dwell (its own full

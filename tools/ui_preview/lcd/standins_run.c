@@ -68,6 +68,7 @@ bool zones_config_get_thermo_mask(uint8_t z, uint8_t *m) { if (z >= g_sc.zones) 
 bool zones_config_get_relay_name(uint8_t n, char *out, size_t cap) { (void)n; if (cap) out[0] = 0; return true; }
 bool zones_config_get_zone_type(uint8_t z, zone_type_t *t) { if (z >= g_sc.zones) return false; *t = ZONE_TYPE_HEATER; return true; }
 bool zones_config_get_control_mode(uint8_t z, zone_control_mode_t *m) { if (z >= g_sc.zones) return false; *m = ZONE_CONTROL_MODE_PID; return true; }
+bool zones_config_get_cal_offset(uint8_t z, float *c) { if (z >= g_sc.zones) return false; *c = 0.0f; return true; } /* OFFSETWARN: the example kiln has no offset */
 bool zones_config_get_load_fault(zones_cfg_load_fault_t *out) { memset(out, 0, sizeof(*out)); return false; } /* false = nothing latched */
 bool zones_config_get_migration_persist_fault(zones_cfg_migration_persist_fault_t *out) { memset(out, 0, sizeof(*out)); return false; }
 bool zones_config_get_max_ramp(uint8_t z, float *r) { (void)z; *r = 600.0f; return true; }
@@ -192,9 +193,12 @@ void profile_executor_get_status(profile_exec_status_t *o)
         o->run_start_c = (float)g_sc.temps[0].start_c;
         o->ramp_lock_held = g_sc.state == SC_HELD_BACK;
         if (g_sc.held_back_zone >= 0) o->ramp_lock_lagging_mask = (uint8_t)(1u << g_sc.held_back_zone);
-        /* a short example plan: ramp to 600, ramp to the setpoint of this segment, hold, ramp to the peak, hold */
-        static const float tg[5] = {600, 900, 900, 1222, 1222}; static const float rr[5] = {200, 150, 0, 100, 0}; static const uint8_t dw[5] = {0, 0, 20, 0, 10};
-        for (int i = 0; i < 5 && i < PROFILE_MAX_SEGMENTS; i++) { o->segments[i].target_c = tg[i]; o->segments[i].ramp_c_per_hr = rr[i]; o->segments[i].dwell_min = dw[i]; }
+        /* a short example plan: ramp to 600, ramp to the setpoint of this segment, hold, ramp to the peak, a vent step (relay, blocking, 10 min: segment 5, shown by a scenario with 6 segments), hold */
+        static const float tg[6] = {600, 900, 900, 1222, 0, 1222}; static const float rr[6] = {200, 150, 0, 100, 0, 0}; static const uint8_t dw[6] = {0, 0, 20, 0, 10, 10};
+        for (int i = 0; i < 6 && i < PROFILE_MAX_SEGMENTS; i++) {
+            o->segments[i].target_c = tg[i]; o->segments[i].ramp_c_per_hr = rr[i]; o->segments[i].dwell_min = dw[i];
+            if (i == 4) { o->segments[i].seg_kind = PROFILE_SEG_KIND_RELAY_IO; o->segments[i].io_target = PROFILE_IO_TARGET_RELAY_BASE; o->segments[i].io_state = 1; o->segments[i].io_blocking = 1; }
+        }
         snprintf(o->pause_reason, sizeof(o->pause_reason), "%s", g_sc.state == SC_PAUSED ? "operator request" : "");
     }
     if (g_sc.state == SC_FAULT) {
@@ -217,6 +221,7 @@ void profile_executor_get_status(profile_exec_status_t *o)
 }
 bool profile_executor_get_active_id(uint8_t *out_id) { profile_exec_status_t s; profile_executor_get_status(&s); *out_id = s.profile_id; return s.state == PROFILE_EXEC_RUNNING || s.state == PROFILE_EXEC_PAUSED; }
 void profile_executor_get_weak_release(profile_exec_weak_release_t *o) { memset(o, 0, sizeof(*o)); o->zone = -1; o->defer_slow = g_sc.deferred; if (!g_sc.after_reboot && g_sc.state == SC_FINISHED_SHORT && g_sc.release_reason > 0) { o->reason = (uint8_t)g_sc.release_reason; o->mask = (uint8_t)g_sc.release_mask; o->zone = 0; } }
+uint8_t profile_executor_run_limit_h(void) { return 36; } /* TIMELIMIT: the default */
 bool profile_executor_state_is_faulted(void) { return g_sc.state == SC_FAULT; }
 bool profile_executor_run(uint8_t id, char *err, size_t cap)
 {

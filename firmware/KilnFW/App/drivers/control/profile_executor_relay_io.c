@@ -1315,7 +1315,7 @@ static void io_segs_clear_wants_on_others(uint8_t except_idx, uint8_t target)
 {
     for (uint8_t j = 0; j < PROFILE_MAX_SEGMENTS; j++) {
         io_seg_runtime_t *o = &s_exec.io_segs[j];
-        if (j != except_idx && o->active && o->is_relay && o->target == target) {
+        if (j != except_idx && o->active && o->target == target) {
             o->wants_on = false;
         }
     }
@@ -1353,12 +1353,10 @@ void io_seg_start_since_pico(uint8_t idx, const profile_segment_t *seg, uint32_t
     r->active = true;
     r->is_relay = (seg->io_target >= PROFILE_IO_TARGET_RELAY_BASE) &&
                   (seg->io_target < PROFILE_IO_TARGET_RELAY_BASE + KILN_IO_RELAY_COUNT);
-    if (r->is_relay) {
-        /* F5HOLDERFX MED-1: newest request wins -- an earlier still-active segment on this relay must
-         * not retry its gate-dropped ON over this segment's command (non-blocking segments, warm replay). */
-        if (seg->io_state == 0) {
-            io_segs_clear_wants_on_others(idx, seg->io_target);
-        }
+    /* F5HOLDERFX MED-1: newest request wins -- an earlier still-active segment on this output must
+     * not retry its gate-dropped ON over this segment's command, nor switch it on again after a pause. */
+    if (seg->io_state == 0) {
+        io_segs_clear_wants_on_others(idx, seg->io_target);
     }
     r->target = seg->io_target;
     r->blocking = seg->io_blocking != 0;
@@ -1448,23 +1446,21 @@ void io_seg_finish(uint8_t idx, bool honor_leave_on)
     }
     bool leave_on = honor_leave_on && r->leave_on_at_end && r->state_on;
 
-    /* RELAYSTEP L4: another still-active step on this relay that wants it ON (and holds it ON) keeps it
+    /* RELAYSTEP L4 (IO lines too, STEPCLOCK review): another still-active step on this relay that wants it ON (and holds it ON) keeps it
      * closed: the relay opens when the LAST step that wants it ON ends. An explicit OFF step that starts later
      * has already cleared the older steps' wants_on (io_seg_start), so a later OFF wins.
      * other_wants: such a step whose ON is still held back by the gate. The relay is opened below, but the claim
      * and that step's request stay, so io_segs_retry_on() closes it once the gate allows (also across a pause). */
     bool other_wants = false;
-    if (r->is_relay) {
-        for (uint8_t j = 0; j < PROFILE_MAX_SEGMENTS; j++) {
-            const io_seg_runtime_t *o = &s_exec.io_segs[j];
-            if (j != idx && o->active && o->is_relay && o->target == r->target && o->wants_on) {
-                if (o->state_on) {
-                    r->active = false;
-                    exec_publish_step_relay_mask();
-                    return;
-                }
-                other_wants = true;
+    for (uint8_t j = 0; j < PROFILE_MAX_SEGMENTS; j++) {
+        const io_seg_runtime_t *o = &s_exec.io_segs[j];
+        if (j != idx && o->active && o->target == r->target && o->wants_on) {
+            if (o->state_on) {
+                r->active = false;
+                exec_publish_step_relay_mask();
+                return;
             }
+            other_wants = true;
         }
     }
     if (other_wants) {
@@ -2412,6 +2408,65 @@ bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s)
                          STALLEND_NEED_MAX_H * 3600.0f, &stall_zone, &goal_reached) && finish_short_stall_end(stall_zone, goal_reached);
 }
 
+/* TIMELIMIT: the longest-firing limit in whole hours. Zero (.bss, nothing in .data) reads as the default; the settings page and the boot load set it. One byte, a plain read from any task. */
+static volatile uint8_t s_run_limit_h;
+uint8_t profile_executor_run_limit_h(void) { const uint8_t h = s_run_limit_h; return h != 0u ? h : (uint8_t)RUN_LIMIT_DEFAULT_H; }
+void profile_executor_set_run_limit_h(uint8_t h) { if (run_limit_valid_h(h)) s_run_limit_h = h; }
+/* The value a settings change must not take while a firing runs: true when `h` hours would already be over for the running firing (an autotune has its own cap and is never refused). */
+bool profile_executor_run_limit_refuses(uint8_t h)
+{
+    if (s_exec.at_run || (s_exec.state != PROFILE_EXEC_RUNNING && s_exec.state != PROFILE_EXEC_PAUSED)) return false;
+    return run_limit_refuses(s_exec.total_elapsed_s, h);
+}
+/* TIMELIMIT: STALLEND keeps its fixed bound (STALLEND_NEED_MAX_H, 100 h). A bound of "what is left of the limit" was measured on the study's own rows and ends healthy firings that finish inside 36 h (docs/sim/STALLEND_STUDY.md, section "TIMELIMIT"): the limit itself ends a stalled firing at 36 h at the latest. */
+/* True when the program's highest peak lies behind the present segment (no segment from here on is as hot); *peak_c = that peak. */
+static bool exec_peak_behind(float *peak_c)
+{
+    const profile_segment_t *segs = s_exec.profile.segments;
+    float before_c = -1.0e9f; /* the highest target before this segment; a later or equal peak means the peak is not behind us */
+    for (uint8_t i = 0; i < s_exec.profile.segment_count; i++) {
+        if (segs[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
+        if (i < s_exec.segment_index) before_c = fmaxf(before_c, segs[i].target_c);
+        else if (segs[i].target_c >= before_c - 0.5f) return false;
+    }
+    *peak_c = before_c;
+    return before_c > 0.0f;
+}
+/* TIMELIMIT: the limit fell in the cooling after a peak that was really fired: the plan's peak is behind, every driving zone read within RUN_LIMIT_PEAK_NEAR_C of it in this firing (a peak that was skipped by hand
+ * does not count) and no zone missed its target. Then "may be under-fired" would be untrue. */
+#define RUN_LIMIT_PEAK_NEAR_C 30.0f
+static bool run_limit_in_cooling(void)
+{
+    float peak_c = 0.0f;
+    bool any = false;
+    if (!exec_peak_behind(&peak_c) || (s_exec.finish_short_run && !s_exec.finish_short_quiet)) return false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || exec_zone_exempt(zone_is_on_off(zi), z->monitor_only)) continue;
+        if (!(z->hw.peak_c >= peak_c - RUN_LIMIT_PEAK_NEAR_C)) return false;
+        any = true;
+    }
+    return any;
+}
+/* TIMELIMIT: one executor tick. The firing's own elapsed time (tick based, frozen while paused, a cooling segment counts) reached the limit: finished short through the normal end path, not a fault. */
+bool run_limit_exec_tick(void)
+{
+    if (s_exec.at_run || s_exec.state != PROFILE_EXEC_RUNNING || !run_limit_reached(s_exec.total_elapsed_s, profile_executor_run_limit_h())) return false;
+    const bool cooling = run_limit_in_cooling(); /* before finish_short_run is set below */
+    s_exec.wzr.reason = cooling ? WZR_LIMIT_COOL_END : WZR_LIMIT_END;
+    s_exec.wzr.released = true;
+    s_exec.wzr.last_mask = 0u;
+    s_exec.wzr.end_z1 = 0u;
+    s_exec.wzr.rel_e = NAN;
+    s_exec.finish_short_run = true; s_exec.finish_short_quiet = false;
+    exec_enter_terminal_state(PROFILE_EXEC_DONE);
+    force_all_relays_off();
+    io_segs_force_all_off(false);
+    release_profile_relay_claim();
+    ESP_LOGW(PE_TAG, "the firing reached its limit of %u h%s: ended, finished short, not a fault", (unsigned)profile_executor_run_limit_h(), cooling ? " in the cooling after the peak" : "");
+    return true;
+}
+
 /* NOCTHOT M3 (also the stall end, L3): a zone that never delivered a current sample is only the first to reach its limit, so the elements of every driving zone are to be checked: the notice (status mask) names them all. The tripping zone itself is end_z1. */
 static void plateau_end_widen_mask(uint8_t zi)
 {
@@ -2681,6 +2736,32 @@ J7W_NOINLINE static defer_sag_t defer_sag_verdict(uint8_t zi, const thermal_guar
     return (h->n >= 4u && (before = h->mean_c[h->n - 2u] - h->mean_c[h->n - 4u], -before / 10.0f > SAG_HEALTHY_FRAC * nat)) ? DEFER_SAG_FAULT : DEFER_SAG_WAIT;
 }
 
+J7W_NOINLINE float exec_zone_fell_c(uint8_t zi, float meas_c)
+{
+    const plateau_hist_t *h = &s_exec.plateau[zi];
+    float fell = 0.0f;
+    for (uint8_t k = 0; k < h->n; k++) fell = fmaxf(fell, h->mean_c[k] - meas_c);
+    return fell;
+}
+/* SAGCT: is the zone's reading called false by other evidence (a slipped reading was marked, the reading has not changed for 5 minutes, it fell further than this sag explains (it slipped or was pulled), or the usable safety thermocouple of a one-zone kiln says it reads false-low)? Then no sag is waited out. */
+J7W_NOINLINE bool exec_zone_reading_doubted(uint8_t zi, float meas_c)
+{
+    if (exec_zone_fell_c(zi, meas_c) > sagct_fall_max_c(&s_exec.sagct)) return true; /* a slip of 15 to 40 C during a sag ended a one-zone kiln 0.4 to 2.6 cones over */
+    return s_exec.zones[zi].ds_marked || s_exec.zones[zi].guard_state.frozen_elapsed_s >= 300.0f || (j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true));
+}
+
+/* G4WORN-STEEP (docs/sim/G4STEEP_STUDY.md): a kiln with peers whose zones all fall together within what lost power explains: a worn kiln, finished short.
+ * While SAGCT waits out a mains sag all zones fall together too: the rule leaves the trip to sagct_put_off (asked after this end), which carries a healthy firing through. The first test below is that function's own
+ * condition, so the rule speaks only for a trip that is not put off (the kiln fell further than the sag explains, or the zone has no reference).
+ * Guard 4 only: a guard 1 trip of a thermocouple that slides 1 C per minute on a strong kiln with held-back peers looks the same, and the end put off by the lead back-off heated on (true +3.8 became +4.8 cones).
+ * peer_mean_c / peer_best_c = the peers' mean and best last 10 minute climb. noinline: off the executor's deep path. */
+J7W_NOINLINE static bool steep_kiln_end(uint8_t zi, const thermal_guard_state_t *gs, float peer_mean_c, float peer_best_c, float meas_c)
+{
+    float climb[4];
+    if (gs->reason != THERMAL_GUARD_TRIP_DRIFT || (s_exec.sagct.hold && s_exec.sagct.z[zi].ref > 0.0f && !exec_zone_reading_doubted(zi, meas_c)) || !plateau_climbs(&s_exec.plateau[zi], climb)) return false;
+    return plateau_steep_kiln(climb, peer_mean_c, peer_best_c, exec_zone_natural_cool_rate(&s_exec.zones[zi], meas_c, s_exec.ambient_c));
+}
+
 bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, float meas_c)
 {
     if (gs == NULL || zi >= (uint8_t)(sizeof(s_exec.zones) / sizeof(s_exec.zones[0]))) return false;
@@ -2699,11 +2780,11 @@ bool finish_short_plateau_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev,
         if (!plateau_trip_ok(zi, gs, ct_ev) || !plateau_peers_ok(zi)) return false;
         if (!((leadback_verdict_valid(zi) && leadback_reading_ok(zi, meas_c))
               || plateau_shape_ok_floor(&s_exec.plateau[zi], meas_c, have_peers ? peer_climb : NULL, decay_floor_c, have_peers ? peer_best : NAN))) {
-            const defer_sag_t sag = have_peers ? DEFER_SAG_FAULT : defer_sag_verdict(zi, gs, ct_ev, meas_c); /* G4SAG-R2 H2: with peers the peer-relative test above is the evidence (a zone that falls alone while they climb is a sliding thermocouple) */
+            const defer_sag_t sag = !have_peers ? defer_sag_verdict(zi, gs, ct_ev, meas_c) : steep_kiln_end(zi, gs, peer_climb[3], peer_best, meas_c) ? DEFER_SAG_END : DEFER_SAG_FAULT; /* G4SAG-R2 H2: with peers the peer-relative tests are the evidence (a zone that falls alone while they climb is a sliding thermocouple) */
             if (sag != DEFER_SAG_FAULT && !leadback_verdict_valid(zi) && j7w_kiln_is_one_zone() && !j7w_has_peer(zi) && j7w_testifies_against(zi, true)) return false; /* the test below, asked before the heat is left on for a wait of an unqualified zone: a usable safety thermocouple that says the zone reads false-low keeps the fault at once. A qualified zone keeps its one put-off (DEFER_SAG_WAIT) without it, as before: a door that cools the safety thermocouple 35 C more than the zone for some minutes is no fault */
             if (sag == DEFER_SAG_WAIT) { thermal_guard_clear(gs); s_exec.lb_defer_tick = true; return false; }
             if (sag != DEFER_SAG_END) return false;
-            if (!leadback_verdict_valid(zi) && sagw_hold(zi, gs, meas_c)) return false; /* G4SAG-WAIT: the dip may be over soon: the ending is put off, heat on */
+            if (!have_peers && !leadback_verdict_valid(zi) && sagw_hold(zi, gs, meas_c)) return false; /* G4SAG-WAIT: the dip may be over soon: the ending is put off, heat on */
             unq_sag = !leadback_verdict_valid(zi);
         }
     }
@@ -2755,12 +2836,8 @@ bool finish_short_glaze_end(uint8_t zi, thermal_guard_state_t *gs, bool ct_ev, f
     const profile_segment_t *segs = s_exec.profile.segments;
     const uint8_t n = s_exec.profile.segment_count, cur = s_exec.segment_index;
     if (cur >= n || segs[cur].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP || !s_exec.dwelling) return false; /* the hold only: a trip while the program still falls (or climbs) to it stays a fault */
-    float before_c = -1.0e9f; /* the highest target before this segment; a later or equal peak means the peak is not behind us */
-    for (uint8_t i = 0; i < n; i++) {
-        if (segs[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
-        if (i < cur) before_c = fmaxf(before_c, segs[i].target_c);
-        else if (segs[i].target_c >= before_c - 0.5f) return false;
-    }
+    float before_c;
+    if (!exec_peak_behind(&before_c)) return false;
     if (!(meas_c >= 600.0f) || !plateau_current_ok((s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u, ct_ev, s_exec.g4_oncur_age_s[zi]) || !plateau_peers_ok(zi)) return false;
     for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
         if (pi == zi || !s_exec.zones[pi].active || exec_zone_exempt(zone_is_on_off(pi), s_exec.zones[pi].monitor_only)) continue;

@@ -31,9 +31,11 @@ static bool f_aux_enabled[5], f_aux_conflicted[5];
 static int32_t f_active_id;
 static char f_kiln_name[KILN_CFG_NAME_MAX_LEN + 1];
 static bool f_at_active;
+static float f_cal[4];
 
 uint8_t zones_config_get_thermo_count(void) { return f_zone_count; }
 bool zones_config_get_name(uint8_t z, char *out, size_t cap) { if (z >= 4 || cap == 0) return false; snprintf(out, cap, "%s", f_name[z]); return true; }
+bool zones_config_get_cal_offset(uint8_t z, float *c) { if (z >= 4) return false; *c = f_cal[z]; return true; }
 bool zones_config_get_thermo_mask(uint8_t z, uint8_t *m) { if (z >= 4) return false; *m = f_thermo[z]; return true; }
 bool zones_config_get_relay_mask(uint8_t z, uint8_t *m) { if (z >= 4) return false; *m = f_relay[z]; return true; }
 bool zones_config_get_ct_mask(uint8_t z, uint8_t *m) { if (z >= 4) return false; *m = f_ct[z]; return true; }
@@ -108,6 +110,7 @@ static void reset(void)
     f_active_id = 2;
     snprintf(f_kiln_name, sizeof(f_kiln_name), "Big kiln");
     f_at_active = false;
+    memset(f_cal, 0, sizeof(f_cal));
     f_ew_avail = false; memset(&f_ew, 0, sizeof(f_ew));
     memset(f_low_ok, 0, sizeof(f_low_ok)); memset(f_fit, 0, sizeof(f_fit)); memset(f_loss, 0, sizeof(f_loss)); memset(f_mode, 0, sizeof(f_mode));
     f_ct_set = false; f_ct_val = 1; memset(f_norm, 0, sizeof(f_norm)); memset(f_norm_meas, 0, sizeof(f_norm_meas));
@@ -276,11 +279,61 @@ static void test_forbidden(void)
     TEST_CHECK(s_reply_len < 600 && !has("elements"), "small body (and no elements object while nothing is published)");
 }
 
+static void test_cal_over(void)
+{
+    TEST_SECTION("GET /api/dashboard_public: cal_over_c only on a zone whose calibration offset is over 25 C (OFFSETWARN)");
+    reset();
+    f_cal[0] = 25.0f; f_cal[1] = -25.1f; f_cal[2] = 40.0f;
+    get();
+    TEST_CHECK(has("\"ct_mask\":1}"), "25.0: no key");
+    TEST_CHECK(has("\"ct_mask\":2,\"cal_over_c\":25.1}"), "-25.1: the absolute value");
+    TEST_CHECK(has("\"ct_mask\":4,\"cal_over_c\":40.0}"), "+40: the absolute value");
+    f_thermo[2] = 8; get();
+    TEST_CHECK(!has("\"ct_mask\":4,\"cal_over_c\""), "the safety board's thermocouple (8): not judged");
+    f_thermo[2] = 0; get();
+    TEST_CHECK(!has("\"ct_mask\":4,\"cal_over_c\""), "no thermocouple: not judged");
+    reset(); f_cal[0] = 10.0f; get();
+    TEST_CHECK(!has("cal_over_c"), "small offsets: no key anywhere");
+}
+
+/* OFFSETWARN: the pure rule behind the LCD start line and cal_over_c (drivers/control/cal_offset_warn.h): 25.0 C is fine, 25.1 C warns, negative values count by
+ * their absolute value, a zone outside the firing or without a thermocouple is not judged, and a difference shows in F as C*9/5 (25 C = 45 F, never 77 F). */
+static void test_cal_offset_rule(void)
+{
+    char out[160];
+    TEST_SECTION("cal_offset_warn.h: the offset rule and the LCD start line (OFFSETWARN)");
+    TEST_CHECK(!cal_offset_is_large(25.0f), "25.0 no warning");
+    TEST_CHECK(cal_offset_is_large(25.1f), "25.1 warning");
+    TEST_CHECK(!cal_offset_is_large(-25.0f) && cal_offset_is_large(-25.1f) && cal_offset_is_large(-50.0f), "negative values by absolute value");
+    TEST_CHECK(!cal_offset_is_large(0.0f) && !cal_offset_is_large(NAN), "zero and NaN: no warning");
+    const float offs[4] = {10.0f, -30.0f, 40.0f, 26.0f};
+    const uint8_t tm[4] = {1, 2, 0, 8};
+    TEST_CHECK(cal_offset_large_zones(0x0F, 4, offs, tm) == 0x02, "zone 3 has no thermocouple, zone 4 is the safety board's: only zone 2 judged");
+    const uint8_t tm2[4] = {1, 2, 4, 1};
+    TEST_CHECK(cal_offset_large_zones(0x0F, 4, offs, tm2) == 0x0E, "several zones");
+    TEST_CHECK(cal_offset_large_zones(0x01, 4, offs, tm2) == 0x00, "a zone outside the firing is not judged");
+    TEST_CHECK(cal_offset_large_zones(0x00, 4, offs, tm2) == 0x00, "profile zone mask 0 means no zone (the web start check says the same)");
+    TEST_CHECK(cal_offset_large_zones(0x0E, 3, offs, tm2) == 0x06, "zones past the count are not judged");
+    TEST_CHECK(cal_offset_warn_line(out, sizeof(out), 0, offs, false) == 0 && out[0] == '\0', "none: empty line");
+    cal_offset_warn_line(out, sizeof(out), 0x02, offs, false);
+    TEST_CHECK(strcmp(out, "Zone 2 offset -30 C is over 25 C: check the thermocouple. The firing may stop by itself.") == 0, "one zone, Celsius, exact text");
+    cal_offset_warn_line(out, sizeof(out), 0x04, offs, true);
+    TEST_CHECK(strcmp(out, "Zone 3 offset +72 F is over 45 F: check the thermocouple. The firing may stop by itself.") == 0, "Fahrenheit shows a difference: 40 C = 72 F, limit 45 F");
+    TEST_CHECK(strstr(out, "77") == NULL, "never the absolute 77 F");
+    cal_offset_warn_line(out, sizeof(out), 0x0E, offs, false);
+    TEST_CHECK(strcmp(out, "Zones 2, 3, 4: offsets over 25 C; check the thermocouples. The firing may stop by itself.") == 0, "several zones, one line");
+    char small[20];
+    size_t n = cal_offset_warn_line(small, sizeof(small), 0x02, offs, false);
+    TEST_CHECK(n < sizeof(small) && strlen(small) == n, "a short buffer is cut and terminated");
+}
+
 int main(void)
 {
     test_fields();
     test_edges();
     test_low_fit();
+    test_cal_over();
+    test_cal_offset_rule();
     test_ct_off();
     test_elements();
     test_forbidden();

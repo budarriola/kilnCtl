@@ -564,6 +564,7 @@ bool profile_executor_resume(void)
     leadback_resumed();
     s_exec.paused_run = true; /* PAUSELIM */
     stallend_reset(&s_exec.stall_end); /* STALLEND: the kiln may have cooled while paused; the buckets from before the pause are no evidence about the readings after it */
+    s_exec.sagct.owed = 0u; /* SAGCT: the same for the judgement at the end of a sag wait: a healthy kiln that cooled 30 C in a pause of 5 minutes is not a slipped thermocouple; the guards judge alone */
     run_snapshot_buf_t resume_snap;
     capture_run_snapshot(&resume_snap);
     /* Epoch sampled under s_exec.lock -- a halt landing between this unlock
@@ -757,6 +758,13 @@ void profile_executor_get_status(profile_exec_status_t *out)
             out->warm_start_replayed_count = s_exec.warm_start_replayed_count;
             memcpy(out->warm_start_replayed_segments, s_exec.warm_start_replayed_segments,
                    sizeof(out->warm_start_replayed_segments));
+            out->warm_start_entry_segment = s_exec.warm_start_entry_segment;
+            out->warm_start_c = s_exec.warm_start_c;
+            for (uint8_t wi = 0; wi < s_exec.warm_start_replayed_count && wi < PROFILE_MAX_SEGMENTS; wi++) { /* WARMNOTE: minutes left, read live */
+                const io_seg_runtime_t *ws = &s_exec.io_segs[s_exec.warm_start_replayed_segments[wi] % PROFILE_MAX_SEGMENTS];
+                const float left = (ws->active || ws->resume_pending) ? ws->remaining_s : 0.0f;
+                out->warm_start_left_min[wi] = left > 0.0f ? (uint16_t)fminf(ceilf(left / 60.0f), 65535.0f) : 0u;
+            }
         }
         size_t seg_n = s_exec.profile.segment_count;
         if (seg_n > PROFILE_MAX_SEGMENTS) seg_n = PROFILE_MAX_SEGMENTS;
@@ -782,6 +790,13 @@ void profile_executor_get_status(profile_exec_status_t *out)
             if (seg->dwell_min == AT_HOLD_OPEN_DWELL_MIN) {
                 out->dwell_remaining_s = UINT32_MAX; /* E3h open-ended autotune hold: unknown (UI shows "--") */
             }
+        }
+        else if (s_exec.segment_index < s_exec.profile.segment_count &&
+                 s_exec.profile.segments[s_exec.segment_index].seg_kind == PROFILE_SEG_KIND_RELAY_IO &&
+                 s_exec.profile.segments[s_exec.segment_index].io_blocking) {
+            /* PLAN-RELAYSTEP: a blocking relay step is not "dwelling", but the plan helpers need the minutes it still has to run (dwelling stays false: the UI texts key off it) */
+            const uint32_t io_total_s = s_exec.profile.segments[s_exec.segment_index].dwell_min * 60u;
+            out->dwell_remaining_s = s_exec.segment_elapsed_s >= io_total_s ? 0 : io_total_s - s_exec.segment_elapsed_s;
         }
 
         for (uint8_t ai = 0; ai < AUX_OUTPUTS_COUNT; ai++) {

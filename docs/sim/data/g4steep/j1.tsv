@@ -1,0 +1,128 @@
+H3_ok3_3z_0.92_c10_lagnoct	ok3_3z	B	10	10	RX_PWR_X=0.92	RX_SEED=3	RX_TCLAG_S=60	RX_NOCT=1
+H3_ok_3z_0.85_c6_n2b	ok_3z	B	6	10	RX_PWR_X=0.85	RX_SEED=12	RX_NOISE=2	RX_NOCT=1
+H3_ok3_3z_0.85_c6_n2a	ok3_3z	B	6	10	RX_PWR_X=0.85	RX_SEED=11	RX_NOISE=2
+H3_ok_3z_1.0_c10_lagnoct	ok_3z	B	10	10	RX_PWR_X=1.0	RX_SEED=3	RX_TCLAG_S=60	RX_NOCT=1
+H1_ok_3z_B_0.82_c6_h10	ok_3z	B	6	10	RX_SEED=3	RX_PWR_X=0.82
+H1_ok_3z_B_0.88_c6_h10	ok_3z	B	6	10	RX_SEED=3	RX_PWR_X=0.88
+H3_ok_3z_0.85_c10_lagnoct	ok_3z	B	10	10	RX_PWR_X=0.85	RX_SEED=3	RX_TCLAG_S=60	RX_NOCT=1
+H3_ok3_3z_0.92_c10_n2b	ok3_3z	B	10	10	RX_PWR_X=0.92	RX_SEED=12	RX_NOISE=2	RX_NOCT=1
+H3_ok3_3z_1.0_c6_n2b	ok3_3z	B	6	10	RX_PWR_X=1.0	RX_SEED=12	RX_NOISE=2	RX_NOCT=1
+H3_ok3_3z_1.0_c10_n2b	ok3_3z	B	10	10	RX_PWR_X=1.0	RX_SEED=12	RX_NOISE=2	RX_NOCT=1
+H3_own2_3z_1.0_c6_lagnoct	own2_3z	B	6	10	RX_PWR_X=1.0	RX_SEED=3	RX_TCLAG_S=60	RX_NOCT=1
+H1_ok3_3z_B_1.0_c10_h10	ok3_3z	B	10	10	RX_SEED=3	RX_PWR_X=1.0
+H3_ok_3z_0.92_c10_n2b	ok_3z	B	10	10	RX_PWR_X=0.92	RX_SEED=12	RX_NOISE=2	RX_NOCT=1
+H1_ok_3z_B_0.88_c10_h60	ok_3z	B	10	60	RX_SEED=3	RX_PWR_X=0.88
+H2_ok3_3z_1.0_w0.85_z2_c10_h10	ok3_3z	B	10	10	RX_SEED=3	RX_PWR_X=1.0	RX_WEAK_FRAC=0.85	RX_WEAK_ZONE=2
+H3_ok_3z_0.85_c10_n2a	ok_3z	B	10	10	RX_PWR_X=0.85	RX_SEED=11	RX_NOISE=2
+H3_own2_3z_1.0_c04_lagnoct	own2_3z	B	04	10	RX_PWR_X=1.0	RX_SEED=3	RX_TCLAG_S=60	RX_NOCT=1
+H3_ok3_3z_0.85_c04_lagnoct	ok3_3z	B	04	10	RX_PWR_X=0.85	RX_SEED=3	RX_TCLAG_S=60	RX_NOCT=1
+H2_ok3_3z_0.9_w0.85_z2_c6_h10	ok3_3z	B	6	10	RX_SEED=3	RX_PWR_X=0.9	RX_WEAK_FRAC=0.85	RX_WEAK_ZONE=2
+H3_ok3_3z_1.0_c04_lagnoct	ok3_3z	B	04	10	RX_PWR_X=1.0	RX_SEED=3	RX_TCLAG_S=60	RX_NOCT=1
+H3_ok_3z_0.92_c04_lagnoct	ok_3z	B	04	10	RX_PWR_X=0.92	RX_SEED=3	RX_TCLAG_S=60	RX_NOCT=1
+H1_ok_3z_B_1.0_c6_h0	ok_3z	B	6	0	RX_SEED=3	RX_PWR_X=1.0
+H1_ok_3z_B_0.88_c10_h10	ok_3z	B	10	10	RX_SEED=3	RX_PWR_X=0.88
+H1_ok_3z_B_0.82_c10_h60	ok_3z	B	10	60	RX_SEED=3	RX_PWR_X=0.82
+H2_ok3_3z_1.0_w0.92_z1_c10_h10	ok3_3z	B	10	10	RX_SEED=3	RX_PWR_X=1.0	RX_WEAK_FRAC=0.92	RX_WEAK_ZONE=1
+H1_ok_3z_B_0.88_c6_h0	ok_3z	B	6	0	RX_SEED=3	RX_PWR_X=0.88
+H3_ok3_3z_0.92_c6_n2b	ok3_3z	B	6	10	RX_PWR_X=0.92	RX_SEED=12	RX_NOISE=2	RX_NOCT=1
+H3_ok_3z_1.0_c6_lagnoct	ok_3z	B	6	10	RX_PWR_X=1.0	RX_SEED=3	RX_TCLAG_S=60	RX_NOCT=1
+H3_ok_3z_1.0_c6_n2a	ok_3z	B	6	10	RX_PWR_X=1.0	RX_SEED=11	RX_NOISE=2
+H3_ok3_3z_0.92_c6_lagnoct	ok3_3z	B	6	10	RX_PWR_X=0.92	RX_SEED=3	RX_TCLAG_S=60	RX_NOCT=1
+H3_ok3_3z_0.85_c6_n2b	ok3_3z	B	6	10	RX_PWR_X=0.85	RX_SEED=12	RX_NOISE=2	RX_NOCT=1
+H1_ok_3z_B_0.88_c10_h0	ok_3z	B	10	0	RX_SEED=3	RX_PWR_X=0.88
+N_ok3_3z_ct_p0.7_c04_h10	ok3_3z	B	04	10	RX_SEED=1	RX_PWR_X=0.7
+N_ok3_3z_ct_p0.7_c04_h60	ok3_3z	B	04	60	RX_SEED=1	RX_PWR_X=0.7
+N_ok3_3z_ct_p0.7_c6_h10	ok3_3z	B	6	10	RX_SEED=1	RX_PWR_X=0.7
+N_ok3_3z_ct_p0.7_c6_h60	ok3_3z	B	6	60	RX_SEED=1	RX_PWR_X=0.7
+N_ok3_3z_ct_p0.7_c10_h10	ok3_3z	B	10	10	RX_SEED=1	RX_PWR_X=0.7
+N_ok3_3z_ct_p0.7_c10_h60	ok3_3z	B	10	60	RX_SEED=1	RX_PWR_X=0.7
+N_ok3_3z_ct_p0.8_c04_h10	ok3_3z	B	04	10	RX_SEED=1	RX_PWR_X=0.8
+N_ok3_3z_ct_p0.8_c04_h60	ok3_3z	B	04	60	RX_SEED=1	RX_PWR_X=0.8
+N_ok3_3z_ct_p0.8_c6_h10	ok3_3z	B	6	10	RX_SEED=1	RX_PWR_X=0.8
+N_ok3_3z_ct_p0.8_c6_h60	ok3_3z	B	6	60	RX_SEED=1	RX_PWR_X=0.8
+N_ok3_3z_ct_p0.8_c10_h10	ok3_3z	B	10	10	RX_SEED=1	RX_PWR_X=0.8
+N_ok3_3z_ct_p0.8_c10_h60	ok3_3z	B	10	60	RX_SEED=1	RX_PWR_X=0.8
+N_ok3_3z_ct_p0.9_c04_h10	ok3_3z	B	04	10	RX_SEED=1	RX_PWR_X=0.9
+N_ok3_3z_ct_p0.9_c04_h60	ok3_3z	B	04	60	RX_SEED=1	RX_PWR_X=0.9
+N_ok3_3z_ct_p0.9_c6_h10	ok3_3z	B	6	10	RX_SEED=1	RX_PWR_X=0.9
+N_ok3_3z_ct_p0.9_c6_h60	ok3_3z	B	6	60	RX_SEED=1	RX_PWR_X=0.9
+N_ok3_3z_ct_p0.9_c10_h10	ok3_3z	B	10	10	RX_SEED=1	RX_PWR_X=0.9
+N_ok3_3z_ct_p0.9_c10_h60	ok3_3z	B	10	60	RX_SEED=1	RX_PWR_X=0.9
+N_ok3_3z_ct_p0.95_c04_h10	ok3_3z	B	04	10	RX_SEED=1	RX_PWR_X=0.95
+N_ok3_3z_ct_p0.95_c04_h60	ok3_3z	B	04	60	RX_SEED=1	RX_PWR_X=0.95
+N_ok3_3z_ct_p0.95_c6_h10	ok3_3z	B	6	10	RX_SEED=1	RX_PWR_X=0.95
+N_ok3_3z_ct_p0.95_c6_h60	ok3_3z	B	6	60	RX_SEED=1	RX_PWR_X=0.95
+N_ok3_3z_ct_p0.95_c10_h10	ok3_3z	B	10	10	RX_SEED=1	RX_PWR_X=0.95
+N_ok3_3z_ct_p0.95_c10_h60	ok3_3z	B	10	60	RX_SEED=1	RX_PWR_X=0.95
+N_ok3_3z_noct_p0.7_c04_h10	ok3_3z	B	04	10	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_ok3_3z_noct_p0.7_c04_h60	ok3_3z	B	04	60	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_ok3_3z_noct_p0.7_c6_h10	ok3_3z	B	6	10	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_ok3_3z_noct_p0.7_c6_h60	ok3_3z	B	6	60	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_ok3_3z_noct_p0.7_c10_h10	ok3_3z	B	10	10	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_ok3_3z_noct_p0.7_c10_h60	ok3_3z	B	10	60	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_ok3_3z_noct_p0.8_c04_h10	ok3_3z	B	04	10	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_ok3_3z_noct_p0.8_c04_h60	ok3_3z	B	04	60	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_ok3_3z_noct_p0.8_c6_h10	ok3_3z	B	6	10	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_ok3_3z_noct_p0.8_c6_h60	ok3_3z	B	6	60	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_ok3_3z_noct_p0.8_c10_h10	ok3_3z	B	10	10	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_ok3_3z_noct_p0.8_c10_h60	ok3_3z	B	10	60	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_ok3_3z_noct_p0.9_c04_h10	ok3_3z	B	04	10	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_ok3_3z_noct_p0.9_c04_h60	ok3_3z	B	04	60	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_ok3_3z_noct_p0.9_c6_h10	ok3_3z	B	6	10	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_ok3_3z_noct_p0.9_c6_h60	ok3_3z	B	6	60	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_ok3_3z_noct_p0.9_c10_h10	ok3_3z	B	10	10	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_ok3_3z_noct_p0.9_c10_h60	ok3_3z	B	10	60	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_ok3_3z_noct_p0.95_c04_h10	ok3_3z	B	04	10	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1
+N_ok3_3z_noct_p0.95_c04_h60	ok3_3z	B	04	60	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1
+N_ok3_3z_noct_p0.95_c6_h10	ok3_3z	B	6	10	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1
+N_ok3_3z_noct_p0.95_c6_h60	ok3_3z	B	6	60	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1
+N_ok3_3z_noct_p0.95_c10_h10	ok3_3z	B	10	10	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1
+N_ok3_3z_noct_p0.95_c10_h60	ok3_3z	B	10	60	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1
+N_large_1z_ct_p0.7_c04_h10	large_1z	preset_large	04	10	RX_SEED=1	RX_PWR_X=0.7
+N_large_1z_ct_p0.7_c04_h60	large_1z	preset_large	04	60	RX_SEED=1	RX_PWR_X=0.7
+N_large_1z_ct_p0.7_c6_h10	large_1z	preset_large	6	10	RX_SEED=1	RX_PWR_X=0.7
+N_large_1z_ct_p0.7_c6_h60	large_1z	preset_large	6	60	RX_SEED=1	RX_PWR_X=0.7
+N_large_1z_ct_p0.7_c10_h10	large_1z	preset_large	10	10	RX_SEED=1	RX_PWR_X=0.7
+N_large_1z_ct_p0.7_c10_h60	large_1z	preset_large	10	60	RX_SEED=1	RX_PWR_X=0.7
+N_large_1z_ct_p0.8_c04_h10	large_1z	preset_large	04	10	RX_SEED=1	RX_PWR_X=0.8
+N_large_1z_ct_p0.8_c04_h60	large_1z	preset_large	04	60	RX_SEED=1	RX_PWR_X=0.8
+N_large_1z_ct_p0.8_c6_h10	large_1z	preset_large	6	10	RX_SEED=1	RX_PWR_X=0.8
+N_large_1z_ct_p0.8_c6_h60	large_1z	preset_large	6	60	RX_SEED=1	RX_PWR_X=0.8
+N_large_1z_ct_p0.8_c10_h10	large_1z	preset_large	10	10	RX_SEED=1	RX_PWR_X=0.8
+N_large_1z_ct_p0.8_c10_h60	large_1z	preset_large	10	60	RX_SEED=1	RX_PWR_X=0.8
+N_large_1z_ct_p0.9_c04_h10	large_1z	preset_large	04	10	RX_SEED=1	RX_PWR_X=0.9
+N_large_1z_ct_p0.9_c04_h60	large_1z	preset_large	04	60	RX_SEED=1	RX_PWR_X=0.9
+N_large_1z_ct_p0.9_c6_h10	large_1z	preset_large	6	10	RX_SEED=1	RX_PWR_X=0.9
+N_large_1z_ct_p0.9_c6_h60	large_1z	preset_large	6	60	RX_SEED=1	RX_PWR_X=0.9
+N_large_1z_ct_p0.9_c10_h10	large_1z	preset_large	10	10	RX_SEED=1	RX_PWR_X=0.9
+N_large_1z_ct_p0.9_c10_h60	large_1z	preset_large	10	60	RX_SEED=1	RX_PWR_X=0.9
+N_large_1z_ct_p0.95_c04_h10	large_1z	preset_large	04	10	RX_SEED=1	RX_PWR_X=0.95
+N_large_1z_ct_p0.95_c04_h60	large_1z	preset_large	04	60	RX_SEED=1	RX_PWR_X=0.95
+N_large_1z_ct_p0.95_c6_h10	large_1z	preset_large	6	10	RX_SEED=1	RX_PWR_X=0.95
+N_large_1z_ct_p0.95_c6_h60	large_1z	preset_large	6	60	RX_SEED=1	RX_PWR_X=0.95
+N_large_1z_ct_p0.95_c10_h10	large_1z	preset_large	10	10	RX_SEED=1	RX_PWR_X=0.95
+N_large_1z_ct_p0.95_c10_h60	large_1z	preset_large	10	60	RX_SEED=1	RX_PWR_X=0.95
+N_large_1z_noct_p0.7_c04_h10	large_1z	preset_large	04	10	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_large_1z_noct_p0.7_c04_h60	large_1z	preset_large	04	60	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_large_1z_noct_p0.7_c6_h10	large_1z	preset_large	6	10	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_large_1z_noct_p0.7_c6_h60	large_1z	preset_large	6	60	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_large_1z_noct_p0.7_c10_h10	large_1z	preset_large	10	10	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_large_1z_noct_p0.7_c10_h60	large_1z	preset_large	10	60	RX_SEED=1	RX_PWR_X=0.7	RX_NOCT=1
+N_large_1z_noct_p0.8_c04_h10	large_1z	preset_large	04	10	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_large_1z_noct_p0.8_c04_h60	large_1z	preset_large	04	60	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_large_1z_noct_p0.8_c6_h10	large_1z	preset_large	6	10	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_large_1z_noct_p0.8_c6_h60	large_1z	preset_large	6	60	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_large_1z_noct_p0.8_c10_h10	large_1z	preset_large	10	10	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_large_1z_noct_p0.8_c10_h60	large_1z	preset_large	10	60	RX_SEED=1	RX_PWR_X=0.8	RX_NOCT=1
+N_large_1z_noct_p0.9_c04_h10	large_1z	preset_large	04	10	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_large_1z_noct_p0.9_c04_h60	large_1z	preset_large	04	60	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_large_1z_noct_p0.9_c6_h10	large_1z	preset_large	6	10	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_large_1z_noct_p0.9_c6_h60	large_1z	preset_large	6	60	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_large_1z_noct_p0.9_c10_h10	large_1z	preset_large	10	10	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_large_1z_noct_p0.9_c10_h60	large_1z	preset_large	10	60	RX_SEED=1	RX_PWR_X=0.9	RX_NOCT=1
+N_large_1z_noct_p0.95_c04_h10	large_1z	preset_large	04	10	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1
+N_large_1z_noct_p0.95_c04_h60	large_1z	preset_large	04	60	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1
+N_large_1z_noct_p0.95_c6_h10	large_1z	preset_large	6	10	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1
+N_large_1z_noct_p0.95_c6_h60	large_1z	preset_large	6	60	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1
+N_large_1z_noct_p0.95_c10_h10	large_1z	preset_large	10	10	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1
+N_large_1z_noct_p0.95_c10_h60	large_1z	preset_large	10	60	RX_SEED=1	RX_PWR_X=0.95	RX_NOCT=1

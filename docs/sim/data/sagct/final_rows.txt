@@ -1,0 +1,1748 @@
+y_ok3_1z_B_step-9_f600_h_p0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-9 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-15_f600_h_p0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-15 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-20_f600_h_p0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-20_f1200_h_p0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=1200
+y_ok3_1z_B_step-40_f1200_h_p0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=1200
+y_ok3_1z_B_step-15_f600_r_p0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-15 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-20_f600_r_p0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-9_f600_r_p0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-9 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-40_f1200_r_p0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=1200
+y_ok3_1z_B_step-20_f1200_r_p0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=1200
+V_ok3_1z_B_last100_-12_f600_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_last100_-12_f600_0.6 ok3_1z_B 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_last100_-20_f600_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_last100_-20_f600_0.6 ok3_1z_B 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_last100_-40_f600_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_last100_-40_f600_0.6 ok3_1z_B 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_last100_-20_f60_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_ok3_1z_B_A+300_-12_f600_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_A+300_-12_f600_0.6 ok3_1z_B 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_A+300_-20_f600_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_A+300_-20_f600_0.6 ok3_1z_B 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_A+300_-40_f600_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_A+300_-40_f600_0.6 ok3_1z_B 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_A+300_-20_f60_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_large_1z_last100_-12_f600_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_last100_-12_f600_0.6 large_1z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_last100_-20_f600_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_last100_-20_f600_0.6 large_1z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_last100_-40_f600_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_last100_-40_f600_0.6 large_1z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_last100_-20_f60_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_large_1z_A+300_-12_f600_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_A+300_-12_f600_0.6 large_1z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_A+300_-20_f600_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_A+300_-20_f600_0.6 large_1z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_A+300_-40_f600_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_A+300_-40_f600_0.6 large_1z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_A+300_-20_f60_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_small_1z_last100_-12_f600_0.8 small_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_last100_-12_f600_0.6 small_1z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_last100_-20_f600_0.8 small_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_last100_-20_f600_0.6 small_1z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_last100_-40_f600_0.8 small_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_last100_-40_f600_0.6 small_1z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_last100_-20_f60_0.8 small_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_small_1z_A+300_-12_f600_0.8 small_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_A+300_-12_f600_0.6 small_1z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_A+300_-20_f600_0.8 small_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_A+300_-20_f600_0.6 small_1z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_A+300_-40_f600_0.8 small_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_A+300_-40_f600_0.6 small_1z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_A+300_-20_f60_0.8 small_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_okn_nom_L_last100_-12_f600_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_last100_-12_f600_0.6 okn_nom_L 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_last100_-20_f600_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_last100_-20_f600_0.6 okn_nom_L 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_last100_-40_f600_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_last100_-40_f600_0.6 okn_nom_L 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_last100_-20_f60_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_okn_nom_L_A+300_-12_f600_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_A+300_-12_f600_0.6 okn_nom_L 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_A+300_-20_f600_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_A+300_-20_f600_0.6 okn_nom_L 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_A+300_-40_f600_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_A+300_-40_f600_0.6 okn_nom_L 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_A+300_-20_f60_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_ok3_1z_L_last100_-12_f600_0.8 ok3_1z_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_last100_-12_f600_0.6 ok3_1z_L 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_last100_-20_f600_0.8 ok3_1z_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_last100_-20_f600_0.6 ok3_1z_L 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_last100_-40_f600_0.8 ok3_1z_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_last100_-40_f600_0.6 ok3_1z_L 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_last100_-20_f60_0.8 ok3_1z_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_ok3_1z_L_A+300_-12_f600_0.8 ok3_1z_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_A+300_-12_f600_0.6 ok3_1z_L 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_A+300_-20_f600_0.8 ok3_1z_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_A+300_-20_f600_0.6 ok3_1z_L 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_A+300_-40_f600_0.8 ok3_1z_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_A+300_-40_f600_0.6 ok3_1z_L 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_A+300_-20_f60_0.8 ok3_1z_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_ok3_3z_last100_-20_f600_0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_ok3_3z_last100_-40_f600_0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_ok3_3z_A+300_-20_f600_0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_ok3_3z_A+300_-40_f600_0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_nom_3z_last100_-20_f600_0.8 nom_3z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_nom_3z_last100_-40_f600_0.8 nom_3z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_nom_3z_A+300_-20_f600_0.8 nom_3z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_nom_3z_A+300_-40_f600_0.8 nom_3z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+a_ok3_1z_B_arrive_0.8_10 ok3_1z_B 6 30 arrive 0.8 10 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+a_large_1z_h large_1z 6 30 none 1 0 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+a_large_1z_mid_0.8_10 large_1z 6 30 mid 0.8 10 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+a_ok3_3z_arrive_0.8_10 ok3_3z 6 30 arrive 0.8 10 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+a_okn_nom_L_h okn_nom_L 6 30 none 1 0 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+a_okn_nom_L_mid_0.8_10 okn_nom_L 6 30 mid 0.8 10 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+s_ok3_1z_B_arrive_0.8_30 ok3_1z_B 6 30 arrive 0.8 30
+s_ok3_1z_B_arrive_0_5 ok3_1z_B 6 30 arrive 0 5
+s_ok3_1z_B_arrive_0_20 ok3_1z_B 6 30 arrive 0 20
+s_ok3_1z_B_mid_0.9_30 ok3_1z_B 6 30 mid 0.9 30
+s_ok3_1z_B_mid_0.6_30 ok3_1z_B 6 30 mid 0.6 30
+s_ok3_1z_B_mid_0_10 ok3_1z_B 6 30 mid 0 10
+s_ok3_1z_B_mid_0_30 ok3_1z_B 6 30 mid 0 30
+s_ok3_1z_B_last100_0.8_30 ok3_1z_B 6 30 last100 0.8 30
+s_ok3_1z_B_last100_0_5 ok3_1z_B 6 30 last100 0 5
+s_ok3_1z_B_last100_0_20 ok3_1z_B 6 30 last100 0 20
+s_large_1z_arrive_0.9_30 large_1z 6 30 arrive 0.9 30
+s_large_1z_arrive_0.6_30 large_1z 6 30 arrive 0.6 30
+s_large_1z_arrive_0_10 large_1z 6 30 arrive 0 10
+s_large_1z_arrive_0_30 large_1z 6 30 arrive 0 30
+s_large_1z_mid_0.8_30 large_1z 6 30 mid 0.8 30
+s_large_1z_mid_0_5 large_1z 6 30 mid 0 5
+s_large_1z_mid_0_20 large_1z 6 30 mid 0 20
+s_large_1z_last100_0.9_30 large_1z 6 30 last100 0.9 30
+s_large_1z_last100_0.6_30 large_1z 6 30 last100 0.6 30
+s_large_1z_last100_0_10 large_1z 6 30 last100 0 10
+s_large_1z_last100_0_30 large_1z 6 30 last100 0 30
+s_okn_nom_L_arrive_0.9_10 okn_nom_L 6 30 arrive 0.9 10
+s_okn_nom_L_arrive_0.9_30 okn_nom_L 6 30 arrive 0.9 30
+s_okn_nom_L_arrive_0.8_10 okn_nom_L 6 30 arrive 0.8 10
+s_okn_nom_L_arrive_0.8_30 okn_nom_L 6 30 arrive 0.8 30
+s_okn_nom_L_arrive_0.6_10 okn_nom_L 6 30 arrive 0.6 10
+s_okn_nom_L_arrive_0.6_30 okn_nom_L 6 30 arrive 0.6 30
+s_okn_nom_L_arrive_0_10 okn_nom_L 6 30 arrive 0 10
+s_okn_nom_L_arrive_0_30 okn_nom_L 6 30 arrive 0 30
+s_okn_nom_L_mid_0.9_10 okn_nom_L 6 30 mid 0.9 10
+s_okn_nom_L_mid_0.9_30 okn_nom_L 6 30 mid 0.9 30
+s_okn_nom_L_mid_0.8_10 okn_nom_L 6 30 mid 0.8 10
+s_okn_nom_L_mid_0.8_30 okn_nom_L 6 30 mid 0.8 30
+s_okn_nom_L_mid_0.6_10 okn_nom_L 6 30 mid 0.6 10
+s_okn_nom_L_mid_0.6_30 okn_nom_L 6 30 mid 0.6 30
+s_okn_nom_L_mid_0_10 okn_nom_L 6 30 mid 0 10
+s_okn_nom_L_mid_0_30 okn_nom_L 6 30 mid 0 30
+s_okn_nom_L_last100_0.9_10 okn_nom_L 6 30 last100 0.9 10
+s_okn_nom_L_last100_0.9_30 okn_nom_L 6 30 last100 0.9 30
+s_okn_nom_L_last100_0.8_10 okn_nom_L 6 30 last100 0.8 10
+s_okn_nom_L_last100_0.8_30 okn_nom_L 6 30 last100 0.8 30
+s_okn_nom_L_last100_0.6_10 okn_nom_L 6 30 last100 0.6 10
+s_okn_nom_L_last100_0.6_30 okn_nom_L 6 30 last100 0.6 30
+s_okn_nom_L_last100_0_10 okn_nom_L 6 30 last100 0 10
+s_okn_nom_L_last100_0_30 okn_nom_L 6 30 last100 0 30
+s_ok2_3z_arrive_0_10 ok2_3z 6 30 arrive 0 10
+s_ok2_3z_mid_0_5 ok2_3z 6 30 mid 0 5
+s_ok2_3z_mid_0_20 ok2_3z 6 30 mid 0 20
+s_ok3_3z_arrive_0_5 ok3_3z 6 30 arrive 0 5
+s_ok3_3z_arrive_0_20 ok3_3z 6 30 arrive 0 20
+s_ok3_3z_mid_0_10 ok3_3z 6 30 mid 0 10
+s_ok3_3z_last100_0.8_30 ok3_3z 6 30 last100 0.8 30
+g_ok3_1z_B_04_0_last100_0.6_5 ok3_1z_B 04 0 last100 0.6 5
+g_ok3_1z_B_04_0_arrive_0.6_5 ok3_1z_B 04 0 arrive 0.6 5
+g_ok3_1z_B_04_0_mid_0.6_5 ok3_1z_B 04 0 mid 0.6 5
+g_ok3_1z_B_04_60_last100_0.6_5 ok3_1z_B 04 60 last100 0.6 5
+g_ok3_1z_B_04_60_arrive_0.6_5 ok3_1z_B 04 60 arrive 0.6 5
+g_ok3_1z_B_04_60_mid_0.6_5 ok3_1z_B 04 60 mid 0.6 5
+g_ok3_1z_B_6_0_last100_0.6_5 ok3_1z_B 6 0 last100 0.6 5
+g_ok3_1z_B_6_0_arrive_0.6_5 ok3_1z_B 6 0 arrive 0.6 5
+g_ok3_1z_B_6_0_mid_0.6_5 ok3_1z_B 6 0 mid 0.6 5
+g_ok3_1z_B_6_60_last100_0.6_5 ok3_1z_B 6 60 last100 0.6 5
+g_ok3_1z_B_6_60_arrive_0.6_5 ok3_1z_B 6 60 arrive 0.6 5
+g_ok3_1z_B_6_60_mid_0.6_5 ok3_1z_B 6 60 mid 0.6 5
+g_ok3_1z_B_10_0_last100_0.6_5 ok3_1z_B 10 0 last100 0.6 5
+g_ok3_1z_B_10_0_arrive_0.6_5 ok3_1z_B 10 0 arrive 0.6 5
+g_ok3_1z_B_10_0_mid_0.6_5 ok3_1z_B 10 0 mid 0.6 5
+g_ok3_1z_B_10_60_last100_0.6_5 ok3_1z_B 10 60 last100 0.6 5
+g_ok3_1z_B_10_60_arrive_0.6_5 ok3_1z_B 10 60 arrive 0.6 5
+g_ok3_1z_B_10_60_mid_0.6_5 ok3_1z_B 10 60 mid 0.6 5
+g_large_1z_04_0_last100_0.6_5 large_1z 04 0 last100 0.6 5
+g_large_1z_04_0_arrive_0.6_5 large_1z 04 0 arrive 0.6 5
+g_large_1z_04_0_mid_0.6_5 large_1z 04 0 mid 0.6 5
+g_large_1z_04_60_last100_0.6_5 large_1z 04 60 last100 0.6 5
+g_large_1z_04_60_arrive_0.6_5 large_1z 04 60 arrive 0.6 5
+g_large_1z_04_60_mid_0.6_5 large_1z 04 60 mid 0.6 5
+g_large_1z_6_0_last100_0.6_5 large_1z 6 0 last100 0.6 5
+g_large_1z_6_0_arrive_0.6_5 large_1z 6 0 arrive 0.6 5
+g_large_1z_6_0_mid_0.6_5 large_1z 6 0 mid 0.6 5
+g_large_1z_6_60_last100_0.6_5 large_1z 6 60 last100 0.6 5
+g_large_1z_6_60_arrive_0.6_5 large_1z 6 60 arrive 0.6 5
+g_large_1z_6_60_mid_0.6_5 large_1z 6 60 mid 0.6 5
+g_large_1z_10_0_last100_0.6_5 large_1z 10 0 last100 0.6 5
+g_large_1z_10_0_arrive_0.6_5 large_1z 10 0 arrive 0.6 5
+g_large_1z_10_0_mid_0.6_5 large_1z 10 0 mid 0.6 5
+g_large_1z_10_60_last100_0.6_5 large_1z 10 60 last100 0.6 5
+g_large_1z_10_60_arrive_0.6_5 large_1z 10 60 arrive 0.6 5
+g_large_1z_10_60_mid_0.6_5 large_1z 10 60 mid 0.6 5
+g_okn_nom_L_04_0_last100_0.6_5 okn_nom_L 04 0 last100 0.6 5
+g_okn_nom_L_04_0_arrive_0.6_5 okn_nom_L 04 0 arrive 0.6 5
+g_okn_nom_L_04_0_mid_0.6_5 okn_nom_L 04 0 mid 0.6 5
+g_okn_nom_L_04_60_last100_0.6_5 okn_nom_L 04 60 last100 0.6 5
+g_okn_nom_L_04_60_arrive_0.6_5 okn_nom_L 04 60 arrive 0.6 5
+g_okn_nom_L_04_60_mid_0.6_5 okn_nom_L 04 60 mid 0.6 5
+g_okn_nom_L_6_0_last100_0.6_5 okn_nom_L 6 0 last100 0.6 5
+g_okn_nom_L_6_0_arrive_0.6_5 okn_nom_L 6 0 arrive 0.6 5
+g_okn_nom_L_6_0_mid_0.6_5 okn_nom_L 6 0 mid 0.6 5
+g_okn_nom_L_6_60_last100_0.6_5 okn_nom_L 6 60 last100 0.6 5
+g_okn_nom_L_6_60_arrive_0.6_5 okn_nom_L 6 60 arrive 0.6 5
+g_okn_nom_L_6_60_mid_0.6_5 okn_nom_L 6 60 mid 0.6 5
+g_okn_nom_L_10_0_last100_0.6_5 okn_nom_L 10 0 last100 0.6 5
+g_okn_nom_L_10_0_arrive_0.6_5 okn_nom_L 10 0 arrive 0.6 5
+g_okn_nom_L_10_0_mid_0.6_5 okn_nom_L 10 0 mid 0.6 5
+g_okn_nom_L_10_60_last100_0.6_5 okn_nom_L 10 60 last100 0.6 5
+g_okn_nom_L_10_60_arrive_0.6_5 okn_nom_L 10 60 arrive 0.6 5
+g_okn_nom_L_10_60_mid_0.6_5 okn_nom_L 10 60 mid 0.6 5
+g_ok2_3z_04_0_last100_0.6_5 ok2_3z 04 0 last100 0.6 5
+g_ok2_3z_04_0_arrive_0.6_5 ok2_3z 04 0 arrive 0.6 5
+g_ok2_3z_04_0_mid_0.6_5 ok2_3z 04 0 mid 0.6 5
+g_ok2_3z_04_60_last100_0.6_5 ok2_3z 04 60 last100 0.6 5
+g_ok2_3z_04_60_arrive_0.6_5 ok2_3z 04 60 arrive 0.6 5
+g_ok2_3z_04_60_mid_0.6_5 ok2_3z 04 60 mid 0.6 5
+g_ok2_3z_6_0_last100_0.6_5 ok2_3z 6 0 last100 0.6 5
+g_ok2_3z_6_0_arrive_0.6_5 ok2_3z 6 0 arrive 0.6 5
+g_ok2_3z_6_0_mid_0.6_5 ok2_3z 6 0 mid 0.6 5
+g_ok2_3z_6_60_last100_0.6_5 ok2_3z 6 60 last100 0.6 5
+g_ok2_3z_6_60_arrive_0.6_5 ok2_3z 6 60 arrive 0.6 5
+g_ok2_3z_6_60_mid_0.6_5 ok2_3z 6 60 mid 0.6 5
+g_ok2_3z_10_0_last100_0.6_5 ok2_3z 10 0 last100 0.6 5
+g_ok2_3z_10_0_arrive_0.6_5 ok2_3z 10 0 arrive 0.6 5
+g_ok2_3z_10_0_mid_0.6_5 ok2_3z 10 0 mid 0.6 5
+g_ok2_3z_10_60_last100_0.6_5 ok2_3z 10 60 last100 0.6 5
+g_ok2_3z_10_60_arrive_0.6_5 ok2_3z 10 60 arrive 0.6 5
+g_ok2_3z_10_60_mid_0.6_5 ok2_3z 10 60 mid 0.6 5
+g_ok3_3z_04_0_last100_0.6_5 ok3_3z 04 0 last100 0.6 5
+g_ok3_3z_04_0_arrive_0.6_5 ok3_3z 04 0 arrive 0.6 5
+g_ok3_3z_04_0_mid_0.6_5 ok3_3z 04 0 mid 0.6 5
+g_ok3_3z_04_60_last100_0.6_5 ok3_3z 04 60 last100 0.6 5
+g_ok3_3z_04_60_arrive_0.6_5 ok3_3z 04 60 arrive 0.6 5
+g_ok3_3z_04_60_mid_0.6_5 ok3_3z 04 60 mid 0.6 5
+g_ok3_3z_6_0_last100_0.6_5 ok3_3z 6 0 last100 0.6 5
+g_ok3_3z_6_0_arrive_0.6_5 ok3_3z 6 0 arrive 0.6 5
+g_ok3_3z_6_0_mid_0.6_5 ok3_3z 6 0 mid 0.6 5
+g_ok3_3z_6_60_last100_0.6_5 ok3_3z 6 60 last100 0.6 5
+g_ok3_3z_6_60_arrive_0.6_5 ok3_3z 6 60 arrive 0.6 5
+g_ok3_3z_6_60_mid_0.6_5 ok3_3z 6 60 mid 0.6 5
+g_ok3_3z_10_0_last100_0.6_5 ok3_3z 10 0 last100 0.6 5
+g_ok3_3z_10_0_arrive_0.6_5 ok3_3z 10 0 arrive 0.6 5
+g_ok3_3z_10_0_mid_0.6_5 ok3_3z 10 0 mid 0.6 5
+g_ok3_3z_10_60_last100_0.6_5 ok3_3z 10 60 last100 0.6 5
+g_ok3_3z_10_60_arrive_0.6_5 ok3_3z 10 60 arrive 0.6 5
+g_ok3_3z_10_60_mid_0.6_5 ok3_3z 10 60 mid 0.6 5
+g_nom_3z_04_0_last100_0.6_5 nom_3z 04 0 last100 0.6 5
+g_nom_3z_04_0_arrive_0.6_5 nom_3z 04 0 arrive 0.6 5
+g_nom_3z_04_0_mid_0.6_5 nom_3z 04 0 mid 0.6 5
+g_nom_3z_04_60_last100_0.6_5 nom_3z 04 60 last100 0.6 5
+g_nom_3z_04_60_arrive_0.6_5 nom_3z 04 60 arrive 0.6 5
+g_nom_3z_04_60_mid_0.6_5 nom_3z 04 60 mid 0.6 5
+g_nom_3z_6_0_last100_0.6_5 nom_3z 6 0 last100 0.6 5
+g_nom_3z_6_0_arrive_0.6_5 nom_3z 6 0 arrive 0.6 5
+g_nom_3z_6_0_mid_0.6_5 nom_3z 6 0 mid 0.6 5
+g_nom_3z_6_60_last100_0.6_5 nom_3z 6 60 last100 0.6 5
+g_nom_3z_6_60_arrive_0.6_5 nom_3z 6 60 arrive 0.6 5
+g_nom_3z_6_60_mid_0.6_5 nom_3z 6 60 mid 0.6 5
+g_nom_3z_10_0_last100_0.6_5 nom_3z 10 0 last100 0.6 5
+g_nom_3z_10_0_arrive_0.6_5 nom_3z 10 0 arrive 0.6 5
+g_nom_3z_10_0_mid_0.6_5 nom_3z 10 0 mid 0.6 5
+g_nom_3z_10_60_last100_0.6_5 nom_3z 10 60 last100 0.6 5
+g_nom_3z_10_60_arrive_0.6_5 nom_3z 10 60 arrive 0.6 5
+g_nom_3z_10_60_mid_0.6_5 nom_3z 10 60 mid 0.6 5
+g_nom_3z_6_30_last100_0.8_20 nom_3z 6 30 last100 0.8 20
+g_nom_3z_6_30_arrive_0.8_10 nom_3z 6 30 arrive 0.8 10
+g_nom_3z_6_30_arrive_0.6_5 nom_3z 6 30 arrive 0.6 5
+g_nom_3z_6_30_mid_0.8_20 nom_3z 6 30 mid 0.8 20
+g_large_1z_6_0_last100_0.8_20 large_1z 6 0 last100 0.8 20
+s_okn_nom_L_arrive_0_5 okn_nom_L 6 30 arrive 0 5
+s_okn_nom_L_arrive_0.9_20 okn_nom_L 6 30 arrive 0.9 20
+s_okn_nom_L_last100_0.8_20 okn_nom_L 6 30 last100 0.8 20
+g_nom_3z_10_60_last100_0.8_20 nom_3z 10 60 last100 0.8 20
+g_ok3_1z_B_04_0_arrive_0.8_20 ok3_1z_B 04 0 arrive 0.8 20
+s_ok3_3z_arrive_0_10 ok3_3z 6 30 arrive 0 10
+s_okn_nom_L_last100_0_20 okn_nom_L 6 30 last100 0 20
+g_ok3_1z_B_6_60_last100_0.8_20 ok3_1z_B 6 60 last100 0.8 20
+s_okn_nom_L_mid_0.6_5 okn_nom_L 6 30 mid 0.6 5
+g_ok3_1z_B_04_0_mid_0.8_20 ok3_1z_B 04 0 mid 0.8 20
+g_ok2_3z_6_0_last100_0.8_20 ok2_3z 6 0 last100 0.8 20
+g_ok3_3z_10_0_last100_0.8_20 ok3_3z 10 0 last100 0.8 20
+g_large_1z_04_0_arrive_0.8_20 large_1z 04 0 arrive 0.8 20
+g_large_1z_04_60_mid_0.8_20 large_1z 04 60 mid 0.8 20
+g_ok3_3z_6_60_last100_0.8_20 ok3_3z 6 60 last100 0.8 20
+g_okn_nom_L_10_0_last100_0.8_20 okn_nom_L 10 0 last100 0.8 20
+g_ok3_1z_B_04_60_mid_0.8_20 ok3_1z_B 04 60 mid 0.8 20
+s_ok3_1z_B_arrive_0_10 ok3_1z_B 6 30 arrive 0 10
+g_ok3_3z_04_60_last100_0.8_20 ok3_3z 04 60 last100 0.8 20
+s_okn_nom_L_mid_0.8_20 okn_nom_L 6 30 mid 0.8 20
+g_ok3_1z_B_6_60_arrive_0.8_20 ok3_1z_B 6 60 arrive 0.8 20
+s_large_1z_last100_0.8_30 large_1z 6 30 last100 0.8 30
+g_ok3_3z_10_60_mid_0.8_20 ok3_3z 10 60 mid 0.8 20
+g_nom_3z_6_60_arrive_0.8_20 nom_3z 6 60 arrive 0.8 20
+g_ok2_3z_6_60_mid_0.8_20 ok2_3z 6 60 mid 0.8 20
+g_okn_nom_L_6_0_last100_0.8_20 okn_nom_L 6 0 last100 0.8 20
+g_nom_3z_04_60_last100_0.8_20 nom_3z 04 60 last100 0.8 20
+g_okn_nom_L_04_0_arrive_0.8_20 okn_nom_L 04 0 arrive 0.8 20
+s_large_1z_arrive_0.8_30 large_1z 6 30 arrive 0.8 30
+s_ok2_3z_last100_0.8_30 ok2_3z 6 30 last100 0.8 30
+g_okn_nom_L_04_0_mid_0.8_20 okn_nom_L 04 0 mid 0.8 20
+g_large_1z_10_0_mid_0.8_20 large_1z 10 0 mid 0.8 20
+s_okn_nom_L_last100_0.9_20 okn_nom_L 6 30 last100 0.9 20
+g_ok3_1z_B_10_0_last100_0.8_20 ok3_1z_B 10 0 last100 0.8 20
+g_large_1z_10_0_arrive_0.8_20 large_1z 10 0 arrive 0.8 20
+g_ok3_3z_10_60_last100_0.8_20 ok3_3z 10 60 last100 0.8 20
+s_ok3_1z_B_arrive_0.6_30 ok3_1z_B 6 30 arrive 0.6 30
+a_okn_nom_L_arrive_0.8_10 okn_nom_L 6 30 arrive 0.8 10 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+g_ok3_1z_B_6_60_mid_0.8_20 ok3_1z_B 6 60 mid 0.8 20
+g_large_1z_6_0_mid_0.8_20 large_1z 6 0 mid 0.8 20
+g_okn_nom_L_10_0_arrive_0.8_20 okn_nom_L 10 0 arrive 0.8 20
+g_ok2_3z_6_0_arrive_0.8_20 ok2_3z 6 0 arrive 0.8 20
+g_ok3_3z_10_0_arrive_0.8_20 ok3_3z 10 0 arrive 0.8 20
+g_nom_3z_04_60_arrive_0.8_20 nom_3z 04 60 arrive 0.8 20
+s_okn_nom_L_arrive_0.8_20 okn_nom_L 6 30 arrive 0.8 20
+g_ok3_3z_04_0_arrive_0.8_20 ok3_3z 04 0 arrive 0.8 20
+s_large_1z_arrive_0_20 large_1z 6 30 arrive 0 20
+s_ok3_3z_mid_0_5 ok3_3z 6 30 mid 0 5
+g_ok3_1z_B_04_0_last100_0.8_20 ok3_1z_B 04 0 last100 0.8 20
+g_nom_3z_10_0_mid_0.8_20 nom_3z 10 0 mid 0.8 20
+g_ok3_3z_04_0_last100_0.8_20 ok3_3z 04 0 last100 0.8 20
+g_large_1z_04_60_last100_0.8_20 large_1z 04 60 last100 0.8 20
+g_large_1z_04_60_arrive_0.8_20 large_1z 04 60 arrive 0.8 20
+s_okn_nom_L_arrive_0.6_20 okn_nom_L 6 30 arrive 0.6 20
+g_nom_3z_04_60_mid_0.8_20 nom_3z 04 60 mid 0.8 20
+s_okn_nom_L_mid_0.9_5 okn_nom_L 6 30 mid 0.9 5
+g_ok2_3z_04_0_mid_0.8_20 ok2_3z 04 0 mid 0.8 20
+s_ok3_1z_B_last100_0.6_30 ok3_1z_B 6 30 last100 0.6 30
+g_nom_3z_04_0_arrive_0.8_20 nom_3z 04 0 arrive 0.8 20
+g_ok3_3z_6_0_mid_0.8_20 ok3_3z 6 0 mid 0.8 20
+s_okn_nom_L_mid_0.6_20 okn_nom_L 6 30 mid 0.6 20
+g_nom_3z_10_60_arrive_0.8_20 nom_3z 10 60 arrive 0.8 20
+s_ok3_3z_mid_0_20 ok3_3z 6 30 mid 0 20
+g_ok3_1z_B_04_60_last100_0.8_20 ok3_1z_B 04 60 last100 0.8 20
+s_okn_nom_L_mid_0.9_20 okn_nom_L 6 30 mid 0.9 20
+g_okn_nom_L_6_60_last100_0.8_20 okn_nom_L 6 60 last100 0.8 20
+g_okn_nom_L_04_60_arrive_0.8_20 okn_nom_L 04 60 arrive 0.8 20
+s_okn_nom_L_mid_0_5 okn_nom_L 6 30 mid 0 5
+g_nom_3z_6_60_last100_0.8_20 nom_3z 6 60 last100 0.8 20
+g_nom_3z_04_0_last100_0.8_20 nom_3z 04 0 last100 0.8 20
+g_ok2_3z_04_0_arrive_0.8_20 ok2_3z 04 0 arrive 0.8 20
+g_okn_nom_L_6_60_mid_0.8_20 okn_nom_L 6 60 mid 0.8 20
+s_ok3_1z_B_mid_0_5 ok3_1z_B 6 30 mid 0 5
+g_ok2_3z_10_0_arrive_0.8_20 ok2_3z 10 0 arrive 0.8 20
+g_ok3_1z_B_6_0_mid_0.8_20 ok3_1z_B 6 0 mid 0.8 20
+g_ok2_3z_04_60_arrive_0.8_20 ok2_3z 04 60 arrive 0.8 20
+g_nom_3z_6_30_arrive_0.8_20 nom_3z 6 30 arrive 0.8 20
+s_large_1z_last100_0_20 large_1z 6 30 last100 0 20
+s_ok3_1z_B_mid_0_20 ok3_1z_B 6 30 mid 0 20
+g_ok3_3z_6_0_arrive_0.8_20 ok3_3z 6 0 arrive 0.8 20
+g_nom_3z_6_0_arrive_0.8_20 nom_3z 6 0 arrive 0.8 20
+s_okn_nom_L_arrive_0_20 okn_nom_L 6 30 arrive 0 20
+g_ok2_3z_10_60_last100_0.8_20 ok2_3z 10 60 last100 0.8 20
+s_ok3_1z_B_arrive_0.9_30 ok3_1z_B 6 30 arrive 0.9 30
+g_ok3_3z_10_0_mid_0.8_20 ok3_3z 10 0 mid 0.8 20
+s_ok3_1z_B_last100_0.9_30 ok3_1z_B 6 30 last100 0.9 30
+g_nom_3z_10_0_last100_0.8_20 nom_3z 10 0 last100 0.8 20
+g_ok3_3z_04_60_mid_0.8_20 ok3_3z 04 60 mid 0.8 20
+s_ok2_3z_arrive_0_5 ok2_3z 6 30 arrive 0 5
+g_large_1z_10_0_last100_0.8_20 large_1z 10 0 last100 0.8 20
+g_ok2_3z_6_0_mid_0.8_20 ok2_3z 6 0 mid 0.8 20
+s_ok3_1z_B_mid_0.8_30 ok3_1z_B 6 30 mid 0.8 30
+s_ok3_1z_B_last100_0_10 ok3_1z_B 6 30 last100 0 10
+g_ok3_1z_B_10_60_mid_0.8_20 ok3_1z_B 10 60 mid 0.8 20
+g_ok3_1z_B_10_60_last100_0.8_20 ok3_1z_B 10 60 last100 0.8 20
+s_okn_nom_L_arrive_0.6_5 okn_nom_L 6 30 arrive 0.6 5
+s_okn_nom_L_mid_0_20 okn_nom_L 6 30 mid 0 20
+g_nom_3z_10_0_arrive_0.8_20 nom_3z 10 0 arrive 0.8 20
+g_large_1z_04_0_last100_0.8_20 large_1z 04 0 last100 0.8 20
+g_ok3_1z_B_10_0_arrive_0.8_20 ok3_1z_B 10 0 arrive 0.8 20
+s_okn_nom_L_last100_0_5 okn_nom_L 6 30 last100 0 5
+g_okn_nom_L_10_60_last100_0.8_20 okn_nom_L 10 60 last100 0.8 20
+g_ok2_3z_10_60_mid_0.8_20 ok2_3z 10 60 mid 0.8 20
+s_large_1z_mid_0.6_30 large_1z 6 30 mid 0.6 30
+g_nom_3z_6_0_last100_0.8_20 nom_3z 6 0 last100 0.8 20
+g_okn_nom_L_10_0_mid_0.8_20 okn_nom_L 10 0 mid 0.8 20
+g_okn_nom_L_6_0_mid_0.8_20 okn_nom_L 6 0 mid 0.8 20
+g_ok3_3z_6_60_arrive_0.8_20 ok3_3z 6 60 arrive 0.8 20
+g_okn_nom_L_6_0_arrive_0.8_20 okn_nom_L 6 0 arrive 0.8 20
+g_ok2_3z_04_0_last100_0.8_20 ok2_3z 04 0 last100 0.8 20
+s_okn_nom_L_mid_0.8_5 okn_nom_L 6 30 mid 0.8 5
+g_ok2_3z_10_60_arrive_0.8_20 ok2_3z 10 60 arrive 0.8 20
+s_large_1z_mid_0_10 large_1z 6 30 mid 0 10
+g_nom_3z_6_30_mid_0.6_5 nom_3z 6 30 mid 0.6 5
+g_large_1z_10_60_mid_0.8_20 large_1z 10 60 mid 0.8 20
+g_large_1z_10_60_last100_0.8_20 large_1z 10 60 last100 0.8 20
+s_okn_nom_L_last100_0.9_5 okn_nom_L 6 30 last100 0.9 5
+g_large_1z_6_60_mid_0.8_20 large_1z 6 60 mid 0.8 20
+g_nom_3z_10_60_mid_0.8_20 nom_3z 10 60 mid 0.8 20
+s_okn_nom_L_last100_0.6_5 okn_nom_L 6 30 last100 0.6 5
+s_ok3_1z_B_arrive_0_30 ok3_1z_B 6 30 arrive 0 30
+g_ok3_1z_B_6_0_last100_0.8_20 ok3_1z_B 6 0 last100 0.8 20
+g_nom_3z_04_0_mid_0.8_20 nom_3z 04 0 mid 0.8 20
+g_okn_nom_L_10_60_arrive_0.8_20 okn_nom_L 10 60 arrive 0.8 20
+g_ok3_3z_04_0_mid_0.8_20 ok3_3z 04 0 mid 0.8 20
+g_okn_nom_L_04_0_last100_0.8_20 okn_nom_L 04 0 last100 0.8 20
+g_okn_nom_L_04_60_mid_0.8_20 okn_nom_L 04 60 mid 0.8 20
+g_nom_3z_6_30_last100_0.6_5 nom_3z 6 30 last100 0.6 5
+g_large_1z_6_60_last100_0.8_20 large_1z 6 60 last100 0.8 20
+g_ok3_1z_B_10_60_arrive_0.8_20 ok3_1z_B 10 60 arrive 0.8 20
+s_ok3_1z_B_last100_0_30 ok3_1z_B 6 30 last100 0 30
+s_large_1z_mid_0.9_30 large_1z 6 30 mid 0.9 30
+g_large_1z_6_0_arrive_0.8_20 large_1z 6 0 arrive 0.8 20
+s_okn_nom_L_arrive_0.8_5 okn_nom_L 6 30 arrive 0.8 5
+g_ok3_1z_B_04_60_arrive_0.8_20 ok3_1z_B 04 60 arrive 0.8 20
+g_large_1z_04_0_mid_0.8_20 large_1z 04 0 mid 0.8 20
+g_nom_3z_6_30_last100_0.8_10 nom_3z 6 30 last100 0.8 10
+s_okn_nom_L_arrive_0.9_5 okn_nom_L 6 30 arrive 0.9 5
+s_large_1z_last100_0_5 large_1z 6 30 last100 0 5
+s_ok2_3z_arrive_0_20 ok2_3z 6 30 arrive 0 20
+g_nom_3z_6_30_mid_0.8_10 nom_3z 6 30 mid 0.8 10
+g_okn_nom_L_6_60_arrive_0.8_20 okn_nom_L 6 60 arrive 0.8 20
+a_ok3_1z_B_mid_0.8_10 ok3_1z_B 6 30 mid 0.8 10 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+g_ok2_3z_04_60_mid_0.8_20 ok2_3z 04 60 mid 0.8 20
+g_ok3_3z_10_60_arrive_0.8_20 ok3_3z 10 60 arrive 0.8 20
+g_ok2_3z_6_60_last100_0.8_20 ok2_3z 6 60 last100 0.8 20
+a_ok3_3z_mid_0.8_10 ok3_3z 6 30 mid 0.8 10 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+g_ok3_1z_B_10_0_mid_0.8_20 ok3_1z_B 10 0 mid 0.8 20
+g_ok2_3z_04_60_last100_0.8_20 ok2_3z 04 60 last100 0.8 20
+s_ok2_3z_mid_0_10 ok2_3z 6 30 mid 0 10
+g_ok3_3z_6_0_last100_0.8_20 ok3_3z 6 0 last100 0.8 20
+g_large_1z_10_60_arrive_0.8_20 large_1z 10 60 arrive 0.8 20
+g_ok2_3z_10_0_last100_0.8_20 ok2_3z 10 0 last100 0.8 20
+s_large_1z_arrive_0_5 large_1z 6 30 arrive 0 5
+g_nom_3z_6_60_mid_0.8_20 nom_3z 6 60 mid 0.8 20
+g_ok2_3z_10_0_mid_0.8_20 ok2_3z 10 0 mid 0.8 20
+g_ok2_3z_6_60_arrive_0.8_20 ok2_3z 6 60 arrive 0.8 20
+s_large_1z_mid_0_30 large_1z 6 30 mid 0 30
+g_ok3_3z_6_60_mid_0.8_20 ok3_3z 6 60 mid 0.8 20
+g_large_1z_6_60_arrive_0.8_20 large_1z 6 60 arrive 0.8 20
+g_okn_nom_L_10_60_mid_0.8_20 okn_nom_L 10 60 mid 0.8 20
+s_okn_nom_L_last100_0.6_20 okn_nom_L 6 30 last100 0.6 20
+s_okn_nom_L_last100_0.8_5 okn_nom_L 6 30 last100 0.8 5
+g_okn_nom_L_04_60_last100_0.8_20 okn_nom_L 04 60 last100 0.8 20
+a_large_1z_arrive_0.8_10 large_1z 6 30 arrive 0.8 10 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+g_nom_3z_6_0_mid_0.8_20 nom_3z 6 0 mid 0.8 20
+g_ok3_3z_04_60_arrive_0.8_20 ok3_3z 04 60 arrive 0.8 20
+g_ok3_1z_B_6_0_arrive_0.8_20 ok3_1z_B 6 0 arrive 0.8 20
+a_ok3_1z_B_h ok3_1z_B 6 30 none 1 0 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+a_ok3_3z_h ok3_3z 6 30 none 1 0 RX_CT_RT=0.05 RX_CT_AGE_PCT_H=2
+T_ok3_1z_B_last100_m300_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_last100_m300_0.6 ok3_1z_B 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_last100_m300_1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_last100_p700_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_last100_p700_0.6 ok3_1z_B 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_last100_p700_1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_last100_p1100_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_last100_p1100_0.6 ok3_1z_B 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_last100_p1100_1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_A+300_m300_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_A+300_m300_0.6 ok3_1z_B 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_A+300_m300_1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_A+300_p700_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_A+300_p700_0.6 ok3_1z_B 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_A+300_p700_1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_A+300_p1100_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_A+300_p1100_0.6 ok3_1z_B 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_1z_B_A+300_p1100_1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_ok3_1z_B_pause60_0.8 ok3_1z_B 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+U_ok3_1z_B_pause900_0.8 ok3_1z_B 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=900
+U_ok3_1z_B_hot1000_600_0.8 ok3_1z_B 6 30 600 0.8 10 RX_START_C=1000 RX_START_L_OFF=0
+T_ok3_1z_B_hot1000_600_0.8 ok3_1z_B 6 30 600 0.8 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_ok3_1z_B_hot1000_1800_0.8 ok3_1z_B 6 30 1800 0.8 10 RX_START_C=1000 RX_START_L_OFF=0
+T_ok3_1z_B_hot1000_1800_0.8 ok3_1z_B 6 30 1800 0.8 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_ok3_1z_B_pause60_0.6 ok3_1z_B 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+U_ok3_1z_B_pause900_0.6 ok3_1z_B 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=900
+U_ok3_1z_B_hot1000_600_0.6 ok3_1z_B 6 30 600 0.6 10 RX_START_C=1000 RX_START_L_OFF=0
+T_ok3_1z_B_hot1000_600_0.6 ok3_1z_B 6 30 600 0.6 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_ok3_1z_B_hot1000_1800_0.6 ok3_1z_B 6 30 1800 0.6 10 RX_START_C=1000 RX_START_L_OFF=0
+T_ok3_1z_B_hot1000_1800_0.6 ok3_1z_B 6 30 1800 0.6 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_last100_m300_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_last100_m300_0.6 okn_nom_L 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_last100_m300_1 okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_last100_p700_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_last100_p700_0.6 okn_nom_L 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_last100_p700_1 okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_last100_p1100_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_last100_p1100_0.6 okn_nom_L 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_last100_p1100_1 okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_A+300_m300_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_A+300_m300_0.6 okn_nom_L 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_A+300_m300_1 okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_A+300_p700_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_A+300_p700_0.6 okn_nom_L 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_A+300_p700_1 okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_A+300_p1100_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_A+300_p1100_0.6 okn_nom_L 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_okn_nom_L_A+300_p1100_1 okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_okn_nom_L_pause60_0.8 okn_nom_L 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+U_okn_nom_L_pause900_0.8 okn_nom_L 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=900
+U_okn_nom_L_hot1000_600_0.8 okn_nom_L 6 30 600 0.8 10 RX_START_C=1000 RX_START_L_OFF=0
+T_okn_nom_L_hot1000_600_0.8 okn_nom_L 6 30 600 0.8 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_okn_nom_L_hot1000_1800_0.8 okn_nom_L 6 30 1800 0.8 10 RX_START_C=1000 RX_START_L_OFF=0
+T_okn_nom_L_hot1000_1800_0.8 okn_nom_L 6 30 1800 0.8 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_okn_nom_L_pause60_0.6 okn_nom_L 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+U_okn_nom_L_pause900_0.6 okn_nom_L 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=900
+U_okn_nom_L_hot1000_600_0.6 okn_nom_L 6 30 600 0.6 10 RX_START_C=1000 RX_START_L_OFF=0
+T_okn_nom_L_hot1000_600_0.6 okn_nom_L 6 30 600 0.6 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_okn_nom_L_hot1000_1800_0.6 okn_nom_L 6 30 1800 0.6 10 RX_START_C=1000 RX_START_L_OFF=0
+T_okn_nom_L_hot1000_1800_0.6 okn_nom_L 6 30 1800 0.6 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_last100_m300_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_last100_m300_0.6 large_1z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_last100_m300_1 large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_last100_p700_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_last100_p700_0.6 large_1z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_last100_p700_1 large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_last100_p1100_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_last100_p1100_0.6 large_1z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_last100_p1100_1 large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_A+300_m300_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_A+300_m300_0.6 large_1z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_A+300_m300_1 large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_A+300_p700_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_A+300_p700_0.6 large_1z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_A+300_p700_1 large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_A+300_p1100_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_A+300_p1100_0.6 large_1z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_large_1z_A+300_p1100_1 large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_large_1z_pause60_0.8 large_1z 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+U_large_1z_pause900_0.8 large_1z 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=900
+U_large_1z_hot1000_600_0.8 large_1z 6 30 600 0.8 10 RX_START_C=1000 RX_START_L_OFF=0
+T_large_1z_hot1000_600_0.8 large_1z 6 30 600 0.8 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_large_1z_hot1000_1800_0.8 large_1z 6 30 1800 0.8 10 RX_START_C=1000 RX_START_L_OFF=0
+T_large_1z_hot1000_1800_0.8 large_1z 6 30 1800 0.8 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_large_1z_pause60_0.6 large_1z 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+U_large_1z_pause900_0.6 large_1z 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=900
+U_large_1z_hot1000_600_0.6 large_1z 6 30 600 0.6 10 RX_START_C=1000 RX_START_L_OFF=0
+T_large_1z_hot1000_600_0.6 large_1z 6 30 600 0.6 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+U_large_1z_hot1000_1800_0.6 large_1z 6 30 1800 0.6 10 RX_START_C=1000 RX_START_L_OFF=0
+T_large_1z_hot1000_1800_0.6 large_1z 6 30 1800 0.6 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+T_ok3_3z_last100_m300_0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_last100_m300_0.6 ok3_3z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_last100_m300_1 ok3_3z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_last100_p700_0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_last100_p700_0.6 ok3_3z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_last100_p700_1 ok3_3z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_last100_p1100_0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_last100_p1100_0.6 ok3_3z 6 30 last100 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_last100_p1100_1 ok3_3z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_A+300_m300_0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_A+300_m300_0.6 ok3_3z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_A+300_m300_1 ok3_3z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+-300 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_A+300_p700_0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_A+300_p700_0.6 ok3_3z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_A+300_p700_1 ok3_3z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+700 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_A+300_p1100_0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_A+300_p1100_0.6 ok3_3z 6 30 A+300 0.6 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+T_ok3_3z_A+300_p1100_1 ok3_3z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+1100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+U_ok3_3z_pause60_0.8 ok3_3z 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+U_ok3_3z_pause900_0.8 ok3_3z 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=900
+U_ok3_3z_hot1000_600_0.8 ok3_3z 6 30 600 0.8 10 RX_START_C=1000 RX_START_L_OFF=0
+T_ok3_3z_hot1000_600_0.8 ok3_3z 6 30 600 0.8 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+U_ok3_3z_hot1000_1800_0.8 ok3_3z 6 30 1800 0.8 10 RX_START_C=1000 RX_START_L_OFF=0
+T_ok3_3z_hot1000_1800_0.8 ok3_3z 6 30 1800 0.8 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+U_ok3_3z_pause60_0.6 ok3_3z 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+U_ok3_3z_pause900_0.6 ok3_3z 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=900
+U_ok3_3z_hot1000_600_0.6 ok3_3z 6 30 600 0.6 10 RX_START_C=1000 RX_START_L_OFF=0
+T_ok3_3z_hot1000_600_0.6 ok3_3z 6 30 600 0.6 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+U_ok3_3z_hot1000_1800_0.6 ok3_3z 6 30 1800 0.6 10 RX_START_C=1000 RX_START_L_OFF=0
+T_ok3_3z_hot1000_1800_0.6 ok3_3z 6 30 1800 0.6 10 RX_START_C=1000 RX_START_L_OFF=0 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=60
+h_ok3_1z_B_6_0 ok3_1z_B 6 0 none 1 0
+h_ok3_1z_B_04_30 ok3_1z_B 04 30 none 1 0
+h_ok3_1z_B_04_0 ok3_1z_B 04 0 none 1 0
+h_large_1z_6_0 large_1z 6 0 none 1 0
+h_large_1z_04_30 large_1z 04 30 none 1 0
+h_large_1z_04_0 large_1z 04 0 none 1 0
+h_okn_nom_L_6_0 okn_nom_L 6 0 none 1 0
+h_okn_nom_L_04_30 okn_nom_L 04 30 none 1 0
+h_okn_nom_L_04_0 okn_nom_L 04 0 none 1 0
+h_ok2_3z_6_0 ok2_3z 6 0 none 1 0
+h_ok2_3z_04_30 ok2_3z 04 30 none 1 0
+h_ok2_3z_04_0 ok2_3z 04 0 none 1 0
+h_ok3_3z_6_0 ok3_3z 6 0 none 1 0
+h_ok3_3z_04_30 ok3_3z 04 30 none 1 0
+h_ok3_3z_04_0 ok3_3z 04 0 none 1 0
+h_nom_3z_6_0 nom_3z 6 0 none 1 0
+h_nom_3z_04_30 nom_3z 04 30 none 1 0
+h_nom_3z_04_0 nom_3z 04 0 none 1 0
+h_ok3_1z_L_04_0 ok3_1z_L 04 0 none 1 0
+h_ok3_1z_L_04_60 ok3_1z_L 04 60 none 1 0
+h_ok3_1z_L_6_30 ok3_1z_L 6 30 none 1 0
+h_ok3_1z_L_10_0 ok3_1z_L 10 0 none 1 0
+h_ok3_1z_L_10_60 ok3_1z_L 10 60 none 1 0
+h_large_1z_6_30 large_1z 6 30 none 1 0
+h_ok2_3z_6_30 ok2_3z 6 30 none 1 0
+h_nom_3z_6_30 nom_3z 6 30 none 1 0
+f_ok3_1z_B_weak50_ramp_sag_sen ok3_1z_B 6 30 34079 0.8 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=34179 RX_FAULT_ZONE=0
+f_ok3_1z_B_weak50_hold_sag_sen ok3_1z_B 6 30 40379 0.8 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=40479 RX_FAULT_ZONE=0
+f_ok3_1z_B_slide03_hold_alone_sen ok3_1z_B 6 30 none 1 0 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=40479 RX_FAULT_ZONE=0
+f_ok3_1z_B_slide1_ramp_alone_sen ok3_1z_B 6 30 none 1 0 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=34179 RX_FAULT_ZONE=0
+f_ok3_1z_B_slide1_hold_alone_sen ok3_1z_B 6 30 none 1 0 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=40479 RX_FAULT_ZONE=0
+f_ok3_1z_B_weld_hold_sag_sen ok3_1z_B 6 30 40379 0.8 10 RX_FAULT=weld RX_FAULT_T=40479 RX_FAULT_ZONE=0
+f_large_1z_weak50_ramp_sag_sen large_1z 6 30 68427 0.8 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=68527 RX_FAULT_ZONE=0
+f_large_1z_slide03_ramp_alone_sen large_1z 6 30 none 1 0 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=68527 RX_FAULT_ZONE=0
+f_large_1z_slide03_hold_alone_sen large_1z 6 30 none 1 0 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=74827 RX_FAULT_ZONE=0
+f_large_1z_slide1_ramp_alone_sen large_1z 6 30 none 1 0 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=68527 RX_FAULT_ZONE=0
+f_large_1z_slide1_hold_alone_sen large_1z 6 30 none 1 0 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=74827 RX_FAULT_ZONE=0
+f_large_1z_weld_ramp_sag_sen large_1z 6 30 68427 0.8 10 RX_FAULT=weld RX_FAULT_T=68527 RX_FAULT_ZONE=0
+f_okn_nom_L_slide1_ramp_sag_sen okn_nom_L 6 30 29860 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=29960 RX_FAULT_ZONE=0
+f_okn_nom_L_weak50start_ramp_sag_sen okn_nom_L 6 30 35660 0.8 10 RX_WEAK_FRAC=0.5 RX_WEAK_ZONE=0
+f_ok3_3z_dead_ramp_z0_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_dead_ramp_z1_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_dead_ramp_z2_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_dead_hold_z0_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_dead_hold_z1_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_dead_hold_z2_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_weak50_ramp_z0_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_weak50_ramp_z1_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_weak50_ramp_z2_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_weak50_hold_z0_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_weak50_hold_z1_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_weak50_hold_z2_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_frozen_ramp_z0_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_frozen_ramp_z1_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_frozen_ramp_z2_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_frozen_hold_z0_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_frozen_hold_z1_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_frozen_hold_z2_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_slide03_ramp_z0_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_slide03_ramp_z1_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_slide03_ramp_z2_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_slide03_hold_z0_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_slide03_hold_z1_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_slide03_hold_z2_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_slide1_ramp_z0_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_slide1_ramp_z1_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_slide1_ramp_z2_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_slide1_hold_z0_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_slide1_hold_z1_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_slide1_hold_z2_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_pulled_ramp_z0_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_pulled_ramp_z1_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_pulled_ramp_z2_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_pulled_hold_z0_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_pulled_hold_z1_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_pulled_hold_z2_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_detached_ramp_z0_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_detached_ramp_z1_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_detached_ramp_z2_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_detached_hold_z0_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_detached_hold_z1_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_detached_hold_z2_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_weld_ramp_z0_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_weld_ramp_z1_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_weld_ramp_z2_sag_sen ok3_3z 6 30 last100 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_weld_hold_z0_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_weld_hold_z1_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_weld_hold_z2_sag_sen ok3_3z 6 30 A+300 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+rep_ok3_1z_B_p0.8_3600_10 ok3_1z_B 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=3600
+stay_ok3_1z_B_p0.8 ok3_1z_B 6 30 last100 0.8 3000
+rep_ok3_1z_B_p0.6_1800_10 ok3_1z_B 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=1800
+rep_ok3_1z_B_p0.6_3600_20 ok3_1z_B 6 30 A-9000 0.6 20 RX_PWRDROP_PERIOD_S=3600
+pause_ok3_1z_B_p0.6 ok3_1z_B 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+rep_ok3_1z_L_p0.8_3600_10 ok3_1z_L 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=3600 RX_NOCT=1 RX_J7=0
+stay_ok3_1z_L_p0.8 ok3_1z_L 6 30 last100 0.8 3000 RX_NOCT=1 RX_J7=0
+rep_ok3_1z_L_p0.6_1800_10 ok3_1z_L 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=1800 RX_NOCT=1 RX_J7=0
+rep_ok3_1z_L_p0.6_3600_20 ok3_1z_L 6 30 A-9000 0.6 20 RX_PWRDROP_PERIOD_S=3600 RX_NOCT=1 RX_J7=0
+pause_ok3_1z_L_p0.6 ok3_1z_L 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60 RX_NOCT=1 RX_J7=0
+rep_large_1z_p0.8_3600_10 large_1z 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=3600 RX_NOCT=1 RX_J7=0
+stay_large_1z_p0.8 large_1z 6 30 last100 0.8 3000 RX_NOCT=1 RX_J7=0
+rep_large_1z_p0.6_1800_10 large_1z 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=1800 RX_NOCT=1 RX_J7=0
+rep_large_1z_p0.6_3600_20 large_1z 6 30 A-9000 0.6 20 RX_PWRDROP_PERIOD_S=3600 RX_NOCT=1 RX_J7=0
+pause_large_1z_p0.6 large_1z 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60 RX_NOCT=1 RX_J7=0
+rep_okn_nom_L_p0.8_3600_10 okn_nom_L 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=3600
+stay_okn_nom_L_p0.8 okn_nom_L 6 30 last100 0.8 3000
+rep_okn_nom_L_p0.6_1800_10 okn_nom_L 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=1800
+rep_okn_nom_L_p0.6_3600_20 okn_nom_L 6 30 A-9000 0.6 20 RX_PWRDROP_PERIOD_S=3600
+pause_okn_nom_L_p0.6 okn_nom_L 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+rep_ok2_3z_p0.8_3600_10 ok2_3z 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=3600
+stay_ok2_3z_p0.8 ok2_3z 6 30 last100 0.8 3000
+rep_ok2_3z_p0.6_1800_10 ok2_3z 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=1800
+rep_ok2_3z_p0.6_3600_20 ok2_3z 6 30 A-9000 0.6 20 RX_PWRDROP_PERIOD_S=3600
+pause_ok2_3z_p0.6 ok2_3z 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+rep_ok3_3z_p0.8_3600_10 ok3_3z 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=3600
+stay_ok3_3z_p0.8 ok3_3z 6 30 last100 0.8 3000
+rep_ok3_3z_p0.6_1800_10 ok3_3z 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=1800
+rep_ok3_3z_p0.6_3600_20 ok3_3z 6 30 A-9000 0.6 20 RX_PWRDROP_PERIOD_S=3600
+pause_ok3_3z_p0.6 ok3_3z 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+rep_nom_3z_p0.8_3600_10 nom_3z 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=3600
+stay_nom_3z_p0.8 nom_3z 6 30 last100 0.8 3000
+rep_nom_3z_p0.6_1800_10 nom_3z 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=1800
+rep_nom_3z_p0.6_3600_20 nom_3z 6 30 A-9000 0.6 20 RX_PWRDROP_PERIOD_S=3600
+pause_nom_3z_p0.6 nom_3z 6 30 last100 0.6 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+t_ok3_1z_B_step-40_f0_r_z0_sen ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+t_ok3_1z_L_step-15_f0_e_z0_sen ok3_1z_L 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-15 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+t_large_1z_step-25_f0_r_z0_sen large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-25 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+t_okn_nom_L_step-80_f0_r_z0_sen okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-80 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+t_ok2_3z_step-80_f0_e_z1_sen ok2_3z 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-80 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+t_ok3_3z_step-15_f0_e_z1_sen ok3_3z 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-15 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+t_nom_3z_step-15_f0_e_z1_sen nom_3z 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-15 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+m_ok3_1z_B_step-6_f0_r ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-6 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-10_f0_r ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-10 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-20_f300_r ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=300
+m_ok3_1z_B_step-40_f120_r ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=120
+m_ok3_1z_B_pulled_r ok3_1z_B 6 30 last100 1 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-6_f0_e ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-6 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-10_f0_e ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-10 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-20_f300_e ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=300
+m_ok3_1z_B_step-40_f120_e ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=120
+m_ok3_1z_B_pulled_e ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-6_f0_h ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-6 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-10_f0_h ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-10 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-20_f300_h ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=300
+m_ok3_1z_B_step-40_f120_h ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=120
+m_ok3_1z_B_pulled_h ok3_1z_B 6 30 A+300 1 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+y_ok3_1z_B_step-9_f600_r_p1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-9 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-15_f600_r_p1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-15 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-20_f600_r_p1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-20_f1200_r_p1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=1200
+y_ok3_1z_B_step-40_f1200_r_p1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=1200
+y_ok3_1z_B_step-9_f600_e_p1 ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-9 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-20_f600_e_p1 ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-40_f1200_e_p1 ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=1200
+w_ok3_1z_B_r_z0_p0.8_sen ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_ok3_1z_B_h_z0_p1_sen ok3_1z_B 6 30 A+300 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_ok3_1z_B_h_z0_p0.6_sen ok3_1z_B 6 30 A+300 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_ok3_1z_L_r_z0_p0.8_sen ok3_1z_L 6 30 last100 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_ok3_1z_L_h_z0_p1_sen ok3_1z_L 6 30 A+300 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_ok3_1z_L_h_z0_p0.6_sen ok3_1z_L 6 30 A+300 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_large_1z_r_z0_p0.8_sen large_1z 6 30 last100 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_large_1z_h_z0_p1_sen large_1z 6 30 A+300 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_large_1z_h_z0_p0.6_sen large_1z 6 30 A+300 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_okn_nom_L_r_z0_p0.8_sen okn_nom_L 6 30 last100 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_okn_nom_L_h_z0_p1_sen okn_nom_L 6 30 A+300 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_okn_nom_L_h_z0_p0.6_sen okn_nom_L 6 30 A+300 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_nom_3z_r_z0_p0.8_sen nom_3z 6 30 last100 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_nom_3z_h_z0_p1_sen nom_3z 6 30 A+300 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_nom_3z_h_z0_p0.6_sen nom_3z 6 30 A+300 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_nom_3z_r_z1_p0.8_sen nom_3z 6 30 last100 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+w_nom_3z_h_z1_p1_sen nom_3z 6 30 A+300 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+w_nom_3z_h_z1_p0.6_sen nom_3z 6 30 A+300 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+w_nom_3z_r_z2_p0.8_sen nom_3z 6 30 last100 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+w_nom_3z_h_z2_p1_sen nom_3z 6 30 A+300 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+w_nom_3z_h_z2_p0.6_sen nom_3z 6 30 A+300 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+l_ok2_3z_z0_r_o-3600_sen_p0.8 ok2_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+l_ok2_3z_z0_r_o100_sen_p1 ok2_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+l_ok2_3z_z0_r_o100_sen_p0.6 ok2_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+ld_ok2_3z_z0_r_dead_sen_p0.8 ok2_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok2_3z_z0_r_weld_sen_p0.8 ok2_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok2_3z_z0_h_o-3600_sen_p0.8 ok2_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+l_ok2_3z_z0_h_o100_sen_p1 ok2_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+l_ok2_3z_z0_h_o100_sen_p0.6 ok2_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+ld_ok2_3z_z0_h_dead_sen_p0.8 ok2_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok2_3z_z0_h_weld_sen_p0.8 ok2_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok2_3z_z1_r_o-3600_sen_p0.8 ok2_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+l_ok2_3z_z1_r_o100_sen_p1 ok2_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+l_ok2_3z_z1_r_o100_sen_p0.6 ok2_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+ld_ok2_3z_z1_r_dead_sen_p0.8 ok2_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok2_3z_z1_r_weld_sen_p0.8 ok2_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok2_3z_z1_h_o-3600_sen_p0.8 ok2_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+l_ok2_3z_z1_h_o100_sen_p1 ok2_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+l_ok2_3z_z1_h_o100_sen_p0.6 ok2_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+ld_ok2_3z_z1_h_dead_sen_p0.8 ok2_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok2_3z_z1_h_weld_sen_p0.8 ok2_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok3_3z_z0_r_o-3600_sen_p0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+l_ok3_3z_z0_r_o100_sen_p1 ok3_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+l_ok3_3z_z0_r_o100_sen_p0.6 ok3_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+ld_ok3_3z_z0_r_dead_sen_p0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok3_3z_z0_r_weld_sen_p0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok3_3z_z0_h_o-3600_sen_p0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+l_ok3_3z_z0_h_o100_sen_p1 ok3_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+l_ok3_3z_z0_h_o100_sen_p0.6 ok3_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+ld_ok3_3z_z0_h_dead_sen_p0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok3_3z_z0_h_weld_sen_p0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok3_3z_z1_r_o-3600_sen_p0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+l_ok3_3z_z1_r_o100_sen_p1 ok3_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+l_ok3_3z_z1_r_o100_sen_p0.6 ok3_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+ld_ok3_3z_z1_r_dead_sen_p0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok3_3z_z1_r_weld_sen_p0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok3_3z_z1_h_o-3600_sen_p0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+l_ok3_3z_z1_h_o100_sen_p1 ok3_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+l_ok3_3z_z1_h_o100_sen_p0.6 ok3_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+ld_ok3_3z_z1_h_dead_sen_p0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok3_3z_z1_h_weld_sen_p0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_nom_3z_z0_r_o-3600_sen_p0.8 nom_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+l_nom_3z_z0_r_o100_sen_p1 nom_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+l_nom_3z_z0_r_o100_sen_p0.6 nom_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+ld_nom_3z_z0_r_dead_sen_p0.8 nom_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_nom_3z_z0_r_weld_sen_p0.8 nom_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_nom_3z_z0_h_o-3600_sen_p0.8 nom_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+l_nom_3z_z0_h_o100_sen_p1 nom_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+l_nom_3z_z0_h_o100_sen_p0.6 nom_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+ld_nom_3z_z0_h_dead_sen_p0.8 nom_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_nom_3z_z0_h_weld_sen_p0.8 nom_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_nom_3z_z1_r_o-3600_sen_p0.8 nom_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+l_nom_3z_z1_r_o100_sen_p1 nom_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+l_nom_3z_z1_r_o100_sen_p0.6 nom_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+ld_nom_3z_z1_r_dead_sen_p0.8 nom_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_nom_3z_z1_r_weld_sen_p0.8 nom_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_nom_3z_z1_h_o-3600_sen_p0.8 nom_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+l_nom_3z_z1_h_o100_sen_p1 nom_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+l_nom_3z_z1_h_o100_sen_p0.6 nom_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+ld_nom_3z_z1_h_dead_sen_p0.8 nom_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_nom_3z_z1_h_weld_sen_p0.8 nom_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+z2_lg_2z_arrive_0.9_10 lg_2z 6 30 arrive 0.9 10
+z2_lg_2z_arrive_0.6_10 lg_2z 6 30 arrive 0.6 10
+z2_lg_2z_mid_0.8_10 lg_2z 6 30 mid 0.8 10
+z2_lg_2z_last100_0.9_10 lg_2z 6 30 last100 0.9 10
+z2_lg_2z_last100_0.6_10 lg_2z 6 30 last100 0.6 10
+z2_sm_2z_arrive_0.9_10 sm_2z 6 30 arrive 0.9 10
+z2_sm_2z_arrive_0.6_10 sm_2z 6 30 arrive 0.6 10
+z2_sm_2z_mid_0.8_10 sm_2z 6 30 mid 0.8 10
+z2_sm_2z_last100_0.9_10 sm_2z 6 30 last100 0.9 10
+z2_sm_2z_last100_0.6_10 sm_2z 6 30 last100 0.6 10
+Y_okn_nom_L_5400_0.6 okn_nom_L 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=5400
+l_ok3_3z_z0_h_o100_sen_p0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+S_large_1z_l100_sl1 large_1z 6 30 last100 1 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_large_1z_A-9000_0.5_10 large_1z 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_1z_B_weak50start_ramp_sag_sen ok3_1z_B 6 30 39879 0.8 10 RX_WEAK_FRAC=0.5 RX_WEAK_ZONE=0
+O_nom_3z_m2_l100_sl1 nom_3z 6 30 last100 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+S_large_1z_l100_sl03 large_1z 6 30 last100 1 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_okn_nom_L_A-6000_0.5_10 okn_nom_L 6 30 A-6000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_nom_3z_m1_l100_sl1x nom_3z 6 30 last100 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok3_3z_A-9000_0.5_20 ok3_3z 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Q_ok3_1z_B_l100_frz ok3_1z_B 6 30 last100 0.7 3000 RX_FAULT=frozen RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Q_large_1z_l100_st15 large_1z 6 30 last100 0.7 3000 RX_FAULT=tcstep RX_STEP_C=-15 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+S_large_1z_ramp_pull large_1z 6 30 A-20000 1 3000 RX_FAULT=pulled RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+R_small_1z_0.3_drop small_1z 6 30 arrive 0.8 10 RX_CT_RT=0.3
+O_nom_3z_m1_l100_drop nom_3z 6 30 last100 0.8 10 RX_CT_ZONES=1
+F_ok2_3z_ramp_frz20 ok2_3z 6 30 A-20000 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+S_okn_nom_L_l100_sl1 okn_nom_L 6 30 last100 1 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+R_small_1z_0.45_drop small_1z 6 30 arrive 0.8 10 RX_CT_RT=0.45
+O_ok2_3z_m1_mid_drop ok2_3z 6 30 mid 0.8 10 RX_CT_ZONES=1
+X_nom_3z_A-5000_1.0_20 nom_3z 6 30 A-5000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+rep_ok3_1z_B_p0.8_1800_10 ok3_1z_B 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=1800
+Y_nom_3z_2400_0.6 nom_3z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=2400
+stay_ok2_3z_p0.6 ok2_3z 6 30 last100 0.6 3000
+O_ok3_3z_m1_mid_sl1 ok3_3z 6 30 mid 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok3_1z_B_A-9000_0.5_10 ok3_1z_B 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+F_ok3_3z_mid_frz20 ok3_3z 6 30 mid 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Q_large_1z_ramp_sl03 large_1z 6 30 A-20000 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_ok3_1z_B_A-3000_0.5_20 ok3_1z_B 6 30 A-3000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok3_3z_A-9000_0.5_10 ok3_3z 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_small_1z_A-3000_1.0_10 small_1z 6 30 A-3000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Q_ok3_1z_B_ramp_sl03 ok3_1z_B 6 30 A-20000 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+F_ok2_3z_mid_frz20 ok2_3z 6 30 mid 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Q_okn_nom_L_mid_sl03 okn_nom_L 6 30 mid 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+l_nom_3z_z1_r_o100_sen_p0.8 nom_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+z2_sm_2z_mid_0.6_10 sm_2z 6 30 mid 0.6 10
+stay_ok3_3z_p0.6 ok3_3z 6 30 last100 0.6 3000
+X_ok2_3z_A-9000_1.0_10 ok2_3z 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+S_okn_nom_L_ramp_h okn_nom_L 6 30 A-20000 1 3000 RX_PWRDROP_I=0.94
+Q_okn_nom_L_ramp_sl1 okn_nom_L 6 30 A-20000 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+pause_ok3_3z_p0.8 ok3_3z 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+Y_nom_3z_7200_0.8 nom_3z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=7200
+S_okn_nom_L_l100_h okn_nom_L 6 30 last100 1 3000 RX_PWRDROP_I=0.94
+Q_ok3_1z_B_ramp_st15 ok3_1z_B 6 30 A-20000 0.7 3000 RX_FAULT=tcstep RX_STEP_C=-15 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+pause_ok3_1z_B_p0.8 ok3_1z_B 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+Y_ok3_3z_5400_0.8 ok3_3z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=5400
+X_okn_nom_L_A-9000_1.0_10 okn_nom_L 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Y_ok2_3z_5400_0.6 ok2_3z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=5400
+R_large_1z_0.3_drop large_1z 6 30 arrive 0.8 10 RX_CT_RT=0.3
+S_okn_nom_L_mid_sl03 okn_nom_L 6 30 mid 1 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_ok3_3z_A-9000_1.0_20 ok3_3z 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Y_ok3_3z_2400_0.6 ok3_3z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=2400
+rep_okn_nom_L_p0.8_1800_10 okn_nom_L 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=1800
+rep_okn_nom_L_p0.6_3600_10 okn_nom_L 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=3600
+rep_large_1z_p0.6_3600_10 large_1z 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=3600 RX_NOCT=1 RX_J7=0
+O_nom_3z_m2_l100_drop nom_3z 6 30 last100 0.8 10 RX_CT_ZONES=2
+S_large_1z_l100_pull large_1z 6 30 last100 1 3000 RX_FAULT=pulled RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Y_large_1z_7200_0.8 large_1z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=7200
+R_okn_nom_L_0.3_drop okn_nom_L 6 30 arrive 0.8 10 RX_CT_RT=0.3
+pause_large_1z_p0.8 large_1z 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60 RX_NOCT=1 RX_J7=0
+X_okn_nom_L_A-3000_1.0_10 okn_nom_L 6 30 A-3000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+S_okn_nom_L_mid_h okn_nom_L 6 30 mid 1 3000 RX_PWRDROP_I=0.94
+Y_ok2_3z_5400_0.8 ok2_3z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=5400
+X_nom_3z_A-7000_1.0_10 nom_3z 6 30 A-7000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+rep_ok3_1z_L_p0.6_3600_10 ok3_1z_L 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=3600 RX_NOCT=1 RX_J7=0
+rep_ok2_3z_p0.8_1800_10 ok2_3z 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=1800
+X_nom_3z_A-9000_1.0_20 nom_3z 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Q_ok3_1z_B_ramp_pull ok3_1z_B 6 30 A-20000 0.7 3000 RX_FAULT=pulled RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+R_ok3_1z_B_0.45_drop ok3_1z_B 6 30 arrive 0.8 10 RX_CT_RT=0.45
+Q_large_1z_l100_sl1 large_1z 6 30 last100 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+f_large_1z_slide1_hold_sag_sen large_1z 6 30 74727 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=74827 RX_FAULT_ZONE=0
+w_nom_3z_r_z1_p0.6_sen nom_3z 6 30 last100 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Q_okn_nom_L_mid_frz okn_nom_L 6 30 mid 0.7 3000 RX_FAULT=frozen RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Q_okn_nom_L_l100_pull okn_nom_L 6 30 last100 0.7 3000 RX_FAULT=pulled RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+F_ok3_1z_B_ramp_frz20 ok3_1z_B 6 30 A-20000 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Y_nom_3z_7200_0.6 nom_3z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=7200
+F_okn_nom_L_mid_frz20 okn_nom_L 6 30 mid 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_okn_nom_L_A-3000_1.0_20 okn_nom_L 6 30 A-3000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+pause_okn_nom_L_p0.8 okn_nom_L 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+rep_nom_3z_p0.6_3600_10 nom_3z 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=3600
+X_nom_3z_A-5000_0.5_20 nom_3z 6 30 A-5000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+O_ok2_3z_m1_mid_sl1x ok2_3z 6 30 mid 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Q_large_1z_ramp_pull large_1z 6 30 A-20000 0.7 3000 RX_FAULT=pulled RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+O_ok2_3z_m2_l100_sl1 ok2_3z 6 30 last100 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Y_okn_nom_L_7200_0.8 okn_nom_L 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=7200
+O_ok3_3z_m2_l100_sl1 ok3_3z 6 30 last100 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+R_ok3_3z_0.45_drop ok3_3z 6 30 arrive 0.8 10 RX_CT_RT=0.45
+rep_nom_3z_p0.8_3600_20 nom_3z 6 30 A-9000 0.8 20 RX_PWRDROP_PERIOD_S=3600
+S_ok3_1z_B_l100_sl03 ok3_1z_B 6 30 last100 1 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+R_ok3_3z_0.3_drop ok3_3z 6 30 arrive 0.8 10 RX_CT_RT=0.3
+rep_ok3_1z_B_p0.8_3600_20 ok3_1z_B 6 30 A-9000 0.8 20 RX_PWRDROP_PERIOD_S=3600
+Y_ok3_3z_2400_0.8 ok3_3z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=2400
+Q_okn_nom_L_l100_sl03 okn_nom_L 6 30 last100 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_nom_3z_A-9000_1.0_10 nom_3z 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+S_ok3_1z_B_l100_h ok3_1z_B 6 30 last100 1 3000 RX_PWRDROP_I=0.94
+S_large_1z_l100_h large_1z 6 30 last100 1 3000 RX_PWRDROP_I=0.94
+X_large_1z_A-3000_1.0_20 large_1z 6 30 A-3000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_nom_3z_m1_mid_drop nom_3z 6 30 mid 0.8 10 RX_CT_ZONES=1
+Y_okn_nom_L_2400_0.6 okn_nom_L 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=2400
+Q_okn_nom_L_ramp_pull okn_nom_L 6 30 A-20000 0.7 3000 RX_FAULT=pulled RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+l_nom_3z_z0_h_o-3600_sen_p0.6 nom_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+Q_large_1z_l100_frz large_1z 6 30 last100 0.7 3000 RX_FAULT=frozen RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_large_1z_A-3000_0.5_10 large_1z 6 30 A-3000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Y_ok2_3z_2400_0.8 ok2_3z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=2400
+F_nom_3z_mid_frz20 nom_3z 6 30 mid 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Y_nom_3z_5400_0.8 nom_3z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=5400
+rep_ok3_1z_B_p0.6_3600_10 ok3_1z_B 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=3600
+F_nom_3z_ramp_frz20 nom_3z 6 30 A-20000 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Y_ok2_3z_2400_0.6 ok2_3z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=2400
+Y_large_1z_5400_0.8 large_1z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=5400
+w_okn_nom_L_r_z0_p0.6_sen okn_nom_L 6 30 last100 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_nom_3z_m2_l100_sl1x nom_3z 6 30 last100 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+F_large_1z_mid_frz20 large_1z 6 30 mid 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+rep_ok2_3z_p0.8_3600_20 ok2_3z 6 30 A-9000 0.8 20 RX_PWRDROP_PERIOD_S=3600
+Q_ok3_1z_B_mid_st15 ok3_1z_B 6 30 mid 0.7 3000 RX_FAULT=tcstep RX_STEP_C=-15 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+rep_ok2_3z_p0.6_3600_10 ok2_3z 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=3600
+w_ok3_1z_L_h_z0_p0.8_sen ok3_1z_L 6 30 A+300 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Q_large_1z_mid_pull large_1z 6 30 mid 0.7 3000 RX_FAULT=pulled RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+stay_nom_3z_p0.6 nom_3z 6 30 last100 0.6 3000
+X_nom_3z_A-3000_1.0_20 nom_3z 6 30 A-3000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Y_ok3_1z_B_7200_0.8 ok3_1z_B 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=7200
+l_nom_3z_z1_h_o-3600_sen_p0.6 nom_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+S_okn_nom_L_mid_pull okn_nom_L 6 30 mid 1 3000 RX_FAULT=pulled RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_small_1z_A-3000_0.5_20 small_1z 6 30 A-3000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_large_1z_A-9000_0.5_20 large_1z 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok3_3z_A-9000_1.0_10 ok3_3z 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+pause_ok3_1z_L_p0.8 ok3_1z_L 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60 RX_NOCT=1 RX_J7=0
+F_large_1z_l100_frz20 large_1z 6 30 last100 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_ok2_3z_m1_l100_sl1x ok2_3z 6 30 last100 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_okn_nom_L_A-6000_1.0_10 okn_nom_L 6 30 A-6000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+S_large_1z_ramp_sl1 large_1z 6 30 A-20000 1 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_ok3_1z_B_A-9000_0.5_20 ok3_1z_B 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Q_ok3_1z_B_mid_pull ok3_1z_B 6 30 mid 0.7 3000 RX_FAULT=pulled RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+l_ok2_3z_z1_h_o100_sen_p0.8 ok2_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+S_ok3_1z_B_mid_pull ok3_1z_B 6 30 mid 1 3000 RX_FAULT=pulled RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Y_ok2_3z_7200_0.8 ok2_3z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=7200
+S_large_1z_mid_sl1 large_1z 6 30 mid 1 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Q_okn_nom_L_l100_sl1 okn_nom_L 6 30 last100 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_large_1z_A-9000_1.0_10 large_1z 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_okn_nom_L_A-6000_0.5_20 okn_nom_L 6 30 A-6000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_okn_nom_L_A-9000_0.5_20 okn_nom_L 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Y_ok3_3z_5400_0.6 ok3_3z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=5400
+f_large_1z_slide03_ramp_sag_sen large_1z 6 30 68427 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=68527 RX_FAULT_ZONE=0
+S_large_1z_mid_h large_1z 6 30 mid 1 3000 RX_PWRDROP_I=0.94
+X_nom_3z_A-9000_0.5_10 nom_3z 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+rep_okn_nom_L_p0.8_3600_20 okn_nom_L 6 30 A-9000 0.8 20 RX_PWRDROP_PERIOD_S=3600
+Y_ok3_1z_B_2400_0.6 ok3_1z_B 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=2400
+w_ok3_1z_B_h_z0_p0.8_sen ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+S_ok3_1z_B_l100_sl1 ok3_1z_B 6 30 last100 1 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+stay_ok3_1z_L_p0.6 ok3_1z_L 6 30 last100 0.6 3000 RX_NOCT=1 RX_J7=0
+X_nom_3z_A-3000_1.0_10 nom_3z 6 30 A-3000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+O_nom_3z_m2_mid_sl1x nom_3z 6 30 mid 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+X_okn_nom_L_A-3000_0.5_20 okn_nom_L 6 30 A-3000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Y_large_1z_2400_0.6 large_1z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=2400
+f_ok3_1z_B_slide03_hold_sag_sen ok3_1z_B 6 30 40379 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=40479 RX_FAULT_ZONE=0
+z2_sm_2z_mid_0.9_10 sm_2z 6 30 mid 0.9 10
+l_ok2_3z_z1_r_o-3600_sen_p0.6 ok2_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+S_large_1z_ramp_sl03 large_1z 6 30 A-20000 1 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Y_ok3_1z_B_7200_0.6 ok3_1z_B 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=7200
+f_ok3_1z_B_slide03_ramp_sag_sen ok3_1z_B 6 30 34079 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=34179 RX_FAULT_ZONE=0
+F_okn_nom_L_ramp_frz20 okn_nom_L 6 30 A-20000 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+l_ok3_3z_z0_r_o-3600_sen_p0.6 ok3_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+X_nom_3z_A-7000_0.5_20 nom_3z 6 30 A-7000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+S_large_1z_mid_sl03 large_1z 6 30 mid 1 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Q_ok3_1z_B_l100_sl03 ok3_1z_B 6 30 last100 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+S_okn_nom_L_ramp_sl03 okn_nom_L 6 30 A-20000 1 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+rep_ok3_3z_p0.8_3600_20 ok3_3z 6 30 A-9000 0.8 20 RX_PWRDROP_PERIOD_S=3600
+X_okn_nom_L_A-9000_1.0_20 okn_nom_L 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok3_1z_B_A-3000_1.0_10 ok3_1z_B 6 30 A-3000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+rep_large_1z_p0.8_3600_20 large_1z 6 30 A-9000 0.8 20 RX_PWRDROP_PERIOD_S=3600 RX_NOCT=1 RX_J7=0
+X_nom_3z_A-7000_1.0_20 nom_3z 6 30 A-7000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_okn_nom_L_A-6000_1.0_20 okn_nom_L 6 30 A-6000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_large_1z_A-3000_1.0_10 large_1z 6 30 A-3000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+S_large_1z_mid_pull large_1z 6 30 mid 1 3000 RX_FAULT=pulled RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_ok3_3z_A-5000_1.0_20 ok3_3z 6 30 A-5000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+O_nom_3z_m2_mid_sl1 nom_3z 6 30 mid 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+S_ok3_1z_B_mid_h ok3_1z_B 6 30 mid 1 3000 RX_PWRDROP_I=0.94
+F_ok3_3z_l100_frz20 ok3_3z 6 30 last100 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+l_ok3_3z_z0_h_o-3600_sen_p0.6 ok3_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+Q_okn_nom_L_mid_pull okn_nom_L 6 30 mid 0.7 3000 RX_FAULT=pulled RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+w_ok3_1z_L_r_z0_p0.6_sen ok3_1z_L 6 30 last100 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+l_ok3_3z_z1_r_o100_sen_p0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+X_small_1z_A-7000_0.5_20 small_1z 6 30 A-7000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_ok3_3z_m2_l100_sl1x ok3_3z 6 30 last100 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+O_ok3_3z_m1_mid_drop ok3_3z 6 30 mid 0.8 10 RX_CT_ZONES=1
+X_ok3_3z_A-5000_0.5_20 ok3_3z 6 30 A-5000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Y_small_1z_5400_0.6 small_1z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=5400
+O_ok2_3z_m2_l100_drop ok2_3z 6 30 last100 0.8 10 RX_CT_ZONES=2
+S_ok3_1z_B_ramp_h ok3_1z_B 6 30 A-20000 1 3000 RX_PWRDROP_I=0.94
+z2_lg_2z_mid_0.9_10 lg_2z 6 30 mid 0.9 10
+O_nom_3z_m1_l100_sl1 nom_3z 6 30 last100 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_1z_B_slide1_hold_sag_sen ok3_1z_B 6 30 40379 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=40479 RX_FAULT_ZONE=0
+X_okn_nom_L_A-3000_0.5_10 okn_nom_L 6 30 A-3000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_ok2_3z_m2_mid_drop ok2_3z 6 30 mid 0.8 10 RX_CT_ZONES=2
+Y_large_1z_5400_0.6 large_1z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=5400
+rep_ok3_3z_p0.6_3600_10 ok3_3z 6 30 A-9000 0.6 10 RX_PWRDROP_PERIOD_S=3600
+Q_large_1z_mid_st15 large_1z 6 30 mid 0.7 3000 RX_FAULT=tcstep RX_STEP_C=-15 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_small_1z_A-3000_0.5_10 small_1z 6 30 A-3000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+stay_ok3_1z_B_p0.6 ok3_1z_B 6 30 last100 0.6 3000
+X_ok2_3z_A-5000_1.0_20 ok2_3z 6 30 A-5000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Q_okn_nom_L_l100_st15 okn_nom_L 6 30 last100 0.7 3000 RX_FAULT=tcstep RX_STEP_C=-15 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Q_large_1z_ramp_frz large_1z 6 30 A-20000 0.7 3000 RX_FAULT=frozen RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_nom_3z_A-9000_0.5_20 nom_3z 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Y_small_1z_7200_0.8 small_1z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=7200
+S_ok3_1z_B_mid_sl1 ok3_1z_B 6 30 mid 1 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+O_ok3_3z_m1_l100_sl1 ok3_3z 6 30 last100 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+S_okn_nom_L_mid_sl1 okn_nom_L 6 30 mid 1 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+S_okn_nom_L_l100_sl03 okn_nom_L 6 30 last100 1 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+O_ok2_3z_m1_l100_sl1 ok2_3z 6 30 last100 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Q_large_1z_l100_sl03 large_1z 6 30 last100 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_nom_3z_A-7000_0.5_10 nom_3z 6 30 A-7000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+l_ok2_3z_z1_h_o-3600_sen_p0.6 ok2_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+O_ok3_3z_m2_l100_drop ok3_3z 6 30 last100 0.8 10 RX_CT_ZONES=2
+rep_ok3_1z_L_p0.8_1800_10 ok3_1z_L 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=1800 RX_NOCT=1 RX_J7=0
+Q_ok3_1z_B_l100_sl1 ok3_1z_B 6 30 last100 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+pause_ok2_3z_p0.8 ok2_3z 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+S_ok3_1z_B_l100_pull ok3_1z_B 6 30 last100 1 3000 RX_FAULT=pulled RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+F_ok3_1z_B_l100_frz20 ok3_1z_B 6 30 last100 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+l_nom_3z_z1_r_o-3600_sen_p0.6 nom_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+w_nom_3z_h_z0_p0.8_sen nom_3z 6 30 A+300 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+l_nom_3z_z0_r_o-3600_sen_p0.6 nom_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+Q_large_1z_mid_sl03 large_1z 6 30 mid 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+S_okn_nom_L_ramp_sl1 okn_nom_L 6 30 A-20000 1 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Q_large_1z_ramp_sl1 large_1z 6 30 A-20000 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_ok2_3z_A-9000_0.5_20 ok2_3z 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+R_okn_nom_L_0.45_drop okn_nom_L 6 30 arrive 0.8 10 RX_CT_RT=0.45
+O_ok3_3z_m1_l100_drop ok3_3z 6 30 last100 0.8 10 RX_CT_ZONES=1
+l_ok3_3z_z1_r_o-3600_sen_p0.6 ok3_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+Q_okn_nom_L_ramp_st15 okn_nom_L 6 30 A-20000 0.7 3000 RX_FAULT=tcstep RX_STEP_C=-15 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+l_nom_3z_z0_r_o100_sen_p0.8 nom_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+X_ok3_1z_B_A-9000_1.0_20 ok3_1z_B 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_small_1z_A-7000_1.0_20 small_1z 6 30 A-7000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok2_3z_A-9000_0.5_10 ok2_3z 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Q_large_1z_ramp_st15 large_1z 6 30 A-20000 0.7 3000 RX_FAULT=tcstep RX_STEP_C=-15 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_nom_3z_A-3000_0.5_10 nom_3z 6 30 A-3000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok3_3z_A-5000_0.5_10 ok3_3z 6 30 A-5000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_large_1z_A-9000_1.0_20 large_1z 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok2_3z_A-5000_0.5_10 ok2_3z 6 30 A-5000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Y_small_1z_2400_0.6 small_1z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=2400
+w_nom_3z_h_z1_p0.8_sen nom_3z 6 30 A+300 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Y_small_1z_2400_0.8 small_1z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=2400
+z2_lg_2z_mid_0.6_10 lg_2z 6 30 mid 0.6 10
+O_ok3_3z_m2_mid_sl1 ok3_3z 6 30 mid 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+stay_large_1z_p0.6 large_1z 6 30 last100 0.6 3000 RX_NOCT=1 RX_J7=0
+Q_ok3_1z_B_ramp_sl1 ok3_1z_B 6 30 A-20000 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+O_ok3_3z_m1_mid_sl1x ok3_3z 6 30 mid 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+O_ok3_3z_m2_mid_sl1x ok3_3z 6 30 mid 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+rep_nom_3z_p0.8_1800_10 nom_3z 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=1800
+l_nom_3z_z1_h_o100_sen_p0.8 nom_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+Y_ok2_3z_7200_0.6 ok2_3z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=7200
+Q_ok3_1z_B_l100_st15 ok3_1z_B 6 30 last100 0.7 3000 RX_FAULT=tcstep RX_STEP_C=-15 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Q_okn_nom_L_l100_frz okn_nom_L 6 30 last100 0.7 3000 RX_FAULT=frozen RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+O_ok2_3z_m2_mid_sl1 ok2_3z 6 30 mid 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+z2_lg_2z_last100_0.8_10 lg_2z 6 30 last100 0.8 10
+Y_large_1z_7200_0.6 large_1z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=7200
+l_ok3_3z_z0_r_o100_sen_p0.8 ok3_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+O_ok3_3z_m2_mid_drop ok3_3z 6 30 mid 0.8 10 RX_CT_ZONES=2
+l_ok2_3z_z0_h_o100_sen_p0.8 ok2_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+X_small_1z_A-7000_0.5_10 small_1z 6 30 A-7000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_large_1z_slide1_ramp_sag_sen large_1z 6 30 68427 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=68527 RX_FAULT_ZONE=0
+f_large_1z_weld_hold_sag_sen large_1z 6 30 74727 0.8 10 RX_FAULT=weld RX_FAULT_T=74827 RX_FAULT_ZONE=0
+Q_ok3_1z_B_mid_sl1 ok3_1z_B 6 30 mid 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Y_small_1z_7200_0.6 small_1z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=7200
+stay_okn_nom_L_p0.6 okn_nom_L 6 30 last100 0.6 3000
+w_nom_3z_h_z2_p0.8_sen nom_3z 6 30 A+300 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+O_ok2_3z_m1_mid_sl1 ok2_3z 6 30 mid 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Y_okn_nom_L_5400_0.8 okn_nom_L 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=5400
+X_nom_3z_A-5000_1.0_10 nom_3z 6 30 A-5000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+O_nom_3z_m2_mid_drop nom_3z 6 30 mid 0.8 10 RX_CT_ZONES=2
+F_large_1z_ramp_frz20 large_1z 6 30 A-20000 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok2_3z_A-5000_0.5_20 ok2_3z 6 30 A-5000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_large_1z_slide03_hold_sag_sen large_1z 6 30 74727 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=74827 RX_FAULT_ZONE=0
+rep_ok3_1z_L_p0.8_3600_20 ok3_1z_L 6 30 A-9000 0.8 20 RX_PWRDROP_PERIOD_S=3600 RX_NOCT=1 RX_J7=0
+Y_ok3_1z_B_2400_0.8 ok3_1z_B 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=2400
+rep_large_1z_p0.8_1800_10 large_1z 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=1800 RX_NOCT=1 RX_J7=0
+z2_sm_2z_last100_0.8_10 sm_2z 6 30 last100 0.8 10
+Q_large_1z_mid_sl1 large_1z 6 30 mid 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Q_ok3_1z_B_l100_pull ok3_1z_B 6 30 last100 0.7 3000 RX_FAULT=pulled RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Q_ok3_1z_B_mid_frz ok3_1z_B 6 30 mid 0.7 3000 RX_FAULT=frozen RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+S_large_1z_ramp_h large_1z 6 30 A-20000 1 3000 RX_PWRDROP_I=0.94
+l_ok3_3z_z1_h_o-3600_sen_p0.6 ok3_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+Y_nom_3z_5400_0.6 nom_3z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=5400
+w_okn_nom_L_h_z0_p0.8_sen okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_ok2_3z_m1_l100_drop ok2_3z 6 30 last100 0.8 10 RX_CT_ZONES=1
+z2_lg_2z_arrive_0.8_10 lg_2z 6 30 arrive 0.8 10
+w_large_1z_h_z0_p0.8_sen large_1z 6 30 A+300 0.8 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+l_ok2_3z_z1_r_o100_sen_p0.8 ok2_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+S_ok3_1z_B_mid_sl03 ok3_1z_B 6 30 mid 1 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_ok3_1z_B_A-9000_1.0_10 ok3_1z_B 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+S_okn_nom_L_l100_pull okn_nom_L 6 30 last100 1 3000 RX_FAULT=pulled RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_okn_nom_L_A-9000_0.5_10 okn_nom_L 6 30 A-9000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_small_1z_A-3000_1.0_20 small_1z 6 30 A-3000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_1z_B_slide1_ramp_sag_sen ok3_1z_B 6 30 34079 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=34179 RX_FAULT_ZONE=0
+Q_okn_nom_L_ramp_sl03 okn_nom_L 6 30 A-20000 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+z2_sm_2z_arrive_0.8_10 sm_2z 6 30 arrive 0.8 10
+Q_ok3_1z_B_ramp_frz ok3_1z_B 6 30 A-20000 0.7 3000 RX_FAULT=frozen RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+F_ok3_1z_B_mid_frz20 ok3_1z_B 6 30 mid 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_nom_3z_m1_mid_sl1x nom_3z 6 30 mid 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok3_3z_A-5000_1.0_10 ok3_3z 6 30 A-5000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+F_okn_nom_L_l100_frz20 okn_nom_L 6 30 last100 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_nom_3z_A-5000_0.5_10 nom_3z 6 30 A-5000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+R_ok3_1z_B_0.3_drop ok3_1z_B 6 30 arrive 0.8 10 RX_CT_RT=0.3
+O_nom_3z_m1_mid_sl1 nom_3z 6 30 mid 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Q_okn_nom_L_mid_sl1 okn_nom_L 6 30 mid 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Y_nom_3z_2400_0.8 nom_3z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=2400
+w_large_1z_r_z0_p0.6_sen large_1z 6 30 last100 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+S_ok3_1z_B_ramp_sl03 ok3_1z_B 6 30 A-20000 1 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+l_ok2_3z_z0_h_o-3600_sen_p0.6 ok2_3z 6 30 A+300 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+l_ok2_3z_z0_r_o-3600_sen_p0.6 ok2_3z 6 30 last100 0.6 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+S_ok3_1z_B_ramp_sl1 ok3_1z_B 6 30 A-20000 1 3000 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Q_okn_nom_L_mid_st15 okn_nom_L 6 30 mid 0.7 3000 RX_FAULT=tcstep RX_STEP_C=-15 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Y_okn_nom_L_7200_0.6 okn_nom_L 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=7200
+l_ok2_3z_z0_r_o100_sen_p0.8 ok2_3z 6 30 last100 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+F_nom_3z_l100_frz20 nom_3z 6 30 last100 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_small_1z_A-7000_1.0_10 small_1z 6 30 A-7000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_nom_3z_A-3000_0.5_20 nom_3z 6 30 A-3000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+rep_ok3_3z_p0.8_1800_10 ok3_3z 6 30 A-9000 0.8 10 RX_PWRDROP_PERIOD_S=1800
+O_ok2_3z_m2_mid_sl1x ok2_3z 6 30 mid 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+Q_large_1z_l100_pull large_1z 6 30 last100 0.7 3000 RX_FAULT=pulled RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Q_large_1z_mid_frz large_1z 6 30 mid 0.7 3000 RX_FAULT=frozen RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+X_large_1z_A-3000_0.5_20 large_1z 6 30 A-3000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok3_1z_B_A-3000_1.0_20 ok3_1z_B 6 30 A-3000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_large_1z_0.45_drop large_1z 6 30 arrive 0.8 10 RX_CT_RT=0.45
+l_nom_3z_z0_h_o100_sen_p0.8 nom_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100
+X_ok3_1z_B_A-3000_0.5_10 ok3_1z_B 6 30 A-3000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Y_ok3_1z_B_5400_0.8 ok3_1z_B 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=5400
+Y_small_1z_5400_0.8 small_1z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=5400
+F_ok2_3z_l100_frz20 ok2_3z 6 30 last100 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+O_ok3_3z_m1_l100_sl1x ok3_3z 6 30 last100 0.8 20 RX_CT_ZONES=1 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+l_ok3_3z_z1_h_o100_sen_p0.8 ok3_3z 6 30 A+300 0.8 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100
+S_okn_nom_L_ramp_pull okn_nom_L 6 30 A-20000 1 3000 RX_FAULT=pulled RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+S_ok3_1z_B_ramp_pull ok3_1z_B 6 30 A-20000 1 3000 RX_FAULT=pulled RX_PWRDROP_I=0.94 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+Y_ok3_1z_B_5400_0.6 ok3_1z_B 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=5400
+O_ok2_3z_m2_l100_sl1x ok2_3z 6 30 last100 0.8 20 RX_CT_ZONES=2 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+F_ok3_3z_ramp_frz20 ok3_3z 6 30 A-20000 0.8 20 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok2_3z_A-5000_1.0_10 ok2_3z 6 30 A-5000 0.8 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Y_ok3_3z_7200_0.6 ok3_3z 6 30 A-11000 0.6 10 RX_PWRDROP_PERIOD_S=7200
+Q_ok3_1z_B_mid_sl03 ok3_1z_B 6 30 mid 0.7 3000 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+w_nom_3z_r_z0_p0.6_sen nom_3z 6 30 last100 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Y_okn_nom_L_2400_0.8 okn_nom_L 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=2400
+Q_okn_nom_L_ramp_frz okn_nom_L 6 30 A-20000 0.7 3000 RX_FAULT=frozen RX_PWRDROP_I=0.7 RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+w_ok3_1z_B_r_z0_p0.6_sen ok3_1z_B 6 30 last100 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+Y_ok3_3z_7200_0.8 ok3_3z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=7200
+w_nom_3z_r_z2_p0.6_sen nom_3z 6 30 last100 0.6 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+X_ok2_3z_A-9000_1.0_20 ok2_3z 6 30 A-9000 0.8 20 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+Y_large_1z_2400_0.8 large_1z 6 30 A-11000 0.8 10 RX_PWRDROP_PERIOD_S=2400
+pause_nom_3z_p0.8 nom_3z 6 30 last100 0.8 20 RX_PAUSE_AT_C=1100 RX_PAUSE_S=60
+h_ok3_1z_B_6_60 ok3_1z_B 6 60 none 1 0
+h_ok3_1z_B_10_30 ok3_1z_B 10 30 none 1 0
+h_ok3_1z_B_10_60 ok3_1z_B 10 60 none 1 0
+h_large_1z_6_60 large_1z 6 60 none 1 0
+h_large_1z_10_30 large_1z 10 30 none 1 0
+h_large_1z_10_60 large_1z 10 60 none 1 0
+h_okn_nom_L_6_60 okn_nom_L 6 60 none 1 0
+h_okn_nom_L_10_30 okn_nom_L 10 30 none 1 0
+h_okn_nom_L_10_60 okn_nom_L 10 60 none 1 0
+h_ok2_3z_6_60 ok2_3z 6 60 none 1 0
+h_ok2_3z_10_30 ok2_3z 10 30 none 1 0
+h_ok2_3z_10_60 ok2_3z 10 60 none 1 0
+h_ok3_3z_6_60 ok3_3z 6 60 none 1 0
+h_ok3_3z_10_30 ok3_3z 10 30 none 1 0
+h_ok3_3z_10_60 ok3_3z 10 60 none 1 0
+h_nom_3z_6_60 nom_3z 6 60 none 1 0
+h_nom_3z_10_30 nom_3z 10 30 none 1 0
+h_nom_3z_10_60 nom_3z 10 60 none 1 0
+h_ok3_1z_L_04_30 ok3_1z_L 04 30 none 1 0
+h_ok3_1z_L_6_0 ok3_1z_L 6 0 none 1 0
+h_ok3_1z_L_6_60 ok3_1z_L 6 60 none 1 0
+h_ok3_1z_L_10_30 ok3_1z_L 10 30 none 1 0
+h_ok3_1z_B_6_30 ok3_1z_B 6 30 none 1 0
+h_okn_nom_L_6_30 okn_nom_L 6 30 none 1 0
+h_ok3_3z_6_30 ok3_3z 6 30 none 1 0
+f_ok3_1z_B_weak50_ramp_alone_sen ok3_1z_B 6 30 none 1 0 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=34179 RX_FAULT_ZONE=0
+f_ok3_1z_B_weak50_hold_alone_sen ok3_1z_B 6 30 none 1 0 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=40479 RX_FAULT_ZONE=0
+f_large_1z_weak50_ramp_alone_sen large_1z 6 30 none 1 0 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=68527 RX_FAULT_ZONE=0
+f_large_1z_weak50_hold_alone_sen large_1z 6 30 none 1 0 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=74827 RX_FAULT_ZONE=0
+f_ok3_3z_dead_ramp_z0_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_dead_ramp_z1_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_dead_ramp_z2_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_dead_hold_z0_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_dead_hold_z1_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_dead_hold_z2_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=dead RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_weak50_ramp_z0_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_weak50_ramp_z1_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_weak50_ramp_z2_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_weak50_hold_z0_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_weak50_hold_z1_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_weak50_hold_z2_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_frozen_ramp_z0_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_frozen_ramp_z1_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_frozen_ramp_z2_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_frozen_hold_z0_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_frozen_hold_z1_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_frozen_hold_z2_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_slide03_ramp_z0_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_slide03_ramp_z1_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_slide03_ramp_z2_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_slide03_hold_z0_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_slide03_hold_z1_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_slide03_hold_z2_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.3 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_slide1_ramp_z0_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_slide1_ramp_z1_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_slide1_ramp_z2_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_slide1_hold_z0_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_slide1_hold_z1_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_slide1_hold_z2_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=slide RX_SLIDE_CPM=1 RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_pulled_ramp_z0_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_pulled_ramp_z1_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_pulled_ramp_z2_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_pulled_hold_z0_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_pulled_hold_z1_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_pulled_hold_z2_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_detached_ramp_z0_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_detached_ramp_z1_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_detached_ramp_z2_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_detached_hold_z0_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_detached_hold_z1_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_detached_hold_z2_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_weld_ramp_z0_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_weld_ramp_z1_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_weld_ramp_z2_alone_sen ok3_3z 6 30 last100 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+f_ok3_3z_weld_hold_z0_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+f_ok3_3z_weld_hold_z1_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+f_ok3_3z_weld_hold_z2_alone_sen ok3_3z 6 30 A+300 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+t_ok3_1z_L_step-40_f0_r_z0_sen ok3_1z_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+t_ok3_1z_L_step-40_f0_e_z0_sen ok3_1z_L 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+t_okn_nom_L_step-40_f0_r_z0_sen okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+t_ok2_3z_step-15_f0_e_z1_sen ok2_3z 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-15 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+t_ok3_3z_step-15_f0_r_z1_sen ok3_3z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-15 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+t_nom_3z_step-80_f0_r_z1_sen nom_3z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-80 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+t_nom_3z_step-80_f0_e_z1_sen nom_3z 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-80 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+m_ok3_1z_B_step-8_f0_r ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-8 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-12_f0_r ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-40_f300_r ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=300
+m_ok3_1z_B_detached_r ok3_1z_B 6 30 last100 1 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_frozen_r ok3_1z_B 6 30 last100 1 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-8_f0_e ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-8 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-12_f0_e ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-40_f300_e ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=300
+m_ok3_1z_B_detached_e ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_frozen_e ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-8_f0_h ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-8 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-12_f0_h ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_step-40_f300_h ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=300
+m_ok3_1z_B_detached_h ok3_1z_B 6 30 A+300 1 10 RX_FAULT=detached RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+m_ok3_1z_B_frozen_h ok3_1z_B 6 30 A+300 1 10 RX_FAULT=frozen RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+y_ok3_1z_B_step-15_f600_e_p1 ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-15 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-20_f1200_e_p1 ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=1200
+y_ok3_1z_B_step-9_f600_h_p1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-9 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-15_f600_h_p1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-15 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-20_f600_h_p1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+y_ok3_1z_B_step-20_f1200_h_p1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=1200
+y_ok3_1z_B_step-40_f1200_h_p1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=1200
+w_ok3_1z_B_r_z0_p1_sen ok3_1z_B 6 30 last100 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_ok3_1z_L_r_z0_p1_sen ok3_1z_L 6 30 last100 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_large_1z_r_z0_p1_sen large_1z 6 30 last100 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_okn_nom_L_r_z0_p1_sen okn_nom_L 6 30 last100 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_nom_3z_r_z0_p1_sen nom_3z 6 30 last100 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+w_nom_3z_r_z1_p1_sen nom_3z 6 30 last100 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+w_nom_3z_r_z2_p1_sen nom_3z 6 30 last100 1 10 RX_FAULT=weld RX_FAULT_T=dip+100 RX_FAULT_ZONE=2
+l_ok2_3z_z0_r_o-3600_sen_p1 ok2_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+ld_ok2_3z_z0_r_dead_sen_p1 ok2_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok2_3z_z0_r_weld_sen_p1 ok2_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok2_3z_z0_h_o-3600_sen_p1 ok2_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+ld_ok2_3z_z0_h_dead_sen_p1 ok2_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok2_3z_z0_h_weld_sen_p1 ok2_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok2_3z_z1_r_o-3600_sen_p1 ok2_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+ld_ok2_3z_z1_r_dead_sen_p1 ok2_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok2_3z_z1_r_weld_sen_p1 ok2_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok2_3z_z1_h_o-3600_sen_p1 ok2_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+ld_ok2_3z_z1_h_dead_sen_p1 ok2_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok2_3z_z1_h_weld_sen_p1 ok2_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok3_3z_z0_r_o-3600_sen_p1 ok3_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+ld_ok3_3z_z0_r_dead_sen_p1 ok3_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok3_3z_z0_r_weld_sen_p1 ok3_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok3_3z_z0_h_o-3600_sen_p1 ok3_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+ld_ok3_3z_z0_h_dead_sen_p1 ok3_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok3_3z_z0_h_weld_sen_p1 ok3_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok3_3z_z1_r_o-3600_sen_p1 ok3_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+ld_ok3_3z_z1_r_dead_sen_p1 ok3_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok3_3z_z1_r_weld_sen_p1 ok3_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_ok3_3z_z1_h_o-3600_sen_p1 ok3_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+ld_ok3_3z_z1_h_dead_sen_p1 ok3_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_ok3_3z_z1_h_weld_sen_p1 ok3_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_nom_3z_z0_r_o-3600_sen_p1 nom_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+ld_nom_3z_z0_r_dead_sen_p1 nom_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_nom_3z_z0_r_weld_sen_p1 nom_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_nom_3z_z0_h_o-3600_sen_p1 nom_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+-3600
+ld_nom_3z_z0_h_dead_sen_p1 nom_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_nom_3z_z0_h_weld_sen_p1 nom_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_nom_3z_z1_r_o-3600_sen_p1 nom_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+ld_nom_3z_z1_r_dead_sen_p1 nom_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_nom_3z_z1_r_weld_sen_p1 nom_3z 6 30 last100 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+l_nom_3z_z1_h_o-3600_sen_p1 nom_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+-3600
+ld_nom_3z_z1_h_dead_sen_p1 nom_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=dead RX_ALSO_ZONE=2
+ld_nom_3z_z1_h_weld_sen_p1 nom_3z 6 30 A+300 1 10 RX_FAULT=open RX_FAULT_ZONE=1 RX_FAULT_T=dip+100 RX_ALSO=weld RX_ALSO_ZONE=2
+z2_lg_2z_h lg_2z 6 30 none 1 0
+z2_sm_2z_h sm_2z 6 30 none 1 0
+P_ok3_1z_B_ramp_0.75 ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.75 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_ok3_1z_B_ramp_0.65 ok3_1z_B 6 30 A-20000 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.65 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_ok3_1z_B_l100_0.75 ok3_1z_B 6 30 last100 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.75 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_ok3_1z_B_l100_0.65 ok3_1z_B 6 30 last100 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.65 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_ok3_1z_B_mid_0.75 ok3_1z_B 6 30 mid 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.75 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_ok3_1z_B_mid_0.65 ok3_1z_B 6 30 mid 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.65 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_large_1z_ramp_0.75 large_1z 6 30 A-20000 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.75 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_large_1z_ramp_0.65 large_1z 6 30 A-20000 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.65 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_large_1z_l100_0.75 large_1z 6 30 last100 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.75 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_large_1z_l100_0.65 large_1z 6 30 last100 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.65 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_large_1z_mid_0.75 large_1z 6 30 mid 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.75 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_large_1z_mid_0.65 large_1z 6 30 mid 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.65 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_okn_nom_L_ramp_0.75 okn_nom_L 6 30 A-20000 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.75 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_okn_nom_L_ramp_0.65 okn_nom_L 6 30 A-20000 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.65 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_okn_nom_L_l100_0.75 okn_nom_L 6 30 last100 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.75 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_okn_nom_L_l100_0.65 okn_nom_L 6 30 last100 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.65 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_okn_nom_L_mid_0.75 okn_nom_L 6 30 mid 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.75 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+P_okn_nom_L_mid_0.65 okn_nom_L 6 30 mid 1 10 RX_FAULT=weak RX_FAULT_FRAC=0.65 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_1z_B_0.3_h ok3_1z_B 6 30 none 1 0 RX_CT_RT=0.3
+R_ok3_1z_B_0.3_ramp_sl1 ok3_1z_B 6 30 A-20000 1 10 RX_CT_RT=0.3 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_1z_B_0.3_ramp_pull ok3_1z_B 6 30 A-20000 1 10 RX_CT_RT=0.3 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_1z_B_0.3_l100_sl1 ok3_1z_B 6 30 last100 1 10 RX_CT_RT=0.3 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_1z_B_0.3_l100_pull ok3_1z_B 6 30 last100 1 10 RX_CT_RT=0.3 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_1z_B_0.45_h ok3_1z_B 6 30 none 1 0 RX_CT_RT=0.45
+R_ok3_1z_B_0.45_ramp_sl1 ok3_1z_B 6 30 A-20000 1 10 RX_CT_RT=0.45 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_1z_B_0.45_ramp_pull ok3_1z_B 6 30 A-20000 1 10 RX_CT_RT=0.45 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_1z_B_0.45_l100_sl1 ok3_1z_B 6 30 last100 1 10 RX_CT_RT=0.45 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_1z_B_0.45_l100_pull ok3_1z_B 6 30 last100 1 10 RX_CT_RT=0.45 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_large_1z_0.3_h large_1z 6 30 none 1 0 RX_CT_RT=0.3
+R_large_1z_0.3_ramp_sl1 large_1z 6 30 A-20000 1 10 RX_CT_RT=0.3 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_large_1z_0.3_ramp_pull large_1z 6 30 A-20000 1 10 RX_CT_RT=0.3 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_large_1z_0.3_l100_sl1 large_1z 6 30 last100 1 10 RX_CT_RT=0.3 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_large_1z_0.3_l100_pull large_1z 6 30 last100 1 10 RX_CT_RT=0.3 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_large_1z_0.45_h large_1z 6 30 none 1 0 RX_CT_RT=0.45
+R_large_1z_0.45_ramp_sl1 large_1z 6 30 A-20000 1 10 RX_CT_RT=0.45 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_large_1z_0.45_ramp_pull large_1z 6 30 A-20000 1 10 RX_CT_RT=0.45 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_large_1z_0.45_l100_sl1 large_1z 6 30 last100 1 10 RX_CT_RT=0.45 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_large_1z_0.45_l100_pull large_1z 6 30 last100 1 10 RX_CT_RT=0.45 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_okn_nom_L_0.3_h okn_nom_L 6 30 none 1 0 RX_CT_RT=0.3
+R_okn_nom_L_0.3_ramp_sl1 okn_nom_L 6 30 A-20000 1 10 RX_CT_RT=0.3 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_okn_nom_L_0.3_ramp_pull okn_nom_L 6 30 A-20000 1 10 RX_CT_RT=0.3 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_okn_nom_L_0.3_l100_sl1 okn_nom_L 6 30 last100 1 10 RX_CT_RT=0.3 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_okn_nom_L_0.3_l100_pull okn_nom_L 6 30 last100 1 10 RX_CT_RT=0.3 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_okn_nom_L_0.45_h okn_nom_L 6 30 none 1 0 RX_CT_RT=0.45
+R_okn_nom_L_0.45_ramp_sl1 okn_nom_L 6 30 A-20000 1 10 RX_CT_RT=0.45 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_okn_nom_L_0.45_ramp_pull okn_nom_L 6 30 A-20000 1 10 RX_CT_RT=0.45 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_okn_nom_L_0.45_l100_sl1 okn_nom_L 6 30 last100 1 10 RX_CT_RT=0.45 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_okn_nom_L_0.45_l100_pull okn_nom_L 6 30 last100 1 10 RX_CT_RT=0.45 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_3z_0.3_h ok3_3z 6 30 none 1 0 RX_CT_RT=0.3
+R_ok3_3z_0.3_ramp_sl1 ok3_3z 6 30 A-20000 1 10 RX_CT_RT=0.3 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_3z_0.3_ramp_pull ok3_3z 6 30 A-20000 1 10 RX_CT_RT=0.3 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_3z_0.3_l100_sl1 ok3_3z 6 30 last100 1 10 RX_CT_RT=0.3 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_3z_0.3_l100_pull ok3_3z 6 30 last100 1 10 RX_CT_RT=0.3 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_3z_0.45_h ok3_3z 6 30 none 1 0 RX_CT_RT=0.45
+R_ok3_3z_0.45_ramp_sl1 ok3_3z 6 30 A-20000 1 10 RX_CT_RT=0.45 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_3z_0.45_ramp_pull ok3_3z 6 30 A-20000 1 10 RX_CT_RT=0.45 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_3z_0.45_l100_sl1 ok3_3z 6 30 last100 1 10 RX_CT_RT=0.45 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_ok3_3z_0.45_l100_pull ok3_3z 6 30 last100 1 10 RX_CT_RT=0.45 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_small_1z_0.3_h small_1z 6 30 none 1 0 RX_CT_RT=0.3
+R_small_1z_0.3_ramp_sl1 small_1z 6 30 A-20000 1 10 RX_CT_RT=0.3 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_small_1z_0.3_ramp_pull small_1z 6 30 A-20000 1 10 RX_CT_RT=0.3 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_small_1z_0.3_l100_sl1 small_1z 6 30 last100 1 10 RX_CT_RT=0.3 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_small_1z_0.3_l100_pull small_1z 6 30 last100 1 10 RX_CT_RT=0.3 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_small_1z_0.45_h small_1z 6 30 none 1 0 RX_CT_RT=0.45
+R_small_1z_0.45_ramp_sl1 small_1z 6 30 A-20000 1 10 RX_CT_RT=0.45 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_small_1z_0.45_ramp_pull small_1z 6 30 A-20000 1 10 RX_CT_RT=0.45 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_small_1z_0.45_l100_sl1 small_1z 6 30 last100 1 10 RX_CT_RT=0.45 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+R_small_1z_0.45_l100_pull small_1z 6 30 last100 1 10 RX_CT_RT=0.45 RX_FAULT=pulled RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_ok3_3z_m1_h ok3_3z 6 30 none 1 0 RX_CT_ZONES=1
+O_ok3_3z_m1_l100_weak ok3_3z 6 30 last100 1 10 RX_CT_ZONES=1 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_ok3_3z_m1_mid_weak ok3_3z 6 30 mid 1 10 RX_CT_ZONES=1 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_ok3_3z_m2_h ok3_3z 6 30 none 1 0 RX_CT_ZONES=2
+O_ok3_3z_m2_l100_weak ok3_3z 6 30 last100 1 10 RX_CT_ZONES=2 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+O_ok3_3z_m2_mid_weak ok3_3z 6 30 mid 1 10 RX_CT_ZONES=2 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+O_nom_3z_m1_h nom_3z 6 30 none 1 0 RX_CT_ZONES=1
+O_nom_3z_m1_l100_weak nom_3z 6 30 last100 1 10 RX_CT_ZONES=1 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_nom_3z_m1_mid_weak nom_3z 6 30 mid 1 10 RX_CT_ZONES=1 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_nom_3z_m2_h nom_3z 6 30 none 1 0 RX_CT_ZONES=2
+O_nom_3z_m2_l100_weak nom_3z 6 30 last100 1 10 RX_CT_ZONES=2 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+O_nom_3z_m2_mid_weak nom_3z 6 30 mid 1 10 RX_CT_ZONES=2 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+O_ok2_3z_m1_h ok2_3z 6 30 none 1 0 RX_CT_ZONES=1
+O_ok2_3z_m1_l100_weak ok2_3z 6 30 last100 1 10 RX_CT_ZONES=1 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_ok2_3z_m1_mid_weak ok2_3z 6 30 mid 1 10 RX_CT_ZONES=1 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+O_ok2_3z_m2_h ok2_3z 6 30 none 1 0 RX_CT_ZONES=2
+O_ok2_3z_m2_l100_weak ok2_3z 6 30 last100 1 10 RX_CT_ZONES=2 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+O_ok2_3z_m2_mid_weak ok2_3z 6 30 mid 1 10 RX_CT_ZONES=2 RX_FAULT=weak RX_FAULT_FRAC=0.7 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+G_ok3_1z_B_last100_g60_d100_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_ok3_1z_B_last100_g60_d100_1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_ok3_1z_B_last100_g60_d400_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_ok3_1z_B_last100_g60_d400_1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_ok3_1z_B_last100_g180_d100_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_ok3_1z_B_last100_g180_d100_1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_ok3_1z_B_last100_g180_d400_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_ok3_1z_B_last100_g180_d400_1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_ok3_1z_B_last100_g300_d100_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_ok3_1z_B_last100_g300_d100_1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_ok3_1z_B_last100_g300_d400_0.8 ok3_1z_B 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_ok3_1z_B_last100_g300_d400_1 ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_ok3_1z_B_A+300_g60_d100_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_ok3_1z_B_A+300_g60_d100_1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_ok3_1z_B_A+300_g60_d400_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_ok3_1z_B_A+300_g60_d400_1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_ok3_1z_B_A+300_g180_d100_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_ok3_1z_B_A+300_g180_d100_1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_ok3_1z_B_A+300_g180_d400_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_ok3_1z_B_A+300_g180_d400_1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_ok3_1z_B_A+300_g300_d100_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_ok3_1z_B_A+300_g300_d100_1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_ok3_1z_B_A+300_g300_d400_0.8 ok3_1z_B 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_ok3_1z_B_A+300_g300_d400_1 ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_large_1z_last100_g60_d100_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_large_1z_last100_g60_d100_1 large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_large_1z_last100_g60_d400_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_large_1z_last100_g60_d400_1 large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_large_1z_last100_g180_d100_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_large_1z_last100_g180_d100_1 large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_large_1z_last100_g180_d400_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_large_1z_last100_g180_d400_1 large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_large_1z_last100_g300_d100_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_large_1z_last100_g300_d100_1 large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_large_1z_last100_g300_d400_0.8 large_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_large_1z_last100_g300_d400_1 large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_large_1z_A+300_g60_d100_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_large_1z_A+300_g60_d100_1 large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_large_1z_A+300_g60_d400_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_large_1z_A+300_g60_d400_1 large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_large_1z_A+300_g180_d100_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_large_1z_A+300_g180_d100_1 large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_large_1z_A+300_g180_d400_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_large_1z_A+300_g180_d400_1 large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_large_1z_A+300_g300_d100_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_large_1z_A+300_g300_d100_1 large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_large_1z_A+300_g300_d400_0.8 large_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_large_1z_A+300_g300_d400_1 large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_small_1z_last100_g60_d100_0.8 small_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_small_1z_last100_g60_d100_1 small_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_small_1z_last100_g60_d400_0.8 small_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_small_1z_last100_g60_d400_1 small_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_small_1z_last100_g180_d100_0.8 small_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_small_1z_last100_g180_d100_1 small_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_small_1z_last100_g180_d400_0.8 small_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_small_1z_last100_g180_d400_1 small_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_small_1z_last100_g300_d100_0.8 small_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_small_1z_last100_g300_d100_1 small_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_small_1z_last100_g300_d400_0.8 small_1z 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_small_1z_last100_g300_d400_1 small_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_small_1z_A+300_g60_d100_0.8 small_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_small_1z_A+300_g60_d100_1 small_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_small_1z_A+300_g60_d400_0.8 small_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_small_1z_A+300_g60_d400_1 small_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_small_1z_A+300_g180_d100_0.8 small_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_small_1z_A+300_g180_d100_1 small_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_small_1z_A+300_g180_d400_0.8 small_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_small_1z_A+300_g180_d400_1 small_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_small_1z_A+300_g300_d100_0.8 small_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_small_1z_A+300_g300_d100_1 small_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_small_1z_A+300_g300_d400_0.8 small_1z 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_small_1z_A+300_g300_d400_1 small_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_okn_nom_L_last100_g60_d100_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_okn_nom_L_last100_g60_d100_1 okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_okn_nom_L_last100_g60_d400_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_okn_nom_L_last100_g60_d400_1 okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_okn_nom_L_last100_g180_d100_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_okn_nom_L_last100_g180_d100_1 okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_okn_nom_L_last100_g180_d400_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_okn_nom_L_last100_g180_d400_1 okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_okn_nom_L_last100_g300_d100_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_okn_nom_L_last100_g300_d100_1 okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_okn_nom_L_last100_g300_d400_0.8 okn_nom_L 6 30 last100 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_okn_nom_L_last100_g300_d400_1 okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_okn_nom_L_A+300_g60_d100_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_okn_nom_L_A+300_g60_d100_1 okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_okn_nom_L_A+300_g60_d400_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_okn_nom_L_A+300_g60_d400_1 okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=60
+G_okn_nom_L_A+300_g180_d100_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_okn_nom_L_A+300_g180_d100_1 okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_okn_nom_L_A+300_g180_d400_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_okn_nom_L_A+300_g180_d400_1 okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=180
+G_okn_nom_L_A+300_g300_d100_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_okn_nom_L_A+300_g300_d100_1 okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+100 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_okn_nom_L_A+300_g300_d400_0.8 okn_nom_L 6 30 A+300 0.8 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+G_okn_nom_L_A+300_g300_d400_1 okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-0.01 RX_FAULT_ZONE=0 RX_FAULT_T=dip+400 RX_DROP_AT_INJ=1 RX_DROP_PERIOD_S=1000000 RX_DROP_LEN_S=300
+X_nom_3z_A-9000_1.0_10_alone nom_3z 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_nom_3z_A-9000_0.5_10_alone nom_3z 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_nom_3z_A-7000_1.0_10_alone nom_3z 6 30 A-7000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_nom_3z_A-7000_0.5_10_alone nom_3z 6 30 A-7000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_nom_3z_A-5000_1.0_10_alone nom_3z 6 30 A-5000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_nom_3z_A-5000_0.5_10_alone nom_3z 6 30 A-5000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_nom_3z_A-3000_1.0_10_alone nom_3z 6 30 A-3000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_nom_3z_A-3000_0.5_10_alone nom_3z 6 30 A-3000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok3_3z_A-9000_1.0_10_alone ok3_3z 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok3_3z_A-9000_0.5_10_alone ok3_3z 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok3_3z_A-5000_1.0_10_alone ok3_3z 6 30 A-5000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok3_3z_A-5000_0.5_10_alone ok3_3z 6 30 A-5000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok2_3z_A-9000_1.0_10_alone ok2_3z 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok2_3z_A-9000_0.5_10_alone ok2_3z 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok2_3z_A-5000_1.0_10_alone ok2_3z 6 30 A-5000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_ok2_3z_A-5000_0.5_10_alone ok2_3z 6 30 A-5000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1
+X_okn_nom_L_A-9000_1.0_10_alone okn_nom_L 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_okn_nom_L_A-9000_0.5_10_alone okn_nom_L 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_okn_nom_L_A-6000_1.0_10_alone okn_nom_L 6 30 A-6000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_okn_nom_L_A-6000_0.5_10_alone okn_nom_L 6 30 A-6000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_okn_nom_L_A-3000_1.0_10_alone okn_nom_L 6 30 A-3000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_okn_nom_L_A-3000_0.5_10_alone okn_nom_L 6 30 A-3000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_large_1z_A-9000_1.0_10_alone large_1z 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_large_1z_A-9000_0.5_10_alone large_1z 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_large_1z_A-3000_1.0_10_alone large_1z 6 30 A-3000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_large_1z_A-3000_0.5_10_alone large_1z 6 30 A-3000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_small_1z_A-7000_1.0_10_alone small_1z 6 30 A-7000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_small_1z_A-7000_0.5_10_alone small_1z 6 30 A-7000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_small_1z_A-3000_1.0_10_alone small_1z 6 30 A-3000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_small_1z_A-3000_0.5_10_alone small_1z 6 30 A-3000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok3_1z_B_A-9000_1.0_10_alone ok3_1z_B 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok3_1z_B_A-9000_0.5_10_alone ok3_1z_B 6 30 A-9000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok3_1z_B_A-3000_1.0_10_alone ok3_1z_B 6 30 A-3000 1 10 RX_FAULT=slide RX_SLIDE_CPM=1.0 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+X_ok3_1z_B_A-3000_0.5_10_alone ok3_1z_B 6 30 A-3000 1 10 RX_FAULT=slide RX_SLIDE_CPM=0.5 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0
+V_ok3_1z_B_last100_-12_f600_alone ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_last100_-20_f600_alone ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_last100_-40_f600_alone ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_last100_-20_f60_alone ok3_1z_B 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_ok3_1z_B_A+300_-12_f600_alone ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_A+300_-20_f600_alone ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_A+300_-40_f600_alone ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_B_A+300_-20_f60_alone ok3_1z_B 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_large_1z_last100_-12_f600_alone large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_last100_-20_f600_alone large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_last100_-40_f600_alone large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_last100_-20_f60_alone large_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_large_1z_A+300_-12_f600_alone large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_A+300_-20_f600_alone large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_A+300_-40_f600_alone large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_large_1z_A+300_-20_f60_alone large_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_small_1z_last100_-12_f600_alone small_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_last100_-20_f600_alone small_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_last100_-40_f600_alone small_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_last100_-20_f60_alone small_1z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_small_1z_A+300_-12_f600_alone small_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_A+300_-20_f600_alone small_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_A+300_-40_f600_alone small_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_small_1z_A+300_-20_f60_alone small_1z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_okn_nom_L_last100_-12_f600_alone okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_last100_-20_f600_alone okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_last100_-40_f600_alone okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_last100_-20_f60_alone okn_nom_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_okn_nom_L_A+300_-12_f600_alone okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_A+300_-20_f600_alone okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_A+300_-40_f600_alone okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_okn_nom_L_A+300_-20_f60_alone okn_nom_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_ok3_1z_L_last100_-12_f600_alone ok3_1z_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_last100_-20_f600_alone ok3_1z_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_last100_-40_f600_alone ok3_1z_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_last100_-20_f60_alone ok3_1z_L 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_ok3_1z_L_A+300_-12_f600_alone ok3_1z_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-12 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_A+300_-20_f600_alone ok3_1z_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_A+300_-40_f600_alone ok3_1z_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=600
+V_ok3_1z_L_A+300_-20_f60_alone ok3_1z_L 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=0 RX_STEP_FALL_S=60
+V_ok3_3z_last100_-20_f600_alone ok3_3z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_ok3_3z_last100_-40_f600_alone ok3_3z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_ok3_3z_A+300_-20_f600_alone ok3_3z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_ok3_3z_A+300_-40_f600_alone ok3_3z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_nom_3z_last100_-20_f600_alone nom_3z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_nom_3z_last100_-40_f600_alone nom_3z 6 30 last100 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_nom_3z_A+300_-20_f600_alone nom_3z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-20 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+V_nom_3z_A+300_-40_f600_alone nom_3z 6 30 A+300 1 10 RX_FAULT=tcstep RX_STEP_C=-40 RX_FAULT_T=dip+100 RX_FAULT_ZONE=1 RX_STEP_FALL_S=600
+n_ok3_1z_B_arrive_0.9_5 ok3_1z_B 6 30 arrive 0.9 5 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_arrive_0.9_10 ok3_1z_B 6 30 arrive 0.9 10 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_arrive_0.9_20 ok3_1z_B 6 30 arrive 0.9 20 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_arrive_0.8_5 ok3_1z_B 6 30 arrive 0.8 5 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_arrive_0.8_10 ok3_1z_B 6 30 arrive 0.8 10 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_arrive_0.8_20 ok3_1z_B 6 30 arrive 0.8 20 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_arrive_0.6_5 ok3_1z_B 6 30 arrive 0.6 5 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_arrive_0.6_10 ok3_1z_B 6 30 arrive 0.6 10 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_arrive_0.6_20 ok3_1z_B 6 30 arrive 0.6 20 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_mid_0.9_5 ok3_1z_B 6 30 mid 0.9 5 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_mid_0.9_10 ok3_1z_B 6 30 mid 0.9 10 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_mid_0.9_20 ok3_1z_B 6 30 mid 0.9 20 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_mid_0.8_5 ok3_1z_B 6 30 mid 0.8 5 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_mid_0.8_10 ok3_1z_B 6 30 mid 0.8 10 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_mid_0.8_20 ok3_1z_B 6 30 mid 0.8 20 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_mid_0.6_5 ok3_1z_B 6 30 mid 0.6 5 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_mid_0.6_10 ok3_1z_B 6 30 mid 0.6 10 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_mid_0.6_20 ok3_1z_B 6 30 mid 0.6 20 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_last100_0.9_5 ok3_1z_B 6 30 last100 0.9 5 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_last100_0.9_10 ok3_1z_B 6 30 last100 0.9 10 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_last100_0.9_20 ok3_1z_B 6 30 last100 0.9 20 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_last100_0.8_5 ok3_1z_B 6 30 last100 0.8 5 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_last100_0.8_10 ok3_1z_B 6 30 last100 0.8 10 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_last100_0.8_20 ok3_1z_B 6 30 last100 0.8 20 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_last100_0.6_5 ok3_1z_B 6 30 last100 0.6 5 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_last100_0.6_10 ok3_1z_B 6 30 last100 0.6 10 RX_NOCT=1 RX_J7=0
+n_ok3_1z_B_last100_0.6_20 ok3_1z_B 6 30 last100 0.6 20 RX_NOCT=1 RX_J7=0
+n_large_1z_arrive_0.9_5 large_1z 6 30 arrive 0.9 5 RX_NOCT=1 RX_J7=0
+n_large_1z_arrive_0.9_10 large_1z 6 30 arrive 0.9 10 RX_NOCT=1 RX_J7=0
+n_large_1z_arrive_0.9_20 large_1z 6 30 arrive 0.9 20 RX_NOCT=1 RX_J7=0
+n_large_1z_arrive_0.8_5 large_1z 6 30 arrive 0.8 5 RX_NOCT=1 RX_J7=0
+n_large_1z_arrive_0.8_10 large_1z 6 30 arrive 0.8 10 RX_NOCT=1 RX_J7=0
+n_large_1z_arrive_0.8_20 large_1z 6 30 arrive 0.8 20 RX_NOCT=1 RX_J7=0
+n_large_1z_arrive_0.6_5 large_1z 6 30 arrive 0.6 5 RX_NOCT=1 RX_J7=0
+n_large_1z_arrive_0.6_10 large_1z 6 30 arrive 0.6 10 RX_NOCT=1 RX_J7=0
+n_large_1z_arrive_0.6_20 large_1z 6 30 arrive 0.6 20 RX_NOCT=1 RX_J7=0
+n_large_1z_mid_0.9_5 large_1z 6 30 mid 0.9 5 RX_NOCT=1 RX_J7=0
+n_large_1z_mid_0.9_10 large_1z 6 30 mid 0.9 10 RX_NOCT=1 RX_J7=0
+n_large_1z_mid_0.9_20 large_1z 6 30 mid 0.9 20 RX_NOCT=1 RX_J7=0
+n_large_1z_mid_0.8_5 large_1z 6 30 mid 0.8 5 RX_NOCT=1 RX_J7=0
+n_large_1z_mid_0.8_10 large_1z 6 30 mid 0.8 10 RX_NOCT=1 RX_J7=0
+n_large_1z_mid_0.8_20 large_1z 6 30 mid 0.8 20 RX_NOCT=1 RX_J7=0
+n_large_1z_mid_0.6_5 large_1z 6 30 mid 0.6 5 RX_NOCT=1 RX_J7=0
+n_large_1z_mid_0.6_10 large_1z 6 30 mid 0.6 10 RX_NOCT=1 RX_J7=0
+n_large_1z_mid_0.6_20 large_1z 6 30 mid 0.6 20 RX_NOCT=1 RX_J7=0
+n_large_1z_last100_0.9_5 large_1z 6 30 last100 0.9 5 RX_NOCT=1 RX_J7=0
+n_large_1z_last100_0.9_10 large_1z 6 30 last100 0.9 10 RX_NOCT=1 RX_J7=0
+n_large_1z_last100_0.9_20 large_1z 6 30 last100 0.9 20 RX_NOCT=1 RX_J7=0
+n_large_1z_last100_0.8_5 large_1z 6 30 last100 0.8 5 RX_NOCT=1 RX_J7=0
+n_large_1z_last100_0.8_10 large_1z 6 30 last100 0.8 10 RX_NOCT=1 RX_J7=0
+n_large_1z_last100_0.8_20 large_1z 6 30 last100 0.8 20 RX_NOCT=1 RX_J7=0
+n_large_1z_last100_0.6_5 large_1z 6 30 last100 0.6 5 RX_NOCT=1 RX_J7=0
+n_large_1z_last100_0.6_10 large_1z 6 30 last100 0.6 10 RX_NOCT=1 RX_J7=0
+n_large_1z_last100_0.6_20 large_1z 6 30 last100 0.6 20 RX_NOCT=1 RX_J7=0
+n_ok2_3z_arrive_0.9_5 ok2_3z 6 30 arrive 0.9 5 RX_NOCT=1 RX_J7=0
+n_ok2_3z_arrive_0.9_10 ok2_3z 6 30 arrive 0.9 10 RX_NOCT=1 RX_J7=0
+n_ok2_3z_arrive_0.9_20 ok2_3z 6 30 arrive 0.9 20 RX_NOCT=1 RX_J7=0
+n_ok2_3z_arrive_0.8_5 ok2_3z 6 30 arrive 0.8 5 RX_NOCT=1 RX_J7=0
+n_ok2_3z_arrive_0.8_10 ok2_3z 6 30 arrive 0.8 10 RX_NOCT=1 RX_J7=0
+n_ok2_3z_arrive_0.8_20 ok2_3z 6 30 arrive 0.8 20 RX_NOCT=1 RX_J7=0
+n_ok2_3z_arrive_0.6_5 ok2_3z 6 30 arrive 0.6 5 RX_NOCT=1 RX_J7=0
+n_ok2_3z_arrive_0.6_10 ok2_3z 6 30 arrive 0.6 10 RX_NOCT=1 RX_J7=0
+n_ok2_3z_arrive_0.6_20 ok2_3z 6 30 arrive 0.6 20 RX_NOCT=1 RX_J7=0
+n_ok2_3z_mid_0.9_5 ok2_3z 6 30 mid 0.9 5 RX_NOCT=1 RX_J7=0
+n_ok2_3z_mid_0.9_10 ok2_3z 6 30 mid 0.9 10 RX_NOCT=1 RX_J7=0
+n_ok2_3z_mid_0.9_20 ok2_3z 6 30 mid 0.9 20 RX_NOCT=1 RX_J7=0
+n_ok2_3z_mid_0.8_5 ok2_3z 6 30 mid 0.8 5 RX_NOCT=1 RX_J7=0
+n_ok2_3z_mid_0.8_10 ok2_3z 6 30 mid 0.8 10 RX_NOCT=1 RX_J7=0
+n_ok2_3z_mid_0.8_20 ok2_3z 6 30 mid 0.8 20 RX_NOCT=1 RX_J7=0
+n_ok2_3z_mid_0.6_5 ok2_3z 6 30 mid 0.6 5 RX_NOCT=1 RX_J7=0
+n_ok2_3z_mid_0.6_10 ok2_3z 6 30 mid 0.6 10 RX_NOCT=1 RX_J7=0
+n_ok2_3z_mid_0.6_20 ok2_3z 6 30 mid 0.6 20 RX_NOCT=1 RX_J7=0
+n_ok2_3z_last100_0.8_10 ok2_3z 6 30 last100 0.8 10 RX_NOCT=1 RX_J7=0
+n_ok2_3z_last100_0.6_10 ok2_3z 6 30 last100 0.6 10 RX_NOCT=1 RX_J7=0
+n_ok3_3z_arrive_0.9_5 ok3_3z 6 30 arrive 0.9 5 RX_NOCT=1 RX_J7=0
+n_ok3_3z_arrive_0.9_10 ok3_3z 6 30 arrive 0.9 10 RX_NOCT=1 RX_J7=0
+n_ok3_3z_arrive_0.9_20 ok3_3z 6 30 arrive 0.9 20 RX_NOCT=1 RX_J7=0
+n_ok3_3z_arrive_0.8_5 ok3_3z 6 30 arrive 0.8 5 RX_NOCT=1 RX_J7=0
+n_ok3_3z_arrive_0.8_10 ok3_3z 6 30 arrive 0.8 10 RX_NOCT=1 RX_J7=0
+n_ok3_3z_arrive_0.8_20 ok3_3z 6 30 arrive 0.8 20 RX_NOCT=1 RX_J7=0
+n_ok3_3z_arrive_0.6_5 ok3_3z 6 30 arrive 0.6 5 RX_NOCT=1 RX_J7=0
+n_ok3_3z_arrive_0.6_10 ok3_3z 6 30 arrive 0.6 10 RX_NOCT=1 RX_J7=0
+n_ok3_3z_arrive_0.6_20 ok3_3z 6 30 arrive 0.6 20 RX_NOCT=1 RX_J7=0
+n_ok3_3z_mid_0.9_5 ok3_3z 6 30 mid 0.9 5 RX_NOCT=1 RX_J7=0
+n_ok3_3z_mid_0.9_10 ok3_3z 6 30 mid 0.9 10 RX_NOCT=1 RX_J7=0
+n_ok3_3z_mid_0.9_20 ok3_3z 6 30 mid 0.9 20 RX_NOCT=1 RX_J7=0
+n_ok3_3z_mid_0.8_5 ok3_3z 6 30 mid 0.8 5 RX_NOCT=1 RX_J7=0
+n_ok3_3z_mid_0.8_10 ok3_3z 6 30 mid 0.8 10 RX_NOCT=1 RX_J7=0
+n_ok3_3z_mid_0.8_20 ok3_3z 6 30 mid 0.8 20 RX_NOCT=1 RX_J7=0
+n_ok3_3z_mid_0.6_5 ok3_3z 6 30 mid 0.6 5 RX_NOCT=1 RX_J7=0
+n_ok3_3z_mid_0.6_10 ok3_3z 6 30 mid 0.6 10 RX_NOCT=1 RX_J7=0
+n_ok3_3z_mid_0.6_20 ok3_3z 6 30 mid 0.6 20 RX_NOCT=1 RX_J7=0
+n_ok3_3z_last100_0.8_10 ok3_3z 6 30 last100 0.8 10 RX_NOCT=1 RX_J7=0
+n_ok3_3z_last100_0.6_10 ok3_3z 6 30 last100 0.6 10 RX_NOCT=1 RX_J7=0
+dd_ok3_1z_B_p0.85_30 ok3_1z_B 6 30 last100 0.85 30 RX_FAULT=dead RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+dd_ok3_1z_B_p1_30 ok3_1z_B 6 30 last100 1 30 RX_FAULT=dead RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+dd_ok3_1z_B_arr_p0.85_30 ok3_1z_B 6 30 arrive 0.85 30 RX_FAULT=dead RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+dd_ok3_1z_B_arr_p1_30 ok3_1z_B 6 30 arrive 1 30 RX_FAULT=dead RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+dd_large_1z_p0.85_30 large_1z 6 30 last100 0.85 30 RX_FAULT=dead RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+dd_large_1z_p1_30 large_1z 6 30 last100 1 30 RX_FAULT=dead RX_FAULT_T=dip+300 RX_FAULT_ZONE=0
+s_ok3_1z_B_arrive_0.9_5 ok3_1z_B 6 30 arrive 0.9 5
+s_ok3_1z_B_arrive_0.9_10 ok3_1z_B 6 30 arrive 0.9 10
+s_ok3_1z_B_arrive_0.9_20 ok3_1z_B 6 30 arrive 0.9 20
+s_ok3_1z_B_arrive_0.8_5 ok3_1z_B 6 30 arrive 0.8 5
+s_ok3_1z_B_arrive_0.8_10 ok3_1z_B 6 30 arrive 0.8 10
+s_ok3_1z_B_arrive_0.8_20 ok3_1z_B 6 30 arrive 0.8 20
+s_ok3_1z_B_arrive_0.6_5 ok3_1z_B 6 30 arrive 0.6 5
+s_ok3_1z_B_arrive_0.6_10 ok3_1z_B 6 30 arrive 0.6 10
+s_ok3_1z_B_arrive_0.6_20 ok3_1z_B 6 30 arrive 0.6 20
+s_ok3_1z_B_mid_0.9_5 ok3_1z_B 6 30 mid 0.9 5
+s_ok3_1z_B_mid_0.9_10 ok3_1z_B 6 30 mid 0.9 10
+s_ok3_1z_B_mid_0.9_20 ok3_1z_B 6 30 mid 0.9 20
+s_ok3_1z_B_mid_0.8_5 ok3_1z_B 6 30 mid 0.8 5
+s_ok3_1z_B_mid_0.8_10 ok3_1z_B 6 30 mid 0.8 10
+s_ok3_1z_B_mid_0.8_20 ok3_1z_B 6 30 mid 0.8 20
+s_ok3_1z_B_mid_0.6_5 ok3_1z_B 6 30 mid 0.6 5
+s_ok3_1z_B_mid_0.6_10 ok3_1z_B 6 30 mid 0.6 10
+s_ok3_1z_B_mid_0.6_20 ok3_1z_B 6 30 mid 0.6 20
+s_ok3_1z_B_last100_0.9_5 ok3_1z_B 6 30 last100 0.9 5
+s_ok3_1z_B_last100_0.9_10 ok3_1z_B 6 30 last100 0.9 10
+s_ok3_1z_B_last100_0.9_20 ok3_1z_B 6 30 last100 0.9 20
+s_ok3_1z_B_last100_0.8_5 ok3_1z_B 6 30 last100 0.8 5
+s_ok3_1z_B_last100_0.8_10 ok3_1z_B 6 30 last100 0.8 10
+s_ok3_1z_B_last100_0.8_20 ok3_1z_B 6 30 last100 0.8 20
+s_ok3_1z_B_last100_0.6_5 ok3_1z_B 6 30 last100 0.6 5
+s_ok3_1z_B_last100_0.6_10 ok3_1z_B 6 30 last100 0.6 10
+s_ok3_1z_B_last100_0.6_20 ok3_1z_B 6 30 last100 0.6 20
+s_large_1z_arrive_0.9_5 large_1z 6 30 arrive 0.9 5
+s_large_1z_arrive_0.9_10 large_1z 6 30 arrive 0.9 10
+s_large_1z_arrive_0.9_20 large_1z 6 30 arrive 0.9 20
+s_large_1z_arrive_0.8_5 large_1z 6 30 arrive 0.8 5
+s_large_1z_arrive_0.8_10 large_1z 6 30 arrive 0.8 10
+s_large_1z_arrive_0.8_20 large_1z 6 30 arrive 0.8 20
+s_large_1z_arrive_0.6_5 large_1z 6 30 arrive 0.6 5
+s_large_1z_arrive_0.6_10 large_1z 6 30 arrive 0.6 10
+s_large_1z_arrive_0.6_20 large_1z 6 30 arrive 0.6 20
+s_large_1z_mid_0.9_5 large_1z 6 30 mid 0.9 5
+s_large_1z_mid_0.9_10 large_1z 6 30 mid 0.9 10
+s_large_1z_mid_0.9_20 large_1z 6 30 mid 0.9 20
+s_large_1z_mid_0.8_5 large_1z 6 30 mid 0.8 5
+s_large_1z_mid_0.8_10 large_1z 6 30 mid 0.8 10
+s_large_1z_mid_0.8_20 large_1z 6 30 mid 0.8 20
+s_large_1z_mid_0.6_5 large_1z 6 30 mid 0.6 5
+s_large_1z_mid_0.6_10 large_1z 6 30 mid 0.6 10
+s_large_1z_mid_0.6_20 large_1z 6 30 mid 0.6 20
+s_large_1z_last100_0.9_5 large_1z 6 30 last100 0.9 5
+s_large_1z_last100_0.9_10 large_1z 6 30 last100 0.9 10
+s_large_1z_last100_0.9_20 large_1z 6 30 last100 0.9 20
+s_large_1z_last100_0.8_5 large_1z 6 30 last100 0.8 5
+s_large_1z_last100_0.8_10 large_1z 6 30 last100 0.8 10
+s_large_1z_last100_0.8_20 large_1z 6 30 last100 0.8 20
+s_large_1z_last100_0.6_5 large_1z 6 30 last100 0.6 5
+s_large_1z_last100_0.6_10 large_1z 6 30 last100 0.6 10
+s_large_1z_last100_0.6_20 large_1z 6 30 last100 0.6 20
+s_ok2_3z_arrive_0.9_5 ok2_3z 6 30 arrive 0.9 5
+s_ok2_3z_arrive_0.9_10 ok2_3z 6 30 arrive 0.9 10
+s_ok2_3z_arrive_0.9_20 ok2_3z 6 30 arrive 0.9 20
+s_ok2_3z_arrive_0.8_5 ok2_3z 6 30 arrive 0.8 5
+s_ok2_3z_arrive_0.8_10 ok2_3z 6 30 arrive 0.8 10
+s_ok2_3z_arrive_0.8_20 ok2_3z 6 30 arrive 0.8 20
+s_ok2_3z_arrive_0.6_5 ok2_3z 6 30 arrive 0.6 5
+s_ok2_3z_arrive_0.6_10 ok2_3z 6 30 arrive 0.6 10
+s_ok2_3z_arrive_0.6_20 ok2_3z 6 30 arrive 0.6 20
+s_ok2_3z_mid_0.9_5 ok2_3z 6 30 mid 0.9 5
+s_ok2_3z_mid_0.9_10 ok2_3z 6 30 mid 0.9 10
+s_ok2_3z_mid_0.9_20 ok2_3z 6 30 mid 0.9 20
+s_ok2_3z_mid_0.8_5 ok2_3z 6 30 mid 0.8 5
+s_ok2_3z_mid_0.8_10 ok2_3z 6 30 mid 0.8 10
+s_ok2_3z_mid_0.8_20 ok2_3z 6 30 mid 0.8 20
+s_ok2_3z_mid_0.6_5 ok2_3z 6 30 mid 0.6 5
+s_ok2_3z_mid_0.6_10 ok2_3z 6 30 mid 0.6 10
+s_ok2_3z_mid_0.6_20 ok2_3z 6 30 mid 0.6 20
+s_ok2_3z_last100_0.8_10 ok2_3z 6 30 last100 0.8 10
+s_ok2_3z_last100_0.6_10 ok2_3z 6 30 last100 0.6 10
+s_ok3_3z_arrive_0.9_5 ok3_3z 6 30 arrive 0.9 5
+s_ok3_3z_arrive_0.9_10 ok3_3z 6 30 arrive 0.9 10
+s_ok3_3z_arrive_0.9_20 ok3_3z 6 30 arrive 0.9 20
+s_ok3_3z_arrive_0.8_5 ok3_3z 6 30 arrive 0.8 5
+s_ok3_3z_arrive_0.8_10 ok3_3z 6 30 arrive 0.8 10
+s_ok3_3z_arrive_0.8_20 ok3_3z 6 30 arrive 0.8 20
+s_ok3_3z_arrive_0.6_5 ok3_3z 6 30 arrive 0.6 5
+s_ok3_3z_arrive_0.6_10 ok3_3z 6 30 arrive 0.6 10
+s_ok3_3z_arrive_0.6_20 ok3_3z 6 30 arrive 0.6 20
+s_ok3_3z_mid_0.9_5 ok3_3z 6 30 mid 0.9 5
+s_ok3_3z_mid_0.9_10 ok3_3z 6 30 mid 0.9 10
+s_ok3_3z_mid_0.9_20 ok3_3z 6 30 mid 0.9 20
+s_ok3_3z_mid_0.8_5 ok3_3z 6 30 mid 0.8 5
+s_ok3_3z_mid_0.8_10 ok3_3z 6 30 mid 0.8 10
+s_ok3_3z_mid_0.8_20 ok3_3z 6 30 mid 0.8 20
+s_ok3_3z_mid_0.6_5 ok3_3z 6 30 mid 0.6 5
+s_ok3_3z_mid_0.6_10 ok3_3z 6 30 mid 0.6 10
+s_ok3_3z_mid_0.6_20 ok3_3z 6 30 mid 0.6 20
+s_ok3_3z_last100_0.8_10 ok3_3z 6 30 last100 0.8 10
+s_ok3_3z_last100_0.6_10 ok3_3z 6 30 last100 0.6 10

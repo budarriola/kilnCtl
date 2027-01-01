@@ -463,6 +463,7 @@ static GUARD3_NOINLINE void guard3_ct_apply(const g3snap_t *g, thermal_guard_inp
     }
     ctn_drift_tick(zi, ok, cur_a, relay_cmd, dt_s);
     g4f_win_tick(zi, ok && relay_on, cur_a, dt_s); /* g4follow rule E: the 120 s relay-on current window */
+    sagct_note(&s_exec.sagct.z[zi], relay_on, ok, cur_a, dt_s); /* SAGCT */
     gin->ct_live_stretch = ok && (s_exec.g4_stretch_mask & (uint8_t)(1u << zi)) != 0u;
     gin->ct_live_run = ok && (s_exec.g4_seen_mask & (uint8_t)(1u << zi)) != 0u; /* g4ct HIGH-1: run-level proof (on-current seen with the relay on this run), not the 30 s ct_veto latch; own bit, the G12 notice state is never a guard input */
     gin->ct_evidence = ok;
@@ -545,6 +546,7 @@ void profile_executor_ncn_run_start(void)
     s_exec.ncn_estop = false;
     stallend_reset(&s_exec.stall_end); /* STALLEND: the window is per firing (a resume starts it empty) */
     g4f_win_reset(); /* g4follow rule E: the current window is per firing (a resume starts it empty) */
+    sagct_reset(&s_exec.sagct);
 }
 
 /* WELD-REPORT (profile_executor_weld.h, docs/sim/WELD_REPORT_STUDY.md). One second of the stuck-on relay check: every active zone with its OWN usable current sensor (calibrated, unshared; a stale link
@@ -693,6 +695,28 @@ static GUARD3_NOINLINE bool exec_weld_end_tick(bool pico_tripped)
     return false; /* the caller's idle backstop gives the claim back in this same tick: K4 opens (relays are off, ordering rule) */
 }
 
+/* SAGCT: a guard 1 or guard 4 trip while the zones' own current shows a mains sag is put off: the guard starts over (every other trip stands). */
+static bool sagct_put_off(uint8_t zi, thermal_guard_state_t *gs, float meas_c, float setpoint_c, bool *run_ended)
+{
+    if (!s_exec.sagct.hold || s_exec.at_run || !(meas_c < setpoint_c) || !(s_exec.sagct.z[zi].ref > 0.0f) || (gs->reason != THERMAL_GUARD_TRIP_HEATING_FAILED && gs->reason != THERMAL_GUARD_TRIP_DRIFT) || exec_zone_reading_doubted(zi, meas_c)) return false;
+    double f_now = 0.0, f_goal = 0.0;
+    if (exec_stall_heat_work(&s_exec, zi, &f_now, &f_goal) && f_now >= f_goal && finish_short_stall_end(zi, true)) { thermal_guard_clear(gs); *run_ended = true; return true; } /* the heat work of the program is there: finished, not another climb (the wait would over-fire) */
+    s_exec.sagct.owed |= (uint8_t)(1u << zi);
+    thermal_guard_sag_restart(gs);
+    ESP_LOGW(PE_TAG, "zone %u: a guard 1 or 4 trip is put off: the zones' own current shows a mains sag (%.0f of %.0f s of the wait used)", (unsigned)zi + 1u, (double)s_exec.sagct.used_s, (double)SAGCT_BUDGET_S);
+    return true;
+}
+/* SAGCT: the wait is over (not when it was broken off): the guard windows start afresh, also of a zone that did not trip: its window holds a part of the sag (without this 28 instead of 23 of 42 healthy firings with repeated sags fault). At
+ * most three times a firing: every wait costs at least SAGCT_ALLOW_S of the budget. true = the trip that was put off stands: the reading is still further down than the sag explains (a slip of 20 C soon after the return ended 1.1 cones over: the
+ * fresh window saw the reading climb and nothing showed the offset). */
+static bool sagct_wait_over(uint8_t zi, thermal_guard_state_t *gs, float meas_c, float setpoint_c) /* both on the raw scale of the 5 minute means */
+{
+    if (!s_exec.sagct.edge || !(s_exec.sagct.z[zi].ref > 0.0f) || s_exec.at_run || gs->is_tripped) return false;
+    const float fell = fminf(exec_zone_fell_c(zi, meas_c), setpoint_c - meas_c); /* a program that cools takes the setpoint down too: no fall */
+    if ((s_exec.sagct.owed & (uint8_t)(1u << zi)) != 0u && fell > sagct_fall_max_c(&s_exec.sagct) + SAGCT_LATE_C) { thermal_guard_sag_trip(gs, fell); return true; }
+    thermal_guard_sag_restart(gs);
+    return false;
+}
 /* G12: when guard 1 trips a zone whose "no current" notice is set, say so in plain words (the trip decision is unchanged). */
 static GUARD3_NOINLINE void nocur_note_trip(uint8_t zi, thermal_guard_state_t *gs)
 {
@@ -1463,12 +1487,12 @@ static uint8_t s_resume_climb_seg; /* the segment the climb belongs to */
 static bool s_pause_lock_held; /* PAUSELIM: the ramp lock was held when the pause began */
 static float s_pause_ref_c[MAX31856_CHANNEL_COUNT]; /* PAUSELIM: each zone's reading when the pause began (NaN: none) */
 static float s_pause_integral[MAX31856_CHANNEL_COUNT]; /* PAUSELIM: the PID integral when the pause began */
-static float s_pause_seg_c; /* PAUSELIM: the setpoint when the pause began: a lower segment target afterwards (a jump down, a live edit) needs less heat than the kept integral */
+static float s_pause_seg_c[MAX31856_CHANNEL_COUNT]; /* PAUSELIM: the setpoint when the pause of s_pause_integral began (the two belong together, a zone that still waits keeps both): a lower segment target afterwards (a jump down, a live edit) needs less heat than the kept integral */
 #define EXEC_SOLO_STEP_C 10.0f
 #define EXEC_SOLO_AGAIN_C 50.0f /* the setpoint must be this far over the one of the last such step before the next: a loose contact (90 s gone every 2 to 3 minutes) stepped back for ever, the firing stood near its peak for hours (+2.2 cone) or never ended */
 static bool s_solo_step; /* TCDROP-LATE: the pending step back comes from exec_solo_resume(), not from a pause */
 static float s_solo_from_c; /* the setpoint the last such step left (0: none in this firing) */
-static uint8_t s_pause_keep_mask; /* PAUSELIM: zones that still wait for their integral after a resume */
+static uint8_t s_pause_keep_mask; /* PAUSELIM: zones that still wait for their integral after a resume. Armed by a pause, never by the step back of exec_solo_resume(): that zone resumes with its own PID state */
 #if defined(__GNUC__)
 #define EXEC_KEEP_NOINLINE __attribute__((noinline)) /* off the executor task entry's frame (stack budget) */
 #else
@@ -1493,14 +1517,13 @@ void exec_pausefix_reset(bool at_pause)
         bool was_rail = false; /* a pause while the last one is still being recovered: the guard's own at-rail state is new, the answer of the first pause stands */
         for (uint8_t kz = 0; kz < MAX31856_CHANNEL_COUNT; kz++) if (s_pause_at_rail && s_exec.zones[kz].active && s_exec.zones[kz].guard_state.g4r_left_s > 0.0f) was_rail = true;
         s_pause_at_rail = was_rail;
-        if (s_pause_keep_mask == 0u) s_pause_seg_c = s_exec.target_c;
         for (uint8_t kz = 0; kz < MAX31856_CHANNEL_COUNT; kz++) {
             const zone_runtime_t *kr = &s_exec.zones[kz];
-            if ((s_pause_keep_mask & (1u << kz)) == 0u && !(was_rail && s_exec.resume_step)) s_pause_integral[kz] = kr->pid_state.integral; /* a zone still waiting for its integral from the last pause keeps that one */
+            if ((s_pause_keep_mask & (1u << kz)) == 0u) { s_pause_integral[kz] = kr->pid_state.integral; s_pause_seg_c[kz] = s_exec.target_c; } /* a zone still waiting for its integral from the last pause keeps that one */
             if (kr->active && !kr->faulted && !kr->rt_active && profile_executor_zone_drives_run(kz) && (kr->guard_state.drift_in_band ? kr->guard_state.g4b_prev_rail : kr->guard_state.g4f_rail_s > 0.0f)) s_pause_at_rail = true;
         }
     }
-    s_pause_keep_mask = 0u;
+    s_pause_keep_mask = at_pause ? (uint8_t)((1u << MAX31856_CHANNEL_COUNT) - 1u) : 0u; /* only bits exec_resume_keep_integral() can clear */
     if (!(at_pause && s_exec.resume_climb)) s_resume_goal_c = 0.0f; /* a pause during the climb back keeps the goal the first pause stepped away from */
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         const zone_runtime_t *z = &s_exec.zones[zi];
@@ -1751,9 +1774,9 @@ bool EXEC_KEEP_NOINLINE exec_solo_resume(uint8_t zi, float lost_s)
     return marked;
 }
 
-/* PAUSELIM: a kiln at its limit keeps its PID integral over a pause: the resume's bumpless seed (and pid.c outside pid_range_c) sets it to 0, which drops a zone that ran just under
+/* PAUSELIM: a kiln keeps its PID integral over a pause: the resume's bumpless seed (and pid.c outside pid_range_c) sets it to 0, which drops a zone that ran just under
  * full duty to about half of it for hours, and a kiln with no reserve then sags or stalls (guard 1 or 4, or finished short). Each zone gets it back when its reading is inside its PID range again, until it is 5 C inside.
- * On a kiln with reserve the seed stands. Every tick after a resume until each zone had it; lock held, readings fresh. */
+ * PAUSEKEEP: on a kiln with reserve too, but at most the hold duty of the curve. Every tick after a resume until each zone had it; lock held, readings fresh. */
 static void EXEC_KEEP_NOINLINE exec_resume_keep_integral(void)
 {
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
@@ -1763,8 +1786,12 @@ static void EXEC_KEEP_NOINLINE exec_resume_keep_integral(void)
         if (!z->active || z->faulted || z->rt_active || !(z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY) || !isfinite(s_pause_integral[zi])) { s_pause_keep_mask = (uint8_t)(s_pause_keep_mask & ~bit); continue; }
         if (!z->actual_valid || !(fabsf(zone_commanded_setpoint_c(z, zi) - z->actual_c) < z->pid_cfg.pid_range_c)) continue;
         if (!(s_exec.segment_index < s_exec.profile.segment_count) || s_exec.profile.segments[s_exec.segment_index].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP ||
-            !(s_exec.profile.segments[s_exec.segment_index].target_c < s_pause_seg_c - z->pid_cfg.pid_range_c)) {
-            z->pid_state.integral = fmaxf(z->pid_state.integral, s_pause_integral[zi]);
+            !(s_exec.profile.segments[s_exec.segment_index].target_c < s_pause_seg_c[zi] - z->pid_cfg.pid_range_c)) {
+            float keep_i = s_pause_integral[zi];
+            if (!s_pause_at_rail && z->pid_cfg.ki > 0.0f) { /* PAUSEKEEP: a kiln with reserve gets back at most the duty that holds the setpoint on the hot-start curve */
+                keep_i = fminf(keep_i, exec_hold_duty_curve(zone_commanded_setpoint_c(z, zi)) / z->pid_cfg.ki);
+            }
+            z->pid_state.integral = fmaxf(z->pid_state.integral, keep_i);
         }
         if (fabsf(zone_commanded_setpoint_c(z, zi) - z->actual_c) < z->pid_cfg.pid_range_c - 5.0f) s_pause_keep_mask = (uint8_t)(s_pause_keep_mask & ~bit); /* at the edge of the range pid.c clears it again on each way out, the zone hovers there: done only 5 C inside */
     }
@@ -2091,7 +2118,7 @@ void executor_task_entry(void *arg)
 
         if (s_pause_keep_mask != 0u && !s_exec.resume_step) exec_resume_keep_integral(); /* PAUSELIM */
         if (s_exec.resume_step) { /* PAUSEFIX: first tick after a resume, readings fresh */
-            if (exec_resume_step_back(sensor_ok)) { s_exec.resume_step = s_solo_step = false; s_pause_keep_mask = (s_pause_at_rail) ? (uint8_t)((1u << MAX31856_CHANNEL_COUNT) - 1u) : 0u; /* only bits the loop can clear: a bit that stays set makes the next pause keep the old s_pause_seg_c */ } /* L1: used up only once a driving zone had a valid reading */
+            if (exec_resume_step_back(sensor_ok)) { s_exec.resume_step = s_solo_step = false; } /* L1: used up only once a driving zone had a valid reading */
         } else {
             exec_pf_running(sensor_ok); /* PAUSEFIX r3: the fall test while running (a slip shortly before a pause) */
         }
@@ -2726,6 +2753,7 @@ void executor_task_entry(void *arg)
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (s_exec.zones[zi].active && !s_exec.zones[zi].faulted) plateau_hist_tick(&s_exec.plateau[zi], raw_c[zi], dt_s);
         }
+        sagct_tick(&s_exec.sagct, dt_s); /* SAGCT: a mains sag seen in the zones' own current */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && !run_faulted_this_tick; zi++) {
             if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
             zone_runtime_t *z = &s_exec.zones[zi];
@@ -2986,7 +3014,7 @@ void executor_task_entry(void *arg)
             /* A TC-less on/off zone (thermo_mask 0) has no reading to validate: guard 6 would
              * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
             if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
-                thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
+                (sagct_wait_over(zi, &z->guard_state, gin.measurement_c, gin.setpoint_c - gin.cal_offset_c) || thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin))) {
                 nocur_note_trip(zi, &z->guard_state);
                 if (g4follow_try(zi, &z->guard_state)) {
                     /* g4follow: the zone follows a peer, the guard latch is cleared, the firing carries on */
@@ -2996,6 +3024,8 @@ void executor_task_entry(void *arg)
                     run_faulted_this_tick = true; /* finshort: ends the loop and the tick like a trip does, but the run ends DONE (see the breadcrumb below) */
                 } else if (leadback_deferred_take()) {
                     /* LEADBACK round 3: a finish-short verdict was deferred (the lead back-off withheld heat from a zone under its setpoint): the trip is cleared, the back-off is latched off, the firing carries on */
+                } else if (sagct_put_off(zi, &z->guard_state, gin.measurement_c, gin.setpoint_c, &run_faulted_this_tick)) {
+                    /* SAGCT: only a trip that would be the fault; the finished-short ends above keep their say */
                 } else if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;
                 }
@@ -3194,6 +3224,7 @@ void executor_task_entry(void *arg)
         if (!run_faulted_this_tick && leadback_exec_tick(sensor_ok, zone_guard_exempt, dt_s)) {
             run_faulted_this_tick = true; /* LEADBACK review: the released kiln did not answer, or runs on too long: finished short */
         }
+        if (!run_faulted_this_tick && run_limit_exec_tick()) run_faulted_this_tick = true; /* TIMELIMIT: the longest firing is over */
         if (!run_faulted_this_tick && stallend_exec_tick(sensor_ok, zone_guard_exempt, dt_s)) {
             run_faulted_this_tick = true; /* STALLEND: ends the tick like a finished-short guard end does (breadcrumb below) */
         }

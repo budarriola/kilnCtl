@@ -517,7 +517,7 @@ details.info > *:not(summary) { display: block; margin: 0.4em 0 0; }
  line breaks inside a
    paragraph (backup_page.html's restore plan list, the CT auto-zero
    measured/previous/delta lines) that the native dialog honoured. */
-.kc-confirm-panel p { margin: 0 0 0.6em 0; color: var(--ui-text-primary); white-space: pre-line;
+.kc-confirm-panel p { margin: 0 0 0.6em 0; color: var(--fg); white-space: pre-line;
                        overflow-wrap: anywhere; }
 /* The OK button is type="button" (not a form submit), so the
    button[type="submit"] accent rule above never reaches it. */

@@ -2649,7 +2649,7 @@ function step3ZoneRowHtml(i, z) {
       : '<div class="wfield"><label>Thermocouple type</label><select class="s3type" data-zone="' + i + '">' +
         tcTypeOptionsHtml(z.tc_type) + '</select></div>' +
         '<div class="wfield"><label>Calibration offset (' + kgV('u') + ')</label>' +
-        '<input type="number" step="any" class="s3cal" data-zone="' + i + '"' + window.kcUnit.inputAttrs(z.cal_offset_c, 'delta') + '></div>') +
+        '<input type="number" step="any" class="s3cal" data-caloff="1" data-zone="' + i + '"' + window.kcUnit.inputAttrs(z.cal_offset_c, 'delta') + '></div>') +
     step3SheathHtml(i, z) +
     '<p class="hint">Verify: <span class="s3verify" data-zone="' + i + '">not yet checked</span></p></div>';
 }
@@ -3390,7 +3390,7 @@ function renderStep7() {
       'not proof the physical chip is running that type.</p></div>';
 
     html += '<div class="wfield"><label for="s7TcOffset">Calibration offset (' + kgV('u') + ')</label>' +
-      '<input type="number" step="any" id="s7TcOffset"' + window.kcUnit.inputAttrs(null, 'delta') + ' placeholder="0 = no correction">' +
+      '<input type="number" step="any" id="s7TcOffset" data-caloff="1"' + window.kcUnit.inputAttrs(null, 'delta') + ' placeholder="0 = no correction">' +
       '<p class="hint">Added to the safety board\'s own MAX31856 reading, before any guard sees it. ' +
       '0 means no correction.</p></div>';
 

@@ -246,6 +246,14 @@ size_t telemetry_format_end_note(char *out, size_t cap, const char *existing, co
     return ((size_t)n < cap) ? (size_t)n : cap - 1u;
 }
 
+size_t telemetry_format_limit_end_note(char *out, size_t cap, unsigned limit_h, bool cooling)
+{
+    if (out == NULL || cap == 0) return 0;
+    const int n = snprintf(out, cap, cooling ? "limit %uh cool" : "limit %uh", limit_h > 999u ? 999u : limit_h);
+    if (n < 0) { out[0] = '\0'; return 0; }
+    return ((size_t)n < cap) ? (size_t)n : cap - 1u;
+}
+
 size_t telemetry_format_plateau_end_note(char *out, size_t cap, const char *existing, int zone1) { return telemetry_format_end_note(out, cap, existing, "plateau", zone1); }
 
 size_t telemetry_format_heatwork_end_note(char *out, size_t cap, const char *existing, int zone1) { return telemetry_format_end_note(out, cap, existing, "hwend", zone1); }

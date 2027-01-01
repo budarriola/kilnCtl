@@ -63,6 +63,8 @@
 #include "profile_executor_weak_release.h" /* s_exec_state_t::wzr */
 #include "profile_executor_plateau.h" /* s_exec_state_t::plateau (G4CLIMB) */
 #include "profile_executor_stall_end.h" /* s_exec_state_t::stall_end (STALLEND) */
+#include "profile_executor_run_limit.h" /* TIMELIMIT: the longest-firing limit */
+#include "profile_executor_sagct.h" /* s_exec_state_t::sagct (SAGCT) */
 #include "profile_executor_weld.h" /* s_exec_state_t::weld (WELD-REPORT) */
 #include "profile_executor_live_pickup.h" /* profile_live_pickup_result_t -- live_edit_last_refusal field below */
 #include "run_state.h"
@@ -1025,6 +1027,7 @@ typedef struct {
     bool ncn_estop; /* L2: the E-stop flag was set when a notice bit was set */
     /* g4follow rule E (docs/sim/G4FOLLOW_STUDY.md section 11): per zone, the last 120 s of relay-on element current (12 buckets of 10 s: amp-seconds and relay-on seconds). Live data only, never the stored normal. Cleared at run start (profile_executor_ncn_run_start). PSRAM (s_exec). */
     g4f_win_t g4f_win[MAX31856_CHANNEL_COUNT];
+    sagct_t sagct; /* SAGCT: the zones' own on-current, the mains sag judgement; executor task, cleared at a run start */
     plateau_hist_t plateau[MAX31856_CHANNEL_COUNT]; /* G4CLIMB: per zone, nine 5 min means of the guard-scale reading (52 B a zone, in PSRAM with the rest of s_exec); cleared at run start and with the zone's guard state */
     stallend_t stall_end; /* STALLEND: the 3 h stall window (about 2.5 KB, PSRAM with the rest of s_exec); reset at run start, resume and a live edit of the plan, and by stallend_tick on every restart condition */
     float k4_closed_s;
@@ -1269,9 +1272,11 @@ typedef struct {
      * what they mean. Set once in profile_executor_run(), read only by
      * profile_executor_get_status(). */
     bool     warm_started;
-    char     warm_start_reason[128];
+    char     warm_start_reason[64];
     uint8_t  warm_start_replayed_segments[PROFILE_MAX_SEGMENTS];
     uint8_t  warm_start_replayed_count;
+    uint8_t  warm_start_entry_segment; /* WARMNOTE */
+    float    warm_start_c;
 
     /* History ring buffer (TODO.md section 0 / 6A.9), now multi-zone -- see
      * profile_executor.h's doc comment on profile_history_entry_t and
@@ -1445,6 +1450,7 @@ float zone_feedforward(const zone_runtime_t *z, uint8_t zi, float setpoint_c, fl
                        float *out_hold);
 void seed_bumpless_with_ff(zone_runtime_t *z, uint8_t zi, float u_desired);
 void exec_hot_start_seed(zone_runtime_t *z);
+float exec_hold_duty_curve(float temp_c); /* PAUSEKEEP: 0.4 x (T / 1000 C)^1.5, the duty that holds T on a kiln without a model */
 /* G1QUICK-M4: the duty a bumpless reseed must reproduce: the PID's own duty while a probe forces the rail AND on the first tick after it ended (z->duty still holds the forced value); z->duty otherwise (bit-identical to before). */
 static inline float exec_reseed_duty(const zone_runtime_t *z) { return (z->guard_state.g1_probe || z->duty_probe_forced) ? z->pid_duty : z->duty; }
 float zone_taper_climb_rate(const zone_runtime_t *z, uint8_t zi, float target_c, float rate_c_per_s,
@@ -1730,12 +1736,15 @@ bool leadback_pause_recovering(uint8_t zi); /* PAUSELIM */
 void leadback_resumed(void); /* resume: the kiln cooled while paused, the clocks wait until it is back */
 bool leadback_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s); /* one executor tick after a deferral: response test and run-on limit; true = it ended the run finished short */
 /* STALLEND: end the firing finished short (same state and texts as the plateau end, not a fault) because no driving zone climbed in 3 h of full duty under the ramp lock. */
+float exec_zone_fell_c(uint8_t zi, float meas_c); /* SAGCT: how far the reading is below the highest 5 minute mean of the last 45 minutes (0 = not below) */
+bool exec_zone_reading_doubted(uint8_t zi, float meas_c); /* SAGCT: a marked or stuck reading, one that fell further than this sag explains, or the safety thermocouple of a one-zone kiln calls it false */
 bool finish_short_stall_end(uint8_t zi, bool goal_reached);
 bool finish_short_end_with(uint8_t zi, wzr_reason_t reason, const char *why); /* M2: the same end with the given release reason (WZR_OVERFIRE_END, WZR_SLOW_END, ...) */
 bool exec_sagw_active(void); /* G4SAG-WAIT: the firing waits for the kiln to recover from a dip (a judgement of the last 1100 s put the ending off). Lock held. */
 bool leadback_waiting(void); /* L5: the firing waits for the kiln (ramp lock, or a hold at the arrival gate; not a programmed cool) */
 bool finish_short_stall_end_why(uint8_t zi, bool goal_reached, const char *why); /* the same end, the log line names `why` (NULL: the 3 h of full duty under the ramp lock) */ /* goal_reached: every driving zone already has the heat work of its goal (reason WZR_HEATWORK_END: the cone was reached, the peak was not) */
 bool stallend_exec_tick(const bool *sensor_ok, const bool *exempt, float dt_s); /* one executor tick of the stall window; true = it ended the run */
+bool run_limit_exec_tick(void); /* TIMELIMIT: true = the firing reached the longest-firing limit and ended finished short */
 bool exec_stall_heat_work(s_exec_state_t *ex, uint8_t zi, double *f_now, double *f_goal); /* STALLEND: a zone's heat work now and the goal of the heat-work end; false: not counted */
 /* G12: advance the K4-closed timer (the watchdog task calls it each period; a host sim calls it each simulated second). */
 void exec_k4_timer_tick(bool k4_closed, TickType_t now);
@@ -2046,6 +2055,18 @@ typedef struct {
 } profile_warm_start_plan_t;
 
 profile_warm_start_plan_t profile_executor_plan_warm_start(const profile_t *p, float current_c);
+
+/* STEPCLOCK (owner 2026-12-31): a relay/IO step skipped by a warm start continues where the profile would be.
+ * One entry per skipped step that is still running at the entry point (an ON step a later OFF step on the same output
+ * cancelled is left out), in profile order, remaining_s = the seconds it still has. An output the skipped steps switched
+ * and that no step still runs on gets one entry with remaining_s 0: it is off there, so it is switched off once (it may
+ * still be on from "leave it on" of the firing before). Pure: no I/O. */
+typedef struct {
+    uint8_t  seg;
+    uint32_t remaining_s;
+} profile_warm_relay_t;
+uint8_t profile_executor_plan_warm_relays(const profile_t *p, const profile_warm_start_plan_t *plan,
+                                          profile_warm_relay_t out[PROFILE_MAX_SEGMENTS]);
 
 /* ---- control task entry points (profile_executor.c), needed by
  * profile_executor_start.c's xTaskCreatePinnedToCore() calls ------------- */
