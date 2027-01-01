@@ -17,15 +17,20 @@ PIDX = {'04': 14, '6': 15, '10': 16}
 RANGE = {'04': (950, 1080), '6': (1080, 1235), '10': (1150, 1300)}
 HOLD_S = 600  # the 10 minute peak hold used by every study row (assumption, see REHEARSAL_STUDY.md)
 def segs(prog, pk):
+    if prog.startswith('rc_'):
+        _, hm, lr = prog.split('_')[:3]; return [[150, pk - 100, 0], [float(lr), pk, int(float(hm) * 60)]]
     if prog == 'norm': return [[150, pk - 100, 0], [60, pk, HOLD_S]]
     if prog == 'slow': return [[60, 100, 3600], [100, pk - 100, 0], [50, pk, HOLD_S]]
     if prog == 'slowhot': return [[100, pk - 100, 0], [50, pk, HOLD_S]]   # a slow program started warm: no candling left to do
     raise ValueError(prog)
 def line(cone, sg, planf=1.0):
     return 'RXPROF %d %s planf %.9f n %d | %s | x' % (PIDX[cone], HEAD[cone], planf, len(sg), ' '.join('%g %.4f %d' % tuple(q) for q in sg))
+import math
+C5F = math.exp(-0.604096545)   # cone 5 program: the plan's heat work is one cone (of the cone 6 frame) below cone 6; its cone_off is against that plan, add -1.0 for the error against cone 6
 PK = {}
 def peak(cone, prog):
     k = (cone, prog)
+    if prog.startswith('rc_') and prog.endswith('_f'): return peak(cone, 'rc_10_60')   # same peak as the 10 min hold, longer hold: the plain user change
     if k not in PK:
         lo, hi = RANGE[cone]
         for _ in range(13):
@@ -33,7 +38,7 @@ def peak(cone, prog):
             f = os.path.join(WORK, 'pk_%s_%s.txt' % k); open(f, 'w', newline='\n').write('\n'.join(G['L'] + [line(cone, segs(prog, m))]) + '\n')
             o = subprocess.run([exe], env=dict(os.environ, RX_FILE=f, RX_PROF=str(PIDX[cone]), RX_PLANF_CALC='1', RX_VARIANT='5'), capture_output=True, text=True).stdout
             pf = float(re.search(r'PLANF xc \d+ planf ([\d.]+)', o).group(1))
-            lo, hi = (m, hi) if pf < 1 else (lo, m)
+            lo, hi = (m, hi) if pf < (C5F if prog.endswith('_c5') else 1) else (lo, m)
         PK[k] = round((lo + hi) / 2, 2)
     return PK[k]
 def plant_env(pl):
@@ -41,7 +46,7 @@ def plant_env(pl):
 def run(j):
     pl = j['plant']; cone = j['cone']; prog = j['prog']; pk = peak(cone, prog)
     f = os.path.join(WORK, re.sub(r'\W', '_', j['id']) + '.txt'); tr = f[:-4] + '.csv'
-    open(f, 'w', newline='\n').write('\n'.join(G[j['gains']] + [line(cone, segs(prog, pk))]) + '\n')
+    open(f, 'w', newline='\n').write('\n'.join(G[j['gains']] + [line(cone, segs(prog, pk), C5F if prog.endswith('_c5') else 1.0)]) + '\n')
     e = {k: v for k, v in os.environ.items() if not k.startswith('RX_')}
     e.update(plant_env(pl)); e.update(RX_QUIET='1', RX_FILE=f, RX_PROF=str(PIDX[cone]), RX_KILN_MAX='1355', RX_MAX_H='40', RX_SHEATH_S='60', RX_START_C=str(j['start']), RX_TRACE=tr)
     if j['prog'] == 'slow': e['RX_VENT'] = '0:1:0:0,2:0:0:0'   # vent open for the candling step, closed before the ramp to the glaze
@@ -83,6 +88,7 @@ def run(j):
                 c.append(max(float(x['s0']), float(x['s1']), float(x['s2'])) - 100.0)
             r['candle_over_c'] = '%.1f' % max(c) if c else ''
     except Exception: pass
+    if os.environ.get('REH_KEEP'): shutil.copy(tr, os.path.join(WORK, 'keep_' + re.sub(r'\W', '_', j['id']) + '.csv'))
     for x in (tr, f):
         try: os.remove(x)
         except OSError: pass
@@ -105,6 +111,23 @@ def jobs():
         for pl in PLANTS:
             for cone, seeds in (('04', ('101', '102')), ('6', ('101', '102')), ('10', ('101',))):
                 for s in seeds: L.append(J('C', pl, 'L', cone, 'norm', 25, seed=s))
+    elif SET == 'R1':
+        for pl in ('ok3_nom', 'ok5_nom', 'ok3_high', 'ok3_low'):
+            for hm in (10, 20, 30, 45, 60): L.append(J('R1', pl, 'L', '6', 'rc_%d_60' % hm, 25))
+            for hm in (20, 30, 45, 60): L.append(J('R1', pl, 'L', '6', 'rc_%d_60_f' % hm, 25))
+            for lr in (40, 25): L.append(J('R1', pl, 'L', '6', 'rc_10_%d' % lr, 25))
+    elif SET == 'R0':
+        for pl in ('ok3_nom', 'ok5_nom'): L.append(J('R0', pl, 'L', '6', 'rc_10_60', 25))
+    elif SET == 'R1B':
+        for pl in ('ok3_nom', 'ok5_nom', 'ok3_high', 'ok3_low'):
+            for p in ('rc_12_60_f', 'rc_15_60_f', 'rc_15_25_f', 'rc_30_25_f'): L.append(J('R1', pl, 'L', '6', p, 25))
+    elif SET == 'R2':
+        for pl in ('ok3_nom', 'ok5_nom'):
+            for p in ('rc_15_60_f', 'rc_20_60_f'):
+                for x in ('1.25', '1.5'): L.append(J('R2', pl, 'L', '6', p, 25, ctotx=x))
+                for sd in ('101', '102'): L.append(J('R2', pl, 'L', '6', p, 25, seed=sd))
+            L.append(J('R2', pl, 'L', '6', 'rc_10_60_c5', 25))
+            for x in ('1.25', '1.5'): L.append(J('R2', pl, 'L', '6', 'rc_10_60_c5', 25, ctotx=x))
     elif SET == 'D':
         for pl, cone, base, st in itertools.product(('ok3_nom', 'ok5_nom'), ('04', '6', '10'), ('norm', 'slow'), (15, 25, 200)): L.append(J('D', pl, 'B', cone, prog_for(base, st), st))
     elif SET == 'E':
