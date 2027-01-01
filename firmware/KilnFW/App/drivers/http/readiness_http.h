@@ -249,6 +249,41 @@ static inline readiness_status_t readiness_guard_max_temp_status(uint8_t thermo_
     return (set_count == thermo_count) ? READY_OK : READY_DELIBERATELY_OFF;
 }
 
+/* WIZ-A1 (rulings 7, 11, 12): an item that counts the zones it applies to. `considered` is how many zones the item is about
+ * (an on/off zone is never counted for gains or maximum heating speed), `ok` how many of them are done. No zone it applies to
+ * reads "deliberately off", never "done" and never "to do": the item does not apply, so the wizard must not wait for it. */
+static inline readiness_status_t readiness_zone_count_status(uint8_t considered, uint8_t ok)
+{
+    if (considered == 0) {
+        return READY_DELIBERATELY_OFF;
+    }
+    return (ok == considered) ? READY_OK : READY_NOT_DONE;
+}
+
+/* WIZ-A1 ruling 11: does this zone have what it needs to heat? A relay, or nothing to switch: a heater whose control is off, or
+ * one whose relay was converted to an aux output (monitor-only, SPARE_RELAY_ONOFF_PLAN.md sec 10). An on/off device needs its relay. */
+static inline bool readiness_zone_relay_ok(bool is_heater, bool control_on, bool has_relay, bool converted_to_aux)
+{
+    if (has_relay) {
+        return true;
+    }
+    if (!is_heater) {
+        return false;
+    }
+    return !control_on || converted_to_aux;
+}
+
+/* WIZ-A1 ruling 4: a stored minimum temperature above 0 C ends every cold firing in a fault (the guard trips at once at or below
+ * it). The zones POST refuses a new one; this reports an older stored one. */
+static inline bool readiness_min_temp_is_bad(float min_temp_c)
+{
+    return min_temp_c > 0.0f;
+}
+
+/* WIZ-A1 ruling 8: the ONE sentence for a kiln whose emergency stop has not been tested, used by the readiness item, the start
+ * refusal (readiness_gate.h) and anything else that names it. The wizard step it points at is step 9. */
+#define READINESS_ESTOP_TEXT "The emergency stop has not been tested yet. Setup, step 9."
+
 /* WIZ2-R2 M4: item 4 ("control_mode"). The note step 4 carries while a zone added in the wizard still awaits its On/Off choice
  * (mirrors STEP4_REOPEN_NOTE in setup_wizard_page.html). */
 #define READINESS_STEP4_ZONE_ADDED_NOTE "zone added"

@@ -51,7 +51,7 @@ function slice(src, startMarker, endMarker) {
   const W = rd('setup_wizard_page.html');
   assert(!/still require the/.test(W), 'L-11: retired AP-password claim removed');
   has(W, /password && !username/, 'L-12: password without username refused');
-  has(W, /if \(!freshZones\)/, 'L-16: unreadable zones refuses step 7 save');
+  has(W, /if \(!freshCc \|\| !freshCc\.params\)/, 'L-16: an unreadable safety processor refuses step 7 save');
 
   has(W, /function loadAll\(\) \{\s*var seqAtStart = kcEditSeq;[\s\S]*?kcEditSeq === seqAtStart\) \{\s*gGoto\(target\)/, 'REVIEW_WEBFX4 LOW-4: loadAll skips the re-render when an edit landed mid-reload');
 

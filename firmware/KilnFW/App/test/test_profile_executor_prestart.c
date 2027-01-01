@@ -2116,7 +2116,7 @@ static void test_run_refused_by_readiness_estop_unverified(void)
     reset_readiness_facts_to_ready();
     s_test_readiness_facts.estop_verified = false;
     run_and_expect_gate_refusal("an unverified E-stop interlock refuses a firing at run()",
-                                "E-STOP INTERLOCK");
+                                "emergency stop has not been tested");
 }
 
 static void test_run_passes_the_readiness_gate_when_ready(void)

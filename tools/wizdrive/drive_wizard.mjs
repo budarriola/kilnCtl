@@ -3,6 +3,7 @@
 // Usage: node drive_wizard.mjs <wizdrive_host.exe> [verbose]
 import { startHost, check, failCount } from './hostlib.mjs';
 import { loadWizard, zoneFor, evalIn } from './pagevm.mjs';
+const A1_MERGED = true;   // flip to true once WIZ-A1 (board side) is merged: one-zone guard_cross_zone deliberately_off, guard_max_ramp item, boolean blocks_start
 const exe = process.argv[2]; const verbose = process.argv[3] === 'verbose';
 const notOk = async (h) => (await h.get('/api/readiness')).json.items.filter((i) => i.status !== 'ok' && i.status !== 'deliberately_off').map((i) => i.key + ':' + i.status);
 async function stepStates(h) {
@@ -35,7 +36,7 @@ async function scenario(label, o) {
     // M2: switching a zone from Off to On is listed in the confirm box; with every zone Off and step 4 never done On is preselected
     const lines4 = ctx.step4ModeConfirmLines(d4.zones, live, o.n);
     const names4 = o.n === 1 ? 'Zone 1' : (o.n === 2 ? 'Zones 1 and 2' : 'Zones 1, 2 and 3');
-    check(o.off ? lines4.length === 0 : (lines4.length === 1 && lines4[0] === names4 + ': temperature control On (was Off)'), label + ': the confirm box lists the zones switched On (' + JSON.stringify(lines4) + ')');
+    check(o.off ? lines4.length === 0 : (lines4.length === 1 && lines4[0] === names4 + ': temperature control switched on (it was off)'), label + ': the confirm box lists the zones switched On (' + JSON.stringify(lines4) + ')');
     check(o.off || ctx.step4ModeChoiceFor(d4.zones[0], true, false) === '0', label + ': with step 4 done the same stored Off stays Off');
     check(z4.zones.slice(0, o.n).every((z) => z.control_mode === wantMode), label + ': step 4 saved control mode ' + wantMode + ' for every heater zone (' + z4.zones.slice(0, o.n).map((z) => z.control_mode) + ')');
     // step 6 (limits) comes after step 4: until then a zone's maximum temperature is 0, as on a real board
@@ -54,7 +55,7 @@ async function scenario(label, o) {
       check(!evalIn(ctx, 'step7ValuesRead').call(null, cc0), label + ': ' + why + ': the page counts the values as not read (link_up ' + cc0.link_up + ', reliable ' + cc0.unset_reporting_reliable + ')');
       const before7 = JSON.stringify((await h.get('/api/safety/commissioning')).json.params);
       const refused7 = await ctx.step7Commit(f7, null, () => {});
-      check(refused7 && refused7.ok === false && /not been read/.test(refused7.message), label + ': ' + why + ': step 7 writes nothing and says so (' + (refused7 && refused7.message || '').slice(0, 70) + ')');
+      check(refused7 && refused7.ok === false && /not read the safety processor/.test(refused7.message), label + ': ' + why + ': step 7 writes nothing and says so (' + (refused7 && refused7.message || '').slice(0, 70) + ')');
       check(JSON.stringify((await h.get('/api/safety/commissioning')).json.params) === before7 && ctx.__confirms.length === 0, label + ': ' + why + ': nothing stored changed, no confirm box');
     }
     await h.get('/__link?up=1');
@@ -63,7 +64,7 @@ async function scenario(label, o) {
     const res7 = await ctx.step7Commit(f7, null, () => {});
     let r;
     check(res7 && res7.ok, label + ': step 7 save (the page\'s own commit and read-back) accepted: ' + (res7 && res7.message || '').slice(0, 100));
-    check(ctx.__confirms.length === 1 && /mains_voltage_v: \(unset\) -> 240/.test(ctx.__confirms[0]), label + ': the confirm box lists the pre-filled mains voltage (' + ctx.__confirms.length + ' box)');
+    check(ctx.__confirms.length === 1 && /Supply voltage: 240 V/.test(ctx.__confirms[0]), label + ': the confirm box lists the pre-filled mains voltage (' + ctx.__confirms.length + ' box)');
     const rd7 = (await h.get('/api/readiness')).json.items.find((i) => i.key === 'safety_commissioned');
     if (o.ct) {
       // CTs fitted: the clamp-meter CT setup (not step 7's form) still has to write gains, normal currents and the zone map
@@ -119,6 +120,19 @@ async function scenario(label, o) {
     check(okc === 1 && two.length === 2, label + ': double click gives exactly one accepted start (' + two.map((t) => t.status).join('/') + ') [stand-in executor]');
     const left = await notOk(h);
     check(!left.some((k) => (o.ct ? /^control_mode:/ : /^(control_mode|safety_commissioned):/).test(k)), label + ': the wizard leaves neither control_mode nor safety_commissioned open (' + left.join(', ') + ')');
+    // an unfinished checklist fails the drive: save every step the way the page does, then the page's own gate must say "Setup complete"
+    for (const sid of [0, 1, 2, 3, 4, 5, 6, 7, 8, 11]) await ctx.postStepState(sid, 'done');
+    await ctx.postStepState(10, 'skipped', 'login left off');
+    const rdy = (await h.get('/api/readiness')).json;
+    const zi = evalIn(ctx, 'zonesInfoFrom').call(null, (await h.get('/api/zones')).json);
+    ctx.__rd = evalIn(ctx, 'normaliseReadiness').call(null, rdy, zi); ctx.__prog = (await h.get('/api/setup/progress')).json; ctx.__zi = zi;
+    const gate = evalIn(ctx, 'computeCompleteness(mergeAllSteps(__prog, __rd, __zi), __rd)');
+    check(gate.complete === true, label + ': the checklist is finished and the page says Setup complete (' + JSON.stringify((gate.reasons || []).map((x) => x.text)).slice(0, 200) + ')');
+    const oneZone = o.n === 1;
+    const gcz = rdy.items.find((i) => i.key === 'guard_cross_zone');
+    // A1_MERGED: the board side (WIZ-A1) reports the cross-zone guard of a one-zone kiln as deliberately off. Until that is merged the page
+    // does it itself (normaliseReadiness); flip A1_MERGED to true at the merge so the board's own answer is required.
+    check(!oneZone || !A1_MERGED || gcz.status === 'deliberately_off', label + ': one zone: the board reports the cross-zone guard deliberately off' + (A1_MERGED ? '' : ' (not required yet, A1_MERGED is false)'));
     if (o.n >= 1) notes.add(label + ' | start accepted with these readiness items still open: ' + left.join(', '));
     return { h };
   } catch (e) { console.log('EXCEPTION ' + label + ' ' + e.stack); process.exitCode = 1; }

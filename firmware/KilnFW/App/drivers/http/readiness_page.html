@@ -64,6 +64,7 @@
      theme.css's own comment on .theme-btn for the fix. */
   a { color: var(--link); }
   h1 { font-size: 1.2em; }
+  h2 { font-size: 1.05em; margin: 1em 0 0.4em; }
   p { color: var(--muted); }
   .item { display: flex; align-items: flex-start; gap: 0.6em; background: var(--card-bg);
           border: 1px solid var(--border); border-radius: var(--ui-radius); padding: 0.6em 0.9em;
@@ -101,9 +102,7 @@
      here is also gone (2026-08-21 rework item 5) -- nav.js's topbar now
      shows this page's name ("Ready to fire?", from <title> above) in the
      brand's old spot, so the heading was pure duplication. -->
-<p>A status page, not a forced setup flow -- it answers "what
-is missing" on a board someone else configured a while ago, in the order
-each item actually becomes checkable.</p>
+<p>This page shows what is missing on your kiln. The first list is what stops a firing right now. The second list is good to have, but it does not stop a firing.</p>
 <!-- 2026-09-09, owner decision. This paragraph used to end "Nothing here is
      required to run a firing; it is a checklist, not a gate." That is no
      longer true, and leaving it would have been the worst possible copy: an
@@ -115,11 +114,8 @@ each item actually becomes checkable.</p>
      saying which is which is the point of splitting this into two
      sentences. There is deliberately no override for the four: if the E-stop
      interlock is unverified, the kiln does not fire. -->
-<p><strong>Four of these items will refuse a firing:</strong> a latched
-safety-processor trip, a recovery-mode boot, an unacknowledged crash report,
-and an unverified E-stop interlock. There is no override -- clear the item and
-start again. Every other item on this page is advisory: it is worth reading,
-but it will not stop you.</p>
+<p>Some things refuse a firing until they are fixed: a tripped safety processor, a kiln started in recovery mode, a crash report nobody has seen, an emergency stop that was never tested
+(<a href="/setup#step=11">do the emergency stop test in the setup</a>), and a zone with no highest temperature, fastest heating or PID numbers. There is no way around these. Fix the item, then start again.</p>
 <div class="legend">
   <span>&#10003; ok</span>
   <span style="color:var(--bad)">&#10007; not done</span>
@@ -154,9 +150,10 @@ but it will not stop you.</p>
       el.innerHTML = '<p class="empty">No checklist data.</p>';
       return;
     }
-    var html = '';
+    var blocking = '', other = '';
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
+      var html = '';
       var mark = MARK[it.status] || '?';
       // mark/detail are the live checklist verdict and its live-measured
       // explanation (each item's current status/detail as read this poll,
@@ -175,10 +172,13 @@ but it will not stop you.</p>
               '<div class="body">' +
               '<div class="label">' + window.kcEscapeHtml(it.label) + '</div>' +
               '<div class="detail kc-live-value">' + window.kcEscapeHtml(it.detail) + '</div>' +
-              (it.fix_url ? '<a class="fix" href="' + window.kcEscapeHtml(it.fix_url) + '">Fix this &rarr;</a>' : '') +
+              (it.fix_url && it.status !== 'ok' ? '<a class="fix" href="' + window.kcEscapeHtml(it.fix_url) + '">Fix this &rarr;</a>' : '') +
               '</div></div>';
+      if (it.blocks_start) blocking += html; else other += html;
     }
-    el.innerHTML = html;
+    el.innerHTML = '<h2>Must be done before a firing</h2>' +
+      (blocking || '<p class="empty">Nothing stops a firing right now.</p>') +
+      '<h2>Good to have</h2>' + (other || '<p class="empty">Nothing here.</p>');
     // The rows are re-rendered every 5 s poll, so the browser's own one-shot
     // scroll-to-#hash has long since happened against a "Loading..."
     // placeholder. Re-target it here, on the FIRST render only -- repeating

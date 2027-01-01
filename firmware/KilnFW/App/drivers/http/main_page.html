@@ -5444,6 +5444,7 @@ function rideThroughNoteHtml(z, runState) {
    refusal links its readiness item as before. */
 function startRefusalHref(item) {
   if (item === 'tc_suspect' || item === 'tc_fault' || item === 'pid_missing') return '/settings/zones';
+  if (item === 'estop_verified') return '/setup#step=11'; /* the emergency stop test is a step of the setup (step 9 in the list) */
   return '/readiness#' + encodeURIComponent(item);
 }
 

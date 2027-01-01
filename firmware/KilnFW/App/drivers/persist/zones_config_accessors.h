@@ -847,6 +847,15 @@ bool zones_config_get_pid(uint8_t zone_index, float *out_kp, float *out_ki, floa
  * defaults), so "set" is a finite kp > 0 (ki 0 is allowed; kd alone is not enough). False for a zone beyond thermo_count. */
 bool zones_config_pid_is_set(uint8_t zone_index);
 
+/* True when the zone has a maximum heating speed (Max ramp rate > 0). The one test for it: profile_executor_run() refuses a start
+ * on a driven zone without it, and the readiness item "guard_max_ramp" reports it, both through this function (WIZ-A1). */
+static inline bool zones_config_max_ramp_is_set(uint8_t zone_index)
+{
+    float c_per_hr = 0.0f;
+    (void)zones_config_get_max_ramp(zone_index, &c_per_hr);
+    return c_per_hr > 0.0f;
+}
+
 /* Writer for pid_autotune's results-acceptance flow (TODO.md 6A.4:
  * "results are proposed, never auto-applied... only then does it get
  * written through zones_http's config, which stays the one owner of zone

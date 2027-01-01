@@ -180,11 +180,11 @@ assert(!/omit-PRESERVES each one/.test(ZONES), 'wrong omit-PRESERVES comment gon
 m = WIZ.match(/function wizardLoginReadBackText\(wantEnable, cfg\) \{[\s\S]*?\r?\n\}\r?\n/);
 assert(!!m, 'found wizardLoginReadBackText');
 const rb = new Function(m[0] + '; return wizardLoginReadBackText;')();
-assert(/is now ON/.test(rb(true, { web_enabled: true })), 'read back ON');
+assert(/is now on/.test(rb(true, { web_enabled: true })), 'read back ON');
 assert(/is now off\./.test(rb(false, { web_enabled: false })), 'read back off');
-assert(/differs/.test(rb(true, { web_enabled: false })), 'mismatch is called out');
-assert(/could not be read back/.test(rb(true, null)) && !/is now/.test(rb(true, null)), 'unreadable: only sent claimed');
-assert(/NOT marked done/.test(WIZ) && /return postStepState\(10, 'done'\);\s*\}, function/.test(WIZ), 'step 10 (id) done only after a matching read-back');
+assert(/Not as you asked/.test(rb(true, { web_enabled: false })), 'mismatch is called out');
+assert(/did not confirm/.test(rb(true, null)) && !/is now/.test(rb(true, null)), 'unreadable: only sent claimed');
+assert(/does not show the login setting/.test(WIZ) && /return postStepState\(10, 'done'\);\s*\}, function/.test(WIZ), 'step 10 (id) done only after a matching read-back');
 assert((WIZ.match(/postStepStateOrThrow\(\d, 'done'\)/g) || []).length === 5 && /postStepState\(3, 'done'\)\.then\(function \(r\) \{\s*if \(stepSaveFailed/.test(WIZ) && /postStepState\(7, 'done'\)\.then\(function \(r\) \{\s*if \(stepSaveFailed/.test(WIZ), 'steps 1-7 report a refused progress save');
 assert(/fetch\('\/api\/auth\/config'\)\.then\(function \(rb\)/.test(WIZ), 'wizard performs a real GET /api/auth/config after the POST');
 

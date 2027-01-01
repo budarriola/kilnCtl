@@ -813,10 +813,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                         : (baseline_valid ? baseline_c : p.segments[0].target_c);
     /* A driven heater zone with no ceiling (0 = never configured) refuses the start whatever the profile holds. */
     for (uint8_t zi = 0; !at_run && zi < MAX31856_CHANNEL_COUNT; zi++) {
-        float c0 = 0.0f;
         if (!(p.zone_mask & (1u << zi)) || !profile_executor_zone_drives_run(zi)) continue;
-        zones_config_get_max_ramp(zi, &c0);
-        if (c0 <= 0.0f) {
+        if (!zones_config_max_ramp_is_set(zi)) {
             xSemaphoreGive(s_exec.lock);
             if (err_msg) {
                 snprintf(err_msg, err_cap,

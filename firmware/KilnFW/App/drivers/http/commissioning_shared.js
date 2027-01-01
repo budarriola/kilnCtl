@@ -134,6 +134,9 @@
     // stays the default (this function's oldest, proven-on-hardware caller),
     // and callers with a narrower or differently-worded claim override via
     // opts instead of this module silently drifting from either.
+    /* WIZ-B: a caller that talks to people without a technical background passes opts.texts to replace the wording of the
+     * messages below (staging, verifying, checking, cancelled, refused(busy), ok(changes), mismatch(names)); a missing entry keeps the default. */
+    var tx = opts.texts || {};
     var confirmSuffix = opts.confirmSuffix ||
       '\n\nA wrong value here silently misreads temperature. Continue?';
     var busyAction = opts.busyAction ||
@@ -147,7 +150,7 @@
         return 'id=' + encodeURIComponent(p.id) + '&value=' + encodeURIComponent(p.value);
       });
       body.push('commit=1');
-      setMsg('Staging and committing…');
+      setMsg(tx.staging || 'Staging and committing…');
       return fetch('/api/safety/commissioning', {
         method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.join('&'),
@@ -161,7 +164,7 @@
         if (!res.httpOk || !res.j || res.j.ok !== true) {
           var reason = (res.j && res.j.field ? res.j.field + ' -- ' : '') +
             ((res.j && (res.j.reason || res.j.error)) || 'commit failed');
-          return { ok: false, posted: false, message: 'Rejected: ' + reason, armed: /ARMED/i.test(reason) };
+          return { ok: false, posted: false, message: (tx.rejected || 'Rejected: ') + reason, armed: /ARMED/i.test(reason) };
         }
         if (!criticalChanges || !criticalChanges.length) {
           // No critical field was actually changed by this save, so no
@@ -178,22 +181,26 @@
         // second, independent confirmation of that guarantee: re-fetch
         // fresh and check the exact fields this save changed read back as
         // what was sent, failing loudly -- naming the field -- on mismatch.
-        setMsg('Committed. Verifying read-back…');
+        setMsg(tx.verifying || 'Committed. Verifying read-back…');
         return fetch('/api/safety/commissioning').then(function (r) { return r.json(); }).then(function (fresh) {
           var freshById = {};
           (fresh.params || []).forEach(function (p) { freshById[p.id] = p; });
           var bad = criticalChanges.filter(function (c) {
             var p = freshById[c.id];
             var pair = bodyPairs.filter(function (b) { return b.id === c.id; })[0];
-            /* the board prints %.6g: a value typed in F (22.2222222222) reads back as 22.2222 */
+            /* the board prints 6 digits, or 9 when 6 do not read back to the same float: a value typed in F (22.2222222222)
+               reads back as 22.2222 or 22.2222214 (its float32). Both are the value that was sent. */
+            var near = function (a, b) { return Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b)); };
             return !p || !p.set || !(String(p.value) === String(pair.value) ||
-              Number(p.value) === Number(Number(pair.value).toPrecision(6)));
+              Number(p.value) === Number(Number(pair.value).toPrecision(6)) ||
+              near(Number(p.value), Math.fround(Number(pair.value))));
           });
           if (bad.length) {
             return {
               ok: false,
               posted: true,
-              message: 'FAILED: the safety processor reported success, but a fresh read of ' +
+              message: typeof tx.mismatch === 'function' ? tx.mismatch(bad.map(function (b) { return b.name; })) :
+                'FAILED: the safety processor reported success, but a fresh read of ' +
                 bad.map(function (b) { return b.name; }).join(', ') +
                 ' does NOT match what was just written -- treat the write as NOT confirmed. Reload ' +
                 'this page and re-check before firing.',
@@ -202,13 +209,13 @@
           return {
             ok: true,
             posted: true,
-            message: 'Committed and confirmed by read-back: ' +
+            message: typeof tx.ok === 'function' ? tx.ok(criticalChanges) : 'Committed and confirmed by read-back: ' +
               criticalChanges.map(function (c) { return c.name + '=' + c.newDisplay; }).join(', ') +
               verifyCaveat,
           };
         }).catch(function () {
-          return { ok: false, message: 'Committed, but this page\'s own re-verification fetch failed -- ' +
-            'reload to confirm before firing.' };
+          return { ok: false, message: tx.verifyFetchFailed || ('Committed, but this page\'s own re-verification fetch failed -- ' +
+            'reload to confirm before firing.') };
         });
       });
     }
@@ -216,15 +223,16 @@
     if (!criticalChanges || !criticalChanges.length) {
       return doPost();
     }
-    setMsg('Checking it is safe to write the safety processor\'s flash…');
+    setMsg(tx.checking || 'Checking it is safe to write the safety processor\'s flash…');
     return checkBusy().then(function (busyReason) {
       if (busyReason) {
-        return { ok: false, posted: false, message: 'Refused: ' + busyReason + ' -- ' + busyAction +
+        return { ok: false, posted: false, message: typeof tx.refused === 'function' ? tx.refused(busyReason) : 'Refused: ' + busyReason + ' -- ' + busyAction +
           '. Stop it first, then retry.' };
       }
+      /* opts.lineFor(c) gives a line in plain words ('' = leave this change out of the box); default: name, old, new. */
       var lines = criticalChanges.map(function (c) {
-        return c.name + ': ' + c.oldDisplay + ' -> ' + c.newDisplay;
-      });
+        return typeof opts.lineFor === 'function' ? opts.lineFor(c) : (c.name + ': ' + c.oldDisplay + ' -> ' + c.newDisplay);
+      }).filter(function (l) { return l !== ''; });
       return Promise.resolve(confirmFn(
         (opts.confirmPrefix ||
           'This WRITES THE SAFETY PROCESSOR\'S (RP2040) FLASH and changes how its independent ' +
@@ -232,7 +240,7 @@
         '\n\n' + lines.concat(opts.extraLines || []).join('\n') + confirmSuffix
       )).then(function (confirmed) {
         if (!confirmed) {
-          return { ok: false, posted: false, message: 'Cancelled -- nothing was written.' };
+          return { ok: false, posted: false, message: tx.cancelled || 'Cancelled -- nothing was written.' };
         }
         return doPost();
       });
@@ -272,6 +280,22 @@
     });
   }
 
+  /* The hottest value each thermocouple type can report, Celsius, by the chip's type code (MAX31856_TC_TYPE_* order:
+   * B E J K N R S T). ONE table for every page that checks a maximum temperature against a type (this wizard and
+   * safety_commissioning_page.html). Type K ends at 1372 C (a stored 1355 C limit is valid). SaftyFW's
+   * max31856_tc_range_policy.c holds the same eight numbers, host-tested, and is what S5 enforces; type B is 1798 here
+   * against 1820 there (different datasheet pages): the lower, stricter number, because this is only a pre-check whose
+   * one failure mode is refusing a value the safety processor would have accepted. */
+  global.kcTcMaxC = {
+    0: 1798, // Type B, TTC 95..1798 C
+    1: 1000, // Type E, TTC -200..1000 C
+    2: 1200, // Type J, TTC -210..1200 C
+    3: 1372, // Type K, TTC -200..1372 C
+    4: 1300, // Type N, TTC -200..1300 C
+    5: 1768, // Type R, TTC -50..1768 C
+    6: 1768, // Type S, TTC -50..1768 C
+    7: 400,  // Type T, TTC -200..400 C
+  };
   global.kcCommissioningCheckBusy = checkBusy;
   global.kcCommissioningFindCriticalChanges = findCriticalChanges;
   global.kcCommissioningCommitAndVerify = commitAndVerify;

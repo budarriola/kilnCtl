@@ -38,6 +38,7 @@ static EXT_RAM_BSS_ATTR profile_plan_point_t s_rest_pts[1 + 2 * PROFILE_MAX_SEGM
 #include "live_profile.h" /* live_profile_load_record()/live_profile_generation() -- "Keep?" button */
 #include "hal_time.h" /* hal_time_now_us() -- auth_reset_gesture's now_ms argument */
 #include "web_auth_store.h" /* FS-02 storage-reset banner */
+#include "wifi_prov.h" /* wifi_prov_get_cached_sta_ip_netmask(): the address in the first-setup line */
 #include "ct_leak_alarm.h" /* H9 CT alarm -- trip-strip branch */
 #include "ui_page_safety_logic.h" /* shared live-trip derive for the trip strip */
 
@@ -605,7 +606,10 @@ void ui_home_refresh_cb(lv_timer_t *timer)
             float cool_hot_c = 0.0f;
             const bool cooling_now = pick == UI_HOME_NOTICE_SAFETY_SILENT && ui_home_cool_hot_now(&cool_hot_c); /* both facts in the one line while the kiln cools */
             const unit_pref_t line_unit = unit_pref_get();
-            (void)(pick == UI_HOME_NOTICE_SAFETY_SILENT ? ui_page_home_safety_silent_text(cooling_now, (int)lroundf(unit_pref_convert(cool_hot_c, line_unit, UNIT_PREF_KIND_ABSOLUTE)), unit_pref_suffix(line_unit), line_buf, sizeof(line_buf)) : ui_page_home_setup_text(line_buf, sizeof(line_buf)));
+            char setup_ip[16] = "";
+            char setup_mask[16] = "";
+            if (pick == UI_HOME_NOTICE_SETUP) { (void)wifi_prov_get_cached_sta_ip_netmask(setup_ip, sizeof(setup_ip), setup_mask, sizeof(setup_mask)); } /* non-blocking cache read; empty when no lease */
+            (void)(pick == UI_HOME_NOTICE_SAFETY_SILENT ? ui_page_home_safety_silent_text(cooling_now, (int)lroundf(unit_pref_convert(cool_hot_c, line_unit, UNIT_PREF_KIND_ABSOLUTE)), unit_pref_suffix(line_unit), line_buf, sizeof(line_buf)) : ui_page_home_setup_text(setup_ip, line_buf, sizeof(line_buf)));
             ui_label_set_text_if_changed_dots(s_ui_home_lag_notice, line_buf);
             lv_obj_remove_flag(s_ui_home_lag_notice, LV_OBJ_FLAG_HIDDEN);
             s_ui_home_lag_notice_ticks = ui_page_home_lag_notice_tick(st->ramp_lock_held, s_ui_home_lag_notice_ticks);

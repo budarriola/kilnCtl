@@ -869,6 +869,7 @@ esp_err_t zones_http_start(void)
     if (err != ESP_OK) {
         ESP_LOGW(ZONES_HTTP_TAG, "zones_cfg NVS load failed: %s -- starting unconfigured", esp_err_to_name(err));
         memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+        zones_config_json_apply_fresh_tc_defaults(&s_zones.cfg); /* WIZ-A1 ruling 6 */
         s_zones_config_valid = false;
     }
     if (!s_zones_config_valid) {

@@ -495,9 +495,45 @@ static void run_test_time_sync(void)
     fake_kv_reset_all(); // leave shared fake state as every other test file in this binary expects
 }
 
+/* WIZ-B M6: every rule the setup wizard's time zone list offers must pass the board's own check, or a person picking it would be refused. */
+static void run_wizard_tz_list_check(void)
+{
+    char fp[600];
+    snprintf(fp, sizeof(fp), "%s", __FILE__);
+    char *s1 = strrchr(fp, '\\'), *s2 = strrchr(fp, '/');
+    if (s2 > s1) s1 = s2;
+    snprintf(s1 ? s1 + 1 : fp, sizeof(fp) - (size_t)(s1 ? s1 + 1 - fp : 0), "../drivers/http/setup_wizard_page.html");
+    FILE *f = fopen(fp, "rb");
+    TEST_CHECK(f != NULL, "setup_wizard_page.html is readable from the test");
+    if (!f) return;
+    static char buf[400000];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    const char *a = strstr(buf, "var TZ_LIST = [");
+    const char *e = a ? strstr(a, "];") : NULL;
+    TEST_CHECK(a && e, "the wizard's time zone list is found");
+    if (!a || !e) return;
+    int found = 0, bad = 0;
+    for (const char *p = a; (p = strstr(p, "rule: '")) != NULL && p < e; ) {
+        p += 7;
+        const char *q = strchr(p, '\'');
+        if (!q || q - p >= 100) break;
+        char rule[104];
+        memcpy(rule, p, (size_t)(q - p));
+        rule[q - p] = 0;
+        found++;
+        if (!time_sync_tz_is_valid(rule)) { bad++; printf("  not accepted: %s\n", rule); }
+        p = q;
+    }
+    TEST_CHECK(found >= 20, "the wizard offers at least 20 time zones");
+    TEST_CHECK(bad == 0, "every time zone rule the wizard offers passes time_sync_tz_is_valid");
+}
+
 int main(void)
 {
     run_test_time_sync();
+    run_wizard_tz_list_check();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {
         printf("%d FAILURE(S)\n", g_test_failures);

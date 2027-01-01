@@ -2248,7 +2248,7 @@
       if (msg) return { error: [msg], extra: [], liters: l };
       return { error: [], extra: ['kiln_volume_l=' + K.postValue(l)], liters: l };
     }
-    function wireUp(zones) {
+    function wireUp(zones, powerNote) {
       var K = api;
       var st = { cleared: false };
       function val(id) { var e = document.getElementById(id); return e ? e.value : ''; }
@@ -2275,7 +2275,7 @@
       var sumW = 0, all = (zones || []).length > 0;
       (zones || []).forEach(function (z) { if (z && z.coil_power_w > 0) sumW += z.coil_power_w; else all = false; });
       pw.textContent = all ? 'Heater power: ' + (Math.round(sumW / 100) / 10) + ' kW (from your zone settings).'
-        : 'Heater power is not set per zone here. The kiln size is used when each zone\'s heater power is entered on the Zones page, or when the whole kiln\'s power is set on the Safety commissioning page (the controller uses whichever it finds).';
+        : powerNote ? powerNote : 'Heater power is not set per zone here. The kiln size is used when each zone\'s heater power is entered on the Zones page, or when the whole kiln\'s power is set on the Safety commissioning page (the controller uses whichever it finds).';
       ['ksW', 'ksD', 'ksH', 'ksVol', 'ksVolChk'].forEach(function (id) {
         var e = document.getElementById(id); if (e) { e.addEventListener('input', function () { st.cleared = false; refresh(); }); e.addEventListener('change', function () { st.cleared = false; refresh(); }); }
       });

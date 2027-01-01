@@ -20,21 +20,35 @@ async function scenario(label, o) {
       await h.get('/__pico_refetch');
       const ctx = loadWizard(h, '', unit);
       const d = (await h.get('/api/zones')).json;
-      const zones = o.modes.map((m, i) => Object.assign(zoneFor(i, 'Zone' + (i + 1)), { control_mode: m }));
+      // ruling 1: the one ceiling is the highest zone maximum, as the board keeps it; this kiln's zone maxima equal it
+      const MAX = o.max || 1300;
+      const zones = o.modes.map((m, i) => Object.assign(zoneFor(i, 'Zone' + (i + 1), MAX), { control_mode: m }, (o.j7 && i === 2) ? { thermo_mask: 8 } : {}));
       await ctx.submitZonesConfig({ thermo_count: 3, relay_count: 8, max_simultaneous_relays: 3, continue_on_zone_trip: false, timing_profiles: d.timing_profiles, zones }, zones);
-      const base = [[261, 3], [266, 0], [260, 1300], [267, 0], [265, o.ct], [782, 208], [793, 9000], [516, 33.3], [257, 0], [258, 0], [259, 0], [800, o.map[0]], [801, o.map[1]], [802, o.map[2]]];
+      const base = [[261, 3], [266, 0], [260, MAX], [267, 0], [265, o.ct], [782, 208], [793, 9000], [516, 33.3], [257, 0], [258, 0], [259, 0], [800, o.map[0]], [801, o.map[1]], [802, o.map[2]]];
       if (o.ct) base.push([262, 0], [263, 1], [264, 2]);
       let w = await post(h, base);
       if (o.ct) w = await post(h, [[794, 11.5], [795, 12.5], [796, 13.5]]);   // after the map: a map that moves a zone clears its normal current
       check(w.status === 200 && w.json && w.json.ok, L + ': set up as on /settings/zones and /safety/commissioning ' + w.text.slice(0, 80));
       const before = await snap(h);
+      // ceiling comparison: the stored safety ceiling and the highest zone maximum stay identical after every step (config_divergence is exact)
+      const ceilingClean = async (what) => {
+        const zz = (await h.get('/api/zones')).json; const top = Math.max(...zz.zones.slice(0, zz.thermo_count).map((x) => x.max_temp_c));
+        const cc = Number((await h.get('/api/safety/commissioning')).json.params.find((p) => p.id === 260).value);
+        check(cc === top && cc === MAX, L + ': ' + what + ': safety ceiling ' + cc + ' equals the highest zone maximum ' + top + ' (exact)');
+      };
+      await ceilingClean('as set up');
       check(/"control_mode":2/.test(before.z) && (o.modes.indexOf(0) < 0 || /"control_mode":0/.test(before.z)), L + ': stored modes are ' + o.modes.join('/'));
       // older firmware's progress: steps 0 to 3 done, 4 and 7 never marked; the page shows them done because readiness is ok
       for (let s = 0; s <= 3; s++) await ctx.postStepState(s, 'done');
       const items = (await h.get('/api/readiness')).json.items; const by = {}; items.forEach((i) => { by[i.key] = i; });
       const prog = (await h.get('/api/setup/progress')).json; ctx.__by = by; ctx.__prog = prog;
       const st = evalIn(ctx, 'WIZARD_STEPS.map(function (s) { return s.id + ":" + computeStepState(s, __prog.steps[s.id], __by).state; }).join(" ")');
-      check(/4:done/.test(st), L + ': the older progress shows step 4 done (' + st + ')');
+      // ruling 5: set on another page but never saved here is "check", not done; saving it makes it done
+      check(/4:check/.test(st) && /0:done 1:done 2:done 3:done/.test(st), L + ': the older progress shows step 4 as "Already set, please check" (' + st + ')');
+      await ctx.postStepState(4, 'done');
+      const prog2 = (await h.get('/api/setup/progress')).json; ctx.__prog = prog2;
+      const st2 = evalIn(ctx, 'WIZARD_STEPS.map(function (s) { return s.id + ":" + computeStepState(s, __prog.steps[s.id], __by).state; }).join(" ")');
+      check(/4:done/.test(st2), L + ': after saving, step 4 is done (' + st2 + ')');
       // steps 2, 3, 5, 6: the whole-page zone save with every zone echoed back
       for (const step of [2, 3, 5, 6]) {
         const cur = (await h.get('/api/zones')).json;
@@ -42,6 +56,7 @@ async function scenario(label, o) {
         await ctx.submitZonesConfig(dc, mz, []);
         const a = await snap(h);
         check(a.z === before.z && a.p === before.p, L + ': an untouched save of step ' + step + ' changes nothing stored');
+        await ceilingClean('after step ' + step);
       }
       // step 4: stored 0 next to modes that are set must be chosen; after the choice (as stored) nothing changes
       const d4 = (await h.get('/api/zones')).json;
@@ -55,33 +70,36 @@ async function scenario(label, o) {
       await ctx.submitZonesConfig(d4, live);
       const a4 = await snap(h);
       check(a4.z === before.z && a4.p === before.p, L + ': saving step 4 with the choices as stored (Off stays Off) changes nothing');
+      await ceilingClean('after step 4');
       // step 7: fill the form from the stored values, read it back, save with the page's own commit
       const fresh = (await h.get('/api/safety/commissioning')).json.params; const byId = {}; fresh.forEach((p) => { byId[p.id] = p; });
       const topo = ctx.step7FillLoaded(byId);
       const f = ctx.step7ReadFields();
-      const v = ctx.validateStep7(f, [1200, 1200, 1200]);
+      const v = ctx.validateStep7(f, [MAX, MAX, MAX]);
       check(v.valid, L + ': step 7 untouched is valid ' + v.errors.join(' | ').slice(0, 120));
       const n0 = ctx.__confirms.length;
       const r7 = await ctx.step7Commit(f, topo, () => {});
       check(r7.ok && ctx.__confirms.length === n0, L + ': step 7 untouched is saved without a confirm box (' + r7.message.slice(0, 60) + ')');
       const a7 = await snap(h);
       check(a7.z === before.z && a7.p === before.p, L + ': an untouched save of step 7 leaves every zone and safety value identical');
+      await ceilingClean('after step 7');
+      check(!ctx.step7BuildBodyPairs(f, topo, byId).some((p) => p.id === 260), L + ': step 7 does not send the ceiling (ruling 1)');
       if (o.ct === 0) {
         // switching to "no sensors" on a board that has a map keeps it; no write of 800-802
         const w0 = ctx.step7BuildBodyPairs(f, topo, byId).filter((p) => p.id >= 800 && p.id <= 802);
         check(w0.length === 0, L + ': "no current sensors" does not write the zone channel map (' + w0.length + ' pairs)');
       }
       if (unit === 'f') {
-        // typed in F: ceiling 2350, rate guard 40 and 60 per minute, offset 3 F: each is read back at 6 digits (M2)
-        for (const [ceil, rate] of [[2350, 40], [2400, 60]]) {
+        // typed in F: rate guard 40 and 60 per minute, offset 3 F: each is read back at 6 digits (M2); the ceiling box is read-only
+        for (const [ceil, rate] of [[MAX, 40], [MAX, 60]]) {
           ctx.step7FillLoaded(byId);
           const e = (id) => ctx.document.getElementById(id);
-          e('s7AbsMax').value = String(ceil); e('s7MaxRate').value = String(rate); e('s7TcOffset').value = '3';
+          e('s7MaxRate').value = String(rate); e('s7TcOffset').value = '3';
           const ft = ctx.step7ReadFields();
           const rt = await ctx.step7Commit(ft, topo, () => {});
           const sp = (await h.get('/api/safety/commissioning')).json.params; const g = (id) => Number(sp.find((p) => p.id === id).value);
-          check(rt.ok, L + ': typed ' + ceil + ' F / ' + rate + ' per min is accepted, not reported as failed (' + rt.message.slice(0, 70) + ')');
-          check(Math.abs(g(260) - (ceil - 32) * 5 / 9) < 0.01 && Math.abs(g(516) - rate * 5 / 9) < 0.01 && Math.abs(g(266) - 3 * 5 / 9) < 0.01, L + ': the stored values are the converted ones (' + g(260) + ' ' + g(516) + ' ' + g(266) + ')');
+          check(rt.ok, L + ': typed ' + rate + ' per min is accepted, not reported as failed (' + rt.message.slice(0, 70) + ')');
+          check(g(260) === MAX && Math.abs(g(516) - rate * 5 / 9) < 0.01 && Math.abs(g(266) - 3 * 5 / 9) < 0.01, L + ': the stored values are the converted ones (' + g(260) + ' ' + g(516) + ' ' + g(266) + ')');
         }
       }
       // an old rate guard under 15 is told what to do
@@ -89,7 +107,7 @@ async function scenario(label, o) {
         await post(h, [[516, 10]]);
         const fr = (await h.get('/api/safety/commissioning')).json.params; const bi = {}; fr.forEach((p) => { bi[p.id] = p; });
         ctx.step7FillLoaded(bi); const vf = ctx.validateStep7(ctx.step7ReadFields(), [1200]);
-        check(!vf.valid && /switch it off/.test(vf.errors.join(' ')) && /at least 15/.test(vf.errors.join(' ')), L + ': an old rate guard of 10 is refused with the choice off or at least 15');
+        check(!vf.valid && /switch it off/.test(vf.errors.join(' ')) && /from 15/.test(vf.errors.join(' ')), L + ': an old rate guard of 10 is refused with the choice off or at least 15');
       }
       // M4: a heater zone that is switched off is named by the readiness item; not_done only while step 4 carries the "zone added" mark
       const cm0 = (await h.get('/api/readiness')).json.items.find((i) => i.key === 'control_mode');
@@ -107,5 +125,7 @@ async function scenario(label, o) {
 await scenario('modes 2/0/2, no sensors', { modes: [2, 0, 2], ct: 0, map: [0, 1, 2] });
 await scenario('modes 2/0/2, sensors mapped 1/2/0', { modes: [2, 0, 2], ct: 1, map: [1, 2, 0] });
 await scenario('modes 2/2/2, no sensors but a stored map 1/2/0', { modes: [2, 2, 2], ct: 0, map: [1, 2, 0] });
+// the owner-like kiln: maximum 1355 C (above the old 1350 line), type K, one zone on the safety thermocouple
+await scenario('modes 2/2/2, max 1355, zone 3 on the safety thermocouple', { modes: [2, 2, 2], ct: 0, map: [0, 1, 2], max: 1355, j7: true });
 if (failCount()) { console.log(failCount() + ' FAILED'); process.exit(1); }
 console.log('PASS');

@@ -26,6 +26,9 @@ APP = os.path.join(ROOT, 'firmware', 'KilnFW', 'App')
 
 # name -> reason. A reason is mandatory; an entry with no reason, or one that no page/test uses any more, fails the check.
 ALLOW = {
+    'no_relay_ok': 'page-local field the setup wizard adds to its own form copy, never read from a response',
+    'tc_prev': 'page-local field the setup wizard adds to its own form copy, never read from a response',
+    'tube_unanswered': 'page-local field the setup wizard adds to its own form copy, never read from a response',
     'step_id': 'setup_wizard_page.html builds its own gate-reason objects ({text, fix_url, step_id}); not a board answer',
     'qr_totp_uri_reference': 'test_qrcode_encoder.js local fixture name',
     'qr_v10_reference': 'test_qrcode_encoder.js local fixture name',

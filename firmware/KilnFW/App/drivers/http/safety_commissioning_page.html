@@ -805,16 +805,9 @@ var RISK_BADGE = { dangerous: '🔴 dangerous', nuisance: '🟠 nuisance', cosme
  * range). This page keeps the lower, stricter number on purpose -- it is a
  * client-side pre-check whose only failure mode should be refusing a value
  * the Pico would have accepted, never the reverse. */
-var TC_MAX_C_BY_TYPE = {
-  0: 1798, // Type B, TTC 95..1798 C
-  1: 1000, // Type E, TTC -200..1000 C
-  2: 1200, // Type J, TTC -210..1200 C
-  3: 1372, // Type K, TTC -200..1372 C
-  4: 1300, // Type N, TTC -200..1300 C
-  5: 1768, // Type R, TTC -50..1768 C
-  6: 1768, // Type S, TTC -50..1768 C
-  7: 400,  // Type T, TTC -200..400 C
-};
+/* The table itself lives in commissioning_shared.js (window.kcTcMaxC), shared with the setup wizard. */
+/* Read when used: commissioning_shared.js is a deferred script, it runs after this inline one. */
+function tcMaxByType(t) { return (typeof window !== 'undefined' && window.kcTcMaxC) ? window.kcTcMaxC[t] : undefined; }
 
 /* ---- M2 (2026-08-27 audit review): TC_MAX_C_BY_TYPE above used to be
  * defined and never read anywhere else in this file -- a table that LOOKED
@@ -835,7 +828,7 @@ function checkTcMaxContradiction() {
   if (tcTypeSel.value === '' || maxInput.value === '') return null;  // neither is being submitted
   var tcType = parseInt(tcTypeSel.value, 10);
   var maxVal = tCOf(maxInput);
-  var limit = TC_MAX_C_BY_TYPE[tcType];
+  var limit = tcMaxByType(tcType);
   if (limit === undefined || isNaN(maxVal)) return null; // unrecognised code or unparsable -- let the Pico judge
   if (maxVal > limit + 1e-6) {
     return 'abs_max_temp_c (' + tTxt(maxVal, 'abs') + ') exceeds the selected thermocouple type\'s own maximum ' +
@@ -977,7 +970,7 @@ var MAINS_VOLTAGE_OPTIONS = [
 function tcTypeMaxFor(paramsById) {
   var p = paramsById[261];
   if (!p || !p.set) return undefined;
-  return TC_MAX_C_BY_TYPE[Number(p.value)];
+  return tcMaxByType(Number(p.value));
 }
 
 function fieldInputHtml(f, paramsById) {
@@ -2104,7 +2097,7 @@ function gUpdateAbsMaxTcHint() {
     el.textContent = '';
     return;
   }
-  var limit = TC_MAX_C_BY_TYPE[Number(tcTypeParam.value)];
+  var limit = tcMaxByType(Number(tcTypeParam.value));
   el.textContent = (limit !== undefined)
     ? ('The currently-configured thermocouple type tops out at ' + tTxt(limit, 'abs') + ' -- ' +
        'this value cannot exceed that.')
@@ -2127,7 +2120,7 @@ function gRenderReview() {
   var tcTypeParam = latest && (latest.params || []).filter(function (p) { return p.id === 261; })[0];
   var absMaxVal = tCOf(document.getElementById('gAbsMax'));
   if (tcTypeParam && tcTypeParam.set && isFinite(absMaxVal)) {
-    var limit = TC_MAX_C_BY_TYPE[Number(tcTypeParam.value)];
+    var limit = tcMaxByType(Number(tcTypeParam.value));
     if (limit !== undefined && absMaxVal > limit + 1e-6) {
       html += '<p class="note guard-disabled">Warning: ' + tTxt(absMaxVal, 'abs') + ' exceeds the ' +
         'currently-configured thermocouple type\'s own maximum (' + tTxt(limit, 'abs') + ') -- the kiln ' +

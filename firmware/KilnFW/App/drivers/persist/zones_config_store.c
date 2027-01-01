@@ -331,6 +331,7 @@ static esp_err_t nvs_load_from_with_migration_info(const char *partition, zones_
                                           out_refused_newer);
     if (!valid) {
         zones_config_json_apply_model_fit_defaults(out_cfg);
+        zones_config_json_apply_fresh_tc_defaults(out_cfg); /* WIZ-A1 ruling 6 */
     }
     if (out_valid) {
         *out_valid = valid;

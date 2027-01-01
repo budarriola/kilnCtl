@@ -7,6 +7,7 @@
 // zones_json_escape() caller keep reaching them the same way.
 
 #include "../common/json_escape_ctl.h"
+#include "../common/json_f32_exact.h" /* WIZ-A1 ruling 2: a stored float prints so that it reads back to the same float */
 #include "zones_http_internal.h"
 
 #include <math.h>
@@ -84,8 +85,9 @@ esp_err_t zones_get_handler(httpd_req_t *req)
      * of 8192 live). At 5760 bytes this one buffer alone was more than 70%
      * of the entire 8192-byte task stack. Freed on every return path
      * (success and truncated). */
-    const size_t json_cap = 7360; /* heap buffer (heap_caps_malloc below, not
-                      * stack). STILL 7360 as of `fuzzy_model_valid`
+    const size_t json_cap = 7936; /* 7360 -> 7936 (WIZ-A1, 2026-12-31): the guard, heater and timing-profile floats print
+                      * as F32_EXACT (up to 9 digits) instead of %.1f/%.3f; SPIRAM heap, no DRAM cost. Heap buffer (heap_caps_malloc below, not
+                      * stack). Was 7360 and STILL 7360 as of `fuzzy_model_valid`
                       * (2026-09-14, GAP 2, docs/audits/observability_gaps_
                       * closed_2026-09-14.md): one new bool key/zone,
                       * "fuzzy_model_valid":true, (25 bytes) x
@@ -277,7 +279,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
     APPEND("{\"generation\":%u,"
            "\"thermo_count\":%u,\"relay_count\":%u,\"max_simultaneous_relays\":%u,"
            "\"continue_on_zone_trip\":%s,\"safety_tc_type\":%u,\"safety_tc_type_known\":%s,"
-           "\"pc_link_abort_silence_ms\":%.0f,\"heater_window_ms_max\":%.0f,"
+           "\"pc_link_abort_silence_ms\":%s,\"heater_window_ms_max\":%.0f,"
            "\"kiln_volume_l\":%.1f,"
            /* docs/ON_OFF_ZONE.md step 6: the resolved-default numbers
             * zones_config_get_hyst_c()/_min_on_s()/_min_off_s() substitute
@@ -316,7 +318,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
            s_zones.cfg.thermo_count, (unsigned)KILN_IO_RELAY_COUNT, s_zones.cfg.max_simultaneous_relays,
            s_zones.cfg.continue_on_zone_trip ? "true" : "false", live_pico_tc_type,
            live_pico_tc_type_known ? "true" : "false",
-           (double)s_zones.cfg.pc_link_abort_silence_ms, (double)ZONE_HEATER_WINDOW_MS_USE_MAX,
+           F32_EXACT(s_zones.cfg.pc_link_abort_silence_ms), (double)ZONE_HEATER_WINDOW_MS_USE_MAX,
            (double)s_zones.cfg.kiln_volume_dl / 10.0,
            (double)ZONE_HYST_C_DEFAULT, (unsigned)ZONE_MIN_ON_OFF_S_DEFAULT,
            zone_owned_relay_mask(&s_zones.cfg),
@@ -365,17 +367,17 @@ esp_err_t zones_get_handler(httpd_req_t *req)
         zones_json_escape(tp->name, tp_name_escaped, sizeof(tp_name_escaped));
         APPEND(
             "%s{\"index\":%u,\"name\":\"%s\","
-            "\"guard_progress_duty_min\":%.3f,\"guard_progress_window_s\":%.1f,"
-            "\"guard_drift_hysteresis_c\":%.1f,\"guard_frozen_eps_c\":%.3f,"
-            "\"guard_cross_zone_period_s\":%.1f,\"bangbang_hysteresis_c\":%.1f,"
-            "\"cooling_limited_margin_c\":%.1f,\"cooling_limited_hold_s\":%.1f,"
-            "\"ramp_lock_band_c\":%.1f}",
+            "\"guard_progress_duty_min\":%s,\"guard_progress_window_s\":%s,"
+            "\"guard_drift_hysteresis_c\":%s,\"guard_frozen_eps_c\":%s,"
+            "\"guard_cross_zone_period_s\":%s,\"bangbang_hysteresis_c\":%s,"
+            "\"cooling_limited_margin_c\":%s,\"cooling_limited_hold_s\":%s,"
+            "\"ramp_lock_band_c\":%s}",
             p == 0 ? "" : ",", p, tp_name_escaped,
-            (double)tp->guard_progress_duty_min, (double)tp->guard_progress_window_s,
-            (double)tp->guard_drift_hysteresis_c, (double)tp->guard_frozen_eps_c,
-            (double)tp->guard_cross_zone_period_s, (double)tp->bangbang_hysteresis_c,
-            (double)tp->cooling_limited_margin_c, (double)tp->cooling_limited_hold_s,
-            (double)tp->ramp_lock_band_c);
+            F32_EXACT(tp->guard_progress_duty_min), F32_EXACT(tp->guard_progress_window_s),
+            F32_EXACT(tp->guard_drift_hysteresis_c), F32_EXACT(tp->guard_frozen_eps_c),
+            F32_EXACT(tp->guard_cross_zone_period_s), F32_EXACT(tp->bangbang_hysteresis_c),
+            F32_EXACT(tp->cooling_limited_margin_c), F32_EXACT(tp->cooling_limited_hold_s),
+            F32_EXACT(tp->ramp_lock_band_c));
     }
     APPEND("],\"zones\":[");
     for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
@@ -446,17 +448,17 @@ esp_err_t zones_get_handler(httpd_req_t *req)
                                                 &ht_model_dead_time_s) &&
                                   pid_fuzzy_derive_bands(ht_model_k_dc, ht_model_tau_s, NULL, NULL);
         APPEND(
-            "%s{\"index\":%u,\"name\":\"%s\",\"relay_mask\":%u,\"thermo_mask\":%u,\"cal_offset_c\":%.9g,"
-            "\"tc_sheath_tau_s\":%.9g,"
-            "\"pid_kp\":%.9g,\"pid_ki\":%.9g,\"pid_kd\":%.9g,\"max_ramp_c_per_hr\":%.9g,"
-            "\"sanity_rate_c_per_min\":%.9g,\"control_mode\":%u,\"max_temp_c\":%.9g,"
-            "\"min_temp_c\":%.9g,\"heater_window_ms\":%.0f,\"heater_min_on_ms\":%.0f,"
-            "\"heater_min_off_ms\":%.0f,"
-            "\"guard_wrong_dir_window_s\":%.1f,\"guard_wrong_dir_rate_c_per_min\":%.3f,"
-            "\"guard_off_settle_s\":%.1f,\"guard_runaway_rate_c_per_min\":%.3f,"
-            "\"guard_runaway_margin_c\":%.1f,\"guard_drift_period_s\":%.1f,"
-            "\"guard_sensor_fault_debounce_ticks\":%.0f,\"guard_frozen_window_s\":%.1f,"
-            "\"cross_zone_max_delta_c\":%.1f,"
+            "%s{\"index\":%u,\"name\":\"%s\",\"relay_mask\":%u,\"thermo_mask\":%u,\"cal_offset_c\":%s,"
+            "\"tc_sheath_tau_s\":%s,"
+            "\"pid_kp\":%s,\"pid_ki\":%s,\"pid_kd\":%s,\"max_ramp_c_per_hr\":%s,"
+            "\"sanity_rate_c_per_min\":%s,\"control_mode\":%u,\"max_temp_c\":%s,"
+            "\"min_temp_c\":%s,\"heater_window_ms\":%s,\"heater_min_on_ms\":%s,"
+            "\"heater_min_off_ms\":%s,"
+            "\"guard_wrong_dir_window_s\":%s,\"guard_wrong_dir_rate_c_per_min\":%s,"
+            "\"guard_off_settle_s\":%s,\"guard_runaway_rate_c_per_min\":%s,"
+            "\"guard_runaway_margin_c\":%s,\"guard_drift_period_s\":%s,"
+            "\"guard_sensor_fault_debounce_ticks\":%s,\"guard_frozen_window_s\":%s,"
+            "\"cross_zone_max_delta_c\":%s,"
             /* Emitted for every zone whether or not a model exists -- an
              * absent key and a zero would mean the same thing to a client,
              * and always emitting keeps the page's read-back-and-repost
@@ -469,7 +471,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
              * (control_set_zone_limits/_type/_coupling); %.9g is lossless
              * for a float32 (see zones_config_export_canonical()'s own
              * "%.9g" precedent, test_zones_http.c). */
-            "\"model_k_dc\":%.9g,\"model_tau_s\":%.9g,\"model_dead_time_s\":%.9g,"
+            "\"model_k_dc\":%s,\"model_tau_s\":%s,\"model_dead_time_s\":%s,"
             /* tc_type is CONFIG, not a live reading, so it deliberately does
              * NOT go anywhere near kc-live-value on the page -- see
              * zones_page.html's rendering of this field. */
@@ -492,21 +494,21 @@ esp_err_t zones_get_handler(httpd_req_t *req)
              * this back and reposts it as z%u_relaytype (POST side:
              * zones_http_post_parse.c). */
             "\"relay_type\":%u,"
-            "\"fuzzy_strength_pct\":%.2f,\"fuzzy_model_valid\":%s,",
-            i == 0 ? "" : ",", i, name_escaped, z->relay_mask, z->thermo_mask, (double)z->cal_offset_c,
-            (double)z->tc_sheath_tau_s,
-            (double)z->pid_kp, (double)z->pid_ki, (double)z->pid_kd, (double)z->max_ramp_c_per_hr,
-            (double)z->sanity_rate_c_per_min, z->control_mode, (double)z->max_temp_c,
-            (double)z->min_temp_c, (double)z->heater_window_ms, (double)z->heater_min_on_ms,
-            (double)z->heater_min_off_ms,
-            (double)z->guard_wrong_dir_window_s, (double)z->guard_wrong_dir_rate_c_per_min,
-            (double)z->guard_off_settle_s, (double)z->guard_runaway_rate_c_per_min,
-            (double)z->guard_runaway_margin_c, (double)z->guard_drift_period_s,
-            (double)z->guard_sensor_fault_debounce_ticks, (double)z->guard_frozen_window_s,
-            (double)z->cross_zone_max_delta_c, (double)z->model_k_dc,
-            (double)z->model_tau_s, (double)z->model_dead_time_s, z->tc_type, z->ct_mask,
+            "\"fuzzy_strength_pct\":%s,\"fuzzy_model_valid\":%s,",
+            i == 0 ? "" : ",", i, name_escaped, z->relay_mask, z->thermo_mask, F32_EXACT(z->cal_offset_c),
+            F32_EXACT(z->tc_sheath_tau_s),
+            F32_EXACT(z->pid_kp), F32_EXACT(z->pid_ki), F32_EXACT(z->pid_kd), F32_EXACT(z->max_ramp_c_per_hr),
+            F32_EXACT(z->sanity_rate_c_per_min), z->control_mode, F32_EXACT(z->max_temp_c),
+            F32_EXACT(z->min_temp_c), F32_EXACT(z->heater_window_ms), F32_EXACT(z->heater_min_on_ms),
+            F32_EXACT(z->heater_min_off_ms),
+            F32_EXACT(z->guard_wrong_dir_window_s), F32_EXACT(z->guard_wrong_dir_rate_c_per_min),
+            F32_EXACT(z->guard_off_settle_s), F32_EXACT(z->guard_runaway_rate_c_per_min),
+            F32_EXACT(z->guard_runaway_margin_c), F32_EXACT(z->guard_drift_period_s),
+            F32_EXACT(z->guard_sensor_fault_debounce_ticks), F32_EXACT(z->guard_frozen_window_s),
+            F32_EXACT(z->cross_zone_max_delta_c), F32_EXACT(z->model_k_dc),
+            F32_EXACT(z->model_tau_s), F32_EXACT(z->model_dead_time_s), z->tc_type, z->ct_mask,
             z->timing_profile, normal_measured ? "true" : "false", (double)normal_a,
-            z->relay_type, (double)z->fuzzy_strength_pct, fuzzy_model_valid ? "true" : "false");
+            z->relay_type, F32_EXACT(z->fuzzy_strength_pct), fuzzy_model_valid ? "true" : "false");
         /* docs/ON_OFF_ZONE.md step 6 (ZONES_CFG_VERSION 22->23's
          * zone_type/failsafe_state/hyst_c/min_on_s/min_off_s, unused by any
          * consumer until this pass): always emitted, same always-emit/
@@ -517,9 +519,9 @@ esp_err_t zones_get_handler(httpd_req_t *req)
          * shows what is actually stored, and separately renders the
          * resolved default (2.0 C / 30 s) for an operator who has not yet
          * set one. */
-        APPEND("\"zone_type\":%u,\"failsafe_state\":%s,\"hyst_c\":%.3f,"
+        APPEND("\"zone_type\":%u,\"failsafe_state\":%s,\"hyst_c\":%s,"
                "\"min_on_s\":%u,\"min_off_s\":%u,",
-               z->zone_type, z->failsafe_state ? "true" : "false", (double)z->hyst_c,
+               z->zone_type, z->failsafe_state ? "true" : "false", F32_EXACT(z->hyst_c),
                (unsigned)z->min_on_s, (unsigned)z->min_off_s);
         /* ZONES_CFG_VERSION 14->15 (PID_EXPANSION_PLAN.md 3.2 follow-up): the
          * coupling identification's own diagonal cell -- see zone_cfg_t::
@@ -527,7 +529,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
          * emit/read-back-and-repost reasoning as fuzzy_strength_pct/
          * coupling_c%u above. %.9g (2026-09-28) matches model_k_dc's own
          * precision -- same unit, same small-gain-zone concern, same fix. */
-        APPEND("\"coupling_diag_k_dc\":%.9g,", (double)z->coupling_diag_k_dc);
+        APPEND("\"coupling_diag_k_dc\":%s,", F32_EXACT(z->coupling_diag_k_dc));
         /* ZONES_CFG_VERSION 16->17 (PID_EXPANSION_PLAN.md sec 3.6d): the
          * terminal ease-off taper window multiplier, now per-zone -- was a
          * single top-level "ease_off_window_mult" key applied to every zone
@@ -541,7 +543,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
          * silence_ms's own 0 uses above. Always emitted, same always-emit/
          * read-back-and-repost reasoning as coupling_diag_k_dc/model_k_dc
          * above. */
-        APPEND("\"ease_off_window_mult\":%.3f,", (double)z->ease_off_window_mult);
+        APPEND("\"ease_off_window_mult\":%s,", F32_EXACT(z->ease_off_window_mult));
         /* ZONES_CFG_VERSION 17->18 (PID_EXPANSION_PLAN.md sec 3.6d /
          * PER_ZONE_TARGET_DESIGN_STUDY.md option (b)): the per-zone
          * approach-rate cap -- z%u_approachratecap on the POST side
@@ -552,7 +554,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
          * zones_config_get_approach_rate_cap_c_per_hr()'s own comment for
          * why 0 is answered verbatim, not substituted). Always emitted, same
          * always-emit/read-back-and-repost reasoning as every field above. */
-        APPEND("\"approach_rate_cap_c_per_hr\":%.3f,", (double)z->approach_rate_cap_c_per_hr);
+        APPEND("\"approach_rate_cap_c_per_hr\":%s,", F32_EXACT(z->approach_rate_cap_c_per_hr));
         /* ZONES_CFG_VERSION 18->19 (PID_EXPANSION_PLAN.md sec 3.6g): the
          * fuzzy-PID membership-band widths -- z%u_errorband/z%u_rateband on
          * the POST side (parse_zone_fields()). Emits the RAW stored value
@@ -562,8 +564,8 @@ esp_err_t zones_get_handler(httpd_req_t *req)
          * zones_config_get_error_band_c()'s own comment). Always emitted,
          * same always-emit/read-back-and-repost reasoning as every field
          * above. */
-        APPEND("\"error_band_c\":%.3f,\"rate_band_c_per_s\":%.4f,",
-               (double)z->error_band_c, (double)z->rate_band_c_per_s);
+        APPEND("\"error_band_c\":%s,\"rate_band_c_per_s\":%s,",
+               F32_EXACT(z->error_band_c), F32_EXACT(z->rate_band_c_per_s));
         /* ZONES_CFG_VERSION 21->22 (docs/audits/consumer_without_producer_
          * 2026-09-06.md finding 1): guard 1's arrival band --
          * z%u_progressband on the POST side (parse_zone_fields()). Emits
@@ -573,7 +575,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
          * default", see zones_config_get_progress_band_c()'s own comment).
          * Always emitted, same always-emit/read-back-and-repost reasoning
          * as every field above. */
-        APPEND("\"progress_band_c\":%.3f,", (double)z->progress_band_c);
+        APPEND("\"progress_band_c\":%s,", F32_EXACT(z->progress_band_c));
         /* 2026-08-30 (ZONES_CFG_VERSION 10->11): the coupling row, one
          * indexed key per cell (z%u_coupling_c%u is the matching POST-side
          * wire name -- see parse_zone_fields()) rather than a JSON array, so
@@ -585,7 +587,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
          * model_k_dc/timing_profile above. %.9g (2026-09-28), same fix as
          * model_k_dc/coupling_diag_k_dc above. */
         for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
-            APPEND("\"coupling_c%u\":%.9g,", j, (double)z->coupling_coeff[j]);
+            APPEND("\"coupling_c%u\":%s,", j, F32_EXACT(z->coupling_coeff[j]));
         }
         /* ZONES_CFG_VERSION 11->12's coupling_tau_s[]/coupling_dead_time_s[]
          * MOVED to GET /api/zones_diag (docs/audits/
@@ -658,7 +660,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
          * min_off_s above use, and the same reason: a page that reads this
          * back and reposts it untouched must see the operator's own choice,
          * not this endpoint's guess at what the sum implies. */
-        APPEND("\"coil_power_w\":%.2f,", (double)z->coil_power_w);
+        APPEND("\"coil_power_w\":%s,", F32_EXACT(z->coil_power_w));
         /* docs/ARCHITECTURE_DECISIONS.md#zones-page-clean-up-info-disclosure-schema-v20-v21-chartjs (ZONES_CFG_VERSION 20->21): emits both
          * forms. "settings_source_groups" is the real, current per-group
          * data -- one key per SRC_GROUP_NAMES entry, current page's own

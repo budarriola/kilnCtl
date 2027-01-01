@@ -1056,6 +1056,35 @@ static void test_build_json_set_param_includes_value(void)
     TEST_CHECK(strstr(json, "\"value\":1300") != NULL, "the real value is present");
 }
 
+// WIZ-A1 HIGH-1: a page posts an untouched value back as printed. The ceiling 2350 F = 1287.77783 C must come back as the same float,
+// or the two limits differ and the controller keeps the heaters off (safety_ceiling_match).
+static void test_build_json_f32_value_reads_back_exactly(void)
+{
+    TEST_SECTION("build_commissioning_json -- a float parameter prints so that it reads back to the same float (WIZ-A1)");
+    static const float ceilings[] = { 1287.77783f, 1315.55554f, 1300.0f, 1355.0f, 1372.0f, 1204.44446f, 0.0199999996f };
+    for (size_t i = 0; i < sizeof(ceilings) / sizeof(ceilings[0]); i++) {
+        reset_all();
+        s_stub_params[0].param_id = 0x0104;
+        s_stub_params[0].name = "abs_max_temp_c";
+        s_stub_params[0].type = KILNLINK_PARAM_TYPE_F32;
+        s_stub_params[0].set = true;
+        s_stub_params[0].value.f32_val = ceilings[i];
+        safety_cfg_http_snapshot_t snap = {0};
+        snap.unset_reliable = true;
+        static char json[SAFETY_CFG_JSON_MAX];
+        TEST_CHECK(build_commissioning_json(&snap, json, sizeof(json)) > 0, "JSON built successfully");
+        const char *v = strstr(json, "\"value\":");
+        TEST_CHECK(v != NULL, "the value is present");
+        if (!v) continue;
+        float back = strtof(v + 8, NULL);
+        TEST_CHECK(memcmp(&back, &ceilings[i], sizeof(float)) == 0, "the printed ceiling reads back to the same float");
+    }
+    /* The rounded 6-digit text of 1287.77783 is a DIFFERENT float: the old output could not have passed this. */
+    float rounded = strtof("1287.78", NULL);
+    float exact = 1287.77783f;
+    TEST_CHECK(memcmp(&rounded, &exact, sizeof(float)) != 0, "sanity: 1287.78 is not the same float as 1287.77783");
+}
+
 // 2026-09-10: "last_diff" is the decoded field-by-field diff of the most
 // recent safety_cfg_store refetch (docs/audits/safety_config_crc_seq_2026-09-
 // 10.md's recommended follow-up to the config-CRC investigation, same idea as
@@ -4134,6 +4163,7 @@ int main(void)
     test_build_json_last_diff_empty_when_nothing_changed();
     test_build_json_fault_edges_render();
     test_build_json_worst_case_fits();
+    test_build_json_f32_value_reads_back_exactly();
     test_build_json_borrowed_unknown();
     test_build_json_borrowed_known_true_with_zone();
     test_build_json_borrowed_known_true_zone_unknown();

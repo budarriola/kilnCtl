@@ -8,7 +8,7 @@
 #   3. node: drive_blank.mjs (blank board and after the real factory reset: first zone save, one and three zones),
 #      drive_wizard.mjs (blank board to an accepted start, CT / no CT / safety TC as a zone, reload, double click),
 #      drive_totp.mjs (two-factor and forgotten password with a real HMAC-SHA1 code and a synced clock);
-#   4. only when Microsoft Edge is installed (and not -SkipBrowser): comma_field.mjs (events, undo, paste in headless Edge) and page_save_guard.mjs (the real timings page: a number that reads two ways is never left out of a save).
+#   4. only when Microsoft Edge is installed (and not -SkipBrowser): comma_field.mjs (events, undo, paste in headless Edge) and page_save_guard.mjs (the real timings page: a number that reads two ways is never left out of a save), walk_blank.mjs (the real wizard page from a blank kiln to "Setup complete": one zone in F, three zones in F with one on the safety thermocouple and the unit used without a reload, two zones plus an on/off zone in C) and walk_configured.mjs (a set-up kiln: Save in every step untouched leaves the store bit-identical and the ceiling equal; interrupted and resumed).
 # Limits: the executor in the host program is a stand-in (applies the readiness interlock, then says "running"); the Pico is
 # a model with every no-safe-default field unset (see wizdrive_pico_fake.c). Target budget: under 2 minutes.
 # Exit: 0 pass, 1 fail, 3 SKIP (node or the MSVC build tools missing).
@@ -54,15 +54,28 @@ try {
         @{ n = 'two-factor / forgotten password'; a = @((Join-Path $wiz 'drive_totp.mjs'), $exe) }
     )
     $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
-    if (-not $SkipBrowser -and (Test-Path $edge)) { $runs += @{ n = 'comma field in Edge'; a = @((Join-Path $wiz 'comma_field.mjs')) }; $runs += @{ n = 'real timings page save guard in Edge'; a = @((Join-Path $wiz 'page_save_guard.mjs')) } }
+    if (-not $SkipBrowser -and (Test-Path $edge)) { $runs += @{ n = 'comma field in Edge'; a = @((Join-Path $wiz 'comma_field.mjs')) }; $runs += @{ n = 'real timings page save guard in Edge'; a = @((Join-Path $wiz 'page_save_guard.mjs')) }; $runs += @{ n = 'setup wizard walks in Edge: blank kiln (one zone F, three zones F, on/off zone C)'; a = @((Join-Path $wiz 'walk_blank.mjs'), $exe) }; $runs += @{ n = 'setup wizard walks in Edge: set-up kiln untouched saves, interrupted and resumed'; a = @((Join-Path $wiz 'walk_configured.mjs'), $exe) }; $runs += @{ n = 'setup wizard walks in Edge: next button, leaving, time zone, emergency stop, wording scan'; a = @((Join-Path $wiz 'walk_comfort.mjs'), $exe) } }
     else { Write-Output 'note: Edge not used (not installed or -SkipBrowser); the browser part is skipped.' }
+    # The runs are independent (each starts its own host program on a free port with its own settings folder, each browser run
+    # its own Edge profile and debugging port), so they run side by side: the longest walk sets the time, not the sum.
     $failed = @()
+    $procs = @()
+    $idx = 0
     foreach ($r in $runs) {
-        $out = & node @($r.a) 2>&1 | Out-String
-        $code = $LASTEXITCODE
+        $idx++
+        $o = Join-Path $OutDir ("run$idx.out")
+        $e = Join-Path $OutDir ("run$idx.err")
+        $p = Start-Process -FilePath $node.Source -ArgumentList $r.a -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+        $null = $p.Handle   # keeps the exit code readable after the process ended
+        $procs += @{ r = $r; p = $p; o = $o; e = $e }
+    }
+    foreach ($x in $procs) {
+        $x.p.WaitForExit()
+        $code = $x.p.ExitCode
+        $out = ((Get-Content -Raw $x.o -ErrorAction SilentlyContinue) + (Get-Content -Raw $x.e -ErrorAction SilentlyContinue))
         $tail = ($out -split "`r?`n" | Where-Object { $_ -match '^(FAIL|PASS|NOTE|test_number_comma|[0-9]+ FAILED|EXCEPTION)' }) -join "`n"
-        if ($code -ne 0) { $failed += $r.n; Write-Output ("FAIL: " + $r.n); Write-Output $tail; Write-Output ($out -split "`r?`n" | Select-Object -Last 15) }
-        else { Write-Output ("ok: " + $r.n); if ($tail) { Write-Output $tail } }
+        if ($code -ne 0) { $failed += $x.r.n; Write-Output ("FAIL: " + $x.r.n); Write-Output $tail; Write-Output ($out -split "`r?`n" | Select-Object -Last 15) }
+        else { Write-Output ("ok: " + $x.r.n); if ($tail) { Write-Output $tail } }
     }
     $total = [int]((Get-Date) - $t0).TotalSeconds
     Write-Output ("total {0} s (build {1} s)" -f $total, [int]($t1 - $t0).TotalSeconds)

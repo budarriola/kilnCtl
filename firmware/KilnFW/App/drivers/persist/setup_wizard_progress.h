@@ -55,7 +55,8 @@
 // state survives all the shifts (see setup_wizard_progress.c's
 // remap_drop_index() and the version-specific migrate functions built on
 // it); only whatever was recorded for a removed step itself is discarded,
-// never anything else.
+// never anything else. Version 7 (2026-12-31) APPENDS step 11 ("Emergency stop") at the tail: a v6 blob loads with
+// its 11 records unchanged and step 11 pending (the page takes that step's state from readiness until the user saves it).
 #ifndef KILNCTL_SETUP_WIZARD_PROGRESS_H
 #define KILNCTL_SETUP_WIZARD_PROGRESS_H
 
@@ -78,14 +79,14 @@ extern "C" {
 // rejected it with "step out of range"; found 2026-09-18 against the live
 // bench board). setup_wizard_step_count_mirror_drift_check.py pins these two
 // counts against each other so this cannot happen again silently.
-#define SETUP_WIZARD_STEP_COUNT 11
+#define SETUP_WIZARD_STEP_COUNT 12
 
 // Step-numbering layout the page and POST /api/setup/progress agree on. Every progress POST must carry
 // `layout=<this>`; a missing or different value (a tab opened before a step renumbering) is refused with 409, so a
 // stale page can never mark the wrong step. Bump it with every change that renumbers steps (equal to
 // SETUP_WIZARD_PROGRESS_VERSION today, but a separate constant: the page mirrors it as SETUP_WIZARD_LAYOUT and
 // setup_wizard_step_count_mirror_drift_check.py pins the two).
-#define SETUP_WIZARD_LAYOUT 6
+#define SETUP_WIZARD_LAYOUT 7
 
 /* cfg_fs relative path of the progress file (kiln-scope factory reset names it). */
 #define SETUP_WIZARD_PROGRESS_FILE_PATH "setup_wiz.bin"

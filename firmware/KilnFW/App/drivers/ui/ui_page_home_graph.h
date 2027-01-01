@@ -415,7 +415,7 @@ ui_home_notice_t ui_page_home_notice_pick(bool trip_strip_shown, bool safety_sil
 /* LCDFIX 5: the two new lines, at most 55 characters (the silent line says "Cooling, 262 C" after it while the kiln cools: both facts in the one line) (the strip's safe length), no scrolling. Silent: the safety processor has sent nothing fresh (idle or running; a runtime notice, not a setup item).
  * Setup: first setup is not finished AND a Start would be refused for it; it points to the web page, where the setup is. Both return the length, 0 and nothing written without a buffer. */
 size_t ui_page_home_safety_silent_text(bool cooling, int hot_disp, const char *unit_suffix, char *out, size_t out_cap);
-size_t ui_page_home_setup_text(char *out, size_t out_cap);
+size_t ui_page_home_setup_text(const char *ip, char *out, size_t out_cap); /* ip: the board's address on the network or NULL/"" (then the line says "Use the web page") */
 /* LCDFIX 5: debounce for the silent line: a link that is silent for this many refresh ticks in a row (the first seconds after boot are not "silent"). */
 #define UI_PAGE_HOME_SAFETY_SILENT_TICKS 3u
 bool ui_page_home_safety_silent_visible(bool unknown_now, uint8_t *tick_count);

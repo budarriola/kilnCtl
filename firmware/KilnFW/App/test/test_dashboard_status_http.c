@@ -839,6 +839,61 @@ static void test_status_unassigned_channel_flag(void)
     memset(s_fake_status.channels, 0, sizeof(s_fake_status.channels));
 }
 
+/* The wizard page (test_setup_wizard.js) reads the live temperature from channels[] and safety_temp_c. This test pins the
+ * serializer's real output for a fixed status against test/fixtures/status_live_temps.json, and the node test loads the same
+ * file, so the page test can never use a hand-made shape. Set STATUS_FIXTURE_WRITE=1 to rewrite the file. */
+static void test_status_live_temps_match_fixture(void)
+{
+    TEST_SECTION("dashboard_status_get_handler -- channels[] and safety_temp_c match the committed fixture");
+    httpd_req_t req;
+    reset_fake_status_with_known_build_identity();
+    stub_headers_reset();
+    s_fake_status.thermo_ready = true;
+    s_fake_status.channel_count = 3;
+    const float temps[3] = {21.5f, 823.4f, 1001.25f};
+    for (int i = 0; i < 3; i++) {
+        s_fake_status.channels[i].channel = (uint8_t)i;
+        s_fake_status.channels[i].valid = (i != 2);
+        s_fake_status.channels[i].temp_c = temps[i];
+        s_fake_status.channels[i].cj_c = 24.0f;
+        s_fake_status.channels[i].fault_status = (i == 2) ? 1 : 0;
+    }
+    s_fake_status.safety_temp_valid = true;
+    s_fake_status.safety_temp_c = 815.5f;
+    memset(&req, 0, sizeof(req));
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "handler returns ESP_OK");
+    char got[2048];
+    const char *a = strstr(s_last_resp_body, "\"channels\":[");
+    const char *aend = a ? strchr(a, ']') : NULL;
+    const char *b = strstr(s_last_resp_body, "\"safety_temp_c\":");
+    const char *bend = b ? b + strcspn(b, ",}") : NULL;
+    TEST_CHECK(a && aend && b && bend, "channels[] and safety_temp_c are present");
+    if (a && aend && b && bend) {
+        snprintf(got, sizeof(got), "{%.*s,%.*s}", (int)(aend + 1 - a), a, (int)(bend - b), b);
+        char fixture[500];
+        snprintf(fixture, sizeof(fixture), "%s", __FILE__);
+        char *slash = strrchr(fixture, '\\');
+        char *slash2 = strrchr(fixture, '/');
+        if (slash2 > slash) slash = slash2;
+        snprintf(slash != NULL ? slash + 1 : fixture, sizeof(fixture) - (size_t)(slash != NULL ? slash + 1 - fixture : 0), "fixtures/status_live_temps.json");
+        if (getenv("STATUS_FIXTURE_WRITE") != NULL) {
+            FILE *w = fopen(fixture, "wb");
+            if (w) { fputs(got, w); fclose(w); }
+        }
+        char want[2048] = {0};
+        FILE *f = fopen(fixture, "rb");
+        size_t n = f ? fread(want, 1, sizeof(want) - 1, f) : 0;
+        if (f) fclose(f);
+        want[n] = '\0';
+        while (n > 0 && (want[n - 1] == '\n' || want[n - 1] == '\r')) want[--n] = '\0';
+        TEST_CHECK(f != NULL && strcmp(got, want) == 0, "the serializer output equals the committed fixture (the wizard page test loads it)");
+    }
+    s_fake_status.thermo_ready = false;
+    s_fake_status.channel_count = 0;
+    s_fake_status.safety_temp_valid = false;
+    memset(s_fake_status.channels, 0, sizeof(s_fake_status.channels));
+}
+
 static void test_status_j7_ride_fields(void)
 {
     TEST_SECTION("dashboard_status_get_handler -- j7drop: drdy_provider and j7_ride_ready are emitted, each for both values");
@@ -899,6 +954,7 @@ static void run_test_dashboard_status_http(void)
     test_status_cooling_object_public_and_complete();
     test_status_unassigned_channel_flag();
     test_status_j7_ride_fields();
+    test_status_live_temps_match_fixture();
     test_status_swap_boot_fault_kind_not_truncated();
     test_status_factory_reset_in_flight_field();
     test_status_cfg_fs_format_pending_field();

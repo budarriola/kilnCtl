@@ -29,7 +29,7 @@ NVS_KEY_LEN_CHECK(NVS_PARTITION);
 NVS_KEY_LEN_CHECK(NVS_NAMESPACE);
 NVS_KEY_LEN_CHECK(NVS_KEY_PROGRESS);
 
-#define SETUP_WIZARD_PROGRESS_VERSION 6u
+#define SETUP_WIZARD_PROGRESS_VERSION 7u
 
 /* Historical on-disk step count for the v1 and v2 blob layouts below --
  * FROZEN at 13, deliberately never tied to the live SETUP_WIZARD_STEP_COUNT
@@ -73,6 +73,9 @@ NVS_KEY_LEN_CHECK(NVS_KEY_PROGRESS);
  * above: SETUP_WIZARD_STEP_COUNT itself moved on (to 11) when "CT mapping
  * verification" was merged into step 7. */
 #define SETUP_WIZARD_LEGACY_V5_STEP_COUNT 12u
+
+/* Legacy v6 (11 steps, 2026-12-13..2026-12-31): step 11 ("Emergency stop") did not exist. */
+#define SETUP_WIZARD_LEGACY_V6_STEP_COUNT 11u
 
 /* Index of "CT mapping verification" in the v5 numbering: dropped 2026-12-13
  * (merged into step 7, "Safety processor & current-sensing commissioning").
@@ -184,8 +187,19 @@ _Static_assert(sizeof(setup_wizard_progress_v5_legacy_t) ==
                    4 + SETUP_WIZARD_LEGACY_V5_STEP_COUNT * (8 + SETUP_WIZARD_NOTE_MAX),
                "setup_wizard_progress_v5_legacy_t layout changed");
 
-/* ---- version 6 (current): same per-step record, SETUP_WIZARD_STEP_COUNT
- * (11) steps -- 2026-12-13 merged "CT mapping verification" into step 7 and
+/* ---- version 6 (legacy): 11 steps, no emergency stop step. Same per-step record. */
+typedef struct {
+    uint8_t version;
+    uint8_t reserved[3];
+    setup_wizard_step_record_t steps[SETUP_WIZARD_LEGACY_V6_STEP_COUNT];
+} setup_wizard_progress_v6_legacy_t;
+
+_Static_assert(sizeof(setup_wizard_progress_v6_legacy_t) == 4 + SETUP_WIZARD_LEGACY_V6_STEP_COUNT * (8 + SETUP_WIZARD_NOTE_MAX),
+               "setup_wizard_progress_v6_legacy_t layout changed");
+
+/* ---- version 7 (current): same per-step record, SETUP_WIZARD_STEP_COUNT
+ * (12) steps -- step 11 ("Emergency stop") appended at the tail 2026-12-31. The same size as the legacy v5 blob
+ * (also 12 steps): only `version` tells them apart. 2026-12-13 merged "CT mapping verification" into step 7 and
  * shifted every step after it down by one more slot (see remap_drop_index(),
  * merge_ct_verify_into_step7() below and setup_wizard_progress.h's header
  * comment). */
@@ -213,7 +227,7 @@ static void apply_defaults(void)
     }
 }
 
-/* Fills s_steps from a validated current-version (v6, 11-step) blob. */
+/* Fills s_steps from a validated current-version (v7, 12-step) blob. */
 static void adopt_current(const setup_wizard_progress_blob_t *blob)
 {
     for (uint8_t i = 0; i < SETUP_WIZARD_STEP_COUNT; i++) {
@@ -434,6 +448,21 @@ static bool adopt_v5_legacy_migrate(const setup_wizard_progress_v5_legacy_t *blo
     return true;
 }
 
+/* Migrates a validated legacy version-6 (11-step) blob: its records keep their ids; the appended step 11 stays at the
+ * pending default (s_steps must already be at defaults). */
+static bool adopt_v6_legacy_migrate(const setup_wizard_progress_v6_legacy_t *blob)
+{
+    for (uint8_t i = 0; i < SETUP_WIZARD_LEGACY_V6_STEP_COUNT; i++) {
+        s_steps[i].state = (setup_wizard_step_state_t)blob->steps[i].state;
+        s_steps[i].ts = blob->steps[i].ts;
+        memcpy(s_steps[i].note, blob->steps[i].note, SETUP_WIZARD_NOTE_MAX);
+        s_steps[i].note[SETUP_WIZARD_NOTE_MAX - 1] = '\0';
+    }
+    ESP_LOGI(TAG, "migrated setup wizard progress v6 (11 steps) -> v%u (12 steps, emergency stop step appended)",
+             SETUP_WIZARD_PROGRESS_VERSION);
+    return true;
+}
+
 /* Validates every step's own fields regardless of which on-disk version
  * produced them -- a size/version match alone is not enough, the same
  * "field-level range check on top of the size/version check" discipline
@@ -483,9 +512,28 @@ static bool nvs_legacy_load(void)
         return false;
     }
 
-    /* v6 (current, 11-step) is its OWN size -- no legacy blob is byte-identical to it. */
+    /* Legacy v6 (11 steps) is its own size. */
+    if (len == sizeof(setup_wizard_progress_v6_legacy_t)) {
+        const setup_wizard_progress_v6_legacy_t *v6 = (const setup_wizard_progress_v6_legacy_t *)&raw;
+        if (v6->version == 6u &&
+            steps_valid(v6->steps, sizeof(v6->steps[0]), SETUP_WIZARD_LEGACY_V6_STEP_COUNT)) {
+            return adopt_v6_legacy_migrate(v6);
+        }
+        ESP_LOGW(TAG, "stored setup wizard progress blob is v6-legacy-sized but version/fields do not check out -- defaulting");
+        return false;
+    }
+
+    /* v7 (current, 12-step) and legacy v5 (12-step) are BYTE-IDENTICAL in size: `version` tells them apart. */
     if (len == sizeof(setup_wizard_progress_blob_t)) {
         const setup_wizard_progress_blob_t *cur = (const setup_wizard_progress_blob_t *)&raw;
+        if (cur->version == 5u) {
+            const setup_wizard_progress_v5_legacy_t *v5 = (const setup_wizard_progress_v5_legacy_t *)&raw;
+            if (steps_valid(v5->steps, sizeof(v5->steps[0]), SETUP_WIZARD_LEGACY_V5_STEP_COUNT)) {
+                return adopt_v5_legacy_migrate(v5);
+            }
+            ESP_LOGW(TAG, "stored setup wizard progress blob is v5-legacy-sized but fields do not check out -- defaulting");
+            return false;
+        }
         if (cur->version == SETUP_WIZARD_PROGRESS_VERSION &&
             steps_valid(cur->steps, sizeof(cur->steps[0]), SETUP_WIZARD_STEP_COUNT)) {
             adopt_current(cur);
@@ -495,17 +543,6 @@ static bool nvs_legacy_load(void)
         ESP_LOGW(TAG, "stored setup wizard progress blob is %u-step-sized but version/fields do not check out "
                       "(saw version %u, expected %u) -- defaulting",
                  (unsigned)SETUP_WIZARD_STEP_COUNT, (unsigned)cur->version, (unsigned)SETUP_WIZARD_PROGRESS_VERSION);
-        return false;
-    }
-
-    /* Legacy v5 (12 steps, 2026-09-19..2026-12-13): its own size too. */
-    if (len == sizeof(setup_wizard_progress_v5_legacy_t)) {
-        const setup_wizard_progress_v5_legacy_t *v5 = (const setup_wizard_progress_v5_legacy_t *)&raw;
-        if (v5->version == 5u &&
-            steps_valid(v5->steps, sizeof(v5->steps[0]), SETUP_WIZARD_LEGACY_V5_STEP_COUNT)) {
-            return adopt_v5_legacy_migrate(v5);
-        }
-        ESP_LOGW(TAG, "stored setup wizard progress blob is v5-legacy-sized but version/fields do not check out -- defaulting");
         return false;
     }
 
@@ -554,10 +591,11 @@ static bool nvs_legacy_load(void)
     }
 
     ESP_LOGW(TAG, "stored setup wizard progress blob is size %u (recognize v1=%u, v2/v4-legacy=%u, v3-legacy=%u, "
-                  "v5-legacy=%u, v6-current=%u) -- defaulting",
+                  "v5-legacy=%u, v6-legacy=%u, v7-current=%u) -- defaulting",
              (unsigned)len, (unsigned)sizeof(setup_wizard_progress_v1_t),
              (unsigned)sizeof(setup_wizard_progress_v4_legacy_t), (unsigned)sizeof(setup_wizard_progress_v3_legacy_t),
-             (unsigned)sizeof(setup_wizard_progress_v5_legacy_t), (unsigned)sizeof(setup_wizard_progress_blob_t));
+             (unsigned)sizeof(setup_wizard_progress_v5_legacy_t), (unsigned)sizeof(setup_wizard_progress_v6_legacy_t),
+             (unsigned)sizeof(setup_wizard_progress_blob_t));
     return false;
 }
 
@@ -603,6 +641,16 @@ static bool setup_wizard_v5_file_validate(const void *bytes, size_t len)
     }
     const setup_wizard_progress_v5_legacy_t *b = (const setup_wizard_progress_v5_legacy_t *)bytes;
     return b->version == 5u && steps_valid(b->steps, sizeof(b->steps[0]), SETUP_WIZARD_LEGACY_V5_STEP_COUNT);
+}
+
+/* Validator for a cfg file left by a v6 build (11 steps; migrated in setup_wizard_progress_start()). */
+static bool setup_wizard_v6_file_validate(const void *bytes, size_t len)
+{
+    if (!bytes || len != sizeof(setup_wizard_progress_v6_legacy_t)) {
+        return false;
+    }
+    const setup_wizard_progress_v6_legacy_t *b = (const setup_wizard_progress_v6_legacy_t *)bytes;
+    return b->version == 6u && steps_valid(b->steps, sizeof(b->steps[0]), SETUP_WIZARD_LEGACY_V6_STEP_COUNT);
 }
 
 bool setup_wizard_progress_file_validate(const void *bytes, size_t len)
@@ -663,6 +711,37 @@ esp_err_t setup_wizard_progress_start(void)
                 }
             }
             free(f5);
+        }
+    }
+    /* Same for a cfg file left by a v6 build (11 steps, a different size): decode, append the new step pending,
+     * rewrite as v7 at the file's own rev. */
+    {
+        setup_wizard_progress_v6_legacy_t *f6 = persist_scratch_alloc(sizeof(*f6));
+        if (f6 != NULL) {
+            uint32_t f6_rev = 0;
+            bool f6_valid = false;
+            pref_cfg_fs_load_raw_quiet(SETUP_WIZARD_PROGRESS_FILE_PATH, sizeof(*f6), setup_wizard_v6_file_validate,
+                                       f6, &f6_rev, &f6_valid);
+            if (f6_valid) {
+                apply_defaults();
+                nvs_ok = false; /* the older NVS record is superseded by the (newer) v6 file either way */
+                if (adopt_v6_legacy_migrate(f6)) {
+                    nvs_ok = true;
+                    cand_rev = f6_rev;
+                    setup_wizard_progress_blob_t *mig = persist_scratch_alloc(sizeof(*mig));
+                    if (mig != NULL) {
+                        steps_to_blob(mig);
+                        esp_err_t serr = pref_cfg_fs_save(SETUP_WIZARD_PROGRESS_FILE_PATH, mig, sizeof(*mig), f6_rev);
+                        if (serr != ESP_OK) {
+                            ESP_LOGW(TAG, "could not rewrite the v6 progress file as v7: %s", esp_err_to_name(serr));
+                        }
+                        free(mig);
+                    } else {
+                        ESP_LOGW(TAG, "no memory to rewrite the v6 progress file as v7 this boot");
+                    }
+                }
+            }
+            free(f6);
         }
     }
     setup_wizard_progress_blob_t nvs_blob;
