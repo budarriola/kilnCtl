@@ -72,7 +72,7 @@ function wizard(responder) {
       if (!byId.has(id)) byId.set(id, makeEl(id, {}));
       return byId.get(id);
     },
-    createElement: () => makeEl('x', {}), querySelector: () => null, querySelectorAll: () => [],
+    createElement: () => makeEl('x', {}), addEventListener() {}, querySelector: () => null, querySelectorAll: () => [],
     body: makeEl('body', {}), documentElement: makeEl('html', {}),
   };
   const calls = [];
@@ -101,10 +101,10 @@ function wizard(responder) {
 }
 
 async function wizStep7(zonesSecondOk) {
-  let zonesCalls = 0;
+  let ccCalls = 0;
   const w = wizard((url) => {
-    if (url === '/api/safety/commissioning') return jsonResp(200, { params: [], link_up: true, unset_reporting_reliable: true, stale: false });
-    if (url === '/api/zones') { zonesCalls++; return (zonesCalls === 1 || zonesSecondOk) ? jsonResp(200, { thermo_count: 1, zones: [{ max_temp_c: 1000 }] }) : jsonResp(500, {}); }
+    if (url === '/api/safety/commissioning') { ccCalls++; return (ccCalls === 1 || zonesSecondOk) ? jsonResp(200, { params: [], link_up: true, unset_reporting_reliable: true, stale: false }) : jsonResp(500, {}); }
+    if (url === '/api/zones') return jsonResp(200, { thermo_count: 1, zones: [{ max_temp_c: 1000 }] });
     return jsonResp(200, {});
   });
   await w.sandbox.renderStep7();
@@ -118,7 +118,8 @@ async function wizStep7(zonesSecondOk) {
   const before = w.calls.length;
   w.doc.getElementById('step7Save').fire('click');
   await flush();
-  return { errHtml: w.doc.getElementById('step7Err').innerHTML, after: w.calls.slice(before).map((c) => c.url) };
+  return { errHtml: w.doc.getElementById('step7Err').innerHTML, after: w.calls.slice(before).map((c) => c.url),
+    posts: w.calls.slice(before).filter((c) => c.init && c.init.method === 'POST').map((c) => c.url) };
 }
 
 async function wizStep11(user, pass, adminUser, enable) {
@@ -150,14 +151,14 @@ async function wizStep11(user, pass, adminUser, enable) {
   ok(r.posts.length === 1 && /gen=3/.test(r.posts[0].url), 'L-8: discard with a generation posts with ?gen=');
 
   let s = await wizStep7(false);
-  ok(/Could not re-read the zone limits/.test(s.errHtml) && !s.after.includes('/api/safety/commissioning'), 'L-16: unreadable /api/zones refuses step 7 save (calls ' + s.after + ')');
+  ok(/did not answer/.test(s.errHtml) && s.posts.length === 0, 'L-16: an unreadable safety processor refuses the step 7 save and nothing is posted (posts ' + s.posts + ')');
   s = await wizStep7(true);
-  ok(!/Could not re-read/.test(s.errHtml) && s.after.includes('/api/safety/commissioning'), 'L-16: readable zones proceeds to the commit path');
+  ok(!/did not answer/.test(s.errHtml) && s.after.includes('/api/safety/commissioning'), 'L-16: a readable safety processor proceeds to the commit path');
 
   let t = await wizStep11('', 'secret', '', false);
-  ok(/username that goes with this password/.test(t.err) && t.posts.length === 0, 'L-12: password without username refuses, nothing POSTed');
+  ok(/user name that goes with this password/.test(t.err) && t.posts.length === 0, 'L-12: password without username refuses, nothing POSTed');
   t = await wizStep11('newname', '', 'oldname', false);
-  ok(/changed username needs the password/.test(t.err) && t.posts.length === 0, 'L-12: changed username without password refuses');
+  ok(/changed the user name/.test(t.err) && t.posts.length === 0, 'L-12: changed username without password refuses');
   t = await wizStep11('admin', 'secret', 'admin', true);
   ok(t.posts.length >= 1 && t.posts[0].init.body.indexOf('cmd=set_web_password') >= 0, 'L-12: username+password proceeds to POST');
 

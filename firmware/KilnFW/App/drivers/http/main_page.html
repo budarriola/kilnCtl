@@ -3701,15 +3701,36 @@ function limitStartCheck(plannedS) {
   if (window.kcSessionRole !== 'admin' || fit === null || fit <= h) return Promise.resolve({ text: warn, raise: null });
   return window.kcConfirm(warn + ' Raise the limit to ' + limitHText(fit) + ' for it? Cancel keeps the ' + limitHText(h) + ' limit; you can still decide about starting in the next step.', { title: 'Longer than the limit', okLabel: 'Raise to ' + limitHText(fit) })
     .then(function (ok) {
-      return ok ? { text: 'The longest firing will be raised from ' + limitHText(h) + ' to ' + limitHText(fit) + '.', raise: fit } : { text: warn, raise: null };
+      return ok ? { text: 'The longest firing will be raised from ' + limitHText(h) + ' to ' + limitHText(fit) + '.', raise: fit, from: h, raised: false } : { text: warn, raise: null };
     });
 }
 // After the start was confirmed: save the raise first. Resolves true to go on; when it cannot be saved the user decides again.
 function limitRaiseForStart(chk) {
   if (!chk || chk.raise === null) return Promise.resolve(true);
-  return limitPost(chk.raise).then(function () { if (lastExecStatus) lastExecStatus.limit_h = chk.raise; return true; }, function (e) {
+  return limitPost(chk.raise).then(function () { chk.raised = true; if (lastExecStatus) lastExecStatus.limit_h = chk.raise; return true; }, function (e) {
     if (e && e.name === 'AuthCancelled') return false;
     return window.kcConfirm('The limit could not be raised' + (e && e.refused ? ': ' + String(e.message) : '.') + ' The firing would be stopped at the present limit. Start it anyway?', { title: 'Limit not raised', okLabel: 'Start anyway' });
+  });
+}
+// LEFTOVERS-1: the start request got no answer: the board may have started the firing after all, and putting the old limit back would end it early. Read the status first: restore only when no firing runs or pauses;
+// a running firing keeps the raised limit; a status that cannot be read leaves the limit raised and says so.
+function limitRestoreAfterLostStart(chk) {
+  if (!chk || chk.raise === null || !chk.raised) return Promise.resolve(false);
+  return fetch('/api/profile_exec', { __kcCallerHandlesAuth: true }).then(function (r) { return r.ok ? r.json() : null; }).then(function (st) {
+    if (st && typeof st.state === 'string') return (st.state === 'running' || st.state === 'paused') ? false : limitRestoreAfterRefusedStart(chk);
+    throw new Error('no status');
+  }).catch(function () {
+    window.kcAlert('The start got no answer, and the board could not be asked whether the firing runs. The limit stays raised to ' + limitHText(chk.raise) + '.');
+    return false;
+  });
+}
+// LEFTOVERS-1: the board refused the start (or the start failed, or was cancelled after the raise was saved): the old limit goes back, so a refused start leaves the limit as it was.
+function limitRestoreAfterRefusedStart(chk) {
+  if (!chk || chk.raise === null || !chk.raised) return Promise.resolve(false);
+  chk.raised = false;
+  return limitPost(chk.from).then(function () { if (lastExecStatus) lastExecStatus.limit_h = chk.from; return true; }, function () {
+    window.kcAlert('The start was refused, and the limit could not be put back to ' + limitHText(chk.from) + '. Set it again on the dashboard.');
+    return false;
   });
 }
 function renderExec(st) {
@@ -5423,6 +5444,7 @@ function rideThroughNoteHtml(z, runState) {
    refusal links its readiness item as before. */
 function startRefusalHref(item) {
   if (item === 'tc_suspect' || item === 'tc_fault' || item === 'pid_missing') return '/settings/zones';
+  if (item === 'estop_verified') return '/setup#step=11'; /* the emergency stop test is a step of the setup (step 9 in the list) */
   return '/readiness#' + encodeURIComponent(item);
 }
 
@@ -5445,23 +5467,25 @@ var startConfirmPending = false; // TIMELIMIT: the reads below can take 3 s; a s
 function proceedToStart(id, startName) {
   if (startConfirmPending) return;
   startConfirmPending = true;
+  var startChk = null; // LEFTOVERS-1: the start check's answer, for putting the old limit back
   var offLinePromise = (typeof fetchProfileFeas === 'function' ? startWithin(fetchProfileFeas(id), null, START_ADVICE_TIMEOUT_MS) : Promise.resolve(null))
     .then(function (d) { return offZoneStartLine(zonesCache.zones || [], d); }, function () { return ''; });
   var plannedPromise = startAdviceJson('/api/profile_plan?id=' + id)
-    .then(function (p) { return p && typeof p.total_planned_s === 'number' ? p.total_planned_s : null; }, function () { return null; }); // TIMELIMIT
+    .then(function (p) { return p && typeof p.start_planned_s === 'number' ? p.start_planned_s : (p && p.start_planned_s === undefined && typeof p.total_planned_s === 'number' ? p.total_planned_s : null); }, function () { return null; }); // TIMELIMIT: planned from the present kiln temperature (LEFTOVERS-1)
   offLinePromise.then(function (offLine) {
-  return plannedPromise.then(limitStartCheck).then(function (chk) {
+  return plannedPromise.then(limitStartCheck).then(function (chk) { startChk = chk;
   return window.kcConfirm('Start firing "' + startName + '" now? This energises the heaters and will run for hours.' + (offLine ? ' ' + offLine : '') + (chk.text ? '\n\n' + chk.text : '')).then(function (ok) { return ok ? limitRaiseForStart(chk) : false; }); }); }).then(function (ok) { startConfirmPending = false; return ok; }, function () { startConfirmPending = false; return false; }).then(function (ok) {
     if (!ok) return;
     // Extra confirmation on top of the normal one above, only when the task-
     // watchdog panic is currently disabled (dev/bench mode).
     (lastWatchdogPanicDisabled ? window.kcConfirm(WATCHDOG_CFG_FIRING_WARNING_JS) : Promise.resolve(true)).then(function (ok2) {
-      if (!ok2) return;
+      if (!ok2) { limitRestoreAfterRefusedStart(startChk); return; }
       fetch('/api/profile_exec/start', {
         method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: 'id=' + id,
       }).then(function (r) { return r.json(); }).then(function (result) {
         if (result.ok === false) {
+          limitRestoreAfterRefusedStart(startChk); // LEFTOVERS-1
           // THE READINESS FIRING INTERLOCK (2026-09-09,
           // App/drivers/safety/readiness_gate.h). Four checklist items --
           // safety_trip, recovery_mode, crash_report, estop_verified -- now
@@ -5493,6 +5517,7 @@ function proceedToStart(id, startName) {
         }
         pollExec();
       }).catch(function (err) {
+        limitRestoreAfterLostStart(startChk); // LEFTOVERS-1
         // Was a bare `.catch(pollExec)`: a non-JSON error body threw here and
         // the operator saw the Start button do absolutely nothing. The start
         // routes' own refusals (recovery mode included) are JSON 409s,
@@ -7253,13 +7278,18 @@ function costRemainingS() {
   if (at && Number(at.est_remaining_s) > 0) return Number(at.est_remaining_s);
   return null;
 }
+// LEFTOVERS-2: a blocking relay/vent/fan step (the executor reports its minutes left in dwell_remaining_s while dwelling is false, as for no ramp).
+function costInRelayStep() {
+  var ex = lastExecForCost;
+  return !!ex && ex.state === 'running' && ex.dwelling === false && Number(ex.dwell_remaining_s) > 0 && Number(ex.dwell_remaining_s) < 4e9;
+}
 function renderCostCard() {
   var card = document.getElementById('costCard');
   if (!costRun && !costRunFailed) return; // nothing yet: no "not available" flash on page load
-  var rem = costRemainingS(), key = [costRunSeq, costRatesSeq, costRatesOk, costTz, rem === null ? -1 : Math.round(rem / 60), costRunFailed].join('|');
+  var rem = costRemainingS(), key = [costRunSeq, costRatesSeq, costRatesOk, costTz, rem === null ? -1 : Math.round(rem / 60), costRunFailed, costInRelayStep()].join('|');
   if (key === costShown) return; // same inputs: skip the pricing
   var res = { lines: ['Cost not available.'], link: false, note: '' };
-  if (costRun && !costRunFailed) { try { res = window.kcRunCostText(window.kcRunCost(costRun, costRatesOk ? costRates : null, costRunNowMs, rem, costTz)); } catch (e) { /* malformed answer: not available */ } }
+  if (costRun && !costRunFailed) { try { res = window.kcRunCostText(window.kcRunCost(costRun, costRatesOk ? costRates : null, costRunNowMs, rem, costTz, costInRelayStep())); } catch (e) { /* malformed answer: not available */ } }
   card.hidden = false;
   document.getElementById('costLines').innerHTML = res.lines.map(function (l) { return '<div>' + window.kcEscapeHtml(l) + '</div>'; }).join('');
   var note = document.getElementById('costNote'); note.textContent = res.note; note.hidden = !res.note;

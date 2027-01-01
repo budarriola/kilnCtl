@@ -1184,7 +1184,7 @@ var TC_TYPES = [
   { code: 0, name: 'Type B', min: 0, max: 1820, note: 'highest range; no CJ compensation below {~50}' },
   { code: 1, name: 'Type E', min: -200, max: 900, note: 'highest output signal of any type' },
   { code: 2, name: 'Type J', min: -40, max: 750, note: 'iron leg corrodes above {~500} in open air' },
-  { code: 3, name: 'Type K', min: -200, max: 1350, note: 'general purpose -- what this kiln ships with' },
+  { code: 3, name: 'Type K', min: -200, max: 1372, note: 'general purpose -- what this kiln ships with' },
   { code: 4, name: 'Type N', min: -200, max: 1300, note: 'more stable than K at high temp, less common' },
   { code: 5, name: 'Type R', min: -50, max: 1760, note: 'platinum/rhodium, for high-fire kilns' },
   { code: 6, name: 'Type S', min: -50, max: 1760, note: 'platinum/rhodium, for high-fire kilns' },
@@ -2018,6 +2018,11 @@ function renderInheritedSummaryText(div, terminalIdx, directSrcIdx) {
       : (ctlTermIdx === zi ? " (this zone's own control). Read-only here -- switch this zone to Custom below to edit its control."
         : ' (control from zone ' + (ctlTermIdx + 1) + '). Read-only here -- edit it on zone ' + (terminalIdx + 1) +
           ' (control on zone ' + (ctlTermIdx + 1) + '), or switch this zone to Custom below.'));
+  /* LEFTOVERS-1 (OFFSETWARN): this zone's own calibration offset (per sensor, never inherited: Save posts the field of its own hidden stack) is still over 25 C
+     with its fields hidden: the same note as beside the field. */
+  var calEl = !selfJ7 && div.querySelector('.customStack .cal');
+  var calNote = (calEl && window.kcCalOffset && window.kcUnit) ? window.kcCalOffset.note(window.kcUnit.readInput(calEl, 'delta')) : '';
+  if (calNote) summary.textContent += ' This zone: ' + calNote;
 }
 
 // Shows/hides the read-only summary vs the editable .customStack for zone k
@@ -4114,11 +4119,23 @@ document.getElementById('azStartBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
   if (body === null) { st.textContent = 'Choose a test level from the list.'; return; }
   var azBtn = document.getElementById('azStartBtn');
+  /* WIZ-B M1: every start (this page, the setup wizard links here) asks first: it heats the kiln for hours. Cancel starts nothing. */
+  if (atAsking) return;
+  var azSel = document.getElementById('azTTest');
+  var azLevel = (azSel && azSel.value !== '' && azSel.selectedOptions && azSel.selectedOptions[0]) ? azSel.selectedOptions[0].textContent.trim() : 'the test level chosen for this kiln';
+  atAskConfirm(AZ_START_TEXT.replace('{level}', azLevel), { title: 'Start autotune', okLabel: 'The kiln is empty, start' }).then(function (ok) {
+    if (ok === 'unavailable') { st.textContent = 'The question could not be shown, so nothing was started. Reload this page and try again.'; return; }
+    if (ok !== true) { st.textContent = 'Cancelled. Nothing was started.'; return; }
+    azStartNow(body, st, azBtn);
+  });
+});
+var AZ_START_TEXT = 'This heats your kiln to {level} and takes several hours. The kiln must be empty except for shelves and posts, the lid closed, and you nearby. Start the autotune?';
+function azStartNow(body, st, azBtn) {
   azBtn.disabled = true; /* L3: no second start while the POST is in flight */
   fetch('/api/autotune/start', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
     .then(function (r) { return r.text().then(function (t) { if (r.ok) { azStartWarn = azStartWarning(t); window.kcRunStarted(azStartWarn, window.kcRunNav, 'autotune'); return; } azBtn.disabled = false; azStartWarn = ''; st.textContent = azErrorText(r.status, t, 'Start'); }); })
     .catch(function (err) { azBtn.disabled = false; if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return; st.textContent = 'Start failed: could not reach the board.'; });
-});
+}
 /* Stopping an autotune asks first (the themed kcConfirm modal). One dialog at a time: a second click while it is open does nothing.
    After OK the plain abort is posted straight away: with no run active the board answers "ok: no run active" and changes nothing (only a
    dismiss=1 body erases a result), so no re-check is needed and the report comes from the board's reply. If kcConfirm is missing or throws,

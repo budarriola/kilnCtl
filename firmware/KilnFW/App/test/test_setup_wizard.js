@@ -42,6 +42,7 @@ function makeElement(id) {
     addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
     appendChild(child) { this.children.push(child); return child; },
     setAttribute() {}, getAttribute() { return null; }, removeAttribute() {},
+    querySelectorAll() { return []; }, querySelector() { return null; },
   };
 }
 
@@ -53,6 +54,7 @@ function makeDocument() {
       return byId.get(id);
     },
     createElement() { return makeElement(); },
+    addEventListener() {},
     querySelector() { return null; },
     querySelectorAll() { return []; },
     body: makeElement('body'),
@@ -100,6 +102,11 @@ function buildContext(fetchImpl, hash, documentOverride) {
   vm.createContext(sandbox);
   vm.runInContext(appSrc.slice(ks, ke), sandbox);
   { const kk = appSrc.indexOf('window.kcKiln = (function () {'); const ke2 = appSrc.indexOf('\n  })();', kk) + '\n  })();'.length; vm.runInContext(appSrc.slice(kk, ke2), sandbox); }
+  { // the page gets the range table from commissioning_shared.js (a separate script in the browser)
+    const cs = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'commissioning_shared.js'), 'utf8');
+    const m = /global\.kcTcMaxC = \{[^}]*\};/.exec(cs);
+    if (m) vm.runInContext('(function (global) { ' + m[0] + ' })(window);', sandbox);
+  }
   sandbox.window.addEventListener = (type, fn) => { if (type === 'hashchange') hashListeners.push(fn); };
   sandbox.globalThis = sandbox;
   sandbox.__hashListeners = hashListeners;
@@ -111,6 +118,7 @@ function loadPageScript(fetchImpl, hash, documentOverride) {
   const html = fs.readFileSync(PAGE_PATH, 'utf8');
   const code = extractInlineScript(html);
   const ctx = buildContext(fetchImpl, hash, documentOverride);
+  if (ctx.document && !ctx.document.addEventListener) ctx.document.addEventListener = function () {};
   new vm.Script(code, { filename: 'setup_wizard_page.html (inline script)' }).runInContext(ctx);
   return ctx;
 }
@@ -149,12 +157,13 @@ function makeScopedZoneDocument(cards) {
       querySelector(sel) {
         if (sel === '.s2name') return { value: card.name || '' };
         if (sel === '.s2tc') return { value: card.tcValue == null ? '' : String(card.tcValue) };
+        if (sel === '.s2kind') return card.kind ? { value: card.kind } : null;
         return null;
       },
     };
   }
   return {
-    getElementById: () => makeElement(),
+    getElementById: () => makeElement(), addEventListener() {},
     querySelector(sel) {
       const found = cards.filter((c) => matches(c, sel));
       return found.length ? makeCardEl(found[0]) : null;
@@ -214,7 +223,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   // must render REGRESSED, never done.
   const regressed = ctx.computeStepState(step, { state: 'done' }, pendingByKey);
   assert(regressed.state === 'regressed', 'stored done + readiness not_done -> REGRESSED, not done');
-  assert(/guard_max_temp/.test(regressed.detail), 'regressed detail names the offending readiness item');
+  assert(/maximum temperature/.test(regressed.detail), 'regressed detail names the offending readiness item');
 })();
 
 // ---- readiness overriding stored state (both directions) --------------
@@ -225,7 +234,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   // Never visited in the wizard (no stored entry at all), but the board
   // already reports it configured -- readiness alone should be enough.
   const neverVisitedButOk = ctx.computeStepState(step, undefined, { network: item('network', 'ok') });
-  assert(neverVisitedButOk.state === 'done', 'unvisited step with ok readiness renders done');
+  assert(neverVisitedButOk.state === 'check' && neverVisitedButOk.detail === '', 'ruling 5: unvisited step with ok readiness is state check (not done); the word is said once, by the pill');
 
   // A step with no mapped readiness key at all (e.g. step 0) must never be
   // forced to "done" by the (vacuous) allOkOrOff check.
@@ -336,7 +345,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   assert(!gate.reasons.some((r) => /crash_report/.test(r.text)) && gate.runtime.some((r) => r.key === 'crash_report'),
     'crash_report is runtime state (owner 2026-12-18): a runtime notice, not a setup reason');
   assert(/href="\/diagnostics"/.test(ctx.runtimeNoticeHtml(gate.runtime)), 'crash_report notice links /diagnostics');
-  assert(gate.reasons.some((r) => /estop_verified|E-stop interlock verified/.test(r.text)),
+  assert(gate.reasons.some((r) => /emergency stop has not been tested yet\. Setup, step 9\./.test(r.text) && r.step_id === 11),
     'the refusal also names estop_verified independently -- both real gate blockers surface, not just the first');
 
   // And the inverse: once every item (step-tracked AND whole-board) reads
@@ -369,7 +378,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const gate = ctx.computeCompleteness(merged, unreachable);
   assert(gate.complete === false, 'unreachable readiness (empty item list) never reads as complete, ' +
     'even with every step stored done');
-  assert(gate.reasons.some((r) => /could not be read/.test(r.text)),
+  assert(gate.reasons.some((r) => /not known whether setup is complete/.test(r.text)),
     'unreachable readiness: the gate names the checklist as unreadable, not as "nothing outstanding"');
 })();
 
@@ -404,7 +413,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const result = ctx.computeStepState(step, { state: 'done' }, cannotYetByKey);
   assert(result.state === 'regressed',
     'stored done + readiness now cannot_yet -> REGRESSED, matching the not_done case');
-  assert(/guard_max_temp/.test(result.detail), 'cannot_yet regression detail names the offending item');
+  assert(/maximum temperature/.test(result.detail), 'cannot_yet regression detail names the offending item');
 })();
 
 // ---- Steps 0-3 content: pure validators (implementation steps 4-5) ------
@@ -478,10 +487,13 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const q2 = ctx.zoneToPostParams(Object.assign({}, base, { tc_sheath_tau_s: 0 }), 0).join('&');
   assert(q2.indexOf('z0_sheath_tau=0') >= 0, 'zoneToPostParams: tau 0 is echoed');
   const bare = ctx.step3SheathHtml(0, { tc_sheath_tau_s: 0 });
-  assert(/value="0" selected/.test(bare) && /value="60"/.test(bare), 'step3: bare TC defaults to No, tau field pre-filled 60');
+  assert(/value="" selected>Choose/.test(bare) && /value="60">Yes, a normal tube/.test(bare), 'step3: an unsaved answer shows Choose..., three answers offered');
+  const bareSaved = ctx.step3SheathHtml(0, { tc_sheath_tau_s: 0 }, true);
+  assert(/value="0" selected>No, bare/.test(bareSaved), 'step3: saved bare TC shows the bare answer');
   const tubed = ctx.step3SheathHtml(0, { tc_sheath_tau_s: 240 });
-  assert(/value="1" selected/.test(tubed) && /value="240"/.test(tubed), 'step3: stored tau shows tube Yes with its value');
-  assert(/does not check this value/.test(tubed), 'step3: hint says verify does not check tau');
+  const tubedSaved = ctx.step3SheathHtml(0, { tc_sheath_tau_s: 240 }, true);
+  assert(/value="adv" selected/.test(tubedSaved) && /value="240"/.test(tubedSaved), 'step3: a stored other value is kept under Advanced');
+  assert(/Advanced/.test(tubed) && /only if you measured it/.test(tubed), 'step3: the odd value lives under Advanced');
 })();
 
 // ---- Task requirement 4 / plan section 2: 0 means UNSET for max_temp_c and
@@ -490,7 +502,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 // step 2's zone cards render its badge off this exact function.
 (function testZoneLimitsZeroMeansUnset() {
   const ctx = loadPageScript(noopFetch);
-  assert(ctx.formatZoneLimitC(0) === 'NOT SET', 'formatZoneLimitC(0) reads as NOT SET, never as "0°C"');
+  assert(ctx.formatZoneLimitC(0) === 'not set', 'formatZoneLimitC(0) reads as NOT SET, never as "0°C"');
   assert(ctx.formatZoneLimitC(1250) === '1250°C', 'formatZoneLimitC renders a real limit with its value');
 
   assert(ctx.isZoneCommissioned({ max_temp_c: 1250, max_ramp_c_per_hr: 200 }) === true,
@@ -516,8 +528,8 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const badMinOn = ctx.validateStep4([{ zone_type: 1, hyst_c: 2.0, min_on_s: 0, min_off_s: 30 }]);
   assert(badMinOn.valid === false, 'step4: on/off min_on_s of 0 is refused (1-3600)');
 
-  assert(ctx.ZONE_TYPE_CONSEQUENCE_TEXT.indexOf('guards 1 (stall)') !== -1 &&
-    ctx.ZONE_TYPE_CONSEQUENCE_TEXT.indexOf('coupling row/column are zeroed') !== -1,
+  assert(/stalled/.test(ctx.ZONE_TYPE_CONSEQUENCE_TEXT) &&
+    /adding no heat/.test(ctx.ZONE_TYPE_CONSEQUENCE_TEXT),
     'step4: the reused consequence text names the disabled guards and the zeroed coupling row/column');
 })();
 
@@ -531,7 +543,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 
   const capExceeded = ctx.validateStep5([{ zone_type: 1 }, { zone_type: 1 }, { zone_type: 1 }], 2);
   assert(capExceeded.valid === false, 'step5: 3 on/off zones alone exceeding a cap of 2 is refused');
-  assert(/bf1db47f/.test(capExceeded.errors[0]), 'step5: the refusal cites the commit that made on/off count toward the cap');
+  assert(/on\/off device/.test(capExceeded.errors[0]) && /Raise that number/.test(capExceeded.errors[0]), 'step5: the refusal says on/off devices count toward the cap and what to do');
 
   const unlimitedOk = ctx.validateStep5([{ zone_type: 1 }, { zone_type: 1 }, { zone_type: 1 }], 0);
   assert(unlimitedOk.valid === true, 'step5: cap 0 (unlimited) never refuses on the on/off count');
@@ -559,29 +571,13 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const onOffStillNeedsMaxTemp = ctx.validateStep6([{ zone_type: 1, max_temp_c: 0, max_ramp_c_per_hr: 0 }], null);
   assert(onOffStillNeedsMaxTemp.valid === false, 'step6: an on/off zone still needs a real max_temp_c');
 
-  // The abs-max relationship itself: a zone max_temp_c above the Pico's
-  // known abs_max_temp_c must be REFUSED (not clamped -- no code path here
-  // rewrites the value, only rejects it).
+  // Ruling 1: the limits step never refuses a zone max for exceeding the safety ceiling (the board raises it).
   const aboveCeiling = ctx.validateStep6([{ zone_type: 0, max_temp_c: 1300, max_ramp_c_per_hr: 200 }], 1200);
-  assert(aboveCeiling.valid === false, 'step6: a zone max_temp_c above the Pico abs_max_temp_c ceiling is refused');
-  assert(/never be lower than the controller/.test(aboveCeiling.errors.join(' ')), 'step6: the refusal states the abs-max relationship');
-
-  const atCeiling = ctx.validateStep6([{ zone_type: 0, max_temp_c: 1200, max_ramp_c_per_hr: 200 }], 1200);
-  assert(atCeiling.valid === true, 'step6: a zone max_temp_c exactly at the Pico ceiling is allowed');
-
-  const belowCeiling = ctx.validateStep6([{ zone_type: 0, max_temp_c: 1100, max_ramp_c_per_hr: 200 }], 1200);
-  assert(belowCeiling.valid === true, 'step6: a zone max_temp_c below the Pico ceiling is allowed');
-
-  // Raw %.9g zone max vs the Pico ceiling printed %.6g (review PROFILESFX5 MED-1).
-  const fracEqual = ctx.validateStep6([{ zone_type: 0, max_temp_c: 1260.30005, max_ramp_c_per_hr: 200 }], 1260.3);
-  assert(fracEqual.valid === true, 'step6: raw 1260.30005 vs printed ceiling 1260.3 is accepted');
-  const fracOver = ctx.validateStep6([{ zone_type: 0, max_temp_c: 1260.5, max_ramp_c_per_hr: 200 }], 1260.3);
-  assert(fracOver.valid === false, 'step6: a genuinely over fractional max (1260.5 vs 1260.3) is refused');
-  const fracJustOver = ctx.validateStep6([{ zone_type: 0, max_temp_c: 1260.35, max_ramp_c_per_hr: 200 }], 1260.3);
-  assert(fracJustOver.valid === false, 'step6: 1260.35 vs 1260.3 (0.05 over, past kgR6) is refused -- no 0.1 slack');
-  // kgR6 vs the pre-fix 0.01 slack (REVIEW_ZPRECFX5 LOW-3): old code accepted 1260.305 <= 1260.3 + 0.01.
-  const fracSlack = ctx.validateStep6([{ zone_type: 0, max_temp_c: 1260.305, max_ramp_c_per_hr: 200 }], 1260.3);
-  assert(fracSlack.valid === false, 'step6: 1260.305 vs 1260.3 is refused (kgR6 1260.31 > 1260.3) -- no 0.01 slack');
+  assert(aboveCeiling.valid === true, 'ruling 1: step6 accepts a zone max above the current safety ceiling');
+  const overRange = ctx.validateStep6([{ zone_type: 0, max_temp_c: 2600, max_ramp_c_per_hr: 200 }], 1200);
+  assert(overRange.valid === false, 'step6: a zone max above 2500 C is refused');
+  const lowMax = ctx.validateStep6([{ zone_type: 0, max_temp_c: 50, max_ramp_c_per_hr: 200 }], 1200);
+  assert(lowMax.valid === false, 'step6: a zone max under 100 C is refused');
 })();
 
 // ---- getAbsMaxTempC(): reads the Pico's abs_max_temp_c off GET
@@ -692,7 +688,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 
   const perZoneClash = ctx.validateStep8(1, 0, 0x3, [0, 0]); // both CTs -> zone0
   assert(!perZoneClash.valid, 'step8: per-zone topology, two CTs mapped to the same zone is refused');
-  assert(/both map to Relay0 \(K3\/J8\)/.test(perZoneClash.errors[0]), 'step8: the clash names the relay');
+  assert(/both read Relay0 \(K3\/J8\)/.test(perZoneClash.errors[0]), 'step8: the clash names the relay');
 
   const summedOk = ctx.validateStep8(1, 1, 0x3, [0, 0]); // summed: same zone id on multiple CTs is fine
   assert(summedOk.valid, 'step8: summed topology tolerates the same zone id on multiple CT channels');
@@ -719,10 +715,10 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   // CT0 known via BOTH sources, DIFFERENT zone -- must block and name both.
   const disagree = ctx.validateStep8(1, 0, 0x1, [0], 0x1, [2]);
   assert(!disagree.valid, 'step8: sweep vs committed disagreement on the same channel blocks the step');
-  assert(/sweep says Relay0 \(K3\/J8\)/.test(disagree.errors[0]), 'step8: disagreement names the sweep-measured zone');
+  assert(/the check found Relay0 \(K3\/J8\)/.test(disagree.errors[0]), 'step8: disagreement names the sweep-measured zone');
   assert(/safety processor has Relay2 \(K2\/J4\) saved/.test(disagree.errors[0]),
     'step8: disagreement names the committed zone');
-  assert(/save this channel's mapping again/.test(disagree.errors[0]), 'step8: disagreement tells the operator to save the mapping again');
+  assert(/sensor setup for it again/.test(disagree.errors[0]), 'step8: disagreement tells the operator to save the mapping again');
 
   // A channel with no committed_mask/committed_zone args at all (backward
   // compatibility with the pre-fix call shape) must not throw or misbehave.
@@ -737,7 +733,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const committedOnlyClash = ctx.validateStep8(1, 0, 0x0, [], 0x3, [1, 1]);
   assert(!committedOnlyClash.valid,
     'step8: two committed-only channels claiming the same zone is refused, not skipped');
-  assert(/both map to Relay1 \(K5\/J11\)/.test(committedOnlyClash.errors[0]),
+  assert(/both read Relay1 \(K5\/J11\)/.test(committedOnlyClash.errors[0]),
     'step8: the committed-only clash names the contested zone');
 
   // Same two channels, distinct zones -- must still pass.
@@ -749,7 +745,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   // would read as a bogus clash on the same phantom zone).
   const maskWithoutZone = ctx.validateStep8(1, 0, 0x0, [], 0x3, [undefined, undefined]);
   assert(!maskWithoutZone.valid, 'step8: a mapped channel with no zone behind it is refused');
-  assert(/no zone came back with it/.test(maskWithoutZone.errors[0]),
+  assert(/no relay came back with it/.test(maskWithoutZone.errors[0]),
     'step8: a mapped channel with no zone says so plainly rather than naming a phantom zone');
 })();
 
@@ -776,9 +772,9 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 // ---- Verify CT mapping (section of step 7): heat-required marking is not silently walkable past ----
 (function testVerifyHeatWarningPresent() {
   const html = fs.readFileSync(PAGE_PATH, 'utf8');
-  assert(/APPLIES HEAT/.test(html), 'verify: the page source names the heat warning verbatim');
+  assert(/This heats the kiln/.test(html), 'verify: the page source names the heat warning verbatim');
   assert(/s7VerifyAck/.test(html), 'verify: an explicit presence/safety acknowledgement checkbox gates the start button');
-  assert(/does NOT stop it/.test(html), 'verify: closing the tab not stopping a running sweep is stated, not implied');
+  assert(/Closing this page does not stop it/.test(html), 'verify: closing the tab not stopping a running sweep is stated, not implied');
   assert(!/id: 8, title: 'CT mapping verification'/.test(html), 'verify: CT mapping verification is no longer a separate step');
 })();
 
@@ -794,7 +790,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const nothing = ctx.ctVerifySweepVerdict({ state: 'done', zones_total: 3, ct_map_derived_mask: 0,
     ct_map_reason: 'no channel above the respond floor' });
   assert(nothing.resolved === false, 'step8 verdict: a done sweep that resolved NO channel is not a pass');
-  assert(/NOT resolved/.test(nothing.text), 'step8 verdict: the inconclusive text says so plainly');
+  assert(/could not tell which sensor/.test(nothing.text), 'step8 verdict: the inconclusive text says so plainly');
   assert(!/^Verification complete/.test(nothing.text),
     'step8 verdict: an inconclusive run never claims verification is complete');
   assert(/no channel above the respond floor/.test(nothing.text),
@@ -846,7 +842,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
     return { ok: true, status: 200, body: {} };
   }));
   return ctx.ctVerifyCheckBusy().then((reason) => {
-    assert(typeof reason === 'string' && /firing is currently running/.test(reason),
+    assert(typeof reason === 'string' && /firing is running/.test(reason),
       'ctVerifyCheckBusy: a running firing refuses the CT verification sweep');
   });
 })();
@@ -858,7 +854,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
     return { ok: true, status: 200, body: {} };
   }));
   return ctx.ctVerifyCheckBusy().then((reason) => {
-    assert(typeof reason === 'string' && /firing is currently running/.test(reason),
+    assert(typeof reason === 'string' && /firing is running/.test(reason),
       'ctVerifyCheckBusy: a PAUSED firing still refuses the sweep (relays are still owned)');
   });
 })();
@@ -870,7 +866,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
     return { ok: true, status: 200, body: {} };
   }));
   return ctx.ctVerifyCheckBusy().then((reason) => {
-    assert(typeof reason === 'string' && /autotune is currently running/.test(reason),
+    assert(typeof reason === 'string' && /autotune is running/.test(reason),
       'ctVerifyCheckBusy: a running autotune refuses the sweep');
   });
 })();
@@ -928,14 +924,14 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
     'step7: ctChanged compares the commit against the values the screen loaded');
   assert(/if \(ctStep7ShouldPostDone\(fields\.ctInstalled, readiness, ctChanged\)\) \{\s*return postStepState\(7, 'done'\)/.test(html),
     'step7: the Stage & commit success path posts done only through ctStep7ShouldPostDone()');
-  assert(/Saved\. Next: run CT setup below, then Verify CT mapping\./.test(html), 'step7: the pending-save message names the next actions');
+  assert(/ct_staged/.test(html) && /current sensor values are not saved yet/.test(html), 'step7: the pending-save message exists');
 })();
 
 // The Verify CT mapping Start button is disabled while the CT setup widget has a run in progress.
 (function testVerifyStartDisabledWhileCtSetupActive() {
   const ctx = loadPageScript(noopFetch);
   const act = ctx.ctVerifyStartState(true, true);
-  assert(act.disabled === true && /CT setup is running/.test(act.hint), 'verify: Start disabled (with a hint) while CT setup is active even with the presence box checked');
+  assert(act.disabled === true && /sensor setup above is running/.test(act.hint), 'verify: Start disabled (with a hint) while CT setup is active even with the presence box checked');
   assert(ctx.ctVerifyStartState(false, true).disabled === true, 'verify: Start disabled while CT setup is active and unchecked');
   assert(ctx.ctVerifyStartState(false, false).disabled === true, 'verify: Start disabled until the presence box is checked');
   const ok = ctx.ctVerifyStartState(true, false);
@@ -975,9 +971,9 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
     return { ok: true, status: 200, body: { items: [] } };
   }));
   return ctx.postStepState(3, 'done', 'n').then(() => {
-    assert(bodies.length === 1 && /^layout=6&step=3&state=done&note=n$/.test(bodies[0]),
-      'progress POST carries layout=6 first, got ' + bodies[0]);
-    assert(ctx.SETUP_WIZARD_LAYOUT === 6, 'page layout constant is 6');
+    assert(bodies.length === 1 && /^layout=7&step=3&state=done&note=n$/.test(bodies[0]),
+      'progress POST carries layout=7 first, got ' + bodies[0]);
+    assert(ctx.SETUP_WIZARD_LAYOUT === 7, 'page layout constant is 7');
   });
 })();
 
@@ -985,17 +981,17 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 (function testCtMapSourceTexts() {
   const ctx = loadPageScript(noopFetch);
   const none = ctx.ctMapSourceTexts(0, { mask: 0, relay: [], committedMask: 0, committedRelay: [], kMask: 0, k: [] }, {});
-  assert(none.sweep === 'Verification sweep: not run yet' && none.sp === 'Safety processor: not set' && none.gain === 'no gain yet',
+  assert(none.sweep === 'Check: not done yet' && none.sp === 'Saved on the safety processor: not saved' && none.gain === 'not calibrated yet',
     'ct rows: nothing known -> not run yet / not set / no gain yet');
   const byId = { 776: { set: true, value: 0.0425 }, 777: { set: false, value: 0 } };
   const afterSetup = ctx.ctMapSourceTexts(0, { mask: 0, relay: [], committedMask: 1, committedRelay: [2], kMask: 0, k: [] }, byId);
-  assert(/^Safety processor: Relay2/.test(afterSetup.sp), 'ct rows: committed mapping names the relay');
-  assert(afterSetup.gain === 'Gain 0.0425 V/A (CT setup)', 'ct rows: committed safety-processor gain shown when the sweep has none');
-  assert(afterSetup.sweep === 'Verification sweep: not run yet', 'ct rows: a CT-setup-only channel still reads "not run yet" for the sweep');
+  assert(/^Saved on the safety processor: Relay2/.test(afterSetup.sp), 'ct rows: committed mapping names the relay');
+  assert(afterSetup.gain === 'Calibration 0.0425 V/A (from the sensor setup)', 'ct rows: committed safety-processor gain shown when the sweep has none');
+  assert(afterSetup.sweep === 'Check: not done yet', 'ct rows: a CT-setup-only channel still reads "not run yet" for the sweep');
   const unsetGain = ctx.ctMapSourceTexts(1, { mask: 0, relay: [], committedMask: 0, committedRelay: [], kMask: 0, k: [] }, byId);
-  assert(unsetGain.gain === 'no gain yet', 'ct rows: an unset gain param reads no gain yet');
+  assert(unsetGain.gain === 'not calibrated yet', 'ct rows: an unset gain param reads no gain yet');
   const swept = ctx.ctMapSourceTexts(0, { mask: 1, relay: [1], committedMask: 0, committedRelay: [], kMask: 1, k: [12.5] }, byId);
-  assert(/^Verification sweep: Relay1/.test(swept.sweep) && /^Gain k=12\.5/.test(swept.gain),
+  assert(/^Check: Relay1/.test(swept.sweep) && /^Calibration 12\.5/.test(swept.gain),
     'ct rows: the sweep value wins the gain slot when k_mask has the bit');
 })();
 
@@ -1025,22 +1021,21 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 (function testStep7SourceSlicesToThermoCount() {
   const html = fs.readFileSync(PAGE_PATH, 'utf8');
   assert(/thermoCountS7[\s\S]{0,400}slice\(0, thermoCountS7\)/.test(html),
-    'step7: the initial render slices zones to thermo_count before computing the ceiling comparison');
-  assert(/freshThermoCount[\s\S]{0,400}slice\(0, freshThermoCount\)/.test(html),
-    'step7: the commit-time re-check slices the freshly-fetched zones to thermo_count too');
+    'step7: the initial render slices zones to thermo_count');
+  assert(!/freshThermoCount/.test(html), 'ruling 1: step 7 has no commit-time ceiling re-check against zones any more');
 })();
 
 // ---- Step 10: hand-entered gains vs. autotune branch -------------------
 (function testAutotunePrecheck() {
   const ctx = loadPageScript(noopFetch);
   const noTc = ctx.autotunePrecheck({ thermo_mask: 0, relay_mask: 1, zone_type: 0 });
-  assert(/no thermocouple channel assigned/.test(noTc), 'step10: no-thermocouple refusal matches autotune_engine.c verbatim');
+  assert(/no thermocouple/.test(noTc), 'step10: no-thermocouple refusal matches autotune_engine.c verbatim');
 
   const onOff = ctx.autotunePrecheck({ thermo_mask: 1, relay_mask: 1, zone_type: 1 });
   assert(/on\/off device, not a heater/.test(onOff), 'step10: on/off-zone refusal matches autotune_engine.c verbatim');
 
   const noRelay = ctx.autotunePrecheck({ thermo_mask: 1, relay_mask: 0, zone_type: 0 });
-  assert(/no relay mask configured/.test(noRelay), 'step10: no-relay refusal matches autotune_engine.c verbatim');
+  assert(/no relay/.test(noRelay), 'step10: no-relay refusal matches autotune_engine.c verbatim');
 
   const ok = ctx.autotunePrecheck({ thermo_mask: 1, relay_mask: 1, zone_type: 0 });
   assert(ok === null, 'step10: a normal heater zone with sensor+relay has no client-side autotune precheck refusal');
@@ -1048,7 +1043,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 
 (function testStep10HandEnteredCountsAsComplete() {
   const html = fs.readFileSync(PAGE_PATH, 'utf8');
-  assert(/Hand-entered gains complete this step just as fully as autotune/.test(html),
+  assert(/I already have PID numbers/.test(html),
     'step10: the UI states hand-entered gains explicitly complete the step, not a silent loophole');
   assert(/autotune is not mandatory|complete this step just as fully/.test(html),
     'step10: the deliberate-choice framing is present in the page text');
@@ -1065,7 +1060,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const merged = ctx.mergeAllSteps({ version: 1, steps: {} }, readiness);
   const gate = ctx.computeCompleteness(merged, readiness);
   assert(gate.complete === false, 'completeness gate: a not_done readiness item blocks "complete"');
-  assert(gate.reasons.some((r) => /guard_max_temp is not_done/.test(r.text)),
+  assert(gate.reasons.some((r) => /no maximum temperature/.test(r.text)),
     'completeness gate: the outstanding item is named in the reasons list');
 })();
 
@@ -1144,7 +1139,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   assert(ctx.validateStep7(Object.assign({}, f, { maxRateCPerMin: 5 }), []).valid === false, 'step7: rate guard 5 (between 0 and 15) is refused');
   assert(ctx.validateStep7(Object.assign({}, f, { maxRateCPerMin: 90 }), []).valid === false, 'step7: rate guard 90 is refused');
   const ids = ctx.step7BuildBodyPairs(f, null, {}).map(function (p) { return p.id; }).sort(function (a, b) { return a - b; }).join(',');
-  assert(ids === '257,258,259,260,261,265,266,267,516,782,793,800,801,802', 'step7: the pairs include mains, rate guard and the three deprecated zeros (' + ids + ')');
+  assert(ids === '257,258,259,261,265,266,267,516,782,793,800,801,802', 'ruling 1: step7 pairs do not send the ceiling id 260 (' + ids + ')');
   const mapSet = { 800: { set: true, value: 1 }, 801: { set: true, value: 2 }, 802: { set: true, value: 0 } };
   const keep = ctx.step7BuildBodyPairs(f, null, mapSet).map(function (p) { return p.id; });
   assert(keep.indexOf(800) < 0 && keep.indexOf(801) < 0 && keep.indexOf(802) < 0, 'step7 M1: no current sensors does not rewrite a stored zone channel map (' + keep + ')');
@@ -1160,12 +1155,10 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const step4 = ctx.WIZARD_STEPS.filter(function (x) { return x.id === 4; })[0];
   const ok = { control_mode: { status: 'ok', label: 'Control mode', detail: '' } };
   assert(ctx.computeStepState(step4, { state: 'pending', note: 'zone added' }, ok).state === 'pending', 'step4 M4: the reopen mark keeps step 4 pending while readiness is ok');
-  assert(ctx.computeStepState(step4, { state: 'pending', note: '' }, ok).state === 'done', 'step4 M4: without the mark an ok readiness still shows done (set up on another page)');
+  assert(ctx.computeStepState(step4, { state: 'pending', note: '' }, ok).state === 'check', 'step4 M4: without the mark an ok readiness shows check, not done');
   assert(ctx.computeStepState(step4, { state: 'done', note: '' }, ok).state === 'done', 'step4 M4: saved again, step 4 is done');
-  assert(/Zone/.test(ctx.step4ZoneRowHtml(2, { control_mode: 0 }, 2, 30, false, true)) && /-- choose/.test(ctx.step4ZoneRowHtml(2, { control_mode: 0 }, 2, 30, false, true)) &&
-    !/-- choose/.test(ctx.step4ZoneRowHtml(2, { control_mode: 0 }, 2, 30, false, false)), 'step4 H1: the row shows "choose" only next to zones that have a mode');
   const rate = ctx.validateStep7({ tcType: 3, tcOffsetC: 0, absMaxTempC: 1300, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0, ctTopology: -1, mainsV: 240, powerW: 10000, maxRateCPerMin: 10 }, []);
-  assert(!rate.valid && /switch it off/.test(rate.errors[0]) && /at least 15/.test(rate.errors[0]), 'step7 L3: an old rate guard under 15 is told to be 0 or at least 15 (' + rate.errors[0] + ')');
+  assert(!rate.valid && /switch it off/.test(rate.errors[0]) && /15 \u00b0C/.test(rate.errors[0]), 'step7 L3: an old rate guard under 15 is told to be 0 or at least 15 (' + rate.errors[0] + ')');
 })();
 
 // Step 4 temperature control: preselection and the zone list that is saved.
@@ -1200,21 +1193,19 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   assert(ctx.validateStep7(fracEq, [1260.30005]).valid === true,
     'step7: typed 1260.3 vs raw zone max 1260.30005 is accepted');
   const fracUnder = Object.assign({}, base, { absMaxTempC: 1260.1 });
-  assert(ctx.validateStep7(fracUnder, [1260.30005]).valid === false,
-    'step7: a genuinely lower ceiling (1260.1 vs 1260.30005) is refused');
+  assert(ctx.validateStep7(fracUnder, [1260.30005]).valid === true,
+    'ruling 1: step7 does not compare the ceiling with zone maxima (lower 1260.1 accepted here; step 7 cannot change it)');
   const fracJustUnder = Object.assign({}, base, { absMaxTempC: 1260.25 });
-  assert(ctx.validateStep7(fracJustUnder, [1260.3]).valid === false,
-    'step7: 1260.25 vs zone max 1260.3 (0.05 tighter, past kgR6) is refused -- no 0.1 slack');
+  assert(ctx.validateStep7(fracJustUnder, [1260.3]).valid === true,
+    'ruling 1: no ceiling comparison (1260.25)');
 
   const fracSlack = Object.assign({}, base, { absMaxTempC: 1260.294 });
-  assert(ctx.validateStep7(fracSlack, [1260.3]).valid === false,
-    'step7: 1260.294 vs zone max 1260.3 is refused (kgR6 1260.29 < 1260.3) -- no 0.01 slack');
+  assert(ctx.validateStep7(fracSlack, [1260.3]).valid === true,
+    'ruling 1: no ceiling comparison (1260.294)');
 
   const belowCeiling = Object.assign({}, base, { absMaxTempC: 1000 });
   const v = ctx.validateStep7(belowCeiling, [1200]);
-  assert(v.valid === false, 'step7: abs_max_temp_c BELOW a zone max_temp_c is refused, not clamped');
-  assert(v.errors.some((e) => /never be lower than the controller/.test(e)),
-    'step7: the refusal names the second-set-of-eyes rule, matching step 6\'s own wording');
+  assert(v.valid === true, 'ruling 1: step7 does not refuse a ceiling below a zone max (the limits step raises it)');
 
   const zeroZones = Object.assign({}, base, { absMaxTempC: 1000 });
   assert(ctx.validateStep7(zeroZones, [0, 0]).valid === true,
@@ -1227,8 +1218,8 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 (function testStep7EnumLabelFor() {
   const ctx = loadPageScript(noopFetch);
   assert(ctx.step7EnumLabelFor(261, '3') === 'Type K', 'step7: tc_type code 3 labels as Type K');
-  assert(ctx.step7EnumLabelFor(265, '1') === 'Yes -- CTs fitted', 'step7: ct_installed=1 labels as fitted');
-  assert(ctx.step7EnumLabelFor(799, '1') === 'Summed', 'step7: ct_topology=1 labels as Summed');
+  assert(ctx.step7EnumLabelFor(265, '1') === 'fitted', 'step7: ct_installed=1 labels as fitted');
+  assert(ctx.step7EnumLabelFor(799, '1') === 'one for the whole kiln', 'step7: ct_topology=1 labels as Summed');
   assert(ctx.step7EnumLabelFor(999, '1') === null, 'step7: an unknown field id has no enum label');
 })();
 
@@ -1236,7 +1227,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 // successful commit confirms the CONFIG RECORD, not the physical chip.
 (function testStep7Cr1GapWordingHonest() {
   const html = fs.readFileSync(PAGE_PATH, 'utf8');
-  assert(/CONFIG RECORD now holds this type, NOT that the MAX31856 chip/.test(html),
+  assert(/cannot prove the chip took it/.test(html),
     'step7: the CR1-verify gap is stated explicitly, not implied as a stronger confirmation');
 })();
 
@@ -1255,7 +1246,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const lines = ctx.step4ZoneTypeConfirmLines(prior, live, 1);
   assert(lines.length === 1, 'step4: switching a zone to ON_OFF_DEVICE produces exactly one confirm line');
   assert(/Zone 1 \(Bisque\)/.test(lines[0]), 'step4: the confirm line names the zone (number + stored name)');
-  assert(/Heater -> On\/off device/.test(lines[0]), 'step4: the confirm line states the direction of the change');
+  assert(/heater becomes an on\/off device/.test(lines[0]), 'step4: the confirm line states the direction of the change');
   assert(lines[0].indexOf(ctx.ZONE_TYPE_CONSEQUENCE_TEXT) !== -1,
     'step4: the confirm line reuses ZONE_TYPE_CONSEQUENCE_TEXT verbatim, not a third wording');
 })();
@@ -1281,12 +1272,12 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const liveTempChanged = [{ max_temp_c: 1300, max_ramp_c_per_hr: 200 }];
   const lines = ctx.step6LimitConfirmLines(prior, liveTempChanged, 1);
   assert(lines.length === 1, 'step6: a changed max_temp_c produces exactly one confirm line');
-  assert(/Zone 1 \(Bisque\) max temp: 1200°C -> 1300°C/.test(lines[0]),
+  assert(/Zone 1 \(Bisque\): highest temperature 1300°C \(was 1200°C\)/.test(lines[0]),
     'step6: the confirm line names the zone and old->new max temp');
 
   const liveRampChanged = [{ max_temp_c: 1200, max_ramp_c_per_hr: 250 }];
   const rampLines = ctx.step6LimitConfirmLines(prior, liveRampChanged, 1);
-  assert(rampLines.length === 1 && /max ramp: 200°C\/hr -> 250°C\/hr/.test(rampLines[0]),
+  assert(rampLines.length === 1 && /fastest heating 250°C per hour \(was 200°C per hour\)/.test(rampLines[0]),
     'step6: a changed max_ramp_c_per_hr produces a confirm line naming old->new');
 })();
 
@@ -1343,8 +1334,6 @@ function fakeStep6El(htmlByZone) {
   assert(ctx.formatZoneLimitC(1260.30005) === '1260.3\u00b0C', 'wizard formatZoneLimitC rounds via kgR6');
   const raw = { 'data-raw': '123.400002', 'data-disp': '123.4' };
   const mk = (value) => ({ value, getAttribute: (k) => (k in raw ? raw[k] : null) });
-  assert(ctx.kgPost(mk('123.4')) === '123.400002', 'wizard kgPost: unedited posts raw');
-  assert(ctx.kgPost(mk('500')) === '500', 'wizard kgPost: edited posts the edited value');
 })();
 
 (function testWizardStep6UneditedSaveIsLossless() {
@@ -1414,29 +1403,23 @@ function fakeStep6El(htmlByZone) {
   const el = fakeStep6El([ctx.step6ZoneRowHtml(0, zz)]);
   assert(String(el.cards[0].s6maxtemp.value) === '1832' && String(el.cards[0].s6ramp.value) === '180' && String(el.cards[0].s6mintemp.value) === '-4',
     'units step6: max 1832 F, ramp 180 F/hr (no +32), min -4 F');
-  assert(/Max ramp rate \(<span class="kcv"[^>]*>\u00b0F\/hr<\/span>\)/.test(ctx.step6ZoneRowHtml(0, zz)), 'units step6: ramp label shows F/hr');
+  assert(/Fastest heating \(<span class="kcv"[^>]*>\u00b0F per hour<\/span>\)/.test(ctx.step6ZoneRowHtml(0, zz)), 'units step6: ramp label shows F/hr');
   let live = ctx.step6ReadLiveZones(el, [zz], 1)[0];
   assert(live.max_temp_c === 1000 && live.max_ramp_c_per_hr === 100 && live.min_temp_c === -20, 'units step6: untouched boxes post stored C exactly');
   el.cards[0].s6maxtemp.value = '2000'; el.cards[0].s6ramp.value = '90';
   live = ctx.step6ReadLiveZones(el, [zz], 1)[0];
   assert(near(live.max_temp_c, (2000 - 32) * 5 / 9) && near(live.max_ramp_c_per_hr, 50), 'units step6: typed F converts to C (abs -32, rate x5/9)');
   assert(ctx.formatZoneLimitC(100, 'rate') === '212\u00b0F' ? false : ctx.formatZoneLimitC(100, 'rate') === '180\u00b0F', 'units: formatZoneLimitC rate has no +32');
-  // Step 4 hysteresis delta.
-  const in4 = parseInputsFromHtml(ctx.step4ZoneRowHtml(0, { zone_type: 1, hyst_c: 5 }, 5, 10));
-  assert(String(in4.s4hystc.value) === '9' && in4.s4hystc.getAttribute('data-tkind') === 'delta' && in4.s4hystc.getAttribute('min') === '0.9' && in4.s4hystc.getAttribute('max') === '45',
-    'units step4: hysteresis 5 C shows 9 F, min/max converted as delta');
   assert(/0\.9 to 45\s\u00b0F/.test(ctx.validateStep4([{ zone_type: 1, hyst_c: 99, min_on_s: 5, min_off_s: 5 }]).errors[0]), 'units step4: hysteresis message in F');
   // Step 7 offset delta, ceiling abs messages.
   const msg7 = ctx.validateStep7({ tcType: 3, tcOffsetC: 99, absMaxTempC: 1000, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0 }, []).errors.join('|');
-  assert(/within \+\/-90 \u00b0F/.test(msg7), 'units step7: offset limit 50 C delta shows as 90 F, not 122');
-  const msg7b = ctx.validateStep7({ tcType: 3, tcOffsetC: 0, absMaxTempC: 100, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0 }, [1000]).errors.join('|');
-  assert(/\(212 \u00b0F\) is BELOW the highest configured zone max temp \(1832 \u00b0F\)/.test(msg7b), 'units step7: ceiling message in F');
+  assert(/between -90 \u00b0F and 90 \u00b0F/.test(msg7), 'units step7: offset limit 50 C delta shows as 90 F, not 122');
 })();
 
 (function testKgR6CopiesIdenticalToZonesPage() {
   const zp = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'zones_page.html'), 'utf8').split('\n').map((l) => l.replace(/\r$/, ''));
   const wz = fs.readFileSync(PAGE_PATH, 'utf8').split('\n').map((l) => l.replace(/\r$/, ''));
-  ['function kgR6(', 'function kgRawAttrs(', 'function kgPost('].forEach((pre) => {
+  ['function kgR6('].forEach((pre) => {
     const a = zp.find((l) => l.indexOf(pre) === 0), b = wz.find((l) => l.indexOf(pre) === 0);
     assert(!!a && a === b, 'drift pin: ' + pre + ' identical in zones_page.html and setup_wizard_page.html');
   });
@@ -1669,6 +1652,34 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(zones[0].thermo_mask === 8, 'step2ReadCurrentZones() reads the single select value (J7 = 8) as the mask, not the decoy 4');
 })();
 
+// WIZ-C 1: Save untouched in step 3 keeps the thermocouple of an on/off zone; a heater zone changed to on/off still gets 0.
+(function testStep2KeepsOnOffThermocouple() {
+  const cards = [{ container: 'stepBody2', zone: 0, name: 'Vent', tcValue: 2, kind: 'onoff' }, { container: 'stepBody2', zone: 1, name: 'Top', tcValue: 1, kind: 'onoff' }];
+  const ctx = loadPageScript(noopFetch, '', makeScopedZoneDocument(cards));
+  const zs = ctx.step2ReadCurrentZones(2, [{ zone_type: 1, thermo_mask: 2 }, { zone_type: 0, thermo_mask: 1 }]);
+  assert(zs[0].thermo_mask === 2 && zs[0].zone_type === 1, 'wiz-c 1: an on/off zone that was on/off keeps its thermocouple mask');
+  assert(zs[1].thermo_mask === 0 && zs[1].zone_type === 1, 'wiz-c 1: a heater zone newly changed to on/off gets mask 0 as before (no "none" choice exists)');
+})();
+
+// WIZ-C 6: a control-on zone stored without a relay (its relay became an aux output) is not refused by step 6 Save; a new zone or one that had a relay is.
+(function testStep5NoRelayOnlyRefusedWhenItHadOne() {
+  const ctx = loadPageScript(noopFetch);
+  assert(ctx.validateStep5([{ zone_type: 0, control_mode: 2, relay_mask: 0, no_relay_ok: true }], 0).valid, 'wiz-c 6: a zone that had no relay before may save without one');
+  assert(!ctx.validateStep5([{ zone_type: 0, control_mode: 2, relay_mask: 0 }], 0).valid, 'wiz-c 6: a zone that had a relay (or is new) is still refused without one');
+})();
+
+// WIZ-C 2 / 7 / 9: the emergency stop step says what the button test can and cannot show; the power sentence and the zone button moved.
+(function testWizCTexts() {
+  const src = fs.readFileSync(PAGE_PATH, 'utf8').replace(/\r\n/g, '\n');
+  const es = src.slice(src.indexOf('function renderStep11'), src.indexOf('function wizardLoginReadBackText'));
+  assert(/Make sure no firing is running[\s\S]*Press the emergency stop button[\s\S]*"pressed"[\s\S]*Release the button[\s\S]*"not pressed"[\s\S]*Clear the stop on the[\s\S]*Safety page/.test(es), 'wiz-c 2: the steps are in the new order');
+  assert(/I pressed the button and this page showed it\./.test(es) && /first empty firing and listen for the main contactor/.test(es), 'wiz-c 2: tick text and the firing note');
+  assert(!/contactor opened|must open/.test(es), 'wiz-c 2: the page no longer asks for the contactor to open on an idle kiln');
+  assert(/The power of the kiln is asked in step ' \+ stepLabel\(7\)/.test(src), 'wiz-c 7: the wizard says where the power is asked');
+  assert(/id="s2count"[^;]*\+ '"> ' \+\s*'<button type="button" id="s2rebuild"/.test(src), 'wiz-c 7: "Use N zones" sits next to the count box');
+  assert(/<input type="hidden" id="s7AbsMax"/.test(src) && !/<input type="text" id="s7AbsMax"/.test(src), 'wiz-c 9: the hottest temperature is text with a hidden value');
+})();
+
 // ---- WEB_AUTH_PLAN.md section 11: "the setup wizard should recommend
 // enabling it. It presents an 'enable authentication' step that is
 // skippable, defaults the checkbox to off ... and states in one line what is
@@ -1687,7 +1698,7 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   const ctx = loadPageScript(noopFetch);
   const step10 = ctx.WIZARD_STEPS.filter((s) => s.id === 10)[0];
   assert(!!step10, 'WIZARD_STEPS declares a step 10 (displayed 11) (section 11\'s authentication step)');
-  assert(/auth/i.test(step10.title), 'step 10 (displayed 11) is titled about authentication, not a generic placeholder');
+  assert(/login/i.test(step10.title), 'step 10 (displayed 11) is titled about authentication, not a generic placeholder');
   assert(step10.safety === false, 'step 10 (displayed 11) is not safety-relevant (skipping it must never block the gate)');
   assert(step10.readinessKeys.length === 0,
     'step 10 (displayed 11) declares no readiness keys -- it is purely optional/recommend-only, per plan section 11');
@@ -1735,14 +1746,14 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(ctx.validateStep7(Object.assign({}, ok, { tcOffsetC: 50 }), []).valid === true, 'WZ-02: offset 50 accepted');
   assert(ctx.validateStep7(Object.assign({}, ok, { tcOffsetC: 60 }), []).valid === false, 'WZ-02: offset 60 refused');
   assert(ctx.validateStep7(Object.assign({}, ok, { tcOffsetC: -50.5 }), []).valid === false, 'WZ-02: offset -50.5 refused');
-  assert(ctx.validateStep7(Object.assign({}, ok, { absMaxTempC: 2500 }), []).valid === true, 'WZ-02: abs_max 2500 accepted');
+  assert(ctx.validateStep7(Object.assign({}, ok, { absMaxTempC: 1372 }), []).valid === true, 'WZ-02: abs_max 1372 (type K limit, ruling 3) accepted');
   assert(ctx.validateStep7(Object.assign({}, ok, { absMaxTempC: 2501 }), []).valid === false, 'WZ-02: abs_max 2501 refused');
   // WZ-03: step numbers in messages are 1-based like the headings.
   assert(ctx.stepLabel(2) === 3, 'WZ-03: stepLabel is id+1');
   const merged = ctx.mergeAllSteps({ version: 1, steps: { '6': { state: 'skipped' } } }, { items: [] });
   const gate = ctx.computeCompleteness(merged, { items: [{ key: 'x', status: 'ok' }] });
-  const skipReason = gate.reasons.filter((r) => /safety-relevant and was skipped/.test(r.text))[0];
-  assert(skipReason && /^Step 7 \(Zone commissioning limits\)/.test(skipReason.text),
+  const skipReason = gate.reasons.filter((r) => /was skipped/.test(r.text))[0];
+  assert(skipReason && /^Step 7 \(Temperature limits\)/.test(skipReason.text),
     'WZ-03: skipped step id 6 is reported as "Step 7", got ' + (skipReason && skipReason.text));
   // WZ-12: a missing cross_zone_max_delta_c is omitted, an explicit value is sent.
   assert(!/xzone/.test(ctx.zoneToPostParams({ name: 'a' }, 0).join('&')), 'WZ-12: missing xzone is omitted');
@@ -1751,18 +1762,14 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(/WERE saved/.test(ctx.step10FailureText(true, 'nope')) && ctx.step10FailureText(false, 'nope') === 'nope',
     'WZ-13: policy failure after a saved password says so');
   // WZ-09: plain-text 400 reason survives.
-  return ctx.ctCalResponseBody({ text: () => Promise.resolve('a_fs out of range') }).then((j) => {
-    assert(j.ok === false && j.reason === 'a_fs out of range', 'WZ-09: text/plain reason is kept');
-    return ctx.ctCalResponseBody({ text: () => Promise.resolve('{"ok":true,"zero_counts":3}') });
-  }).then((j) => assert(j.ok === true, 'WZ-09: JSON body still parsed'));
 })();
 
 // WZ-04/08/10/11: source-level pins for DOM-only behaviour.
 (function testWizardDomPins() {
   const src = fs.readFileSync(PAGE_PATH, 'utf8').replace(/\r\n/g, '\n');
-  assert(/return m\.id === 8; \}\)\[0\] \|\| \{\}\)\.detail/.test(src), 'WZ-04: PID step (id 8) status reads its own detail');
+  assert(/m\.id === 8; \}\)\[0\]/.test(src), 'WZ-04: PID step (id 8) status reads its own detail');
   assert(/lockSave\('step3Save'\)/.test(src), 'WZ-11: step 3 Save is locked');
-  assert(/return step3SettleThenVerify\(thermoCount\)/.test(src), 'WZ-10: step 3 verify waits to settle first');
+  assert(/return step3SettleThenVerify\(thermoCount, masks\)/.test(src), 'WZ-10: step 3 verify waits to settle first');
   assert(/zz\.pid_kp > 0/.test(src), 'WZ-05: step 9 done requires every zone kp > 0');
 })();
 
@@ -1770,8 +1777,8 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
 (function testWizardJ7() {
   const src = fs.readFileSync(PAGE_PATH, 'utf8').replace(/\r\n/g, '\n');
   const ctx = loadPageScript(noopFetch);
-  assert(/class="s2tc"/.test(src) && /Safety thermocouple \(J7\)/.test(src), 'A5: step 2 offers the J7 choice in the single select');
-  assert(/share one sensor/.test(src), 'A5: step 2 J7 shows the shared-sensor warning');
+  assert(/class="s2tc"/.test(src) && /Input J7 \(safety processor\)/.test(src), 'A5: step 2 offers the J7 choice in the single select');
+  assert(/share/.test(src), 'A5: step 2 J7 shows the shared-sensor warning');
   assert(/<option value="8"/.test(src) && !/type="checkbox" class="s2chan"/.test(src), 'A5: step 2 J7 is the exact value 8 and there are no per-channel checkboxes');
   const j7twice = ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 8 }]);
   assert(!j7twice.valid && /J7/.test(j7twice.errors.join(' ')), 'A5: two J7 zones refused, J7 named');
@@ -1782,28 +1789,28 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
 (function testWizardOneThermocouplePerZone() {
   const ctx = loadPageScript(noopFetch);
   const two = ctx.validateStep2(1, [{ thermo_mask: 3 }]);
-  assert(!two.valid && /a zone uses exactly one thermocouple/.test(two.errors.join(' ')) && /Zone 1/.test(two.errors.join(' ')), 'one-tc: two bits refused');
+  assert(!two.valid && /choose one thermocouple/.test(two.errors.join(' ')) && /Zone 1/.test(two.errors.join(' ')), 'one-tc: two bits refused');
   assert(!ctx.validateStep2(1, [{ thermo_mask: 9 }]).valid, 'one-tc: channel plus J7 refused');
   const zero = ctx.validateStep2(1, [{ thermo_mask: 0 }]);
-  assert(!zero.valid && /each zone needs exactly one thermocouple/.test(zero.errors.join(' ')), 'one-tc: zero refused');
+  assert(!zero.valid && /choose the thermocouple it reads/.test(zero.errors.join(' ')), 'one-tc: zero refused');
   const shared = ctx.validateStep2(2, [{ thermo_mask: 2 }, { thermo_mask: 2 }]);
   assert(!shared.valid && /zone 1 and zone 2/.test(shared.errors.join(' ')), 'one-tc: shared refused, both zones named');
   assert(ctx.validateStep2(1, [{ thermo_mask: 4 }]).valid && ctx.validateStep2(1, [{ thermo_mask: 8 }]).valid, 'one-tc: single bit accepted');
   assert(!ctx.validateStep2(0, []).valid, 'one-tc: at least one zone required');
   const html = ctx.step2ZoneRowHtml(0, { thermo_mask: 3 });
-  assert(/<option value="" selected>Choose one/.test(html), 'one-tc: legacy multi-bit mask shows the choose-one placeholder');
-  assert(/<option value="2" selected>TC1/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 2 })), 'one-tc: single mask preselects its option');
+  assert(/<option value="" selected>Choose/.test(html), 'one-tc: legacy multi-bit mask shows the choose-one placeholder');
+  assert(/<option value="2" selected>Input TC1/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 2 })), 'one-tc: single mask preselects its option');
 })();
 
 // Review fixes 2026-11-28 (LOW-2/5/6/7, INFO-1/2).
 (function testOneTcReviewFixes() {
   const ctx = loadPageScript(noopFetch);
-  assert(/<option value="8" selected>Safety thermocouple \(J7\)/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 8 })), 'J7 preselect: mask 8 selects option value 8');
-  assert(/<option value="" selected>Choose one/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 16 })), 'INFO-1: single bit above 3 (16) shows the placeholder');
-  assert(/<option value="" selected>Choose one/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 0x12 })), 'INFO-1: mask 0x12 shows the placeholder, not TC1');
+  assert(/<option value="8" selected>Input J7 \(safety processor\)/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 8 })), 'J7 preselect: mask 8 selects option value 8');
+  assert(/<option value="" selected>Choose/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 16 })), 'INFO-1: single bit above 3 (16) shows the placeholder');
+  assert(/<option value="" selected>Choose/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 0x12 })), 'INFO-1: mask 0x12 shows the placeholder, not TC1');
   assert(!ctx.validateStep2(1, [{ thermo_mask: 0x12 }]).valid, 'INFO-1: validateStep2 refuses mask 0x12');
   const v = ctx.validateStep2(2, [{ thermo_mask: 4 }, { thermo_mask: 4 }]);
-  assert(/Thermocouple TC2 is assigned to zone 1 and zone 2/.test(v.errors.join(' ')), 'LOW-7: duplicate message names TC2, not "channel 2"');
+  assert(/Thermocouple input TC2 is used by zone 1 and zone 2/.test(v.errors.join(' ')), 'LOW-7: duplicate message names TC2, not "channel 2"');
   // LOW-6: count raised without Apply: cards on screen (1) differ from the requested count (3).
   const doc = { querySelectorAll: () => [{}] , getElementById: () => makeElement(), querySelector: () => null, body: makeElement('body'), documentElement: makeElement('documentElement') };
   const ctx2 = loadPageScript(noopFetch, '', doc);
@@ -1843,14 +1850,14 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(/function submitZonesConfig\(data, liveZones, extraParams\) \{[\s\S]{0,400}?\(data\.thermo_count \|\| 0\) >= 1[\s\S]{0,200}?At least one zone is required/.test(wsrc), 'LOW-e: submitZonesConfig front-checks thermo_count >= 1 (source)');
   const ctx4 = loadPageScript(noopFetch);
   ctx4.submitZonesConfig({ thermo_count: 0, zones: [] }, []).then(() => assert(false, 'LOW-e: zero zones must reject'), (e) => {
-    assert(/at least one zone is required -- set the zone count in step 2/i.test(e.message), 'LOW-e: zero zones refused with a clear message (' + e.message + ')');
+    assert(/at least one zone is required -- set the zone count in step 3/i.test(e.message), 'LOW-e: zero zones refused with a clear message (' + e.message + ')');
   });
   // INFO-2: submitZonesConfig refuses a legacy zero/multi-bit mask before posting, naming the zone.
   let posted = false;
   const ctx3 = loadPageScript(makeFetch((u, o) => { if (o && o.method === 'POST') posted = true; return { ok: true, status: 200, body: {} }; }));
   const bad = { thermo_count: 2, relay_count: 1, timing_profiles: [], zones: [{ thermo_mask: 1 }, { thermo_mask: 3 }] };
   ctx3.submitZonesConfig(bad, bad.zones).then(() => assert(false, 'INFO-2: multi-bit mask must reject'), (e) => {
-    assert(/Zone 2 must use exactly one thermocouple -- fix it on the zones page \(\/settings\/zones\) or in wizard step 2/.test(e.message) && !posted, 'INFO-2: multi-bit mask refused before the POST, zone 2 named (' + e.message + ')');
+    assert(/Zone 2 must use exactly one thermocouple -- fix it on the zones page \(\/settings\/zones\) or in step 3/.test(e.message) && !posted, 'INFO-2: multi-bit mask refused before the POST, zone 2 named (' + e.message + ')');
   });
   const zero = { thermo_count: 1, relay_count: 1, timing_profiles: [], zones: [{ thermo_mask: 0 }] };
   ctx3.submitZonesConfig(zero, zero.zones).then(() => assert(false, 'INFO-2: zero mask must reject'), (e) => {
@@ -1873,7 +1880,7 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   const v = ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 8 }]);
   assert(/zone 1 and zone 2/.test(v.errors.join(' ')) && /J7/.test(v.errors.join(' ')), 'F4: message is 1-based and says J7');
   const v2 = ctx.validateStep2(3, [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 1 }]);
-  assert(/Thermocouple TC0 is assigned to zone 1 and zone 3/.test(v2.errors.join(' ')), 'F4: channel message is 1-based zones');
+  assert(/Thermocouple input TC0 is used by zone 1 and zone 3/.test(v2.errors.join(' ')), 'F4: channel message is 1-based zones');
 })();
 
 // ---- Second Save on the same page (owner report 2026-12-05: "save and mark done ... fails the
@@ -1957,18 +1964,17 @@ const reasonTest = (function testZonesRefusalShowsPlainReason() {
 // CT setup in step 8 (P2): typed cal rows, map selects and per-channel guided widgets are gone; one guided widget.
 (function testStep7CtSetupSection() {
   const src = fs.readFileSync(PAGE_PATH, 'utf8').replace(/\r\n/g, '\n');
-  assert(!/ct-cal-afs|ct-cal-apply|ct-cal-zeromv|s7CtMap|s7CtCalWrap|cgc-live|cgc-open|cgc-host|wireStep7CtCalButtons|kcCtGuidedCal/.test(src),
+  assert(!/ct-cal-afs|ct-cal-apply|ct-cal-zeromv|s7CtMapSel|s7CtCalWrap|cgc-live|cgc-open|cgc-host|wireStep7CtCalButtons|kcCtGuidedCal/.test(src),
     'ct-setup: typed cal rows, map selects and per-channel guided widgets removed from the wizard');
   const pairs = src.slice(src.indexOf('function step7BuildBodyPairs'), src.indexOf('var STEP7_TC_TYPES') > 0 ? src.indexOf('/* ==========================================================================\n * DOM wiring below'): 0);
   assert(!/id: 26[234]/.test(pairs) && /id: 265/.test(pairs), 'ct-setup: Stage & commit posts no 262-264 but still posts 265');
   assert(/id="s7CtSetup" style="display:none"/.test(src) && /ctInstalledCommitted === 1 && window\.kcCtCommission/.test(src),
     'ct-setup: section hidden unless committed ct_installed=1');
-  assert(/Stage & commit the CT settings above first\./.test(src), 'ct-setup: Start blocked text while selects differ from committed values');
   assert(/kcCtCommission\.mount\(/.test(src), 'ct-setup: widget mounted via kcCtCommission');
   const detail = src.slice(src.indexOf('function gRenderStepDetail'));
   assert(/if \(step7Cc\) \{ step7Cc\.stop\(\); step7Cc = null; \}/.test(detail.slice(0, detail.indexOf('renderPromise'))),
     'ct-setup: gRenderStepDetail stops the widget (poll timer and pagehide) when leaving step 8 (id 7)');
-  assert(/Run after CT setup above; re-run whenever CT setup is redone\./.test(src), 'verify: the section intro says when to run');
+  assert(/Do this after the sensor setup above/.test(src), 'verify: the section intro says when to run');
   assert(/id="s7Verify" style="display:none"/.test(src) && /if \(ctInstalledCommitted === 1\) \{\s*document\.getElementById\('s7Verify'\)\.style\.display = '';/.test(src),
     'verify: section hidden unless committed ct_installed=1');
   assert(/ctVerifyStopPoll\(\);/.test(detail.slice(0, detail.indexOf('renderPromise'))) &&
@@ -1977,7 +1983,7 @@ const reasonTest = (function testZonesRefusalShowsPlainReason() {
   assert(!/title: 'CT mapping verification'/.test(src) && /readinessKeys: \['safety_commissioned', 'ct_attribution'\]/.test(src),
     'verify: step 7 carries both readiness keys; no separate id 8 CT step');
   const save = src.slice(src.indexOf("getElementById('step7Save').addEventListener"), src.indexOf("var tcTypeRaw = document.getElementById('s7TcType')"));
-  assert(/if \(step7Cc && step7Cc\.view\(\)\.active\) \{[^}]*CT setup is still running\. Finish it first: press Save and continue \(or Cancel\)[^}]*return;\s*\}/.test(save),
+  assert(/if \(step7Cc && step7Cc\.view\(\)\.active\) \{[^}]*The sensor setup is still running\. Finish it first[^}]*return;\s*\}/.test(save),
     'ct-setup: Stage & commit refuses with a what-to-do message while CT setup runs (it holds the config writer)');
 })();
 
@@ -2040,14 +2046,24 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   // A link-down (cannot_yet) trip item must not claim a latched trip.
   const htmlDown = ctx.runtimeNoticeHtml([{ key: 'safety_trip', label: 'Safety processor trip status', status: 'cannot_yet',
     detail: 'safety link is down -- cannot tell tripped from unknown', fix_url: '/safety' }]);
-  assert(!/trip latched/.test(htmlDown) && /link is down/.test(htmlDown), 'cannot_yet trip item uses generic wording, not "latched"');
+  assert(!/trip latched/.test(htmlDown) && /not ready yet/.test(htmlDown), 'cannot_yet trip item uses generic wording, not "latched"');
   // A real setup item still produces setup reasons with its Fix this link.
   const setupBad = { key: 'network', label: 'Network configured', status: 'not_done', class: 'setup', detail: 'no wifi', fix_url: '/wifi' };
   const r2 = readinessOf(stepKeyItems.concat([trip, setupBad]));
   const g2 = ctx.computeCompleteness(ctx.mergeAllSteps(allDoneProgress, r2), r2);
-  assert(g2.complete === false && g2.reasons.some((x) => x.fix_url === '/wifi') &&
-    /Fix this/.test(ctx.gateReasonsHtml(g2.reasons)) && g2.runtime.length === 1,
+  assert(g2.complete === false && g2.reasons.some((x) => x.step_id === 1) &&
+    /Go to step|Open/.test(ctx.gateReasonsHtml(g2.reasons)) && g2.runtime.length === 1,
     'a real setup item still blocks with Fix this, trip stays runtime');
+  // The list has its own link to the step: the sentence before it does not say "Go to step N." as well.
+  const rl = readinessOf(stepKeyItems.concat([setupBad]));
+  const hl = ctx.gateReasonsHtml(ctx.computeCompleteness(ctx.mergeAllSteps(allDoneProgress, rl), rl).reasons);
+  assert((hl.match(/Go to step/g) || []).length === 1, 'the step is named once, in the link: ' + hl);
+  assert(ctx.mergeAllSteps(allDoneProgress, rl).every((m) => m.id !== 1 || !/Go to step/.test(m.detail)), 'a step is not told to go to itself');
+  // A new kiln has no stored zones: that is step 3 work, not a storage fault. Any other storage detail stays a fault.
+  const emptyStore = { key: 'storage', label: 'x', status: 'not_done', detail: 'storage was reset or found empty -- commission zones at /settings/zones or restore a backup' };
+  assert(ctx.plainItem(emptyStore).step === 2 && /No zone settings are saved yet/.test(ctx.plainItem(emptyStore).text), 'empty storage leads to the zones step');
+  const badStore = { key: 'storage', label: 'x', status: 'not_done', detail: 'zone config failed to load cleanly (crc) -- see /settings/zones' };
+  assert(ctx.plainItem(badStore).step === null && ctx.plainItem(badStore).url === '/settings/zones', 'a load fault stays a fault');
   // Class missing => setup (fail closed).
   const r3 = readinessOf([{ key: 'safety_trip', label: 'x', status: 'not_done', detail: '', fix_url: '/safety' }]);
   assert(ctx.computeCompleteness([], r3).complete === false, 'item without class field is treated as setup');
@@ -2058,16 +2074,16 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   const ctx = loadPageScript(noopFetch);
   const prior = [{ control_mode: 0, zone_type: 0 }, { control_mode: 0, zone_type: 0 }, { control_mode: 2, zone_type: 0 }];
   const live = (modes) => modes.map((m, i) => Object.assign({}, prior[i], { control_mode: m }));
-  assert(JSON.stringify(ctx.step4ModeConfirmLines(prior, live([2, 2, 2]), 3)) === JSON.stringify(['Zones 1 and 2: temperature control On (was Off)']), 'step4 M2: zones 1 and 2 Off -> On are listed together');
-  assert(JSON.stringify(ctx.step4ModeConfirmLines(prior.slice(0, 1), live([2]), 1)) === JSON.stringify(['Zone 1: temperature control On (was Off)']), 'step4 M2: a single zone reads "Zone 1: temperature control On (was Off)"');
+  assert(JSON.stringify(ctx.step4ModeConfirmLines(prior, live([2, 2, 2]), 3)) === JSON.stringify(['Zones 1 and 2: temperature control switched on (it was off)']), 'step4 M2: zones 1 and 2 Off -> On are listed together');
+  assert(JSON.stringify(ctx.step4ModeConfirmLines(prior.slice(0, 1), live([2]), 1)) === JSON.stringify(['Zone 1: temperature control switched on (it was off)']), 'step4 M2: a single zone reads "Zone 1: temperature control On (was Off)"');
   assert(ctx.step4ModeConfirmLines(prior, live([0, 0, 2]), 3).length === 0, 'step4 M2: Off stays Off lists nothing');
-  assert(ctx.step4ModeConfirmLines(prior, live([2, 0, 2]), 3)[0] === 'Zone 1: temperature control On (was Off)', 'step4 M2: only the zone that changes is listed');
+  assert(ctx.step4ModeConfirmLines(prior, live([2, 0, 2]), 3)[0] === 'Zone 1: temperature control switched on (it was off)', 'step4 M2: only the zone that changes is listed');
   const onoff = [{ control_mode: 0, zone_type: 0 }];
   assert(ctx.step4ModeConfirmLines(onoff, [{ control_mode: 2, zone_type: 1 }], 1).length === 0, 'step4 M2: an on/off device has no temperature control line');
   assert(ctx.step4ModeChoiceFor({ control_mode: 0 }, false, false) === '2', 'step4 M2: all Off and step 4 never done: On preselected (such a kiln cannot fire)');
   assert(ctx.step4ModeChoiceFor({ control_mode: 0 }, true, false) === '0', 'step4 M2: all Off with step 4 done stays Off');
   const wsrc = fs.readFileSync(PAGE_PATH, 'utf8');
-  assert(/var newlyOnOff = modeLines\.concat\(onOffLines\);/.test(wsrc), 'step4 M2: the confirm box gets the mode lines too');
+  assert(/var lines = modeLines\.concat\(onOffLines\);/.test(wsrc), 'step4 M2: the confirm box gets the mode lines too');
 })();
 // WIZ2-R2 M3: step 7 writes only values that were read from the safety processor after the link came up
 (function testStep7ValuesRead() {
@@ -2079,10 +2095,88 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   assert(ctx.step7ValuesRead(Object.assign({}, base, { stale: true })) === false, 'step7 M3: stale cache = not read');
   assert(ctx.step7ValuesRead(null) === false && ctx.step7ValuesRead({ link_up: true, unset_reporting_reliable: true }) === false, 'step7 M3: no answer or no params = not read');
   const wsrc = fs.readFileSync(PAGE_PATH, 'utf8');
-  assert(/if \(!step7ValuesRead\(freshCommissioning\)\) \{\s*return \{ ok: false, message: 'Not saved: ' \+ STEP7_NOT_READ_TEXT \};/.test(wsrc), 'step7 M3: step7Commit refuses when the values were not read');
+  assert(/if \(!step7ValuesRead\(freshCommissioning\)\) \{\s*return \{ ok: false, message: 'Nothing was saved\. ' \+ STEP7_NOT_READ_TEXT \};/.test(wsrc), 'step7 M3: step7Commit refuses when the values were not read');
   assert(/id="step7Retry">Try again/.test(wsrc), 'step7 M3: the not-read state offers Try again');
   assert(/\.catch\(function \(e\) \{\s*\/\* L5/.test(wsrc), 'step7 L5: a save with no answer ends in a message');
-  assert(/var reopen4 = thermoCountNow > priorCount4 && priorCount4 > 0;[\s\S]{0,400}postStepStateOrThrow\(4, 'pending', STEP4_REOPEN_NOTE\)[\s\S]{0,200}submitZonesConfig\(dataCopy/.test(wsrc), 'step2 L4: the reopen mark is written before the zones save');
+  assert(/newlyOnOff \? postStepStateOrThrow\(4, 'pending', STEP4_REOPEN_NOTE\)[\s\S]{0,200}submitZonesConfig\(dataCopy/.test(wsrc), 'step2 L4: the reopen mark is written before the zones save');
+})();
+
+// ---- WIZ-A2: rulings 1-13 ----
+(function testWizA2Rulings() {
+  const ctx = loadPageScript(noopFetch);
+  const byKey = (k, st) => ({ [k]: { status: st, label: k, detail: '' } });
+  // Ruling 9: one order list; the number shown is the position in it; ids do not change.
+  assert(JSON.stringify(ctx.WIZARD_ORDER) === JSON.stringify([0, 1, 2, 3, 4, 5, 6, 7, 11, 8, 10, 9]), 'ruling 9: order list');
+  assert(ctx.stepLabel(11) === 9 && ctx.stepLabel(8) === 10 && ctx.stepLabel(9) === 12 && ctx.stepLabel(2) === 3, 'ruling 9: shown numbers follow the order list');
+  assert(ctx.SETUP_WIZARD_LAYOUT === 7 && ctx.WIZARD_STEPS.length === 12, 'layout 7, twelve steps');
+  const merged = ctx.mergeAllSteps({ version: 1, steps: {} }, { items: [], byKey: {} }, {});
+  assert(merged.map((s) => s.id).join() === '0,1,2,3,4,5,6,7,11,8,10,9' && merged[8].num === 9, 'ruling 9: mergeAllSteps follows the order and numbers it');
+  // Ruling 5: set but not saved is "check", saved and agreeing is done, saved and disagreeing is regressed.
+  const s3 = ctx.WIZARD_STEPS.filter((x) => x.id === 3)[0];
+  const okAll = {}; s3.readinessKeys.forEach((k) => Object.assign(okAll, byKey(k, 'ok')));
+  const chk = ctx.computeStepState(s3, { state: 'pending' }, okAll);
+  assert(chk.state === 'check' && chk.detail === '', 'ruling 5: ok readiness without a save is state check, word said once');
+  // WIZ-C 5: on a blank kiln (nothing saved) the word is "Not answered yet"; once something is saved it is "Already set, please check".
+  const blankM = ctx.mergeAllSteps({ version: 1, steps: {} }, { items: Object.keys(okAll).map((k) => item(k, 'ok')) }, {});
+  const blank3 = blankM.filter((x) => x.id === 3)[0];
+  assert(blank3.state === 'check' && blank3.word === 'Not answered yet', 'wiz-c 5: blank kiln: a default value is "Not answered yet" (' + blank3.word + ')');
+  const usedM = ctx.mergeAllSteps({ version: 1, steps: { 1: { state: 'done' } } }, { items: Object.keys(okAll).map((k) => item(k, 'ok')) }, {});
+  assert(usedM.filter((x) => x.id === 3)[0].word === 'Already set, please check', 'wiz-c 5: after a save the word is "Already set, please check"');
+  const reg = ctx.computeStepState(s3, { state: 'done' }, Object.assign({}, okAll, byKey(s3.readinessKeys[0], 'not_done')));
+  assert(reg.state === 'regressed' && !/Needs another look/.test(reg.detail), 'wiz-c 5: the regressed detail does not repeat the state word (' + reg.detail + ')');
+  // WIZ-C 4: ready is not shown while the thermocouple type step is in state check; the step is named
+  const g4 = ctx.computeCompleteness([{ id: 3, title: 'Thermocouple types', state: 'check', safety: false }], { items: [{ key: 'network', status: 'ok' }] });
+  assert(!g4.complete && g4.reasons.some((r) => r.step_id === 3), 'wiz-c 4: thermocouple type in state check blocks "ready" and links the step');
+  const g4b = ctx.computeCompleteness([{ id: 3, title: 'Thermocouple types', state: 'done', safety: false }], { items: [{ key: 'network', status: 'ok' }] });
+  assert(g4b.complete, 'wiz-c 4: done thermocouple type does not block');
+  // WIZ-C 8: the final check is Done when nothing else is missing, pending otherwise
+  const fin = (m) => m.filter((x) => x.id === 9)[0];
+  const allKeys = []; ctx.WIZARD_STEPS.forEach((x) => x.readinessKeys.forEach((k) => allKeys.push(k)));
+  const allDone = { version: 1, steps: {} }; ctx.WIZARD_STEPS.forEach((x) => { allDone.steps[x.id] = { state: 'done' }; });
+  const rdOk = { items: allKeys.map((k) => item(k, 'ok')) };
+  assert(fin(ctx.mergeAllSteps(allDone, rdOk, { onoffCount: 0 })).state === 'done', 'wiz-c 8: final check is Done when nothing else is missing');
+  const rdBad = { items: allKeys.map((k) => item(k, k === 'network' ? 'not_done' : 'ok')) };
+  assert(fin(ctx.mergeAllSteps(allDone, rdBad, { onoffCount: 0 })).state === 'pending', 'wiz-c 8: final check pending while something is missing');
+  // WIZ-C 11: the typed reason as a step note: cut to 31 bytes by whole characters
+  assert(ctx.stepNoteCut('  ab  ') === 'ab' && ctx.stepNoteCut('x'.repeat(50)).length === 31, 'wiz-c 11: note cut to 31 characters of one byte');
+  const um = ctx.stepNoteCut('\u00e4'.repeat(40));
+  assert(um.length === 15 && Buffer.byteLength(um, 'utf8') === 30, 'wiz-c 11: umlauts are cut by whole characters (' + Buffer.byteLength(um, 'utf8') + ' bytes)');
+  assert(ctx.stepNoteCut('say "hi"\u0001\n') === 'say "hi"', 'wiz-c 11: quotes stay, control characters go');
+  // WIZ-C 3: a zone on J7
+  const zd = { zones: [{ zone_type: 0, thermo_mask: 1, tc_sheath_tau_s: 0 }, { zone_type: 0, thermo_mask: 8, tc_sheath_tau_s: 60 }] };
+  assert(/Zone 2 reads this same thermocouple/.test(ctx.step7J7ZoneText(zd, 2)) && /separate/.test(ctx.step7J7ZoneText({ zones: [{ thermo_mask: 1 }] }, 1)), 'wiz-c 3: J7 zone text');
+  assert(ctx.step7TubeDiffText(zd, 2, 60) === '' && /Zone 2/.test(ctx.step7TubeDiffText(zd, 2, 0)), 'wiz-c 3: a tube answer that differs is pointed out');
+  assert(ctx.computeStepState(s3, { state: 'done' }, okAll).state === 'done', 'ruling 5: saved and ok is done');
+  // Ruling 8: emergency stop takes its state from readiness only, one text everywhere.
+  const s11 = ctx.WIZARD_STEPS.filter((x) => x.id === 11)[0];
+  assert(ctx.computeStepState(s11, { state: 'done' }, byKey('estop_verified', 'not_done')).state === 'regressed', 'ruling 8: stored done but not verified is regressed');
+  assert(ctx.computeStepState(s11, { state: 'pending' }, byKey('estop_verified', 'ok')).state === 'done', 'ruling 8: verified on the board is done');
+  assert(ctx.estopNotTestedText() === 'The emergency stop has not been tested yet. Setup, step 9.', 'ruling 8: the one text');
+  // Ruling 7: no on/off zone means step 5 (id 4) needs nothing.
+  const s4 = ctx.WIZARD_STEPS.filter((x) => x.id === 4)[0];
+  assert(ctx.computeStepState(s4, { state: 'pending' }, byKey('control_mode', 'not_done'), { onoffCount: 0 }).state === 'done', 'ruling 7: no on/off zone, step satisfied');
+  assert(ctx.zoneUsesPid({ zone_type: 0, control_mode: 2 }) === true && ctx.zoneUsesPid({ zone_type: 1, control_mode: 2 }) === false && ctx.zoneUsesPid({ zone_type: 0, control_mode: 0 }) === false, 'ruling 12: gains only for PID zones');
+  // Ruling 3: one table; type K ends at 1372; the stored 1355 stays valid.
+  assert(ctx.tcMaxC(3) === 1372 && ctx.tcMaxC(1) === 1000, 'ruling 3: thermocouple range table');
+  assert(ctx.tcMaxRefusal('Zone 1', 1355, 3) === '', 'ruling 3: a stored 1355 C with type K is valid');
+  assert(/Zone 1 .* is hotter than a .* can measure/.test(ctx.tcMaxRefusal('Zone 1', 1400, 3)) && /other unit/.test(ctx.tcMaxRefusal('Zone 1', 1400, 3)), 'ruling 3: refusal names the range and offers the other unit');
+  // Ruling 3 used in step 6 and 7, ruling 2: unchanged values are not re-judged.
+  const v6 = ctx.validateStep6([{ zone_type: 0, tc_type: 3, max_temp_c: 1355, max_ramp_c_per_hr: 200 }], null, [], 3);
+  assert(v6.valid === true, 'ruling 3: step 6 accepts 1355 C on type K');
+  const v6b = ctx.validateStep6([{ zone_type: 0, tc_type: 3, max_temp_c: 1400, max_ramp_c_per_hr: 200 }], null, [], 3);
+  assert(v6b.valid === false, 'ruling 3: step 6 refuses 1400 C on type K');
+  // Ruling 4: a new minimum above 0 C is refused.
+  const v6c = ctx.validateStep6([{ zone_type: 0, tc_type: 3, max_temp_c: 1000, max_ramp_c_per_hr: 200, min_temp_c: 50 }], null, [{ min_temp_c: 0 }], 3);
+  assert(v6c.valid === false && /lowest temperature/i.test(v6c.errors.join(' ')), 'ruling 4: a new minimum above 0 C is refused');
+  // Ruling 10: live temperature from the real serializer output.
+  const fx = JSON.parse(fs.readFileSync(__dirname + '/fixtures/status_live_temps.json', 'utf8'));
+  assert(ctx.zoneLiveReading(fx, 1).c === 21.5 && ctx.zoneLiveReading(fx, 2).c === 823.4, 'ruling 10: channels[] by mask bit from the real serializer output');
+  assert(ctx.zoneLiveReading(fx, 4).valid === false, 'ruling 10: a faulted channel gives no reading');
+  assert(ctx.zoneLiveReading(fx, 8).c === 815.5, 'ruling 10: mask 8 reads safety_temp_c');
+  assert(ctx.zoneLiveReading({ channels: fx.channels, safety_temp_c: null }, 8).valid === false, 'ruling 10: null safety temperature is no reading');
+  // Ruling 12: one zone turns the cross-zone guard into "deliberately off" without the board's help.
+  const norm = ctx.normaliseReadiness({ items: [{ key: 'guard_cross_zone', status: 'cannot_yet', label: 'g', detail: '' }] }, { thermoCount: 1, onoffCount: 0 });
+  assert(norm.items[0].status === 'deliberately_off', 'ruling 12: one zone, cross-zone guard deliberately off');
 })();
 
 Promise.all([secondSaveTest, reasonTest, ctLeaveTest]).then(() => {

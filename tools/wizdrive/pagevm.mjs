@@ -13,7 +13,7 @@ function makeEl(id) {
 }
 export function loadWizard(host, hash = '', unit = 'c') {
   const els = new Map();
-  const document = { getElementById(id) { if (!els.has(id)) els.set(id, makeEl(id)); return els.get(id); }, createElement() { return makeEl(); },
+  const document = { getElementById(id) { if (!els.has(id)) els.set(id, makeEl(id)); return els.get(id); }, createElement() { return makeEl(); }, addEventListener() {},
     querySelector() { return null; }, querySelectorAll() { return []; }, body: makeEl('body'), documentElement: makeEl('html') };
   const store = {};
   const sandbox = {

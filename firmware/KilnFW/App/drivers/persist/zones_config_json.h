@@ -213,6 +213,16 @@ extern "C" {
  * untouched by this bound. */
 #define ZONE_TC_TYPE_MAX_REAL THERMO_TC_T
 
+/* Hottest temperature the MAX31856 can read for each real thermocouple type (B/E/J/K/N/R/S/T, index = tc_type), degrees C.
+ * Same numbers as TC_MAX_C_BY_TYPE in safety_commissioning_page.html (the safety processor's page) and the setup wizard;
+ * tools/PcTools/tests/test_wiz_a1_tables.py pins the three together. A zone maximum above this can never be reached by the
+ * sensor, so the guard that compares against it could never act (WIZ-A1 ruling 3). 0 for a non-real type. */
+static inline float zone_tc_type_max_c(uint8_t tc_type)
+{
+    static const float k_max_c[8] = {1798.0f, 1000.0f, 1200.0f, 1372.0f, 1300.0f, 1768.0f, 1768.0f, 400.0f};
+    return tc_type < 8u ? k_max_c[tc_type] : 0.0f;
+}
+
 /* relay_type_t (relay_cycles.h: RELAY_TYPE_SSR=0/CONTACTOR=1/MERCURY=2) as
  * stored on zone_cfg_t below (ZONES_CFG_VERSION 19->20,
  * RELAY_LIFE_BUDGET.md). 0 (ssr) is both the enum's own zero
@@ -2120,6 +2130,12 @@ zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len
  * struct layout nor ZONES_CFG_VERSION changes -- this only writes a
  * different in-RAM default into an existing field. */
 void zones_config_json_apply_model_fit_defaults(zones_cfg_t *cfg);
+
+/* WIZ-A1 ruling 6: a fresh zone record (no usable stored config: blank board, factory reset, refused blob) carries
+ * thermocouple type K on every zone, never the zeroed 0 = type B. A zone saved from a page that never named the type
+ * then keeps K, which is also what the channel hardware already runs until a valid config says otherwise. Not applied
+ * to a decoded or migrated blob: their stored types stay exactly as stored. */
+void zones_config_json_apply_fresh_tc_defaults(zones_cfg_t *cfg);
 
 /* esp_crc32_le() over the struct with crc32 itself zeroed, computed over a
  * local copy so a caller re-validating an already-loaded cfg's crc32 is

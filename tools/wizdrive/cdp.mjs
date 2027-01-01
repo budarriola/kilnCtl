@@ -1,14 +1,21 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 // L11: kill every process of this run, then remove its profile folder (retried: Edge lets go of the cache a moment late).
+// Edge leaves some cache folders that only the system may delete; give this user full rights first, then remove (the folder is this tool's own).
+function forceRemove(dir) {
+  try { fs.rmSync(dir, { recursive: true, force: true }); return true; } catch {}
+  spawnSync('icacls', [dir, '/grant', (process.env.USERNAME || 'Users') + ':(OI)(CI)F', '/T', '/C'], { stdio: 'ignore' });
+  try { fs.rmSync(dir, { recursive: true, force: true }); return true; } catch { return false; }
+}
 function killAndClean(tag, prof) {
   spawnSync('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + tag + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"]);
   for (let i = 0; i < 10; i++) {
-    try { fs.rmSync(prof, { recursive: true, force: true }); return; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); }
+    if (forceRemove(prof)) return;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
   }
 }
 export async function launch(port = 9333) {
-  const prof = (process.env.TEMP || '/tmp').replace(/\\/g, '/') + '/wizdrive_edgeprof_' + Date.now();
+  const prof = (process.env.TEMP || '/tmp').replace(/\\/g, '/') + '/wizdrive_edgeprof_' + Date.now() + '_' + port;
   const p = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     ['--headless=new', `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', `--user-data-dir=${prof}`, '--no-first-run', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
   let ws;
@@ -41,4 +48,15 @@ export async function launch(port = 9333) {
     killAndClean(tag, prof);
   };
   return { send, ev, sleep, events, dialogs, close };
+}
+// Remove the Edge profile folders of earlier walks (their folders stay behind when a run was interrupted). Only folders no process
+// holds are removed; no process is stopped here.
+export function killAllEdgeProfiles() {
+  const tmp = process.env.TEMP || '/tmp';
+  let left = 0;
+  for (const n of fs.readdirSync(tmp)) {
+    if (!n.startsWith('wizdrive_edgeprof_')) continue;
+    if (!forceRemove(tmp + '/' + n)) left++;
+  }
+  return left;
 }

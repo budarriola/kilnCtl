@@ -533,40 +533,53 @@ def _case_rdy04(ctx: dict) -> CaseResult:
 # 4.5 Setup wizard
 # ---------------------------------------------------------------------------
 
-_WIZ_STEP_COUNT = 11
+_WIZ_STEP_COUNT = 12
 #: setup_wizard_progress.h SETUP_WIZARD_LAYOUT: every progress POST must carry it (409 otherwise).
-_WIZ_LAYOUT = "6"
+_WIZ_LAYOUT = "7"
 _WIZ_STATES = ("pending", "done", "skipped")
 #: setup_wizard_page.html WIZARD_STEPS readinessKeys, by step id.
 _WIZ_READINESS_KEYS = {
     0: [], 1: ["network"], 2: ["thermo_count"], 3: ["calibration"], 4: ["control_mode"],
     5: ["relays_assigned"], 6: ["guard_max_temp", "guard_cross_zone"],
     7: ["safety_commissioned", "ct_attribution"], 8: ["autotune"], 9: ["profile_saved", "storage"], 10: [],
+    11: ["estop_verified"],
 }
 
 
+#: setup_wizard_page.html WIZARD_ORDER: the order the steps are shown and resumed in (ids never move).
+_WIZ_ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 11, 8, 10, 9]
+
+
 def _compute_step_state(step_id: int, stored: Optional[dict], by_key: Dict[str, dict]) -> str:
-    """Python mirror of setup_wizard_page.html computeStepState (state only)."""
+    """Python mirror of setup_wizard_page.html computeStepState (state only; the on/off shortcut of step 4 needs the zone list and is not mirrored)."""
     keys = _WIZ_READINESS_KEYS[step_id]
     items = [by_key[k] for k in keys if k in by_key]
     stored_state = (stored or {}).get("state") or "pending"
     any_not_done = any(i.get("status") == "not_done" for i in items)
     any_cannot = any(i.get("status") == "cannot_yet" for i in items)
     all_ok = bool(items) and all(i.get("status") in ("ok", "deliberately_off") for i in items)
+    if step_id == 11:  # emergency stop: readiness alone decides
+        if keys and not items:
+            return "unknown"
+        if all_ok:
+            return "done"
+        return "regressed" if stored_state == "done" else "pending"
     if stored_state == "skipped":
         return "skipped"
     if keys and not items:
         return "unknown"
     if stored_state == "done" and (any_not_done or any_cannot):
         return "regressed"
-    if stored_state == "done" or all_ok:
+    if stored_state == "done":
         return "done"
+    if all_ok:
+        return "check"  # set but not saved by the user: "Already set, please check"
     return "pending"
 
 
-def _pick_resume(states: List[str]) -> Optional[int]:
-    for i, s in enumerate(states):
-        if s in ("pending", "regressed", "unknown"):
+def _pick_resume(states: Dict[int, str]) -> Optional[int]:
+    for i in _WIZ_ORDER:
+        if states[i] in ("pending", "regressed", "unknown", "check"):
             return i
     return None
 
@@ -598,9 +611,9 @@ def _case_wiz02(ctx: dict) -> CaseResult:
         return _r(FAIL, f"unknown step states: {bad}")
     ritems, rerr = _items(ctx)
     by_key = {i.get("key"): i for i in (ritems or [])}
-    states = [_compute_step_state(i, steps[str(i)], by_key) for i in range(_WIZ_STEP_COUNT)]
+    states = {i: _compute_step_state(i, steps[str(i)], by_key) for i in range(_WIZ_STEP_COUNT)}
     resume = _pick_resume(states)
-    return _r(PASS, resume_step=resume, states=states,
+    return _r(PASS, resume_step=resume, states=[states[i] for i in range(_WIZ_STEP_COUNT)],
               note=("wizard complete (resume id null)" if resume is None else "")
               + ("" if ritems is not None else f"; readiness unreadable ({rerr}), computed from stored state only"))
 
@@ -722,7 +735,7 @@ def _case_wiz05(ctx: dict) -> CaseResult:
 
 
 _WIZ06_MARKERS = ["step4ZoneTypeConfirmLines", "step6LimitConfirmLines", "kcConfirmConsequentialChange",
-                  "Cancelled -- nothing was written", "/commissioning_shared.js"]
+                  "Cancelled. Nothing was saved.", "/commissioning_shared.js"]
 
 
 def _case_wiz06(ctx: dict) -> CaseResult:

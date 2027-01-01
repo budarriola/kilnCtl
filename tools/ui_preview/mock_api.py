@@ -304,7 +304,7 @@ def profile_exec(req):
 
 
 def profile_plan(req):
-    return {"profile_id": 0, "name": P.scen["run"]["profile"] or "Cone 6 glaze", "total_planned_s": ps.PLAN_TOTAL_S,
+    return {"profile_id": 0, "name": P.scen["run"]["profile"] or "Cone 6 glaze", "total_planned_s": ps.PLAN_TOTAL_S, "start_planned_s": ps.PLAN_TOTAL_S,
             "points": [{"t": t, "c": c} for t, c in ps.PLAN]}
 
 

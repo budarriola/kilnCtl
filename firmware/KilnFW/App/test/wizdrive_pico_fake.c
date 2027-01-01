@@ -134,7 +134,7 @@ esp_err_t safety_link_get_config_page(SafetyLinkClass *link, uint8_t page, kilnl
 void safety_link_clear_stashed_config_page(SafetyLinkClass *link) { (void)link; }
 esp_err_t safety_link_get_diag_flags(SafetyLinkClass *link, bool *ever, uint8_t *flags, uint32_t *applied)
 { (void)link; if (ever) *ever = true; if (flags) *flags = 0; if (applied) *applied = s_diag++; return ESP_OK; }
-esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *out) { (void)link; if (out) { memset(out, 0, sizeof(*out)); out->link_up = s_link_up; } return ESP_OK; }
+esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *out) { (void)link; if (out) { memset(out, 0, sizeof(*out)); out->link_up = s_link_up; out->diag_ever_received = s_link_up; /* the real board sends its diagnostics once the link is up: the page's "commissioned" follows */ } return ESP_OK; }
 uint32_t safety_link_get_fault_sources(SafetyLinkClass *link) { (void)link; return 0; }
 esp_err_t safety_link_get_fault_edges(SafetyLinkClass *link, safety_fault_edge_snapshot_t *out) { (void)link; if (out) memset(out, 0, sizeof(*out)); return ESP_OK; }
 esp_err_t safety_link_get_peer_build_status(SafetyLinkClass *link, bool *known, bool *dirty, uint8_t *cb, uint8_t *cl, uint8_t *db, uint8_t *dl, uint8_t *cv, uint16_t *crc)
@@ -200,6 +200,7 @@ static uint8_t s_limit_h = 36; /* TIMELIMIT: the longest firing, told by cooling
 void profile_executor_set_run_limit_h(uint8_t h) { s_limit_h = h; }
 uint8_t profile_executor_run_limit_h(void) { return s_limit_h; }
 bool profile_executor_run_limit_refuses(uint8_t h) { (void)h; return false; }
+int64_t profile_executor_start_plan_s(const profile_t *p) { (void)p; return -1; } /* LEFTOVERS-1: not known, the fake executor reads no thermocouple */
 bool profile_executor_kiln_log_snapshot(ktl_snapshot_t *o) { (void)o; return false; }
 bool autotune_engine_is_active(void) { return false; }
 bool autotune_engine_is_active_unlocked(void) { return false; }

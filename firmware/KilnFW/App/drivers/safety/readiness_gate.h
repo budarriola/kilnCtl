@@ -163,6 +163,38 @@ static inline const char *readiness_gate_item_key(readiness_gate_block_t which)
     }
 }
 
+/* Last value of readiness_gate_block_t: readiness_item_blocks_start() walks 1..this. Move it with the enum. */
+#define READINESS_GATE_BLOCK_LAST READINESS_GATE_BLOCK_CT_LEAK_ALARM
+
+/* Items whose NOT_DONE is the whole-board view of a refusal inside profile_executor_run() itself (not the gate above):
+ * no zones configured, zones config invalid or in conflict, a driven heater without a maximum temperature, without a maximum
+ * heating speed, or without PID constants. Each item's status comes from the same predicate the refusal tests
+ * (zones_config_max_ramp_is_set, zones_config_pid_is_set, readiness_zones_storage_status, readiness_guard_max_temp_status). */
+#define READINESS_EXEC_REFUSAL_KEYS { "thermo_count", "storage", "guard_max_temp", "guard_max_ramp", "autotune" }
+
+/* WIZ-A1 (M12): "a start is really refused while this item is not done". One function for every item, built from the gate's own
+ * keys (the enum walk) and the executor's refusals above; an item that is done, off or cannot-yet never blocks. The page uses it
+ * to separate "needed for a firing" from "good to have". */
+static inline bool readiness_item_blocks_start(const char *key, readiness_status_t status)
+{
+    if (key == NULL || status != READY_NOT_DONE) {
+        return false;
+    }
+    for (int b = (int)READINESS_GATE_BLOCK_RECOVERY_MODE; b <= (int)READINESS_GATE_BLOCK_LAST; b++) {
+        const char *k = readiness_gate_item_key((readiness_gate_block_t)b);
+        if (k != NULL && strcmp(k, key) == 0) {
+            return true;
+        }
+    }
+    static const char *const exec_keys[] = READINESS_EXEC_REFUSAL_KEYS;
+    for (size_t i = 0; i < sizeof(exec_keys) / sizeof(exec_keys[0]); i++) {
+        if (strcmp(exec_keys[i], key) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Every board fact the six blocking items need, and nothing else. Passed by
  * value rather than read from globals inside the decision so the decision
  * itself is pure and the full cross product is testable. Field meanings are
@@ -247,8 +279,7 @@ static inline readiness_gate_block_t readiness_gate_evaluate(const readiness_gat
                "page and acknowledge it before firing.";
     } else if (readiness_estop_verification_status(f->estop_verified) == READY_NOT_DONE) {
         which = READINESS_GATE_BLOCK_ESTOP_VERIFIED;
-        text = "refused -- the E-STOP INTERLOCK has not been verified on this board. Run the bench "
-               "procedure, then confirm it on the Readiness page.";
+        text = "refused -- " READINESS_ESTOP_TEXT;
     } else if (readiness_ceiling_match_status(f->safety_link_up, f->ceiling_diverged) == READY_NOT_DONE) {
         which = READINESS_GATE_BLOCK_CEILING_MISMATCH;
         text = "refused -- the safety processor's ceiling does not match the ESP's zone config. Check "

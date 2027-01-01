@@ -350,7 +350,7 @@ class ReadinessTest(unittest.TestCase):
 
 
 def progress(**over):
-    steps = {str(i): {"state": "pending", "note": "", "ts": 1} for i in range(11)}
+    steps = {str(i): {"state": "pending", "note": "", "ts": 1} for i in range(12)}
     steps.update(over)
     return {"version": 1, "steps": steps}
 

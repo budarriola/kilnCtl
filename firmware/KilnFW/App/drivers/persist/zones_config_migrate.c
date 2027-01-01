@@ -417,6 +417,16 @@ void zones_config_json_apply_model_fit_defaults(zones_cfg_t *cfg)
     }
 }
 
+void zones_config_json_apply_fresh_tc_defaults(zones_cfg_t *cfg)
+{
+    if (cfg == NULL) {
+        return;
+    }
+    for (uint8_t bi = 0; bi < MAX31856_CHANNEL_COUNT; bi++) {
+        cfg->zones[bi].tc_type = THERMO_TC_K;
+    }
+}
+
 zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len, zones_cfg_t *out,
                                                 const char **err_reason)
 {

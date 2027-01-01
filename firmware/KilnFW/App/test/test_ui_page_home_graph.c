@@ -1240,8 +1240,10 @@ void run_test_ui_page_home_graph(void)
         char t[96];
         TEST_CHECK(ui_page_home_safety_silent_text(false, 0, "C", t, sizeof(t)) == strlen(t) && strlen(t) <= 55 && strstr(t, "Safety processor not answering") == t, "LCDFIX 5: silent safety processor line, at most 55 characters");
         TEST_CHECK(ui_page_home_safety_silent_text(true, 1262, "F", t, sizeof(t)) == strlen(t) && strcmp(t, "Safety processor not answering. Cooling, 1262 F") == 0 && strlen(t) <= 55, "LCDFIX 5: while the kiln cools the one line says both, still at most 55 characters");
-        TEST_CHECK(ui_page_home_setup_text(t, sizeof(t)) == strlen(t) && strlen(t) <= 55 && strstr(t, "Setup") != NULL && strstr(t, "web page") != NULL, "LCDFIX 5: first-setup line points to the web page, at most 55 characters");
-        TEST_CHECK(ui_page_home_safety_silent_text(false, 0, "C", NULL, 0) == 0 && ui_page_home_setup_text(NULL, 0) == 0, "LCDFIX 5: no buffer, no write");
+        TEST_CHECK(ui_page_home_setup_text(NULL, t, sizeof(t)) == strlen(t) && strlen(t) <= 55 && strstr(t, "Setup") != NULL && strstr(t, "web page") != NULL, "LCDFIX 5: first-setup line points to the web page, at most 55 characters");
+        TEST_CHECK(ui_page_home_setup_text("192.168.100.100", t, sizeof(t)) == strlen(t) && strlen(t) <= 55 && strstr(t, "http://192.168.100.100/setup") != NULL, "WIZ-B L14: with an address the first-setup line names it, at most 55 characters");
+        TEST_CHECK(ui_page_home_setup_text("", t, sizeof(t)) == strlen(t) && strstr(t, "web page") != NULL, "WIZ-B L14: an empty address keeps the web page line");
+        TEST_CHECK(ui_page_home_safety_silent_text(false, 0, "C", NULL, 0) == 0 && ui_page_home_setup_text(NULL, NULL, 0) == 0, "LCDFIX 5: no buffer, no write");
         uint8_t ticks = 0;
         bool shown = false;
         for (unsigned i = 0; i < UI_PAGE_HOME_SAFETY_SILENT_TICKS - 1u; i++) shown = ui_page_home_safety_silent_visible(true, &ticks);

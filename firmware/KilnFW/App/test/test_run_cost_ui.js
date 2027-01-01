@@ -67,6 +67,9 @@ r = win.kcRunCost(run({ state: 'running', elapsed_s: 1200, total_wh: 1500, bucke
 near(r.estTotal, 0.45 + 4.5 * 0.3, 'fewer than two complete buckets: run average power');
 r = win.kcRunCost(run({ state: 'running', elapsed_s: 2000, total_wh: 3100, buckets: [1000, 2000, 100] }), flat, now1, 1800, LA);
 near(r.estTotal, 3.1 * 0.3 + 3.0 * 0.3, 'two complete buckets: average of the last two complete buckets');
+// LEFTOVERS-2: in a relay/vent/fan step the last buckets are mostly heat-off: the run's average power prices the rest, not the last two buckets
+r = win.kcRunCost(run({ state: 'running', elapsed_s: 2000, total_wh: 3100, buckets: [1000, 2000, 100] }), flat, now1, 1800, LA, true);
+near(r.estTotal, (3.1 + 3100 * 1800 / 2000 / 1000) * 0.3, 'in a relay step: average power of the whole run');
 r = win.kcRunCost(run({ state: 'running', elapsed_s: 2000, total_wh: 3100, buckets: [1000, 2000, 100] }), flat, now1, null, LA);
 assert(r.estTotal === null, 'no remaining-time estimate: no estimated total');
 t = win.kcRunCostText(win.kcRunCost(run({ state: 'running', elapsed_s: 2000, total_wh: 3100, buckets: [1000, 2000, 100] }), flat, now1, 1800, LA));

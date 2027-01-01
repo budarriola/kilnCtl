@@ -89,7 +89,7 @@ const tiny = K.read({ shape: 'rect', w: '5', d: '5', h: '5', useVolume: false, v
 ok(tiny.error.length === 1, 'a 0.125 liter kiln is refused');
 
 // Both pages use the same shared section and post the same field; nothing is rendered unescaped (numbers only).
-ok(/window\.kcKiln\.sectionHtml\(/.test(WIZ) && /window\.kcKiln\.read\(/.test(WIZ) && /submitZonesConfig\(dataCopy, mergedZones, ks\.extra\)/.test(WIZ), 'wizard step 2 renders, reads and posts the section');
+ok(/window\.kcKiln\.sectionHtml\(/.test(WIZ) && /window\.kcKiln\.read\(/.test(WIZ) && /submitZonesConfig\(dataCopy, kindZones, ks\.extra\)/.test(WIZ), 'wizard step 2 renders, reads and posts the section');
 ok(/window\.kcKiln\.sectionHtml\(/.test(ZON) && /kilnRead\.extra/.test(ZON) && /kilnSizeBox/.test(ZON), 'the zones page shows and edits the same section');
 ok(!/innerHTML\s*=\s*[^;]*data\.kiln_volume_l\s*[^;]*;/.test(WIZ.replace(/typeof data\.kiln_volume_l === 'number' \? data\.kiln_volume_l : 0/g, '')), 'the stored value only reaches the page through the number-checked section call');
 ok(/kiln_volume_l=/.test(APP) && !/innerHTML[^;]*\.value\b/.test(APP.slice(APP.indexOf('window.kcKiln'), APP.indexOf('window.addEventListener(\'kcunitchange\''))), 'the section never writes an input value into innerHTML');

@@ -189,7 +189,7 @@ function makeCtx(responses) {
   const f = new Function('window', 'document', w1 + w2 + w3 + '; return {stepRefusalText, lockSave, wizardLoginReadBackText};')(
     win, { getElementById: () => btn });
   assert(f.stepRefusalText({ body: { error: 'bad_host' } }) === 'OPEN BY IP', 'wizard: bad_host mapped to guidance');
-  assert(f.stepRefusalText({ body: { error: 'nope' } }) === 'nope' && f.stepRefusalText({}) === 'the board refused it', 'wizard: other codes unchanged');
+  assert(/another window/.test(f.stepRefusalText({ body: { error: 'nope' } })) && f.stepRefusalText({}) === 'the controller refused it', 'wizard: other codes unchanged');
   const un = f.lockSave('b');
   assert(typeof un === 'function' && btn.disabled === true, 'lockSave disables the button');
   assert(f.lockSave('b') === null, 'second click while in flight is refused');
@@ -197,7 +197,7 @@ function makeCtx(responses) {
   assert(btn.disabled === false && f.lockSave('b') !== null, 'release re-enables');
   assert(!/^Saved/.test(f.wizardLoginReadBackText(true, { web_enabled: false })), 'mismatch read-back never says "Saved"');
   assert(!/^Saved/.test(f.wizardLoginReadBackText(true, null)), 'unreadable read-back never says "Saved"');
-  assert(/^Saved\. Read back: web login is now ON/.test(f.wizardLoginReadBackText(true, { web_enabled: true })), 'matching read-back still says Saved');
+  assert(/^Saved\. The web login is now on/.test(f.wizardLoginReadBackText(true, { web_enabled: true })), 'matching read-back still says Saved');
   // Every step Save handler locks (and releases) on its own button, inside its own click handler.
   [1, 2, 4, 5, 6, 10].forEach(function (n) {
     const hAt = WIZ.indexOf("getElementById('step" + n + "Save').addEventListener('click'");

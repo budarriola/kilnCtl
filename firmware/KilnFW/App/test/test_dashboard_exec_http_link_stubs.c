@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #define STUB(n) long n(void) { fprintf(stderr, "UNEXPECTED CALL: " #n "\n"); abort(); return 0; }
 STUB(safety_link_send_clear_trip)
-STUB(profiles_http_get)
 STUB(run_state_boot_record_interrupted)
 STUB(run_state_boot_interrupted_latched)
 STUB(run_state_boot_interrupted_consume)

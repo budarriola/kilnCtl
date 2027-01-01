@@ -1395,6 +1395,13 @@ static zone_cfg_t make_stored_zone(void)
     return z;
 }
 
+/* WIZ-A1 tests (bodies at the end of the file). */
+static void test_wiza1_printed_floats_read_back_exactly(void);
+static void test_wiza1_real_kiln_untouched_save(void);
+static void test_wiza1_range_and_minimum_refusals(void);
+static void test_wiza1_fresh_record_is_type_k(void);
+static void test_wiza1_get_json_is_exact_for_the_ceiling(void);
+
 // The defect, reproduced directly against zones_http_parse_zone_fields(): a body that
 // carries NO fields at all for zone index i (exactly what zones_page.html
 // sends when i >= thermo_count -- it never renders that zone's block) must
@@ -1410,7 +1417,7 @@ static void test_out_of_range_zone_preserves_stored_fields(void)
     // Body carries fields for zone 0 only (thermo_count=1) -- nothing at all
     // for zone 1, same as a real whole-page submit from zones_page.html with
     // thermo_count set to 1.
-    const char *body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+    const char *body = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
                         "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
                         "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
 
@@ -1502,7 +1509,7 @@ static void test_whole_page_post_invalidates_tuning_quality_only_when_gains_actu
     {
         zone_cfg_t out;
         memset(&out, 0, sizeof(out));
-        const char *body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+        const char *body = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
                             "z0_cal=1.5&z0_kp=3.5&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
                             "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
         const char *err_reason = "unset";
@@ -1521,7 +1528,7 @@ static void test_whole_page_post_invalidates_tuning_quality_only_when_gains_actu
     {
         zone_cfg_t out;
         memset(&out, 0, sizeof(out));
-        const char *body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+        const char *body = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
                             "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
                             "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
         const char *err_reason = "unset";
@@ -1689,7 +1696,7 @@ static void test_in_range_zone_thermo_mask_legacy_fallback_unchanged(void)
     memset(&out, 0, sizeof(out));
 
     // No z0_thermo_mask key at all, but zone 0 IS in range (thermo_count=2).
-    const char *body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_timingprofile=0&"
+    const char *body = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_timingprofile=0&"
                         "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
                         "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
     const char *err_reason = "unset";
@@ -1708,14 +1715,14 @@ static void test_zr41_thermo_mask_refusal_text(void)
     zone_cfg_t out;
     const char *err_reason = "unset";
     memset(&out, 0, sizeof(out));
-    const char *b9 = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=9&z0_timingprofile=0&"
+    const char *b9 = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=9&z0_timingprofile=0&"
                      "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
                      "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
     bool ok = zones_http_parse_zone_fields(b9, 0, 2, 4, 1, &current, &out, &err_reason);
     TEST_CHECK(!ok, "mask 9 (J7 + channel 0) must be refused");
     TEST_CHECK(strstr(err_reason, "safety thermocouple (J7) cannot be combined") != NULL,
                "mask 9 must name the J7 combination, not an unconfigured channel");
-    const char *b16 = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=16&z0_timingprofile=0&"
+    const char *b16 = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=16&z0_timingprofile=0&"
                       "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
                       "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
     err_reason = "unset";
@@ -1732,7 +1739,7 @@ static bool onoff_tc_parse(const char *zonetype, const char *mask, const char **
     memset(&out, 0, sizeof(out));
     char body[512];
     snprintf(body, sizeof(body),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=%s&z0_zonetype=%s&z0_timingprofile=0&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=%s&z0_zonetype=%s&z0_timingprofile=0&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0",
              mask, zonetype);
@@ -1861,7 +1868,7 @@ static void run_zones_post(const char *body)
     static char s_rewritten[2048];
     if (strncmp(body, "thermo_count=0&", 15) == 0 && strstr(body, "z0_name") == NULL) {
         int rn = snprintf(s_rewritten, sizeof(s_rewritten),
-                 "thermo_count=1&z0_name=Top&z0_tctype=2&z0_relay_mask=0&z0_thermo_mask=1&"
+                 "thermo_count=1&z0_name=Top&z0_tctype=5&z0_relay_mask=0&z0_thermo_mask=1&"
                  "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
                  "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"
                  "z0_settings_source=255&%s", body + 15);
@@ -1885,7 +1892,7 @@ static bool fuzz_parse_with(const char *key, const char *val)
 {
     char body[1024];
     const char *fields[][2] = {
-        { "z0_name", "Top" }, { "z0_tctype", "2" }, { "z0_relay_mask", "1" }, { "z0_thermo_mask", "1" },
+        { "z0_name", "Top" }, { "z0_tctype", "5" }, { "z0_relay_mask", "1" }, { "z0_thermo_mask", "1" },
         { "z0_timingprofile", "0" }, { "z0_cal", "1.5" }, { "z0_kp", "2.0" }, { "z0_ki", "0.3" },
         { "z0_kd", "0.05" }, { "z0_ramp", "120" }, { "z0_sanity", "5" }, { "z0_mode", "2" },
         { "z0_maxtemp", "1300" }, { "z0_mintemp", "-10" }, { "z0_window", "60000" },
@@ -1935,7 +1942,7 @@ static void test_fuzz_zone_fields_hostile_values(void)
         zone_cfg_t cur = make_stored_zone(), o;
         memset(&o, 0, sizeof(o));
         const char *er = "unset";
-        const char *b8 = "z0_name=Top&z0_tctype=2&z0_relay_mask=8&z0_thermo_mask=1&z0_timingprofile=0&z0_cal=1.5&z0_kp=2.0&"
+        const char *b8 = "z0_name=Top&z0_tctype=5&z0_relay_mask=8&z0_thermo_mask=1&z0_timingprofile=0&z0_cal=1.5&z0_kp=2.0&"
                          "z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&z0_maxtemp=1300&z0_mintemp=-10&"
                          "z0_window=60000&z0_minon=0&z0_minoff=0";
         TEST_CHECK(zones_http_parse_zone_fields(b8, 0, 1, 3, 1, &cur, &o, &er) && o.relay_mask == 8,
@@ -1989,7 +1996,7 @@ static void test_parse_zone_fields_sheath_tau(void)
     TEST_SECTION("parse_zone_fields -- z0_sheath_tau optional (omit preserves), 0..600 s, refused outside");
     zone_cfg_t current = make_stored_zone();
     current.tc_sheath_tau_s = 90;
-    static const char base[] = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+    static const char base[] = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
                                "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
                                "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
     struct { const char *extra; bool ok; uint16_t want; const char *msg; } cases[] = {
@@ -2028,7 +2035,7 @@ static void test_parse_zone_fields_model_source(void)
     current.model_tau_s = 150.0f;
     current.model_dead_time_s = 9.0f;
     current.model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
-    static const char base[] = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+    static const char base[] = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
                                "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
                                "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
     struct { const char *extra; uint8_t want; const char *msg; } cases[] = {
@@ -2063,7 +2070,7 @@ static void test_parse_zone_fields_non_grid_tau_keeps_source(void)
     current.model_tau_s = 271.3456f;
     current.model_dead_time_s = 9.04f;
     current.model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
-    static const char base[] = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+    static const char base[] = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
                                "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
                                "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
     char exact[128], rounded[128], edited[128];
@@ -2339,7 +2346,7 @@ static void test_zones_post_hysteresis_refusal_follows_the_unit(void)
 {
     TEST_SECTION("zones_post_handler -- WEBUNIT-2: the hysteresis refusal names the field as the page does, default 2.0 C / 3.6 F");
     static const char *k_body = "thermo_count=1&relay_count=4&"
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0&z0_hystc=0.1&" MINIMAL_TIMING_PROFILE_BODY;
@@ -2360,7 +2367,7 @@ static void test_zones_post_long_refusal_is_sent_whole(void)
 {
     TEST_SECTION("zones_post_handler -- WEBUNIT-2 review: a refusal longer than the renderer's scratch is sent whole");
     static const char *k_body = "thermo_count=1&relay_count=4&"
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=1000&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0&" MINIMAL_TIMING_PROFILE_BODY;
@@ -2472,7 +2479,7 @@ static void test_zones_post_strict_optional_keys(void)
                "omitted max_simultaneous_relays/continue_on_zone_trip take the documented 0 default");
 }
 
-#define ONE_ZONE_BLANK_BODY     "thermo_count=1&relay_count=2&" MINIMAL_TIMING_PROFILE_BODY "&"     "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"     "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"     "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"     "z0_settings_source=255"
+#define ONE_ZONE_BLANK_BODY     "thermo_count=1&relay_count=2&" MINIMAL_TIMING_PROFILE_BODY "&"     "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"     "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"     "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"     "z0_settings_source=255"
 
 static void test_zones_post_blank_guard_fields_and_pc_link(void)
 {
@@ -2518,11 +2525,11 @@ static void test_zones_post_blank_guard_fields_and_pc_link(void)
 // zone (thermo_count covers both zone 0 and zone 1 in that test).
 #define TWO_ZONE_MINIMAL_BODY(SRC0, SRC1) \
     "thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&" \
-    "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&" \
+    "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&" \
     "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&" \
     "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&" \
     "z0_settings_source=" SRC0 "&" \
-    "z1_name=Bottom&z1_tctype=2&z1_relay_mask=2&z1_thermo_mask=2&" \
+    "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=2&" \
     "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&" \
     "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&" \
     "z1_settings_source=" SRC1
@@ -3791,7 +3798,7 @@ static void test_c3_zones_diag_emits_loss_model_post_carries_it(void)
     current.model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
     current.loss_source = ZONE_LOSS_SOURCE_CHECKPOINT; current.loss_alpha = 2.5e-4f; current.loss_beta = 1.25e-13f;
     current.loss_t_amb_c = 21.0f; current.loss_t_lo_c = 310.0f; current.loss_t_hi_c = 1120.0f;
-    static const char base[] = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+    static const char base[] = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
                                "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
                                "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
     struct { const char *extra; bool keep; const char *msg; } cases[] = {
@@ -4167,7 +4174,7 @@ static void test_post_whole_page_cross_zone_legal_chain_accepted(void)
 // LOW-3: cycle shapes the whole-page walk on tmp must catch. The walk on tmp is the ONLY cycle check (a live-link
 // pre-check per zone caused false refusals and must not come back).
 #define ZB(I, RELAY, MASK, SRCKEY) \
-    "z" I "_name=Zone&z" I "_tctype=2&z" I "_relay_mask=" RELAY "&z" I "_thermo_mask=" MASK "&" \
+    "z" I "_name=Zone&z" I "_tctype=5&z" I "_relay_mask=" RELAY "&z" I "_thermo_mask=" MASK "&" \
     "z" I "_cal=0&z" I "_kp=1&z" I "_ki=0&z" I "_kd=0&z" I "_ramp=100&z" I "_sanity=0&z" I "_mode=3&" \
     "z" I "_maxtemp=1300&z" I "_mintemp=-20&z" I "_window=0&z" I "_minon=0&z" I "_minoff=0&z" I "_timingprofile=0" SRCKEY
 static void test_post_whole_page_three_zone_cycle_and_omitted_zone(void)
@@ -5539,9 +5546,9 @@ static void test_post_handler_moves_tc_and_reprograms(void)
     run_zones_post("thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"
                    "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=4&"
                    "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
-                   "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"
+                   "z0_maxtemp=1200&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"
                    "z0_settings_source=255&"
-                   "z1_name=Bottom&z1_tctype=2&z1_relay_mask=2&z1_thermo_mask=2&"
+                   "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=2&"
                    "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&"
                    "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&"
                    "z1_settings_source=255");
@@ -5962,7 +5969,7 @@ static void test_j7_peer_pre19_refused_on_save_tolerated_on_load(void)
 // OT-01: a tc-group source must never name a J7 zone (its tc type lives on the Pico); J7 zone's own tc source is CUSTOM.
 #define OT01_BODY(M0, EXTRA0, EXTRA1) \
     "thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&" \
-    "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=" M0 "&" \
+    "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=" M0 "&" \
     "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&" \
     "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&" \
     "z0_settings_source=255" EXTRA0 "&" \
@@ -6003,7 +6010,7 @@ static void test_ot01_tc_source_never_names_j7_zone(void)
     seed_two_zone_pid_baseline();
     run_zones_post(
         "thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"
-        "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+        "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
         "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
         "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"
         "z0_settings_source=255&z0_settings_source_tc=1&"
@@ -6205,7 +6212,7 @@ static void test_blob_import_collapses_closed_slot_links(void)
     "z" N "_maxtemp=1300&z" N "_mintemp=-20&z" N "_window=0&z" N "_minon=0&z" N "_minoff=0&z" N "_timingprofile=0" SRC
 #define OTAM_BODY3(COUNT, SRC2) \
     "thermo_count=" COUNT "&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&" \
-    "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&" \
+    "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&" \
     "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&" \
     "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&" \
     "z0_settings_source=255&" \
@@ -6249,7 +6256,7 @@ static void test_post_grow_new_slots_custom_and_closed_link_collapses(void)
 }
 
 /* Body with zone 0's settings_source key controlled by Z0SRC (may be empty = omitted); Z2 is "" or OTAM_Z("2", ""). */
-#define OTAO_BODY(COUNT, Z0SRC, Z2)     "thermo_count=" COUNT "&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"     "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"     "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"     "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0" Z0SRC "&"     "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=2&"     "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&"     "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&"     "z1_settings_source=255" Z2
+#define OTAO_BODY(COUNT, Z0SRC, Z2)     "thermo_count=" COUNT "&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"     "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"     "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"     "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0" Z0SRC "&"     "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=2&"     "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&"     "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&"     "z1_settings_source=255" Z2
 
 static bool otao_all_custom(uint8_t zone)
 {
@@ -6518,9 +6525,9 @@ static void test_ot01_restore_validate_and_setter_tolerate_legacy_mask(void)
 // zones_http_post.c would otherwise go unseen (POST commits without zones_config_json_validate()).
 #define TWO_ZONE_BODY_FMT \
     "thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&" \
-    "z0_name=A&z0_tctype=2&z0_relay_mask=%d&z0_thermo_mask=1&z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&" \
+    "z0_name=A&z0_tctype=5&z0_relay_mask=%d&z0_thermo_mask=1&z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&" \
     "z0_mode=3&z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&z0_settings_source=255&" \
-    "z1_name=B&z1_tctype=2&z1_relay_mask=%d&z1_thermo_mask=2&z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&" \
+    "z1_name=B&z1_tctype=5&z1_relay_mask=%d&z1_thermo_mask=2&z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&" \
     "z1_mode=3&z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&z1_settings_source=255"
 static void test_zones_post_relay_overlap_is_409_and_commits_nothing(void)
 {
@@ -7790,7 +7797,7 @@ static void test_post_mode_pid_fuzzy_accepted_by_parser(void)
     TEST_SECTION("parse_zone_fields -- z0_mode=3 (PID_FUZZY) is accepted, z0_mode=4 is refused (0-3)");
     char body3[512];
     snprintf(body3, sizeof(body3),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0");
@@ -7804,7 +7811,7 @@ static void test_post_mode_pid_fuzzy_accepted_by_parser(void)
 
     char body4[512];
     snprintf(body4, sizeof(body4),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=4&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0");
@@ -7823,7 +7830,7 @@ static void test_post_relay_type_optional_range_and_preserve(void)
     // Present and in range (Mercury) is accepted and parsed verbatim.
     char body_ok[512];
     snprintf(body_ok, sizeof(body_ok),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_relaytype=2&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_relaytype=2&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0");
@@ -7839,7 +7846,7 @@ static void test_post_relay_type_optional_range_and_preserve(void)
     // Present but out of range (3, past Mercury) is refused, naming the field.
     char body_bad[512];
     snprintf(body_bad, sizeof(body_bad),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_relaytype=3&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_relaytype=3&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0");
@@ -7855,7 +7862,7 @@ static void test_post_relay_type_optional_range_and_preserve(void)
     // erase an operator's earlier Contactor/Mercury choice.
     char body_omit[512];
     snprintf(body_omit, sizeof(body_omit),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0");
@@ -7881,7 +7888,7 @@ static void test_post_on_off_fields_optional_range_and_preserve(void)
 
     char body_ok[700];
     snprintf(body_ok, sizeof(body_ok),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0&"
@@ -7906,7 +7913,7 @@ static void test_post_on_off_fields_optional_range_and_preserve(void)
     // zone_type past ZONE_TYPE_ON_OFF (1) is refused, naming the field.
     char body_bad_type[700];
     snprintf(body_bad_type, sizeof(body_bad_type),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0&z0_zonetype=2");
@@ -7919,7 +7926,7 @@ static void test_post_on_off_fields_optional_range_and_preserve(void)
     // hyst_c below ZONE_HYST_C_MIN (but nonzero) is refused.
     char body_bad_hyst[700];
     snprintf(body_bad_hyst, sizeof(body_bad_hyst),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0&z0_hystc=0.1");
@@ -7932,7 +7939,7 @@ static void test_post_on_off_fields_optional_range_and_preserve(void)
     // min_on_s past ZONE_MIN_ON_OFF_S_MAX is refused.
     char body_bad_minon[700];
     snprintf(body_bad_minon, sizeof(body_bad_minon),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0&z0_minons=999999");
@@ -7947,7 +7954,7 @@ static void test_post_on_off_fields_optional_range_and_preserve(void)
     // z0_relaytype's own omit case above.
     char body_omit[700];
     snprintf(body_omit, sizeof(body_omit),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=1&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0");
@@ -7988,7 +7995,7 @@ static void test_post_omitting_five_float_fields_preserves_stored_values(void)
     static const char *const keys[] = {"approachratecap", "errorband", "rateband", "progressband", "coilpower"};
     static const float seeds[] = {123.5f, 17.25f, 0.75f, 4.5f, 2750.0f};
     const char *base =
-        "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+        "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
         "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
         "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
         "z0_timingprofile=0";
@@ -8034,7 +8041,7 @@ static bool post_body_with_fuzzy_strength(const char *literal, const char **err_
 {
     char body[600];
     snprintf(body, sizeof(body),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0&z0_fuzzy_strength=%s",
@@ -8082,7 +8089,7 @@ static bool post_body_with_extra(const char *extra_kv, const char **err_reason_o
 {
     char body[700];
     snprintf(body, sizeof(body),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0&%s",
@@ -8204,7 +8211,7 @@ static void test_post_omitting_new_fields_preserves_stored_values(void)
                  "previously-stored values, never zeroing them");
     char body[512];
     snprintf(body, sizeof(body),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0"); // none of the four new fields present
@@ -8357,7 +8364,7 @@ static void test_post_settings_source_group_keys_only(void)
                  "z0_settings_source scalar present: each group takes its own posted value");
     char body[512];
     snprintf(body, sizeof(body),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0&"
@@ -8390,7 +8397,7 @@ static void test_post_settings_source_group_key_wins_over_legacy_scalar(void)
                  "one group, the legacy scalar is the default for every other group");
     char body[512];
     snprintf(body, sizeof(body),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0&"
@@ -8426,7 +8433,7 @@ static void test_post_settings_source_all_keys_omitted_preserves_every_group(voi
                  "independently, never collapsing them to one another or to CUSTOM");
     char body[512];
     snprintf(body, sizeof(body),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_timingprofile=0"); // no settings_source key of any kind
@@ -8465,7 +8472,7 @@ static void test_post_then_get_round_trips_new_fields(void)
     char body[900];
     snprintf(body, sizeof(body),
              "thermo_count=1&relay_count=1&" MINIMAL_TIMING_PROFILE_BODY
-             "&z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+             "&z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=0&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_fuzzy_strength=12.5&z0_coupling_c1=1.5&z0_coupling_c2=3.25&"
@@ -8482,7 +8489,7 @@ static void test_post_then_get_round_trips_new_fields(void)
 
     TEST_CHECK(strstr(s_last_resp_body, "\"control_mode\":3") != NULL,
               "GET reports the posted control_mode (PID_FUZZY)");
-    TEST_CHECK(strstr(s_last_resp_body, "\"fuzzy_strength_pct\":12.50") != NULL,
+    TEST_CHECK(strstr(s_last_resp_body, "\"fuzzy_strength_pct\":12.5,") != NULL,
               "GET reports the posted fuzzy_strength_pct exactly");
     TEST_CHECK(strstr(s_last_resp_body, "\"coupling_c1\":1.5") != NULL,
               "GET reports the posted coupling_coeff[1] exactly (%.9g, 2026-09-28)");
@@ -8492,7 +8499,7 @@ static void test_post_then_get_round_trips_new_fields(void)
               "GET reports the untouched diagonal cell as 0 (never omitted) (%.9g, 2026-09-28)");
     TEST_CHECK(strstr(s_last_resp_body, "\"coupling_diag_k_dc\":25.75") != NULL,
               "GET reports the posted coupling_diag_k_dc exactly (%.9g, 2026-09-28)");
-    TEST_CHECK(strstr(s_last_resp_body, "\"ease_off_window_mult\":3.500") != NULL,
+    TEST_CHECK(strstr(s_last_resp_body, "\"ease_off_window_mult\":3.5,") != NULL,
               "GET reports the posted per-zone ease_off_window_mult exactly");
     TEST_CHECK(strstr(s_last_resp_body, "\"settings_source\":255") != NULL,
               "GET reports the posted settings_source (CUSTOM) exactly");
@@ -8547,7 +8554,7 @@ static void test_post_then_get_round_trips_model_across_an_omitting_save(void)
     char body[900];
     snprintf(body, sizeof(body),
              "thermo_count=1&relay_count=1&" MINIMAL_TIMING_PROFILE_BODY
-             "&z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+             "&z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=0&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_k=42.731&z0_tau=255.6&z0_deadtime=40.3");
@@ -8560,7 +8567,7 @@ static void test_post_then_get_round_trips_model_across_an_omitting_save(void)
     // of the POST that caused the incident.
     snprintf(body, sizeof(body),
              "thermo_count=1&relay_count=1&" MINIMAL_TIMING_PROFILE_BODY
-             "&z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+             "&z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
              "z0_cal=0&z0_kp=2&z0_ki=0&z0_kd=0&z0_ramp=0&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0");
     run_zones_post(body);
@@ -8571,12 +8578,12 @@ static void test_post_then_get_round_trips_model_across_an_omitting_save(void)
     memset(&req, 0, sizeof(req));
     esp_err_t err = zones_get_handler(&req);
     TEST_CHECK(err == ESP_OK, "zones_get_handler must return ESP_OK");
-    TEST_CHECK(strstr(s_last_resp_body, "\"model_k_dc\":42.730999") != NULL,
+    TEST_CHECK(strstr(s_last_resp_body, "\"model_k_dc\":42.731,") != NULL,
               "GET after the omitting save must still report the ORIGINAL model_k_dc -- this is "
               "the exact assertion that would have caught the live incident before it happened");
-    TEST_CHECK(strstr(s_last_resp_body, "\"model_tau_s\":255.600006") != NULL,
+    TEST_CHECK(strstr(s_last_resp_body, "\"model_tau_s\":255.6,") != NULL,
               "GET after the omitting save must still report the original model_tau_s");
-    TEST_CHECK(strstr(s_last_resp_body, "\"model_dead_time_s\":40.2999992") != NULL,
+    TEST_CHECK(strstr(s_last_resp_body, "\"model_dead_time_s\":40.3,") != NULL,
               "GET after the omitting save must still report the original model_dead_time_s");
     TEST_CHECK(strstr(s_last_resp_body, "\"pid_kp\":2,") != NULL,
               "the field POST 2 actually changed (pid_kp) did take effect -- proves this is a real "
@@ -8586,7 +8593,7 @@ static void test_post_then_get_round_trips_model_across_an_omitting_save(void)
     // must still be able to erase the model on purpose.
     snprintf(body, sizeof(body),
              "thermo_count=1&relay_count=1&" MINIMAL_TIMING_PROFILE_BODY
-             "&z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+             "&z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
              "z0_cal=0&z0_kp=2&z0_ki=0&z0_kd=0&z0_ramp=0&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_k=0&z0_tau=0&z0_deadtime=0");
@@ -8782,7 +8789,7 @@ static void test_get_emits_autotune_baseline_k_dc(void)
     char body[900];
     snprintf(body, sizeof(body),
              "thermo_count=1&relay_count=1&" MINIMAL_TIMING_PROFILE_BODY
-             "&z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+             "&z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=0&z0_sanity=0&z0_mode=3&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&"
              "z0_settings_source=255");
@@ -8979,15 +8986,17 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
         zone_timing_profile_t *tp = &s_zones.cfg.timing_profiles[p];
         memset(tp->name, 'P', TIMING_PROFILE_NAME_MAX_LEN);
         tp->name[TIMING_PROFILE_NAME_MAX_LEN] = '\0';
-        tp->guard_progress_duty_min = 1.0f;
-        tp->guard_progress_window_s = ZONE_GUARD_TIME_S_MAX;
-        tp->guard_drift_hysteresis_c = ZONE_GUARD_MARGIN_C_MAX;
-        tp->guard_frozen_eps_c = ZONE_GUARD_EPS_C_MAX;
-        tp->guard_cross_zone_period_s = ZONE_GUARD_TIME_S_MAX;
-        tp->bangbang_hysteresis_c = ZONE_GUARD_MARGIN_C_MAX;
-        tp->cooling_limited_margin_c = ZONE_GUARD_MARGIN_C_MAX;
-        tp->cooling_limited_hold_s = ZONE_GUARD_TIME_S_MAX;
-        tp->ramp_lock_band_c = ZONE_GUARD_MARGIN_C_MAX;
+        /* WIZ-A1: these print as F32_EXACT (6 digits when exact, else 9: up to "-1.23456793e-05", 15 chars), so the
+         * widest value a float can print is pinned here, the same discipline as pid_kp below. */
+        tp->guard_progress_duty_min = -1.23456793e-5f;
+        tp->guard_progress_window_s = -1.23456793e-5f;
+        tp->guard_drift_hysteresis_c = -1.23456793e-5f;
+        tp->guard_frozen_eps_c = -1.23456793e-5f;
+        tp->guard_cross_zone_period_s = -1.23456793e-5f;
+        tp->bangbang_hysteresis_c = -1.23456793e-5f;
+        tp->cooling_limited_margin_c = -1.23456793e-5f;
+        tp->cooling_limited_hold_s = -1.23456793e-5f;
+        tp->ramp_lock_band_c = -1.23456793e-5f;
     }
 
     for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
@@ -9013,18 +9022,19 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
         z->control_mode = 255;
         z->max_temp_c = -1.23456793e-5f;
         z->min_temp_c = -1.23456793e-5f;
-        z->heater_window_ms = ZONE_HEATER_WINDOW_MS_LOAD_MAX; /* a stored window can be 600000 */
-        z->heater_min_on_ms = ZONE_HEATER_MIN_ON_OFF_MS_MAX;
-        z->heater_min_off_ms = ZONE_HEATER_MIN_ON_OFF_MS_MAX;
-        z->guard_wrong_dir_window_s = ZONE_GUARD_TIME_S_MAX;
-        z->guard_wrong_dir_rate_c_per_min = ZONE_GUARD_RATE_C_PER_MIN_MAX;
-        z->guard_off_settle_s = ZONE_GUARD_TIME_S_MAX;
-        z->guard_runaway_rate_c_per_min = ZONE_GUARD_RATE_C_PER_MIN_MAX;
-        z->guard_runaway_margin_c = ZONE_GUARD_MARGIN_C_MAX;
-        z->guard_drift_period_s = ZONE_GUARD_TIME_S_MAX;
-        z->guard_sensor_fault_debounce_ticks = ZONE_GUARD_DEBOUNCE_TICKS_MAX;
-        z->guard_frozen_window_s = ZONE_GUARD_TIME_S_MAX;
-        z->cross_zone_max_delta_c = ZONE_CROSS_ZONE_DELTA_C_MAX;
+        /* WIZ-A1: the heater and guard floats print as F32_EXACT now, so they are pinned at the widest printable value too. */
+        z->heater_window_ms = -1.23456793e-5f;
+        z->heater_min_on_ms = -1.23456793e-5f;
+        z->heater_min_off_ms = -1.23456793e-5f;
+        z->guard_wrong_dir_window_s = -1.23456793e-5f;
+        z->guard_wrong_dir_rate_c_per_min = -1.23456793e-5f;
+        z->guard_off_settle_s = -1.23456793e-5f;
+        z->guard_runaway_rate_c_per_min = -1.23456793e-5f;
+        z->guard_runaway_margin_c = -1.23456793e-5f;
+        z->guard_drift_period_s = -1.23456793e-5f;
+        z->guard_sensor_fault_debounce_ticks = -1.23456793e-5f;
+        z->guard_frozen_window_s = -1.23456793e-5f;
+        z->cross_zone_max_delta_c = -1.23456793e-5f;
         z->model_k_dc = ZONE_MODEL_K_MAX;
         z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
         /* widest %.9g a float can print: FLT_MIN is "1.17549435e-38" (14 characters; the 86400 cap prints 5) */
@@ -9053,11 +9063,11 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
             z->coupling_dead_time_s[j] = ZONE_MODEL_TIME_MAX_S;
         }
         z->coupling_diag_k_dc = 1.17549435e-38f; /* %.9g-widest, see pid_kp above */
-        z->ease_off_window_mult = ZONE_EASE_OFF_WINDOW_MULT_MAX;
-        z->approach_rate_cap_c_per_hr = ZONE_APPROACH_RATE_CAP_C_PER_HR_MAX;
-        z->error_band_c = ZONE_ERROR_BAND_C_MAX;
-        z->rate_band_c_per_s = ZONE_RATE_BAND_C_PER_S_MAX;
-        z->progress_band_c = ZONE_PROGRESS_BAND_C_MAX;
+        z->ease_off_window_mult = -1.23456793e-5f; /* WIZ-A1: F32_EXACT widest */
+        z->approach_rate_cap_c_per_hr = -1.23456793e-5f;
+        z->error_band_c = -1.23456793e-5f;
+        z->rate_band_c_per_s = -1.23456793e-5f;
+        z->progress_band_c = -1.23456793e-5f;
         for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
             z->settings_source[g] = 255;
         }
@@ -9083,7 +9093,7 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
          * max widths. */
         z->zone_type = (uint8_t)ZONE_TYPE_ON_OFF;
         z->failsafe_state = 0;
-        z->hyst_c = ZONE_HYST_C_MAX;
+        z->hyst_c = -1.23456793e-5f; /* WIZ-A1: F32_EXACT widest */
         z->min_on_s = ZONE_MIN_ON_OFF_S_MAX;
         z->min_off_s = ZONE_MIN_ON_OFF_S_MAX;
         /* ZONES_CFG_VERSION 23->24's model_fit_temp_c/model_fit_ambient_c,
@@ -9108,7 +9118,7 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
      * sync by hand, same discipline as this file's own MINIMAL_TIMING_
      * PROFILE_BODY macro; if that constant changes, update this literal
      * alongside it. */
-    const size_t json_cap = 7360;
+    const size_t json_cap = 7936; /* WIZ-A1: 7360 -> 7936, see zones_http_get.c */
     /* This message is built BEFORE either check below and used by both,
      * because the realistic overflow shape is the handler's OWN
      * APPEND-macro truncation firing mid-render (zones_http_get.c never lets
@@ -9713,8 +9723,8 @@ static void test_coupling_matrix_2026_09_02_adopted_orientation_not_transposed(v
     for (uint8_t affected = 0; affected < MAX31856_CHANNEL_COUNT; affected++) {
         for (uint8_t stepped = 0; stepped < MAX31856_CHANNEL_COUNT; stepped++) {
             char needle[40];
-            snprintf(needle, sizeof(needle), "\"coupling_c%u\":%.9g", (unsigned)stepped,
-                     (double)matrix[affected][stepped]);
+            snprintf(needle, sizeof(needle), "\"coupling_c%u\":%s", (unsigned)stepped,
+                     F32_EXACT(matrix[affected][stepped]));
             char msg[192];
             snprintf(msg, sizeof(msg),
                      "GET /api/zones's zone %u must report coupling_c%u == the adopted matrix's "
@@ -9730,8 +9740,8 @@ static void test_coupling_matrix_2026_09_02_adopted_orientation_not_transposed(v
     // apply would swap exactly this pair and still "look plausible" (both
     // are positive, both in range) without this check.
     char needle_c1_z0[40], needle_c0_z1[40];
-    snprintf(needle_c1_z0, sizeof(needle_c1_z0), "\"coupling_c1\":%.9g", (double)matrix[0][1]);
-    snprintf(needle_c0_z1, sizeof(needle_c0_z1), "\"coupling_c0\":%.9g", (double)matrix[1][0]);
+    snprintf(needle_c1_z0, sizeof(needle_c1_z0), "\"coupling_c1\":%s", F32_EXACT(matrix[0][1]));
+    snprintf(needle_c0_z1, sizeof(needle_c0_z1), "\"coupling_c0\":%s", F32_EXACT(matrix[1][0]));
     TEST_CHECK(zone_json_field_present(s_last_resp_body, 0, needle_c1_z0),
               "zone 0 (affected) reports coupling_c1 (stepped=1) as 27.32, z1's step raising z0");
     TEST_CHECK(zone_json_field_present(s_last_resp_body, 1, needle_c0_z1),
@@ -17322,7 +17332,7 @@ static bool post_body_with_minon(const char *minon_literal, const char **err_rea
 {
     char body[512];
     snprintf(body, sizeof(body),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=%s&z0_minoff=2000&"
              "z0_timingprofile=0",
@@ -17464,7 +17474,7 @@ static bool post_body_with_window(const char *window_literal, const char *minon_
 {
     char body[512];
     snprintf(body, sizeof(body),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=%s&z0_minon=%s&z0_minoff=2000&"
              "z0_timingprofile=0",
@@ -17623,7 +17633,7 @@ static void test_hwindow_use_limit(void)
                "a non-numeric window says missing or not a number, not the range");
     {
         const char *body_nowin =
-            "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+            "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
             "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
             "z0_maxtemp=1300&z0_mintemp=-20&z0_minon=0&z0_minoff=2000&z0_timingprofile=0";
         zone_cfg_t cur = make_stored_zone();
@@ -17705,7 +17715,7 @@ static bool post_body_with_sanity(const char *sanity_literal, const char **err_r
 {
     char body[512];
     snprintf(body, sizeof(body),
-             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+             "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=1&"
              "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=%s&z0_mode=0&"
              "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=10000&z0_minoff=2000&"
              "z0_timingprofile=0",
@@ -18420,7 +18430,7 @@ static void test_ot01_one_thermocouple_per_zone(void)
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         char body[400];
         snprintf(body, sizeof(body),
-                 "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=%d&z0_timingprofile=0&"
+                 "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=%d&z0_timingprofile=0&"
                  "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
                  "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0", bad[i].mask);
         zone_cfg_t out;
@@ -18433,7 +18443,7 @@ static void test_ot01_one_thermocouple_per_zone(void)
     for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
         char body[400];
         snprintf(body, sizeof(body),
-                 "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=%d&z0_timingprofile=0&"
+                 "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_thermo_mask=%d&z0_timingprofile=0&"
                  "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
                  "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0", good[i]);
         zone_cfg_t out;
@@ -18520,7 +18530,7 @@ static void test_j7_zone_mask_rule_and_accessors(void)
     zone_cfg_t current = make_stored_zone();
     zone_cfg_t out;
     memset(&out, 0, sizeof(out));
-    const char *body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=8&"
+    const char *body = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=8&"
                        "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
                        "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
     const char *err_reason = "unset";
@@ -18531,7 +18541,7 @@ static void test_j7_zone_mask_rule_and_accessors(void)
                "POST parse accepts thermo_mask=8 (J7) with a v19 peer");
     zones_config_json_set_j7_peer_provider(NULL);
     s_j7_peer_ok_stub = false;
-    body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=9&"
+    body = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=9&"
            "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
            "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
     TEST_CHECK(!zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &err_reason),
@@ -18578,7 +18588,7 @@ static void test_j7_zone_mask_rule_and_accessors(void)
     TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "A6: out-of-order 2 zones validates");
     TEST_CHECK(zones_config_set_thermo_mask_no_save(1, 0x02u) && zones_config_set_thermo_mask_no_save(0, 0x01u),
                "A6: setters accept any channel regardless of zone count");
-    body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=4&"
+    body = "z0_name=Top&z0_tctype=5&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=4&"
            "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
            "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
     TEST_CHECK(zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &err_reason) && out.thermo_mask == 0x04u,
@@ -18758,6 +18768,11 @@ void run_test_zones_http(void)
     test_get_and_diag_emit_matching_generation();
     test_zones_get_round_trip_precision_fields();
     test_zones_get_handler_max_width_response_fits_json_cap();
+    test_wiza1_printed_floats_read_back_exactly();
+    test_wiza1_real_kiln_untouched_save();
+    test_wiza1_range_and_minimum_refusals();
+    test_wiza1_fresh_record_is_type_k();
+    test_wiza1_get_json_is_exact_for_the_ceiling();
     test_zones_diag_get_handler_max_width_response_fits_json_cap();
     test_zones_get_handler_malloc_failure_returns_clean_500();
     test_zones_get_handler_succeeds_when_malloc_does_not_fail();
@@ -19133,6 +19148,272 @@ static void test_midcurve_586_all_seeds_end_to_end(void)
         nvs_test_enable(false);
         nvs_test_clear();
     }
+}
+
+/* ---- WIZ-A1 (setup wizard, board side) ------------------------------------------------------------------------------ */
+
+/* The number a GET /api/zones body holds for `key` in zone `zi`, as text. */
+static bool wiza1_json_num(const char *body, uint8_t zi, const char *key, char *out, size_t cap)
+{
+    char marker[24];
+    snprintf(marker, sizeof(marker), "\"index\":%u,", (unsigned)zi);
+    const char *z = strstr(strstr(body, "\"zones\":["), marker);
+    if (!z) return false;
+    char k[64];
+    snprintf(k, sizeof(k), "\"%s\":", key);
+    const char *p = strstr(z, k);
+    if (!p) return false;
+    p += strlen(k);
+    size_t n = 0;
+    while (p[n] && p[n] != ',' && p[n] != '}' && n + 1 < cap) { out[n] = p[n]; n++; }
+    out[n] = '\0';
+    return n > 0;
+}
+
+/* WIZ-A1 ruling 2: every float the page reads prints so that it reads back to the same float. */
+static void test_wiza1_printed_floats_read_back_exactly(void)
+{
+    TEST_SECTION("WIZ-A1 -- F32_EXACT: print then parse gives the identical float, short when 6 digits are exact");
+    static const float v[] = { 1287.77783f, 1315.55554f, 27.7778f, 0.02f, 0.0199999996f, 0.000034f, 2350.0f, 1355.0f, 1372.0f,
+                               333.333f, 0.1f, 1.0f / 3.0f, 1.17549435e-38f, -1.23456793e-5f, 3.0e-30f, 600000.0f, 1e9f, 0.0f,
+                               1315.56006f, 1287.78003f, 24.0f, 127.27f, 7.0f / 9.0f };
+    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+        f32_exact_txt_t t = f32_exact_txt(v[i]);
+        float back = strtof(t.s, NULL);
+        TEST_CHECK(memcmp(&back, &v[i], sizeof(float)) == 0, "a printed float reads back to the same bits");
+    }
+    /* A wide deterministic sweep: every 4099th bit pattern (skips NaN/inf). */
+    uint32_t bad = 0, n = 0;
+    for (uint64_t bits = 0; bits < 0xFFFFFFFFull; bits += 4099u) {
+        uint32_t b = (uint32_t)bits;
+        float f;
+        memcpy(&f, &b, sizeof(f));
+        if (!isfinite(f)) continue;
+        f32_exact_txt_t t = f32_exact_txt(f);
+        float back = strtof(t.s, NULL);
+        if (memcmp(&back, &f, sizeof(f)) != 0) bad++;
+        n++;
+    }
+    TEST_CHECK(n > 100000 && bad == 0, "no float of a 1M-sample sweep changes when printed and read back");
+    TEST_CHECK(strcmp(f32_exact_txt(0.02f).s, "0.02") == 0, "a value that 6 digits give back exactly prints short (0.02)");
+    TEST_CHECK(strcmp(f32_exact_txt(1300.0f).s, "1300") == 0, "a whole number prints without a tail");
+    TEST_CHECK(strlen(f32_exact_txt(1287.77783f).s) == 10, "a 2350 F ceiling prints with 9 digits (1287.77783), not the rounded 1287.78");
+}
+
+static void wiza1_real_kiln_seed(void)
+{
+    /* Like the real kiln: one zone on the safety thermocouple (J7), type K, stored maximum 1355 C, gains set. */
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.relay_count = KILN_IO_RELAY_COUNT;
+    s_zones.cfg.timing_profile_count = 1;
+    strncpy(s_zones.cfg.timing_profiles[0].name, "Default", TIMING_PROFILE_NAME_MAX_LEN);
+    zone_cfg_t *z = &s_zones.cfg.zones[0];
+    strncpy(z->name, "Kiln", ZONE_NAME_MAX_LEN);
+    z->relay_mask = 0x0F;
+    z->thermo_mask = 0x08;
+    z->tc_type = THERMO_TC_K;
+    z->cal_offset_c = 0.0f;
+    z->pid_kp = 0.0631f;
+    z->pid_ki = 0.000034f;
+    z->pid_kd = 0.8401f;
+    z->max_ramp_c_per_hr = 333.333f;
+    z->sanity_rate_c_per_min = 2.7778f;
+    z->control_mode = (uint8_t)ZONE_CONTROL_MODE_PID;
+    z->max_temp_c = 1355.0f;
+    z->min_temp_c = -20.0f;
+    z->heater_window_ms = 30000.0f;
+    z->heater_min_on_ms = 100.0f;
+    z->heater_min_off_ms = 100.0f;
+    z->guard_wrong_dir_window_s = 123.456f;
+    z->guard_runaway_margin_c = 27.7778f;
+    z->cross_zone_max_delta_c = 27.7778f;
+    z->model_k_dc = 42.731f;
+    z->model_tau_s = 255.6f;
+    z->model_dead_time_s = 40.3f;
+}
+
+/* The page's whole-page save of an untouched zone: every value is read from the GET answer and posted back as text. */
+static bool wiza1_post_back_untouched(uint8_t zi, const zone_cfg_t *current, zone_cfg_t *out, const char **err)
+{
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    s_last_resp_body[0] = '\0';
+    s_last_resp_len = 0;
+    if (zones_get_handler(&req) != ESP_OK) return false;
+    static const char *const map[][2] = {
+        { "cal_offset_c", "cal" }, { "tc_sheath_tau_s", "sheath_tau" }, { "pid_kp", "kp" }, { "pid_ki", "ki" }, { "pid_kd", "kd" },
+        { "max_ramp_c_per_hr", "ramp" }, { "sanity_rate_c_per_min", "sanity" }, { "control_mode", "mode" },
+        { "max_temp_c", "maxtemp" }, { "min_temp_c", "mintemp" }, { "heater_window_ms", "window" },
+        { "heater_min_on_ms", "minon" }, { "heater_min_off_ms", "minoff" }, { "guard_wrong_dir_window_s", "wrongdirwindow" },
+        { "guard_wrong_dir_rate_c_per_min", "wrongdirrate" }, { "guard_off_settle_s", "offsettle" },
+        { "guard_runaway_rate_c_per_min", "runawayrate" }, { "guard_runaway_margin_c", "runawaymargin" },
+        { "guard_drift_period_s", "driftperiod" }, { "guard_sensor_fault_debounce_ticks", "debounce" },
+        { "guard_frozen_window_s", "frozenwindow" }, { "cross_zone_max_delta_c", "xzone" }, { "model_k_dc", "k" },
+        { "model_tau_s", "tau" }, { "model_dead_time_s", "deadtime" }, { "fuzzy_strength_pct", "fuzzy_strength" },
+        { "coupling_diag_k_dc", "coupling_diag_k_dc" }, { "ease_off_window_mult", "easeoffmult" },
+        { "approach_rate_cap_c_per_hr", "approachratecap" }, { "error_band_c", "errorband" }, { "rate_band_c_per_s", "rateband" },
+        { "progress_band_c", "progressband" }, { "hyst_c", "hystc" }, { "coil_power_w", "coilpower" },
+        { "relay_mask", "relay_mask" }, { "thermo_mask", "thermo_mask" }, { "tc_type", "tctype" }, { "zone_type", "zonetype" },
+        { "timing_profile", "timingprofile" },
+    };
+    char body[2048];
+    size_t n = (size_t)snprintf(body, sizeof(body), "z%u_name=Kiln", (unsigned)zi);
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        char val[40];
+        if (!wiza1_json_num(s_last_resp_body, zi, map[i][0], val, sizeof(val))) {
+            *err = map[i][0]; /* the key the GET answer does not carry */
+            return false;
+        }
+        n += (size_t)snprintf(body + n, sizeof(body) - n, "&z%u_%s=%s", (unsigned)zi, map[i][1], val);
+    }
+    memset(out, 0, sizeof(*out));
+    return zones_http_parse_zone_fields(body, zi, 1, 4, 1, current, out, err);
+}
+
+/* "Stored configuration like the real kiln's: load, save untouched, start" and "save untouched twice is bit-identical". */
+static void test_wiza1_real_kiln_untouched_save(void)
+{
+    TEST_SECTION("WIZ-A1 -- a stored configuration like the real kiln's (type K on J7, 1355 C) loads, saves untouched, twice identical");
+    wiza1_real_kiln_seed();
+    /* Load: the stored values survive a round trip through the real save/load path. */
+    nvs_test_enable(true);
+    nvs_test_clear();
+    TEST_CHECK(nvs_save() == ESP_OK, "the real kiln's configuration saves");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg)); /* the load must rebuild it from the store */
+    bool found = false, valid = false;
+    TEST_CHECK(nvs_load(&found, &valid) == ESP_OK && found && valid, "and loads back as a valid configuration");
+    TEST_CHECK(s_zones.cfg.zones[0].max_temp_c == 1355.0f && s_zones.cfg.zones[0].tc_type == THERMO_TC_K &&
+                   s_zones.cfg.zones[0].thermo_mask == 0x08,
+               "the 1355 C maximum on a type K thermocouple on J7 is kept by the load");
+    nvs_test_enable(false);
+    nvs_test_clear();
+
+    zone_cfg_t first, second;
+    const char *err = "unset";
+    const zone_cfg_t stored = s_zones.cfg.zones[0];
+    TEST_CHECK(wiza1_post_back_untouched(0, &stored, &first, &err), err);
+    TEST_CHECK(first.max_temp_c == 1355.0f && first.tc_type == THERMO_TC_K && first.thermo_mask == 0x08,
+               "the untouched save keeps the maximum, type and thermocouple");
+#define WIZA1_SAME(field) TEST_CHECK(memcmp(&first.field, &stored.field, sizeof(first.field)) == 0, #field " is bit-identical after an untouched save")
+    WIZA1_SAME(cal_offset_c); WIZA1_SAME(pid_kp); WIZA1_SAME(pid_ki); WIZA1_SAME(pid_kd); WIZA1_SAME(max_ramp_c_per_hr);
+    WIZA1_SAME(sanity_rate_c_per_min); WIZA1_SAME(max_temp_c); WIZA1_SAME(min_temp_c); WIZA1_SAME(heater_window_ms);
+    WIZA1_SAME(heater_min_on_ms); WIZA1_SAME(heater_min_off_ms); WIZA1_SAME(guard_wrong_dir_window_s);
+    WIZA1_SAME(guard_runaway_margin_c); WIZA1_SAME(cross_zone_max_delta_c); WIZA1_SAME(model_k_dc); WIZA1_SAME(model_tau_s);
+    WIZA1_SAME(model_dead_time_s);
+#undef WIZA1_SAME
+    /* Save untouched twice: apply the first result, post back again, compare every stored float bit for bit. */
+    s_zones.cfg.zones[0] = first;
+    const zone_cfg_t after_first = s_zones.cfg.zones[0];
+    TEST_CHECK(wiza1_post_back_untouched(0, &after_first, &second, &err), err);
+    TEST_CHECK(memcmp(&first.pid_kp, &second.pid_kp, sizeof(float)) == 0 && memcmp(&first.max_temp_c, &second.max_temp_c, sizeof(float)) == 0 &&
+                   memcmp(&first.guard_wrong_dir_window_s, &second.guard_wrong_dir_window_s, sizeof(float)) == 0 &&
+                   memcmp(&first.cross_zone_max_delta_c, &second.cross_zone_max_delta_c, sizeof(float)) == 0 &&
+                   memcmp(&first.model_k_dc, &second.model_k_dc, sizeof(float)) == 0,
+               "saving untouched twice gives bit-identical stored values");
+    /* The start still works: the same predicates the executor tests pass for this configuration. */
+    TEST_CHECK(zones_config_pid_is_set(0) && zones_config_max_ramp_is_set(0) && s_zones.cfg.zones[0].max_temp_c > 0.0f,
+               "a start still finds gains, a maximum heating speed and a maximum temperature");
+}
+
+static bool wiza1_parse_max_min(float max_c, float min_c, uint8_t tc_type, uint8_t thermo_mask, const zone_cfg_t *cur,
+                                const char **err, const char *extra)
+{
+    char body[512];
+    snprintf(body, sizeof(body),
+             "z0_name=Top&z0_tctype=%u&z0_relay_mask=1&z0_thermo_mask=%u&z0_timingprofile=0&z0_cal=0&z0_kp=2&z0_ki=0.3&z0_kd=0.05&"
+             "z0_ramp=120&z0_sanity=5&z0_mode=2&z0_maxtemp=%.9g&z0_mintemp=%.9g&z0_window=60000&z0_minon=0&z0_minoff=0%s",
+             (unsigned)tc_type, (unsigned)thermo_mask, (double)max_c, (double)min_c, extra);
+    zone_cfg_t out;
+    memset(&out, 0, sizeof(out));
+    return zones_http_parse_zone_fields(body, 0, 1, 4, 1, cur, &out, err);
+}
+
+static void test_wiza1_range_and_minimum_refusals(void)
+{
+    TEST_SECTION("WIZ-A1 rulings 3 and 4 -- a maximum above the sensor's range and a minimum above 0 are refused, only when this save changes them");
+    zone_cfg_t cur = make_stored_zone(); /* type K, 1300, min -10, thermo_mask 4 */
+    const char *err = "unset";
+    TEST_CHECK(zone_tc_type_max_c(THERMO_TC_K) == 1372.0f && zone_tc_type_max_c(THERMO_TC_T) == 400.0f &&
+                   zone_tc_type_max_c(THERMO_TC_B) == 1798.0f && zone_tc_type_max_c(THERMO_TC_E) == 1000.0f &&
+                   zone_tc_type_max_c(THERMO_TC_J) == 1200.0f && zone_tc_type_max_c(THERMO_TC_N) == 1300.0f &&
+                   zone_tc_type_max_c(THERMO_TC_R) == 1768.0f && zone_tc_type_max_c(THERMO_TC_S) == 1768.0f,
+               "the range table is the safety page's (K 1372, not 1350)");
+    TEST_CHECK(!wiza1_parse_max_min(2350.0f, -10.0f, THERMO_TC_K, 4, &cur, &err, "") && strstr(err, "type K") != NULL &&
+                   strstr(err, "1372") != NULL,
+               "a new maximum of 2350 on type K is refused and names type K and 1372");
+    TEST_CHECK(wiza1_parse_max_min(1372.0f, -10.0f, THERMO_TC_K, 4, &cur, &err, ""), "1372 on type K is the edge and is accepted");
+    TEST_CHECK(!wiza1_parse_max_min(1372.5f, -10.0f, THERMO_TC_K, 4, &cur, &err, ""), "1372.5 on type K is refused");
+    /* The real kiln: stored 1355 on K. Unchanged, it is kept; nothing is refused or changed. */
+    zone_cfg_t kiln = make_stored_zone();
+    kiln.max_temp_c = 1355.0f;
+    TEST_CHECK(wiza1_parse_max_min(1355.0f, -10.0f, THERMO_TC_K, 4, &kiln, &err, ""), "the real kiln's stored 1355 C on type K is accepted");
+    /* A stored value above the range (an older save): kept while the save does not change maximum or type. */
+    zone_cfg_t old = make_stored_zone();
+    old.max_temp_c = 2350.0f;
+    TEST_CHECK(wiza1_parse_max_min(2350.0f, -10.0f, THERMO_TC_K, 4, &old, &err, ""), "an older stored maximum above the range is not refused when untouched");
+    TEST_CHECK(!wiza1_parse_max_min(2351.0f, -10.0f, THERMO_TC_K, 4, &old, &err, ""), "but changing it to another value above the range is");
+    /* Changing the TYPE re-checks the stored maximum against the new type. */
+    TEST_CHECK(!wiza1_parse_max_min(1300.0f, -10.0f, THERMO_TC_T, 4, &cur, &err, "") && strstr(err, "type T") != NULL,
+               "changing the type to T with a 1300 C maximum is refused");
+    TEST_CHECK(wiza1_parse_max_min(1300.0f, -10.0f, THERMO_TC_N, 4, &cur, &err, ""), "type N reaches 1300");
+    /* An on/off device without a thermocouple has nothing to compare with. */
+    TEST_CHECK(wiza1_parse_max_min(2350.0f, -10.0f, THERMO_TC_K, 0, &cur, &err, "&z0_zonetype=1"),
+               "an on/off device without a thermocouple has nothing to compare with and is not range-checked by type");
+    /* A zone on the safety thermocouple reads the safety processor's type; unknown, it is not refused. */
+    TEST_CHECK(wiza1_parse_max_min(2350.0f, -10.0f, THERMO_TC_K, 8, &cur, &err, ""), "a J7 zone whose safety type is not known yet is not refused");
+    /* Minimum. */
+    TEST_CHECK(!wiza1_parse_max_min(1300.0f, 100.0f, THERMO_TC_K, 4, &cur, &err, "") && strstr(err, "Min temp") != NULL, "a new minimum of 100 is refused");
+    TEST_CHECK(!wiza1_parse_max_min(1300.0f, 0.5f, THERMO_TC_K, 4, &cur, &err, ""), "a new minimum above 0 is refused");
+    TEST_CHECK(wiza1_parse_max_min(1300.0f, 0.0f, THERMO_TC_K, 4, &cur, &err, ""), "a minimum of 0 is accepted");
+    TEST_CHECK(wiza1_parse_max_min(1300.0f, -40.0f, THERMO_TC_K, 4, &cur, &err, ""), "a negative minimum is accepted");
+    zone_cfg_t oldmin = make_stored_zone();
+    oldmin.min_temp_c = 100.0f;
+    TEST_CHECK(wiza1_parse_max_min(1300.0f, 100.0f, THERMO_TC_K, 4, &oldmin, &err, ""), "an older stored minimum of 100 is not refused when untouched");
+    TEST_CHECK(wiza1_parse_max_min(1300.0f, 0.0f, THERMO_TC_K, 4, &oldmin, &err, ""), "and can be put right");
+}
+
+static void test_wiza1_fresh_record_is_type_k(void)
+{
+    TEST_SECTION("WIZ-A1 ruling 6 -- a fresh zone record (no usable stored config) is thermocouple type K, never 0 = B");
+    nvs_test_enable(true);
+    nvs_test_clear();
+    zones_cfg_t fresh;
+    bool found = true, valid = true;
+    memset(&fresh, 0xA5, sizeof(fresh));
+    (void)fresh; (void)found;
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    (void)nvs_load(&found, &valid);
+    TEST_CHECK(!valid, "a blank store is not a valid configuration");
+    bool all_k = true;
+    for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) all_k = all_k && s_zones.cfg.zones[i].tc_type == THERMO_TC_K;
+    TEST_CHECK(all_k, "every zone of a fresh record is type K");
+    /* A valid, stored configuration is never touched by the default. */
+    wiza1_real_kiln_seed();
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_N;
+    TEST_CHECK(nvs_save() == ESP_OK, "a stored configuration with type N saves");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    found = false; valid = false;
+    TEST_CHECK(nvs_load(&found, &valid) == ESP_OK && valid && s_zones.cfg.zones[0].tc_type == THERMO_TC_N,
+               "a stored type survives the load: the K default applies to a fresh record only");
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+static void test_wiza1_get_json_is_exact_for_the_ceiling(void)
+{
+    TEST_SECTION("WIZ-A1 HIGH-1 -- a 2350 F zone maximum prints so that the page posts back the same float");
+    wiza1_real_kiln_seed();
+    float f2350 = (float)((2350.0 - 32.0) * 5.0 / 9.0);
+    s_zones.cfg.zones[0].max_temp_c = f2350;
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    s_last_resp_body[0] = '\0';
+    TEST_CHECK(zones_get_handler(&req) == ESP_OK, "GET ok");
+    char val[40];
+    TEST_CHECK(wiza1_json_num(s_last_resp_body, 0, "max_temp_c", val, sizeof(val)), "max_temp_c present");
+    float back = strtof(val, NULL);
+    TEST_CHECK(memcmp(&back, &f2350, sizeof(float)) == 0, "the printed maximum reads back to the same float (1287.77783, not 1287.78)");
 }
 
 int main(void)

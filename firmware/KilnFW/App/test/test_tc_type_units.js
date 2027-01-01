@@ -22,7 +22,7 @@ for (const page of ['zones_page.html', 'setup_wizard_page.html']) {
     vm.createContext(ctx);
     vm.runInContext(chunk + '\nthis.T = TC_TYPES; this.rt = tcRangeText; this.nt = tcNoteText;', ctx);
     const b = ctx.T[0], t = ctx.T[7];
-    const rb = ctx.rt(b), nb = ctx.nt(b), rt = ctx.rt(t), nj = ctx.nt(ctx.T[2]);
+    const rb = ctx.rt(b), nb = ctx.nt(b).replace('about ', '~'), rt = ctx.rt(t), nj = ctx.nt(ctx.T[2]).replace('about ', '~');
     if (unit === 'f') {
       ok(/^32 to 3308\s*°F$/.test(rb), page + ' F: Type B range 0..1820 C reads 32 to 3308 F (' + rb + ')');
       ok(nb.indexOf('~122°F') !== -1 && nb.indexOf('°C') === -1, page + ' F: the note "~50 C" reads ~122 F (' + nb + ')');
@@ -45,10 +45,11 @@ for (const page of ['zones_page.html', 'setup_wizard_page.html']) {
         vm.runInContext(src.slice(i, src.indexOf('\n', m) + 1) + src.slice(o0, o1) + '\nthis.html = tcTypeOptionsHtml(3);', live);
         const re = /<option value="(\d+)"( selected)? data-tc="(\d+)">([^<]*)<\/option>/g;
         let q; while ((q = re.exec(live.html)) !== null) { const code = q[3]; opts.push({ textContent: q[4], sel: !!q[2], getAttribute: (a) => (a === 'data-tc' ? code : null) }); }
-        ok(opts.length === 8 && opts[3].sel && /1350\s*°C/.test(opts[3].textContent), page + ': eight options drawn in C, Type K chosen');
+        ok(opts.length === 8 && opts[3].sel && /1372\s*°C/.test(opts[3].textContent), page + ': eight options drawn in C, Type K chosen');
         live.window.kcUnit = makeKcUnit(unit);
         handlers.forEach((f) => f());
-        const want = unit === 'f' ? /^Type K \(-328 to 2462\s*°F\)/ : /^Type K \(-200 to 1350\s*°C\)/;
+        /* ruling 3: the wizard reads the shared range table, where type K ends at 1372 C */
+        const want = unit === 'f' ? /^Type K \(-328 to 2501\.6\s*°F\)/ : /^Type K \(-200 to 1372\s*°C\)/;
         ok(opts.length === 8 && want.test(opts[3].textContent) && opts.every((x) => (x.textContent.indexOf('°C') === -1) === (unit === 'f')),
           page + ' ' + unit + ': the drawn options follow the unit that arrives later (' + (opts[3] || {}).textContent + ')');
       }

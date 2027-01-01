@@ -566,6 +566,32 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         *err_reason = "zone Min temp is missing or out of range";
         return false;
     }
+    /* WIZ-A1 rulings 3 and 4. Both checks fire only for a value THIS submission changes: a stored limit that is already
+     * above the sensor's range, or a stored minimum above 0 C, must keep loading, restoring, switching and saving
+     * untouched (the real kiln stores 1355 C on a type K thermocouple). The ranges are the chip's own per type. */
+    if (z->max_temp_c != current_z->max_temp_c || z->tc_type != current_z->tc_type || z->thermo_mask != current_z->thermo_mask) {
+        /* The zone's thermocouple: a J7 (safety processor) zone reads the safety processor's type, everything else its own
+         * channel's. An on/off zone without a thermocouple, or a J7 type not read yet, has nothing to compare with. */
+        uint8_t sensor_type = z->tc_type;
+        bool have_sensor = z->thermo_mask != 0u;
+        if ((z->thermo_mask & 0x08u) != 0u) {
+            have_sensor = zones_get_safety_pico_tc_type(&sensor_type);
+        }
+        if (have_sensor && z->max_temp_c > 0.0f && z->max_temp_c > zone_tc_type_max_c(sensor_type)) {
+            static char s_range_msg[176]; /* one POST at a time on the httpd task */
+            static const char k_names[] = "BEJKNRST";
+            snprintf(s_range_msg, sizeof(s_range_msg),
+                     "zone Max temp %.0f" UT_ABS " is hotter than a type %c thermocouple can measure (%.0f" UT_ABS ")",
+                     (double)z->max_temp_c, sensor_type < 8u ? k_names[sensor_type] : '?',
+                     (double)zone_tc_type_max_c(sensor_type));
+            *err_reason = s_range_msg;
+            return false;
+        }
+    }
+    if (z->min_temp_c != current_z->min_temp_c && z->min_temp_c > 0.0f) {
+        *err_reason = "zone Min temp must be 0" UT_ABS " or lower: above that every cold firing ends in a fault";
+        return false;
+    }
     /* 0 = "not configured" (caller substitutes PROFILE_EXECUTOR_DEFAULT_*_MS,
      * same convention as sanity_rate_c_per_min above). 600000ms (10min) is a
      * generous upper bound on window_ms -- well past any window that would

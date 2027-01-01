@@ -247,6 +247,7 @@ def test_witness_codes_named_and_decoded():
     assert eld.FiringCode.LEADBACK_DEFER == 11  # LEADBACK review: pinned to EVENT_CODE_FIRING_LEADBACK_DEFER in event_log.h and test_event_log.c
     assert eld.FiringCode.WELD == 12  # WELD-REPORT: pinned to EVENT_CODE_FIRING_WELD in event_log.h and test_event_log.c
     assert eld.FiringCode.G4_FOLLOW == 10  # g4follow: pinned to EVENT_CODE_FIRING_G4_FOLLOW in event_log.h and test_event_log.c
+    assert eld.FiringCode.TC_LOST == 13 and eld.FiringCode.TC_BACK == 14  # LEFTOVERS-1: pinned to event_log.h
     r = _witness_record(7, 6226000, b"05H 320 -4.0r")  # witness_rec_event_arg_dwell(95, 80) in test_witness_record.c
     assert eld.decode_witness_arg(r) == {"new_dwell_min": 95, "old_dwell_min": 80}
     text = eld.format_record(r)

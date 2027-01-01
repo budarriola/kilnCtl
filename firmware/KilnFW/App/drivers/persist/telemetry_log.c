@@ -153,6 +153,7 @@ static void telemetry_log_task(void *arg)
     float lag_prev_achieved[MAX31856_CHANNEL_COUNT] = {0};
     bool lb_prev = false; /* LEADBACK round 3: the deferral flag seen at the last poll */
     bool g4f_prev[MAX31856_CHANNEL_COUNT] = {false}; /* g4follow: the hand-off bit seen at the last poll */
+    telemetry_tc_ride_t tcr[MAX31856_CHANNEL_COUNT] = {{0}}; /* LEFTOVERS-1: lost-thermocouple ride-through episodes per zone */
     uint8_t weld_prev = 0; /* WELD-REPORT: the zone bits of the stuck-relay notice seen at the last poll */
 
     for (;;) {
@@ -201,6 +202,18 @@ static void telemetry_log_task(void *arg)
             }
         } else {
             firing_next_s = 0; /* re-arm so the NEXT run logs its first tick immediately */
+        }
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { /* LEFTOVERS-1: a lost thermocouple the firing rode through (status ridethru 1 or 2, not guard 4's hand-off bit 8): one WARN at the start of the episode, one INFO when it is back, rate bound in telemetry_tc_ride_step() */
+            if (fst->state != PROFILE_EXEC_RUNNING && fst->state != PROFILE_EXEC_PAUSED) { telemetry_tc_ride_reset(&tcr[zi]); continue; }
+            const bool riding = fst->zones[zi].active && (fst->zones[zi].ridethru & 3u) != 0u && (fst->zones[zi].ridethru & 8u) == 0u;
+            uint32_t dur_s = 0;
+            const int tcs = telemetry_tc_ride_step(&tcr[zi], riding, fst->total_elapsed_s, &dur_s);
+            if (tcs != TELEMETRY_TC_RIDE_NONE) {
+                char tcnote[EVENT_LOG_NOTE_LEN];
+                (void)telemetry_format_tc_ride_note(tcnote, sizeof(tcnote), (int)zi + 1, tcs == TELEMETRY_TC_RIDE_LOST ? -1 : (int32_t)dur_s);
+                event_log_emit(LOG_STORE_KIND_FIRING, tcs == TELEMETRY_TC_RIDE_LOST ? EVENT_LOG_SEV_WARN : EVENT_LOG_SEV_INFO, EVENT_LOG_SRC_FIRING,
+                               tcs == TELEMETRY_TC_RIDE_LOST ? EVENT_CODE_FIRING_TC_LOST : EVENT_CODE_FIRING_TC_BACK, zi, tcs == TELEMETRY_TC_RIDE_LOST ? 0 : (int32_t)dur_s, tcnote);
+            }
         }
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) { /* g4follow: logged BEFORE the DONE / FAULTED event of the same poll (a hand-off then a later end in one poll reads in that order). One WARN when a zone enters guard 4's hand-off (status ridethru bit 3); the bit stays to the end of the run and goes with the next start */
             const bool g4 = fst->zones[zi].active && (fst->zones[zi].ridethru & 8u) != 0u;

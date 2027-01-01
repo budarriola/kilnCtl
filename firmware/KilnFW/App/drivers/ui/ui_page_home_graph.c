@@ -388,12 +388,17 @@ size_t ui_page_home_safety_silent_text(bool cooling, int hot_disp, const char *u
     return strlen(out);
 }
 
-size_t ui_page_home_setup_text(char *out, size_t out_cap)
+size_t ui_page_home_setup_text(const char *ip, char *out, size_t out_cap)
 {
     if (out == NULL || out_cap == 0) {
         return 0;
     }
-    snprintf(out, out_cap, "Setup not finished, Start is refused. Use the web page");
+    /* WIZ-B L14: with an address the line names it (at most 54 characters: the strip holds 55). */
+    if (ip != NULL && ip[0] != '\0' && strlen(ip) <= 15u) {
+        snprintf(out, out_cap, "Setup not finished. Go to http://%s/setup", ip);
+    } else {
+        snprintf(out, out_cap, "Setup not finished, Start is refused. Use the web page");
+    }
     return strlen(out);
 }
 

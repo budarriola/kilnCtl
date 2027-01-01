@@ -311,6 +311,8 @@ void dashboard_get_status(dashboard_status_t *out)
             out->enclosure_temp_c = sl.cj_temp_c;
             out->enclosure_temp_valid = !isnan(sl.cj_temp_c);
             out->safety_tc_is_separate_sensor = safety_tc_is_separate_physical_sensor(&sl);
+            out->safety_estop_known = sl.link_up;
+            out->safety_estop_pressed = sl.link_up && (sl.flags & SAFETY_FLAG_ESTOP) != 0u;
 
             /* ROADMAP.md M5/M6, TODO.md 10.10: SAFETY_CMD_POWER (Frame E) now
              * has a real decode path in safety_link.c's safety_apply_power().

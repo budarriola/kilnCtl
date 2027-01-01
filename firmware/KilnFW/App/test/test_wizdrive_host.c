@@ -65,6 +65,7 @@ void dashboard_http_get_safety_context_health(bool *l, bool *d, uint8_t *age) { 
 void dashboard_http_get_safety_link_heard(bool *l, bool *h) { *l = true; *h = true; }
 void dashboard_http_get_safety_trip(bool *l, uint16_t *m) { *l = true; *m = 0; }
 static bool s_wiz_estop = true;
+static int s_wiz_pressed = -1; /* what the status stand-in reports for the button: -1 no answer, 0 not pressed, 1 pressed */
 bool estop_verification_is_verified(void) { return s_wiz_estop; }
 const nvs_report_section_t *nvs_report_get(size_t *n) { if (n) *n = 0; return NULL; }
 bool pico_auto_update_state_decision_is_match(void) { return true; }
@@ -198,7 +199,19 @@ static bool serve_file(SOCKET c, const char *web, const char *name)
 static const char *stub_json(const char *path)
 {
     if (!strcmp(path, "/api/profile_exec")) return "{\"state\":\"idle\",\"active\":false}";
-    if (!strcmp(path, "/api/status")) { static char st[160]; snprintf(st, sizeof(st), "{\"state\":\"idle\",\"temp_c\":21.0,\"temp_unit\":\"%s\"}", unit_pref_get() == UNIT_PREF_FAHRENHEIT ? "F" : "C"); return st; }
+    if (!strcmp(path, "/api/status")) {
+        /* channels[] and safety_temp_c are the serializer's real output, pinned by test_dashboard_status_http.c against
+         * fixtures/status_live_temps.json; the fixture is read here so the walk never uses a hand-made shape. */
+        static char st[1200]; char fx[900] = {0}; char fp[500];
+        snprintf(fp, sizeof(fp), "%s", __FILE__);
+        char *sl = strrchr(fp, '\\'); char *sl2 = strrchr(fp, '/'); if (sl2 > sl) sl = sl2;
+        snprintf(sl ? sl + 1 : fp, sizeof(fp) - (size_t)(sl ? sl + 1 - fp : 0), "fixtures/status_live_temps.json");
+        FILE *ff = fopen(fp, "rb"); size_t fn = ff ? fread(fx, 1, sizeof(fx) - 1, ff) : 0; if (ff) fclose(ff); fx[fn] = 0;
+        const char *inner = fx[0] == '{' ? fx + 1 : fx; size_t il = strlen(inner); if (il && inner[il - 1] == '}') fx[fn - 1] = 0;
+        snprintf(st, sizeof(st), "{\"state\":\"idle\",\"temp_c\":21.0,\"temp_unit\":\"%s\",\"time_tz\":\"PST8PDT,M3.2.0,M11.1.0\",\"estop_pressed\":%s,%s}", unit_pref_get() == UNIT_PREF_FAHRENHEIT ? "F" : "C", s_wiz_pressed < 0 ? "null" : (s_wiz_pressed ? "true" : "false"), inner);
+        return st;
+    }
+    if (!strcmp(path, "/api/estop/verify")) { s_wiz_estop = true; return "{\"ok\":true}"; }
     if (!strcmp(path, "/api/auth/session")) return "{\"auth_enabled\":false,\"authenticated\":true}";
     if (!strcmp(path, "/api/auth/config")) return "{\"web_auth_enabled\":false}";
     return NULL;
@@ -238,6 +251,7 @@ static void handle(SOCKET c, const char *web)
     if (!strncmp(path, "/__link?up=", 11)) { wiz_pico_set_link(path[11] == '1', strstr(path, "&peer=0") == NULL); reply(c, "200 OK", "text/plain", "ok", 2); return; }
     if (!strncmp(path, "/__pico_refetch", 15)) { wiz_pico_refetch(wiz_link()); reply(c, "200 OK", "text/plain", "ok", 2); return; }
     if (!strcmp(path, "/__at_started")) { char m[8]; int n = snprintf(m, sizeof(m), "%u", wiz_autotune_started_mask()); reply(c, "200 OK", "text/plain", m, (size_t)n); return; }
+    if (!strncmp(path, "/__pressed?v=", 13)) { s_wiz_pressed = path[13] == 'n' ? -1 : (path[13] == '1'); reply(c, "200 OK", "text/plain", "ok", 2); return; }
     if (!strncmp(path, "/__estop?v=", 11)) { s_wiz_estop = path[11] == '1'; reply(c, "200 OK", "text/plain", "ok", 2); return; }
     if (!strncmp(path, "/__sync_clock", 13)) { wiz_sync_clock(); reply(c, "200 OK", "text/plain", "ok", 2); return; }
     if (!strncmp(path, "/__advance?ms=", 14)) { fake_time_advance_ms((uint32_t)atoll(path + 14)); wiz_time_advance((long long)(atoll(path + 14) / 1000)); reply(c, "200 OK", "text/plain", "ok", 2); return; }
@@ -266,6 +280,7 @@ static void handle(SOCKET c, const char *web)
         reply(c, st, "application/json", s_out ? s_out : "", s_out_len);
         return;
     }
+    if (m == HTTP_POST && !strcmp(path, "/api/estop/verify")) { const char *j = stub_json(path); reply(c, "200 OK", "application/json", j, strlen(j)); return; }
     if (m == HTTP_GET) {
         const char *j = stub_json(path);
         if (j) { reply(c, "200 OK", "application/json", j, strlen(j)); return; }
@@ -287,6 +302,8 @@ int main(int argc, char **argv)
     (void)readiness_http_start();
     (void)safety_cfg_store_init();
     (void)safety_cfg_http_start(wiz_link(), NULL);
+    /* the real zones POST raises the safety processor's ceiling first (WIZ-A2 ruling 1: the limits step is the one place it is set) */
+    zones_http_set_hw(NULL, NULL, wiz_link());
     { static const httpd_uri_t ua = {.uri = "/api/autotune/start", .method = HTTP_POST, .handler = autotune_start_post_handler}; (void)kiln_http_register(NULL, &ua); }
     { static const httpd_uri_t us = {.uri = "/api/profile_exec/start", .method = HTTP_POST, .handler = profile_exec_start_post_handler}; (void)kiln_http_register(NULL, &us); }
 

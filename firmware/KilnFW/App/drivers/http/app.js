@@ -583,9 +583,9 @@
     }
     return c;
   }
-  // run: /api/run_energy body; schedule: /api/rates body or null; nowMs: clock at the fetch; remainingS: dashboard remaining-time estimate or null.
+  // run: /api/run_energy body; schedule: /api/rates body or null; nowMs: clock at the fetch; remainingS: dashboard remaining-time estimate or null; inRelayStep: the program is in a blocking relay/vent/fan step.
   // Result cost/estTotal are in currency units or null; zoneNote is true when the device zone's offset differs from the browser's.
-  window.kcRunCost = function (run, schedule, nowMs, remainingS, tz) {
+  window.kcRunCost = function (run, schedule, nowMs, remainingS, tz, inRelayStep) {
     var out = { state: 'none', kwh: 0, cost: null, estTotal: null, source: 'none', belowNameplate: false, endedAgoS: 0, elapsedS: 0, currency: '$', hasRates: false, zoneNote: false, nameplateMissing: false, zeroEnergy: false };
     if (!run || typeof run !== 'object' || (run.state !== 'none' && run.state !== 'running' && run.state !== 'ended')) return null;
     out.state = run.state;
@@ -618,7 +618,8 @@
     out.cost = total * unit;
     if (run.state === 'running' && remainingS !== null && remainingS !== undefined && remainingS !== '' && typeof remainingS !== 'boolean' && Number(remainingS) > 0 && isFinite(Number(remainingS)) && elapsed > 0) {
       var done = Math.floor(elapsed / bs), watts, rem = Number(remainingS);
-      if (done >= 2 && buckets.length >= done) watts = (Number(buckets[done - 1]) + Number(buckets[done - 2])) * 3600 / (2 * bs);
+      // LEFTOVERS-2: in a relay/vent/fan step the heat is mostly off, so the last half hour says nothing about the program still to come: use the whole run's average power there.
+      if (done >= 2 && buckets.length >= done && inRelayStep !== true) watts = (Number(buckets[done - 1]) + Number(buckets[done - 2])) * 3600 / (2 * bs);
       else watts = (Number(run.total_wh) || 0) * 3600 / elapsed;
       c = watts > 0 ? kcCostOf(schedule, watts * rem / 3600, nowMs, nowMs + rem * 1000, tz) : null;
       if (c !== null) out.estTotal = (total + c) * unit;
@@ -2247,7 +2248,7 @@
       if (msg) return { error: [msg], extra: [], liters: l };
       return { error: [], extra: ['kiln_volume_l=' + K.postValue(l)], liters: l };
     }
-    function wireUp(zones) {
+    function wireUp(zones, powerNote) {
       var K = api;
       var st = { cleared: false };
       function val(id) { var e = document.getElementById(id); return e ? e.value : ''; }
@@ -2274,7 +2275,7 @@
       var sumW = 0, all = (zones || []).length > 0;
       (zones || []).forEach(function (z) { if (z && z.coil_power_w > 0) sumW += z.coil_power_w; else all = false; });
       pw.textContent = all ? 'Heater power: ' + (Math.round(sumW / 100) / 10) + ' kW (from your zone settings).'
-        : 'Heater power is not set per zone here. The kiln size is used when each zone\'s heater power is entered on the Zones page, or when the whole kiln\'s power is set on the Safety commissioning page (the controller uses whichever it finds).';
+        : powerNote ? powerNote : 'Heater power is not set per zone here. The kiln size is used when each zone\'s heater power is entered on the Zones page, or when the whole kiln\'s power is set on the Safety commissioning page (the controller uses whichever it finds).';
       ['ksW', 'ksD', 'ksH', 'ksVol', 'ksVolChk'].forEach(function (id) {
         var e = document.getElementById(id); if (e) { e.addEventListener('input', function () { st.cleared = false; refresh(); }); e.addEventListener('change', function () { st.cleared = false; refresh(); }); }
       });

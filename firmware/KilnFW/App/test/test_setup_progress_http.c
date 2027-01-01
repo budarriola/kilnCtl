@@ -172,10 +172,11 @@ static void test_layout_gate(void)
     TEST_SECTION("POST -- a missing or different layout is refused 409 before anything is written");
     static const char *const stale[] = {
         "step=1&state=done",                 /* old page: no layout at all */
-        "layout=5&step=1&state=done",        /* page built for the previous numbering */
-        "layout=7&step=1&state=done",        /* newer than this firmware */
+        "layout=5&step=1&state=done",        /* page built for an older numbering */
+        "layout=6&step=1&state=done",        /* page built for the previous numbering (no emergency stop step) */
+        "layout=8&step=1&state=done",        /* newer than this firmware */
         "layout=&step=1&state=done",
-        "layout=6x&step=1&state=done",
+        "layout=7x&step=1&state=done",
         "layout=abc&step=1&state=done",
     };
     for (size_t i = 0; i < sizeof(stale) / sizeof(stale[0]); i++) {

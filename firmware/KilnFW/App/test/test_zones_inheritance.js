@@ -325,6 +325,7 @@ function makeLiveZoneDom(zones, thermoCount) {
         if (sub === '.groupsrc[data-group="control"]') return ctlGroupSel;
         if (sub === '.settingssrc') return sel;
         if (sub === '.customStack') return customStack;
+        if (sub === '.customStack .cal') return z.calOffset === undefined ? null : { value: String(z.calOffset) };
         if (sub === '.inheritedSummary') return summary;
         if (sub === '.groupCollapseHint') return hint;
         return null;
@@ -357,7 +358,7 @@ function loadLive(zones, thermoCount, current) {
   const dom = makeLiveZoneDom(zones, thermoCount);
   const ctx = vm.createContext({
     console, document: dom.document, parseInt, isNaN, Date,
-    window: { kcEscapeHtml: (s) => s },
+    window: { kcEscapeHtml: (s) => s, kcUnit: { readInput: (el) => Number(el.value) }, kcCalOffset: { note: (c) => (Math.abs(c) > 25 ? 'NOTE offset ' + c : '') } },
     TC_TYPES: [{ code: 1, name: 'T1' }, { code: 5, name: 'T5' }, { code: 7, name: 'Type K' }], MODE_NAMES: [],
     current: current || { thermo_count: 0, zones: [] },
     updateZonePanel: () => {}, // not under test here -- see test_firing_chart.js/other files for that logic
@@ -365,6 +366,17 @@ function loadLive(zones, thermoCount, current) {
   new vm.Script(LIVE_SRC, { filename: 'zones_page.html (live inheritance slice)' }).runInContext(ctx);
   return { ctx, dom };
 }
+
+(function testInheritedZoneShowsOffsetNote() {
+  // LEFTOVERS-1: a zone set to "Same as zone 1" keeps its own calibration offset; over 25 C its summary carries the OFFSETWARN note.
+  const mk = (cal) => {
+    const { ctx, dom } = loadLive({ 0: { settingsSource: 255, tcType: '3' }, 1: { settingsSource: 0, tcType: '3', calOffset: cal } }, 2);
+    ctx.refreshAllInheritance();
+    return dom.divs[1].summary.textContent;
+  };
+  assert(/This zone: NOTE offset 40/.test(mk(40)), 'inherited zone with an offset of 40: the summary carries the offset note');
+  assert(!/NOTE/.test(mk(10)), 'inherited zone with an offset of 10: no note');
+})();
 
 (function testLiveZeroOneCycleResetsZoneOneNotZoneZero() {
   // Both zones start pointing at each other (a live cycle just formed by an

@@ -228,6 +228,10 @@ typedef struct {
      * covers both "unknown" (pre-V3 Pico) and "confirmed reused from a main
      * zone's probe" -- neither is a separate sensor to warn about here. */
     bool     safety_tc_is_separate_sensor;
+    /* WIZ-B: the emergency stop input as the safety processor reports it (SAFETY_FLAG_ESTOP). estop_known is true only while
+     * the safety link is up and answering; /api/status then carries "estop_pressed":true|false, else null (never a guess). */
+    bool     safety_estop_known;
+    bool     safety_estop_pressed;
     bool     enclosure_temp_valid;
     float    enclosure_temp_c;
     bool     power_valid;

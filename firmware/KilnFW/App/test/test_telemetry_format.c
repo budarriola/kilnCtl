@@ -568,6 +568,31 @@ static void test_autotune_event_edge_restored_done_is_silent(void)
     TEST_CHECK(autotune_event_code_for_transition(AUTOTUNE_ENGINE_IDLE, AUTOTUNE_ENGINE_DONE, false) == EVENT_CODE_TUNE_STARTED, "a non-restored IDLE -> DONE keeps the old STARTED edge (only the restored one is silenced)");
 }
 
+static void test_tc_ride_episodes(void)
+{
+    TEST_SECTION("thermocouple ride-through events: once per episode, rate bound, notes (LEFTOVERS-1)");
+    telemetry_tc_ride_t st;
+    telemetry_tc_ride_reset(&st);
+    uint32_t d = 0;
+    TEST_CHECK(telemetry_tc_ride_step(&st, false, 10, &d) == TELEMETRY_TC_RIDE_NONE, "not riding: nothing");
+    TEST_CHECK(telemetry_tc_ride_step(&st, true, 100, &d) == TELEMETRY_TC_RIDE_LOST, "loss starts: one lost event");
+    TEST_CHECK(telemetry_tc_ride_step(&st, true, 105, &d) == TELEMETRY_TC_RIDE_NONE, "still riding: nothing more");
+    TEST_CHECK(telemetry_tc_ride_step(&st, false, 460, &d) == TELEMETRY_TC_RIDE_BACK && d == 360u, "back: one event with the seconds without it");
+    TEST_CHECK(telemetry_tc_ride_step(&st, true, 500, &d) == TELEMETRY_TC_RIDE_NONE, "loose contact: a second loss inside 10 min is not written");
+    TEST_CHECK(telemetry_tc_ride_step(&st, false, 520, &d) == TELEMETRY_TC_RIDE_NONE, "...and its back neither");
+    TEST_CHECK(telemetry_tc_ride_step(&st, true, 100 + TELEMETRY_TC_RIDE_MIN_GAP_S, &d) == TELEMETRY_TC_RIDE_LOST, "after the gap a new episode is written");
+    TEST_CHECK(telemetry_tc_ride_step(&st, false, 100 + TELEMETRY_TC_RIDE_MIN_GAP_S + 5, &d) == TELEMETRY_TC_RIDE_BACK && d == 5u, "its back follows");
+    char n[EVENT_LOG_NOTE_LEN];
+    (void)telemetry_format_tc_ride_note(n, sizeof(n), 2, -1);
+    TEST_CHECK(strcmp(n, "tc lost z2") == 0, "lost note");
+    (void)telemetry_format_tc_ride_note(n, sizeof(n), 2, 45);
+    TEST_CHECK(strcmp(n, "tc back z2 45s") == 0, "back note in seconds");
+    (void)telemetry_format_tc_ride_note(n, sizeof(n), 2, 420);
+    TEST_CHECK(strcmp(n, "tc back z2 7m") == 0, "back note in minutes");
+    (void)telemetry_format_tc_ride_note(n, sizeof(n), 3, 4020);
+    TEST_CHECK(strcmp(n, "tc back z3 1h7m") == 0, "back note in hours");
+}
+
 int main(void)
 {
     test_autotune_event_edge_restored_done_is_silent();
@@ -590,6 +615,7 @@ int main(void)
     test_j7_end_note();
     test_g4_follow_note();
     test_leadback_event_due();
+    test_tc_ride_episodes();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

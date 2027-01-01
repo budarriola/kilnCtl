@@ -326,7 +326,7 @@ static bool ui_page_home_cal_offset_line(const profile_t *prof, char *out, size_
 /* TIMELIMIT: "Planned time 42 h. The kiln stops at the 36 h limit; ..." when `prof` is planned for longer than the longest firing; false when not, or when the planned time is not known. */
 static bool ui_page_home_limit_line(const profile_t *prof, char *out, size_t cap)
 {
-    return prof && ui_page_home_limit_start_text(profile_feasibility_plan_curve(prof->segments, prof->segment_count, 20.0f, NULL, 0, NULL), profile_executor_run_limit_h(), out, cap) > 0u;
+    return prof && ui_page_home_limit_start_text(profile_executor_start_plan_s(prof), profile_executor_run_limit_h(), out, cap) > 0u;
 }
 
 bool ui_page_home_start_advice_body(const profile_t *prof, const char *zones, char *body, size_t cap)

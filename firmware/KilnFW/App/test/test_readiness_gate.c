@@ -173,7 +173,7 @@ static void test_estop_unverified_alone_refuses(void)
     set_fully_ready();
     s_fake_facts.estop_verified = false;
     check_one_blocking_item("an unverified E-stop interlock refuses the start",
-                            READINESS_GATE_BLOCK_ESTOP_VERIFIED, "E-STOP INTERLOCK");
+                            READINESS_GATE_BLOCK_ESTOP_VERIFIED, "emergency stop has not been tested");
 }
 
 static void test_ceiling_divergence_alone_refuses(void)
@@ -603,6 +603,82 @@ static void test_gate_keys_match_the_api_item_keys(void)
     TEST_CHECK(strcmp(READINESS_GATE_KEY_CT_LEAK_ALARM, "ct_leak_alarm") == 0, "ct_leak_alarm key");
 }
 
+
+/* ---- WIZ-A1: blocks_start, counted items, the emergency stop text ---------- */
+
+static void test_blocks_start_follows_the_gate_and_the_executor_refusals(void)
+{
+    TEST_SECTION("WIZ-A1 blocks_start: true only for a NOT_DONE item a start really refuses, from the gate's own keys");
+    /* Every gate block value: its key blocks at NOT_DONE and at nothing else. Walks the enum the gate walks, so a new block
+     * value without a key (or a key the function does not know) fails here. */
+    for (int b = (int)READINESS_GATE_BLOCK_RECOVERY_MODE; b <= (int)READINESS_GATE_BLOCK_LAST; b++) {
+        const char *k = readiness_gate_item_key((readiness_gate_block_t)b);
+        TEST_CHECK(k != NULL, "every gate block value has an item key");
+        TEST_CHECK(readiness_item_blocks_start(k, READY_NOT_DONE), "a gate item blocks a start while not done");
+        TEST_CHECK(!readiness_item_blocks_start(k, READY_OK), "a gate item that is ok blocks nothing");
+        TEST_CHECK(!readiness_item_blocks_start(k, READY_CANNOT_YET), "a gate item that cannot yet be judged blocks nothing");
+        TEST_CHECK(!readiness_item_blocks_start(k, READY_DELIBERATELY_OFF), "a gate item that is off blocks nothing");
+    }
+    static const char *const exec_keys[] = READINESS_EXEC_REFUSAL_KEYS;
+    for (size_t i = 0; i < sizeof(exec_keys) / sizeof(exec_keys[0]); i++) {
+        TEST_CHECK(readiness_item_blocks_start(exec_keys[i], READY_NOT_DONE), "an executor-refusal item blocks while not done");
+        TEST_CHECK(!readiness_item_blocks_start(exec_keys[i], READY_OK), "an executor-refusal item that is ok blocks nothing");
+    }
+    /* The refusals the executor makes, by literal name (the macro above is the list under test, so it cannot pin itself). */
+    static const char *const refused[] = { "thermo_count", "storage", "guard_max_temp", "guard_max_ramp", "autotune" };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+        TEST_CHECK(readiness_item_blocks_start(refused[i], READY_NOT_DONE), "each refusal the executor makes blocks a start");
+    }
+    /* Items that advise only. */
+    static const char *const advisory[] = { "network", "relays_assigned", "control_mode", "guard_cross_zone", "guard_min_temp",
+                                             "calibration", "profile_saved", "hardware", "safety_commissioned", "storage_x", "cfg_fs" };
+    for (size_t i = 0; i < sizeof(advisory) / sizeof(advisory[0]); i++) {
+        TEST_CHECK(!readiness_item_blocks_start(advisory[i], READY_NOT_DONE), "an advisory item never blocks");
+    }
+    TEST_CHECK(!readiness_item_blocks_start(NULL, READY_NOT_DONE), "no key blocks nothing");
+}
+
+static void test_counted_items_apply_or_are_absent(void)
+{
+    TEST_SECTION("WIZ-A1 counted items: no zone they apply to reads deliberately off, never done and never to do");
+    TEST_CHECK(readiness_zone_count_status(0, 0) == READY_DELIBERATELY_OFF, "no zone it applies to: off");
+    TEST_CHECK(readiness_zone_count_status(2, 2) == READY_OK, "all counted zones done: ok");
+    TEST_CHECK(readiness_zone_count_status(2, 1) == READY_NOT_DONE, "one counted zone not done: not done");
+    TEST_CHECK(readiness_zone_count_status(1, 0) == READY_NOT_DONE, "the only counted zone not done: not done");
+    /* A vent next to a PID heater: only the heater is counted (considered 1), so a heater with gains is done. */
+    TEST_CHECK(readiness_zone_count_status(1, 1) == READY_OK, "a heater with gains next to an on/off vent: done");
+}
+
+static void test_relay_and_minimum_temperature_rules(void)
+{
+    TEST_SECTION("WIZ-A1 ruling 11 and 4: a heating zone without a relay is not done; a minimum above 0 is reported");
+    /* is_heater, control_on, has_relay, converted */
+    TEST_CHECK(readiness_zone_relay_ok(true, true, true, false), "heater, control on, relay: ok");
+    TEST_CHECK(!readiness_zone_relay_ok(true, true, false, false), "heater, control on, NO relay: not done");
+    TEST_CHECK(readiness_zone_relay_ok(true, false, false, false), "heater with control off needs no relay");
+    TEST_CHECK(readiness_zone_relay_ok(true, true, false, true), "a zone converted to an aux output stays complete");
+    TEST_CHECK(!readiness_zone_relay_ok(false, false, false, false), "an on/off device without its relay is not done");
+    TEST_CHECK(readiness_zone_relay_ok(false, true, true, false), "an on/off device with its relay is ok");
+    TEST_CHECK(!readiness_min_temp_is_bad(0.0f), "a minimum of 0 is fine");
+    TEST_CHECK(!readiness_min_temp_is_bad(-10.0f), "a negative minimum is fine");
+    TEST_CHECK(readiness_min_temp_is_bad(0.5f), "a minimum above 0 is reported");
+    TEST_CHECK(readiness_min_temp_is_bad(100.0f), "a minimum of 100 is reported");
+}
+
+static void test_estop_text_is_one_sentence_everywhere(void)
+{
+    TEST_SECTION("WIZ-A1 ruling 8: the emergency stop sentence is the same in the start refusal and names step 9");
+    set_fully_ready();
+    s_fake_facts.estop_verified = false;
+    char msg[READINESS_GATE_MSG_CAP];
+    readiness_gate_block_t which = READINESS_GATE_OK;
+    TEST_CHECK(readiness_gate_refuses_start(msg, sizeof(msg), &which), "an untested emergency stop still refuses a start");
+    TEST_CHECK(which == READINESS_GATE_BLOCK_ESTOP_VERIFIED, "the refusal names the emergency stop item");
+    TEST_CHECK(strstr(msg, READINESS_ESTOP_TEXT) != NULL, "the refusal carries the shared sentence");
+    TEST_CHECK(strstr(READINESS_ESTOP_TEXT, "step 9") != NULL, "the sentence leads to step 9");
+    TEST_CHECK(strstr(READINESS_ESTOP_TEXT, "/safety") == NULL, "and no longer to the safety page");
+}
+
 /* dashboard_exec_http.c embeds these messages verbatim into a JSON body,
  * WITHOUT escaping -- deliberately, because escaping would need a doubled
  * scratch buffer on the shared 8 KB httpd stack (the httpd-stack-blob class)
@@ -716,6 +792,10 @@ int main(void)
     test_ct_attribution_non_fail_verdicts_do_not_block();
     test_gate_keys_match_the_api_item_keys();
     test_messages_are_json_safe();
+    test_blocks_start_follows_the_gate_and_the_executor_refusals();
+    test_counted_items_apply_or_are_absent();
+    test_relay_and_minimum_temperature_rules();
+    test_estop_text_is_one_sentence_everywhere();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {
         printf("%d FAILURE(S)\n", g_test_failures);

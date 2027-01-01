@@ -1,5 +1,6 @@
 #include "persist_scratch.h" // persist_scratch_alloc(): PSRAM-first scratch (IRAMGATE)
 #include "../common/json_escape_ctl.h"
+#include "../common/unit_text.h" /* UT_ABS: the minimum-temperature detail follows the chosen unit */
 #include "readiness_http.h"
 #include "safety_trip_words.h"
 #include "web_auth_store.h" // FS-02 storage-reset latch
@@ -103,7 +104,9 @@ static void json_escape(const char *src, char *out, size_t out_cap)
  * free. */
 /* Body buffer size. Heap-allocated in api_readiness_get_handler() -- see the
  * long comment there for why it must never become a stack array again. */
-#define READINESS_JSON_CAP 5120u
+#define READINESS_JSON_CAP 7168u /* 5120 -> 7168 (WIZ-A1): "blocks_start" on every item (~21 B x ~27) plus the guard_max_ramp item and the
+                                    * conditional guard_min_temp item (~400 B), with margin for long details. Heap (persist_scratch_alloc), not
+                                    * stack; an item that still does not fit is reported as the visible "checklist incomplete" item, never dropped silently. */
 
 #define READINESS_DETAIL_MAX 192
 
@@ -133,9 +136,9 @@ static size_t append_item(char *json, size_t cap, size_t o, bool first, const ch
     }
     int n = snprintf(json + o, cap - o,
                      "%s{\"key\":\"%s\",\"label\":\"%s\",\"status\":\"%s\",\"detail\":\"%s\","
-                     "\"fix_url\":\"%s\"%s}",
+                     "\"fix_url\":\"%s\",\"blocks_start\":%s%s}",
                      first ? "" : ",", key, label, status_name(status), detail_esc, fix_url,
-                     readiness_item_class_json(key));
+                     readiness_item_blocks_start(key, status) ? "true" : "false", readiness_item_class_json(key));
     if (n < 0 || (size_t)n >= cap - o) {
         json[o] = '\0'; /* drop the partial object snprintf just wrote */
         *dropped = true;
@@ -247,17 +250,35 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             st = READY_CANNOT_YET;
             snprintf(detail, sizeof(detail), "set up zones first");
         } else {
-            uint8_t assigned = 0;
+            uint8_t assigned = 0, first_missing = 0xFFu;
             for (uint8_t i = 0; i < thermo_count; i++) {
                 uint8_t mask = 0;
-                /* SPARE_RELAY_ONOFF_PLAN.md sec 10: a monitor-only zone (relay
-                 * converted to an aux) is complete as it stands. */
-                if ((zones_config_get_relay_mask(i, &mask) && mask != 0) || zone_is_monitor_only(i)) {
+                (void)zones_config_get_relay_mask(i, &mask);
+                zone_type_t zt = ZONE_TYPE_HEATER;
+                (void)zones_config_get_zone_type(i, &zt);
+                zone_control_mode_t cm = ZONE_CONTROL_MODE_OFF;
+                (void)zones_config_get_control_mode(i, &cm);
+                /* WIZ-A1 ruling 11: a heating zone with control on and no relay is NOT done. SPARE_RELAY_ONOFF_PLAN.md sec 10: a
+                 * monitor-only zone (its relay converted to an aux output, recognised by the aux entry that names the zone) is
+                 * complete as it stands, and so is a heater whose control is off. */
+                bool converted = false;
+                for (uint8_t r = 1; r <= KILN_IO_RELAY_COUNT && !converted; r++) {
+                    aux_output_t ax;
+                    converted = aux_outputs_cfg_get(r, &ax) && ax.enabled && ax.tc_zone == i;
+                }
+                if (readiness_zone_relay_ok(zt == ZONE_TYPE_HEATER, cm != ZONE_CONTROL_MODE_OFF, mask != 0, converted)) {
                     assigned++;
+                } else if (first_missing == 0xFFu) {
+                    first_missing = i;
                 }
             }
             st = (assigned == thermo_count) ? READY_OK : READY_NOT_DONE;
-            snprintf(detail, sizeof(detail), "%u of %u zones have a relay assigned", assigned, thermo_count);
+            if (first_missing != 0xFFu) {
+                snprintf(detail, sizeof(detail), "%u of %u zones have a relay assigned; zone %u has none, so it cannot heat. Choose one in Setup, step 6",
+                         assigned, thermo_count, (unsigned)first_missing + 1u);
+            } else {
+                snprintf(detail, sizeof(detail), "%u of %u zones have a relay assigned", assigned, thermo_count);
+            }
         }
         size_t before_o = o;
         o = append_item(json, item_cap, o, first, "relays_assigned", "Relays assigned to zones", st, detail,
@@ -334,7 +355,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             for (uint8_t i = 0; i < thermo_count; i++) {
                 float max_c = 0.0f, min_c = 0.0f;
                 zones_config_get_temp_limits(i, &max_c, &min_c);
-                if (max_c > 0.0f) {
+                if (max_c > 0.0f || !zone_needs_ceiling(i)) { /* WIZ-A1 ruling 7: a vent or fan without a thermocouple needs none */
                     set_count++;
                     continue;
                 }
@@ -367,6 +388,76 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         }
     }
 
+    /* 5a. Maximum heating speed (WIZ-A1 ruling 12, CR MED-3 family). profile_executor_run() refuses a start on a driven heater zone whose
+     * Max ramp rate is 0; this reports the same fact through the same accessor. Zones the executor does not drive (on/off devices,
+     * monitor-only zones) and zones whose control is OFF are not counted: the item applies to the zones that heat. */
+    {
+        readiness_status_t st;
+        char detail[READINESS_DETAIL_MAX];
+        if (thermo_count == 0) {
+            st = READY_CANNOT_YET;
+            snprintf(detail, sizeof(detail), "set up zones first");
+        } else {
+            uint8_t considered = 0, ok = 0, first_missing = 0xFFu;
+            for (uint8_t i = 0; i < thermo_count; i++) {
+                zone_control_mode_t cm = ZONE_CONTROL_MODE_OFF;
+                if (zone_is_on_off(i) || zone_is_monitor_only(i) || !zones_config_get_control_mode(i, &cm) ||
+                    cm == ZONE_CONTROL_MODE_OFF) {
+                    continue;
+                }
+                considered++;
+                if (zones_config_max_ramp_is_set(i)) {
+                    ok++;
+                } else if (first_missing == 0xFFu) {
+                    first_missing = i;
+                }
+            }
+            st = readiness_zone_count_status(considered, ok);
+            if (st == READY_NOT_DONE) {
+                snprintf(detail, sizeof(detail),
+                         "zone %u has no maximum heating speed -- starting a firing will be refused. Set it in Setup, step 7",
+                         (unsigned)first_missing + 1u);
+            } else if (st == READY_OK) {
+                snprintf(detail, sizeof(detail), "all %u heating zones have a maximum heating speed", considered);
+            } else {
+                snprintf(detail, sizeof(detail), "no zone heats, so no heating speed is needed");
+            }
+        }
+        size_t before_o = o;
+        o = append_item(json, item_cap, o, first, "guard_max_ramp", "Guard limits (Max heating speed)", st, detail,
+                        "/settings/zones", &dropped);
+        if (o != before_o) {
+            first = false;
+        }
+    }
+
+    /* 5b. Minimum temperature above 0 (WIZ-A1 ruling 4). Listed only while a stored zone minimum is above 0 C: the guard trips at once at or
+     * below it, so every cold firing would end in a fault. The zones POST refuses a new one; this names an older stored one. */
+    {
+        uint8_t bad_zone = 0xFFu;
+        float bad_c = 0.0f;
+        for (uint8_t i = 0; i < thermo_count && bad_zone == 0xFFu; i++) {
+            float max_c = 0.0f, min_c = 0.0f;
+            if (zones_config_get_temp_limits(i, &max_c, &min_c) && readiness_min_temp_is_bad(min_c)) {
+                bad_zone = i;
+                bad_c = min_c;
+            }
+        }
+        if (bad_zone != 0xFFu) {
+            char detail[READINESS_DETAIL_MAX];
+            snprintf(detail, sizeof(detail),
+                     "Zone %u has a minimum temperature of %.0f" UT_ABS ", above 0" UT_ABS ": every cold firing would end in a fault. "
+                     "Set it to 0" UT_ABS " or lower in Setup, step 7",
+                     (unsigned)bad_zone + 1u, (double)bad_c);
+            size_t before_o = o;
+            o = append_item(json, item_cap, o, first, "guard_min_temp", "Guard limits (Min temp)", READY_NOT_DONE, detail,
+                            "/settings/zones", &dropped);
+            if (o != before_o) {
+                first = false;
+            }
+        }
+    }
+
     /* 6. Cross-zone plausibility guard (guard 8). Same 0-is-deliberate
      * convention as max_temp_c above, per zones_http.h's doc comment on
      * cross_zone_max_delta_c -- and it needs >=2 zones reporting to mean
@@ -374,14 +465,26 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
     {
         readiness_status_t st;
         char detail[READINESS_DETAIL_MAX];
-        if (thermo_count < 2) {
+        /* WIZ-A1 ruling 12: the guard compares thermocouple zones with each other (an on/off device is not a peer, thermal_guard.c), so
+         * it applies from two such zones up. One zone is a finished setup with the guard deliberately off, not one that waits for
+         * something: CANNOT_YET kept the wizard at "Setup NOT complete" on every one-zone kiln. No zone at all still waits. */
+        uint8_t peers = 0;
+        for (uint8_t i = 0; i < thermo_count; i++) {
+            if (!zone_is_on_off(i)) {
+                peers++;
+            }
+        }
+        if (thermo_count == 0) {
             st = READY_CANNOT_YET;
-            snprintf(detail, sizeof(detail), "needs at least 2 zones to mean anything (guard is inert otherwise)");
+            snprintf(detail, sizeof(detail), "set up zones first");
+        } else if (peers < 2) {
+            st = READY_DELIBERATELY_OFF;
+            snprintf(detail, sizeof(detail), "not used: it compares zones with each other, and this kiln has one zone");
         } else {
             uint8_t set_count = 0;
             for (uint8_t i = 0; i < thermo_count; i++) {
                 float delta = 0.0f;
-                if (zones_config_get_cross_zone_delta(i, &delta) && delta > 0.0f) {
+                if (!zone_is_on_off(i) && zones_config_get_cross_zone_delta(i, &delta) && delta > 0.0f) {
                     set_count++;
                 }
             }
@@ -391,7 +494,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             } else {
                 st = READY_OK;
                 snprintf(detail, sizeof(detail), "%u of %u zones have the guard configured", set_count,
-                         thermo_count);
+                         peers);
             }
         }
         size_t before_o = o;
@@ -512,29 +615,28 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             st = READY_CANNOT_YET;
             snprintf(detail, sizeof(detail), "set up zones first");
         } else {
-            uint8_t tuned = 0;
+            /* WIZ-A1 ruling 12 (CR MED-3): the executor's own test, zones_config_pid_is_set() (profile_executor_run.c decision 71),
+             * and only for the zones it asks it of: a driven heater under PID control. An on/off device, a monitor-only zone and
+             * a BANGBANG or OFF zone have no gains to set, so they are not counted. A stored kiln model does not stand in for
+             * gains: a start with gains 0 is refused whatever the model says. */
+            uint8_t tuned = 0, considered = 0;
             for (uint8_t i = 0; i < thermo_count; i++) {
-                float kp = 0, ki = 0, kd = 0;
-                float k_dc = 0, tau_s = 0, dead_time_s = 0;
-                /* kp > 0 specifically, NOT "any of kp/ki/kd nonzero". A PID
-                 * loop with kp == 0 has no proportional term at all: ki alone
-                 * integrates its way to setpoint eventually and kd alone does
-                 * nothing but fight noise, so neither is a usable set of
-                 * gains for a kiln. The looser any-of test previously here
-                 * reported a zone as tuned when only kd had been typed in,
-                 * which is exactly the "green light on an untuned zone" this
-                 * whole page exists to prevent. ki/kd are still allowed to be
-                 * zero -- a pure-P zone is crude but genuinely functional. */
-                bool has_gains = zones_config_get_pid(i, &kp, &ki, &kd) && kp > 0.0f;
-                bool has_model =
-                    zones_config_get_model(i, &k_dc, &tau_s, &dead_time_s) && k_dc > 0.0f && tau_s > 0.0f;
-                if (has_gains || has_model) {
+                zone_control_mode_t cm = ZONE_CONTROL_MODE_OFF;
+                (void)zones_config_get_control_mode(i, &cm);
+                if (zone_is_on_off(i) || zone_is_monitor_only(i) || (cm != ZONE_CONTROL_MODE_PID && cm != ZONE_CONTROL_MODE_PID_FUZZY)) {
+                    continue;
+                }
+                considered++;
+                if (zones_config_pid_is_set(i)) {
                     tuned++;
                 }
             }
-            st = (tuned == thermo_count) ? READY_OK : READY_NOT_DONE;
-            snprintf(detail, sizeof(detail), "%u of %u zones have gains or an identified model", tuned,
-                     thermo_count);
+            st = readiness_zone_count_status(considered, tuned);
+            if (st == READY_DELIBERATELY_OFF) {
+                snprintf(detail, sizeof(detail), "no zone uses PID control, so no gains are needed");
+            } else {
+                snprintf(detail, sizeof(detail), "%u of %u PID zones have gains", tuned, considered);
+            }
         }
         size_t before_o = o;
         o = append_item(json, item_cap, o, first, "autotune", "Autotune run (or gains by hand)", st,
@@ -1169,13 +1271,12 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
                      "confirmed by operator. Known gaps: welded contactor undetectable; ACTIVE_LOW "
                      "polarity can't see a cut signal line -- use ACTIVE_HIGH default");
         } else {
-            snprintf(detail, sizeof(detail),
-                     "not confirmed (also cleared when storage is reset) -- pole 1 (contactor coil) is wiring firmware can't see. Run the "
-                     "E-stop verification procedure, no heat, then confirm via /safety");
+            /* WIZ-A1 ruling 8: one sentence, shared with the start refusal (readiness_gate.h); it leads to the wizard's own step. */
+            snprintf(detail, sizeof(detail), "%s", READINESS_ESTOP_TEXT);
         }
         size_t before_o = o;
-        o = append_item(json, item_cap, o, first, "estop_verified", "E-stop interlock verified", st, detail,
-                        "/safety", &dropped);
+        o = append_item(json, item_cap, o, first, "estop_verified", "Emergency stop tested", st, detail,
+                        "/setup#step=11", &dropped);
         if (o != before_o) {
             first = false;
         }

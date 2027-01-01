@@ -9,6 +9,7 @@
 #include <stddef.h>
 
 #include "unit_pref.h"
+#include "profiles_types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,6 +32,11 @@ void ui_pbs_ramp_caption(unit_pref_t pref, char *out, size_t cap);
 
 /* Text under the nav row: limit message for the current segment count. */
 const char *ui_pbs_limit_caption(unsigned segment_count, unsigned max_segments);
+
+/* LOWTEMP-HINT (the web editor's lowHoldHint, profiles_page.html): a heating segment that ends at 120 C or lower with a hold, entered faster than
+ * 60 C/h (or as fast as possible, rate 0), may overshoot the hold. Writes one plain sentence in the user's unit and returns true; false (out empty)
+ * when no segment of the draft does. A segment is "heating" when its target is above the previous temperature step's (the first one always is). */
+bool ui_pbs_lowhold_hint(const profile_t *p, unit_pref_t pref, char *out, size_t cap);
 
 #ifdef __cplusplus
 }

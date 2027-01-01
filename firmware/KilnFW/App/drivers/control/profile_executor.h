@@ -761,6 +761,10 @@ uint8_t profile_executor_run_limit_h(void);
 void profile_executor_set_run_limit_h(uint8_t h);
 bool profile_executor_run_limit_refuses(uint8_t h);
 
+/* LEFTOVERS-1: the time the start check plans `p` for, from the kiln's present temperature and the step a warm start would join (web and LCD ask this one). The _total_s form is pure (coolest_c: the coolest driving zone's reading, not finite = room temperature); the live form reads the zones now. -1 = not known. */
+int64_t profile_executor_plan_start_total_s(const profile_t *p, float coolest_c);
+int64_t profile_executor_start_plan_s(const profile_t *p);
+
 /* Relays held ON by active profile relay steps, minus any zone's relay (RELAYSTEP M3). Lock-free byte read for
  * the link task; the safety link strips it from the relays-on mask it reports, like spare outputs. */
 uint8_t profile_executor_step_relay_pub_mask(void);

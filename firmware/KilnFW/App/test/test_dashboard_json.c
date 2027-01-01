@@ -867,6 +867,8 @@ static bool render_worst_case_status_json(char *json, size_t cap, size_t channel
      * mirror entirely until the 2026-09-16 review -- "false" is the wider of
      * the two boolean renderings, so it is the worst case. */
     STATUS_APPEND(",\"safety_tc_is_separate_sensor\":%s", "false");
+    /* WIZ-B: emergency stop input, true/false/null; "false" is the widest. */
+    STATUS_APPEND(",\"estop_pressed\":%s", "false");
     STATUS_APPEND(",\"enclosure_temp_c\":%.2f", -1234.56);
     STATUS_APPEND(",\"power_w\":%.1f", -1234.5);
 

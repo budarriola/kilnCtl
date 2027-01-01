@@ -766,7 +766,7 @@ file backup (`full_board_backup.py`, `GET`/`POST /api/cfgfs/file`).
 | `profiles_favorites` | `prof_fav.bin` | Moved from `profiles_nvs`. The RAM masks apply live even when the save is refused, and revert at the next boot. |
 | `live_profile` | `prof_live_rec.bin`, `prof_live_work.bin` | Moved from `profiles_nvs`. The working profile is larger than the 128 B inline limit, so `pref_cfg_fs` gained heap-backed large items (up to 2048 B) with `pref_cfg_fs_load_var()` and `pref_cfg_fs_remove()`. Fork, edit and decide refuse when cfg is unmounted, with the message in the HTTP error. `live_profile_clear()` erases NVS first, then the files, so the fallback cannot resurrect a cleared edit. |
 | `ct_verify_store` | `ct_verify.bin` | Moved from `kiln_nvs`. The CT verdict save returns `ESP_ERR_INVALID_STATE` when cfg is unmounted. |
-| `setup_wizard_progress` | `setup_wiz.bin` | Moved from `kiln_nvs`. Section 5 of `docs/SETUP_WIZARD.md` explains why the record is no longer NVS-only. |
+| `setup_wizard_progress` | `setup_wiz.bin` | Moved from `kiln_nvs`. Section 4 of `docs/SETUP_WIZARD.md` explains why the record is no longer NVS-only. |
 
 Stay in NVS by owner decision: `run_state`, `kiln_cfg_swap`
 and the aux convert journal. They are crash and transaction state that must

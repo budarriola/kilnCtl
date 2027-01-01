@@ -96,6 +96,8 @@ bool profile_executor_run(uint8_t id, char *err, size_t cap)
 }
 void profile_executor_halt(void) { f_halt_calls++; }
 uint8_t profile_executor_run_limit_h(void) { return 36u; }
+static int64_t f_start_plan_s = 777;
+int64_t profile_executor_start_plan_s(const profile_t *p) { (void)p; return f_start_plan_s; } /* LEFTOVERS-1 */
 static bool f_faulted, f_az_active, f_at_single;
 bool autotune_engine_is_active_unlocked(void) { return f_at_single; }
 static int f_op_abort_calls;
@@ -713,6 +715,50 @@ static void test_firing_history_tc_runs(void)
     TEST_CHECK(strcmp(s_reply, "{\"profile_id\":3,\"runs\":[],\"tc_runs\":[]}") == 0, "a run with no stored summary adds nothing");
 }
 
+/* ---- GET /api/profile_plan: start_planned_s (LEFTOVERS-1) ---- */
+bool profiles_http_get(uint8_t id, profile_t *out)
+{
+    (void)id;
+    memset(out, 0, sizeof(*out));
+    out->segment_count = 1;
+    out->segments[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+    out->segments[0].target_c = 1020.0f;
+    out->segments[0].ramp_c_per_hr = 100.0f; /* from 20 C: 10 h = 36000 s */
+    return true;
+}
+static void test_profile_plan_start_planned(void)
+{
+    TEST_SECTION("GET /api/profile_plan carries start_planned_s: the plan from the present kiln temperature (LEFTOVERS-1)");
+    f_query = "id=3";
+    memset(&f_exec_st, 0, sizeof(f_exec_st));
+    f_exec_st.state = PROFILE_EXEC_IDLE;
+    f_start_plan_s = 18000; /* a hot kiln: 5 h left */
+    s_sends = 0;
+    TEST_CHECK(profile_plan_get_handler(NULL) == ESP_OK && s_sends == 1, "answered");
+    TEST_CHECK(strstr(s_reply_big, "\"total_planned_s\":5880,\"start_planned_s\":18000,") != NULL, "idle: the cold plan and the shorter plan from the present temperature, side by side");
+    f_start_plan_s = -1;
+    profile_plan_get_handler(NULL);
+    TEST_CHECK(strstr(s_reply_big, "\"start_planned_s\":null,") != NULL, "not known: null, never a made-up number");
+    f_start_plan_s = 18000;
+    f_exec_st.state = PROFILE_EXEC_DONE; /* after a firing: the state stays done, and a hot start follows */
+    f_exec_st.profile_id = 3;
+    f_exec_st.run_start_c = 20.0f;
+    profile_plan_get_handler(NULL);
+    TEST_CHECK(strstr(s_reply_big, "\"start_planned_s\":18000,") != NULL, "done: the plan from the present temperature");
+    f_exec_st.state = PROFILE_EXEC_FAULTED;
+    profile_plan_get_handler(NULL);
+    TEST_CHECK(strstr(s_reply_big, "\"start_planned_s\":18000,") != NULL, "faulted: the plan from the present temperature");
+    f_exec_st.state = PROFILE_EXEC_PAUSED;
+    profile_plan_get_handler(NULL);
+    TEST_CHECK(strstr(s_reply_big, "\"start_planned_s\":5880,") != NULL, "paused: the run's own figure");
+    f_exec_st.state = PROFILE_EXEC_RUNNING;
+    f_exec_st.profile_id = 3;
+    f_exec_st.run_start_c = 20.0f;
+    f_start_plan_s = 18000;
+    profile_plan_get_handler(NULL);
+    TEST_CHECK(strstr(s_reply_big, "\"total_planned_s\":5880,\"start_planned_s\":5880,") != NULL, "a firing in progress: the run's own figure, the live reading is not asked");
+}
+
 static void set_seg(profile_segment_t *g, float target_c, float rate_c_per_hr, uint32_t dwell_min)
 {
     memset(g, 0, sizeof(*g));
@@ -1093,6 +1139,7 @@ int main(void)
     test_plan_exec_fields_autotune();
     test_plan_exec_fields_remaining();
     test_firing_history_tc_runs();
+    test_profile_plan_start_planned();
     test_safety_test_trip();
     test_weak_release_json();
     test_start_gates();

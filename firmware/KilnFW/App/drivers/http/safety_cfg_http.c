@@ -23,6 +23,7 @@
                               * hands the ~10-15s measurement+commit off to http_async_job_try_start()
                               * instead of blocking httpd_worker inline. */
 #include "http_form.h"
+#include "../common/json_f32_exact.h" /* WIZ-A1 ruling 2 */
 #include "unit_pref.h" /* WEBUNIT */
 #include "kiln_cfg_store.h" /* kiln_cfg_store_autosave_from_live() -- 2026-09-15 review HIGH 3,
                               * commissioning_post_handler()'s own comment below */
@@ -442,7 +443,10 @@ static size_t build_commissioning_json(const safety_cfg_http_snapshot_t *s, char
                 break;
             case KILNLINK_PARAM_TYPE_F32:
                 if (isfinite(p.value.f32_val)) {
-                    APPEND(",\"value\":%.6g", (double)p.value.f32_val);
+                    /* 6 digits when they give the stored float back exactly, else 9 (WIZ-A1 ruling 2): a page posts an
+                     * untouched value back as it was printed, and a ceiling that comes back rounded (1287.77783 ->
+                     * 1287.78) no longer equals the zone maximum, which keeps the heaters off (safety_ceiling_match). */
+                    APPEND(",\"value\":%s", F32_EXACT(p.value.f32_val));
                 } else {
                     /* A non-finite float has no JSON representation --
                      * report it the same way an unset field is: omit

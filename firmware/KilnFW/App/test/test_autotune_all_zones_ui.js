@@ -204,7 +204,7 @@ assert(rec([hz, hz], 2) === true, 'wizard recommends all-zones on 2 heater zones
 assert(rec([hz], 1) === true, 'wizard recommends all-zones on a one-zone kiln too (the only autotune left)');
 assert(rec([], 0) === false, 'wizard does not with no zone');
 assert(rec([{ thermo_mask: 2, relay_mask: 2, zone_type: 1 }], 1) === false, 'an on/off zone alone does not count');
-assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wizard step 10 shows the recommendation');
+assert(/id="s8Auto" href="\/settings\/zones#azAutotuneCard"/.test(W), 'wizard step 10 shows the recommendation');
 // E3p: the per-zone result table. K and k' are deltas (C per duty -> F per duty x 9/5), Kp is a gain per degree (x 5/9 in F), Ti and tau stay seconds.
 {
   const st2 = Object.assign({}, st, { az_tuned_zones: [0, 2], az_result: [
@@ -580,4 +580,32 @@ assert(/azStartWarn = azStartWarning\(t\); window\.kcRunStarted\(azStartWarn/.te
     const MS = MAINP; assert(/v\.onRequest && Array\.isArray\(at\.az_flag_names\) && at\.az_flag_names\.indexOf\('low_level'\) >= 0 \? 'All-zones autotune finished\. It is not saved yet\.'/.test(MS), 'L1: a low-level result leads without "ready to save"');
   }
 }
+(async function () {
+/* WIZ-B M1: the autotune Start asks first, for every start. Cancel, a closed question and a missing question start nothing (the real handler, run in a vm). */
+{
+  const vm = require('vm');
+  const h0 = Z.indexOf("document.getElementById('azStartBtn').addEventListener('click', function () {");
+  const h1 = Z.indexOf('function atAskConfirm', h0);
+  const h2m = /\r?\n\}\r?\n/.exec(Z.slice(h1)); const h2 = h2m ? h1 + h2m.index + h2m[0].length : -1;
+  assert(h0 > 0 && h1 > h0 && h2 > h1, 'M1: the start handler, its question and the start function are found');
+  const src = Z.slice(h0, h2).replace(/\r/g, '');
+  const run = async function (answer) {
+    const posts = []; let click = null; const st = { textContent: '' }; const btn = { disabled: false };
+    const els = { azStartBtn: { addEventListener(e, f) { click = f; }, disabled: false }, azTTest: { value: '4', selectedOptions: [{ textContent: 'cone 04' }] }, azCandleYes: { checked: false }, azStatus: st };
+    const ctx = { document: { getElementById: (id) => els[id] }, window: { kcUnit: { get: () => 'C' }, kcRunStarted() {}, kcIsAuthCancelled: () => false,
+      kcConfirm: answer === 'missing' ? undefined : (() => answer === 'throw' ? (() => { throw new Error('x'); })() : Promise.resolve(answer === 'ok')) },
+      azStartBody: () => 'level=4', azStartWarning: () => '', fetch: (u, o) => { posts.push(u); return Promise.resolve({ ok: true, text: () => Promise.resolve('ok') }); }, Promise, azStartWarn: '' };
+    ctx.window.kcConfirm = answer === 'missing' ? undefined : answer === 'throw' ? function () { throw new Error('x'); } : function () { return Promise.resolve(answer === 'ok'); };
+    vm.createContext(ctx); vm.runInContext(src, ctx);
+    click(); await new Promise((r) => setTimeout(r, 30));
+    return { posts, text: st.textContent };
+  };
+  const cancel = await run('cancel'), thrown = await run('throw'), missing = await run('missing'), ok = await run('ok');
+  assert(cancel.posts.length === 0 && /Cancelled\. Nothing was started/.test(cancel.text), 'M1: the question answered Cancel starts nothing');
+  assert(thrown.posts.length === 0 && /nothing was started/i.test(thrown.text), 'M1: a question that throws starts nothing');
+  assert(missing.posts.length === 0 && /nothing was started/i.test(missing.text), 'M1: no question available starts nothing');
+  assert(ok.posts.length === 1 && /autotune\/start/.test(ok.posts[0]), 'M1: the question answered OK starts exactly one autotune');
+}
+
 process.exit(failed ? 1 : 0);
+})();

@@ -384,10 +384,12 @@ static void test_migration_from_v3_legacy(void)
     TEST_CHECK(strcmp(s10.note, "left off") == 0, "v3-legacy migration: step 13's note survives the shift to step 10");
 
     /* Old step 11 (coupling matrix) must be genuinely gone, not merely
-     * unreachable -- SETUP_WIZARD_STEP_COUNT is 11 now, three fewer than v3's
-     * 14, so there is no new index left over for any removed step's old
-     * data to leak into. */
-    TEST_CHECK(SETUP_WIZARD_STEP_COUNT == 11, "the current step count is 11 -- three fewer than v3's 14");
+     * unreachable -- SETUP_WIZARD_STEP_COUNT is 12 now (v7 appended the emergency stop at the end); that new
+     * last slot must start pending, not inherit any removed step's old data. */
+    setup_wizard_step_t s11;
+    setup_wizard_progress_get_step(11, &s11);
+    TEST_CHECK(s11.state == SETUP_WIZ_STEP_PENDING, "v3-legacy migration: the new emergency stop step starts pending");
+    TEST_CHECK(SETUP_WIZARD_STEP_COUNT == 12, "the current step count is 12 -- v7 appended the emergency stop at the end");
 }
 
 // ---------------------------------------------------------------------
@@ -544,10 +546,87 @@ static void test_migration_from_v5_cfg_file(void)
     bool fv = false, nv = false, div = false;
     uint32_t fr = 0, nr = 0;
     setup_wizard_progress_get_dualwrite_status(&fv, &fr, &nv, &nr, &div);
-    TEST_CHECK(fv && fr == 4, "v5 cfg file: rewritten as a valid v6 file at the same rev");
+    TEST_CHECK(fv && fr == 4, "v5 cfg file: rewritten as a valid v7 file at the same rev");
     TEST_CHECK(setup_wizard_progress_set_step(2, SETUP_WIZ_STEP_DONE, NULL) == ESP_OK, "post-migration save works");
     setup_wizard_progress_get_dualwrite_status(&fv, &fr, &nv, &nr, &div);
     TEST_CHECK(fv && fr == 5, "v5 cfg file: next save is rev 5 (monotonic)");
+}
+
+// ---------------------------------------------------------------------
+// Migration from the legacy 11-step (v6) blob, 2026-12-31: step 11 "Emergency stop" appended at the tail.
+// Every stored record keeps its id; the new step is pending. A kiln whose steps were all done stays done.
+// ---------------------------------------------------------------------
+
+static void fill_v6_all_done(setup_wizard_progress_v6_legacy_t *v6)
+{
+    memset(v6, 0, sizeof(*v6));
+    v6->version = 6;
+    for (uint8_t i = 0; i < 11; i++) {
+        v6->steps[i].state = (uint8_t)SETUP_WIZ_STEP_DONE;
+        v6->steps[i].ts = 1000u + i;
+    }
+    v6->steps[3].state = (uint8_t)SETUP_WIZ_STEP_SKIPPED;
+    strncpy(v6->steps[3].note, "skip3", sizeof(v6->steps[3].note) - 1);
+}
+
+static void check_v6_result(const char *what)
+{
+    for (uint8_t i = 0; i < 11; i++) {
+        setup_wizard_step_t s;
+        setup_wizard_progress_get_step(i, &s);
+        TEST_CHECK(s.ts == 1000u + i && s.state == (i == 3 ? SETUP_WIZ_STEP_SKIPPED : SETUP_WIZ_STEP_DONE),
+                   what);
+    }
+    setup_wizard_step_t s3, s11;
+    setup_wizard_progress_get_step(3, &s3);
+    TEST_CHECK(strcmp(s3.note, "skip3") == 0, "v6 migration: a note carries over");
+    setup_wizard_progress_get_step(11, &s11);
+    TEST_CHECK(s11.state == SETUP_WIZ_STEP_PENDING && s11.ts == 0 && s11.note[0] == '\0',
+               "v6 migration: the new step 11 (emergency stop) is pending and empty");
+}
+
+static void test_migration_from_v6_legacy(void)
+{
+    reset();
+    setup_wizard_progress_start();
+    setup_wizard_progress_v6_legacy_t v6;
+    fill_v6_all_done(&v6);
+    hal_kv_handle_t h;
+    TEST_CHECK(hal_kv_open(&h, NVS_NAMESPACE, HAL_KV_MODE_READ_WRITE, NVS_PARTITION) == HAL_OK, "test setup: open NVS");
+    TEST_CHECK(hal_kv_set_blob(&h, NVS_KEY_PROGRESS, &v6, sizeof(v6)) == HAL_OK, "test setup: stash a v6 (11-step) NVS blob");
+    hal_kv_commit(&h);
+    hal_kv_close(&h);
+    apply_defaults();
+    TEST_CHECK(setup_wizard_progress_start() == ESP_OK, "start() against a v6 NVS blob returns ESP_OK");
+    check_v6_result("v6 NVS blob: every stored record keeps its id, state and ts");
+    TEST_CHECK(setup_wizard_progress_set_step(11, SETUP_WIZ_STEP_DONE, NULL) == ESP_OK, "v6 NVS blob: step 11 can be saved");
+}
+
+static void test_migration_from_v6_cfg_file(void)
+{
+    reset();
+    setup_wizard_progress_start();
+    setup_wizard_progress_v6_legacy_t v6;
+    fill_v6_all_done(&v6);
+    TEST_CHECK(pref_cfg_fs_save(SETUP_WIZARD_PROGRESS_FILE_PATH, &v6, sizeof(v6), 9) == ESP_OK, "test setup: write a v6 cfg file at rev 9");
+    apply_defaults();
+    setup_wizard_progress_start();
+    check_v6_result("v6 cfg file: every stored record keeps its id, state and ts");
+    bool fv = false, nv = false, div = false;
+    uint32_t fr = 0, nr = 0;
+    setup_wizard_progress_get_dualwrite_status(&fv, &fr, &nv, &nr, &div);
+    TEST_CHECK(fv && fr == 9, "v6 cfg file: rewritten as a valid v7 file at the same rev");
+    TEST_CHECK(setup_wizard_progress_set_step(11, SETUP_WIZ_STEP_DONE, NULL) == ESP_OK, "v6 cfg file: step 11 saves");
+    setup_wizard_progress_get_dualwrite_status(&fv, &fr, &nv, &nr, &div);
+    TEST_CHECK(fv && fr == 10, "v6 cfg file: next save is rev 10 (monotonic)");
+    /* A second boot reads the v7 file back (same size as a v5 file: the version byte must tell them apart). */
+    apply_defaults();
+    setup_wizard_progress_start();
+    setup_wizard_step_t s11, s0;
+    setup_wizard_progress_get_step(11, &s11);
+    setup_wizard_progress_get_step(0, &s0);
+    TEST_CHECK(s11.state == SETUP_WIZ_STEP_DONE && s0.state == SETUP_WIZ_STEP_DONE && s0.ts == 1000,
+               "v7 file: read back as v7, not mistaken for the same-sized v5 file");
 }
 
 // ---------------------------------------------------------------------
@@ -745,6 +824,8 @@ void run_test_setup_wizard_progress(void)
     test_migration_from_v4_legacy();
     test_migration_from_v5_legacy();
     test_migration_from_v5_cfg_file();
+    test_migration_from_v6_legacy();
+    test_migration_from_v6_cfg_file();
     test_set_step_rejects_out_of_range_index();
     test_set_step_rejects_invalid_state();
     test_partition_init_failure_degrades_to_defaults();

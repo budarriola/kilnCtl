@@ -813,10 +813,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                         : (baseline_valid ? baseline_c : p.segments[0].target_c);
     /* A driven heater zone with no ceiling (0 = never configured) refuses the start whatever the profile holds. */
     for (uint8_t zi = 0; !at_run && zi < MAX31856_CHANNEL_COUNT; zi++) {
-        float c0 = 0.0f;
         if (!(p.zone_mask & (1u << zi)) || !profile_executor_zone_drives_run(zi)) continue;
-        zones_config_get_max_ramp(zi, &c0);
-        if (c0 <= 0.0f) {
+        if (!zones_config_max_ramp_is_set(zi)) {
             xSemaphoreGive(s_exec.lock);
             if (err_msg) {
                 snprintf(err_msg, err_cap,
@@ -2035,3 +2033,21 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     return true;
 }
 
+/* LEFTOVERS-1: see profile_executor.h. The coolest driving zone's calibrated reading, read as the start reads it. */
+int64_t profile_executor_start_plan_s(const profile_t *p)
+{
+    float coolest = NAN;
+    if (p != NULL && (sim_backend_enabled() || (s_exec.thermo_bus && s_exec.thermo_bus->initialized))) {
+        ThermoChannelSnapshot snap;
+        thermo_channels_read(s_exec.thermo_bus, &snap);
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            uint8_t tm = 0;
+            bool valid = false;
+            if (!(p->zone_mask & (1u << zi)) || !profile_executor_zone_drives_run(zi)) continue;
+            zones_config_get_thermo_mask(zi, &tm);
+            const float c = zones_config_apply_cal(zi, thermo_combine(snap.raw_c, snap.ok, THERMO_SNAPSHOT_CHANNELS, tm, &valid));
+            if (valid && (isnan(coolest) || c < coolest)) coolest = c;
+        }
+    }
+    return profile_executor_plan_start_total_s(p, coolest);
+}
