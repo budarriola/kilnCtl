@@ -1,0 +1,42 @@
+diff --git a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+index b07392165..4e428435d 100644
+--- a/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
++++ b/firmware/KilnFW/App/drivers/control/profile_executor_pid_tick.c
+@@ -189,6 +189,29 @@ void exec_g1_probe_inputs(const zone_runtime_t *z, uint8_t zi, bool heat_blocked
+     in->g1_held_by_peer = s_exec.ramp_lock_held && !(s_exec.ramp_lock_lagging_mask & (1u << zi));
+ }
+ 
++/* WAITSTEP-EDGE: a waiting (blocking) vent or fan step holds the setpoint where the fast ramp before it ended, and a zone may still lag by about the width of its PID band. Outside the band the output is 1.0 and the
++ * integral is cleared, just inside it the output is P + hold feedforward (0.68 where the kiln needs about 0.8 to climb), and a heater edge moves the reading by 2 to 3 C: the zone crossed the edge back and forth
++ * every few minutes (duty between 0.68 and 1.0, the reading standing still at the edge) and guard 1 stopped a healthy kiln (docs/sim/WAITSTEP_STUDY.md). In such a step a zone that left the band below the setpoint
++ * stays at full output, as outside the band, until it is EXEC_WAITSTEP_REENTRY_C inside it, a margin larger than the heater-edge step: then it closes the gap on its PID. Only a blocking relay/IO step, only below
++ * the setpoint; every other tick is untouched. Lock held. */
++#define EXEC_WAITSTEP_REENTRY_C 4.0f
++static uint8_t s_waitstep_out_mask;
++static float EXEC_KEEP_NOINLINE exec_waitstep_edge(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg, float duty)
++{
++    const uint8_t bit = (uint8_t)(1u << zi);
++    const profile_segment_t *seg = s_exec.segment_index < s_exec.profile.segment_count ? &s_exec.profile.segments[s_exec.segment_index] : NULL;
++    const float err = zone_commanded_setpoint_c(z, zi) - z->actual_c;
++    if (s_exec.at_run || seg == NULL || seg->seg_kind != PROFILE_SEG_KIND_RELAY_IO || !seg->io_blocking || s_exec.state != PROFILE_EXEC_RUNNING || z->rt_active || !(err > 0.0f)) {
++        s_waitstep_out_mask = (uint8_t)(s_waitstep_out_mask & ~bit);
++        return duty;
++    }
++    if (err > cfg->pid_range_c) s_waitstep_out_mask = (uint8_t)(s_waitstep_out_mask | bit);
++    else if (err <= cfg->pid_range_c - EXEC_WAITSTEP_REENTRY_C) s_waitstep_out_mask = (uint8_t)(s_waitstep_out_mask & ~bit);
++    if (!(s_waitstep_out_mask & bit) || err > cfg->pid_range_c) return duty; /* outside the band the PID already returns 1.0 */
++    z->pid_state.integral = 0.0f; /* as outside the band */
++    return 1.0f;
++}
++
+ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+                                   bool sensor_ok_zi, float dt_s, uint32_t dt_ms,
+                                   bool *out_want_relay_on)
+@@ -313,6 +336,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
+         duty = pid_update_terms_ex(&z->pid_state, cfg, zone_commanded_setpoint_c(z, zi), z->actual_c, dt_s,
+                                    u_ff, ff_hold, &z->last_pid_terms, s_exec.schedule_held,
+                                    exec_hold_freeze_min_rate_c_per_min(z));
++        duty = exec_waitstep_edge(z, zi, cfg, duty);
+         z->pid_duty = duty;
+         /* G1QUICK-M4: below-rail probe: the zone is commanded at its rail while the guard asks for it. The PID above keeps computing from its own state (its anti-windup sees its own output, so the
+          * release hands back its undisturbed duty); the bootstrap cap, load-cap boost, first-heat limit, minimum on-time and heat-block rules below still apply after the override. */
