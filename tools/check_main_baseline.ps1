@@ -17,7 +17,7 @@ $tools = $PSScriptRoot
 . (Join-Path $tools "main_baseline_lib.ps1")
 $script:fails = 0
 $script:asserts = 0
-$script:ExpectedAssertions = 81   # measured 2026-10-10; a skipped/aborted block must fail, raise when adding cases
+$script:ExpectedAssertions = 82   # measured 2026-10-10; a skipped/aborted block must fail, raise when adding cases
 function Assert([bool]$cond, [string]$what) {
     $script:asserts++
     if ($cond) { Write-Host "  ok: $what" } else { Write-Host "  FAIL: $what" -ForegroundColor Red; $script:fails++ }
@@ -128,6 +128,17 @@ try {
     Assert ($tmps.Count -eq 0) "no temp file left behind"
     $ptr = [System.IO.File]::ReadAllText((Join-Path $bdir "latest-fast.json")) | ConvertFrom-Json
     Assert ($ptr.commit -ceq ("a" * 40) -and $ptr.tree -ceq ("b" * 40) -and $ptr.file -ceq (("b" * 40) + "-fast.json")) "latest-fast.json names the commit, tree and file"
+    # A file another program holds for a moment is still replaced (seen with a full PC, 2027-01-01).
+    $held = Join-Path $bdir "held.json"
+    Write-MainBaselineJsonAtomic -Path $held -Object @{ x = 1 }
+    $fs = [System.IO.File]::Open($held, 'Open', 'Read', 'None')
+    $ps = [PowerShell]::Create().AddScript({ param($f) Start-Sleep -Milliseconds 700; $f.Dispose() }).AddArgument($fs)
+    $ar = $ps.BeginInvoke()
+    $heldErr = ""
+    try { Write-MainBaselineJsonAtomic -Path $held -Object @{ x = 2 } } catch { $heldErr = "$_" }
+    $ps.EndInvoke($ar) | Out-Null; $ps.Dispose()
+    Assert ($heldErr -eq "" -and ([System.IO.File]::ReadAllText($held) | ConvertFrom-Json).x -eq 2) "a file held for a moment is replaced once it is free"
+    Remove-Item -LiteralPath $held -Force
     # A failed write must leave the previous file intact: the destination is a
     # directory, so the final move cannot succeed.
     $blocked = Join-Path $bdir "blocked.json"
