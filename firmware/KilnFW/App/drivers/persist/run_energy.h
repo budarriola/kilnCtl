@@ -169,9 +169,13 @@ typedef struct {
 void run_energy_gather(run_energy_gather_t *g, bool run_active, run_energy_refresh_fn refresh, run_energy_counter_fn counter, void *ctx,
                        run_energy_in_t *in);
 
-/* Equal-share nameplate rule: the zone's own coil power when > 0 and finite, else an equal share of the whole-kiln nameplate across the
- * zone_count zones, else 0 (unknown: never divide by it). */
-float run_energy_zone_nameplate_w(float own_w, bool own_known, float kiln_w, uint8_t zone_count);
+/* Equal-share nameplate rule: the zone's own coil power when > 0 and finite (also for an on/off zone); else 0 for an on/off zone (a vent or
+ * fan without a power of its own adds nothing); else an equal share of the whole-kiln nameplate across the heater_count heating zones, else
+ * 0 (unknown: never divide by it). */
+float run_energy_zone_nameplate_w(float own_w, bool own_known, float kiln_w, uint8_t heater_count, bool onoff);
+/* The relays of a zone that count for energy: none for an on/off zone with no power (0 there means "counts nothing", like a spare relay, and
+ * must not read as "a heater of unknown power", which would end the whole estimate), else the zone's heater relays. */
+uint8_t run_energy_zone_relays(uint8_t relay_mask, float nameplate_w, bool onoff);
 
 /* The whole-kiln nameplate the jump bound uses: the sum over zones, or 0 (unknown: the bound falls back to RUN_ENERGY_JUMP_UNKNOWN_W) when ANY
  * zone with a heater relay has no nameplate (a partial sum would shrink the bound and rebase real energy away). */

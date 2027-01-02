@@ -2198,6 +2198,60 @@ function step7SuggestedPowerW(zones) {
   (zones || []).forEach(function (z) { if (z && z.coil_power_w > 0) sum += z.coil_power_w; else all = false; });
   return (all && sum > 0) ? Math.round(sum) : '';
 }
+/* How the heater power is split between the heating zones (the zone's own coil_power_w, 0 = not given). Heating zones only:
+ * an on/off zone never counts. The share is stored per zone; the whole-kiln power is the sum. Range = the board's own limits
+ * (ZONE_COIL_POWER_W_MIN / MAX in zones_config_json.h). */
+var STEP7_ZONE_POWER_MIN_W = 0.1, STEP7_ZONE_POWER_MAX_W = 100000;
+function step7HeaterIdx(zones, thermoCount) {
+  var idx = [];
+  for (var i = 0; i < thermoCount; i++) { if (zones && zones[i] && zones[i].zone_type !== 1) idx.push(i); }
+  return idx;
+}
+/* What the board holds now: choice is 'single' (one heating zone, nothing to ask), 'none' (no power stored: no answer chosen),
+ * 'same' (equal shares that add up to the whole), or 'diff' (other values). values = the stored watts by zone index. */
+function step7ZoneSplitState(zones, thermoCount, wholeW) {
+  var heaters = step7HeaterIdx(zones, thermoCount), values = {};
+  heaters.forEach(function (i) { values[i] = Number(zones[i].coil_power_w) > 0 ? Number(zones[i].coil_power_w) : 0; });
+  if (heaters.length < 2) return { heaters: heaters, choice: 'single', values: values };
+  var vs = heaters.map(function (i) { return values[i]; });
+  if (!vs.some(function (v) { return v > 0; })) return { heaters: heaters, choice: 'none', values: values };
+  /* some stored, some 0 (for example a zone added later): no answer fits, so none is preselected */
+  if (vs.some(function (v) { return v === 0; })) return { heaters: heaters, choice: 'mixed', values: values };
+  var sum = vs.reduce(function (a, b) { return a + b; }, 0);
+  var allEqual = vs.every(function (v) { return v > 0 && Math.abs(v - vs[0]) <= 0.5; });
+  var choice = (allEqual && (!(wholeW > 0) || Math.abs(sum - wholeW) <= 1)) ? 'same' : 'diff';
+  return { heaters: heaters, choice: choice, values: values };
+}
+/* The zone writes a Save needs: { writes: [{ i, w }], errors: [text] }. choice '' = no answer: nothing is written. typed = watts
+ * typed per zone index ('different'). A value equal to the stored one (rounding aside) is not written again. */
+function step7ZoneSplitPlan(zones, thermoCount, choice, typed, wholeW) {
+  var st = step7ZoneSplitState(zones, thermoCount, wholeW), out = { writes: [], errors: [] };
+  if (st.heaters.length < 2 || (choice !== 'same' && choice !== 'diff' && choice !== 'unknown')) return out;
+  function nameOf(i) { return (zones[i] && zones[i].name) ? zones[i].name : 'Zone ' + (i + 1); }
+  function range(i, w) {
+    if (!(w >= STEP7_ZONE_POWER_MIN_W && w <= STEP7_ZONE_POWER_MAX_W)) {
+      out.errors.push(nameOf(i) + ': type the power of this heating zone in watts, from ' + STEP7_ZONE_POWER_MIN_W + ' to ' + STEP7_ZONE_POWER_MAX_W + '.');
+      return false;
+    }
+    return true;
+  }
+  st.heaters.forEach(function (i) {
+    var have = st.values[i], want;
+    if (choice === 'unknown') { if (have !== 0) out.writes.push({ i: i, w: 0 }); return; }
+    if (choice === 'same') {
+      if (!(wholeW > 0)) { if (!out.errors.length) out.errors.push('Type the power of the whole kiln first. Each heating zone gets an equal part of it.'); return; }
+      var share = wholeW / st.heaters.length;
+      if (have > 0 && Math.abs(have - share) <= 0.5) return;
+      want = Math.round(share * 10) / 10;
+    } else {
+      var t = typed ? typed[i] : NaN;
+      want = (t === '' || t === undefined || t === null) ? NaN : Number(t);
+      if (have > 0 && Math.abs(have - want) < 0.05) return;
+    }
+    if (range(i, want)) out.writes.push({ i: i, w: want });
+  });
+  return out;
+}
 var STEP7_TC_TYPES = [
   [0, 'Type B'], [1, 'Type E'], [2, 'Type J'], [3, 'Type K'],
   [4, 'Type N'], [5, 'Type R'], [6, 'Type S'], [7, 'Type T'],
@@ -2390,6 +2444,78 @@ function step7FillLoaded(byId) {
   if (topo !== null) setVal('s7CtTopology', topo);
   return topo;
 }
+/* The watts typed for each heating zone, by zone index (only the boxes the page drew). */
+function step7ReadTypedZonePowers() {
+  var out = {}, host = document.getElementById('s7SplitZones');
+  var boxes = host && host.querySelectorAll ? host.querySelectorAll('input.s7zp') : [];
+  for (var k = 0; k < boxes.length; k++) out[boxes[k].getAttribute('data-zone')] = boxes[k].value;
+  return out;
+}
+/* The zone half of step 7, run only after the safety values were saved. The zones are the ones the step was drawn from, with their
+ * generation, so a change made on another page meanwhile is refused as "changed elsewhere". Resolves { ok, message }; after a good
+ * write the local copy is updated so a second Save on the same page is right. */
+function step7WriteZonePlan(zonesData, plan) {
+  if (!plan || !plan.writes.length) return Promise.resolve({ ok: true });
+  var extra = plan.writes.map(function (w) { return 'z' + w.i + '_coilpower=' + encodeURIComponent(w.w); });
+  var head = 'The safety values are saved. ';
+  return submitZonesConfig(zonesData, zonesData.zones, extra).then(function () {
+    plan.writes.forEach(function (w) { if (zonesData.zones[w.i]) zonesData.zones[w.i].coil_power_w = w.w; });
+    return { ok: true };
+  }, function (e) {
+    if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(e)) return { ok: false, message: head + 'The power of the heating zones is not saved, because the login was cancelled. Press Save again.' };
+    var m = String((e && e.message) || '');
+    if (m === ELSEWHERE_TEXT) return { ok: false, message: head + 'The power of the heating zones is not saved, because something was changed in another window. Reload this page and enter it again.' };
+    if (!m || (e && e.name === 'TypeError') || /failed to fetch|networkerror|load failed|network request failed|aborted/i.test(m)) {
+      return { ok: false, message: head + 'No answer came back about the power of the heating zones, so it is not known whether it was stored. Reload this page to see what it holds.' };
+    }
+    return { ok: false, message: head + 'The power of the heating zones is not saved: ' + m + ' Press Save again.' };
+  });
+}
+var STEP7_SPLIT_HINTS = {
+  same: 'Every heating zone gets an equal part of the whole-kiln power. Choose this only if the nameplate or the element list says so. Otherwise choose "I do not know".',
+  diff: 'Type the power of each heating zone in watts, from its nameplate. The whole-kiln power above is then their sum.',
+  unknown: 'The kiln then compares the heating zones less exactly when it looks for a weak zone.',
+  '': 'Optional. It helps the kiln compare the heating zones. Leave it as it is to keep what is saved.',
+};
+/* Draws the split question from what the board holds: shown with two or more heating zones only, never preselects an answer the
+ * board does not hold. In "different" the whole-kiln box is the sum of the zone boxes and read-only. */
+function step7InitZoneSplit(zonesData, thermoCount) {
+  var wrap = document.getElementById('s7SplitWrap'), sel = document.getElementById('s7Split');
+  var zones = (zonesData && zonesData.zones) || [], power = document.getElementById('s7Power');
+  if (!wrap || !sel) return;
+  var st = step7ZoneSplitState(zones, thermoCount, power ? Number(power.value) : 0);
+  if (st.heaters.length < 2) return;
+  wrap.style.display = '';
+  var host = document.getElementById('s7SplitZones'), hint = document.getElementById('s7SplitHint');
+  var html = '';
+  st.heaters.forEach(function (i) {
+    html += '<div class="wfield"><label for="s7ZP_' + i + '">' + window.kcEscapeHtml(zones[i].name || ('Zone ' + (i + 1))) + ' (W)</label>' +
+      '<input type="number" step="any" min="' + STEP7_ZONE_POWER_MIN_W + '" max="' + STEP7_ZONE_POWER_MAX_W + '" class="s7zp" id="s7ZP_' + i +
+      '" data-zone="' + i + '" value="' + (st.values[i] > 0 ? Math.round(st.values[i] * 10) / 10 : '') + '"></div>';
+  });
+  host.innerHTML = html;
+  function sumIn() {
+    var sum = 0, any = false, boxes = host.querySelectorAll('input.s7zp');
+    for (var k = 0; k < boxes.length; k++) { var v = Number(boxes[k].value); if (boxes[k].value !== '' && v > 0) { sum += v; any = true; } }
+    if (any) power.value = String(Math.round(sum * 10) / 10);
+  }
+  /* The whole-kiln power as it was before "different" turned the box into a sum: a half-typed sum must not stay behind when the
+   * answer is changed again. */
+  var wholeBefore = power.value;
+  function refresh(fromUser) {
+    var c = sel.value;
+    if (fromUser && c === 'diff' && !power.readOnly) wholeBefore = power.value;
+    if (fromUser && c !== 'diff' && power.readOnly) power.value = wholeBefore;
+    host.style.display = c === 'diff' ? '' : 'none';
+    power.readOnly = c === 'diff';
+    hint.textContent = STEP7_SPLIT_HINTS[c] || STEP7_SPLIT_HINTS[''];
+    if (c === 'diff' && fromUser) sumIn();
+  }
+  sel.value = st.choice === 'same' || st.choice === 'diff' ? st.choice : '';
+  sel.addEventListener('change', function () { refresh(true); });
+  host.addEventListener('input', function () { sumIn(); });
+  refresh(false);
+}
 function step7ReadFields() {
   function g(id) { return document.getElementById(id); }
   var tcOffsetEl = g('s7TcOffset'), tcSheathRaw = g('s7TcSheath').value, tcTauRaw = g('s7TcTau').value;
@@ -2404,6 +2530,8 @@ function step7ReadFields() {
     ctTopology: ctTopologyRaw === '' ? -1 : parseInt(ctTopologyRaw, 10),
     mainsV: g('s7Mains').value === '' ? NaN : Number(g('s7Mains').value),
     powerW: g('s7Power').value === '' ? NaN : Number(g('s7Power').value),
+    zoneSplit: g('s7Split') ? g('s7Split').value : '',
+    zoneTyped: step7ReadTypedZonePowers(),
     maxRateCPerMin: g('s7MaxRate').value === '' ? NaN : window.kcUnit.readInput(g('s7MaxRate'), 'delta'),
   };
 }
@@ -3981,6 +4109,10 @@ function renderStep7() {
       '<p class="hint">Roughly what the kiln uses with every element on: volts times amps from the nameplate. ' +
       'The kiln uses it to check the current sensors, to plan the first heating of the autotune, and to work out energy and cost. ' +
       'Nothing is switched off because of it.</p></div>';
+    html += '<div class="wfield" id="s7SplitWrap" style="display:none"><label for="s7Split">How is that power split between the heating zones?</label>' +
+      '<select id="s7Split"><option value="">Choose...</option><option value="same">The same for every zone</option>' +
+      '<option value="diff">Different: I will type each zone</option><option value="unknown">I do not know</option></select>' +
+      '<div id="s7SplitZones"></div><p class="hint" id="s7SplitHint"></p></div>';
 
     html += '<div class="wfield"><label for="s7MaxRate">Fastest heating the safety processor allows (' + kgV('u') + ' per minute)</label>' +
       '<input type="number" step="any" id="s7MaxRate"' + window.kcUnit.inputAttrs(0, 'delta') + '>' +
@@ -4053,6 +4185,7 @@ function renderStep7() {
     el.innerHTML = html;
 
     var ctTopoLoaded = step7FillLoaded(byId);
+    step7InitZoneSplit(zonesData, thermoCountS7);
     /* WIZ2-R2 M3: a suggestion (240 V, rate guard off) stays only for a value the board reports as not set. */
     if (!byId[782]) document.getElementById('s7Mains').value = '';
     if (!byId[516]) document.getElementById('s7MaxRate').value = '';
@@ -4157,9 +4290,15 @@ function renderStep7() {
         if (!v.valid) { renderErrList(errEl, v.errors); return; }
         renderErrList(errEl, []);
 
+        /* the zone values are checked first; nothing is sent when one is wrong */
+        var zplan = step7ZoneSplitPlan((zonesData && zonesData.zones) || [], thermoCountS7, fields.zoneSplit, fields.zoneTyped, fields.powerW);
+        if (zplan.errors.length) { renderErrList(errEl, zplan.errors); return; }
         return step7Commit(fields, ctTopoLoaded, function (t) { msgEl.textContent = t; }).then(function (res) {
             msgEl.textContent = res.message;
-            if (res.ok) {
+            if (!res.ok) return;
+            /* the safety values are stored: only now the power of the heating zones */
+            return step7WriteZonePlan(zonesData, zplan).then(function (zres) {
+              if (!zres.ok) { renderErrList(errEl, [zres.message]); return; }
               var savedMsg = res.message;
               /* Done only when nothing is left to verify: no CT fitted, or the board already reads ct_attribution ok.
                * Otherwise the save stands but the step stays pending until CT setup + Verify CT mapping finish. */
@@ -4186,12 +4325,12 @@ function renderStep7() {
                 });
                 loadAll();
               });
-            }
+            });
         }).catch(function (e) {
           /* L5: a write that gets no answer must not leave "Staging and committing..." on the page for good. */
           if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(e)) { msgEl.textContent = ''; return; }
           msgEl.textContent = 'No answer came back, so it is not known whether the safety processor holds the new values. Reload this page to see what it holds, then save again.';
-        });
+      });
       }).then(unlock7, unlock7);
     });
   });

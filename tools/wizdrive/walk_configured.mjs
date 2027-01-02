@@ -13,7 +13,7 @@ const snap = async (h) => {
   const p = (await h.get('/api/safety/commissioning')).json.params.map((q) => q.id + ':' + q.set + ':' + q.value).join(' ');
   return JSON.stringify(z) + '|' + p;
 };
-async function ownerKiln(h) {
+async function ownerKiln(h, shares) {
   const ctx = loadWizard(h, '', 'f');
   const d = (await h.get('/api/zones')).json;
   // three heater zones (the bottom one reads the safety thermocouple on J7, the top one sits in a ceramic tube) and an on/off
@@ -21,6 +21,12 @@ async function ownerKiln(h) {
   const zones = [2, 0, 2].map((m, i) => Object.assign(zoneFor(i, ['Top', 'Vent', 'Bot'][i], 1355), { control_mode: m, relay_type: 1 },
     i === 0 ? { tc_sheath_tau_s: 60 } : {}, i === 2 ? { thermo_mask: 8, tc_sheath_tau_s: 60 } : {}, i === 1 ? { zone_type: 1, thermo_mask: 2, max_ramp_c_per_hr: 0, hyst_c: 2, min_on_s: 30, min_off_s: 30 } : {}));
   await ctx.submitZonesConfig({ thermo_count: 3, relay_count: 8, max_simultaneous_relays: 3, continue_on_zone_trip: false, timing_profiles: d.timing_profiles, zones }, zones);
+  if (shares) {   // stored shares of the two heating zones (the on/off zone in the middle keeps 0)
+    const extra = Object.keys(shares).map((i) => 'z' + i + '_coilpower=' + shares[i]);
+    await ctx.submitZonesConfig({ thermo_count: 3, relay_count: 8, max_simultaneous_relays: 3, continue_on_zone_trip: false, timing_profiles: d.timing_profiles, zones }, zones, extra);
+    const z = (await h.get('/api/zones')).json;
+    check(Object.keys(shares).every((i) => Math.abs(z.zones[i].coil_power_w - shares[i]) < 0.01) && z.zones[1].coil_power_w === 0, 'owner kiln: the stored shares are in place');
+  }
   const base = [[261, 3], [266, 0], [260, 1355], [267, 60], [265, 0], [782, 240], [793, 9000], [516, 0], [257, 0], [258, 0], [259, 0], [800, 0], [801, 1], [802, 2]];
   const w = await h.post('/api/safety/commissioning', base.map(([i, v]) => 'id=' + i + '&value=' + v).join('&') + '&commit=1');
   check(w.status === 200, 'owner kiln: the safety processor values are stored');
@@ -29,11 +35,11 @@ async function ownerKiln(h) {
   for (const i of [0, 2]) await h.post('/api/zones/pid', `zone=${i}&kp=10&ki=1&kd=0`);
   await h.get('/__estop?v=1'); await ctx.postStepState(11, 'done');
 }
-async function untouched(port) {
-  const label = 'owner kiln in F, Save pressed untouched';
+async function untouched(port, shares, expectSplit, tag, onlyIds) {
+  const label = 'owner kiln in F, Save pressed untouched' + tag;
   const w = await openWalk(exe, port, label); const { h } = w;
   try {
-    await ownerKiln(h);
+    await ownerKiln(h, shares);
     const before = await snap(h);
     await w.nav();
     const ceilClean = async (what) => {
@@ -42,6 +48,7 @@ async function untouched(port) {
       check(cc === top && cc === 1355, label + ': ' + what + ': ceiling ' + cc + ' = highest zone maximum ' + top);
     };
     for (const [id, btn, shown] of [[1, '#step1Save', 2], [2, '#step2Save', 3], [3, '#step3Save', 4], [4, '#step4Save', 5], [5, '#step5Save', 6], [6, '#step6Save', 7], [7, '#step7Save', 8], [11, '#step11Save', 9]]) {
+      if (onlyIds && !onlyIds.includes(id)) continue;   // the stored-shares kilns press Save in the zone steps and the safety step only
       if (id === 11) {
         // M2: already verified, so the step shows the confirmation and the live line, with no tick box and no Save.
         await w.go(11); await w.waitFor('#s11Live');
@@ -52,7 +59,11 @@ async function untouched(port) {
       }
       await w.go(id); await w.waitFor(btn);
       if (id === 11) { await h.get('/__pressed?v=1'); await w.waitFor('#s11Ack:not([disabled])', 8000); await h.get('/__pressed?v=0'); await w.set('#s11Ack', true); }
-      if (id === 7) { await w.waitFor('#s7AbsMax'); await w.E.sleep(800); }
+      if (id === 7) {
+        await w.waitFor('#s7AbsMax'); await w.E.sleep(800);
+        const split = await w.ev('return document.getElementById("s7SplitWrap").style.display === "none" ? "hidden" : document.getElementById("s7Split").value;');
+        check(split === expectSplit, label + ': the split question shows ' + JSON.stringify(expectSplit) + ' for what the board holds (got ' + JSON.stringify(split) + ')');
+      }
       const gen0 = (await zonesNow(h)).generation;
       await w.click(btn);
       for (let t = 0; t < 12; t++) { await w.answerConfirm(); await w.E.sleep(400); }
@@ -85,8 +96,10 @@ async function resumed(port) {
   finally { w.stop(); }
 }
 killAllEdgeProfiles();
-await untouched(9344);
-await resumed(9345);
+const only = process.env.WALK_ONLY || 'abcr';   // a debugging aid: run a subset of the walks
+const runs = { a: () => untouched(9344, null, '', ''), b: () => untouched(9346, { 0: 5000.04, 2: 3999.96 }, 'diff', ' (shares stored)', [5, 6, 7]),
+  c: () => untouched(9347, { 0: 4500 }, '', ' (one share stored, one 0)', [5, 6, 7]), r: () => resumed(9345) };
+for (const k of ['a', 'b', 'c', 'r']) if (only.includes(k)) await runs[k]();   // one after the other: the other walks of the check run side by side already
 killAllEdgeProfiles();
 if (failCount()) { console.log(failCount() + ' FAILED'); process.exit(1); }
 console.log('PASS');

@@ -70,7 +70,8 @@ static float feed_kiln_nameplate_w(void)
     return 0.0f;
 }
 
-/* Per-zone watts: the zone's own coil_power_w; when 0, an equal share of the whole-kiln nameplate across the zones (the rule
+/* Per-zone watts: the zone's own coil_power_w; when 0, an on/off zone counts nothing (run_energy_zone_relays)
+ * and a heating zone gets an equal share of the whole-kiln nameplate across the heating zones (the rule
  * zone_sweep_expected_coil_current_a() uses); when that is unknown too, 0 (run_energy counts 0 and flags it). Also the zones' relay masks and the
  * configuration half of the measured-mode trust rule (H2a):
  *   - ct_installed is set and nonzero, and the CT topology is NOT summed;
@@ -83,13 +84,23 @@ static bool feed_refresh_nameplates(void)
 {
     const float kiln_w = feed_kiln_nameplate_w();
     const uint8_t n = zones_config_get_thermo_count();
+    /* The equal share divides by the heating zones only: an on/off zone (vent, fan) without a power of its own counts 0 W. */
+    uint8_t heaters = 0u;
+    for (uint8_t z = 0; z < n && z < MAX31856_CHANNEL_COUNT; z++) {
+        zone_type_t zt = ZONE_TYPE_HEATER;
+        if (!zones_config_get_zone_type(z, &zt) || zt != ZONE_TYPE_ON_OFF) {
+            heaters++;
+        }
+    }
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         float own = 0.0f;
         const bool own_known = z < n && zones_config_get_coil_power_w(z, &own);
-        const float w = (z < n) ? run_energy_zone_nameplate_w(own, own_known, kiln_w, n) : 0.0f;
+        zone_type_t ztype = ZONE_TYPE_HEATER;
+        const bool onoff = z < n && zones_config_get_zone_type(z, &ztype) && ztype == ZONE_TYPE_ON_OFF;
+        const float w = (z < n) ? run_energy_zone_nameplate_w(own, own_known, kiln_w, heaters, onoff) : 0.0f;
         s_plate_w[z] = w;
         uint8_t rm = 0u;
-        s_zone_relays[z] = (z < n && zones_config_get_relay_mask(z, &rm)) ? (uint8_t)(rm & 0x0Fu) : 0u;
+        s_zone_relays[z] = (z < n && zones_config_get_relay_mask(z, &rm)) ? run_energy_zone_relays(rm, w, onoff) : 0u;
     }
     s_plate_total_w = run_energy_jump_total_w(MAX31856_CHANNEL_COUNT, s_zone_relays, s_plate_w);
 
@@ -117,7 +128,7 @@ static bool feed_refresh_nameplates(void)
 /* Per zone, the fraction of its heater relay(s) that the output stage has commanded ON right now (the relay shadow: the post minimum-on-time,
  * post load-cap, post-PWM state actually written to the expander, so it covers an executor run and the autotune relay phase alike). Zero for
  * every zone while the safety side blocks relays (E-stop, trip, link loss: relay_authority_on_blocked) or heat is not enabled (K4 request not
- * granted), and for a zone the executor reports heat_blocked. On/off zones count like heater zones (relay mask + nameplate). Aux outputs
+ * granted), and for a zone the executor reports heat_blocked. On/off zones with a power of their own count like heater zones; without one they count nothing. Aux outputs
  * (spare relays) are in no zone's relay mask and have no nameplate, so they count nothing. */
 static void feed_zone_on(const profile_exec_status_t *fst, float *on)
 {
