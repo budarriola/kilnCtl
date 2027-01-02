@@ -1117,6 +1117,64 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
     'step7: ct_installed=no does not require a topology answer (deliberately_off is a legitimate finish)');
 })();
 
+// ZONEPOWER: the split of the heater power between the heating zones (step 7).
+(function testStep7ZoneSplit() {
+  const ctx = loadPageScript(noopFetch);
+  const H = (w, extra) => Object.assign({ zone_type: 0, coil_power_w: w, name: 'Z' }, extra || {});
+  const OO = { zone_type: 1, coil_power_w: 0, name: 'Vent' };
+  const st = (zs, whole) => ctx.step7ZoneSplitState(zs, zs.length, whole);
+  const plan = (zs, choice, typed, whole) => ctx.step7ZoneSplitPlan(zs, zs.length, choice, typed, whole);
+  assert(st([H(0), H(0), H(0)], 9000).choice === 'none', 'zonepower: nothing stored means no answer chosen');
+  assert(st([H(3000), H(3000), H(3000)], 9000).choice === 'same', 'zonepower: equal shares adding up to the whole read as the same');
+  assert(st([H(3000), H(3000), H(3000)], 7000).choice === 'diff', 'zonepower: equal shares not adding up to the whole read as different');
+  assert(st([H(4000), H(2500)], 6500).choice === 'diff', 'zonepower: unequal values read as different');
+  assert(st([H(0), OO, H(0)], 9000).heaters.join() === '0,2' && st([H(0), OO], 9000).choice === 'single', 'zonepower: an on/off zone is not counted; one heating zone asks nothing');
+  assert(plan([H(0), OO, H(0)], 'same', {}, 9000).writes.length === 2 && plan([H(0), OO, H(0)], 'same', {}, 9000).writes.every((w) => w.w === 4500 && w.i !== 1),
+    'zonepower: the same = whole / heating zones, the on/off zone is left out');
+  assert(plan([H(0), H(0), H(0)], 'same', {}, 793).writes.every((w) => w.w === 264.3), 'zonepower: a share is rounded to 0.1 W');
+  assert(plan([H(264.3), H(264.3), H(264.3)], 'same', {}, 793).writes.length === 0, 'zonepower: a stored share equal to whole/n within rounding is not rewritten');
+  assert(plan([H(0), H(0), H(0)], '', {}, 9000).writes.length === 0 && plan([H(0), H(0)], 'none', {}, 9000).writes.length === 0 && plan([H(0), H(0)], '', {}, 9000).errors.length === 0, 'zonepower: no answer writes nothing and refuses nothing');
+  assert(plan([H(0), H(0)], 'unknown', {}, 9000).writes.length === 0 && plan([H(3000), H(3000)], 'unknown', {}, 6000).writes.map((w) => w.w).join() === '0,0', 'zonepower: "do not know" stores 0 only where a value is stored');
+  const d = plan([H(0), OO, H(0)], 'diff', { 0: '6000', 2: '3000' }, 9000);
+  assert(d.writes.length === 2 && d.writes[0].w === 6000 && d.writes[1].i === 2 && d.writes[1].w === 3000, 'zonepower: typed values are sent per zone');
+  assert(plan([H(6000), H(3000)], 'diff', { 0: '6000', 1: '3000' }, 9000).writes.length === 0, 'zonepower: typed values equal to the stored ones are not rewritten');
+  assert(plan([H(0), H(0)], 'diff', { 0: '6000', 1: '' }, 9000).errors.length === 1, 'zonepower: an empty box is refused');
+  assert(plan([H(0), H(0)], 'diff', { 0: '6000', 1: '0.01' }, 9000).errors.length === 1 && plan([H(0), H(0)], 'diff', { 0: '200000', 1: '5' }, 9000).errors.length === 1, 'zonepower: a value outside 0.1 to 100000 W is refused');
+  assert(/watts/.test(plan([H(0), H(0)], 'diff', { 0: '-5', 1: '5' }, 9000).errors[0]), 'zonepower: the refusal is in plain words');
+  assert(plan([H(0)], 'same', {}, 9000).writes.length === 0, 'zonepower: one heating zone writes nothing');
+  const noWhole = plan([H(0), H(0)], 'same', {}, NaN);
+  assert(noWhole.writes.length === 0 && noWhole.errors.length === 1 && /whole kiln/.test(noWhole.errors[0]), 'zonepower: "the same" without a whole-kiln power says so once');
+})();
+
+// ZONEPOWER: the zones write before the safety values; a refusal is shown and stops the save.
+const zonePowerTest = (function testStep7ZonePowerWrite() {
+  const twoZones = { thermo_count: 2, generation: 7, timing_profiles: [{ name: 'P' }], zones: [
+    { name: 'Top', zone_type: 0, thermo_mask: 1, relay_mask: 1, coil_power_w: 0 }, { name: 'Bot', zone_type: 0, thermo_mask: 2, relay_mask: 2, coil_power_w: 0 }] };
+  function run(refuse, fields) {
+    const posts = [];
+    const ctx = loadPageScript(makeFetch((url, opts) => {
+      if (opts && opts.method === 'POST') { posts.push(opts.body); return refuse ? { ok: false, status: 400, body: { reason: 'the board said no' } } : { ok: true, status: 200, body: {} }; }
+      if (url === '/api/zones') return { ok: true, status: 200, body: twoZones };
+      return { ok: true, status: 200, body: {} };
+    }));
+    const errEl = { innerHTML: '' };
+    return ctx.step7WriteZonePowers(fields, errEl).then((ok) => ({ ok, posts, html: errEl.innerHTML }));
+  }
+  return run(true, { zoneSplit: 'same', zoneTyped: {}, powerW: 9000 }).then((r) => {
+    assert(r.ok === false && /the board said no/.test(r.html) && /nothing else was saved/.test(r.html), 'zonepower: a refused zones write is shown in words and stops the save');
+    return run(false, { zoneSplit: 'same', zoneTyped: {}, powerW: 9000 });
+  }).then((r) => {
+    assert(r.ok === true && r.posts.length === 1 && /z0_coilpower=4500/.test(r.posts[0]) && /z1_coilpower=4500/.test(r.posts[0]) && /expected_generation=7/.test(r.posts[0]),
+      'zonepower: the zones are written once with each share and the generation read');
+    return run(false, { zoneSplit: '', zoneTyped: {}, powerW: 9000 });
+  }).then((r) => {
+    assert(r.ok === true && r.posts.length === 0, 'zonepower: no answer chosen: no zones write at all');
+    return run(false, { zoneSplit: 'diff', zoneTyped: { 0: '6000', 1: '' }, powerW: 6000 });
+  }).then((r) => {
+    assert(r.ok === false && r.posts.length === 0 && /watts/.test(r.html), 'zonepower: a refused value is never sent');
+  });
+})();
+
 // Requirement 2, the abs-max relationship (must never be tighter than the
 // ESP's) -- REFUSED, not clamped, mirroring step 6's own check in the
 // opposite direction.
@@ -2204,7 +2262,7 @@ const retryTest = (async function testReadRetries() {
   x = await run([login]); assert(x.calls === 1 && x.r === 'FB', 'read: a cancelled login is not asked again');
 })();
 
-Promise.all([secondSaveTest, reasonTest, ctLeaveTest, retryTest]).then(() => {
+Promise.all([secondSaveTest, reasonTest, ctLeaveTest, retryTest, zonePowerTest]).then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) {

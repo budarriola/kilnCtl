@@ -75,7 +75,30 @@ async function walk(label, port, cfg) {
     const ceilTxt = await w.ev('return document.getElementById("s7AbsMax").value;');
     check(/^\s*\d/.test(ceilTxt), label + ': the safety step keeps the ceiling in a hidden value and shows it as text (' + ceilTxt + ')');
     await w.set('#s7TcType', '3'); await w.set('#s7Mains', '240'); await w.set('#s7Power', '9000'); await w.set('#s7CtInstalled', '0');
+    // how the heater power is split between the heating zones (ZONEPOWER): asked with two or more heating zones only
+    const heaters = cfg.zones.map((z, i) => i).filter((i) => cfg.zones[i].kind !== 'onoff');
+    const splitShown = await w.ev('return document.getElementById("s7SplitWrap").style.display !== "none";');
+    check(splitShown === (heaters.length >= 2), label + ': the split question is shown only with two or more heating zones (shown: ' + splitShown + ')');
+    if (splitShown) {
+      check((await w.ev('return document.getElementById("s7Split").value;')) === '', label + ': no answer is preselected when the board holds none');
+      if (cfg.split === 'same') {
+        // a change of mind: the half-typed sum of "different" must not stay in the whole-kiln box
+        await w.set('#s7Split', 'diff'); await w.set('#s7ZP_' + heaters[0], '1200'); await w.set('#s7Split', 'same');
+        check((await w.ev('return document.getElementById("s7Power").value + "/" + document.getElementById("s7Power").readOnly;')) === '9000/false', label + ': back from "different" the whole-kiln power is as it was');
+      }
+      else if (cfg.split === 'diff') {
+        await w.set('#s7Split', 'diff');
+        await w.set('#s7ZP_' + heaters[0], '6000'); await w.set('#s7ZP_' + heaters[1], '2500');
+        check((await w.ev('return document.getElementById("s7Power").value + "/" + document.getElementById("s7Power").readOnly;')) === '8500/true', label + ': the whole-kiln box shows the sum and is read-only');
+      }
+    }
     await w.click('#step7Save'); await w.done(7, 30000);
+    const z7 = await zonesNow(h), p7b = await paramsNow(h);
+    const share = (i) => z7.zones[i].coil_power_w;
+    if (cfg.split === 'same') check(heaters.every((i) => Math.abs(share(i) - 3000) < 0.05) && Number(p7b[793].value) === 9000, label + ': "the same" stores whole / heating zones for each (' + heaters.map(share).join(', ') + ')');
+    else if (cfg.split === 'diff') check(Math.abs(share(heaters[0]) - 6000) < 0.05 && Math.abs(share(heaters[1]) - 2500) < 0.05 && Number(p7b[793].value) === 8500, label + ': "different" stores the typed watts and their sum (' + heaters.map(share).join(', ') + ', whole ' + p7b[793].value + ')');
+    else check(heaters.every((i) => share(i) === 0) && Number(p7b[793].value) === 9000, label + ': no question, no zone power written (' + heaters.map(share).join(', ') + ')');
+    check(cfg.zones.every((z, i) => z.kind !== 'onoff' || share(i) === 0), label + ': an on/off zone keeps a power of 0');
     const p7 = await paramsNow(h);
     check(Math.abs(Number(p7[260].value) - wantC) < 0.01, label + ': the safety step left the ceiling as the limits step set it (' + p7[260].value + ')');
     // emergency stop (id 11)
@@ -112,8 +135,8 @@ async function walk(label, port, cfg) {
 const E_wait = (w, ms) => w.E.sleep(ms);
 killAllEdgeProfiles();
 await Promise.all([walk('one zone in F', 9341, { unit: 'F', zones: [{ name: 'Top', tc: '1' }] }),
-  walk('three zones in F, one on the safety thermocouple', 9342, { unit: 'F', zones: [{ name: 'Top', tc: '1' }, { name: 'Mid', tc: '2' }, { name: 'Bot', tc: '8' }] }),
-  walk('two zones plus an on/off zone in C', 9343, { unit: 'C', zones: [{ name: 'Top', tc: '1' }, { name: 'Mid', tc: '2' }, { name: 'Vent', kind: 'onoff' }] })]); // side by side: own host, own Edge port and profile each
+  walk('three zones in F, one on the safety thermocouple', 9342, { unit: 'F', split: 'same', zones: [{ name: 'Top', tc: '1' }, { name: 'Mid', tc: '2' }, { name: 'Bot', tc: '8' }] }),
+  walk('two zones plus an on/off zone in C', 9343, { unit: 'C', split: 'diff', zones: [{ name: 'Top', tc: '1' }, { name: 'Mid', tc: '2' }, { name: 'Vent', kind: 'onoff' }] })]); // side by side: own host, own Edge port and profile each
 killAllEdgeProfiles();
 if (failCount()) { console.log(failCount() + ' FAILED'); process.exit(1); }
 console.log('PASS');
