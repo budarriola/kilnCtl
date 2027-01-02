@@ -135,8 +135,9 @@ async function scanWalk(w, unit, tag) {
 async function sensorScan(w, unit) {
   const L = 'scan sensor setup ' + (unit === 'F' ? 'in F' : 'in C');
   await w.h.post('/api/safety/commissioning', 'id=265&value=1&commit=1');
-  await w.nav(); await w.go(7); await w.E.sleep(1500);
-  const t = String(await w.ev('var e=document.getElementById("s7CtSetupHost"); return e ? e.innerText : "";'));
+  await w.nav(); await w.go(7);
+  let t = '';
+  for (let ms = 0; ms < 20000 && !/Start the sensor setup/.test(t); ms += 300) { await w.E.sleep(300); t = String(await w.ev('var e=document.getElementById("s7CtSetupHost"); return e ? e.innerText : "";')); }
   let bad = 0;
   for (const [re, what] of BAD) { const m = t.match(re); if (m) { bad++; console.log('  ' + L + ': shows ' + what + ': "' + m[0] + '"'); } }
   check(t.length > 200 && /ONE single wire/.test(t) && /electrician/.test(t) && /Start the sensor setup/.test(t), L + ': the widget shows its plain first screen (' + t.length + ' characters)');
