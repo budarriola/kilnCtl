@@ -1690,6 +1690,23 @@ function autotunePrecheck(zone) {
  * a zone switched Off or set to on/off switching. */
 function zoneUsesPid(z) { return !!z && z.zone_type !== 1 && (z.control_mode === 2 || z.control_mode === 3); }
 
+/* Numbers typed for other zones and not saved yet: saving one zone draws the step again, which must not wipe them. */
+function s8TypedElsewhere(root, zi) {
+  var out = [];
+  ['s9kp', 's9ki', 's9kd'].forEach(function (cls) {
+    root.querySelectorAll('.' + cls).forEach(function (b) {
+      if (parseInt(b.dataset.zone, 10) !== zi && b.value !== b.defaultValue) out.push({ cls: cls, zone: b.dataset.zone, value: b.value });
+    });
+  });
+  return out;
+}
+function s8PutBack(typed) {
+  typed.forEach(function (t) {
+    var b = document.querySelector('#stepBody8 .' + t.cls + '[data-zone="' + t.zone + '"]');
+    if (b) { b.value = t.value; kcDirty = true; }
+  });
+}
+
 function renderStep8() {
   var el = document.getElementById('stepBody8');
   el.innerHTML = '<p class="hint">Loading&hellip;</p>';
@@ -1794,7 +1811,9 @@ function renderStep8() {
             var msg = matched ? 'Saved.' : 'The controller holds different numbers than you typed. Reload this page and look.';
             var cls = matched ? 's9result wok' : 's9result werr';
             /* The message is applied after the step is drawn again, so it is not wiped by the refresh. */
+            var typed = s8TypedElsewhere(el, zi);
             armStepMessage(8, function () {
+              s8PutBack(typed);
               var d = document.getElementById('s8Have'); if (d) d.open = true;
               var re2 = document.querySelector('#stepBody8 .s9result[data-zone="' + zi + '"]');
               if (re2) { re2.textContent = msg; re2.className = cls; }
@@ -2447,11 +2466,19 @@ function stepOnDone(id) {
   return !!(st && st.state === 'done');
 }
 
-function fetchJsonOr(url, fallback) {
+/* A read that gets no answer (a short Wi-Fi drop, a busy controller) is asked twice more before the step says so. A real
+ * answer, also a refusal, is taken as it is, and a cancelled login is not asked again. */
+var FETCH_RETRY_MS = 600;
+function fetchJsonOr(url, fallback, tried) {
   return fetch(url).then(function (r) {
-    if (!r.ok) throw new Error('http ' + r.status);
+    if (!r.ok) { var e = new Error('http ' + r.status); e.final = r.status !== 503; throw e; }
     return r.json();
-  }).catch(function () { return fallback; });
+  }).catch(function (e) {
+    if ((e && e.final) || (window.kcIsAuthCancelled && window.kcIsAuthCancelled(e)) || (tried || 0) >= 2) return fallback;
+    return new Promise(function (resolve) { setTimeout(resolve, FETCH_RETRY_MS); }).then(function () {
+      return fetchJsonOr(url, fallback, (tried || 0) + 1);
+    });
+  });
 }
 
 function gRenderStepper() {
@@ -2560,6 +2587,7 @@ function gRenderTarget(target) {
     stepScreen.hidden = true;
     /* Leaving a step for the overview (e.g. after a progress-save failure) is not unsaved work. */
     kcDirty = false;
+    gArmedStepMessage = null;   /* a message (or typed numbers) of the step just left must not turn up on a later visit */
     /* The live-reading polls belong to the step screen: stop them (LOW-9). */
     if (step2Poll) { clearInterval(step2Poll); step2Poll = null; }
     if (step3PollTimer) { clearTimeout(step3PollTimer); step3PollTimer = null; }

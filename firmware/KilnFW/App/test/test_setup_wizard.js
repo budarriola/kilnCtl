@@ -2183,7 +2183,28 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   assert(norm.items[0].status === 'deliberately_off', 'ruling 12: one zone, cross-zone guard deliberately off');
 })();
 
-Promise.all([secondSaveTest, reasonTest, ctLeaveTest]).then(() => {
+// A read that gets no answer is asked again (twice at most); a real answer and a cancelled login are taken as they are.
+const retryTest = (async function testReadRetries() {
+  const ctx = loadPageScript(noopFetch);
+  await runMicrotasks();
+  ctx.FETCH_RETRY_MS = 1;
+  ctx.window.kcIsAuthCancelled = (e) => !!(e && e.name === 'AuthCancelled');
+  const run = async (answers) => {
+    let calls = 0;
+    ctx.fetch = () => { const a = answers[Math.min(calls, answers.length - 1)]; calls++; return a instanceof Error ? Promise.reject(a) : Promise.resolve({ ok: a < 400, status: a, json: () => Promise.resolve({ v: a }) }); };
+    const keep = setInterval(() => {}, 50);
+    const r = await ctx.fetchJsonOr('/api/zones', 'FB'); clearInterval(keep);
+    return { r, calls };
+  };
+  const gone = new Error('Failed to fetch'); const login = new Error('x'); login.name = 'AuthCancelled';
+  let x = await run([gone, 200]); assert(x.calls === 2 && x.r.v === 200, 'read: one missed answer is asked again and the second answer is used');
+  x = await run([gone]); assert(x.calls === 3 && x.r === 'FB', 'read: no answer three times gives up (' + x.calls + ' tries)');
+  x = await run([503, 200]); assert(x.calls === 2 && x.r.v === 200, 'read: a busy controller (503) is asked again');
+  x = await run([404]); assert(x.calls === 1 && x.r === 'FB', 'read: a refusal is not asked again');
+  x = await run([login]); assert(x.calls === 1 && x.r === 'FB', 'read: a cancelled login is not asked again');
+})();
+
+Promise.all([secondSaveTest, reasonTest, ctLeaveTest, retryTest]).then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) {

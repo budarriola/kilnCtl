@@ -84,11 +84,15 @@ async function walk(label, port, cfg) {
     await w.set('#s11Ack', true); await w.click('#step11Save'); await w.done(11);
     // gains (id 8): PID zones
     await w.go(8); await w.waitFor('#stepBody8 *');
-    for (let i = 0; i < cfg.zones.length; i++) {
-      if (cfg.zones[i].kind === 'onoff') continue;
-      await w.set('.s9kp[data-zone="' + i + '"]', 10); await w.set('.s9ki[data-zone="' + i + '"]', 1); await w.set('.s9kd[data-zone="' + i + '"]', 0);
-      await w.click('.s9save[data-zone="' + i + '"]'); await w.ev('return 1;'); await E_wait(w, 600);
+    // as a person does: the numbers of every zone are typed first, then saved one by one; a save must not wipe the others
+    const pid = cfg.zones.map((z, i) => i).filter((i) => cfg.zones[i].kind !== 'onoff');
+    for (const i of pid) { await w.set('.s9kp[data-zone="' + i + '"]', 10 + i); await w.set('.s9ki[data-zone="' + i + '"]', 1); await w.set('.s9kd[data-zone="' + i + '"]', 2); }
+    for (const i of pid) {
+      await w.click('.s9save[data-zone="' + i + '"]');
+      for (let t = 0; t < 20000 && !/^Saved/.test(await w.text('.s9result[data-zone="' + i + '"]') || ''); t += 200) await E_wait(w, 200);
     }
+    const z8 = await zonesNow(h);
+    check(pid.every((i) => z8.zones[i].pid_kp === 10 + i && z8.zones[i].pid_ki === 1 && z8.zones[i].pid_kd === 2), label + ': the numbers typed for every zone are stored, none wiped by saving another (' + pid.map((i) => z8.zones[i].pid_kp).join(', ') + ')');
     await w.done(8);   // no swallowed failure: the gains step must end Done
     await w.go(10); await w.waitFor('#step10Skip'); await w.click('#step10Skip'); await E_wait(w, 600);
     await w.go(9); await E_wait(w, 1500);

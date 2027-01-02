@@ -331,7 +331,24 @@ int main(int argc, char **argv)
     struct sockaddr_in a; memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET; a.sin_port = htons((u_short)atoi(argv[2])); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); /* 127.0.0.1 only */
     int one = 1; setsockopt(l, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof(one));
-    if (bind(l, (struct sockaddr *)&a, sizeof(a)) || listen(l, 8)) { printf("bind failed\n"); return 3; }
+    if (bind(l, (struct sockaddr *)&a, sizeof(a)) || listen(l, SOMAXCONN)) { printf("bind failed\n"); return 3; }
     printf("wizdrive_host ready, %d routes\n", s_nroutes); fflush(stdout);
-    for (;;) { SOCKET c = accept(l, NULL, NULL); if (c == INVALID_SOCKET) continue; handle(c, argv[3]); closesocket(c); }
+    /* A browser also opens spare connections it sends nothing on for a while: wait on all of them together and serve the one
+     * that talks, and close gently (a hard close can drop the end of an answer). */
+    SOCKET open_c[60]; int nopen = 0;
+    for (;;) {
+        fd_set rd; FD_ZERO(&rd); if (nopen < 60) FD_SET(l, &rd);
+        for (int i = 0; i < nopen; i++) FD_SET(open_c[i], &rd);
+        if (select(0, &rd, NULL, NULL, NULL) <= 0) continue;
+        for (int i = nopen - 1; i >= 0; i--) {
+            if (!FD_ISSET(open_c[i], &rd)) continue;
+            SOCKET c = open_c[i]; open_c[i] = open_c[--nopen];
+            handle(c, argv[3]);
+            shutdown(c, SD_SEND);
+            DWORD ms = 200; char junk[256]; setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof(ms));
+            while (recv(c, junk, sizeof(junk), 0) > 0) { }
+            closesocket(c);
+        }
+        if (nopen < 60 && FD_ISSET(l, &rd)) { SOCKET c = accept(l, NULL, NULL); if (c != INVALID_SOCKET) open_c[nopen++] = c; }
+    }
 }
