@@ -1690,27 +1690,46 @@ function autotunePrecheck(zone) {
  * a zone switched Off or set to on/off switching. */
 function zoneUsesPid(z) { return !!z && z.zone_type !== 1 && (z.control_mode === 2 || z.control_mode === 3); }
 
-/* Numbers typed for other zones and not saved yet: saving one zone draws the step again, which must not wipe them. */
-function s8TypedElsewhere(root, zi) {
-  var out = [];
+/* Step 8 is drawn again after every save. What is typed and not saved yet, and what the last save of each zone said, is kept
+ * here and put back by every drawing of the step. Leaving the step forgets both. */
+var s8Typed = {}, s8Said = {}, s8DrawSeq = 0;
+function s8Forget() { s8Typed = {}; s8Said = {}; }
+function s8Say(zone, text, cls) { s8Said[zone] = { text: text, cls: cls }; s8ShowSaid(zone); }
+function s8ShowSaid(zone) {
+  var r = document.querySelector('#stepBody8 .s9result[data-zone="' + zone + '"]');
+  if (r && s8Said[zone]) { r.textContent = s8Said[zone].text; r.className = s8Said[zone].cls; }
+}
+/* The values of one zone were stored: forget them, except a box changed again since the save was pressed. True = nothing left unsaved. */
+function s8Stored(zone, sent) {
+  var clean = true;
   ['s9kp', 's9ki', 's9kd'].forEach(function (cls) {
-    root.querySelectorAll('.' + cls).forEach(function (b) {
-      if (parseInt(b.dataset.zone, 10) !== zi && b.value !== b.defaultValue) out.push({ cls: cls, zone: b.dataset.zone, value: b.value });
+    var key = cls + '|' + zone;
+    if (s8Typed[key] === sent[cls]) delete s8Typed[key];
+    if (s8Typed[key] !== undefined) clean = false;
+  });
+  return clean;
+}
+function s8WireBoxes(root) {
+  var open = Object.keys(s8Said).length > 0;
+  root.querySelectorAll('.s9kp, .s9ki, .s9kd').forEach(function (b) {
+    var key = b.className.split(' ')[0] + '|' + b.dataset.zone;
+    if (s8Typed[key] !== undefined) { b.value = s8Typed[key]; kcDirty = true; open = true; }
+    b.addEventListener('input', function () {
+      s8Typed[key] = b.value;
+      if (s8Said[b.dataset.zone]) { s8Say(b.dataset.zone, '', 's9result'); delete s8Said[b.dataset.zone]; }   /* "Saved." is about the old number */
     });
   });
-  return out;
-}
-function s8PutBack(typed) {
-  typed.forEach(function (t) {
-    var b = document.querySelector('#stepBody8 .' + t.cls + '[data-zone="' + t.zone + '"]');
-    if (b) { b.value = t.value; kcDirty = true; }
-  });
+  Object.keys(s8Said).forEach(s8ShowSaid);
+  var d = document.getElementById('s8Have');
+  if (d && open) d.open = true;
 }
 
 function renderStep8() {
   var el = document.getElementById('stepBody8');
+  var draw = ++s8DrawSeq;
   el.innerHTML = '<p class="hint">Loading&hellip;</p>';
   return fetchJsonOr('/api/zones', null).then(function (data) {
+    if (draw !== s8DrawSeq) return;   /* a newer drawing of this step is under way: it has the newer numbers */
     if (!data) {
       el.innerHTML = '<p class="werr">The controller did not answer. Reload this page once it does.</p>';
       return;
@@ -1767,6 +1786,7 @@ function renderStep8() {
     }
     html += '<div id="step8Msg"></div>';
     el.innerHTML = html;
+    s8WireBoxes(el);
 
     var doneBtn = document.getElementById('step8Done');
     if (doneBtn) doneBtn.addEventListener('click', function () {
@@ -1783,18 +1803,17 @@ function renderStep8() {
         var kp = parseFloat(card.querySelector('.s9kp').value);
         var ki = parseFloat(card.querySelector('.s9ki').value);
         var kd = parseFloat(card.querySelector('.s9kd').value);
-        var resultEl = card.querySelector('.s9result');
+        var sent = {};
+        ['s9kp', 's9ki', 's9kd'].forEach(function (cls) { sent[cls] = card.querySelector('.' + cls).value; });
         if (!(kp > 0)) {
-          resultEl.textContent = 'Kp must be more than 0.';
-          resultEl.className = 's9result werr';
+          s8Say(zi, 'Kp must be more than 0.', 's9result werr');
           return;
         }
         if (!(kp <= 1000) || !(ki >= 0 && ki <= 1000) || !(kd >= 0 && kd <= 1000)) {
-          resultEl.textContent = 'Each number must be between 0 and 1000 (Kp more than 0).';
-          resultEl.className = 's9result werr';
+          s8Say(zi, 'Each number must be between 0 and 1000 (Kp more than 0).', 's9result werr');
           return;
         }
-        resultEl.textContent = 'Saving...';
+        s8Say(zi, 'Saving...', 's9result');
         fetch('/api/zones/pid', {
           method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: 'zone=' + zi + '&kp=' + kp + '&ki=' + ki + '&kd=' + kd,
@@ -1810,25 +1829,18 @@ function renderStep8() {
               pidReadbackMatches(ki, stored.pid_ki) && pidReadbackMatches(kd, stored.pid_kd);
             var msg = matched ? 'Saved.' : 'The controller holds different numbers than you typed. Reload this page and look.';
             var cls = matched ? 's9result wok' : 's9result werr';
-            /* The message is applied after the step is drawn again, so it is not wiped by the refresh. */
-            var typed = s8TypedElsewhere(el, zi);
-            armStepMessage(8, function () {
-              s8PutBack(typed);
-              var d = document.getElementById('s8Have'); if (d) d.open = true;
-              var re2 = document.querySelector('#stepBody8 .s9result[data-zone="' + zi + '"]');
-              if (re2) { re2.textContent = msg; re2.className = cls; }
-            });
+            if (matched && !s8Stored(zi, sent)) msg = 'Saved. What you typed after that is not saved yet.';
+            s8Say(zi, msg, cls);
+            armStepMessage(8, function () { /* s8Say shows it; the armed message marks the Next button */ });
             var allKp = matched && cfg2.zones.slice(0, thermoCount).every(function (zz) { return !zoneUsesPid(zz) || zz.pid_kp > 0; });
             if (allKp) {
               return postStepState(8, 'done').then(function (r2) { if (!stepSaveFailed(r2)) loadAll(); });
             }
-            resultEl.textContent = msg; resultEl.className = cls;
             return loadAll();
           });
         }).catch(function (e) {
           if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(e)) return;
-          resultEl.textContent = 'Not saved. ' + plainErrText(e);
-          resultEl.className = 's9result werr';
+          s8Say(zi, 'Not saved. ' + plainErrText(e), 's9result werr');
         });
       });
     });
@@ -2587,7 +2599,8 @@ function gRenderTarget(target) {
     stepScreen.hidden = true;
     /* Leaving a step for the overview (e.g. after a progress-save failure) is not unsaved work. */
     kcDirty = false;
-    gArmedStepMessage = null;   /* a message (or typed numbers) of the step just left must not turn up on a later visit */
+    gArmedStepMessage = null;   /* a message or typed numbers of the step just left must not turn up on a later visit */
+    s8Forget();
     /* The live-reading polls belong to the step screen: stop them (LOW-9). */
     if (step2Poll) { clearInterval(step2Poll); step2Poll = null; }
     if (step3PollTimer) { clearTimeout(step3PollTimer); step3PollTimer = null; }
@@ -4269,6 +4282,8 @@ function gRenderStepDetail(stepId) {
   // rebuilding the DOM -- applying it any earlier would just get overwritten
   // by the render itself.
   var changedStep = (gLastShownStep !== stepId);
+  if (gArmedStepMessage && gArmedStepMessage.stepId !== stepId) gArmedStepMessage = null;
+  if (stepId !== 8) s8Forget();
   gLastShownStep = stepId;
   if (renderPromise && typeof renderPromise.then === 'function') {
     renderPromise.then(function () {
@@ -4319,13 +4334,16 @@ function gResume() {
   gGoto(target);
 }
 
+var gLoadSeq = 0;
 function loadAll() {
+  var loadSeq = ++gLoadSeq;  /* an older load that had to ask again must not overwrite a newer one */
   var seqAtStart = kcEditSeq; /* REVIEW_WEBFX4 LOW-4: an edit typed while the reload was in flight must survive it */
   return Promise.all([
     fetchJsonOr('/api/readiness', { items: [] }),
     fetchJsonOr('/api/setup/progress', defaultProgress()),
     fetchJsonOr('/api/zones', null),
   ]).then(function (results) {
+    if (loadSeq !== gLoadSeq) return;
     latestZonesInfo = zonesInfoFrom(results[2]);
     latestReadiness = normaliseReadiness(results[0], latestZonesInfo);
     latestProgress = results[1];

@@ -110,6 +110,31 @@ async function estopWalk(w) {
   await w.set('#s11Ack', false); await w.set('#s11AckWire', false);
   await w.go(1); await w.E.sleep(300);
 }
+// Step 8: numbers typed and not saved survive every redraw: two saves pressed right after each other, a box changed while a save
+// is running. Leaving the step forgets them.
+async function pidWalk(w) {
+  const L = 'PID numbers';
+  const val = (c, i) => w.ev('var e=document.querySelector(".' + c + '[data-zone=\\"' + i + '\\"]"); return e ? e.value : "(no box)";');
+  const said = async (i) => String(await w.text('.s9result[data-zone="' + i + '"]') || '');
+  const settled = async (f) => { for (let t = 0; t < 20000; t += 200) { if (await f()) { await w.E.sleep(700); return f(); } await w.E.sleep(200); } return false; };
+  await w.go(8); await w.waitFor('.s9kp[data-zone="2"]'); await w.E.sleep(500);
+  for (let i = 0; i < 3; i++) await w.set('.s9kp[data-zone="' + i + '"]', 21 + i);
+  await w.click('.s9save[data-zone="0"]'); await w.E.sleep(60); await w.click('.s9save[data-zone="1"]');
+  check(await settled(async () => /^Saved/.test(await said(0)) && /^Saved/.test(await said(1))), L + ': two saves right after each other both say "Saved" (' + await said(0) + ' | ' + await said(1) + ')');
+  check(await val('s9kp', 2) === '23', L + ': the number typed for zone 3 is still there (' + await val('s9kp', 2) + ')');
+  const z = (await w.h.get('/api/zones')).json.zones;
+  check(z[0].pid_kp === 21 && z[1].pid_kp === 22 && z[2].pid_kp !== 23, L + ': the two saved ones are stored, the third is not (' + z.slice(0, 3).map((x) => x.pid_kp).join(', ') + ')');
+  await w.set('.s9kp[data-zone="1"]', 3); await w.click('.s9save[data-zone="0"]'); await w.set('.s9kp[data-zone="1"]', 34);
+  await settled(async () => /^Saved/.test(await said(0)));
+  check(await val('s9kp', 1) === '34', L + ': a box completed while a save runs keeps the last typing (' + await val('s9kp', 1) + ')');
+  await w.click('.s9save[data-zone="0"]'); await w.set('.s9kp[data-zone="0"]', 45);
+  await settled(async () => /^Saved/.test(await said(0)));
+  check(/not saved yet/.test(await said(0)) && await val('s9kp', 0) === '45', L + ': a box changed during its own save is kept and not called saved (' + await said(0) + ')');
+  await w.set('.s9kp[data-zone="0"]', 46);
+  check(await said(0) === '', L + ': typing again takes the old "Saved" away');
+  await w.go(1); await w.waitFor('#step1Save'); await w.go(8); await w.waitFor('.s9kp[data-zone="2"]'); await w.E.sleep(500);
+  check(await val('s9kp', 1) === '22' && await said(0) === '', L + ': leaving the step forgets what was not saved (' + await val('s9kp', 1) + ')');
+}
 const BAD = [[/\b[a-z]{2,}_[a-z0-9_]{2,}\b/, 'a raw key'], [/\b(NOT_DONE|CANNOT_YET|DELIBERATELY_OFF|REGRESSED|PENDING|ON_OFF|OFF_DEVICE)\b/, 'an enum word'], [/SAFETY_FLAG|ESTOP_|_FLAG\b/, 'a flag name'], [/undefined|NaN|\[object/, 'a code slip']];
 async function scanWalk(w, unit, tag) {
   const L = 'scan ' + tag;
@@ -148,7 +173,7 @@ async function walk(unit, port, blank) {
   const w = await openWalk(exe, port, label);
   try {
     if (!blank) await ownerKiln(w.h, unit);
-    if (unit === 'F' && !blank) { await nextWalk(w); await leaveWalk(w); await tzWalk(w); await estopWalk(w); }
+    if (unit === 'F' && !blank) { await nextWalk(w); await leaveWalk(w); await tzWalk(w); await estopWalk(w); await pidWalk(w); }
     await scanWalk(w, unit, (unit === 'F' ? 'in F' : 'in C') + (blank ? ' on a blank kiln' : ''));
     if (!blank) await sensorScan(w, unit);
   } catch (e) { check(false, label + ': EXCEPTION ' + e.message); console.log(e.stack); }
