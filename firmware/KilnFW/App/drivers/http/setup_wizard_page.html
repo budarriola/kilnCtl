@@ -4336,8 +4336,8 @@ function gResume() {
 
 var gLoadSeq = 0;
 function loadAll() {
-  var loadSeq = ++gLoadSeq;  /* an older load that had to ask again must not overwrite a newer one */
   var seqAtStart = kcEditSeq; /* REVIEW_WEBFX4 LOW-4: an edit typed while the reload was in flight must survive it */
+  var loadSeq = ++gLoadSeq;  /* an older load that had to ask again must not overwrite a newer one */
   return Promise.all([
     fetchJsonOr('/api/readiness', { items: [] }),
     fetchJsonOr('/api/setup/progress', defaultProgress()),
