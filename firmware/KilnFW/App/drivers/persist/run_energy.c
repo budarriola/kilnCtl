@@ -585,15 +585,26 @@ void run_energy_gather(run_energy_gather_t *g, bool run_active, run_energy_refre
     }
 }
 
-float run_energy_zone_nameplate_w(float own_w, bool own_known, float kiln_w, uint8_t zone_count)
+float run_energy_zone_nameplate_w(float own_w, bool own_known, float kiln_w, uint8_t heater_count, bool onoff)
 {
     if (own_known && isfinite(own_w) && own_w > 0.0f) {
         return own_w;
     }
-    if (zone_count > 0u && isfinite(kiln_w) && kiln_w > 0.0f) {
-        return kiln_w / (float)zone_count;
+    if (onoff) {
+        return 0.0f; /* a vent or fan without a power of its own is not part of the heater power */
+    }
+    if (heater_count > 0u && isfinite(kiln_w) && kiln_w > 0.0f) {
+        return kiln_w / (float)heater_count;
     }
     return 0.0f;
+}
+
+uint8_t run_energy_zone_relays(uint8_t relay_mask, float nameplate_w, bool onoff)
+{
+    if (onoff && !(nameplate_w > 0.0f)) {
+        return 0u;
+    }
+    return (uint8_t)(relay_mask & 0x0Fu);
 }
 
 float run_energy_jump_total_w(uint8_t zone_count, const uint8_t *relay_mask, const float *zone_nameplate_w)

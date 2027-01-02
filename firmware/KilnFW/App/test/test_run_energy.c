@@ -147,6 +147,35 @@ static void test_nameplate_missing_flag(void)
     TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_NAMEPLATE_MISSING) != 0, "nameplate-missing flag set");
 }
 
+/* The feed's own chain (share, counted relays, on fractions, tick) for two heaters and a running vent without a power of its own. */
+static void test_vent_without_power(void)
+{
+    TEST_SECTION("run_energy: a running vent without a power of its own adds nothing and does not end the estimate");
+    const bool onoff[NZ] = { false, false, true };
+    const uint8_t mask[NZ] = { 0x01u, 0x02u, 0x04u };
+    const bool none[NZ] = { false, false, false };
+    uint8_t counted[NZ];
+    for (int pass = 0; pass < 2; pass++) {
+        const float vent_w = pass ? 300.0f : 0.0f;
+        sim_t s; sim_reset(&s);
+        s.pico_power_w = NAN;
+        for (int z = 0; z < NZ; z++) {
+            s_plate[z] = run_energy_zone_nameplate_w(onoff[z] ? vent_w : 0.0f, true, 9000.0f, 2, onoff[z]);
+            counted[z] = run_energy_zone_relays(mask[z], s_plate[z], onoff[z]);
+        }
+        run_energy_zone_on_fractions(NZ, counted, 0x07u, true, none, s_duty);
+        s.total_w = run_energy_jump_total_w(NZ, counted, s_plate);
+        TEST_CHECK(s.total_w == 9000.0f + vent_w, "the whole-kiln power stays known");
+        sim_tick(&s, 1000u);
+        start_run(&s, 3);
+        sim_run(&s, 3600, 0.0);
+        SNAP(&s_snap);
+        TEST_CHECK(s_snap.total_wh == 9000u + (uint32_t)vent_w, "one hour: the two heaters, plus the vent only when it has a power");
+        TEST_CHECK((s_snap.flags & RUN_ENERGY_FLAG_NAMEPLATE_MISSING) == 0, "no nameplate-missing flag");
+    }
+    TEST_CHECK(run_energy_zone_relays(0x01u, 0.0f, false) == 0x01u, "a heater of unknown power still counts as one (flag set)");
+}
+
 static void test_source_switch(void)
 {
     TEST_SECTION("run_energy: counter becomes invalid mid-run, comes back with a different base");
@@ -1094,12 +1123,15 @@ static void test_l1_partial_nameplate_jump_bound(void)
 static void test_l5_pure_rules(void)
 {
     TEST_SECTION("run_energy LOW-5: equal-share rule, heat_ok composition, sensing parse (summed topology)");
-    TEST_CHECK(run_energy_zone_nameplate_w(2000.0f, true, 9000.0f, 3) == 2000.0f, "own coil power wins");
-    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, true, 9000.0f, 3) == 3000.0f, "own 0 (sentinel): equal share of the kiln nameplate");
-    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, false, 9000.0f, 2) == 4500.0f, "not configured: equal share across 2 zones");
-    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, false, 0.0f, 3) == 0.0f, "no kiln nameplate: 0, never a divide by it");
-    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, false, 9000.0f, 0) == 0.0f, "no zones: 0");
-    TEST_CHECK(run_energy_zone_nameplate_w(NAN, true, 9000.0f, 3) == 3000.0f, "NaN own power: equal share");
+    TEST_CHECK(run_energy_zone_nameplate_w(2000.0f, true, 9000.0f, 3, false) == 2000.0f, "own coil power wins");
+    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, true, 9000.0f, 3, false) == 3000.0f, "own 0 (sentinel): equal share of the kiln nameplate");
+    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, false, 9000.0f, 2, false) == 4500.0f, "not configured: equal share across 2 zones");
+    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, false, 0.0f, 3, false) == 0.0f, "no kiln nameplate: 0, never a divide by it");
+    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, false, 9000.0f, 0, false) == 0.0f, "no zones: 0");
+    TEST_CHECK(run_energy_zone_nameplate_w(NAN, true, 9000.0f, 3, false) == 3000.0f, "NaN own power: equal share");
+    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, true, 9000.0f, 2, true) == 0.0f, "on/off zone without a power of its own: 0 W");
+    TEST_CHECK(run_energy_zone_nameplate_w(0.0f, true, 9000.0f, 2, false) == 4500.0f, "the share divides by the heating zones only (2 heaters + a vent: 4500 W each)");
+    TEST_CHECK(run_energy_zone_nameplate_w(300.0f, true, 9000.0f, 2, true) == 300.0f, "on/off zone with its own stored power keeps it");
     TEST_CHECK(run_energy_heat_ok(true, false, true), "io present, not blocked, granted: heat ok");
     TEST_CHECK(!run_energy_heat_ok(false, false, true), "no relay shadow source: not ok");
     TEST_CHECK(!run_energy_heat_ok(true, true, true), "safety side blocks relays: not ok");
@@ -1225,6 +1257,7 @@ int main(void)
     test_fallback_known_answer();
     test_fallback_uses_duty();
     test_nameplate_missing_flag();
+    test_vent_without_power();
     test_source_switch();
     test_pico_reboot();
     test_missed_ticks();

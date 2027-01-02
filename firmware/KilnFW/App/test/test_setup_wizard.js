@@ -1148,32 +1148,55 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 
 // ZONEPOWER: the zones write before the safety values; a refusal is shown and stops the save.
 const zonePowerTest = (function testStep7ZonePowerWrite() {
-  const twoZones = { thermo_count: 2, generation: 7, timing_profiles: [{ name: 'P' }], zones: [
-    { name: 'Top', zone_type: 0, thermo_mask: 1, relay_mask: 1, coil_power_w: 0 }, { name: 'Bot', zone_type: 0, thermo_mask: 2, relay_mask: 2, coil_power_w: 0 }] };
-  function run(refuse, fields) {
-    const posts = [];
-    const ctx = loadPageScript(makeFetch((url, opts) => {
-      if (opts && opts.method === 'POST') { posts.push(opts.body); return refuse ? { ok: false, status: 400, body: { reason: 'the board said no' } } : { ok: true, status: 200, body: {} }; }
-      if (url === '/api/zones') return { ok: true, status: 200, body: twoZones };
-      return { ok: true, status: 200, body: {} };
-    }));
-    const errEl = { innerHTML: '' };
-    return ctx.step7WriteZonePowers(fields, errEl).then((ok) => ({ ok, posts, html: errEl.innerHTML }));
+  const mk = () => ({ thermo_count: 2, generation: 7, timing_profiles: [{ name: 'P' }], zones: [
+    { name: 'Top', zone_type: 0, thermo_mask: 1, relay_mask: 1, coil_power_w: 0 }, { name: 'Bot', zone_type: 0, thermo_mask: 2, relay_mask: 2, coil_power_w: 0 }] });
+  // the write the page does after the safety values were saved, against the zones the step was drawn from
+  function run(mode, choice, typed) {
+    const posts = [], zd = mk();
+    const ctx = loadPageScript((url, opts) => {
+      if (opts && opts.method === 'POST') {
+        posts.push(opts.body);
+        if (mode === 'down') return Promise.reject(Object.assign(new Error('Failed to fetch'), { name: 'TypeError' }));
+        const body = mode === 'refuse' ? { reason: 'the board said no' } : mode === 'stale' ? { error: 'zones_config_stale' } : {};
+        return makeFetch(() => ({ ok: !(mode === 'refuse' || mode === 'stale'), status: mode === 'stale' ? 409 : mode === 'refuse' ? 400 : 200, body }))(url, opts);
+      }
+      return makeFetch(() => ({ ok: true, status: 200, body: { generation: 8 } }))(url, opts);
+    });
+    const plan = ctx.step7ZoneSplitPlan(zd.zones, 2, choice, typed || {}, 9000);
+    if (plan.errors.length) return Promise.resolve({ r: null, posts, zd, plan }); // the page stops before anything is sent
+    return ctx.step7WriteZonePlan(zd, plan).then((r) => ({ r, posts, zd, plan }));
   }
-  return run(true, { zoneSplit: 'same', zoneTyped: {}, powerW: 9000 }).then((r) => {
-    assert(r.ok === false && /the board said no/.test(r.html) && /nothing else was saved/.test(r.html), 'zonepower: a refused zones write is shown in words and stops the save');
-    return run(false, { zoneSplit: 'same', zoneTyped: {}, powerW: 9000 });
-  }).then((r) => {
-    assert(r.ok === true && r.posts.length === 1 && /z0_coilpower=4500/.test(r.posts[0]) && /z1_coilpower=4500/.test(r.posts[0]) && /expected_generation=7/.test(r.posts[0]),
-      'zonepower: the zones are written once with each share and the generation read');
-    return run(false, { zoneSplit: '', zoneTyped: {}, powerW: 9000 });
-  }).then((r) => {
-    assert(r.ok === true && r.posts.length === 0, 'zonepower: no answer chosen: no zones write at all');
-    return run(false, { zoneSplit: 'diff', zoneTyped: { 0: '6000', 1: '' }, powerW: 6000 });
-  }).then((r) => {
-    assert(r.ok === false && r.posts.length === 0 && /watts/.test(r.html), 'zonepower: a refused value is never sent');
+  return Promise.all([run('refuse', 'same'), run('ok', 'same'), run('ok', ''), run('stale', 'same'), run('down', 'same'), run('ok', 'diff', { 0: '6000', 1: '' })]).then((all) => {
+    const [ref, ok, none, stale, down, bad] = all;
+    assert(ref.r.ok === false && /The safety values are saved/.test(ref.r.message) && /the board said no/.test(ref.r.message) && /Save again/.test(ref.r.message), 'zonepower: a refused zones write says the safety values are saved, the zone power is not, and why');
+    assert(ok.r.ok === true && ok.posts.length === 1 && /z0_coilpower=4500/.test(ok.posts[0]) && /z1_coilpower=4500/.test(ok.posts[0]) && /expected_generation=7/.test(ok.posts[0]),
+      'zonepower: the zones are written once with each share and the generation the step was drawn from');
+    assert(ok.zd.zones[0].coil_power_w === 4500 && ok.zd.zones[1].coil_power_w === 4500 && ok.zd.generation === 8, 'zonepower: after a good write the local copy and generation are updated');
+    assert(none.r.ok === true && none.posts.length === 0, 'zonepower: no answer chosen: no zones write at all');
+    assert(stale.r.ok === false && /another window/.test(stale.r.message) && /safety values are saved/.test(stale.r.message), 'zonepower: a change made elsewhere gives the changed-elsewhere refusal');
+    assert(down.r.ok === false && /not known whether/.test(down.r.message) && /Reload/.test(down.r.message), 'zonepower: no answer: not known whether it was stored, reload');
+    assert(bad.plan.errors.length === 1 && bad.posts.length === 0 && /watts/.test(bad.plan.errors[0]), 'zonepower: a refused value is never sent');
   });
 })();
+
+// ZONEPOWER: stored shares and mixed state
+(function testStep7ZoneSplitMixed() {
+  const ctx = loadPageScript(noopFetch);
+  const H = (w) => ({ zone_type: 0, coil_power_w: w, name: 'Z' });
+  const z = [H(3000), H(0)];
+  assert(ctx.step7ZoneSplitState(z, 2, 9000).choice === 'mixed', 'zonepower: some shares stored, one 0: mixed, nothing preselected');
+  assert(ctx.step7ZoneSplitPlan(z, 2, '', {}, 9000).writes.length === 0, 'zonepower: mixed state, unanswered: nothing is written');
+  const d = ctx.step7ZoneSplitPlan(z, 2, 'diff', { 0: '3000', 1: '' }, 3000);
+  assert(d.errors.length === 1 && d.writes.length === 0, 'zonepower: mixed state, "different": the empty box is required');
+  assert(ctx.step7ZoneSplitPlan([H(264.299988), H(264.299988), H(264.299988)], 3, 'diff', { 0: '264.3', 1: '264.3', 2: '264.3' }, 792.9).writes.length === 0, 'zonepower: shares shown rounded to 0.1 W are not rewritten');
+  const src = fs.readFileSync(PAGE_PATH, 'utf8');
+  assert(/Math\.round\(st\.values\[i\] \* 10\) \/ 10/.test(src), 'zonepower: stored shares are shown rounded to 0.1 W');
+  assert(/step7Commit\([\s\S]{0,400}step7WriteZonePlan\(/.test(src) && !/step7WriteZonePowers/.test(src), 'zonepower: the safety save comes before the zones write (source order)');
+  assert(/if \(!res\.ok\) return;[\s\S]{0,200}step7WriteZonePlan\(/.test(src) && !/step7WriteZonePlan\([\s\S]{0,600}step7Commit\(/.test(src.slice(src.indexOf('step7Save\').addEventListener'))), 'zonepower: a refused or cancelled safety save sends no zones write');
+  assert(/if \(!zres\.ok\) \{ renderErrList\(errEl, \[zres\.message\]\); return; \}/.test(src), 'zonepower: a failed zones half shows its message and does not mark the step done');
+  assert(/Choose this only if the nameplate or the element list says so/.test(src), 'zonepower: the hint for the same says when to choose it');
+})();
+
 
 // Requirement 2, the abs-max relationship (must never be tighter than the
 // ESP's) -- REFUSED, not clamped, mirroring step 6's own check in the
