@@ -1341,8 +1341,7 @@ static DWORD WINAPI seqlock_race_writer_fn(LPVOID param)
         config_store_default(&rec);
         rec.calibration_missing = false;
         rec.tc_type = g ? 0x02u : 0x01u; // both <= 7 (config_params.c's RANGE_U8_MAX), no fields_set gating required
-        rec.estop_active_level = g ? DISCRETE_PIN_POLICY_ESTOP_ACTIVE_LOW
-                                    : DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH;
+        rec.tc_offset_c = g ? 1.0f : 0.0f;
         const char *reason = NULL;
         (void)config_store_write(&rec, &reason);
         InterlockedIncrement(&ctx->write_count);
@@ -1358,7 +1357,7 @@ static DWORD WINAPI seqlock_race_reader_fn(LPVOID param)
         config_store_record_t snap;
         config_store_get_full_record(&snap);
         uint8_t g_from_tc_type = (snap.tc_type == 0x02u) ? 1u : 0u;
-        uint8_t g_from_estop = (snap.estop_active_level == DISCRETE_PIN_POLICY_ESTOP_ACTIVE_LOW) ? 1u : 0u;
+        uint8_t g_from_estop = (snap.tc_offset_c == 1.0f) ? 1u : 0u;
         if (g_from_tc_type != g_from_estop) {
             InterlockedIncrement(&ctx->torn_count);
         } else {
@@ -1517,12 +1516,12 @@ static void aba_two_commits_hook(void)
     // is currently reading and flips active there (safe on its own -- the
     // reader's slot is untouched by this one commit).
     rec.tc_type = 0x01u;
-    rec.estop_active_level = DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH;
+    rec.tc_offset_c = 0.0f;
     TEST_CHECK(config_store_write(&rec, &reason), "ABA test: first in-flight commit succeeds");
     // Second commit: writer's target flips back to the reader's ORIGINAL
     // slot -- overwriting the exact buffer the reader is mid-copy of.
     rec.tc_type = 0x02u;
-    rec.estop_active_level = DISCRETE_PIN_POLICY_ESTOP_ACTIVE_LOW;
+    rec.tc_offset_c = 1.0f;
     TEST_CHECK(config_store_write(&rec, &reason), "ABA test: second in-flight commit succeeds");
 }
 
@@ -1535,13 +1534,13 @@ static void test_fallback_aba_two_commits_during_one_copy(void)
     config_store_boot_load();
 
     // Seed the fallback buffer with a known, stable record (tc_type=0x01,
-    // ESTOP_ACTIVE_HIGH) before forcing the race, so the "before" state is
+    // tc_offset_c=0) before forcing the race, so the "before" state is
     // well-defined and distinct from both in-flight commits the hook makes.
     config_store_record_t seed;
     config_store_default(&seed);
     seed.calibration_missing = false;
     seed.tc_type = 0x01u;
-    seed.estop_active_level = DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH;
+    seed.tc_offset_c = 0.0f;
     const char *reason = NULL;
     TEST_CHECK(config_store_write(&seed, &reason), "fixture: seed commit succeeds");
 
@@ -1565,11 +1564,9 @@ static void test_fallback_aba_two_commits_during_one_copy(void)
 
     uint8_t g_from_tc_type = (snap.tc_type == 0x02u) ? 1u : (snap.tc_type == 0x01u ? 0u : 0xFFu);
     uint8_t g_from_estop =
-        (snap.estop_active_level == DISCRETE_PIN_POLICY_ESTOP_ACTIVE_LOW)
-            ? 1u
-            : (snap.estop_active_level == DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH ? 0u : 0xFFu);
-    printf("    (snap.tc_type=0x%02X snap.estop_active_level=%u -> g_tc=%u g_estop=%u)\n",
-           snap.tc_type, snap.estop_active_level, g_from_tc_type, g_from_estop);
+        (snap.tc_offset_c == 1.0f) ? 1u : (snap.tc_offset_c == 0.0f ? 0u : 0xFFu);
+    printf("    (snap.tc_type=0x%02X snap.tc_offset_c=%g -> g_tc=%u g_estop=%u)\n",
+           snap.tc_type, (double)snap.tc_offset_c, g_from_tc_type, g_from_estop);
     TEST_CHECK(g_from_tc_type != 0xFFu && g_from_estop != 0xFFu,
                "fixture: the returned record carries one of the known generations in each field");
     TEST_CHECK(g_from_tc_type == g_from_estop,
@@ -1912,14 +1909,14 @@ static const f1_field_t k_f1_fields[] = {
     F1(config_check_period_s, K_SAFETY), F1(ct_cal, K_SAFETY), F1(max_expected_power_w, K_ALLOWED),
     F1(i_normal_a, K_SAFETY), F1(overcurrent_pct, K_SAFETY), F1(overcurrent_time_s, K_SAFETY),
     F1(ct_topology, K_SAFETY), F1(zone_ct_channel, K_SAFETY), F1(i_present_a_manual, K_ALLOWED),
-    F1(tc_offset_c, K_SAFETY), F1(estop_active_level, K_SAFETY), F1(tc_sheath_tau_s, K_SAFETY),
+    F1(tc_offset_c, K_SAFETY), F1(tc_sheath_tau_s, K_SAFETY),
     F1(reserved, K_ALLOWED),
 };
 #undef F1
 // Bytes of config_store_record_t that belong to no member (compiler padding).
 // A NEW member that is not in the table raises the uncovered count above this
 // and fails the coverage test -- classify it in the table, do not bump this.
-#define F1_EXPECTED_PADDING_BYTES 17u // measured: MSVC alignment padding between members
+#define F1_EXPECTED_PADDING_BYTES 14u // measured: MSVC alignment padding between members
 
 static void test_volatile_gate_classifies_every_record_byte(void)
 {

@@ -66,7 +66,11 @@ void dashboard_http_get_safety_link_heard(bool *l, bool *h) { *l = true; *h = tr
 void dashboard_http_get_safety_trip(bool *l, uint16_t *m) { *l = true; *m = 0; }
 static bool s_wiz_estop = true;
 static int s_wiz_pressed = -1; /* what the status stand-in reports for the button: -1 no answer, 0 not pressed, 1 pressed */
+static bool s_wiz_seen = false; /* the board's own "seen pressed" flag: set when the input reads pressed, used up by a confirmation */
 bool estop_verification_is_verified(void) { return s_wiz_estop; }
+bool estop_verification_allows_start(void) { return s_wiz_estop; }
+bool estop_verification_seen_pressed(void) { return s_wiz_seen; }
+const char *estop_verification_safety_old_words(void) { return NULL; } /* the wizard host has a current safety processor */
 const nvs_report_section_t *nvs_report_get(size_t *n) { if (n) *n = 0; return NULL; }
 bool pico_auto_update_state_decision_is_match(void) { return true; }
 bool pico_auto_update_state_is_blocking(void) { return false; }
@@ -208,7 +212,7 @@ static const char *stub_json(const char *path)
         snprintf(sl ? sl + 1 : fp, sizeof(fp) - (size_t)(sl ? sl + 1 - fp : 0), "fixtures/status_live_temps.json");
         FILE *ff = fopen(fp, "rb"); size_t fn = ff ? fread(fx, 1, sizeof(fx) - 1, ff) : 0; if (ff) fclose(ff); fx[fn] = 0;
         const char *inner = fx[0] == '{' ? fx + 1 : fx; size_t il = strlen(inner); if (il && inner[il - 1] == '}') fx[fn - 1] = 0;
-        snprintf(st, sizeof(st), "{\"state\":\"idle\",\"temp_c\":21.0,\"temp_unit\":\"%s\",\"time_tz\":\"PST8PDT,M3.2.0,M11.1.0\",\"estop_pressed\":%s,%s}", unit_pref_get() == UNIT_PREF_FAHRENHEIT ? "F" : "C", s_wiz_pressed < 0 ? "null" : (s_wiz_pressed ? "true" : "false"), inner);
+        snprintf(st, sizeof(st), "{\"state\":\"idle\",\"temp_c\":21.0,\"temp_unit\":\"%s\",\"time_tz\":\"PST8PDT,M3.2.0,M11.1.0\",\"estop_pressed\":%s,\"estop_seen\":%s,%s}", unit_pref_get() == UNIT_PREF_FAHRENHEIT ? "F" : "C", s_wiz_pressed < 0 ? "null" : (s_wiz_pressed ? "true" : "false"), s_wiz_seen ? "true" : "false", inner);
         return st;
     }
     if (!strcmp(path, "/api/estop/verify")) { s_wiz_estop = true; return "{\"ok\":true}"; }
@@ -251,7 +255,8 @@ static void handle(SOCKET c, const char *web)
     if (!strncmp(path, "/__link?up=", 11)) { wiz_pico_set_link(path[11] == '1', strstr(path, "&peer=0") == NULL); reply(c, "200 OK", "text/plain", "ok", 2); return; }
     if (!strncmp(path, "/__pico_refetch", 15)) { wiz_pico_refetch(wiz_link()); reply(c, "200 OK", "text/plain", "ok", 2); return; }
     if (!strcmp(path, "/__at_started")) { char m[8]; int n = snprintf(m, sizeof(m), "%u", wiz_autotune_started_mask()); reply(c, "200 OK", "text/plain", m, (size_t)n); return; }
-    if (!strncmp(path, "/__pressed?v=", 13)) { s_wiz_pressed = path[13] == 'n' ? -1 : (path[13] == '1'); reply(c, "200 OK", "text/plain", "ok", 2); return; }
+    if (!strncmp(path, "/__pressed?v=", 13)) { s_wiz_pressed = path[13] == 'n' ? -1 : (path[13] == '1'); if (s_wiz_pressed == 1 && !s_wiz_estop) s_wiz_seen = true; /* the board records a press only while unverified */ reply(c, "200 OK", "text/plain", "ok", 2); return; }
+    if (!strncmp(path, "/__seen?v=", 10)) { s_wiz_seen = path[10] == '1'; reply(c, "200 OK", "text/plain", "ok", 2); return; }
     if (!strncmp(path, "/__estop?v=", 11)) { s_wiz_estop = path[11] == '1'; reply(c, "200 OK", "text/plain", "ok", 2); return; }
     if (!strncmp(path, "/__sync_clock", 13)) { wiz_sync_clock(); reply(c, "200 OK", "text/plain", "ok", 2); return; }
     if (!strncmp(path, "/__advance?ms=", 14)) { fake_time_advance_ms((uint32_t)atoll(path + 14)); wiz_time_advance((long long)(atoll(path + 14) / 1000)); reply(c, "200 OK", "text/plain", "ok", 2); return; }
@@ -280,7 +285,19 @@ static void handle(SOCKET c, const char *web)
         reply(c, st, "application/json", s_out ? s_out : "", s_out_len);
         return;
     }
-    if (m == HTTP_POST && !strcmp(path, "/api/estop/verify")) { const char *j = stub_json(path); reply(c, "200 OK", "application/json", j, strlen(j)); return; }
+    if (m == HTTP_POST && !strcmp(path, "/api/estop/verify")) {
+        /* The board's rule (estop_verification_confirm_checked): seen pressed, link up, input now not pressed. */
+        if (s_wiz_estop) {
+            reply(c, "200 OK", "application/json", "{\"ok\":true}", 11); /* already verified: ok, nothing written */
+        } else if (s_wiz_seen && s_wiz_pressed == 0) {
+            s_wiz_estop = true; s_wiz_seen = false;
+            reply(c, "200 OK", "application/json", "{\"ok\":true}", 11);
+        } else {
+            const char *j = "{\"ok\":false,\"error\":\"The controller has not seen the emergency stop pressed and released.\"}";
+            reply(c, "409 Conflict", "application/json", j, strlen(j));
+        }
+        return;
+    }
     if (m == HTTP_GET) {
         const char *j = stub_json(path);
         if (j) { reply(c, "200 OK", "application/json", j, strlen(j)); return; }
@@ -314,7 +331,24 @@ int main(int argc, char **argv)
     struct sockaddr_in a; memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET; a.sin_port = htons((u_short)atoi(argv[2])); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); /* 127.0.0.1 only */
     int one = 1; setsockopt(l, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof(one));
-    if (bind(l, (struct sockaddr *)&a, sizeof(a)) || listen(l, 8)) { printf("bind failed\n"); return 3; }
+    if (bind(l, (struct sockaddr *)&a, sizeof(a)) || listen(l, SOMAXCONN)) { printf("bind failed\n"); return 3; }
     printf("wizdrive_host ready, %d routes\n", s_nroutes); fflush(stdout);
-    for (;;) { SOCKET c = accept(l, NULL, NULL); if (c == INVALID_SOCKET) continue; handle(c, argv[3]); closesocket(c); }
+    /* A browser also opens spare connections it sends nothing on for a while: wait on all of them together and serve the one
+     * that talks, and close gently (a hard close can drop the end of an answer). */
+    SOCKET open_c[60]; int nopen = 0;
+    for (;;) {
+        fd_set rd; FD_ZERO(&rd); if (nopen < 60) FD_SET(l, &rd);
+        for (int i = 0; i < nopen; i++) FD_SET(open_c[i], &rd);
+        if (select(0, &rd, NULL, NULL, NULL) <= 0) continue;
+        for (int i = nopen - 1; i >= 0; i--) {
+            if (!FD_ISSET(open_c[i], &rd)) continue;
+            SOCKET c = open_c[i]; open_c[i] = open_c[--nopen];
+            handle(c, argv[3]);
+            shutdown(c, SD_SEND);
+            DWORD ms = 200; char junk[256]; setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof(ms));
+            while (recv(c, junk, sizeof(junk), 0) > 0) { }
+            closesocket(c);
+        }
+        if (nopen < 60 && FD_ISSET(l, &rd)) { SOCKET c = accept(l, NULL, NULL); if (c != INVALID_SOCKET) open_c[nopen++] = c; }
+    }
 }

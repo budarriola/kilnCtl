@@ -2042,6 +2042,29 @@ static void test_apply_package_and_confirm_does_not_refresh_slot(void)
     TEST_CHECK(s_stub_refresh_calls == 0, "and recorded no refresh");
 }
 
+static void test_package_push_sends_0_for_retired_polarity_1(void)
+{
+    TEST_SECTION("ESTOPWIRE: a package holding the retired polarity 1 is pushed as 0 (not refused, nothing inverted)");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_U8;
+    s_stub_params[0].param_id = 0x0212u;
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_U8;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.u8_val = 0; /* what the Pico holds after a push of 0 */
+    static kiln_pkg_safety_t pkg;
+    memset(&pkg, 0, sizeof(pkg));
+    pkg.count = 1;
+    pkg.entries[0].param_id = 0x0212u;
+    pkg.entries[0].type = KILNLINK_PARAM_TYPE_U8;
+    pkg.entries[0].flags = KILN_PKG_PARAM_FLAG_SET;
+    pkg.entries[0].value_bits = 1;
+    char reason[200] = "";
+    bool ok = safety_cfg_write_apply_package_and_confirm(&fake_link, &pkg, false, reason, sizeof(reason), NULL);
+    TEST_CHECK(ok, "the package push succeeds: the 1 was replaced by 0 before it reached the refusal");
+}
+
 static void test_apply_pairs_stage_only_does_not_refresh_slot(void)
 {
     TEST_SECTION("KCFG-STALE: apply_pairs stage-only (no commit) must NOT refresh the active slot");
@@ -2054,15 +2077,12 @@ static void test_apply_pairs_stage_only_does_not_refresh_slot(void)
     TEST_CHECK(s_stub_refresh_calls == 0, "stage-only changes nothing on the Pico, so no refresh");
 }
 
-// 2026-09-08 E-stop bench-verification pass: a successful commit of param
-// 0x0212 (estop_active_level) must invalidate any standing E-stop
-// verification (estop_verification.h) -- the operator confirmed the
-// procedure against a specific polarity, and this ESP has no way to prove a
-// re-sent polarity value is the SAME one that was verified against.
-static void test_apply_pairs_estop_polarity_commit_clears_verification(void)
+// ESTOPWIRE (owner rule 2027-01-01): there is no option to turn the emergency stop off or invert it. A write of 1
+// to param 0x0212 is refused with a plain sentence before anything is staged; a write of 0 (what every board
+// reads back) still goes through; neither touches the E-stop verification (the hook that cleared it is gone).
+static void test_apply_pairs_estop_polarity_one_is_refused(void)
 {
-    TEST_SECTION("safety_cfg_write_apply_pairs -- a landed commit of param 0x0212 (estop_active_level) clears "
-                 "estop_verification");
+    TEST_SECTION("safety_cfg_write_apply_pairs -- param 0x0212 = 1 is refused in plain words; 0 still commits");
     reset_all();
     SafetyLinkClass fake_link;
     memset(&fake_link, 0, sizeof(fake_link));
@@ -2074,11 +2094,24 @@ static void test_apply_pairs_estop_polarity_commit_clears_verification(void)
     s_stub_params[0].type = KILNLINK_PARAM_TYPE_U8;
     s_stub_params[0].set = true;
     s_stub_params[0].value.u8_val = 1;
-    char reason[160];
+    char reason[200];
     bool ok = safety_cfg_write_apply_pairs(&fake_link, pairs, 1, true, reason, sizeof(reason), NULL);
-    TEST_CHECK(ok == true, "commit landed");
-    TEST_CHECK(s_stub_estop_verif_clear_calls == 1,
-               "a landed commit that includes 0x0212 clears the E-stop verification exactly once");
+    TEST_CHECK(ok == false, "a 1 for the emergency stop polarity is refused");
+    TEST_CHECK(strstr(reason, "cannot be switched off") != NULL && strstr(reason, "wire across") != NULL,
+               "the refusal says, in plain words, that the only way is a wire across the two terminals");
+    TEST_CHECK(s_stub_estop_verif_clear_calls == 0, "no verification is touched");
+
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_U8;
+    pairs[0].value_text[0] = '0';
+    pairs[0].value_text[1] = '\0';
+    s_stub_params[0].param_id = 0x0212u;
+    s_stub_params[0].type = KILNLINK_PARAM_TYPE_U8;
+    s_stub_params[0].set = true;
+    s_stub_params[0].value.u8_val = 0;
+    ok = safety_cfg_write_apply_pairs(&fake_link, pairs, 1, true, reason, sizeof(reason), NULL);
+    TEST_CHECK(ok == true, "a 0 (the only value that exists) still commits");
+    TEST_CHECK(s_stub_estop_verif_clear_calls == 0, "and leaves a standing verification alone");
 }
 
 // A commit that does NOT touch 0x0212 must leave a standing verification
@@ -2221,71 +2254,7 @@ static void test_set_and_confirm_f32_uses_nonblocking_refetch(void)
     TEST_CHECK(s_stub_refresh_calls == 0, "KCFG-STALE: the automatic ceiling writer must NOT refresh the slot");
 }
 
-// Safety-link fix batch 2, MED-3 / LOW-8-3.
-//
-// MED-3: a polarity (0x0212) value that read back from the Pico is LIVE even when the
-// persisted/DIAG check could not be confirmed, so the standing E-stop verification must
-// be cleared on that failure path too (it used to return before the clear).
-static void test_estop_polarity_unconfirmed_persist_still_clears_verification(void)
-{
-    TEST_SECTION("safety_cfg_write_apply_pairs -- 0x0212 read back but persist UNCONFIRMED still clears "
-                 "estop_verification (MED-3)");
-    reset_all();
-    SafetyLinkClass fake_link;
-    memset(&fake_link, 0, sizeof(fake_link));
-    s_stub_lookup_type = KILNLINK_PARAM_TYPE_U8;
-    safety_cfg_post_pair_t pairs[1] = { { .param_id = 0x0212u, .value_text = "1" } };
-    s_stub_params[0].param_id = 0x0212u;
-    s_stub_params[0].type = KILNLINK_PARAM_TYPE_U8;
-    s_stub_params[0].set = true;
-    s_stub_params[0].value.u8_val = 1;
-    s_stub_diag_ever = false; /* no DIAG ever: persisted check is UNKNOWN */
-    char reason[200];
-    bool ok = safety_cfg_write_apply_pairs(&fake_link, pairs, 1, true, reason, sizeof(reason), NULL);
-    TEST_CHECK(ok == false, "unconfirmed persist is a failure");
-    TEST_CHECK(s_stub_estop_verif_clear_calls == 1,
-               "but the polarity is live, so the E-stop verification is cleared exactly once");
-
-    /* Review LOW-C: an ACKed commit whose read-back MISMATCHES or cannot be fetched may
-     * still have landed (a lost reply is not proof), so the verification is cleared too. */
-    reset_all();
-    s_stub_lookup_type = KILNLINK_PARAM_TYPE_U8;
-    s_stub_params[0].param_id = 0x0212u;
-    s_stub_params[0].type = KILNLINK_PARAM_TYPE_U8;
-    s_stub_params[0].set = true;
-    s_stub_params[0].value.u8_val = 0; /* Pico still reports the OLD polarity */
-    ok = safety_cfg_write_apply_pairs(&fake_link, pairs, 1, true, reason, sizeof(reason), NULL);
-    TEST_CHECK(ok == false && s_stub_estop_verif_clear_calls == 1,
-               "read-back mismatch after an ACK: verification still cleared (fail closed)");
-
-    reset_all();
-    s_stub_lookup_type = KILNLINK_PARAM_TYPE_U8;
-    s_stub_refetch_result = false; /* the read-back itself fails */
-    ok = safety_cfg_write_apply_pairs(&fake_link, pairs, 1, true, reason, sizeof(reason), NULL);
-    TEST_CHECK(ok == false && s_stub_estop_verif_clear_calls == 1,
-               "read-back FETCH failure after an ACK: verification still cleared (fail closed)");
-
-    /* A rejected commit changed nothing on the Pico: no clear. */
-    reset_all();
-    s_stub_lookup_type = KILNLINK_PARAM_TYPE_U8;
-    s_stub_commit_rejected = true;
-    ok = safety_cfg_write_apply_pairs(&fake_link, pairs, 1, true, reason, sizeof(reason), NULL);
-    TEST_CHECK(ok == false && s_stub_estop_verif_clear_calls == 0, "a rejected commit leaves the verification alone");
-
-    /* The clear itself failing must fail the POST even if everything else succeeded. */
-    reset_all();
-    s_stub_lookup_type = KILNLINK_PARAM_TYPE_U8;
-    s_stub_params[0].param_id = 0x0212u;
-    s_stub_params[0].type = KILNLINK_PARAM_TYPE_U8;
-    s_stub_params[0].set = true;
-    s_stub_params[0].value.u8_val = 1;
-    s_stub_estop_verif_clear_result = ESP_FAIL;
-    ok = safety_cfg_write_apply_pairs(&fake_link, pairs, 1, true, reason, sizeof(reason), NULL);
-    TEST_CHECK(ok == false && strstr(reason, "could NOT be cleared") != NULL,
-               "a failed verification clear fails the POST (never reports success)");
-}
-
-// LOW-8-3: the non-blocking (safety_poll_task) writer must never wait for a DIAG -- it IS
+// Safety-link fix batch 2, LOW-8-3: the non-blocking (safety_poll_task) writer must never wait for a DIAG -- it IS
 // what delivers DIAG. A blocking caller polls up to SAFETY_CFG_PERSIST_WAIT_MS; the
 // non-blocking one judges once. Counted via the diag-flags stub: ~50 polls vs exactly 1.
 static void test_nonblocking_persist_check_never_sleeps(void)
@@ -4175,11 +4144,12 @@ int main(void)
     test_apply_pairs_all_succeed_with_commit();
     test_apply_pairs_stage_only_does_not_refresh_slot();
     test_apply_package_and_confirm_does_not_refresh_slot();
+    test_package_push_sends_0_for_retired_polarity_1();
     test_ct_gain_write_rescales_i_normal_in_same_transaction();
     test_ct_param_unstage_every_id_even_after_failure();
     test_ct_gain_write_build_pairs_moved_zone();
     test_ct_commission_commit();
-    test_apply_pairs_estop_polarity_commit_clears_verification();
+    test_apply_pairs_estop_polarity_one_is_refused();
     test_apply_pairs_unrelated_commit_does_not_clear_verification();
     test_apply_pairs_unknown_id_is_refused_and_named();
     test_apply_pairs_refused_commit_surfaces_reason();
@@ -4195,7 +4165,6 @@ int main(void)
     test_backup_import_i_normal_writer_records_committed_ids();
     test_diag_mark_and_persisted_since_real();
     test_record_skipped_when_cache_changes_after_the_confirm();
-    test_estop_polarity_unconfirmed_persist_still_clears_verification();
     test_nonblocking_persist_check_never_sleeps();
     test_blocking_persist_needs_post_commit_diag();
     test_blocking_persist_ignores_diag_applied_inside_commit_send();

@@ -583,8 +583,8 @@ _SC_SAFETY_TC_INSTALLED_MARKER_INSTALLED = 0x01
 _SC_SAFETY_TC_INSTALLED_MARKER_NOT_INSTALLED = 0xA5
 _SC_CT_INSTALLED_MARKER_INSTALLED = 0x01
 _SC_CT_INSTALLED_MARKER_NOT_INSTALLED = 0xA5
-_SC_ESTOP_ACTIVE_HIGH = 0  # DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH
-_SC_ESTOP_ACTIVE_LOW = 1  # DISCRETE_PIN_POLICY_ESTOP_ACTIVE_LOW
+# Offset 236 was estop_active_level; since 2027-01-01 the polarity is fixed (HIGH == pressed) and the byte is reserved:
+# written 0, never read (a stored 1 decodes to nothing).
 
 # v3 (current) REC_OFF_* -- config_store.c's own layout-table comment.
 _SC = {
@@ -606,7 +606,7 @@ _SC = {
     "CONFIG_CHECK_PERIOD_S": 175, "CT_CAL": 179, "SAFETY_TC_INSTALLED": 206,
     "MAX_EXPECTED_POWER_W": 207, "I_NORMAL_A": 211, "OVERCURRENT_PCT": 223,
     "OVERCURRENT_TIME_S": 225, "CT_INSTALLED": 229, "CT_TOPOLOGY": 230,
-    "I_PRESENT_A_MANUAL": 231, "TC_OFFSET_C": 232, "ESTOP_ACTIVE_LEVEL": 236,
+    "I_PRESENT_A_MANUAL": 231, "TC_OFFSET_C": 232, "RESERVED_POLARITY": 236,
     "ZONE_CT_CHANNEL": 237, "RESERVED": 240, "CRC": 504,
 }
 _SC_CT_CAL_CHANNEL_LEN = 9  # calibrated u8(1) + gain f32(4) + offset f32(4)
@@ -682,7 +682,7 @@ def safety_config_default_fields() -> dict:
         "safety_tc_installed": True, "ct_installed": True, "max_expected_power_w": 0.0,
         "i_normal_a": [0.0, 0.0, 0.0], "overcurrent_pct": 0, "overcurrent_time_s": 0,
         "ct_topology": _SC_CT_TOPOLOGY_PER_ZONE, "i_present_a_manual": False,
-        "tc_offset_c": 0.0, "estop_active_level": _SC_ESTOP_ACTIVE_HIGH,
+        "tc_offset_c": 0.0,
         "zone_ct_channel": [0, 1, 2], "reserved_hex": "00" * _SC_RESERVED_LEN,
     }
 
@@ -757,7 +757,6 @@ def _sc_unpack_v3_fields(buf: bytes) -> dict:
         "ct_topology": _SC_CT_TOPOLOGY_SUMMED if buf[_SC["CT_TOPOLOGY"]] == 1 else _SC_CT_TOPOLOGY_PER_ZONE,
         "i_present_a_manual": buf[_SC["I_PRESENT_A_MANUAL"]] == 1,
         "tc_offset_c": g_f32(_SC["TC_OFFSET_C"]),
-        "estop_active_level": _SC_ESTOP_ACTIVE_LOW if buf[_SC["ESTOP_ACTIVE_LEVEL"]] == 1 else _SC_ESTOP_ACTIVE_HIGH,
         "max_expected_power_w": g_f32(_SC["MAX_EXPECTED_POWER_W"]),
         "i_normal_a": [g_f32(_SC["I_NORMAL_A"] + i * 4) for i in range(3)],
         "reserved_hex": buf[_SC["RESERVED"]:_SC["RESERVED"] + _SC_RESERVED_LEN].hex(),
@@ -850,7 +849,7 @@ def encode_safety_config_v3(f: dict) -> bytes:
     out[_SC["CT_TOPOLOGY"]] = 1 if f["ct_topology"] == _SC_CT_TOPOLOGY_SUMMED else 0
     out[_SC["I_PRESENT_A_MANUAL"]] = 1 if f["i_present_a_manual"] else 0
     struct.pack_into("<f", out, _SC["TC_OFFSET_C"], f["tc_offset_c"])
-    out[_SC["ESTOP_ACTIVE_LEVEL"]] = 1 if f["estop_active_level"] == _SC_ESTOP_ACTIVE_LOW else 0
+    out[_SC["RESERVED_POLARITY"]] = 0
     struct.pack_into("<f", out, _SC["MAX_EXPECTED_POWER_W"], f["max_expected_power_w"])
     for i in range(3):
         struct.pack_into("<f", out, _SC["I_NORMAL_A"] + i * 4, f["i_normal_a"][i])

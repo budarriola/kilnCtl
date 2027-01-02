@@ -1243,8 +1243,8 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
     }
 
     /* 16. E-stop interlock verified. 2026-09-08 follow-on to 3b5ced00
-     * (firmware-side E-stop is test-locked, polarity now configurable via
-     * param 0x0212). The board only provides POLE 2 (GPIO9/R10/C3/J1) --
+     * (firmware-side E-stop is test-locked, polarity is now fixed, see
+     * HARDWARE.md 5.2). The board only provides POLE 2 (GPIO9/R10/C3/J1) --
      * POLE 1, in series with the external line contactor's coil, is wiring
      * the OWNER adds and no firmware check can ever exercise it. This item
      * reports whether the OPERATOR has confirmed running the bench
@@ -1254,22 +1254,22 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
      * and for why that is a CHECKLIST status, not an interlock: nothing
      * enforces this item, an operator can start a firing with it red. See
      * also
-     * estop_verification.h for exactly what invalidates a standing
-     * verification (a commit to param 0x0212, or a "kiln"/"all"-scope
-     * factory reset). The detail string also surfaces the two gaps no layer
-     * currently covers, so an operator learns them here rather than in an
-     * audit: a WELDED line contactor (stuck closed) is undetectable by
-     * either pole, and at ACTIVE_LOW polarity a CUT signal line reads
-     * identical to healthy because R10 pulls the input up -- ACTIVE_HIGH
-     * (the default) is the polarity where a cut line is instead caught. */
+     * estop_verification.h for what records it (the board itself must have seen
+     * the input pressed first, ESTOPWIRE 2027-01-01; a "kiln"/"all"-scope factory
+     * reset clears it). The detail string also surfaces the one gap no layer
+     * currently covers, so an operator learns it here rather than in an audit: a
+     * WELDED line contactor (stuck closed) is undetectable by either pole. The
+     * polarity is fixed (HIGH == pressed), so a cut signal line always reads as a stop. */
     {
-        bool verified = estop_verification_is_verified();
+        const char *old_words = estop_verification_safety_old_words();
+        bool verified = estop_verification_allows_start(); /* the SAME verdict the start gate uses */
         readiness_status_t st = readiness_estop_verification_status(verified);
         char detail[READINESS_DETAIL_MAX];
-        if (verified) {
+        if (old_words != NULL) {
+            snprintf(detail, sizeof(detail), "%s", old_words); /* ESTOPWIRE L2: the old safety processor must be updated first */
+        } else if (verified) {
             snprintf(detail, sizeof(detail),
-                     "confirmed by operator. Known gaps: welded contactor undetectable; ACTIVE_LOW "
-                     "polarity can't see a cut signal line -- use ACTIVE_HIGH default");
+                     "confirmed by operator. Known gap: a welded contactor is undetectable");
         } else {
             /* WIZ-A1 ruling 8: one sentence, shared with the start refusal (readiness_gate.h); it leads to the wizard's own step. */
             snprintf(detail, sizeof(detail), "%s", READINESS_ESTOP_TEXT);

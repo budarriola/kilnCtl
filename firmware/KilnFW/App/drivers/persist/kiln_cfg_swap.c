@@ -453,7 +453,8 @@ static bool pico_readback_matches(const kiln_pkg_safety_t *expected, uint16_t sk
 {
     for (uint16_t i = 0; i < expected->count; i++) {
         const kiln_pkg_pico_param_t *want = &expected->entries[i];
-        if (!(want->flags & KILN_PKG_PARAM_FLAG_SET) || want->param_id == skip_param_id) {
+        if (!(want->flags & KILN_PKG_PARAM_FLAG_SET) || want->param_id == skip_param_id ||
+            want->param_id == 0x0212u /* retired emergency stop polarity: pushed as 0 whatever the package holds */) {
             continue;
         }
         uint8_t type;

@@ -392,7 +392,7 @@ def _build_v3_blob_from_defaults():
     buf[230] = 0  # ct_topology = PER_ZONE
     buf[231] = 0  # i_present_a_manual = false
     struct.pack_into("<f", buf, 232, 0.0)  # tc_offset_c
-    buf[236] = 0  # estop_active_level = ACTIVE_HIGH
+    buf[236] = 0  # reserved polarity byte
     buf[237] = 0
     buf[238] = 1
     buf[239] = 2  # zone_ct_channel identity map
@@ -512,7 +512,7 @@ def _build_v3_golden_nontrivial():
     buf[230] = 1  # ct_topology = SUMMED
     buf[231] = 1  # i_present_a_manual = true
     struct.pack_into("<f", buf, 232, 9.5)  # tc_offset_c
-    buf[236] = 1  # estop_active_level = ACTIVE_LOW
+    buf[236] = 1  # reserved polarity byte: an old "active low" record; decoded as nothing
     buf[237] = 0
     buf[238] = 1
     buf[239] = 3  # zone_ct_channel -- byte 3 is out of range ( > 2), must trigger the derive fallback
@@ -536,6 +536,7 @@ def _build_v3_golden_nontrivial():
     norm[23] = 0x03  # tc_type clamped from the out-of-range 0x0A
     struct.pack_into("<H", norm, 223, 0)  # overcurrent_pct folded from 0xFFFF
     struct.pack_into("<I", norm, 225, 0)  # overcurrent_time_s folded from 0xFFFFFFFF
+    norm[236] = 0  # the reserved polarity byte is rewritten as 0 (a stored 1 is ignored)
     norm[237:240] = bytes([2, 2, 2])
     norm_crc = _sc_crc(bytes(norm[:504]))
     norm[504:508] = norm_crc
@@ -570,7 +571,6 @@ def _build_v3_golden_nontrivial():
         "ct_topology": 1,  # SUMMED
         "i_present_a_manual": True,
         "tc_offset_c": 9.5,
-        "estop_active_level": 1,  # ACTIVE_LOW
         "zone_ct_channel": [2, 2, 2],  # derived, SUMMED topology -- NOT [0,1,2]
         "reserved_hex": reserved.hex(),
     }
@@ -692,7 +692,7 @@ def _build_v2_blob(fields_set_u16, ct_topology_byte, last_shifted_byte, first_re
     """v2 layout (frozen, config_store.c REC_V2_OFF_*): magic/format_version/
     reserved0/seq occupy the same 0-11 bytes as v3; fields_set is a u16 at
     12 (not u32); the shifted field block runs v2 offset 14 (tc_source) to
-    234 (estop_active_level, v3's offset - 2) inclusive; reserved starts at
+    234 (reserved polarity byte, v3's offset - 2) inclusive; reserved starts at
     235 (269 B declared, only the first 264 are ever copied forward); crc at
     504. v2 has no zone_ct_channel field at all -- it is always derived on
     migration, never read off a v2 record."""
@@ -704,7 +704,7 @@ def _build_v2_blob(fields_set_u16, ct_topology_byte, last_shifted_byte, first_re
     struct.pack_into("<H", buf, 12, fields_set_u16)  # fields_set (u16 at v2)
     buf[14] = 0  # tc_source (v2 offset 14 == v3 offset 16)
     buf[228] = ct_topology_byte  # ct_topology (v3 offset 230 - 2)
-    buf[234] = last_shifted_byte  # estop_active_level (v3 offset 236 - 2) -- LAST shifted byte
+    buf[234] = last_shifted_byte  # reserved polarity byte (v3 offset 236 - 2) -- LAST shifted byte
     buf[235] = first_reserved_byte  # FIRST reserved byte (copied 1:1, not shifted)
     buf[236:235 + 264] = b"\x00" * (235 + 264 - 236)
     crc = _sc_crc(bytes(buf[:504]))
@@ -724,7 +724,7 @@ def test_decode_safety_config_v2_migrates_zone_ct_channel_from_topology():
     assert fields["fields_set"] == 0x00008001
     assert fields["ct_topology"] == 1  # SUMMED (byte 228 == v3 offset 230 - 2)
     assert fields["zone_ct_channel"] == [2, 2, 2]  # derived from SUMMED, not [0,1,2]
-    assert fields["estop_active_level"] == 1  # last byte the shift must carry (v2 234 -> v3 236)
+    assert "estop_active_level" not in fields  # the polarity is fixed; the byte the shift carries is ignored
     assert fields["reserved_hex"].startswith("ab")  # first reserved byte, copied 1:1 (v2 235 -> v3 240)
     assert fields["calibration_missing"] is True  # carried through from the v3-shaped bytes, not forced
 

@@ -834,6 +834,25 @@ esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fres
     return ESP_OK;
 }
 
+esp_err_t safety_link_get_estop_input(SafetyLinkClass *link, bool *out_link_up, bool *out_pressed)
+{
+    if (!link || !out_link_up || !out_pressed) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *out_link_up = false;
+    *out_pressed = false;
+    if (!link->initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!safety_lock(link)) {
+        return ESP_FAIL;
+    }
+    *out_link_up = safety_link_up_locked(link);
+    *out_pressed = *out_link_up && (link->cached.flags & SAFETY_FLAG_ESTOP) != 0u;
+    safety_unlock(link);
+    return ESP_OK;
+}
+
 esp_err_t safety_link_get_power_energy_ex(SafetyLinkClass *link, safety_link_power_energy_t *out)
 {
     if (!link || !out) {

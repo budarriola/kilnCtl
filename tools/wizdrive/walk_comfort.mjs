@@ -3,7 +3,7 @@
 //  - leaving a step with typed values asks first; Stay keeps it, Leave goes
 //  - time zone: saved untouched sends the stored rule back unchanged; a listed zone and an "Other" rule are sent as chosen; a
 //    name like Europe/Paris is refused and nothing is sent
-//  - emergency stop: the tick box stays shut until the page has seen the button pressed (or a reason is typed); "no answer" says so
+//  - emergency stop: the tick box stays shut until the board itself has seen the input pressed (its own flag, kept over a reload); no reason box exists; "no answer" says so
 //  - no step, in any unit, shows a raw key, enum word, flag name or the other unit
 // Usage: node walk_comfort.mjs <wizdrive_host.exe>
 import { openWalk, check } from './edgewalk.mjs';
@@ -77,28 +77,63 @@ async function estopWalk(w) {
   const L = 'emergency stop';
   const live = () => w.ev('var e=document.getElementById("s11Live"); return e ? e.textContent : "";');
   const shut = () => w.ev('return document.getElementById("s11Ack").disabled;');
-  const wait = async (re) => { for (let t = 0; t < 8000; t += 300) { if (re.test(await live())) return true; await w.E.sleep(300); } return false; };
-  await w.h.get('/__pressed?v=0');
+  const shutW = () => w.ev('return document.getElementById("s11AckWire").disabled;');
+  const wait = async (re) => { for (let t = 0; t < 20000; t += 300) { if (re.test(await live())) return true; await w.E.sleep(300); } return false; };
+  // wait for the page's next readings instead of a fixed time: true as soon as the box opens (or shuts) as named
+  const becomes = async (f, want) => { for (let t = 0; t < 20000; t += 300) { if ((await f()) === want) return true; await w.E.sleep(300); } return false; };
+  await w.h.get('/__seen?v=0'); await w.h.get('/__estop?v=0'); await w.h.get('/__pressed?v=0');
+  await w.nav(); /* a fresh page visit: readiness says not verified, nothing pressed yet */
   await w.go(11); await w.waitFor('#step11Save');
   check(await wait(/not pressed/), L + ': the live line says not pressed (' + await live() + ')');
-  check(await shut(), L + ': never seen pressed: the tick box is shut');
+  check(await shut(), L + ': the board never saw it pressed: the tick box is shut');
   await w.click('#step11Save'); await w.E.sleep(400);
   check(/Press the emergency stop first/.test(await w.text('#step11Err') || ''), L + ': Save without it says what to do');
   await w.h.get('/__pressed?v=n');
   check(await wait(/no answer from the safety processor/), L + ': no answer from the safety processor is said as such (' + await live() + ')');
   check(await shut(), L + ': no answer: the tick box stays shut');
-  await w.ev('document.getElementById("s11Alt").open = true; return 1;');
-  await w.set('#s11Reason', 'The button is on the wall far from the kiln board');
-  check(!(await shut()), L + ': one sentence of reason opens the box');
-  await w.set('#s11Reason', '');
-  check(await shut(), L + ': an empty reason shuts it again');
+  check(await w.ev('return !document.getElementById("s11Reason") && !document.querySelector("#stepBody11 input[type=text]");'), L + ': there is no reason box that could open the tick box');
+  const fold = await w.ev('var d=document.getElementById("s11NoBtn"); return d ? d.textContent : "";');
+  check(/My kiln has no emergency stop button/.test(fold) && /no setting that switches the emergency stop off/.test(fold) && /wire/.test(fold) && /J1/.test(fold) && /breaker/.test(fold), L + ': the fold-out says there is no off setting and that the wire across the two terminals is the way');
+  // M3: an old "seen" (nothing pressed in this page visit) opens only the no-button choice, with the input reading not pressed.
+  await w.h.get('/__seen?v=1'); await w.h.get('/__pressed?v=0');
+  check(await becomes(shutW, false), L + ': an old "seen" with the input not pressed opens the no-button choice');
+  check(await shut(), L + ': an old "seen" does not open the button choice');
+  check(/saw the circuit open earlier\. If you have a button, press it now/.test(await w.text('#s11Gate') || ''), L + ': the page says the circuit was seen open earlier and asks for a press');
   await w.h.get('/__pressed?v=1');
-  check(await wait(/pressed/) && !/not pressed/.test(await live()), L + ': pressed is shown (' + await live() + ')');
-  await w.E.sleep(600);
-  check(!(await shut()), L + ': seen pressed: the box opens');
+  check(await wait(/stop: pressed/), L + ': pressed is shown (' + await live() + ')');
+  check(await becomes(shut, false), L + ': this page saw it pressed: the button choice opens');
+  check(await becomes(shutW, true), L + ': while the input reads pressed the no-button choice is shut');
   await w.h.get('/__pressed?v=0'); await wait(/not pressed/); await w.E.sleep(2500);
-  check(!(await shut()), L + ': it stays open after the button is released (' + await live() + ')');
+  check(!(await shut()), L + ': the button choice stays open after the button is released (' + await live() + ')');
+  await w.set('#s11Ack', true); await w.set('#s11AckWire', true); await w.click('#step11Save'); await w.E.sleep(400);
+  check(/only one/i.test(await w.text('#step11Err') || ''), L + ': both boxes ticked is refused with a message');
+  await w.set('#s11Ack', false); await w.set('#s11AckWire', false);
   await w.go(1); await w.E.sleep(300);
+}
+// Step 8: numbers typed and not saved survive every redraw: two saves pressed right after each other, a box changed while a save
+// is running. Leaving the step forgets them.
+async function pidWalk(w) {
+  const L = 'PID numbers';
+  const val = (c, i) => w.ev('var e=document.querySelector(".' + c + '[data-zone=\\"' + i + '\\"]"); return e ? e.value : "(no box)";');
+  const said = async (i) => String(await w.text('.s9result[data-zone="' + i + '"]') || '');
+  const settled = async (f) => { for (let t = 0; t < 20000; t += 200) { if (await f()) { await w.E.sleep(700); return f(); } await w.E.sleep(200); } return false; };
+  await w.go(8); await w.waitFor('.s9kp[data-zone="2"]'); await w.E.sleep(500);
+  for (let i = 0; i < 3; i++) await w.set('.s9kp[data-zone="' + i + '"]', 21 + i);
+  await w.click('.s9save[data-zone="0"]'); await w.E.sleep(60); await w.click('.s9save[data-zone="1"]');
+  check(await settled(async () => /^Saved/.test(await said(0)) && /^Saved/.test(await said(1))), L + ': two saves right after each other both say "Saved" (' + await said(0) + ' | ' + await said(1) + ')');
+  check(await val('s9kp', 2) === '23', L + ': the number typed for zone 3 is still there (' + await val('s9kp', 2) + ')');
+  const z = (await w.h.get('/api/zones')).json.zones;
+  check(z[0].pid_kp === 21 && z[1].pid_kp === 22 && z[2].pid_kp !== 23, L + ': the two saved ones are stored, the third is not (' + z.slice(0, 3).map((x) => x.pid_kp).join(', ') + ')');
+  await w.set('.s9kp[data-zone="1"]', 3); await w.click('.s9save[data-zone="0"]'); await w.set('.s9kp[data-zone="1"]', 34);
+  await settled(async () => /^Saved/.test(await said(0)));
+  check(await val('s9kp', 1) === '34', L + ': a box completed while a save runs keeps the last typing (' + await val('s9kp', 1) + ')');
+  await w.click('.s9save[data-zone="0"]'); await w.set('.s9kp[data-zone="0"]', 45);
+  await settled(async () => /^Saved/.test(await said(0)));
+  check(/not saved yet/.test(await said(0)) && await val('s9kp', 0) === '45', L + ': a box changed during its own save is kept and not called saved (' + await said(0) + ')');
+  await w.set('.s9kp[data-zone="0"]', 46);
+  check(await said(0) === '', L + ': typing again takes the old "Saved" away');
+  await w.go(1); await w.waitFor('#step1Save'); await w.go(8); await w.waitFor('.s9kp[data-zone="2"]'); await w.E.sleep(500);
+  check(await val('s9kp', 1) === '22' && await said(0) === '', L + ': leaving the step forgets what was not saved (' + await val('s9kp', 1) + ')');
 }
 const BAD = [[/\b[a-z]{2,}_[a-z0-9_]{2,}\b/, 'a raw key'], [/\b(NOT_DONE|CANNOT_YET|DELIBERATELY_OFF|REGRESSED|PENDING|ON_OFF|OFF_DEVICE)\b/, 'an enum word'], [/SAFETY_FLAG|ESTOP_|_FLAG\b/, 'a flag name'], [/undefined|NaN|\[object/, 'a code slip']];
 async function scanWalk(w, unit, tag) {
@@ -125,8 +160,9 @@ async function scanWalk(w, unit, tag) {
 async function sensorScan(w, unit) {
   const L = 'scan sensor setup ' + (unit === 'F' ? 'in F' : 'in C');
   await w.h.post('/api/safety/commissioning', 'id=265&value=1&commit=1');
-  await w.nav(); await w.go(7); await w.E.sleep(1500);
-  const t = String(await w.ev('var e=document.getElementById("s7CtSetupHost"); return e ? e.innerText : "";'));
+  await w.nav(); await w.go(7);
+  let t = '';
+  for (let ms = 0; ms < 20000 && !/Start the sensor setup/.test(t); ms += 300) { await w.E.sleep(300); t = String(await w.ev('var e=document.getElementById("s7CtSetupHost"); return e ? e.innerText : "";')); }
   let bad = 0;
   for (const [re, what] of BAD) { const m = t.match(re); if (m) { bad++; console.log('  ' + L + ': shows ' + what + ': "' + m[0] + '"'); } }
   check(t.length > 200 && /ONE single wire/.test(t) && /electrician/.test(t) && /Start the sensor setup/.test(t), L + ': the widget shows its plain first screen (' + t.length + ' characters)');
@@ -137,7 +173,7 @@ async function walk(unit, port, blank) {
   const w = await openWalk(exe, port, label);
   try {
     if (!blank) await ownerKiln(w.h, unit);
-    if (unit === 'F' && !blank) { await nextWalk(w); await leaveWalk(w); await tzWalk(w); await estopWalk(w); }
+    if (unit === 'F' && !blank) { await nextWalk(w); await leaveWalk(w); await tzWalk(w); await estopWalk(w); await pidWalk(w); }
     await scanWalk(w, unit, (unit === 'F' ? 'in F' : 'in C') + (blank ? ' on a blank kiln' : ''));
     if (!blank) await sensorScan(w, unit);
   } catch (e) { check(false, label + ': EXCEPTION ' + e.message); console.log(e.stack); }
@@ -148,3 +184,4 @@ await Promise.all([walk('F', 9346), walk('C', 9347), walk('C', 9348, true)]);
 killAllEdgeProfiles();
 if (failCount()) { console.log(failCount() + ' FAILED'); process.exit(1); }
 console.log('PASS');
+process.exit(); // an open browser or host connection must not keep a passed run alive

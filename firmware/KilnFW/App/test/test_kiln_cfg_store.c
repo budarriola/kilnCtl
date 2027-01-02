@@ -5183,6 +5183,30 @@ static void test_capture_expected_pico_fields_excludes_abs_max_and_tc_type(void)
     }
 }
 
+static void test_expected_fields_skip_the_retired_polarity(void)
+{
+    TEST_SECTION("ESTOPWIRE: a slot holding the retired polarity 1 raises no standing divergence (0x0212 is not an expected field)");
+    reset_state();
+    int32_t id1 = -1;
+    char reason[96] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("Live Kiln", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    uint16_t seed_ids[] = { 0x0212u, 0x0203u };
+    uint16_t seed_vals[] = { 1u, 30u };
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, seed_ids, seed_vals, 2);
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x00CC), "seeding refetch succeeds");
+    TEST_CHECK(kiln_cfg_store_test_recapture_pico_half_confirmed(reason, sizeof(reason)), "recapture succeeds");
+    safety_ceiling_expected_param_t out[SAFETY_CEILING_SYNC_MAX_STANDING_FIELDS];
+    size_t n = kiln_cfg_store_capture_expected_pico_fields(out, sizeof(out) / sizeof(out[0]));
+    bool has_0212 = false, has_0203 = false;
+    for (size_t i = 0; i < n; i++) {
+        has_0212 = has_0212 || out[i].param_id == 0x0212u;
+        has_0203 = has_0203 || out[i].param_id == 0x0203u;
+    }
+    TEST_CHECK(has_0203 && !has_0212, "the ordinary field is expected, the retired polarity is not");
+}
+
 static float kcfg_expected_value(uint16_t id, bool *found)
 {
     safety_ceiling_expected_param_t out[SAFETY_CEILING_SYNC_MAX_STANDING_FIELDS];
@@ -6099,6 +6123,7 @@ void run_test_kiln_cfg_store(void)
     test_apply_autosave_targets_incoming_slot_via_real_override();
     test_autosave_defers_when_cache_generation_moved_since_latch_evaluated();
     test_capture_expected_pico_fields_excludes_abs_max_and_tc_type();
+    test_expected_fields_skip_the_retired_polarity();
     test_set_active_id_raw_drops_pending_flag_owned_by_old_slot();
     test_home_rail_kiln_count_matches_list_and_decides_threshold();
 

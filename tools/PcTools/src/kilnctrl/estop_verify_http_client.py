@@ -20,9 +20,13 @@ state" guarantee.
 POST /api/estop/verify takes no request body and no form fields --
 estop_verify_post_handler() reads nothing off the request. It answers:
   * ``{"ok":true}`` (200) -- verification recorded.
+  * ``{"ok":false,"error":"..."}`` (409) -- refused, nothing recorded: the
+    board never saw the input pressed first, the input reads pressed now, the
+    safety link is down, or the safety processor is too old. ``error`` says
+    which, in plain words. An already verified board answers 200.
   * ``{"ok":false,"error":"..."}`` (500) -- estop_verification_confirm()
     failed (e.g. an NVS write failure); not recorded.
-Both non-2xx cases raise EstopVerifyHttpError (via urllib's own
+All non-2xx cases raise EstopVerifyHttpError (via urllib's own
 HTTPError-on-non-2xx behaviour) with `.status`/`.detail` carrying the
 board's own JSON body.
 """

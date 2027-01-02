@@ -128,7 +128,7 @@ The groups, for the record:
 - `0x0201`–`0x0212` — guards: firing/overshoot margins, **`max_rate_c_per_min`
   and `rate_window_s` (the S8 rate guard)**, blind/frozen windows, TC
   disagreement, cold-junction limits, borrowed-TC staleness,
-  `safety_tc_installed`, `estop_active_level`.
+  `safety_tc_installed`, `estop_active_level` (retired 2027-01-01: the polarity is fixed, only 0 is accepted).
 - `0x0301`–`0x031F` — current: `i_present_a`, zero counts,
   correlation/stuck-on/trip-verify windows, **`k_ct_v_per_a[3]`,
   `ct_cal[3].gain/.offset/.calibrated`**, `gain[3]`, `mains_voltage_v`,
@@ -1133,7 +1133,7 @@ insufficient:
 | `ct_cal[].gain` / `.offset` / `k_ct_v_per_a[]` — **`calibrated` is forced to false on upload unless `source_board` matches this board** (implemented 2026-09-16, `source_board_id` in the package envelope, compared against `kiln_board_identity_get()`'s eFuse-derived id; absence of `source_board_id` — an older package — is treated as foreign too, fail-safe) | `a_fs` / `zero_mv` range-check: **unimplementable as written** — `a_fs`/`zero_mv` are plain ESP-side `safety_cfg_store` fields (see section 5.1's own table above), never Pico `CONFIG_PARAM_TABLE` entries, so they are not present in `kiln_pkg_safety_t` and never travel in the package at all; there is nothing to range-check on import. If this pair is ever added to the package envelope, revisit this row and add the range check then. | a CT calibration is a property of the *sensor physically fitted to this controller*. Another controller's calibration is not merely wrong; it makes overcurrent guards read a fabricated current. Forcing `calibrated=false` degrades to "uncalibrated" — guards needing calibration stay dormant — rather than to "confidently wrong". **The single most important check in this table.** |
 | `i_normal_a[]` (S14 normals) | forced unset whenever `calibrated` was forced false | derived from that calibration; keeping them would arm S14 against a fabricated baseline (`project_invalidating_one_side_inverted_arming` is the cautionary precedent — invalidate BOTH sides together). |
 | `ct_installed`, `ct_topology`, `safety_tc_installed`, `relay_count`, `thermo_count` | if they differ from what this controller currently reports: warn loudly and require an explicit `ack_hardware_differs=1` on the apply | these describe what is physically wired to *this* box. Differing is legitimate — that is the point of swapping kilns — but must be a conscious act. |
-| `estop_active_level` | accepted, but surfaced in the confirm dialog | inverting it silently would disable the e-stop. |
+| `estop_active_level` | a stored 1 is pushed as 0 (ESTOPWIRE, 2027-01-01); the swap read-back skips the id | the polarity is fixed and there is no option to turn the emergency stop off; an old package that holds 1 must not block the rest of the push. |
 | every `max_temp_c` | `<=` firmware's zone ceiling bound | ordinary range check, stated because it is what stops a 1300 C package on a 1100 C kiln. |
 
 **A rejected upload leaves the active configuration bit-for-bit untouched.**

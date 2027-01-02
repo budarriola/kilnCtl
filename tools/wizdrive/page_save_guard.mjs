@@ -55,3 +55,4 @@ ok(posts.length >= 1 && /pc_link_abort_silence_ms=60000/.test(posts[0]) && (awai
 b.close(); srv.close();
 if (fails) { console.log(fails + ' FAILED'); process.exit(1); }
 console.log('PASS');
+process.exit(); // an open browser or host connection must not keep a passed run alive

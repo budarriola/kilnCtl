@@ -860,7 +860,7 @@ Resolved: WEB-ZONE-02, WEB-ZONE-03, WEB-ZONE-05 - Owner 2026-10-09: accepted rec
   - The saveBtn handler (`safety_commissioning_page.html:1792-1867`) posts every `input[data-id]` and `select[data-id]` with a value (:1812-1818). That includes abs_max_temp_c id 260 (:493, editable f32) and CT gains 779-781. Unset bools post 0 (:1106/:1814).
   - `POST /api/safety/commissioning` (`safety_cfg_http.c:773`) calls `safety_cfg_write_apply_pairs(..., commit)` :818, with no exclusion of 260.
   - On the Pico (`config_store_flash.c:1372`): while ARMED, an unchanged record is not a "narrow" change (`config_store.c:1291-1313`, :1318-1319), so it is refused as REFUSED_ARMED. A healthy idle Pico is ARMED (`relay_owner.c:83`). When not ARMED it is a real flash write: seq+1 (:1436), config CRC changes, derived fields are re-finalized and CT cal is reloaded (`link_task.c:2585-2604`).
-  - If 0x0212 is in the pairs, the commit clears E-stop verification (`safety_cfg_write.c:517-547`).
+  - (Until 2027-01-01 a commit of 0x0212 cleared E-stop verification; the setting is retired, 1 is refused and 0 does not clear it.)
   - With no critical changes, commitAndVerify skips both the busy check and the re-GET (`commissioning_shared.js:166-175`, :214-216).
   - Tier ADMIN (`route_tier_table.h:295`).
 - **PASS / FAIL / INCONCLUSIVE (recommended read-only form):**

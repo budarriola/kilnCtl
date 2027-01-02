@@ -158,6 +158,7 @@ def status(req):
          "persist_scratch_fallbacks": 0, "pico_reboot_seq": 0, "pico_reboot_latched": False, "pico_reboot_lost_trip_only": False,
          "flash_size": 16777216, "flash_partition_size": 3407872, "flash_used": 2100000,
          "temp_unit": P.unit, "ramp_assist_enabled": False,
+         "estop_pressed": False if not link_down else None, "estop_seen": True,  # example: the board has seen the emergency stop pressed and released
          "time_synced": True, "time_now_epoch": int(time.time()), "time_last_sync_epoch": int(time.time()) - 600, "time_tz": "UTC0",
          "watchdog_panic_disabled": False, "touch_calibrated": True, "touch_cal_supported": "yes"}
     cool = P.scen.get("cooling")

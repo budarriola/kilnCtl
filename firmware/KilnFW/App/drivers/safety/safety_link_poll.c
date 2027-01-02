@@ -38,6 +38,7 @@
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- KCFG-STALE */
 #include "config_divergence.h" /* CONFIG_DIVERGENCE_REASON_MAX */
 #include "safety_ceiling_sync.h"
+#include "estop_verification.h" /* "seen pressed" recorder, see safety_poll_service_estop_seen() */
 
 #include "kilnlink/kilnlink_announce.h"
 #include "kilnlink/kilnlink_announce_reboot.h"
@@ -410,9 +411,51 @@ static void safety_update_health(SafetyLinkClass *link)
  * off the DEEPEST enumerated bx_flash_worker dispatch target -- this job.
  * That frame measured +32 B and pushed bx_flash_worker's lower bound from
  * 3792 B to 3824 B, over its ceiling in check_all_task_stack_budgets.py. */
+/* Set by the recapture path just before it posts (cleared again if the post is refused); read and cleared by the job.
+ * ESTOPWIRE: the same posted job also persists the E-stop "seen pressed" record when one is owed. */
+static volatile bool s_recapture_job_wanted;
+
+/* ESTOPWIRE M4: a failing flash write for the "seen" record waits 60 s before the next try; the first failure is
+ * logged, later ones at most once an hour. The recapture job has priority: it is serviced before the "seen" post. */
+#define SAFETY_POLL_ESTOP_WRITE_BACKOFF_MS 60000u
+#define SAFETY_POLL_ESTOP_WRITE_LOG_MS 3600000u
+static volatile bool s_estop_write_failed;
+static volatile TickType_t s_estop_write_fail_tick;
+
+static bool safety_poll_estop_write_allowed(TickType_t now)
+{
+    return !s_estop_write_failed || (TickType_t)(now - s_estop_write_fail_tick) >= pdMS_TO_TICKS(SAFETY_POLL_ESTOP_WRITE_BACKOFF_MS);
+}
+
+static void safety_poll_note_estop_write(esp_err_t err, TickType_t now)
+{
+    static TickType_t s_last_log;
+    static bool s_logged;
+    if (err == ESP_OK) {
+        s_estop_write_failed = false;
+        return;
+    }
+    s_estop_write_failed = true;
+    s_estop_write_fail_tick = now;
+    if (!s_logged || (TickType_t)(now - s_last_log) >= pdMS_TO_TICKS(SAFETY_POLL_ESTOP_WRITE_LOG_MS)) {
+        ESP_LOGW("safety_poll", "could not save the emergency stop 'seen pressed' record: %s (retrying every 60 s)",
+                 esp_err_to_name(err));
+        s_logged = true;
+        s_last_log = now;
+    }
+}
+
 static void safety_poll_pico_half_recapture_job(void *arg)
 {
     (void)arg;
+    const bool recapture = s_recapture_job_wanted;
+    s_recapture_job_wanted = false;
+    if (estop_verification_seen_write_owed() && safety_poll_estop_write_allowed(xTaskGetTickCount())) {
+        safety_poll_note_estop_write(estop_verification_seen_write(), xTaskGetTickCount());
+    }
+    if (!recapture) {
+        return;
+    }
     char reason[CONFIG_DIVERGENCE_REASON_MAX];
     reason[0] = '\0';
     if (kiln_cfg_store_pico_half_refresh_owed()) {
@@ -425,6 +468,35 @@ static void safety_poll_pico_half_recapture_job(void *arg)
         ESP_LOGW("safety_poll", "deferred Pico-half recapture autosave failed: %s",
                  reason[0] ? reason : "(no reason given)");
     }
+}
+
+/* ESTOPWIRE: records that the board has seen the emergency stop input pressed (owner rule 2027-01-01: a confirmation
+ * needs the input seen open first). The RAM flag is set here; the flash write is posted to the flash worker, never
+ * done on this (PSRAM-stack) task and never on the link receive path. Not reachable on-worker: safety_poll_task is
+ * never bx_flash_worker. Retried every pass until the write succeeds. */
+static void safety_poll_service_estop_seen(SafetyLinkClass *link)
+{
+    bool link_up = false;
+    bool pressed = false;
+    if (safety_link_get_estop_input(link, &link_up, &pressed) == ESP_OK) {
+        estop_verification_note_input(link_up, pressed);
+    }
+    if (estop_verification_seen_write_owed() && safety_poll_estop_write_allowed(xTaskGetTickCount())) {
+        /* Same posted function as the Pico-half recapture: the flash worker's post slot latches exactly ONE function
+         * for the whole boot (tools/check_flash_worker_one_poster.py), so the "seen" write rides that job, which
+         * runs the recapture only when the recapture path asked for it. A refused post is retried next pass. */
+        (void)uart_bridge_ext_post_on_flash_worker(safety_poll_pico_half_recapture_job);
+    }
+}
+
+static void safety_poll_service_pico_half_recapture(void);
+
+/* One poll pass of the two services that share the flash worker's single post slot. Recapture first (it is the older
+ * duty), then the "seen" recorder and its write post. Split out so the host test drives exactly what the loop runs. */
+static void safety_poll_service_recapture_then_estop_seen(SafetyLinkClass *link)
+{
+    safety_poll_service_pico_half_recapture();
+    safety_poll_service_estop_seen(link);
 }
 
 static void safety_poll_service_pico_half_recapture(void)
@@ -492,7 +564,10 @@ static void safety_poll_service_pico_half_recapture(void)
      * that correct: the pending flag stays set until the job actually
      * completes, so a refused post is picked up SAFETY_POLL_RECAPTURE_
      * INTERVAL_MS later. */
+    s_recapture_job_wanted = true;
     esp_err_t post_err = uart_bridge_ext_post_on_flash_worker(safety_poll_pico_half_recapture_job);
+    /* A refused post keeps the request: the slot may already hold the same job (posted for the "seen" record), and
+     * that job must still run the recapture. The next retry sets the flag again anyway. */
 
     /* Never silence (flash_worker.h: a refusal "must be shown as a real
      * 'busy, try again' outcome, not silence"). The previous code (void)-cast
@@ -643,7 +718,7 @@ void safety_poll_task(void *arg)
         heat_enable_service_limits((uint32_t)(hal_time_now_us() / 1000u));
         /* H9 CT alarm: current with every relay off. Self-throttled, no lock held, no task of its own. */
         ct_leak_alarm_service(link);
-        safety_poll_service_pico_half_recapture();
+        safety_poll_service_recapture_then_estop_seen(link);
         safety_link_service_log_relay(link);
         /* SAFETY_FAULT_MIN_HOLD_MS's own comment (safety_link.h) -- finishes a
          * deassert deferred by safety_link_set_fault_source() once its hold

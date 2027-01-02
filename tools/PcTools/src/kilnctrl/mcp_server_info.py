@@ -472,7 +472,10 @@ def estop_verify(confirm: bool = False, host: Optional[str] = None) -> str:
     boot_guard write-lies section for why an unverified success report is
     exactly the failure class this project has been bitten by before).
 
-    A 500 ("estop_verification_confirm() failed") from the board is
+    A 409 means the board refused: it must have seen the input pressed first
+    (press the button once, or remove the wire, then release), the input must
+    read not pressed now, and the link must be up. The refusal text is in the
+    error detail. A 500 ("estop_verification_confirm() failed") from the board is
     reported as a failure naming it, via estop_verify_http_client's
     EstopVerifyHttpError.status.
 

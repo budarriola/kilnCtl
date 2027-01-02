@@ -1011,8 +1011,7 @@ def _describe_commissioning(data: dict) -> str:
 
     estop_line = render_u8(
         "estop_active_level", "estop_active_level",
-        lambda v: "ACTIVE_LOW" if v else "ACTIVE_HIGH (default -- asserted when GPIO9 reads high; "
-                                          "the only polarity under which a cut line is detectable)")
+        lambda v: "fixed: the input reads pressed when GPIO9 is high (no setting; a cut wire reads pressed)")
     if estop_line:
         lines.append(estop_line)
 

@@ -23,32 +23,26 @@
 // (an operator who never confirmed reads exactly the same as one whose
 // record failed to load).
 //
-// WHAT MUST CLEAR THIS RECORD -- read before adding a new invalidation path:
-//   1. A change to param 0x0212 (estop_active_level) -- ANY commit that
-//      includes that param, whether or not the value actually differs from
-//      before, since a re-send is itself grounds to distrust a stale
-//      verification made against a run this ESP cannot prove was the same
-//      polarity. Hooked in safety_cfg_http.c's apply_pairs(), the one place
-//      on this ESP a SET_PARAM/COMMIT_CONFIG for 0x0212 can land.
-//   2. A factory reset of the "kiln" or "all" scope (factory_reset.c) --
-//      handled for free, not by an explicit call: this record lives in
-//      KILN_NVS_PARTITION under the same namespace crash_report.c/run_state.c
-//      use, and both of those scopes already erase that whole partition.
-//   3. NOT invalidated by a reboot, an OTA, or any other config change on
-//      this board -- the procedure verifies WIRING, which does not change on
-//      its own. It also does NOT invalidate on a Pico-side factory
-//      reset/reflash that leaves estop_active_level unchanged: this ESP has
-//      no way to observe that event happened at all (no "config changed
-//      out from under me" signal exists for it), so widening the trigger
-//      list to include it would require inventing detection this codebase
-//      does not have -- see readiness_http.c's own item for "safety
-//      processor commissioned" for the same class of asymmetry (cached_crc
-//      only tracks what THIS ESP fetched, never a peer-side event it never
-//      saw). If the safety processor is ever reflashed or reset independent
-//      of a polarity change reaching this ESP through apply_pairs(), the
-//      operator is relied upon to re-run the bench procedure and re-confirm
-//      by hand, same as any other out-of-band hardware change this codebase
-//      cannot detect.
+// THE BOARD MUST HAVE SEEN THE INPUT OPEN FIRST (owner rule 2027-01-01: there
+// is no option to turn the emergency stop off; a kiln with no button runs
+// only with a wire across the two emergency stop terminals, and fitting that
+// wire is the acceptance). A second record, "seen pressed", is written when
+// the safety link is up and the safety processor's debounced input reads
+// pressed, and kept over a power cycle (a wire user opens the cabinet with
+// the breaker off in between). A confirmation is taken only when that record
+// exists AND the link is up AND the input now reads not pressed; a
+// successful confirmation uses the record up. Owner of both records: this
+// file. The "seen" flag is set from safety_poll_task (RAM only) and written
+// to flash by a job on the flash worker, never on the link receive path.
+//
+// WHAT CLEARS THESE RECORDS:
+//   1. A factory reset of the "kiln" or "all" scope (factory_reset.c) --
+//      handled for free: both live in KILN_NVS_PARTITION, which those scopes
+//      erase whole.
+//   2. A successful confirmation clears "seen" (uses it up).
+//   3. NOT a reboot, an OTA or a config change: the procedure verifies
+//      WIRING. (The old 0x0212 polarity commit hook is gone: the polarity is
+//      fixed, there is nothing to re-verify against.)
 #ifndef KILNCTL_ESTOP_VERIFICATION_H
 #define KILNCTL_ESTOP_VERIFICATION_H
 
@@ -76,13 +70,55 @@ bool estop_verification_is_verified(void);
 // not report success optimistically.
 esp_err_t estop_verification_confirm(void);
 
-// Invalidates a standing verification. Call this from exactly the two sites
-// documented above (the 0x0212 commit hook in safety_cfg_http.c; the
-// partition erase in factory_reset.c needs no call, see point 2 above) --
-// NOT from anywhere else, since every additional call site is one more place
-// that has to independently reason about whether it invalidates the physical
-// wiring fact this record stands in for. A missing/never-written record is
-// already "unverified," so this is idempotent.
+typedef enum {
+    ESTOP_CONFIRM_OK = 0,
+    ESTOP_CONFIRM_NO_LINK,       /* safety link down: the input cannot be read */
+    ESTOP_CONFIRM_STILL_PRESSED, /* input reads pressed right now */
+    ESTOP_CONFIRM_NOT_SEEN,      /* the board never saw the input pressed since the last clear */
+    ESTOP_CONFIRM_STORE_FAILED,  /* could not be recorded */
+    ESTOP_CONFIRM_SAFETY_OLD,    /* the safety processor still holds the retired inverted-polarity setting */
+} estop_confirm_result_t;
+
+// Plain text when the safety processor still reports 1 for the retired polarity parameter 0x0212 (a new main board
+// with an old safety processor: the off switch stays until that processor is updated). NULL otherwise, including an
+// unknown value (no cache yet or stale): behaviour is unchanged then. Reads the main board's cached value only, no
+// link traffic. Used by the readiness item and by the confirm route; never touches a running firing.
+const char *estop_verification_safety_old_words(void);
+
+// The one verdict the start gate and the readiness item both use: confirmed, and the safety processor does not still
+// hold the retired inverted setting.
+bool estop_verification_allows_start(void);
+
+// The only way a confirmation is taken. `link_up` and `pressed_now` come from
+// the safety link's current status. Refuses (without writing) unless the link
+// is up, the input reads not pressed, and "seen pressed" is recorded; on
+// success writes the verified record and uses the "seen" record up. An already
+// verified board answers OK and writes nothing (a lost reply can be retried).
+estop_confirm_result_t estop_verification_confirm_checked(bool link_up, bool pressed_now);
+
+// Plain-words refusal text for the HTTP answer (NULL for ESTOP_CONFIRM_OK).
+const char *estop_verification_refusal_words(estop_confirm_result_t r);
+
+// True when the board has seen the input pressed since the last clear.
+// RAM read, no flash access. Loaded once by estop_verification_init().
+bool estop_verification_seen_pressed(void);
+
+// Called every safety poll pass with the safety link's current view. RAM only,
+// never touches flash: records "seen" when link_up && pressed && not yet
+// verified, and marks a flash write as owed.
+void estop_verification_note_input(bool link_up, bool pressed);
+
+// True while a "seen" change is in RAM but not yet in flash.
+bool estop_verification_seen_write_owed(void);
+
+// Persists the owed "seen" record. Flash-worker context only (see
+// flash_worker_lint.py). Clears the owed flag only when the write succeeded,
+// so a failed write is retried on the next pass.
+esp_err_t estop_verification_seen_write(void);
+
+// Invalidates a standing verification (and the "seen" record with it). No
+// production call site at present: a factory reset erases the partition whole.
+// A missing/never-written record is already "unverified," so this is idempotent.
 //
 // The clear is confirmed by READ-BACK before ESP_OK is returned (one
 // bounded erase-then-retry, then ESP_ERR_INVALID_STATE) -- see the

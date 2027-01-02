@@ -58,8 +58,17 @@ function Write-MainBaselineJsonAtomic {
     $tmp = Join-Path $dir (".{0}.{1}.{2}.tmp" -f (Split-Path -Leaf $Path), $PID, [guid]::NewGuid().ToString("N"))
     [System.IO.File]::WriteAllText($tmp, ($Object | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
     try {
-        if (Test-Path -LiteralPath $Path) { [System.IO.File]::Replace($tmp, $Path, [NullString]::Value) }
-        else { [System.IO.File]::Move($tmp, $Path) }
+        # A virus scanner or indexer can hold a file just written for a moment: try for up to 3 s before giving up.
+        for ($try = 1; ; $try++) {
+            try {
+                if (Test-Path -LiteralPath $Path) { [System.IO.File]::Replace($tmp, $Path, [NullString]::Value) }
+                else { [System.IO.File]::Move($tmp, $Path) }
+                break
+            } catch {
+                if ($try -ge 15 -or -not (Test-Path -LiteralPath $tmp)) { throw }
+                Start-Sleep -Milliseconds 200
+            }
+        }
     } catch {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         throw

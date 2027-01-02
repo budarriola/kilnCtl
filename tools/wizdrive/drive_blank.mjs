@@ -31,3 +31,4 @@ for (const n of [1, 3]) {
 }
 if (failCount()) { console.log(failCount() + ' FAILED'); process.exit(1); }
 console.log('PASS');
+process.exit(); // an open browser or host connection must not keep a passed run alive

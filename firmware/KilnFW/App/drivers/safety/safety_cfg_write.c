@@ -482,13 +482,11 @@ static safety_ceiling_refusal_class_t reject_reason_to_refusal_class(uint8_t rea
  * a real id from a newer Pico this ESP predates) falls back to reporting the
  * numeric id, same "refused individually... reported by numeric id" fallback
  * the unknown-id case just below already uses. */
-/* param 0x0212 (estop_active_level) -- see safety_cfg_store.h's table entry
- * and discrete_pin_policy.h. A successful commit that includes this param
- * must invalidate any standing E-stop bench-verification record
- * (estop_verification.h): the operator's confirmation was made against a
- * specific polarity, and a re-send of this param -- even one that ends up
- * setting the SAME value -- is grounds to distrust a verification made
- * before this ESP can prove which polarity it was against. */
+/* param 0x0212 (estop_active_level) -- RETIRED 2027-01-01 (owner rule: no option to turn the emergency stop off).
+ * The polarity is fixed in the safety processor (HIGH == pressed); it accepts only 0 here and reads back 0. The id
+ * stays in the table (ids are permanent, no remap). A direct write of 1 is refused below with a plain sentence. A
+ * kiln package or backup that still carries 1 (written before this rule) must not block the rest of the push: the bulk
+ * push sends 0 in its place (safety_cfg_write_apply_package_and_confirm) and kiln_cfg_swap's read-back skips the id. */
 #define SAFETY_PARAM_ID_ESTOP_ACTIVE_LEVEL 0x0212u
 
 
@@ -697,6 +695,12 @@ static bool apply_pairs_core_inner(SafetyLinkClass *link, const safety_cfg_post_
                      (unsigned)pairs[i].param_id);
             return false;
         }
+        if (pairs[i].param_id == SAFETY_PARAM_ID_ESTOP_ACTIVE_LEVEL && value.u8_val != 0u) {
+            snprintf(reason_out, reason_cap,
+                     "the emergency stop cannot be switched off or inverted here. A kiln without an emergency "
+                     "stop button runs only with a wire across the two emergency stop terminals");
+            return false;
+        }
         esp_err_t err = safety_link_send_set_param(link, pairs[i].param_id, type, value);
         if (err != ESP_OK) {
             snprintf(reason_out, reason_cap, "communication with the safety processor failed while "
@@ -759,30 +763,6 @@ static bool apply_pairs_core_inner(SafetyLinkClass *link, const safety_cfg_post_
                          commit_reject_reason_words(reject_reason));
             }
             return false;
-        }
-        /* MED-3 / review LOW-C (fail closed): the commit was ACKed and not rejected, so
-         * the Pico MAY have applied a new polarity whatever the read-back or the persisted
-         * check below later says (a lost read-back reply is not proof the write did not
-         * land). Invalidate the standing E-stop verification NOW, before any of those
-         * checks can return early, and fail the POST if the record cannot be cleared
-         * (estop_verification_clear() only returns ESP_OK once a read-back confirms it).
-         * Fires on ANY ACKed commit of the param, same-value included (see
-         * SAFETY_PARAM_ID_ESTOP_ACTIVE_LEVEL's comment). */
-        for (int i = 0; i < n_pairs; i++) {
-            if (pairs[i].param_id == SAFETY_PARAM_ID_ESTOP_ACTIVE_LEVEL) {
-                esp_err_t clear_err = estop_verification_clear();
-                if (clear_err != ESP_OK) {
-                    snprintf(reason_out, reason_cap,
-                             "estop_active_level commit was ACKed, but the E-stop verification record "
-                             "could NOT be cleared (%s) -- re-run the bench procedure",
-                             esp_err_to_name(clear_err));
-                    if (out_class) {
-                        *out_class = SAFETY_CEILING_REFUSAL_OTHER;
-                    }
-                    return false;
-                }
-                break;
-            }
         }
         /* ESP_OK and not rejected within the reply window is NOT proof the write landed
          * (see confirm_commit_landed()'s header comment for the full audit trail) -- force
@@ -1094,6 +1074,12 @@ bool safety_cfg_write_apply_package_and_confirm(SafetyLinkClass *link, const kil
             continue;
         }
         s_bulk_pairs[n].param_id = e->param_id;
+        if (e->param_id == SAFETY_PARAM_ID_ESTOP_ACTIVE_LEVEL) {
+            /* Retired setting: an old package may carry 1; send 0 so it cannot block the rest of the push. */
+            snprintf(s_bulk_pairs[n].value_text, sizeof(s_bulk_pairs[n].value_text), "0");
+            n++;
+            continue;
+        }
         switch (e->type) {
         case KILNLINK_PARAM_TYPE_BOOL:
         case KILNLINK_PARAM_TYPE_U8:

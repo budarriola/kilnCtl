@@ -1673,7 +1673,16 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   const src = fs.readFileSync(PAGE_PATH, 'utf8').replace(/\r\n/g, '\n');
   const es = src.slice(src.indexOf('function renderStep11'), src.indexOf('function wizardLoginReadBackText'));
   assert(/Make sure no firing is running[\s\S]*Press the emergency stop button[\s\S]*"pressed"[\s\S]*Release the button[\s\S]*"not pressed"[\s\S]*Clear the stop on the[\s\S]*Safety page/.test(es), 'wiz-c 2: the steps are in the new order');
-  assert(/I pressed the button and this page showed it\./.test(es) && /first empty firing and listen for the main contactor/.test(es), 'wiz-c 2: tick text and the firing note');
+  assert(/I have a button\. I pressed it and this page showed it\./.test(es) && /first empty firing and listen for the main contactor/.test(es), 'wiz-c 2: tick text and the firing note');
+  // ESTOPWIRE (owner rule 2027-01-01): no option to turn the emergency stop off. No reason box; the tick box opens from the board's own flag.
+  assert(!/s11Reason|does not show here|s11Alt/.test(es), 'estopwire: the "does not show here" box and its reason text are gone');
+  assert(/st\.estop_seen === true/.test(es) && /if \(p === true\) s11VisitPressed = true/.test(es) && /var openBtn = s11VisitPressed;/.test(es) && /var openWire = s11Seen && s11NotPressedNow;/.test(es), 'estopwire M3: the button box opens only from a press this visit saw; the no-button box from the board flag with the input not pressed');
+  assert(/I have no emergency stop button\. I fitted the wire, and I accept that the kiln runs without an emergency stop\./.test(es) && /The controller saw the circuit open earlier\. If you have a button, press it now\./.test(es) && /Tick only one of the two boxes/.test(es) && /'Tested with the button' : 'No button, wire accepted'/.test(es), 'estopwire M3: the two separate choices, exactly one needed, and the note says which');
+  assert(/if \(verified\) \{[\s\S]*?has your confirmation[\s\S]*?\} else \{/.test(es) && /if \(!saveBtn\) return/.test(es), 'estopwire M2: an already verified board shows the confirmation and the live line, no tick box and no Save');
+  assert(/return loadAll\(\)\.catch/.test(es), 'estopwire M2: after a failed or lost reply the page re-reads readiness, so a verified board shows as done');
+  assert(/My kiln has no emergency stop button/.test(es) && /no setting that switches the emergency stop off/.test(es) && /two-pin terminal marked J1/.test(es) && /accept that this kiln runs with no emergency stop/.test(es) && /switch it off at the breaker/.test(es), 'estopwire: the fold-out says there is no off setting and that the wire across the two terminals is the way');
+  assert(/With no wire fitted, see "pressed"[\s\S]*Switch the kiln off at the breaker[\s\S]*Fit the wire[\s\S]*Switch the breaker on[\s\S]*sign in again[\s\S]*see "not pressed"[\s\S]*If the Safety page still shows a stop, clear it there[\s\S]*Tick the box below and save/i.test(es) && /take it out first \(breaker off\)/.test(es) && /Always switch the breaker off before opening the cabinet/.test(es), 'estopwire: the steps, the already-fitted case and the breaker rule');
+  assert(/j\.error/.test(es), 'estopwire: the board\'s plain refusal sentence is shown when the confirmation is refused');
   assert(!/contactor opened|must open/.test(es), 'wiz-c 2: the page no longer asks for the contactor to open on an idle kiln');
   assert(/The power of the kiln is asked in step ' \+ stepLabel\(7\)/.test(src), 'wiz-c 7: the wizard says where the power is asked');
   assert(/id="s2count"[^;]*\+ '"> ' \+\s*'<button type="button" id="s2rebuild"/.test(src), 'wiz-c 7: "Use N zones" sits next to the count box');
@@ -2137,11 +2146,6 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   assert(fin(ctx.mergeAllSteps(allDone, rdOk, { onoffCount: 0 })).state === 'done', 'wiz-c 8: final check is Done when nothing else is missing');
   const rdBad = { items: allKeys.map((k) => item(k, k === 'network' ? 'not_done' : 'ok')) };
   assert(fin(ctx.mergeAllSteps(allDone, rdBad, { onoffCount: 0 })).state === 'pending', 'wiz-c 8: final check pending while something is missing');
-  // WIZ-C 11: the typed reason as a step note: cut to 31 bytes by whole characters
-  assert(ctx.stepNoteCut('  ab  ') === 'ab' && ctx.stepNoteCut('x'.repeat(50)).length === 31, 'wiz-c 11: note cut to 31 characters of one byte');
-  const um = ctx.stepNoteCut('\u00e4'.repeat(40));
-  assert(um.length === 15 && Buffer.byteLength(um, 'utf8') === 30, 'wiz-c 11: umlauts are cut by whole characters (' + Buffer.byteLength(um, 'utf8') + ' bytes)');
-  assert(ctx.stepNoteCut('say "hi"\u0001\n') === 'say "hi"', 'wiz-c 11: quotes stay, control characters go');
   // WIZ-C 3: a zone on J7
   const zd = { zones: [{ zone_type: 0, thermo_mask: 1, tc_sheath_tau_s: 0 }, { zone_type: 0, thermo_mask: 8, tc_sheath_tau_s: 60 }] };
   assert(/Zone 2 reads this same thermocouple/.test(ctx.step7J7ZoneText(zd, 2)) && /separate/.test(ctx.step7J7ZoneText({ zones: [{ thermo_mask: 1 }] }, 1)), 'wiz-c 3: J7 zone text');
@@ -2179,7 +2183,28 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   assert(norm.items[0].status === 'deliberately_off', 'ruling 12: one zone, cross-zone guard deliberately off');
 })();
 
-Promise.all([secondSaveTest, reasonTest, ctLeaveTest]).then(() => {
+// A read that gets no answer is asked again (twice at most); a real answer and a cancelled login are taken as they are.
+const retryTest = (async function testReadRetries() {
+  const ctx = loadPageScript(noopFetch);
+  await runMicrotasks();
+  ctx.FETCH_RETRY_MS = 1;
+  ctx.window.kcIsAuthCancelled = (e) => !!(e && e.name === 'AuthCancelled');
+  const run = async (answers) => {
+    let calls = 0;
+    ctx.fetch = () => { const a = answers[Math.min(calls, answers.length - 1)]; calls++; return a instanceof Error ? Promise.reject(a) : Promise.resolve({ ok: a < 400, status: a, json: () => Promise.resolve({ v: a }) }); };
+    const keep = setInterval(() => {}, 50);
+    const r = await ctx.fetchJsonOr('/api/zones', 'FB'); clearInterval(keep);
+    return { r, calls };
+  };
+  const gone = new Error('Failed to fetch'); const login = new Error('x'); login.name = 'AuthCancelled';
+  let x = await run([gone, 200]); assert(x.calls === 2 && x.r.v === 200, 'read: one missed answer is asked again and the second answer is used');
+  x = await run([gone]); assert(x.calls === 3 && x.r === 'FB', 'read: no answer three times gives up (' + x.calls + ' tries)');
+  x = await run([503, 200]); assert(x.calls === 2 && x.r.v === 200, 'read: a busy controller (503) is asked again');
+  x = await run([404]); assert(x.calls === 1 && x.r === 'FB', 'read: a refusal is not asked again');
+  x = await run([login]); assert(x.calls === 1 && x.r === 'FB', 'read: a cancelled login is not asked again');
+})();
+
+Promise.all([secondSaveTest, reasonTest, ctLeaveTest, retryTest]).then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) {

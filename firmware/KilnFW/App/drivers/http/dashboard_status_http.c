@@ -571,6 +571,7 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
     APPEND(",\"safety_tc_is_separate_sensor\":%s", ds->safety_tc_is_separate_sensor ? "true" : "false");
     /* WIZ-B: the setup wizard's emergency stop step shows this line live. null = the safety processor does not answer. */
     APPEND(",\"estop_pressed\":%s", !ds->safety_estop_known ? "null" : (ds->safety_estop_pressed ? "true" : "false"));
+    APPEND(",\"estop_seen\":%s", ds->safety_estop_seen ? "true" : "false");
     APPEND(",\"enclosure_temp_c\":%s", ds->enclosure_temp_valid ? "" : "null");
     if (ds->enclosure_temp_valid) {
         APPEND("%.2f", (double)ds->enclosure_temp_c);

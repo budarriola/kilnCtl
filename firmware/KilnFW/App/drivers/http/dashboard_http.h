@@ -232,6 +232,9 @@ typedef struct {
      * the safety link is up and answering; /api/status then carries "estop_pressed":true|false, else null (never a guess). */
     bool     safety_estop_known;
     bool     safety_estop_pressed;
+    /* ESTOPWIRE: the board has seen the emergency stop input pressed since the last clear (estop_verification.h). The setup
+     * wizard opens its tick box from this, so it also works after a reload or a power cycle. Shown as "estop_seen". */
+    bool     safety_estop_seen;
     bool     enclosure_temp_valid;
     float    enclosure_temp_c;
     bool     power_valid;
@@ -620,6 +623,11 @@ esp_err_t dashboard_safety_clear_trip(void);
  * asserted, so "we don't know" must read as "not asserted", not "asserted".
  */
 bool dashboard_http_estop_asserted(void);
+
+/* ESTOPWIRE: the emergency stop input for POST /api/estop/verify. Returns the link state; *pressed is the input as
+ * the safety processor reports it and is only meaningful when this returns true (link up). false on a null/erroring
+ * link. */
+bool dashboard_http_estop_input(bool *pressed);
 
 /* TODO.md 10.1a shared-backend seam: the same total_planned_s/elapsed_s/
  * remaining_s/remaining_is_estimate math GET /api/profile_exec serializes,

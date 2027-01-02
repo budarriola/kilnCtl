@@ -4147,6 +4147,9 @@ size_t kiln_cfg_store_capture_expected_pico_fields(safety_ceiling_expected_param
         if (p->param_id == SAFETY_PARAM_ID_ABS_MAX_TEMP_C) {
             continue; /* stays the existing dedicated field in safety_ceiling_sync.c, never duplicated */
         }
+        if (p->param_id == 0x0212u) {
+            continue; /* retired emergency stop polarity (ESTOPWIRE): an old slot may hold 1, the Pico reads 0; never a divergence */
+        }
         if (p->param_id == SAFETY_PARAM_ID_TC_TYPE) {
             /* 2026-09-15 review (MEDIUM 4): the ESP has no push path for
              * tc_type (commissioning-page-owned, ESP read-only) -- see

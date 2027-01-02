@@ -129,3 +129,4 @@ await scenario('modes 2/2/2, no sensors but a stored map 1/2/0', { modes: [2, 2,
 await scenario('modes 2/2/2, max 1355, zone 3 on the safety thermocouple', { modes: [2, 2, 2], ct: 0, map: [0, 1, 2], max: 1355, j7: true });
 if (failCount()) { console.log(failCount() + ' FAILED'); process.exit(1); }
 console.log('PASS');
+process.exit(); // an open browser or host connection must not keep a passed run alive

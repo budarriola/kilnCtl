@@ -213,9 +213,21 @@ http_async_job_start_result_t http_async_job_try_start(httpd_req_t *req, const c
 }
 
 // estop
-static esp_err_t g_estop_err;
+static estop_confirm_result_t g_estop_result;
 static int g_estop_calls;
-esp_err_t estop_verification_confirm(void) { g_estop_calls++; return g_estop_err; }
+static bool g_estop_link_up, g_estop_pressed, g_seen_link_up, g_seen_pressed;
+bool dashboard_http_estop_input(bool *pressed) { *pressed = g_estop_pressed; return g_estop_link_up; }
+estop_confirm_result_t estop_verification_confirm_checked(bool link_up, bool pressed_now)
+{
+    g_estop_calls++;
+    g_seen_link_up = link_up;
+    g_seen_pressed = pressed_now;
+    return g_estop_result;
+}
+const char *estop_verification_refusal_words(estop_confirm_result_t r)
+{
+    return r == ESTOP_CONFIRM_NOT_SEEN ? "not seen pressed yet" : r == ESTOP_CONFIRM_SAFETY_OLD ? "update the safety processor first" : "other refusal";
+}
 
 // coredump
 static hal_status_t g_cd_info_st;
@@ -502,7 +514,7 @@ static void world_reset(void)
     g_cr_present = false; g_cr_ack_ok = false; g_cr_clear_err = ESP_OK; g_cr_clear_calls = 0;
     g_job_busy = false; g_job_result = HTTP_ASYNC_JOB_STARTED;
     s_crash_clear_in_progress = false;
-    g_estop_err = ESP_OK; g_estop_calls = 0;
+    g_estop_result = ESTOP_CONFIRM_OK; g_estop_calls = 0;
     g_cd_info_st = HAL_OK; memset(&g_cd_info, 0, sizeof(g_cd_info));
     g_cd_read_st = HAL_OK; g_cd_read_calls = 0; g_cd_read_off = 0; g_cd_read_len = 0;
     g_wd_disabled = false; g_wd_set_err = ESP_OK; g_wd_set_calls = 0;
@@ -669,13 +681,39 @@ static void test_crash_report_ack_clear(void)
 static void test_estop_verify(void)
 {
     world_reset();
+    g_estop_result = ESTOP_CONFIRM_OK;
+    g_estop_link_up = true;
+    g_estop_pressed = false;
     estop_verify_post_handler(&s_req);
     TEST_CHECK(s_status == 200 && body_has("\"ok\":true") && g_estop_calls == 1, "estop_verify: success calls confirm once");
+    TEST_CHECK(g_seen_link_up && !g_seen_pressed, "estop_verify: the live link state and input are what the board checks");
 
     world_reset();
-    g_estop_err = ESP_ERR_INVALID_STATE;
+    g_estop_result = ESTOP_CONFIRM_NOT_SEEN;
+    g_estop_link_up = true;
+    g_estop_pressed = false;
     estop_verify_post_handler(&s_req);
-    TEST_CHECK(s_status >= 400 && !body_has("\"ok\":true"), "estop_verify: confirm failure is an error, never ok:true");
+    TEST_CHECK(s_status == 409 && !body_has("\"ok\":true") && body_has("not seen pressed yet"),
+               "estop_verify: never seen pressed is a 409 with the plain sentence, never ok:true");
+
+    world_reset();
+    g_estop_result = ESTOP_CONFIRM_SAFETY_OLD;
+    g_estop_link_up = true;
+    estop_verify_post_handler(&s_req);
+    TEST_CHECK(s_status == 409 && body_has("update the safety processor first") && !body_has("\"ok\":true"),
+               "estop_verify: an old safety processor is a 409 with the same text");
+
+    world_reset();
+    g_estop_result = ESTOP_CONFIRM_NO_LINK;
+    g_estop_link_up = false;
+    estop_verify_post_handler(&s_req);
+    TEST_CHECK(s_status == 409 && !g_seen_link_up, "estop_verify: link down is passed through as link down (409)");
+
+    world_reset();
+    g_estop_result = ESTOP_CONFIRM_STORE_FAILED;
+    g_estop_link_up = true;
+    estop_verify_post_handler(&s_req);
+    TEST_CHECK(s_status == 500 && !body_has("\"ok\":true"), "estop_verify: a store failure is an error, never ok:true");
 }
 
 // ---------------------------------------------------------------------------

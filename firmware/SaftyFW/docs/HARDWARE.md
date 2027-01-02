@@ -434,9 +434,8 @@ deliberate jumper to `GND_Safty`.
 > input is held closed/healthy.
 >
 > **That state is the DEFAULT and the preferred safe-to-fire state** (owner
-> decision 2026-09-08) — it is not a bypass to be worked around, and §5.1's
-> configurable polarity is defaulted so that this reading is *not* a fault
-> condition.
+> decision 2026-09-08). Note (2027-01-01): the polarity is now fixed (HIGH = pressed, section 5.2), so a
+> LOW reading means the input is held closed/healthy, which is not a fault condition.
 >
 > **CLOSED, 2026-09-10 — pole 1 will not be wired on this fixture.** Owner
 > decision, verbatim: "im not going to wire the double pole switch on the
@@ -477,8 +476,17 @@ with no switch attached will read STOP until one of the two is added. Do not
 "fix" this by inverting the sense in
 firmware; inverting it makes the broken-wire case read as *healthy*, which
 converts the one thing on this board that is honestly fail-safe into one that
-is not. If a build genuinely has no E-stop, fit the jumper — a physical,
-visible, removable object — rather than a `#define`.
+is not. **There is no option to turn the emergency stop off** (owner rule
+2027-01-01). If a build genuinely has no E-stop button, fit a wire across the
+two J1 terminals (a physical, visible, removable object) rather than a
+`#define` or a setting. **Fitting that wire is the user's acceptance** that the
+kiln runs with no emergency stop and must be switched off at the breaker; no
+setting, tick box or typed reason takes its place. The controller also takes
+the test confirmation (`POST /api/estop/verify`) only after its own board has
+seen the input pressed (`estop_seen`), so a wire fitted from the start, never
+seen open, cannot be confirmed: take it out once (breaker off) so the input
+reads pressed, then fit it again (breaker off), see "not pressed", clear the
+stop, and confirm.
 
 Debounce in software: 50 ms of settled state before acting on a change.
 
@@ -551,48 +559,44 @@ pre-authorized. **A real kiln installation is a different judgement and wants
 pole 1 wired in series with the contactor coil**, exactly as §5.1 designs it;
 this decision closes the item for this fixture only, not as general guidance.
 
-### 5.2 Configurable polarity — and which failures each setting can see
+### 5.2 Fixed polarity -- and what replaced the polarity setting
 
-**Owner decision 2026-09-08:** the E-stop polarity is configurable, *and the
-state this bench is in right now is the default and the preferred
-safe-to-fire state*. GPIO9 measured LOW 2026-09-08; at the default polarity
-that reads healthy, so no existing board changes behaviour.
+**Owner rule 2027-01-01, replacing the 2026-09-08 configurable-polarity
+decision:** "There should be no option to turn the emergency stop off. If the
+user doesn't want to use the emergency stop, they must hardwire it into a
+condition that says the user accepts that it runs." The wire across the two J1
+terminals **is** that acceptance.
 
-Param **`0x0212` `estop_active_level`** (u8), stored in the safety
-commissioning config as `config_store_record_t::estop_active_level`. It is a
-tail-append into the record's reserved block at offset 234 — no
-`format_version` bump, no `KILNLINK_PROTOCOL_VERSION` bump (it was 12 when this param landed; `kilnlink_version.h` now defines 16),
-and every already-committed record keeps loading exactly as before. On the
-ESP side it is appended at the very END of `SAFETY_CFG_PARAM_TABLE`
-(`safety_cfg_store.c`, store version 4 → 5), never mid-array — a mid-array
-insertion silently remaps every later persisted value.
+The polarity is therefore **fixed: GPIO9 HIGH means pressed**. Param `0x0212`
+(`estop_active_level`) keeps its place in the tables (ids are permanent, no
+remap, no protocol or record-format change) but only `0` is accepted and it
+reads back `0`. Record offset 236 is reserved: written `0`, never read, so an
+old record holding `1` (active-low) loads as nothing and the next write stores
+`0`. The ESP refuses a direct write of `1` with a plain sentence, and a kiln
+package or backup that still carries `1` pushes `0` in its place without
+blocking the rest. A board wired the other way round now reads "pressed" and
+will not heat -- the intended safe end.
 
-| Value | Meaning | Broken E-stop line reads as | Detectable? |
-|---|---|---|---|
-| **0 `ACTIVE_HIGH`** (default) | asserted when GPIO9 is HIGH | **STOP** — R10's 1 k pull-up floats a cut line high | **Yes** |
-| 1 `ACTIVE_LOW` | asserted when GPIO9 is LOW | **healthy** — the pull-up's high is this setting's "all clear" | **No** |
+| GPIO9 | Meaning |
+|---|---|
+| LOW | contact or wire closed: healthy |
+| HIGH | button pressed, broken wire, nothing fitted (R10 pull-up): **STOP** |
 
-**A lost E-stop signal is a trip in its own right — at the default polarity
-only.** Because the pull-up is fitted, a pressed button, a cut cable, a
-pulled connector and an unfitted switch are all electrically identical at
-`ACTIVE_HIGH`, and all four stop. `ACTIVE_LOW` trades that detection away:
-under it a broken line is indistinguishable from a working, un-pressed
-E-stop. **No firmware change can recover it** — which failure is visible is
-decided by whether the pin is pulled up or down, and R10 pulls up. If an
-installation genuinely needs `ACTIVE_LOW`, it needs a pull-down at the pin,
-which is a board change, not a config change.
+Every one of those failures, including a missing button, reads as *stop*; the
+only way to run without a button is the wire.
 
-The decode is asymmetric on purpose: **only the byte `1` selects
-`ACTIVE_LOW`.** A legacy record's `0x00`, erased flash's `0xFF`, and any
-value a future or older firmware might leave at that offset all fall through
-to `ACTIVE_HIGH`. An unreadable configuration must never be the thing that
-selects the polarity which cannot see a broken wire.
-
-`discrete_task` re-reads the setting on every 10 ms sample
-(`config_store_get_estop_active_level()`), so a `SET_PARAM` takes effect
-without a reboot, and a read before the store is loaded returns
-`ACTIVE_HIGH`. Host-tested in `test/test_estop_deenergizes_relay.c` and
+`discrete_task` samples the pin directly (`discrete_pin_policy_estop_asserted()`),
+debounced by the fixed compile-time 50 ms (SAFTYFW_ESTOP_DEBOUNCE_MS); the stored 0x0502 value is not used for this input. Host-tested in
+`test/test_estop_deenergizes_relay.c`, `test/test_discrete_task_loop.c` and
 `test/test_discrete_pin_policy.c`.
+
+**The board must have seen the input open before a confirmation is taken.** The
+ESP records "seen pressed" (link up and the safety processor's debounced input
+reads pressed) in its own flash, kept over a power cycle, and
+`POST /api/estop/verify` answers 409 unless that record exists, the link is up
+and the input now reads not pressed. A successful confirmation uses the record
+up. The flag is shown on `/api/status` as `estop_seen` and opens the tick box
+in setup step 9. A kiln verified before this rule stays verified.
 
 ---
 

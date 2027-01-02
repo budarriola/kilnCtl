@@ -330,6 +330,11 @@ bool safety_cfg_write_apply_package_and_confirm(SafetyLinkClass *link, const kil
         return false;
     }
     s_pico_committed = *pkg;
+    for (uint16_t i = 0; i < s_pico_committed.count; i++) {
+        if (s_pico_committed.entries[i].param_id == 0x0212u) {
+            s_pico_committed.entries[i].value_bits = 0; /* the real push sends 0 for the retired polarity; the Pico reads back 0 */
+        }
+    }
     if (g_bump_gen_on_push) {
         s_generation++; // simulates an ordinary save/clone/delete landing on kiln_cfg_store
                         // while this swap was off doing the (blocking) Pico round trip
@@ -892,6 +897,17 @@ static void test_clean_swap_applies_both_halves(void)
     TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE,
                "pending record cleared after a successful swap");
     TEST_CHECK(s_lock_depth == 0, "store lock is balanced (never left held)");
+}
+
+static void test_swap_to_slot_holding_retired_polarity_1_reads_back_clean(void)
+{
+    TEST_SECTION("ESTOPWIRE: a slot that still holds the retired polarity 1 swaps cleanly (pushed as 0, read-back skips the id)");
+    reset_state();
+    set_pico_param(&s_slot_pico, 0x0212u, KILNLINK_PARAM_TYPE_U8, 1);
+    char reason[KILN_CFG_SWAP_REASON_MAX];
+    bool diverged = false;
+    bool ok = kiln_cfg_swap_apply(7, false, reason, sizeof(reason), &diverged);
+    TEST_CHECK(ok && !diverged, "the swap succeeds although the Pico reads 0 where the slot holds 1");
 }
 
 static void test_swap_to_slot_with_j7_tc_link_reads_back_normalised(void)
@@ -2455,6 +2471,7 @@ static void test_get_marker_fails_closed_when_memory_is_short(void)
 int main(void)
 {
     test_clean_swap_applies_both_halves();
+    test_swap_to_slot_holding_retired_polarity_1_reads_back_clean();
     test_swap_to_slot_with_j7_tc_link_reads_back_normalised();
     test_boot_recovery_esp_done_normalised_slot_confirms();
     test_save_pending_hops_from_psram_stack();

@@ -294,121 +294,37 @@ static void test_trip_transition_latches_tripped(void)
                "TRIPPED -> TRIPPED (idempotent: a repeated E-stop trip is a no-op)");
 }
 
-// --- Configurable polarity, and what "lost signal" means for each setting --
-// Owner decision 2026-09-08: polarity configurable, but the state this bench
-// is in RIGHT NOW (GPIO9 measured LOW over SWD, 2026-09-08) must be the
-// DEFAULT and must read as healthy / safe to fire.
-static void test_estop_polarity_default_matches_the_bench(void)
+// --- Fixed polarity (owner rule 2027-01-01: no option to turn the E-stop off) --
+static void test_estop_polarity_is_fixed_high_is_pressed(void)
 {
-    TEST_SECTION("E-stop polarity: the DEFAULT is what this bench is wired for "
-                 "(GPIO9 LOW = healthy, safe to fire) and is the fail-safe choice");
-
-    // The compiled default. 0 in every direction: struct default, legacy
-    // record's 0x00, erased flash's 0xFF -- all decode here.
-    TEST_CHECK(DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH == 0u,
-               "ACTIVE_HIGH is the zero value, so every unset/legacy/erased byte "
-               "lands on it");
-
-    // Bench state: GPIO9 LOW must be NOT a fault at the default polarity.
-    TEST_CHECK(discrete_pin_policy_estop_asserted_ex(
-                   false, DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH) == false,
-               "default polarity + GPIO9 LOW (this bench, now) -> E-stop NOT asserted, "
-               "safe to fire");
-    TEST_CHECK(discrete_pin_policy_estop_asserted_ex(
-                   true, DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH) == true,
-               "default polarity + GPIO9 HIGH -> asserted");
-
-    // A lost signal is a trip IN ITS OWN RIGHT, at the default polarity.
-    // R10's 1k pull-up floats a broken line HIGH, so a cut cable, a pulled
-    // connector and an unfitted switch are all electrically identical to a
-    // pressed button -- and all of them stop.
-    TEST_CHECK(discrete_pin_policy_estop_asserted_ex(
-                   /*gpio9_high (line broken, pulled up)=*/true,
-                   DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH) == true,
-               "default polarity: a BROKEN E-stop line reads as STOP -- loss of the "
-               "signal is a trip, not a neutral state");
-
-    // Any unrecognised byte must fall through to the fail-safe polarity,
-    // never to the one that cannot see a broken wire.
-    TEST_CHECK(discrete_pin_policy_estop_asserted_ex(true, 0xFFu) == true,
-               "erased-flash 0xFF falls through to ACTIVE_HIGH (broken line = STOP)");
-    TEST_CHECK(discrete_pin_policy_estop_asserted_ex(true, 42u) == true,
-               "an unrecognised polarity byte falls through to ACTIVE_HIGH, never to "
-               "the polarity that cannot detect a lost signal");
-}
-
-static void test_estop_polarity_active_low_is_selectable_and_blind(void)
-{
-    TEST_SECTION("E-stop polarity: ACTIVE_LOW is selectable for a differently-wired "
-                 "installation -- and CANNOT detect a broken line. Stated, not hidden.");
-
-    TEST_CHECK(discrete_pin_policy_estop_asserted_ex(
-                   false, DISCRETE_PIN_POLICY_ESTOP_ACTIVE_LOW) == true,
-               "ACTIVE_LOW + GPIO9 LOW -> asserted (the inverted installation)");
-    TEST_CHECK(discrete_pin_policy_estop_asserted_ex(
-                   true, DISCRETE_PIN_POLICY_ESTOP_ACTIVE_LOW) == false,
-               "ACTIVE_LOW + GPIO9 HIGH -> healthy");
-
-    // THE ASYMMETRY, asserted here so it is impossible to ship this knob
-    // while believing both settings are equally safe. With R10's pull-up
-    // fitted, a broken line floats HIGH; under ACTIVE_LOW that is the
-    // HEALTHY reading. So a cut cable is indistinguishable from a working,
-    // un-pressed E-stop, and no firmware change can recover it -- only a
-    // pull-DOWN on the board would move which failure is detectable.
-    bool broken_line_reads_high = true; // R10 1k pull-up to 3.3v_Safty
-    TEST_CHECK(discrete_pin_policy_estop_asserted_ex(
-                   broken_line_reads_high, DISCRETE_PIN_POLICY_ESTOP_ACTIVE_LOW) == false,
-               "ACTIVE_LOW: a broken line reads HEALTHY. This is the documented, "
-               "unavoidable cost of the non-default polarity with a pull-up fitted "
-               "(HARDWARE.md 5.1) -- if this ever starts passing as 'asserted', the "
-               "pull-up assumption changed and 5.1 needs rewriting.");
-
-    // And the two polarities really are opposites -- no setting collapses
-    // both readings onto one answer.
-    for (int i = 0; i < 2; i++) {
-        bool high = (i == 1);
-        TEST_CHECK(discrete_pin_policy_estop_asserted_ex(high, DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH) !=
-                       discrete_pin_policy_estop_asserted_ex(high, DISCRETE_PIN_POLICY_ESTOP_ACTIVE_LOW),
-                   "the two polarities disagree at every pin level (neither is a no-op)");
-    }
-
-    // The default-polarity function and the _ex form must agree, so the
-    // legacy call site and the configurable one can never drift.
-    TEST_CHECK(discrete_pin_policy_estop_asserted(true) ==
-                   discrete_pin_policy_estop_asserted_ex(true, DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH),
-               "discrete_pin_policy_estop_asserted() == the _ex form at the default");
-    TEST_CHECK(discrete_pin_policy_estop_asserted(false) ==
-                   discrete_pin_policy_estop_asserted_ex(false, DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH),
-               "... at both pin levels");
+    TEST_SECTION("E-stop polarity: FIXED, HIGH == pressed; a broken line reads as STOP");
+    TEST_CHECK(discrete_pin_policy_estop_asserted(false) == false,
+               "GPIO9 LOW (contact or wire closed) -> not asserted");
+    TEST_CHECK(discrete_pin_policy_estop_asserted(true) == true,
+               "GPIO9 HIGH (pressed, cut wire, nothing fitted: R10 pull-up) -> asserted");
 }
 
 // discrete_task.c is not host-compilable (hal_gpio/FreeRTOS), so pin the one
-// line that carries the configurable polarity into the real sampler -- same
-// precedent as test_safety_core_polarity_wiring.c.
-static void test_discrete_task_uses_the_configured_polarity(void)
+// line that samples the pin: no configurable-polarity form, no stored setting.
+static void test_discrete_task_has_no_polarity_setting(void)
 {
-    TEST_SECTION("E-stop polarity: discrete_task actually READS the configured "
-                 "polarity, rather than the knob existing but never being consulted");
-
+    TEST_SECTION("E-stop polarity: discrete_task reads the pin with no setting in between");
     char *text = read_src("../src/tasks/discrete_task.c");
     if (!text) {
         TEST_CHECK(false, "could not locate src/tasks/discrete_task.c");
         return;
     }
-    TEST_CHECK(strstr(text, "discrete_pin_policy_estop_asserted_ex(") != NULL,
-               "discrete_task calls the configurable-polarity form");
-    TEST_CHECK(strstr(text, "config_store_get_estop_active_level()") != NULL,
-               "and sources the polarity from the commissioning config store, re-read "
-               "each sample so a SET_PARAM applies without a reboot (the "
-               "consumer-without-a-producer bug class: a knob nothing reads)");
+    TEST_CHECK(strstr(text, "discrete_pin_policy_estop_asserted(hal_gpio_get(SAFTYFW_PIN_ESTOP))") != NULL,
+               "discrete_task calls the fixed-polarity form on the raw pin");
+    TEST_CHECK(strstr(text, "estop_active_level") == NULL && strstr(text, "_asserted_ex") == NULL,
+               "no stored polarity and no inverting form is reachable from the sampler");
     free(text);
 }
 
 void run_test_estop_deenergizes_relay(void)
 {
-    test_estop_polarity_default_matches_the_bench();
-    test_estop_polarity_active_low_is_selectable_and_blind();
-    test_discrete_task_uses_the_configured_polarity();
+    test_estop_polarity_is_fixed_high_is_pressed();
+    test_discrete_task_has_no_polarity_setting();
     test_estop_trips_with_link_down();
     test_estop_command_is_idempotent();
     test_failed_relay_command_is_retried_not_reported_done();

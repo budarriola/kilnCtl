@@ -82,7 +82,6 @@
 // re-scanning flash every call. config_store_boot_load() must run once,
 // early in main()'s boot sequence, before anything reads the cache.
 #include "config_store.h"
-#include "discrete_pin_policy.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -581,9 +580,9 @@ static bool config_store_seqlock_read(config_store_record_t *out)
             uint8_t *copy_bytes = (uint8_t *)&copy;
             const uint8_t *src_bytes = (const uint8_t *)&s_fallback_buf[idx];
             size_t split_at = offsetof(config_store_record_t, tc_type) <
-                                       offsetof(config_store_record_t, estop_active_level)
+                                       offsetof(config_store_record_t, tc_offset_c)
                                    ? (offsetof(config_store_record_t, tc_type) +
-                                      offsetof(config_store_record_t, estop_active_level)) /
+                                      offsetof(config_store_record_t, tc_offset_c)) /
                                          2u
                                    : sizeof(copy) / 2u;
             memcpy(copy_bytes, src_bytes, split_at);
@@ -1043,24 +1042,6 @@ bool config_store_is_tc_type_set(void)
         return false;
     }
     return (snap.fields_set & CONFIG_STORE_SET_TC_TYPE) != 0u;
-}
-
-uint8_t config_store_get_estop_active_level(void)
-{
-    if (!s_loaded) {
-        // Same "safe defaults over silence" discipline as
-        // config_store_get_tc_type() above, and here the safe default is
-        // not merely conventional: ACTIVE_HIGH is the only polarity under
-        // which a broken E-stop line reads as STOP. A caller running before
-        // the store is loaded must not be handed the polarity that cannot
-        // detect a lost signal.
-        return DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH;
-    }
-    config_store_record_t snap;
-    if (!config_store_seqlock_read(&snap)) {
-        return DISCRETE_PIN_POLICY_ESTOP_ACTIVE_HIGH;
-    }
-    return snap.estop_active_level;
 }
 
 void config_store_get_ct_cal(config_store_ct_channel_cal_t out[CONFIG_STORE_CT_CAL_NUM_CHANNELS])

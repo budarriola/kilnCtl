@@ -15,12 +15,33 @@
 #include "fake_kv.h"
 
 #include "../drivers/safety/estop_verification.c"
+#include "safety_link.h"
+
+extern void test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(size_t page_idx, bool more, const uint16_t *ids,
+                                                                      const uint16_t *vals, size_t n);
+extern void test_safety_cfg_store_reset_for_kiln_cfg_store_test(void);
 
 static void reset_all(void)
 {
     fake_kv_reset_all();
     fake_kv_set_write_safe_here(true);
     hal_kv_init_partition(KILN_NVS_PARTITION);
+    estop_verification_init(); /* resets the RAM copies of "seen" and "verified" from the (empty) store */
+}
+
+/* A power cycle: RAM is lost, the store is kept. */
+static void power_cycle(void)
+{
+    estop_verification_init();
+}
+
+/* One poll pass as safety_poll_task does it: note the input, then the flash-worker job if a write is owed. */
+static void poll_pass(bool link_up, bool pressed)
+{
+    estop_verification_note_input(link_up, pressed);
+    if (estop_verification_seen_write_owed()) {
+        (void)estop_verification_seen_write();
+    }
 }
 
 static void test_unverified_by_default(void)
@@ -133,8 +154,193 @@ static void test_clear_retry_recovers_a_single_lying_erase(void)
     TEST_CHECK(estop_verification_is_verified() == false, "and the record really is gone");
 }
 
+static void test_confirm_never_seen_is_refused(void)
+{
+    TEST_SECTION("ESTOPWIRE -- never seen pressed: a confirmation is refused, nothing is written");
+    reset_all();
+    poll_pass(true, false); /* only ever seen released */
+    TEST_CHECK(estop_verification_seen_pressed() == false, "not seen");
+    TEST_CHECK(estop_verification_confirm_checked(true, false) == ESTOP_CONFIRM_NOT_SEEN, "refused: not seen");
+    TEST_CHECK(estop_verification_is_verified() == false, "and not verified");
+    TEST_CHECK(estop_verification_refusal_words(ESTOP_CONFIRM_NOT_SEEN) != NULL, "there is a plain sentence");
+}
+
+static void test_seen_then_released_confirms_and_uses_up_the_record(void)
+{
+    TEST_SECTION("ESTOPWIRE -- seen pressed, now released, link up: confirmed; the record is used up");
+    reset_all();
+    poll_pass(true, true);
+    TEST_CHECK(estop_verification_seen_pressed() == true, "seen");
+    TEST_CHECK(estop_verification_seen_write_owed() == false, "and written to flash (job ran)");
+    TEST_CHECK(estop_verification_confirm_checked(true, false) == ESTOP_CONFIRM_OK, "confirmed");
+    TEST_CHECK(estop_verification_is_verified() == true, "verified");
+    TEST_CHECK(estop_verification_seen_pressed() == false, "the seen record is used up in RAM");
+    poll_pass(true, false); /* the owed use-up write */
+    power_cycle();
+    TEST_CHECK(estop_verification_seen_pressed() == false, "and used up in flash too");
+    TEST_CHECK(estop_verification_is_verified() == true, "a verified kiln stays verified over a power cycle");
+}
+
+static void test_seen_and_still_pressed_is_refused(void)
+{
+    TEST_SECTION("ESTOPWIRE -- seen pressed and still pressed: refused");
+    reset_all();
+    poll_pass(true, true);
+    TEST_CHECK(estop_verification_confirm_checked(true, true) == ESTOP_CONFIRM_STILL_PRESSED, "refused: still pressed");
+    TEST_CHECK(estop_verification_is_verified() == false, "not verified");
+    TEST_CHECK(estop_verification_seen_pressed() == true, "the seen record is kept for the next try");
+}
+
+static void test_link_down_is_refused_and_never_records_seen(void)
+{
+    TEST_SECTION("ESTOPWIRE -- link down: pressed is not recorded, and a confirmation is refused");
+    reset_all();
+    poll_pass(false, true);
+    TEST_CHECK(estop_verification_seen_pressed() == false, "a pressed reading with the link down is not 'seen'");
+    poll_pass(true, true);
+    TEST_CHECK(estop_verification_confirm_checked(false, false) == ESTOP_CONFIRM_NO_LINK, "link down: refused");
+    TEST_CHECK(estop_verification_is_verified() == false, "not verified");
+}
+
+static void test_seen_survives_a_power_cycle(void)
+{
+    TEST_SECTION("ESTOPWIRE -- seen pressed survives a power cycle (breaker off to fit the wire)");
+    reset_all();
+    poll_pass(true, true);
+    power_cycle();
+    TEST_CHECK(estop_verification_seen_pressed() == true, "still seen after the power cycle");
+    TEST_CHECK(estop_verification_confirm_checked(true, false) == ESTOP_CONFIRM_OK, "and confirms when released");
+}
+
+static void test_flash_write_failure_is_retried_and_lost_on_power_cycle(void)
+{
+    TEST_SECTION("ESTOPWIRE -- a failed flash write keeps the write owed and is retried; lost on a power cycle");
+    reset_all();
+    fake_kv_script_next_write_status(HAL_IO);
+    estop_verification_note_input(true, true);
+    TEST_CHECK(estop_verification_seen_write_owed() == true, "owed after the seen change");
+    TEST_CHECK(estop_verification_seen_write() != ESP_OK, "the write fails");
+    TEST_CHECK(estop_verification_seen_write_owed() == true, "still owed after the failure");
+    TEST_CHECK(estop_verification_seen_pressed() == true, "RAM still says seen until power is lost");
+    TEST_CHECK(estop_verification_seen_write() == ESP_OK, "the retry succeeds");
+    TEST_CHECK(estop_verification_seen_write_owed() == false, "no longer owed");
+
+    reset_all();
+    fake_kv_script_next_write_status(HAL_IO);
+    estop_verification_note_input(true, true);
+    (void)estop_verification_seen_write();
+    power_cycle();
+    TEST_CHECK(estop_verification_seen_pressed() == false, "a write that never landed reads as not seen after a power cycle");
+    TEST_CHECK(estop_verification_confirm_checked(true, false) == ESTOP_CONFIRM_NOT_SEEN, "so it is refused");
+}
+
+static void test_already_verified_writes_nothing(void)
+{
+    TEST_SECTION("ESTOPWIRE -- an already verified kiln stays verified and never writes 'seen'");
+    reset_all();
+    TEST_CHECK(estop_verification_confirm() == ESP_OK, "verified before the update");
+    power_cycle();
+    unsigned before = fake_kv_set_call_count();
+    poll_pass(true, true);
+    poll_pass(true, false);
+    TEST_CHECK(estop_verification_is_verified() == true, "still verified");
+    TEST_CHECK(estop_verification_seen_write_owed() == false && fake_kv_set_call_count() == before,
+               "no flash write for a verified kiln");
+}
+
+static void test_clear_also_clears_seen(void)
+{
+    TEST_SECTION("ESTOPWIRE -- whatever clears the verification also clears 'seen'");
+    reset_all();
+    poll_pass(true, true);
+    TEST_CHECK(estop_verification_confirm_checked(true, false) == ESTOP_CONFIRM_OK, "confirmed");
+    poll_pass(true, true); /* verified: nothing recorded */
+    TEST_CHECK(estop_verification_clear() == ESP_OK, "cleared");
+    poll_pass(true, false);
+    power_cycle();
+    TEST_CHECK(estop_verification_is_verified() == false && estop_verification_seen_pressed() == false,
+               "neither verified nor seen after a clear");
+    TEST_CHECK(estop_verification_confirm_checked(true, false) == ESTOP_CONFIRM_NOT_SEEN,
+               "so a new confirmation needs the input seen pressed again");
+}
+
+static void test_unreadable_seen_record_means_not_seen(void)
+{
+    TEST_SECTION("ESTOPWIRE -- a missing or unreadable 'seen' record means not seen");
+    reset_all();
+    poll_pass(true, true);
+    estop_verif_record_t bad = {.version = ESTOP_VERIF_RECORD_VERSION + 1u, .verified = 1u};
+    TEST_CHECK(persist_key(NVS_KEY_ESTOP_SEEN, &bad) == ESP_OK, "plant a wrong-version record");
+    power_cycle();
+    TEST_CHECK(estop_verification_seen_pressed() == false, "read as not seen");
+}
+
+static void seed_pico_polarity(uint16_t value)
+{
+    uint16_t ids[] = { 0x0212u };
+    uint16_t vals[1];
+    vals[0] = value;
+    test_safety_cfg_store_reset_for_kiln_cfg_store_test();
+    test_safety_cfg_store_stage_page_for_kiln_cfg_store_test(0, false, ids, vals, 1);
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    (void)safety_cfg_store_refetch(&fake_link, 0x00CC);
+}
+
+static void test_verified_board_answers_ok_and_writes_nothing(void)
+{
+    TEST_SECTION("ESTOPWIRE M2 -- a confirmation on an already verified board answers ok and writes nothing");
+    reset_all();
+    TEST_CHECK(estop_verification_confirm() == ESP_OK, "verified");
+    power_cycle();
+    unsigned before = fake_kv_set_call_count();
+    TEST_CHECK(estop_verification_confirm_checked(false, true) == ESTOP_CONFIRM_OK,
+               "even with the link down and the input pressed, a lost reply can be retried: ok");
+    TEST_CHECK(estop_verification_confirm_checked(true, false) == ESTOP_CONFIRM_OK && fake_kv_set_call_count() == before,
+               "ok again, and no flash write at all");
+    TEST_CHECK(!estop_verification_seen_write_owed(), "no seen write is owed either");
+}
+
+static void test_old_safety_processor_blocks_confirmation(void)
+{
+    TEST_SECTION("ESTOPWIRE L2 -- a safety processor that still holds the retired polarity 1 blocks the confirmation");
+    reset_all();
+    seed_pico_polarity(0);
+    TEST_CHECK(estop_verification_safety_old_words() == NULL, "a value of 0 changes nothing");
+    test_safety_cfg_store_reset_for_kiln_cfg_store_test();
+    TEST_CHECK(estop_verification_safety_old_words() == NULL, "an unknown value (nothing fetched yet) changes nothing");
+    poll_pass(true, true);
+    poll_pass(true, false);
+    seed_pico_polarity(1);
+    const char *w = estop_verification_safety_old_words();
+    TEST_CHECK(w != NULL && strstr(w, "Update the safety processor") != NULL, "a value of 1 says: update the safety processor first");
+    TEST_CHECK(estop_verification_confirm_checked(true, false) == ESTOP_CONFIRM_SAFETY_OLD, "the confirmation is refused");
+    TEST_CHECK(estop_verification_refusal_words(ESTOP_CONFIRM_SAFETY_OLD) == w || strcmp(estop_verification_refusal_words(ESTOP_CONFIRM_SAFETY_OLD), w) == 0,
+               "with the same text");
+    TEST_CHECK(estop_verification_is_verified() == false, "nothing was recorded");
+    seed_pico_polarity(0);
+    TEST_CHECK(estop_verification_confirm_checked(true, false) == ESTOP_CONFIRM_OK, "after the update (value 0) it confirms");
+    TEST_CHECK(estop_verification_allows_start(), "confirmed and value 0: the start gate passes");
+    seed_pico_polarity(1);
+    TEST_CHECK(estop_verification_safety_old_words() != NULL && estop_verification_is_verified(),
+               "a board verified earlier still reports the old-processor text (the readiness item reads not done from it)");
+    TEST_CHECK(!estop_verification_allows_start(), "and the start gate refuses too, the same verdict as the readiness item");
+    test_safety_cfg_store_reset_for_kiln_cfg_store_test();
+}
+
 void run_test_estop_verification(void)
 {
+    test_verified_board_answers_ok_and_writes_nothing();
+    test_old_safety_processor_blocks_confirmation();
+    test_confirm_never_seen_is_refused();
+    test_seen_then_released_confirms_and_uses_up_the_record();
+    test_seen_and_still_pressed_is_refused();
+    test_link_down_is_refused_and_never_records_seen();
+    test_seen_survives_a_power_cycle();
+    test_flash_write_failure_is_retried_and_lost_on_power_cycle();
+    test_already_verified_writes_nothing();
+    test_clear_also_clears_seen();
+    test_unreadable_seen_record_means_not_seen();
     test_unverified_by_default();
     test_confirm_sets_verified_and_survives_reload();
     test_clear_reverts_to_unverified();

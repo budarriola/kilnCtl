@@ -80,8 +80,26 @@ static void stage_full_commissioning_except_ct_map(config_store_record_t *rec)
     rec->calibration_missing = !config_params_all_required_set(rec);
 }
 
+static void test_estop_polarity_param_accepts_only_zero(void)
+{
+    TEST_SECTION("E-stop polarity param 0x0212: only 0 accepted, reads back 0 (no off switch)");
+    config_store_record_t rec;
+    config_store_default(&rec);
+    kilnlink_param_value_t v;
+    v.u8_val = 1u;
+    TEST_CHECK(!config_params_set(&rec, 0x0212u, KILNLINK_PARAM_TYPE_U8, v),
+               "SET_PARAM 0x0212 = 1 is refused");
+    v.u8_val = 0u;
+    TEST_CHECK(config_params_set(&rec, 0x0212u, KILNLINK_PARAM_TYPE_U8, v), "SET_PARAM 0x0212 = 0 is accepted");
+    uint8_t t;
+    kilnlink_param_value_t out;
+    out.u8_val = 0xAAu;
+    TEST_CHECK(config_params_get(&rec, 0x0212u, &t, &out) && out.u8_val == 0u, "reads back 0");
+}
+
 void run_test_commissioning_gate(void)
 {
+    test_estop_polarity_param_accepts_only_zero();
     TEST_SECTION("commissioning_gate -- an uncommissioned safety processor refuses heating enable");
 
     // (a) A fresh, never-commissioned board.

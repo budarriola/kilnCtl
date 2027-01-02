@@ -1964,6 +1964,11 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
  * safety_link_get_status() without copying the large status struct. */
 esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fresh, uint8_t *out_reason);
 
+/* The emergency stop input as the safety processor last reported it (its debounced SAFETY_FLAG_ESTOP), with the
+ * link state. *out_pressed is true only while the link is up. Short lock, no status-struct copy. Read by the
+ * E-stop "seen pressed" recorder (estop_verification.h) on the poll task. */
+esp_err_t safety_link_get_estop_input(SafetyLinkClass *link, bool *out_link_up, bool *out_pressed);
+
 /* A frame older than this is not trusted as a live energy counter (Pico sends Frame E every 2 s; three missed pushes). */
 #define SAFETY_LINK_POWER_FRESH_MS 6500u
 

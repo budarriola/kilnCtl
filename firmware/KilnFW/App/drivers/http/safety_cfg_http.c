@@ -935,10 +935,9 @@ static esp_err_t commissioning_post_locked(httpd_req_t *req)
      *        processor accepted the commit but this board could not read the
      *        config back to confirm it -- treating the write as UNCONFIRMED,
      *        not successful"; and
-     *      - estop_verification_clear() failing on a committed
-     *        SAFETY_PARAM_ID_ESTOP_ACTIVE_LEVEL, whose own comment states
-     *        "the commit DID land".
-     *    Both reach this gate with ok=false and commit=true, so the
+     *      - (until 2027-01-01 a second path: an estop verification clear failing on a
+     *        committed polarity param; that hook is gone with the setting).
+     *    Each reaches this gate with ok=false and commit=true, so the
      *    recapture is skipped while the Pico genuinely changed. What
      *    survives of the old claim is only the narrower version: a STAGING
      *    failure, and a commit the Pico explicitly REJECTED ("values were
